@@ -100,6 +100,8 @@ export interface DraggedSample extends SampleDragPayload {
    * It lands where the pointer lifts, if that is on the field.
    */
   byPointer?: boolean
+  /** The pointer that carries it, where it is carried by one: no other pointer moves it or lets it go. */
+  pointerId?: number
 }
 
 /** A place on the field: where a stroke starts and its top row. */

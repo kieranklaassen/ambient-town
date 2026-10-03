@@ -135,6 +135,7 @@ export function useSampleDragGhost({
 
   const active = dragged !== null
   const byPointer = dragged?.byPointer === true
+  const carrier = dragged?.pointerId
 
   // Carried by a pointer held down: it is followed by its own moves, and lands where it lifts.
   useEffect(() => {
@@ -146,7 +147,10 @@ export function useSampleDragGhost({
       if (!lane || !view) return null
       return dropPlace(event, lane, view, rows, rowPxRef.current, 0)
     }
+    // A second finger, or a palm beside the pen, is not the one that carries it.
+    const other = (event: PointerEvent) => carrier !== undefined && event.pointerId !== carrier
     const onMove = (event: PointerEvent) => {
+      if (other(event)) return
       pointer.current = { x: event.clientX, y: event.clientY }
       const next = placeAt(event)
       setPlace((previous) =>
@@ -154,8 +158,12 @@ export function useSampleDragGhost({
       )
       hang()
     }
-    const onUp = (event: PointerEvent) => onPointerDropRef.current?.(placeAt(event))
-    const onCancel = () => onPointerDropRef.current?.(null)
+    const onUp = (event: PointerEvent) => {
+      if (!other(event)) onPointerDropRef.current?.(placeAt(event))
+    }
+    const onCancel = (event: PointerEvent) => {
+      if (!other(event)) onPointerDropRef.current?.(null)
+    }
     // Ahead of everything on the page: whoever started the carry hears of its end after the field has.
     window.addEventListener('pointermove', onMove, true)
     window.addEventListener('pointerup', onUp, true)
@@ -167,7 +175,7 @@ export function useSampleDragGhost({
       pointer.current = null
       setPlace(null)
     }
-  }, [active, byPointer, rows, hang, laneRef, viewRef])
+  }, [active, byPointer, carrier, rows, hang, laneRef, viewRef])
 
   useEffect(() => {
     if (!active || byPointer) return

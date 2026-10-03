@@ -151,7 +151,7 @@ import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import { backUpArrangement } from './arrangement-storage'
 import { HAND_KINDS, Hand, brushSlot, type HandPick, type HandSound } from './focus-hand'
-import { scatterHand, scatterLine } from './focus-scatter'
+import { lastOf, scatterHand, scatterLine } from './focus-scatter'
 import FocusStrip, { FocusCell, type HandSlot } from './focus-strip'
 import HistoryControls from './history-controls'
 import { keyLine } from './info-keys'
@@ -1895,6 +1895,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // The stroke the brush laid last, and the undo steps there were before it: see `takeBackPaint`.
   const lastPaintRef = useRef<{ clipId: string; before: readonly number[] } | null>(null)
+  // The stroke Any last moved on for (focus mode): taken back, the round moves back with it.
+  const turnedForRef = useRef<string | null>(null)
 
   function addClip(clip: SampleRegion) {
     lastPaintRef.current = { clipId: clip.id, before: arrangement.undoSteps }
@@ -1913,6 +1915,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     lastPaintRef.current = null
     if (laid?.clipId === clipId) arrangement.undoSince(laid.before)
     if (arrangement.strokes.some((item) => item.id === clipId)) removeClip(clipId)
+    // In focus mode Any moved on for that stroke: it was none, so the same sound is next again.
+    if (turnedForRef.current === clipId) hand.turn(-1)
+    turnedForRef.current = null
   }
 
   /**
@@ -2826,6 +2831,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /** A slot of the hand was pressed, or Any: it is the brush. A slot's sound is heard, or stopped if it was sounding. */
   function pickHand(pick: HandPick, hear = true) {
+    lastThrowRef.current = null
     if (pick === 'any') {
       // Pressed again, Any skips the sound it had come to.
       if (hand.snapshot.pick === 'any') hand.turn()
@@ -2850,12 +2856,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   function holdHand(slot: number, held: boolean) {
     const sound = hand.sound(slot)
     if (!sound) return
+    lastThrowRef.current = null
     hand.hold(slot, held)
     sayOfHand(held ? `${sound.name} is held: Deal leaves it where it is` : `${sound.name} is let go: Deal changes it again`)
   }
 
   /** A slot's sound was carried off it: the field draws it as the stroke it will be, and takes it where it is let go. */
-  function carryHand(slot: number) {
+  function carryHand(slot: number, pointerId: number) {
     const sound = hand.sound(slot)
     if (!sound) return
     stopSample()
@@ -2868,6 +2875,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       rows: brushRows,
       colour: colourSample(sound.id),
       byPointer: true,
+      pointerId,
     })
   }
 
@@ -2880,9 +2888,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     sayOfHand(names.length > 0 ? `Dealt: ${names.join(', ')}` : 'Nothing to deal: no sounds are listed yet')
   }
 
-  // The last throw of the hand, and the undo steps there were before it: pressed again while it
-  // is still the last thing done, Scatter takes it back and throws another way.
-  const lastThrowRef = useRef<{ before: readonly number[]; nth: number } | null>(null)
+  // The last throw of the hand: its own undo step, and the steps there were before it. Pressed again while
+  // that step is still the last thing done, Scatter takes it back and throws another way. A throw that was
+  // undone is no longer there to take back, whatever was done in its place.
+  const lastThrowRef = useRef<{ step: number; before: readonly number[]; nth: number } | null>(null)
   // Each throw falls another way; a visit starts somewhere of its own.
   const throwsRef = useRef(Math.floor(Math.random() * 1_000_000))
 
@@ -2895,7 +2904,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    */
   function scatterTheHand(nth?: number, takeBack = true) {
     const last = lastThrowRef.current
-    const again = takeBack && last !== null && arrangement.undoSince(last.before)
+    const again =
+      takeBack && last !== null && lastOf(arrangement.undoSteps) === last.step && arrangement.undoSince(last.before)
     const throwNumber = nth ?? (throwsRef.current += 1)
     const before = arrangement.undoSteps
     const laid = scatterHand({
@@ -2915,7 +2925,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     stopAuditions()
     for (const stroke of laid) ensureSound(stroke.sampleId, stroke.name, stroke.url)
     arrangement.commit([...arrangement.strokes, ...laid], 'Scatter the hand')
-    lastThrowRef.current = { before, nth: throwNumber }
+    const step = lastOf(arrangement.undoSteps)
+    lastThrowRef.current = step === undefined || before.includes(step) ? null : { step, before, nth: throwNumber }
     setSelectedId(null)
     if (transportRef.current !== 'playing') playFromStart()
     return { laid, again, throw: throwNumber }
@@ -2928,9 +2939,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (!host || makingHandSound) return null
     const kind = HAND_KINDS[slot]
     setMakingHandSound(true)
+    lastThrowRef.current = null
     sayOfHand(`Making a new ${GENERATED_KIND_LABELS[kind].toLowerCase()}`)
     try {
-      const made = await generateAndKeep(host, { kind, audition: true })
+      // The browser is put away, and stays on what it showed: the new sound is shown in the hand.
+      const made = await generateAndKeep(host, { kind, audition: true, show: false })
       // The page lists what was made a render later: the hand hears of it then.
       if (!hand.put(slot, made.soundId)) {
         await agent.settle()
@@ -2952,6 +2965,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * that kind fills it at once, with the line as its level. With words, or
    * with no sound of that kind in the hand, it is made as any sketch is.
    */
+  // The sketches the hand is filling now: Stop on one calls its fill off before it lands.
+  const handFillsRef = useRef(new Map<string, { stopped: boolean }>())
+  function stopSketch(id: string) {
+    const fill = handFillsRef.current.get(id)
+    if (fill) {
+      fill.stopped = true
+      handFillsRef.current.delete(id)
+    }
+    sketchFill.stop(id)
+  }
   function askSketch(id: string, words: string) {
     // As the field shows it: a piece made shorter since cuts a sketch at its end, and the kind is read from what is left.
     const drawn = sketches.find(id)
@@ -2961,12 +2984,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const kind = sketchKind('', sketch, bpm)
       const sound = hand.sound(HAND_KINDS.indexOf(kind))
       if (sound) {
+        // Asked twice while the sound is read: the first is filling it.
+        if (handFillsRef.current.has(id)) return
         const label = GENERATED_KIND_LABELS[kind].toLowerCase()
+        const fill = { stopped: false }
+        handFillsRef.current.set(id, fill)
         sketches.making(id, 'Reading')
-        fillSketchWith(host, id, sound.id).then(
-          () => sayOfHand(`Sketch: ${sound.name}, the ${label} of the hand`),
-          (failure: unknown) => sketches.failed(id, failure instanceof Error ? failure.message : String(failure)),
-        )
+        fillSketchWith(host, id, sound.id, () => fill.stopped)
+          .then(
+            (filled) => {
+              if (filled) sayOfHand(`Sketch: ${sound.name}, the ${label} of the hand`)
+            },
+            (failure: unknown) => {
+              if (!fill.stopped) sketches.failed(id, failure instanceof Error ? failure.message : String(failure))
+            },
+          )
+          .finally(() => {
+            if (handFillsRef.current.get(id) === fill) handFillsRef.current.delete(id)
+          })
         return
       }
     }
@@ -2999,14 +3034,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   useEffect(() => {
     if (!focus.on) setAgentSummoned(false)
   }, [focus.on])
+  // Whether summoning it had to open it: sent away again, a pane that was open before stays open for after.
+  const summonOpenedRef = useRef(false)
   function toggleAgent() {
     if (!layout.focus || agentPane !== 'docked') {
       agent.window.setOpen(!agent.window.open)
       return
     }
-    const showing = agent.window.open && agentSummoned
-    setAgentSummoned(!showing)
-    agent.window.setOpen(!showing)
+    if (agent.window.open && agentSummoned) {
+      setAgentSummoned(false)
+      if (summonOpenedRef.current) agent.window.setOpen(false)
+      summonOpenedRef.current = false
+      return
+    }
+    summonOpenedRef.current = !agent.window.open
+    setAgentSummoned(true)
+    if (!agent.window.open) agent.window.setOpen(true)
   }
 
   /** Focus mode on or off, by a control or an agent. */
@@ -3026,8 +3069,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     endGesture()
     const painted = paintEndedRef.current
     paintEndedRef.current = null
+    turnedForRef.current = null
     if (painted === null || !focus.on || hand.snapshot.pick !== 'any') return
-    if (arrangement.strokes.some((stroke) => stroke.id === painted)) hand.turn()
+    if (!arrangement.strokes.some((stroke) => stroke.id === painted)) return
+    hand.turn()
+    turnedForRef.current = painted
   }
 
   // The hand as the bar draws it: each slot's sound, whether it is held, and the colour its strokes have.
@@ -3248,7 +3294,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setInfoView,
     setBrowserShown,
     setBarOpen,
-    setFocus: setFocusMode,
+    setFocus: async (on) => {
+      setFocusMode(on)
+      await focus.settled()
+    },
     setFullScreen: focus.setFullScreen,
     setDisplaySize: displaySize.setSize,
     setShortcutsOpen,
@@ -4110,6 +4159,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 onPick={pickHand}
                 onHold={holdHand}
                 onCarry={carryHand}
+                onCarryEnd={() => setSampleDrag((drag) => (drag?.byPointer ? null : drag))}
                 soundingId={playingSampleId}
                 readingId={readingSampleId}
                 playing={transport === 'playing'}
@@ -4136,7 +4186,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onSketchAsk={askSketch}
           sketchBlank={layout.focus ? HAND_ANSWERS : null}
           onSketchDrop={(id) => sketchFill.drop([id])}
-          onSketchStop={sketchFill.stop}
+          onSketchStop={stopSketch}
           sketchHeld={sketchFill.held}
           emptyNote={
             <StartNote

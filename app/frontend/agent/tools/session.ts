@@ -611,7 +611,11 @@ export const sessionTools: AgentTool[] = [
       if (args.infoView !== undefined) host.setInfoView(args.infoView)
       if (args.browserShown !== undefined) host.setBrowserShown(args.browserShown)
       if (args.barOpen !== undefined) host.setBarOpen(args.barOpen)
-      if (args.focus !== undefined) host.setFocus(args.focus)
+      if (args.focus !== undefined && args.focus !== host.state().focus.on) {
+        // Leaving a mode the key entered gives the window back: what is read and asked below is the screen after that.
+        await host.setFocus(args.focus)
+        await host.settle()
+      }
       if (args.displaySize !== undefined) host.setDisplaySize(args.displaySize)
       if (args.shortcutsOpen !== undefined) host.setShortcutsOpen(args.shortcutsOpen)
       // Last, and it may be refused: a browser gives the whole screen only on a press of the person's own.

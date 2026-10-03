@@ -393,7 +393,7 @@ message.
 | See the hand: the five sounds focus mode draws with, one of each kind | Focus mode, the bar under the field | `get_hand` | The hand is the person's own, like the brush: kept in the browser, not in the piece. |
 | Pick a sound of the hand as the brush, or Any, which takes each in turn | Focus mode, a slot of the hand; Any | `set_hand` | With pick. A press on a slot also plays it: audition_sound plays a sound for the person, since an agent cannot hear. |
 | Skip the sound Any has come to | Focus mode, Any pressed again | `set_hand` | With skip. |
-| Hold a sound of the hand, so Deal leaves it where it is | Focus mode, the cell beside a slot; a finger or a pen held on the slot; Alt+click or the other button; H with the slot focused | `set_hand` | With slot and held. |
+| Hold a sound of the hand, so Deal leaves it where it is | Focus mode, the cell beside a slot; a finger or a pen held on the slot; Alt+click or the other button | `set_hand` | With slot and held. |
 | Deal the hand: five other sounds at random, one of each kind | Focus mode, Deal; Find | `deal_hand` |  |
 | Scatter the hand onto the field, and throw it again another way | Focus mode, Scatter; Find | `scatter_hand` | One undo step. again takes the last throw back first, as Scatter pressed twice does. |
 | Make a new sound in the place of the one in hand | Focus mode, New; Find | `generate_sound`, `set_hand` | generate_sound with the kind of the slot, then set_hand with that slot and the new soundId. |

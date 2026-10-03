@@ -117,7 +117,9 @@ describe('set_hand', () => {
     await call(host, 'set_hand', { pick: 'drone' })
     expect(await refusal(host, 'set_hand', { skip: true })).toContain('needs pick "any"')
     // Named together, Any is picked and one sound passed over.
-    expect((await call(host, 'set_hand', { pick: 'any', skip: true })).pick).toBe('any')
+    const together = await call(host, 'set_hand', { pick: 'any', skip: true })
+    expect(together.pick).toBe('any')
+    expect(together.next).not.toEqual(skipped.next)
   })
 
   it('puts a sound in a slot, whatever its kind, and can make it the brush in the same call', async () => {
@@ -148,6 +150,21 @@ describe('set_hand', () => {
     expect(await refusal(host, 'set_hand', { slot: 'pad', soundId: 12 })).toContain('There is no sound 12')
     expect(await refusal(host, 'set_hand', { pick: 'bell' })).toContain('do not fit set_hand')
     expect(await call(host, 'get_hand')).toEqual(before)
+  })
+
+  it('refuses a skip that is not about Any before it holds, fills or picks', async () => {
+    const host = createTestHost()
+    await call(host, 'set_hand', { pick: 'pad' })
+    const before = await call(host, 'get_hand')
+    const hit = host.state().sounds.find((sound) => sound.kind === 'oneshot')!
+    expect(await refusal(host, 'set_hand', { slot: 'drone', held: true, skip: true })).toContain('Nothing was changed')
+    expect(await refusal(host, 'set_hand', { pick: 'texture', skip: true })).toContain('Nothing was changed')
+    expect(await refusal(host, 'set_hand', { slot: 'melodic', soundId: hit.id, skip: true })).toContain('Nothing was changed')
+    expect(await call(host, 'get_hand')).toEqual(before)
+    // With Any named in the same call it is a skip: the sound that was next is passed over.
+    const any = await call(host, 'set_hand', { pick: 'any' })
+    const skipped = await call(host, 'set_hand', { pick: 'any', skip: true })
+    expect(skipped.next).toEqual(any.then)
   })
 })
 
@@ -207,6 +224,23 @@ describe('scatter_hand', () => {
     await call(host, 'remove_strokes', { strokeIds: [host.arrangement.strokes[0].id] })
     const later = await call(host, 'scatter_hand', { again: true })
     expect(later.tookBackTheLast).toBe(false)
+  })
+
+  it('takes back only its own throw: one that was undone leaves what came after it alone', async () => {
+    const host = createTestHost()
+    await call(host, 'scatter_hand', { throw: 1 })
+    await call(host, 'undo')
+    const sound = host.state().sounds[0]
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0, durationSec: 2, row: 22, rows: 1 }] })
+    const mine = host.arrangement.strokes.map((stroke) => stroke.id)
+    expect(mine).toHaveLength(1)
+    const again = await call(host, 'scatter_hand', { throw: 2, again: true })
+    expect(again.tookBackTheLast).toBe(false)
+    expect(host.arrangement.strokes.map((stroke) => stroke.id)).toContain(mine[0])
+    expect(again.total).toBe(again.scattered.length + 1)
+    // The throw itself is one step, and the stroke is still there under it.
+    await call(host, 'undo')
+    expect(host.arrangement.strokes.map((stroke) => stroke.id)).toEqual(mine)
   })
 
   it('lands on nothing that is there, and says so when the field has no room', async () => {

@@ -107,7 +107,57 @@ describe('the hand as it is dealt', () => {
   })
 })
 
+describe('a sound that is made later', () => {
+  it('takes a place in its kind\'s ring and moves none of the others', () => {
+    for (const seed of [1, 7, 21, 44]) {
+      const sounds = library(8)
+      let hand = fillHand(emptyHand(seed), sounds)
+      const heard = [hand.ids[1]]
+      for (let deal = 0; deal < 3; deal += 1) heard.push((hand = dealHand(hand, sounds)).ids[1])
+      // A ninth pad, as New or a sketch with words makes one.
+      const more = [...sounds, { id: 777, name: 'pad 9', url: 'made:777', kind: 'pad' as const }]
+      hand = fillHand(hand, more)
+      expect(hand.ids[1], `seed ${seed}`).toBe(heard[3])
+      const order = (list: readonly HandSound[]) => bagOf(list, 1, seed).map((sound) => sound.id)
+      expect(order(more).filter((id) => id !== 777)).toEqual(order(sounds))
+      // Dealing on reaches every pad that was not heard yet before one that was comes round again. The new one
+      // is met where its lot stands: on the way, or behind the slot, and then on the next time round.
+      const rest: (number | null)[] = []
+      while ((hand = dealHand(hand, more)).ids[1] !== heard[0] && rest.length < 20) rest.push(hand.ids[1])
+      expect(new Set(rest).size, `seed ${seed}`).toBe(rest.length)
+      expect(rest.filter((id) => heard.includes(id))).toEqual(heard.filter((id) => id === 777))
+      expect(rest.filter((id) => id !== 777)).toHaveLength(4)
+      // And the round after that is all nine.
+      const round = [hand.ids[1]]
+      for (let deal = 0; deal < 8; deal += 1) round.push((hand = dealHand(hand, more)).ids[1])
+      expect(new Set(round).size, `seed ${seed}`).toBe(9)
+    }
+  })
+
+  it('leaves the slot standing where it was when its sound is deleted', () => {
+    const sounds = library(5)
+    let hand = fillHand(emptyHand(3), sounds)
+    hand = dealHand(hand, sounds)
+    const bag = bagOf(sounds, 2, hand.seed).map((sound) => sound.id)
+    const stood = bag.indexOf(hand.ids[2]!)
+    const fewer = sounds.filter((sound) => sound.id !== hand.ids[2])
+    // The slot gets the one that came after it, and the walk goes on from there.
+    expect(fillHand(hand, fewer).ids[2]).toBe(bag[(stood + 1) % bag.length])
+  })
+})
+
 describe('Any', () => {
+  it('takes two slots in turn, never one twice running, whatever the lots', () => {
+    const sounds = library().filter((sound) => sound.kind === 'pad' || sound.kind === 'drone')
+    for (let seed = 1; seed <= 12; seed += 1) {
+      const hand = fillHand(emptyHand(seed), sounds)
+      const slots = Array.from({ length: 24 }, (_, stroke) => anySlot(hand, stroke))
+      slots.forEach((slot, index) => {
+        if (index > 0) expect(slot, `seed ${seed}, stroke ${index}`).not.toBe(slots[index - 1])
+      })
+    }
+  })
+
   it('takes every slot once a round, and never the same one twice running', () => {
     const hand = fillHand(emptyHand(21), library())
     const slots = Array.from({ length: 50 }, (_, stroke) => anySlot(hand, stroke))
@@ -146,6 +196,10 @@ describe('the stored hand', () => {
     expect(parseHand('nonsense')).toBeNull()
     expect(parseHand(JSON.stringify({ seed: 1, turns: [0], ids: [], held: [] }))).toBeNull()
     expect(parseHand(JSON.stringify({ ...emptyHand(1), ids: [1, 2, 'x', 4, 5] }))).toBeNull()
+    expect(parseHand(JSON.stringify({ ...emptyHand(1), dealt: [1, 2] }))).toBeNull()
+    // A hand kept before the rings were stands where its sounds are.
+    const { dealt: _dealt, ...older } = { ...emptyHand(1), ids: [1, 2, 3, 4, 5] }
+    expect(parseHand(JSON.stringify(older))?.dealt).toEqual([1, 2, 3, 4, 5])
     // A pick that names no slot is Any.
     expect(parseHand(JSON.stringify({ ...emptyHand(1), pick: 12 }))?.pick).toBe('any')
   })

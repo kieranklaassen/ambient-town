@@ -28,7 +28,7 @@ import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import { beatSecAt } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { Hand } from '@/pages/live/focus-hand'
-import { scatterHand } from '@/pages/live/focus-scatter'
+import { lastOf, scatterHand } from '@/pages/live/focus-scatter'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import { createPickPrefs } from '@/pages/live/pick-prefs'
 import { Proposals } from '@/pages/live/proposals'
@@ -122,7 +122,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const hand = new Hand(null, () => 7)
   const log: string[] = []
   // The undo steps there were before the last throw of the hand, and how many throws there have been.
-  let lastThrow: readonly number[] | null = null
+  let lastThrow: { step: number; before: readonly number[] } | null = null
   let throws = 0
   let engine = options.engine ?? null
   const library = options.library ?? []
@@ -893,7 +893,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     dealHand: () => hand.deal(),
     // As on the page: one commit, and the throw before it taken back first where that was asked for.
     scatterHand: ({ throw: nth, again = false } = {}) => {
-      const tookBack = again && lastThrow !== null && arrangement.undoSince(lastThrow)
+      const tookBack =
+        again &&
+        lastThrow !== null &&
+        lastOf(arrangement.undoSteps) === lastThrow.step &&
+        arrangement.undoSince(lastThrow.before)
       const throwNumber = nth ?? (throws += 1)
       const before = arrangement.undoSteps
       const laid = scatterHand({
@@ -909,7 +913,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (laid.length > 0) {
         for (const stroke of laid) host.ensureSound(stroke.sampleId, stroke.name, stroke.url)
         arrangement.commit([...arrangement.strokes, ...laid], 'Scatter the hand')
-        lastThrow = before
+        const step = lastOf(arrangement.undoSteps)
+        lastThrow = step === undefined || before.includes(step) ? null : { step, before }
         page.selectedId = null
         page.transport = 'playing'
       }

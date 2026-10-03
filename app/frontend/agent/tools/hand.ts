@@ -115,26 +115,27 @@ export const handTools: AgentTool[] = [
         fail('slot names the slot that held or soundId is about: give one of them, or pick to make a slot the brush. Nothing was changed.')
       }
       if (args.soundId !== undefined) findSound(host, args.soundId)
+      // Refused before anything is changed: skip is about Any, as the pick will stand once this call is done.
+      if (args.skip && (args.pick ?? (hand.snapshot.pick === 'any' ? 'any' : 'slot')) !== 'any') {
+        fail('skip passes over the sound Any has come to: it needs pick "any". Nothing was changed.')
+      }
       const picked = args.pick !== undefined && args.pick !== 'any' ? slotOf(args.pick) : null
       // The slot that is picked may be the one being filled in this call.
       if (picked !== null && hand.sound(picked) === null && !(args.slot === args.pick && args.soundId !== undefined)) {
         fail(`The ${args.pick} slot of the hand is empty: there is no sound of that kind to deal. Put one in it (slot with soundId), or pick another. Nothing was changed.`)
+      }
+      if (args.slot !== undefined && args.held !== undefined && args.soundId === undefined && hand.sound(slotOf(args.slot)) === null) {
+        fail(`The ${args.slot} slot of the hand is empty, so there is nothing to hold. Nothing was changed.`)
       }
       if (args.slot !== undefined) {
         const slot = slotOf(args.slot)
         if (args.soundId !== undefined && !hand.put(slot, args.soundId)) {
           fail(`Sound ${args.soundId} is not one the page lists now, so it cannot go in the hand. Call list_sounds for the ones that are. Nothing was changed.`)
         }
-        if (args.held !== undefined) {
-          if (hand.sound(slot) === null) fail(`The ${args.slot} slot of the hand is empty, so there is nothing to hold.`)
-          hand.hold(slot, args.held)
-        }
+        if (args.held !== undefined) hand.hold(slot, args.held)
       }
       if (args.pick !== undefined) hand.pick(args.pick === 'any' ? 'any' : slotOf(args.pick))
-      if (args.skip) {
-        if (hand.snapshot.pick !== 'any') fail('skip passes over the sound Any has come to: it needs pick "any".')
-        hand.turn()
-      }
+      if (args.skip) hand.turn()
       await host.settle()
       return describeHand(host)
     },

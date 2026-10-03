@@ -431,8 +431,12 @@ export interface AgentHost {
   setInfoView(shown: boolean): void
   setBrowserShown(shown: boolean): void
   setBarOpen(open: boolean): void
-  /** Focus mode on or off: what the cell at the end of the tool row and Leave do. */
-  setFocus(on: boolean): void
+  /**
+   * Focus mode on or off: what the cell at the end of the tool row and Leave
+   * do. Leaving a mode the key entered gives the window back too, and the
+   * promise waits for that.
+   */
+  setFocus(on: boolean): void | Promise<void>
   /**
    * Asks for the whole screen, or gives it back. False where the browser
    * refuses: it gives the screen only on a press of the person's own.

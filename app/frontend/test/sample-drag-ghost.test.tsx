@@ -435,6 +435,27 @@ describe('a sound carried by a pointer held down', () => {
     expect(onPointerDrop).not.toHaveBeenCalled()
   })
 
+  it('is moved and let go only by the pointer that carries it', () => {
+    const onPointerDrop = vi.fn<(place: DropPlace | null) => void>()
+    showField({ dragged: { ...CARRIED, pointerId: 7 }, onPointerDrop })
+    const pointOf = (pointerId: number, type: 'pointermove' | 'pointerup' | 'pointercancel', clientX: number, clientY: number) =>
+      act(() => {
+        const event = new MouseEvent(type, { bubbles: true, clientX, clientY })
+        Object.defineProperty(event, 'pointerId', { value: pointerId })
+        document.body.dispatchEvent(event)
+      })
+    pointOf(7, 'pointermove', 266, 255)
+    expect(onField()!.dataset.start).toBe('8.5')
+    // A second finger, or the palm beside the pen: it moves nothing, and its lift lets nothing go.
+    pointOf(3, 'pointermove', 100, 529)
+    expect(onField()!.dataset.row).toBe('10')
+    pointOf(3, 'pointerup', 100, 529)
+    pointOf(3, 'pointercancel', 100, 529)
+    expect(onPointerDrop).not.toHaveBeenCalled()
+    pointOf(7, 'pointerup', 266, 255)
+    expect(onPointerDrop).toHaveBeenCalledExactlyOnceWith({ startSec: 8.5, row: 10 })
+  })
+
   it('is gone when the carry ends', () => {
     const view = showField({ dragged: CARRIED })
     point('pointermove', 266, 255)

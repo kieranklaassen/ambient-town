@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { findInfo } from '@kieranklaassen/live-mix/react'
 
 import { HAND_KINDS, type HandSound } from '@/pages/live/focus-hand'
-import FocusStrip, { CARRY_PX, FocusCell, HOLD_PRESS_MS, type HandSlot } from '@/pages/live/focus-strip'
+import FocusStrip, { CARRY_PX, FocusCell, HOLD_PRESS_MS, PRESS_OVER_MS, type HandSlot } from '@/pages/live/focus-strip'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
 import { SketchQuestion, type SketchBlank } from '@/pages/live/sketch-stroke'
 import type { Sketch } from '@/pages/live/sketches'
@@ -51,6 +51,7 @@ function strip(over: Partial<Props> = {}) {
     onPick: vi.fn<Props['onPick']>(),
     onHold: vi.fn<Props['onHold']>(),
     onCarry: vi.fn<Props['onCarry']>(),
+    onCarryEnd: vi.fn<NonNullable<Props['onCarryEnd']>>(),
     soundingId: null,
     readingId: null,
     playing: false,
@@ -143,7 +144,7 @@ describe('the hand bar', () => {
     expect(props.onCarry).not.toHaveBeenCalled()
   })
 
-  it('holds a slot from the cell beside it, with Alt, with the other button and with H', () => {
+  it('holds a slot from the cell beside it, with Alt and with the other button, and takes no letter for itself', () => {
     const { props } = strip()
     fireEvent.click(screen.getByTestId('hand-hold-pad'))
     expect(props.onHold).toHaveBeenLastCalledWith(1, true)
@@ -151,11 +152,32 @@ describe('the hand bar', () => {
     expect(props.onHold).toHaveBeenLastCalledWith(0, true)
     fireEvent.contextMenu(slot('texture'))
     expect(props.onHold).toHaveBeenLastCalledWith(2, true)
-    fireEvent.keyDown(slot('oneshot'), { key: 'h' })
-    expect(props.onHold).toHaveBeenLastCalledWith(3, true)
-    expect(props.onHold).toHaveBeenCalledTimes(4)
+    expect(props.onHold).toHaveBeenCalledTimes(3)
     // None of these is a pick.
     expect(props.onPick).not.toHaveBeenCalled()
+    // A letter pressed with a slot focused is the page's: H is a note while the keys play, and it goes on up to them.
+    const heard = vi.fn()
+    window.addEventListener('keydown', heard)
+    fireEvent.keyDown(slot('oneshot'), { key: 'h' })
+    window.removeEventListener('keydown', heard)
+    expect(heard).toHaveBeenCalledTimes(1)
+    expect(props.onHold).toHaveBeenCalledTimes(3)
+  })
+
+  it('has Any and the five slots as one choice of six', () => {
+    strip()
+    const group = screen.getByRole('radiogroup', { name: 'The hand' })
+    const radios = [...group.querySelectorAll('[role=radio]')]
+    expect(radios).toHaveLength(6)
+    expect(radios[0]).toBe(screen.getByTestId('hand-any'))
+    expect(radios.filter((radio) => radio.getAttribute('aria-checked') === 'true')).toEqual([screen.getByTestId('hand-any')])
+  })
+
+  it('says a held slot is held where it has no cell beside it to say so', () => {
+    const slots: HandSlot[] = SOUNDS.map((sound, index) => ({ sound, held: index === 0, colour: null }))
+    strip({ slots, compact: true })
+    expect(slot('drone').textContent).toContain('held')
+    expect(slot('pad').textContent).not.toContain('held')
   })
 
   it('lets go of a held slot the same ways, and says it is held', () => {
@@ -208,14 +230,54 @@ describe('the hand bar', () => {
     fireEvent.pointerMove(slot('melodic'), { ...TOUCH, clientX: 500 + CARRY_PX - 1, clientY: 20 })
     expect(props.onCarry).not.toHaveBeenCalled()
     fireEvent.pointerMove(slot('melodic'), { ...TOUCH, clientX: 500, clientY: 20 - CARRY_PX })
-    expect(props.onCarry).toHaveBeenCalledExactlyOnceWith(4)
+    expect(props.onCarry).toHaveBeenCalledExactlyOnceWith(4, TOUCH.pointerId)
     fireEvent.pointerMove(slot('melodic'), { ...TOUCH, clientX: 480, clientY: -60 })
     expect(props.onCarry).toHaveBeenCalledTimes(1)
     act(() => void vi.advanceTimersByTime(HOLD_PRESS_MS * 2))
+    expect(props.onCarryEnd).not.toHaveBeenCalled()
     fireEvent.pointerUp(slot('melodic'), { ...TOUCH, clientX: 480, clientY: -60 })
+    // The lift ends the carry, whether or not the field heard of it.
+    expect(props.onCarryEnd).toHaveBeenCalledTimes(1)
     fireEvent.click(slot('melodic'))
     expect(props.onHold).not.toHaveBeenCalled()
     expect(props.onPick).not.toHaveBeenCalled()
+  })
+
+  it('ends a carry that is flicked and lifted at once, and one the browser takes away', () => {
+    const { props } = strip()
+    fireEvent.pointerDown(slot('pad'), { ...TOUCH, clientX: 200, clientY: 20 })
+    fireEvent.pointerMove(slot('pad'), { ...TOUCH, clientX: 200, clientY: 20 - CARRY_PX - 4 })
+    fireEvent.pointerUp(slot('pad'), { ...TOUCH, clientX: 200, clientY: 20 - CARRY_PX - 4 })
+    expect(props.onCarry).toHaveBeenCalledTimes(1)
+    expect(props.onCarryEnd).toHaveBeenCalledTimes(1)
+    fireEvent.pointerDown(slot('pad'), { ...TOUCH, clientX: 200, clientY: 20 })
+    fireEvent.pointerMove(slot('pad'), { ...TOUCH, clientX: 230, clientY: 20 })
+    fireEvent.pointerCancel(slot('pad'), TOUCH)
+    expect(props.onCarryEnd).toHaveBeenCalledTimes(2)
+    // A press that carried nothing ends no carry.
+    fireEvent.pointerDown(slot('pad'), { ...MOUSE, clientX: 200, clientY: 20 })
+    fireEvent.pointerUp(slot('pad'), { ...MOUSE, clientX: 200, clientY: 20 })
+    expect(props.onCarryEnd).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets a press go once its click could no longer come: the next click and right click are their own', () => {
+    vi.useFakeTimers()
+    const { props } = strip()
+    // A carry with a finger is followed by no click.
+    fireEvent.pointerDown(slot('pad'), { ...TOUCH, clientX: 200, clientY: 20 })
+    fireEvent.pointerMove(slot('pad'), { ...TOUCH, clientX: 200, clientY: -40 })
+    fireEvent.pointerUp(slot('pad'), { ...TOUCH, clientX: 200, clientY: -40 })
+    act(() => void vi.advanceTimersByTime(PRESS_OVER_MS + 10))
+    // Enter on a slot is a click with no press before it.
+    fireEvent.click(slot('pad'))
+    expect(props.onPick).toHaveBeenCalledExactlyOnceWith(1)
+    fireEvent.pointerDown(slot('drone'), { ...TOUCH, clientX: 100, clientY: 20 })
+    fireEvent.pointerMove(slot('drone'), { ...TOUCH, clientX: 100, clientY: -40 })
+    fireEvent.pointerUp(slot('drone'), { ...TOUCH, clientX: 100, clientY: -40 })
+    act(() => void vi.advanceTimersByTime(PRESS_OVER_MS + 10))
+    fireEvent.contextMenu(slot('drone'))
+    fireEvent.contextMenu(slot('drone'))
+    expect(props.onHold).toHaveBeenCalledTimes(2)
   })
 
   it('has an empty slot that takes no press, and says there is none of its kind', () => {

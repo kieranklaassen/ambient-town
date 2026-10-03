@@ -23,6 +23,8 @@ export interface FocusMode {
   canFullScreen: boolean
   /** Asks for the whole screen, or gives it back. Resolves false where the browser refuses. */
   setFullScreen: (on: boolean) => Promise<boolean>
+  /** Resolves once the browser has done whatever the screen was last asked to do. */
+  settled: () => Promise<void>
   /** The key was pressed: once is full screen, twice quickly is focus mode (`focus-keys.ts`). */
   pressKey: () => void
 }
@@ -44,6 +46,9 @@ export function useFocusMode(storage: StorageLike | null, screen?: FullScreen): 
   const onRef = useRef(on)
   // What the screen was last asked to be, until the browser has answered: the same reason.
   const askedRef = useRef<boolean | null>(null)
+  // The ask the browser is still doing. Entering takes it a moment (an animation, on a Mac), and it will not
+  // give the screen back while it is still taking it: the next ask waits for this one.
+  const pendingRef = useRef<Promise<boolean> | null>(null)
 
   const isFullScreen = useSyncExternalStore(
     useCallback((listener: () => void) => fullScreen.watch(listener), [fullScreen]),
@@ -52,16 +57,25 @@ export function useFocusMode(storage: StorageLike | null, screen?: FullScreen): 
   )
 
   const setFullScreen = useCallback(
-    async (next: boolean) => {
+    (next: boolean) => {
       askedRef.current = next
-      try {
-        return await fullScreen.set(next)
-      } finally {
+      const before = pendingRef.current
+      // With nothing under way it is asked at once, inside the press that asks: a browser wants that.
+      const ask: Promise<boolean> = (before ? before.then(() => fullScreen.set(next)) : fullScreen.set(next)).catch(
+        () => false,
+      )
+      pendingRef.current = ask
+      return ask.finally(() => {
+        if (pendingRef.current !== ask) return
+        pendingRef.current = null
         askedRef.current = null
-      }
+      })
     },
     [fullScreen],
   )
+  const settled = useCallback(async () => {
+    while (pendingRef.current) await pendingRef.current
+  }, [])
 
   const keep = useCallback(
     (next: boolean) => {
@@ -102,6 +116,7 @@ export function useFocusMode(storage: StorageLike | null, screen?: FullScreen): 
     fullScreen: isFullScreen,
     canFullScreen: fullScreen.supported(),
     setFullScreen,
+    settled,
     pressKey: useCallback(() => keysRef.current?.press(), []),
   }
 }

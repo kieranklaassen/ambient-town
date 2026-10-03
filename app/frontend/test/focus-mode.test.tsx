@@ -55,6 +55,35 @@ function fakeScreen({ supported = true, refuses = false } = {}) {
   return screen
 }
 
+/** A screen that takes `ms` to be entered, as a Mac animates it, and will not be left until it has been. */
+function slowScreen(ms: number) {
+  let on = false
+  const listeners = new Set<() => void>()
+  const screen: FullScreen & { asked: boolean[] } = {
+    asked: [],
+    supported: () => true,
+    on: () => on,
+    set: async (next) => {
+      screen.asked.push(next)
+      if (next) {
+        if (on) return true
+        await new Promise((done) => setTimeout(done, ms))
+      } else if (!on) {
+        // Nothing to leave yet: a browser answers so while it is still entering.
+        return false
+      }
+      on = next
+      for (const listener of listeners) listener()
+      return true
+    },
+    watch: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  return screen
+}
+
 /** The screen is worked with a finger, or with a pointer. */
 function pointer(coarse: boolean) {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: coarse && query === '(pointer: coarse)' }))
@@ -193,6 +222,59 @@ describe('the key', () => {
     await settle()
     expect(result.current.on).toBe(false)
     expect(result.current.fullScreen).toBe(true)
+  })
+
+  it('gives the screen back though it is asked to while the browser is still taking it', async () => {
+    vi.useFakeTimers()
+    pointer(false)
+    const run = async (ms: number) => void (await act(async () => void (await vi.advanceTimersByTimeAsync(ms))))
+
+    // Twice into focus mode, and Leave 200 ms later, with the screen 800 ms on its way.
+    let screen = slowScreen(800)
+    let hook = renderHook(() => useFocusMode(memoryStorage(), screen))
+    act(() => hook.result.current.pressKey())
+    await run(100)
+    act(() => hook.result.current.pressKey())
+    await run(200)
+    act(() => hook.result.current.set(false))
+    await run(2000)
+    expect(hook.result.current.on).toBe(false)
+    expect(screen.on()).toBe(false)
+    expect(hook.result.current.fullScreen).toBe(false)
+    cleanup()
+
+    // Twice in, and twice out again before it has arrived.
+    screen = slowScreen(800)
+    hook = renderHook(() => useFocusMode(memoryStorage(), screen))
+    act(() => hook.result.current.pressKey())
+    await run(100)
+    act(() => hook.result.current.pressKey())
+    await run(400)
+    act(() => hook.result.current.pressKey())
+    await run(100)
+    act(() => hook.result.current.pressKey())
+    await run(2000)
+    expect(hook.result.current.on).toBe(false)
+    expect(screen.on()).toBe(false)
+    cleanup()
+
+    // Once in, and once more 420 ms later: out again.
+    screen = slowScreen(800)
+    hook = renderHook(() => useFocusMode(memoryStorage(), screen))
+    act(() => hook.result.current.pressKey())
+    await run(420)
+    act(() => hook.result.current.pressKey())
+    await run(2000)
+    expect(screen.on()).toBe(false)
+    // And whoever waits for the screen to settle is told when it has.
+    act(() => hook.result.current.pressKey())
+    let settled = false
+    void hook.result.current.settled().then(() => (settled = true))
+    await run(300)
+    expect(settled).toBe(false)
+    await run(600)
+    expect(settled).toBe(true)
+    expect(screen.on()).toBe(true)
   })
 
   it('where the page cannot have the screen, one press is focus mode and a quick second one is nothing more', async () => {

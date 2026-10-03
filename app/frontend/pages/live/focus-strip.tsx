@@ -36,7 +36,9 @@ interface FocusStripProps {
   onPick: (pick: HandPick) => void
   onHold: (slot: number, held: boolean) => void
   /** A slot's sound was taken hold of and carried off it: the field draws it from here, and takes it where it is let go. */
-  onCarry: (slot: number) => void
+  onCarry: (slot: number, pointerId: number) => void
+  /** The pointer that carried a slot's sound off was lifted or lost: whatever became of the sound, the carry is over. */
+  onCarryEnd?: () => void
   /** The sound being auditioned, and the one asked for and still being read. */
   soundingId: number | null
   readingId: number | null
@@ -66,6 +68,8 @@ interface FocusStripProps {
 export const HOLD_PRESS_MS = 500
 /** A pressed slot moved this far is being carried, not pressed. */
 export const CARRY_PX = 8
+/** How long after a lift the click that press makes may still come. */
+export const PRESS_OVER_MS = 400
 
 const FOCUS_TOOLS = PAINT_TOOLS.filter((entry) => entry.tool !== 'automate')
 
@@ -102,6 +106,8 @@ interface Press {
   timer: ReturnType<typeof setTimeout> | null
   /** The press has done something already (held the slot, carried its sound): the click that follows it is not a pick. */
   spent: boolean
+  /** It carried the slot's sound off. */
+  carried: boolean
 }
 
 export default function FocusStrip({
@@ -111,6 +117,7 @@ export default function FocusStrip({
   onPick,
   onHold,
   onCarry,
+  onCarryEnd,
   soundingId,
   readingId,
   playing,
@@ -150,7 +157,7 @@ export default function FocusStrip({
   function pressSlot(event: ReactPointerEvent<HTMLElement>, slot: number) {
     if (event.button !== 0 || !slots[slot]?.sound) return
     clearTimer()
-    const press: Press = { pointerId: event.pointerId, slot, x: event.clientX, y: event.clientY, timer: null, spent: false }
+    const press: Press = { pointerId: event.pointerId, slot, x: event.clientX, y: event.clientY, timer: null, spent: false, carried: false }
     // A mouse has its own way to hold (the cell beside the slot, Alt, the other button): only a finger or a pen waits.
     if (event.pointerType !== 'mouse') {
       press.timer = setTimeout(() => {
@@ -175,13 +182,22 @@ export default function FocusStrip({
     if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < CARRY_PX) return
     clearTimer()
     press.spent = true
-    onCarry(press.slot)
+    press.carried = true
+    onCarry(press.slot, press.pointerId)
   }
 
   function liftSlot(event: ReactPointerEvent) {
     const press = pressRef.current
     if (!press || press.pointerId !== event.pointerId) return
     clearTimer()
+    // The field hears of the lift first and takes the sound where it lands. A lift it could not hear (one that
+    // came before it had begun to listen, after a flick) still ends the carry here.
+    if (press.carried) onCarryEnd?.()
+    // The click this press makes follows the lift at once, where there is one. After that the press is over:
+    // left standing, it would take the next click or right click for its own.
+    setTimeout(() => {
+      if (pressRef.current === press) pressRef.current = null
+    }, PRESS_OVER_MS)
   }
 
   function clickSlot(event: { altKey: boolean }, slot: number) {
@@ -240,33 +256,34 @@ export default function FocusStrip({
             {playing ? <path d="M1.5 1.5H8.5V8.5H1.5Z" /> : <path d="M2 1L9 5L2 9Z" />}
           </svg>
         </button>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={pick === 'any'}
-          onClick={() => onPick('any')}
-          title={
-            pick === 'any'
-              ? 'Any is the brush: each stroke is the next sound of the hand. Press again to skip one'
-              : 'Draw with the whole hand: each stroke is the next of its sounds'
-          }
-          className={`al-cell al-hand__square al-hand__gap ${pick === 'any' ? 'al-cell--on al-cell--here' : ''}`}
-          data-testid="hand-any"
-          {...infoProps(
-            'Any',
-            infoText(
-              'Draws with the whole hand: each stroke is the next of its five sounds, in an order drawn by lot, and every sound has its turn before one comes round again. The slot that is next is marked along its top.',
-              pick === 'any'
-                ? nextSound
-                  ? `Next: ${nextSound.name}. A press here skips to the one after it.`
-                  : 'The hand is empty, so there is nothing to draw with.'
-                : 'A press on one slot draws with that sound alone.',
-            ),
-          )}
-        >
-          Any
-        </button>
+        {/* One choice of six: Any, or one of the five slots. */}
         <div className="al-hand__slots" role="radiogroup" aria-label="The hand">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={pick === 'any'}
+            onClick={() => onPick('any')}
+            title={
+              pick === 'any'
+                ? 'Any is the brush: each stroke is the next sound of the hand. Press again to skip one'
+                : 'Draw with the whole hand: each stroke is the next of its sounds'
+            }
+            className={`al-cell al-hand__square al-hand__gap ${pick === 'any' ? 'al-cell--on al-cell--here' : ''}`}
+            data-testid="hand-any"
+            {...infoProps(
+              'Any',
+              infoText(
+                'Draws with the whole hand: each stroke is the next of its five sounds, in an order drawn by lot, and every sound has its turn before one comes round again. The slot that is next is marked along its top.',
+                pick === 'any'
+                  ? nextSound
+                    ? `Next: ${nextSound.name}. A press here skips to the one after it.`
+                    : 'The hand is empty, so there is nothing to draw with.'
+                  : 'A press on one slot draws with that sound alone.',
+              ),
+            )}
+          >
+            Any
+          </button>
           {HAND_KINDS.map((kind, slot) => {
             const { sound, held } = slots[slot] ?? { sound: null, held: false, colour: null }
             const colour = slots[slot]?.colour ?? null
@@ -297,12 +314,6 @@ export default function FocusStrip({
                     }
                     if (sound) toggleHold(slot)
                   }}
-                  onKeyDown={(event) => {
-                    if (event.key.toLowerCase() === 'h' && !event.metaKey && !event.ctrlKey && sound) {
-                      event.stopPropagation()
-                      toggleHold(slot)
-                    }
-                  }}
                   title={
                     sound
                       ? `${label}: ${sound.name}. Press to draw with it and hear it; drag it onto the field to lay it`
@@ -325,7 +336,7 @@ export default function FocusStrip({
                         (held
                           ? 'It is held: Deal leaves it where it is.'
                           : 'Held down with a finger or a pen for half a second, it is held, and Deal leaves it where it is.'),
-                      sound && keysLine('H, with the slot focused, holds it'),
+                      sound && !compact && 'The cell beside it holds it too, as do Alt and a click, and the other mouse button.',
                     ),
                   )}
                 >
@@ -338,6 +349,7 @@ export default function FocusStrip({
                     {held && compact && <span aria-hidden="true" className="al-hand__pin" />}
                   </span>
                   <span className="al-hand__name">{sound?.name ?? 'None'}</span>
+                  {held && compact && <span className="sr-only">, held</span>}
                 </button>
                 {!compact && (
                   <button

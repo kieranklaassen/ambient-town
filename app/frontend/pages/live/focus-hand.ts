@@ -5,9 +5,11 @@
 // and one press deals five others.
 //
 // Each kind goes through every sound it has before one comes round again (a
-// shuffled bag per kind, by the hand's seed), so pressing Deal is a walk
-// through the whole library and not the same few favourites of chance. A
-// slot that is held keeps its sound while the others are dealt.
+// ring per kind, in an order drawn by the hand's seed), so pressing Deal is a
+// walk through the whole library and not the same few favourites of chance.
+// A sound's place in the ring is its own lot, so a sound that is made later
+// takes a place among the others and moves none of them. A slot that is held
+// keeps its sound while the others are dealt.
 //
 // The hand belongs to this browser, as the brush does: it is no part of the
 // piece, it is not saved with it and it is no undo step.
@@ -42,8 +44,8 @@ export type HandPick = number | 'any'
 export interface HandState {
   /** What the lots are drawn by. A new seed is a new order for every kind. */
   seed: number
-  /** How many times each slot has been dealt: how far into its kind's bag it is. */
-  turns: readonly number[]
+  /** The sound each slot was last dealt, by id: where the slot stands in its kind's ring. Null before its first. */
+  dealt: readonly (number | null)[]
   /** The sound in each slot, by id; null where there is no sound of its kind. */
   ids: readonly (number | null)[]
   /** The slots Deal leaves alone. */
@@ -60,7 +62,7 @@ const NONE: readonly null[] = HAND_KINDS.map(() => null)
 export function emptyHand(seed: number): HandState {
   return {
     seed: seed >>> 0,
-    turns: HAND_KINDS.map(() => 0),
+    dealt: NONE,
     ids: NONE,
     held: HAND_KINDS.map(() => false),
     pick: 'any',
@@ -79,37 +81,59 @@ function drawn<T>(list: readonly T[], seed: number, ...parts: (string | number)[
   return order
 }
 
+/** A sound's lot among its kind: where it stands in the ring, whatever else is in it. */
+function lot(seed: number, kind: HandKind, id: number): number {
+  return seededRandom(seed, 'hand', kind, id)()
+}
+
+/** Whether lot `a` of sound `aId` comes after lot `b` of sound `bId` in the ring. */
+const after = (a: number, aId: number, b: number, bId: number): boolean => a > b || (a === b && aId > bId)
+
 /**
- * The sounds of one slot's kind, in the order that slot is dealt them. The
- * sounds are put in order of their ids first, so the bag is the same however
- * the page happened to list them.
+ * The sounds of one slot's kind, in the order that slot is dealt them: by
+ * each sound's own lot, so the order is the same however the page happened to
+ * list them, and a sound added later stands among the others and moves none.
  */
 export function bagOf(sounds: readonly HandSound[], slot: number, seed: number): HandSound[] {
   const kind = HAND_KINDS[slot]
-  const ofKind = sounds.filter((sound) => sound.kind === kind).sort((a, b) => a.id - b.id)
-  return drawn(ofKind, seed, 'hand', kind)
+  return sounds
+    .filter((sound) => sound.kind === kind)
+    .map((sound) => ({ sound, at: lot(seed, kind, sound.id) }))
+    .sort((a, b) => (after(a.at, a.sound.id, b.at, b.sound.id) ? 1 : -1))
+    .map((entry) => entry.sound)
 }
 
-function at<T>(list: readonly T[], index: number): T | null {
-  if (list.length === 0) return null
-  return list[((index % list.length) + list.length) % list.length]
+/**
+ * The sound that follows `from` in a slot's ring: the first whose lot comes
+ * after its lot, and round to the first of all. `from` need not be in the
+ * ring any more (a made sound that was deleted): its lot still says where the
+ * slot stood. With no `from`, the ring's first.
+ */
+function following(bag: readonly HandSound[], slot: number, seed: number, from: number | null): HandSound | null {
+  if (bag.length === 0) return null
+  if (from === null) return bag[0]
+  const kind = HAND_KINDS[slot]
+  const stood = lot(seed, kind, from)
+  return bag.find((sound) => after(lot(seed, kind, sound.id), sound.id, stood, from)) ?? bag[0]
 }
 
 /**
  * The hand with every slot that has no sound, or whose sound is no longer
- * listed, given the one its turn names. Slots that have a sound keep it:
+ * listed, given the next of its ring. Slots that have a sound keep it:
  * this is what the page calls whenever its sounds change.
  */
 export function fillHand(state: HandState, sounds: readonly HandSound[]): HandState {
   const listed = new Set(sounds.map((sound) => sound.id))
   let changed = false
+  const dealt = [...state.dealt]
   const ids = state.ids.map((id, slot) => {
     if (id !== null && listed.has(id)) return id
-    const next = at(bagOf(sounds, slot, state.seed), state.turns[slot])?.id ?? null
+    const next = following(bagOf(sounds, slot, state.seed), slot, state.seed, dealt[slot])?.id ?? null
+    if (next !== null) dealt[slot] = next
     if (next !== id) changed = true
     return next
   })
-  return changed ? { ...state, ids } : state
+  return changed ? { ...state, dealt, ids } : state
 }
 
 /**
@@ -117,7 +141,7 @@ export function fillHand(state: HandState, sounds: readonly HandSound[]): HandSt
  * kind. A kind with one sound keeps it, and one with none stays empty.
  */
 export function dealHand(state: HandState, sounds: readonly HandSound[]): HandState {
-  const turns = [...state.turns]
+  const dealt = [...state.dealt]
   const ids = [...state.ids]
   for (let slot = 0; slot < HAND_SIZE; slot += 1) {
     if (state.held[slot]) continue
@@ -126,12 +150,12 @@ export function dealHand(state: HandState, sounds: readonly HandSound[]): HandSt
       ids[slot] = null
       continue
     }
-    turns[slot] += 1
-    // A sound put in the slot by hand may be the very one its turn comes to: the turn after it, then.
-    if (bag.length > 1 && at(bag, turns[slot])?.id === ids[slot]) turns[slot] += 1
-    ids[slot] = at(bag, turns[slot])?.id ?? null
+    let next = following(bag, slot, state.seed, dealt[slot])
+    // A sound put in the slot by hand may be the very one the ring comes to: the one after it, then.
+    if (next && bag.length > 1 && next.id === ids[slot]) next = following(bag, slot, state.seed, next.id)
+    dealt[slot] = ids[slot] = next?.id ?? null
   }
-  return { ...state, turns, ids }
+  return { ...state, dealt, ids }
 }
 
 /** The slots that have a sound. */
@@ -148,12 +172,15 @@ export function anySlot(state: HandState, stroke: number = state.strokes): numbe
   const filled = filledSlots(state)
   if (filled.length === 0) return null
   if (filled.length === 1) return filled[0]
-  const round = Math.floor(stroke / filled.length)
   const order = (index: number) => drawn(filled, state.seed, 'any', index)
+  // Two slots take turns: any other order of a round would play one of them twice running.
+  if (filled.length === 2) return order(0)[stroke % 2]
+  const round = Math.floor(stroke / filled.length)
   const now = order(round)
   if (round > 0) {
     const before = order(round - 1)
     // The round before ended on the slot this one would start with: this one starts with its second.
+    // (That swap is of a round's first two, so with three slots or more it never moves a round's last.)
     if (before[before.length - 1] === now[0]) [now[0], now[1]] = [now[1], now[0]]
   }
   return now[stroke % filled.length]
@@ -175,16 +202,19 @@ export function parseHand(raw: string | null | undefined): HandState | null {
   try {
     const stored: unknown = JSON.parse(raw)
     if (typeof stored !== 'object' || stored === null) return null
-    const { seed, turns, ids, held, pick, strokes } = stored as Record<string, unknown>
+    const { seed, dealt, ids, held, pick, strokes } = stored as Record<string, unknown>
     const whole = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0
     if (!whole(seed)) return null
-    if (!Array.isArray(turns) || turns.length !== HAND_SIZE || !turns.every(whole)) return null
-    if (!Array.isArray(ids) || ids.length !== HAND_SIZE || !ids.every((id) => id === null || whole(id))) return null
+    const slots = (value: unknown): value is (number | null)[] =>
+      Array.isArray(value) && value.length === HAND_SIZE && value.every((id) => id === null || whole(id))
+    if (!slots(ids)) return null
+    // A hand kept before the rings were: each slot stands where its sound is.
+    if (dealt !== undefined && !slots(dealt)) return null
     if (!Array.isArray(held) || held.length !== HAND_SIZE || !held.every((each) => typeof each === 'boolean')) return null
     return {
       seed,
-      turns: turns as number[],
-      ids: ids as (number | null)[],
+      dealt: dealt ?? ids,
+      ids,
       held: held as boolean[],
       pick: isPick(pick) ? pick : 'any',
       strokes: whole(strokes) ? strokes : 0,
@@ -276,9 +306,10 @@ export class Hand {
     return true
   }
 
-  /** A stroke was laid with Any: its round moves on. */
-  turn(): void {
-    this.set({ ...this.current, strokes: this.current.strokes + 1 })
+  /** A stroke was laid with Any: its round moves on. `by` -1 takes that back, for a stroke that turned out to be none. */
+  turn(by: 1 | -1 = 1): void {
+    const strokes = Math.max(0, this.current.strokes + by)
+    if (strokes !== this.current.strokes) this.set({ ...this.current, strokes })
   }
 
   private set(next: HandState): void {

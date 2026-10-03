@@ -158,3 +158,8 @@ export function scatterLine(laid: readonly SampleRegion[], again: boolean): stri
   const of = `${sounds} ${sounds === 1 ? 'sound' : 'sounds'}`
   return again ? `Thrown again: ${strokes} of ${of}` : `Scattered ${strokes} of ${of}. Scatter again throws them another way`
 }
+
+/** The last undo step of a list of them: a throw knows its own step by it. */
+export function lastOf(steps: readonly number[]): number | undefined {
+  return steps[steps.length - 1]
+}
