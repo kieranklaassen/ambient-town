@@ -640,6 +640,8 @@ export class PushScript {
       this.say(`${PUSH_BUTTON_NAMES[button]}: ${job.does}`)
       return
     }
+    // Any other button pressed while a hold is down is what the hold was for: letting it go does nothing more.
+    this.held.forEach((_used, other) => this.held.set(other, true))
     if (job.hold) {
       this.held.set(button, false)
       this.heldSince.set(button, this.now())
