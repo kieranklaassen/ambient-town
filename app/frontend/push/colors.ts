@@ -30,6 +30,12 @@ export const PUSH_LED_COLORS = {
   recordReady: { r: 56, g: 0, b: 0 },
   warm: { r: 255, g: 120, b: 0 },
   solo: { r: 0, g: 110, b: 255 },
+  /** On the field: something played and not yet kept, waiting where Keep would lay it. */
+  ghost: { r: 60, g: 28, b: 0 },
+  /** On the field: the column the playhead is in, where nothing is painted. */
+  cursor: { r: 16, g: 18, b: 17 },
+  /** On the field: that column while a take is being recorded. */
+  cursorRecord: { r: 40, g: 0, b: 0 },
   // The six brush colours, for the sounds on the field: one that is chosen, and the rest.
   brush1: { r: 0, g: 200, b: 170 },
   brush2: { r: 0, g: 110, b: 255 },

@@ -80,6 +80,14 @@ describe('the Push block', () => {
     // Note on the Push itself goes back to notes, and the panel shows it.
     act(() => push.tap('note'))
     expect(screen.getByTestId('push-pads-notes').getAttribute('aria-pressed')).toBe('true')
+
+    // The field on the pads, from the block and from Session on the device.
+    await click('push-pads-field')
+    expect(connection.status().settings.pads).toBe('field')
+    expect(screen.getByTestId('push-pads-field').getAttribute('aria-pressed')).toBe('true')
+    await click('push-pads-notes')
+    act(() => push.tap('session'))
+    expect(screen.getByTestId('push-pads-field').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('says why there is no Push to connect', async () => {

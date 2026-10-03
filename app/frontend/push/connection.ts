@@ -28,7 +28,7 @@ import {
 import { PUSH_LED_COLORS } from './colors'
 import { DEFAULT_PUSH_SETTINGS, pushSettingsFrom, type PushScreen, type PushSettings } from './model'
 import { drawPushScreen, PUSH_SCREEN_FONT, type PushCanvas } from './screen'
-import { PushScript, type PushScriptHost } from './script'
+import { PushScript, type PushButtonReading, type PushScriptHost } from './script'
 
 export type PushLink = 'off' | 'connecting' | 'on'
 
@@ -60,6 +60,8 @@ export interface PushControl {
   set(patch: Partial<PushSettings>): void
   /** What the display shows now; null while no Push is connected. */
   readonly screen: PushScreen | null
+  /** Every button of the connected device: what it does as the page stands, and whether it is lit. Empty with no Push. */
+  buttons(): PushButtonReading[]
   /** One pass now instead of at the next tick: the device and `screen` are as the page stands. */
   frame(): void
 }
@@ -420,6 +422,10 @@ export class PushConnection implements PushControl {
     const settings = pushSettingsFrom({ ...this.current.settings, ...patch })
     this.update({ settings })
     this.store()
+  }
+
+  buttons(): PushButtonReading[] {
+    return this.script?.describe() ?? []
   }
 
   private start(): void {

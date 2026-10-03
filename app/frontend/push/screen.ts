@@ -62,8 +62,71 @@ function drawButton(context: PushCanvas, button: PushScreenButton | null, column
   context.fillText(fitText(context, button.label, COLUMN - inset - PAD), x + inset, y + ROW / 2 + 1)
 }
 
+/** A name over as many lines as it needs, up to `most`, broken at spaces; the last line is cut where it runs out. */
+export function wrapText(
+  context: Pick<PushCanvas, 'measureText'>,
+  text: string,
+  width: number,
+  most: number,
+): string[] {
+  const lines: string[] = []
+  let line = ''
+  const words = text.split(/\s+/).filter(Boolean)
+  words.forEach((word, index) => {
+    const tried = line === '' ? word : `${line} ${word}`
+    if (line === '' || context.measureText(tried).width <= width) {
+      line = tried
+      return
+    }
+    if (lines.length === most - 1) {
+      // No line left for the rest: it goes on this one, to be cut.
+      line = [line, ...words.slice(index)].join(' ')
+      return
+    }
+    lines.push(line)
+    line = word
+  })
+  if (line !== '') lines.push(line)
+  // Everything after the last line was folded into it above; only that line can be too long.
+  return lines.slice(0, most).map((entry) => fitText(context, entry, width))
+}
+
+const ROW_LINE = 16
+const ROW_TOP = 74
+
+/** A row of a list: what it is in small letters, and its name over up to three lines. */
+function drawRow(context: PushCanvas, cell: PushScreenCell, column: number): void {
+  const x = column * COLUMN
+  const width = COLUMN - PAD * 2
+  if (cell.picked) {
+    // The cursor: the whole cell lifted, and a mark down its left edge.
+    context.fillStyle = C.panel
+    context.fillRect(x + 1, CELLS_TOP, COLUMN - 1, PROGRESS_Y - CELLS_TOP - PAD)
+    context.fillStyle = cell.color ?? C.accent
+    context.fillRect(x + 1, CELLS_TOP, 3, PROGRESS_Y - CELLS_TOP - PAD)
+  } else if (cell.color) {
+    context.fillStyle = cell.color
+    context.fillRect(x + PAD, LABEL_Y - 3, 6, 6)
+  }
+  context.textAlign = 'left'
+  context.textBaseline = 'middle'
+  context.font = font(11)
+  context.fillStyle = cell.touched ? C.text : C.dim
+  const inset = !cell.picked && cell.color ? 10 : 0
+  context.fillText(fitText(context, cell.label, width - inset), x + PAD + inset, LABEL_Y)
+  context.font = font(14)
+  context.fillStyle = cell.picked ? C.text : C.muted
+  wrapText(context, cell.value, width, 3).forEach((line, index) => {
+    context.fillText(line, x + PAD, ROW_TOP + index * ROW_LINE)
+  })
+}
+
 function drawCell(context: PushCanvas, cell: PushScreenCell | null, column: number): void {
   if (!cell) return
+  if (cell.row) {
+    drawRow(context, cell, column)
+    return
+  }
   const x = column * COLUMN
   const width = COLUMN - PAD * 2
   context.textAlign = 'left'
@@ -106,13 +169,20 @@ export function drawPushScreen(context: PushCanvas, screen: PushScreen): void {
 
   context.textBaseline = 'middle'
   context.font = font(12)
-  context.textAlign = 'right'
-  context.fillStyle = C.dim
-  const status = fitText(context, screen.status, PUSH_DISPLAY_WIDTH / 2 - PAD)
-  context.fillText(status, PUSH_DISPLAY_WIDTH - PAD, TITLE_Y)
-  context.textAlign = 'left'
-  context.fillStyle = C.text
-  context.fillText(fitText(context, screen.title, PUSH_DISPLAY_WIDTH / 2 - PAD * 2), PAD, TITLE_Y)
+  if (screen.message) {
+    // What a press came to, or what one would do: the whole line, in the accent, for as long as it is said.
+    context.textAlign = 'left'
+    context.fillStyle = C.accent
+    context.fillText(fitText(context, screen.message, PUSH_DISPLAY_WIDTH - PAD * 2), PAD, TITLE_Y)
+  } else {
+    context.textAlign = 'right'
+    context.fillStyle = C.dim
+    const status = fitText(context, screen.status, PUSH_DISPLAY_WIDTH / 2 - PAD)
+    context.fillText(status, PUSH_DISPLAY_WIDTH - PAD, TITLE_Y)
+    context.textAlign = 'left'
+    context.fillStyle = C.text
+    context.fillText(fitText(context, screen.title, PUSH_DISPLAY_WIDTH / 2 - PAD * 2), PAD, TITLE_Y)
+  }
 
   screen.cells.forEach((cell, column) => drawCell(context, cell, column))
 

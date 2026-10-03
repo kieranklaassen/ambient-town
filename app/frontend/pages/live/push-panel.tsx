@@ -12,10 +12,11 @@ interface PushPanelProps {
   status: PushStatus
 }
 
-const PAD_LABELS: Record<PushPadMode, string> = { notes: 'Notes', chords: 'Chords' }
+const PAD_LABELS: Record<PushPadMode, string> = { notes: 'Notes', chords: 'Chords', field: 'Field' }
 const PAD_TITLES: Record<PushPadMode, string> = {
   notes: 'The pads play notes in the key of the arrangement',
   chords: 'The upper pads swap and pick the four chords; the lower ones play notes',
+  field: 'The pads show the field: a press selects a stroke, paints the brush or keeps what was played',
 }
 /** What the info view says each choice makes of the pads. */
 const PAD_INFO: Record<PushPadMode, string> = {
@@ -23,6 +24,8 @@ const PAD_INFO: Record<PushPadMode, string> = {
     'All 64 pads play the instrument in the key of the arrangement, rows a fourth apart, with the notes of the scale lit. The Note button on the Push does the same.',
   chords:
     'The upper four rows become the chord grid: a row for each of the four chords, a pad for each chord of the key, as in the Chords block. The lower four rows stay notes, and the Push display turns to its Chords page.',
+  field:
+    'The 64 pads become the field: the whole piece across the eight columns, the room from front (top) to back down the eight rows. A stroke lights its pads in its sound\'s colour, and the playhead runs across. A press selects the stroke under a pad, paints the brush where the pad is empty, or keeps what was played and waits there. The Session button on the Push does the same.',
 }
 
 /** The panel's copy of the display is drawn at half size: sharp at the width it has here. */
@@ -32,7 +35,7 @@ const MIRROR_HEIGHT = PUSH_DISPLAY_HEIGHT / 2
 /**
  * An Ableton Push 2 or 3 as a note source and control surface: connect it,
  * see what its display shows, and say what its pads are. Everything else is
- * done on the device.
+ * done on the device, where every button has a job (docs/push.md).
  */
 export default function PushPanel({ enabled, connection, status }: PushPanelProps) {
   const mirrorRef = useRef<HTMLCanvasElement | null>(null)

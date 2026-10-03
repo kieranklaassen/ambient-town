@@ -1024,13 +1024,16 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push(`save take ${sampleId}`)
       return takes.some((take) => take.id === sampleId)
     },
-    exportAudio: async (settings = {}) => {
+    setExportSettings: (settings) => {
       if (settings.passes !== undefined) page.exportPasses = settings.passes
       if (settings.format !== undefined) page.exportFormat = settings.format
       if (settings.shape !== undefined) page.exportShape = settings.shape
       if (settings.fadeSec !== undefined) page.exportFadeSec = settings.fadeSec
       if (settings.fadeIn !== undefined) page.exportFadeIn = settings.fadeIn
       if (settings.fadeInSec !== undefined) page.exportFadeInSec = settings.fadeInSec
+    },
+    exportAudio: async (settings = {}) => {
+      host.setExportSettings(settings)
       const kind = [
         page.exportFormat === 'wav' ? '' : page.exportFormat,
         page.exportShape === 'loop' ? 'loop' : '',

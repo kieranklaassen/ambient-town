@@ -168,10 +168,16 @@ describe('the transport and the field', () => {
     expect(host.page.playheadSec).toBe(32)
   })
 
-  it('moves the playhead with the tempo encoder on Push 2', async () => {
-    const { push, host } = await rig({ model: 2 })
+  it('sets the tempo with the tempo encoder, a beat a minute a click, and leaves the playhead alone', async () => {
+    const { push, host, script } = await rig({ model: 2 })
     push.turn('tempo', 4)
-    expect(host.page.playheadSec).toBe(2)
+    expect(host.arrangement.bpm).toBe(124)
+    expect(host.page.playheadSec).toBe(0)
+    expect(script.render()?.message).toBe('Tempo 124 bpm')
+    push.turn('tempo', -500)
+    expect(host.arrangement.bpm).toBe(40)
+    host.arrangement.undo()
+    host.arrangement.undo()
   })
 
   it('records with Record', async () => {
@@ -241,7 +247,7 @@ describe('the device page', () => {
     ])
     expect(screen?.top[0]?.on).toBe(true)
     expect(screen?.bottom[0]?.on).toBe(true)
-    expect(screen?.status).toBe('C Major · Stopped')
+    expect(screen?.status).toBe('C Major · 120 bpm · Stopped')
     expect(push.button('upper1').color).not.toBe(0)
     expect(push.button('upper3').color).toBe(0)
     expect(push.button('device').color).toBe(127)
@@ -329,7 +335,8 @@ describe('the device page', () => {
     expect(screen?.top[2]?.label).toBe('Tape Echo')
     push.tap('upper3')
     const shown = script.render()
-    expect(shown?.title).toBe('Master · Tape Echo · 1/2')
+    // The preset its knobs are on is said with it.
+    expect(shown?.title).toMatch(/^Master · Tape Echo( · [^·]+)? · 1\/2$/)
     expect(shown?.bottom[7]).toMatchObject({ label: 'On', on: true })
     // The echo went in front of the limiter, which stays last.
     expect(screen?.top[3]?.label).toBe('Ambient Limiter')
@@ -347,9 +354,14 @@ describe('the device page', () => {
     expect(theEcho().getParam('time')).toBe(before)
     // The second bank, and the effect's switch.
     push.tap('pageRight')
-    expect(script.render()?.title).toBe('Master · Tape Echo · 2/2')
+    expect(script.render()?.title).toMatch(/^Master · Tape Echo( · [^·]+)? · 2\/2$/)
+    // Past its last eight is the device after it in the chain, and Page left comes back.
     push.tap('pageRight')
-    expect(script.render()?.title).toBe('Master · Tape Echo · 2/2')
+    expect(script.render()?.title).toMatch(/^Master · Ambient Limiter/)
+    push.tap('pageRight')
+    expect(script.render()?.message).toBe('Nothing after these')
+    push.tap('pageLeft')
+    expect(script.render()?.title).toMatch(/^Master · Tape Echo( · [^·]+)? · 2\/2$/)
     push.tap('lower8')
     await engine.whenRendered()
     expect(script.render()?.bottom[7]).toMatchObject({ label: 'Off', on: false })
@@ -448,9 +460,9 @@ describe('the mix page', () => {
 })
 
 describe('the chords', () => {
-  it('put the chord grid on the top four rows with Session, and keep notes below', async () => {
+  it('put the chord grid on the top four rows with a second press of Note, and keep notes below', async () => {
     const { push, host, script } = await rig()
-    push.tap('session')
+    push.tap('note')
     expect(script.settings).toMatchObject({ pads: 'chords', page: 'chords' })
     script.render()
     // I, iii, vi, IV: the first place plays the home chord, in the middle of the ring.
@@ -479,7 +491,7 @@ describe('the chords', () => {
 
   it('plays, holds and edits the loop from the display', async () => {
     const { push, host, script } = await rig()
-    push.tap('clip')
+    push.tap('note')
     const screen = script.render()
     expect(screen?.title).toBe('Chords · C major')
     expect(screen?.top.slice(0, 5).map((button) => button?.label)).toEqual([
@@ -614,6 +626,10 @@ describe('on a Push 2', () => {
     push.tap('play')
     expect(host.log).toEqual(['note on 36', 'note off 36'])
     expect(host.page.transport).toBe('playing')
-    expect(push.button('browse').color).toBe(0)
+    // Browse is a Push 2 button, and it has a job there.
+    script.render()
+    expect(push.button('browse').color).not.toBe(0)
+    push.tap('browse')
+    expect(script.settings.page).toBe('browse')
   })
 })

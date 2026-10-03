@@ -59,7 +59,9 @@ describe('get_push', () => {
       layout: 'in-key',
       octave: 2,
       accent: false,
+      beatLight: false,
       display: null,
+      buttons: [],
     })
   })
 
@@ -110,9 +112,62 @@ describe('set_push', () => {
     const set = await ok(host, 'set_push', { connected: true, pads: 'chords', page: 'chords', accent: true })
     expect(set).toMatchObject({ connected: true, pads: 'chords', page: 'chords', layout: 'chromatic', octave: 3, accent: true })
     expect(set.display.title).toMatch(/^Chords/)
-    // The device shows it: Session and Accent are lit.
-    expect(push.button('session').color).not.toBe(0)
-    expect(push.button('accent').color).not.toBe(0)
+    // The device shows it: Note and Accent are lit.
+    expect(push.button('note').color).toBe(127)
+    expect(push.button('accent').color).toBe(127)
+  })
+
+  it('puts the paint field on the pads and shows any page of the display', async () => {
+    const { host, push } = await rig()
+    const set = await ok(host, 'set_push', { connected: true, pads: 'field', page: 'piece', beat: true })
+    expect(set).toMatchObject({ pads: 'field', page: 'piece', beatLight: true })
+    expect(set.display.title).toMatch(/^Piece · 120 bpm · 16 bars/)
+    expect(set.display.encoders[0]).toEqual({ name: 'Tempo', value: '120 bpm' })
+    expect(push.button('session').color).toBe(127)
+    // The field is empty and the playhead at the start: no pad is lit.
+    expect(push.pad(0, 0).color).toBe(0)
+    for (const page of ['stroke', 'browse', 'setup', 'sets', 'export'] as const) {
+      const shown = await ok(host, 'set_push', { page })
+      expect(shown.page).toBe(page)
+      expect(shown.display.title.length).toBeGreaterThan(0)
+    }
+    // A list shows its rows where the encoders' values are.
+    const browse = await ok(host, 'set_push', { page: 'browse' })
+    expect(browse.display.title).toMatch(/^Sounds · Factory/)
+    expect(browse.display.encoders[0].value.length).toBeGreaterThan(0)
+  })
+
+  it('dims the lights of the device', async () => {
+    const { host, push, tick } = await rig()
+    await ok(host, 'set_push', { connected: true })
+    const full = push.ledBrightness
+    await ok(host, 'set_push', { ledBrightness: 0.3, displayBrightness: 0.5 })
+    tick()
+    expect(push.ledBrightness).toBeLessThan(full)
+    expect(await refused(host, 'set_push', { ledBrightness: 4 })).toMatch(/ledBrightness/)
+  })
+
+  it('reads what every button of the device does as the page stands, and whether it is lit', async () => {
+    const { host } = await rig()
+    const { buttons } = await ok(host, 'set_push', { connected: true })
+    const play = buttons.find((button: Result) => button.name === 'Play')
+    expect(play).toEqual({
+      name: 'Play',
+      does: 'Plays and stops. With Shift, pauses and goes on from where it is',
+      lit: true,
+    })
+    // A Push 3: its own buttons are among them, and each says something.
+    expect(buttons.map((button: Result) => button.name)).toEqual(
+      expect.arrayContaining(['Capture', 'Sets', 'Save', 'Learn', 'Lock', 'Jog press', 'Scene 8', 'Upper 1']),
+    )
+    expect(buttons.every((button: Result) => button.does.length > 12)).toBe(true)
+    // Nothing is selected: Quantize has nothing to move, and its light is off.
+    expect(buttons.find((button: Result) => button.name === 'Quantize').lit).toBe(false)
+    // What a button does follows the page: with the field on the pads the Octave buttons move a stroke.
+    const field = await ok(host, 'set_push', { pads: 'field' })
+    expect(field.buttons.find((button: Result) => button.name === 'Octave up').does).toBe(
+      'Moves the selected stroke a row nearer the front of the room',
+    )
   })
 
   it('takes the screen only once the person has allowed the device', async () => {
