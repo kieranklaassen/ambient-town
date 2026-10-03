@@ -201,6 +201,24 @@ describe('the key', () => {
     expect(result.current.fullScreen).toBe(false)
   })
 
+  it('calls off a press still waiting when the mode is entered another way', async () => {
+    vi.useFakeTimers()
+    pointer(false)
+    const screen = fakeScreen()
+    const { result } = renderHook(() => useFocusMode(memoryStorage(), screen))
+    await act(async () => void (await result.current.setFullScreen(true)))
+
+    act(() => void vi.advanceTimersByTime(5000))
+    act(() => result.current.pressKey())
+    act(() => result.current.set(true))
+    act(() => void vi.advanceTimersByTime(DOUBLE_PRESS_MS))
+    await settle()
+    expect(result.current.on).toBe(true)
+    // The press was waiting to give the window back: the Focus cell took the mode first.
+    expect(result.current.fullScreen).toBe(true)
+    expect(screen.asked).toEqual([true])
+  })
+
   it('leaves a screen that was full before the key was pressed twice as it was', async () => {
     vi.useFakeTimers()
     pointer(false)

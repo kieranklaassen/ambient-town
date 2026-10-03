@@ -24,7 +24,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | Mod+Shift+D | Duplicate Time | Duplicate the loop: the piece is twice as long, with everything painted again in the second half |
 | Delete | Delete | Remove the selected stroke or marker |
 | Mod+R | Rename | Name the selected marker, typed where it stands |
-| Mod+Z, Mod+Shift+Z, Ctrl+Y | Undo, redo | The same, and held they step on through the history. What they reach is listed under "What undo takes back" |
+| Mod+Z, Mod+Shift+Z, Ctrl+Y | Undo, redo | The same, and held they step on through the history. What they reach is listed under "What undo takes back". On a touch screen two fingers tapped together on the field undo and three redo (`docs/pencil.md`) |
 | Mod+N | New Live Set | A new session, after asking. A browser tab keeps this key for a new window: use File in the top bar there |
 | Mod+O | Open Live Set | Open a session: a file to pick in the desktop app, the list of sessions saved to your account in the Rails app |
 | Mod+S | Save Live Set | Save the session: over its file in the desktop app (asking where the first time), to your account when signed in. The app keeps the session by itself either way |

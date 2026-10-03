@@ -25,6 +25,8 @@ Once a pen has been seen, with the **Pencil** cell lit:
 | A finger | Tap the open field | Lets go of the selection and puts the playhead there, when the finger lifts |
 | A finger | Drag across the open field, zoomed in | Carries the loop along under it |
 | Two fingers | Pinch, or move together | Zooms the loop in and out around the place between them, and carries it along |
+| Two fingers | Tap together | Undo |
+| Three fingers | Tap together | Redo |
 | A finger | Hold a tool cell while the pen works | Lends the pen that tool until the finger lifts. A tap on the cell picks the tool as before |
 | The eraser end of a pen that has one | Tap or drag | Erases, as the Erase tool does, whatever tool is picked and whether or not Pencil is lit |
 
@@ -44,6 +46,27 @@ between them, so moving both carries the loop along. A second finger that
 lands later is no pinch: the first keeps what it is doing. When one of the two
 lifts, the other does nothing more until it lifts too, unless a finger comes
 back beside it, and then they pinch again.
+
+**Two fingers tapped together undo, and three redo**, as in a drawing app, on
+the open field or on strokes, with any tool. A tap is fingers that land
+within that quarter of a second, stay within 10 px of where they landed, and
+are all gone again within 400 ms of the first landing
+(`app/frontend/pages/live/finger-taps.ts`). Two that move are a pinch, two
+that stay are a hand at rest, four are nothing, and a finger the system takes
+back makes it no tap. A line says what the tap did ("Undo: Paint stroke",
+"Nothing to redo") for a couple of seconds: in the top bar, under it on a
+phone, and over the hand's bar in focus mode. The steps are the ones Mod+Z
+takes (`docs/shortcuts.md`).
+
+**A finger's press waits** when it would change the piece as it lands: the
+brush laying a stroke, the brush keeping a proposed stroke, the Automate tool
+adding a point. It may be the first of two, so it does nothing until it has
+moved 10 px, lifted, or been alone for the quarter of a second. Then it does
+what a mouse's press does at once. A tap with the brush therefore lays its
+sound when the finger lifts, and the brush sounds only under a finger that
+stays down. That is what lets a tap of two fingers leave the history alone:
+no stroke laid and taken back again, and nothing lost from redo. A mouse and
+a pen do not wait.
 
 **One finger** on the open field, where it would only put the playhead (the
 Select tool, or any tool with the pencil on), is heard when it lifts: a tap
@@ -72,13 +95,18 @@ A second finger never takes over a stroke the first one holds: landing with
 the first it makes a pinch, and the stroke goes back; landing later it is not
 heard.
 
+With Pencil lit, touches beside a pen at work are its hand and never a tap:
+not while the pen is down, not within 350 ms of its lifting, and not when the
+pen comes down between their landing and lifting.
+
 Two touches of a resting hand can land together and look like a pinch. They
 hold the view only once they have moved 8 px, and if the pen then comes down
 the view goes back to what it was before the pen's stroke begins.
 
 Any pointer the system takes back (`pointercancel`) undoes what it was doing:
 a stroke being painted goes, a stroke being dragged goes back, an eraser takes
-nothing.
+nothing. A painted stroke that goes this way, or because a second finger made
+a pinch of it, leaves no step on the history.
 
 ## The Pencil cell
 
@@ -117,4 +145,8 @@ is 0.5 of its range), whether the scratch is too easy or too hard to make
 what Safari sends while the pencil hovers, whether Safari leaves a pinch on
 the field to the page (the field asks it to with `touch-action: none`) or
 zooms the whole page as well, and whether a quarter of a second is the right
-measure of two fingers landing together.
+measure of two fingers landing together. For the taps: whether 400 ms and
+10 px make a tap easy to do and hard to do by accident, whether a palm laid
+down and lifted quickly is ever taken for one, and whether iPadOS keeps a tap
+of three fingers for itself (it has gestures of its own for three fingers
+where text is edited).

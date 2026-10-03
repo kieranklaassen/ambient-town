@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { browserFullScreen } from './full-screen'
 
 /** A document as a browser hands it over, with only what full screen needs. */
-function fakeDocument({ enabled = true, webkit = false, refuses = false } = {}) {
+function fakeDocument({ enabled = true, webkit = false, refuses = false, arrives = 0 } = {}) {
   const listeners = new Map<string, Set<() => void>>()
   // A browser sends the event under its own spelling only.
   const fire = () => {
@@ -21,10 +21,15 @@ function fakeDocument({ enabled = true, webkit = false, refuses = false } = {}) 
   const elementKey = webkit ? 'webkitFullscreenElement' : 'fullscreenElement'
   doc[webkit ? 'webkitFullscreenEnabled' : 'fullscreenEnabled'] = enabled
   doc[elementKey] = null
-  root[webkit ? 'webkitRequestFullscreen' : 'requestFullscreen'] = vi.fn(async () => {
-    if (refuses) throw new TypeError('Permissions check failed')
+  const enter = () => {
     doc[elementKey] = root
     fire()
+  }
+  root[webkit ? 'webkitRequestFullscreen' : 'requestFullscreen'] = vi.fn(async () => {
+    if (refuses) throw new TypeError('Permissions check failed')
+    // Safari's own ask answers before the screen has changed: it arrives `arrives` ms after.
+    if (arrives > 0) return void setTimeout(enter, arrives)
+    enter()
   })
   doc[webkit ? 'webkitExitFullscreen' : 'exitFullscreen'] = vi.fn(async () => {
     doc[elementKey] = null
@@ -49,6 +54,17 @@ describe('browserFullScreen', () => {
     expect(screen.supported()).toBe(true)
     expect(await screen.set(true)).toBe(true)
     expect(screen.on()).toBe(true)
+  })
+
+  it('waits for the screen to arrive, though the ask answered before it had', async () => {
+    const screen = browserFullScreen(fakeDocument({ webkit: true, arrives: 10 }), null)
+    const asking = screen.set(true)
+    expect(screen.on()).toBe(false)
+    expect(await asking).toBe(true)
+    expect(screen.on()).toBe(true)
+    // So the give-back that waited for that ask has a screen to give back.
+    expect(await screen.set(false)).toBe(true)
+    expect(screen.on()).toBe(false)
   })
 
   it('is not supported where the frame withholds it, and asks for nothing there', async () => {
