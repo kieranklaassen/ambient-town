@@ -230,6 +230,7 @@ import { useOpeningStart } from './use-opening-start'
 import { useStartPlugins } from './use-start-plugins'
 import { useSavedSessions } from './use-saved-sessions'
 import { useLiveShortcuts } from './use-live-shortcuts'
+import { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
@@ -244,6 +245,8 @@ interface LiveProps {
   agent?: AgentServer
   /** Who is signed in to the Rails app; null when nobody is, and absent in the static build. */
   account?: Account | null
+  /** Where the Rails app's Mac app is downloaded; null when it has none, and absent in the static build and the desktop app. */
+  desktopApp?: DesktopApp | null
 }
 
 function browserStorage(): StorageLike | null {
@@ -295,7 +298,7 @@ function OutputMeter({ live }: { live: boolean }) {
   )
 }
 
-export default function Live({ samples, agent: agentServer, account: servedAccount }: LiveProps) {
+export default function Live({ samples, agent: agentServer, account: servedAccount, desktopApp }: LiveProps) {
   const engineRef = useRef<LiveEngine | null>(null)
   // The Rails app is behind the page: there is somewhere to sign in and save. The static build has none.
   const [sessionServer] = useState(() => (agentServer !== undefined ? railsSessionServer() : null))
@@ -589,6 +592,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [chainAsked, setChainAsked] = useState(0)
   // The desktop app's plug-in host; null in a browser tab.
   const { host: pluginHost, state: pluginState } = usePluginHost(browserStorage())
+  // The way to the Mac app, for a browser tab only: the app itself, known by its plug-in host or its bridge, offers none.
+  const macApp = macAppDownload(desktopApp, pluginHost !== null || outsideAgent.desktop)
   // What the CPU panel calls a kind of device: the engine lists them by id.
   const pluginList = pluginState?.plugins
   const deviceName = useCallback(
@@ -2778,6 +2783,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       desktop: outsideAgent.desktop,
     },
     agentKey: agentKey.key ? (agentKey.key.status ?? 'looking') : null,
+    desktopApp: macApp,
   }
   const page: AgentHost = {
     server: agentServer !== undefined,
@@ -3377,6 +3383,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             scheme={scheme}
             onSchemeChange={changeScheme}
             onShortcuts={() => setShortcutsOpen(true)}
+            desktopApp={macApp}
             outsideAgent={outsideAgent}
             agentKey={agentKey.key ?? undefined}
             canClear={regions.length > 0}

@@ -208,6 +208,27 @@ describe('get_state', () => {
     expect(hints.some((hint: string) => hint.includes('lasts for this visit only'))).toBe(true)
   })
 
+  it('says where the Mac app is downloaded only where the site has one', async () => {
+    const host = createTestHost({ server: true })
+    // The static build, the desktop app and a site with nothing to download: the key is not there at all.
+    expect(await call(host, 'get_state')).not.toHaveProperty('desktopApp')
+
+    // With no page to read it against, the address is as the site gave it; one that is whole stays whole.
+    host.page.desktopApp = { url: '/download' }
+    expect((await call(host, 'get_state')).desktopApp).toEqual({ url: '/download' })
+    host.page.desktopApp = { url: 'https://ambient.example/download' }
+    expect((await call(host, 'get_state')).desktopApp).toEqual({ url: 'https://ambient.example/download' })
+
+    // On the page it is given in full, so it can be handed to the person as it is.
+    vi.stubGlobal('location', { href: 'https://ambient.example/live?tab=1' })
+    try {
+      host.page.desktopApp = { url: '/download' }
+      expect((await call(host, 'get_state')).desktopApp).toEqual({ url: 'https://ambient.example/download' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('changes nothing', async () => {
     const host = createTestHost()
     const before = JSON.stringify(host.page)

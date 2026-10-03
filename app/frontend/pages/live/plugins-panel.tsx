@@ -7,6 +7,7 @@ import {
 } from '@/audio/plugin-host'
 
 import { LIST_FRAME } from './instrument-rack'
+import MacAppLink, { type DesktopApp } from './mac-app-link'
 
 interface PluginsPanelProps {
   state: PluginHostState
@@ -14,7 +15,12 @@ interface PluginsPanelProps {
   onRetry: (file: string) => void
   onStop: () => void
   onBufferChange: (buffer: PluginBuffer) => void
+  /** Where the Mac app is downloaded, said after the line of a host that is not there; null or left out where the site has none. */
+  desktopApp?: DesktopApp | null
 }
+
+/** A link in a line of text, as the panels that have one draw it. */
+const LINK = 'text-al-text underline decoration-al-hairline underline-offset-2 hover:text-al-accent'
 
 const STATUS: Record<PluginHostState['status'], string> = {
   absent: 'Plug-ins need the desktop app.',
@@ -133,6 +139,7 @@ export default function PluginsPanel({
   onRetry,
   onStop,
   onBufferChange,
+  desktopApp = null,
 }: PluginsPanelProps) {
   const { status, plugins, failed, crashed, names, reasons, scanning, stopped, error, info, buffer } =
     state
@@ -165,6 +172,12 @@ export default function PluginsPanel({
                 </span>
               )}
             </span>
+            {status === 'absent' && desktopApp && (
+              <>
+                {' '}
+                <MacAppLink url={desktopApp.url} className={LINK} testId="plugin-host-mac-app" />
+              </>
+            )}
             {info && (
               <span
                 className="text-al-dim"

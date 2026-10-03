@@ -756,6 +756,36 @@ describe('Plug-ins in the desktop app', () => {
     openChain('plugins')
     expect(undescribedControls(container)).toEqual([])
   })
+
+  it('points to the Mac app beside a host that is absent, where the site has one to download', () => {
+    const absent = { status: 'absent', info: null, plugins: [] } as const
+    const desktopApp = { url: '/download' }
+    const { container, rerender } = render(
+      <Strip plugins={{ ...hostProps(absent).plugins, desktopApp }} />,
+    )
+    openChain('plugins')
+    const status = screen.getByTestId('plugin-host-status')
+    expect(status.textContent).toBe('Plug-ins need the desktop app.')
+    // The link stands right after the sentence, and opens a tab of its own: what plays here carries on.
+    const link = screen.getByTestId('plugin-host-mac-app')
+    expect(status.nextElementSibling).toBe(link)
+    expect(status.parentElement?.textContent).toBe('Plug-ins need the desktop app. Get the Mac app')
+    expect(link.getAttribute('href')).toBe('/download')
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toBe('noopener')
+    expect(infoOf(link)).toBe('Get the Mac app')
+    expect(undescribedControls(container)).toEqual([])
+
+    // A site with no app to download leaves the sentence as it was.
+    rerender(<Strip plugins={hostProps(absent).plugins} />)
+    expect(screen.getByTestId('plugin-host-status').textContent).toBe('Plug-ins need the desktop app.')
+    expect(screen.queryByTestId('plugin-host-mac-app')).toBeNull()
+    // A host that is there, whatever it is doing, is the desktop app's: nothing to download.
+    for (const status of ['connecting', 'ready', 'scanning', 'lost', 'failed'] as const) {
+      rerender(<Strip plugins={{ ...hostProps({ status }).plugins, desktopApp }} />)
+      expect(screen.queryByTestId('plugin-host-mac-app'), status).toBeNull()
+    }
+  })
 })
 
 describe('DeviceStrip before audio starts', () => {
