@@ -144,7 +144,7 @@ import PaintToolbar from './paint-toolbar'
 import { usePlayheadSelector } from './playhead-store'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
 import type { SketchBlank } from './sketch-stroke'
-import { Sketches, sketchKind, type Sketch } from './sketches'
+import { Sketches, sketchKind, sketchOnField, type Sketch } from './sketches'
 import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
@@ -2953,7 +2953,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * with no sound of that kind in the hand, it is made as any sketch is.
    */
   function askSketch(id: string, words: string) {
-    const sketch = sketches.find(id)
+    // As the field shows it: a piece made shorter since cuts a sketch at its end, and the kind is read from what is left.
+    const drawn = sketches.find(id)
+    const sketch = drawn ? sketchOnField(drawn, LOOP_LENGTH_SEC) : null
     const host = agent.host()
     if (focus.on && words.trim() === '' && sketch && host) {
       const kind = sketchKind('', sketch, bpm)
