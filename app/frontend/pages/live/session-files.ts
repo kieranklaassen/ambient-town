@@ -67,6 +67,8 @@ export interface DesktopFiles {
 /** What the File menu, or a file handed to the app, asks of the page. */
 export type DesktopFileRequest =
   | { action: 'new' | 'open' | 'save' | 'save-as' }
+  /** The account's items: what the File cell's lines of the same names do. */
+  | { action: 'sign-in' | 'open-account' | 'save-account' | 'sign-out' }
   /** A file to open: one picked under Open Recent, or opened from the file browser. */
   | { action: 'open-file'; path: string }
 
