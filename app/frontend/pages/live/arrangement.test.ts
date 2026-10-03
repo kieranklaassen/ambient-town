@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { parseScore, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
+import {
+  emptyPerformSet,
+  parseScore,
+  type PerformDial,
+  type PerformSet,
+  type Score,
+  type ScoreAudioTrack,
+} from '@kieranklaassen/live-mix'
 
 import { brushLaneId, createArrangementScore, soundOps, tempoOf, upgradeOps } from '@/audio/arrangement-score'
 import {
@@ -35,6 +42,7 @@ import {
   strokesOf,
 } from './arrangement'
 import { strokePlace } from './paint-depth'
+import { playableSet, soundTrack, storableSet } from './perform'
 import { automationBreakpoints } from './regions-to-clips'
 import { effectiveFades, eraseSpan, reverseClip, strokeGainDb } from './timeline-clips'
 import { ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
@@ -2872,5 +2880,294 @@ describe('the length of the piece', () => {
     expect(seen.length).toBeGreaterThan(0)
     expect(seen[0]).toBe(8)
     expect(seen[seen.length - 1]).toBe(32)
+  })
+})
+
+describe('the set a piece is performed with', () => {
+  const BED = soundTrack(7)
+  const BELL = soundTrack(8)
+  /** A dial of another name than the three every piece has, as a game or an agent gives a piece one. */
+  const GLOW: PerformDial = { id: 'glow', name: 'Glow', value: 0.2, targets: [{ kind: 'host', id: 'glow' }] }
+
+  function twoScenes(): PerformSet {
+    return {
+      ...emptyPerformSet(),
+      scenes: [
+        { id: 'dawn', name: 'Dawn', rides: { [BED]: 1, [BELL]: 0 }, dials: { energy: 0.4 }, morphBars: 4 },
+        {
+          id: 'night',
+          name: 'Night',
+          rides: { [BED]: 0.5, [BELL]: 1 },
+          dials: {},
+          follow: { a: 'next', b: { scene: 'dawn' }, chance: 0.7, after: { unit: 'bars', value: 8 } },
+        },
+      ],
+      cues: [{ id: 'bell', name: 'Bell', sample: '8', gainDb: -6, quantize: 'none' }],
+    }
+  }
+
+  /** What the piece keeps under `meta.perform`, as it is written. */
+  const stored = (arrangement: Arrangement) => (arrangement.score.meta ?? {}).perform as unknown as PerformSet
+
+  /** A piece saved with `perform` under `meta.perform`, opened again. */
+  function opened(perform: unknown): Arrangement {
+    const score = createArrangementScore()
+    score.meta = { ...score.meta, perform: perform as never }
+    return new Arrangement(score)
+  }
+
+  afterEach(() => {
+    setFieldTempo(DEFAULT_BPM)
+  })
+
+  it('is the empty one in a new piece, and the piece keeps nothing for it', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.snapshot.perform).toEqual(emptyPerformSet())
+    expect(arrangement.score.meta ?? {}).not.toHaveProperty('perform')
+    arrangement.commit([stroke()], 'Paint')
+    const reopened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reopened.snapshot.perform).toEqual(emptyPerformSet())
+    expect(reopened.score.meta ?? {}).not.toHaveProperty('perform')
+  })
+
+  it('keeps the set in the document: scenes, cues and how they are played', () => {
+    const arrangement = new Arrangement()
+    const set: PerformSet = { ...twoScenes(), quantize: 4, cueQuantize: 'bar', morphBars: 1, follow: true }
+    arrangement.setPerform(set, 'Add scenes')
+    expect(arrangement.snapshot.perform).toEqual(set)
+    expect(arrangement.score.meta).toMatchObject({
+      perform: {
+        version: 1,
+        scenes: [
+          { id: 'dawn', name: 'Dawn', rides: { [BED]: 1, [BELL]: 0 }, dials: { energy: 0.4 }, morphBars: 4 },
+          { id: 'night' },
+        ],
+        cues: [{ id: 'bell', name: 'Bell', sample: '8', gainDb: -6, quantize: 'none' }],
+        dials: [],
+        quantize: 4,
+        cueQuantize: 'bar',
+        morphBars: 1,
+        follow: true,
+      },
+    })
+  })
+
+  it('brings the set back with the piece, exactly as it was, with nothing to undo', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setPerform({ ...twoScenes(), dials: [GLOW], follow: true }, 'Add scenes')
+    const reopened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reopened.snapshot.perform).toEqual({ ...twoScenes(), dials: [GLOW], follow: true })
+    expect(reopened.snapshot.canUndo).toBe(false)
+    expect(reopened.strokes).toHaveLength(1)
+    // And a second save of what was read is the same save.
+    expect(stored(new Arrangement(parseScore(reopened.serialize())))).toEqual(stored(arrangement))
+  })
+
+  it('makes each change an undo step under its own name, and none of a change that changes nothing', () => {
+    const arrangement = new Arrangement()
+    const first = twoScenes()
+    const second = { ...twoScenes(), follow: true }
+    arrangement.setPerform(first, 'Add scenes')
+    arrangement.setPerform(second, 'Follow rules')
+    const { score } = arrangement
+    const steps = arrangement.undoSteps.length
+    // The same set again, and the same set made anew.
+    arrangement.setPerform(second, 'Follow rules')
+    arrangement.setPerform({ ...twoScenes(), follow: true }, 'Follow rules')
+    expect(arrangement.score).toBe(score)
+    expect(arrangement.undoSteps).toHaveLength(steps)
+
+    expect(arrangement.undoLabel).toBe('Follow rules')
+    arrangement.undo()
+    expect(arrangement.snapshot.perform).toEqual(first)
+    expect(arrangement.undoLabel).toBe('Add scenes')
+    arrangement.undo()
+    expect(arrangement.snapshot.perform).toEqual(emptyPerformSet())
+    expect(arrangement.score.meta ?? {}).not.toHaveProperty('perform')
+    expect(arrangement.snapshot.canUndo).toBe(false)
+
+    arrangement.redo()
+    expect(arrangement.snapshot.perform).toEqual(first)
+    arrangement.redo()
+    expect(arrangement.snapshot.perform).toEqual(second)
+    expect(arrangement.snapshot.canRedo).toBe(false)
+  })
+
+  it('undoes in turn with the strokes', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setPerform(twoScenes(), 'Add scenes')
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 12 })], 'Paint')
+    arrangement.undo()
+    expect(arrangement.strokes).toHaveLength(1)
+    expect(arrangement.snapshot.perform.scenes).toHaveLength(2)
+    arrangement.undo()
+    expect(arrangement.strokes).toHaveLength(1)
+    expect(arrangement.snapshot.perform.scenes).toEqual([])
+  })
+
+  it('makes one step of a gesture that changes it more than once', () => {
+    const arrangement = new Arrangement()
+    arrangement.setPerform(twoScenes(), 'Add scenes')
+    arrangement.beginGesture()
+    for (const morphBars of [1, 4, 8]) arrangement.setPerform({ ...twoScenes(), morphBars }, 'Morph over')
+    arrangement.endGesture()
+    expect(arrangement.snapshot.perform.morphBars).toBe(8)
+    arrangement.undo()
+    expect(arrangement.snapshot.perform).toEqual(twoScenes())
+  })
+
+  it('keeps nothing once the set is the one every piece starts with again, and undo brings it back', () => {
+    const arrangement = new Arrangement()
+    arrangement.setPerform(twoScenes(), 'Add scenes')
+    expect(arrangement.serialize()).toContain('"perform"')
+    arrangement.setPerform(emptyPerformSet(), 'Delete scenes')
+    expect(arrangement.snapshot.perform).toEqual(emptyPerformSet())
+    expect(arrangement.score.meta ?? {}).not.toHaveProperty('perform')
+    expect(arrangement.serialize()).not.toContain('"perform"')
+    arrangement.undo()
+    expect(arrangement.snapshot.perform).toEqual(twoScenes())
+    // Only how it is played changed: that is something to keep.
+    const plain = new Arrangement()
+    plain.setPerform({ ...emptyPerformSet(), quantize: 'beat' }, 'Go on')
+    expect(stored(plain)).toMatchObject({ quantize: 'beat', scenes: [] })
+  })
+
+  it('writes nothing for the empty set in a piece that has none', () => {
+    const arrangement = new Arrangement()
+    const { score } = arrangement
+    arrangement.setPerform(emptyPerformSet(), 'Delete scenes')
+    expect(arrangement.score).toBe(score)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('does not keep the three dials every piece has, as the deck and the tools write it', () => {
+    const arrangement = new Arrangement()
+    // The set as it plays: Energy, Space and Tone worked out from the piece's sounds, then the piece's own.
+    const playing = playableSet({ ...twoScenes(), dials: [GLOW] }, [BED, BELL])
+    expect(playing.dials.map((dial) => dial.id)).toEqual(['energy', 'space', 'tone', 'glow'])
+    arrangement.setPerform(storableSet(playing), 'Add scenes')
+    expect(stored(arrangement).dials).toEqual([GLOW])
+    expect(arrangement.snapshot.perform.dials).toEqual([GLOW])
+    // Where a scene has one of the three is the scene's to keep.
+    expect(stored(arrangement).scenes[0].dials).toEqual({ energy: 0.4 })
+    expect(arrangement.serialize()).toContain('"id": "glow"')
+    expect(arrangement.serialize()).not.toContain('"id": "energy"')
+
+    // A set that is the three dials and nothing more is nothing to keep, and no step.
+    const bare = new Arrangement()
+    bare.setPerform(storableSet(playableSet(emptyPerformSet(), [BED, BELL])), 'Turn a dial')
+    expect(bare.score.meta ?? {}).not.toHaveProperty('perform')
+    expect(bare.snapshot.canUndo).toBe(false)
+  })
+
+  it('brings what it is handed into range, and keeps one of every id', () => {
+    const arrangement = new Arrangement()
+    arrangement.setPerform(
+      {
+        ...emptyPerformSet(),
+        scenes: [
+          { id: 'loud', name: 'Loud', rides: { [BED]: 5, [BELL]: -1 }, dials: { energy: 3 }, morphBars: 999 },
+          { id: 'loud', name: 'Loud again', rides: {}, dials: {} },
+        ],
+        morphBars: -2,
+      },
+      'Add scene',
+    )
+    expect(arrangement.snapshot.perform).toMatchObject({
+      scenes: [{ id: 'loud', name: 'Loud', rides: { [BED]: 2, [BELL]: 0 }, dials: { energy: 1 }, morphBars: 64 }],
+      morphBars: 0,
+    })
+  })
+
+  it('reads a stored set it cannot make sense of as none', () => {
+    for (const nonsense of ['nonsense', 7, true, [], [twoScenes()], { scenes: 'many', cues: 3, dials: null }]) {
+      const arrangement = opened(nonsense)
+      expect(arrangement.snapshot.perform, JSON.stringify(nonsense)).toEqual(emptyPerformSet())
+      // Opening it is no edit.
+      expect(arrangement.snapshot.canUndo).toBe(false)
+    }
+  })
+
+  it('keeps what it can read of a stored set that is broken in places', () => {
+    const arrangement = opened({
+      version: 9,
+      scenes: [
+        { id: 'dawn', rides: { [BED]: 9, [BELL]: 'loud' }, dials: 'up', follow: { a: 'sideways' } },
+        { name: 'A scene with no id' },
+        'not a scene',
+      ],
+      dials: [{ name: 'A dial with no id' }, { id: 'glow', targets: [{ kind: 'ride' }, { kind: 'host', id: 'glow' }] }],
+      cues: [{ id: 'bell' }, { id: 'bowl', sample: '8', pan: -4 }],
+      quantize: 'sideways',
+      cueQuantize: 2,
+      morphBars: 'slow',
+      follow: 'yes',
+    })
+    expect(arrangement.snapshot.perform).toEqual({
+      ...emptyPerformSet(),
+      scenes: [{ id: 'dawn', name: 'dawn', rides: { [BED]: 2 }, dials: {} }],
+      dials: [{ id: 'glow', name: 'glow', value: 0, targets: [{ kind: 'host', id: 'glow' }] }],
+      cues: [{ id: 'bowl', name: 'bowl', sample: '8', pan: -1 }],
+      cueQuantize: 2,
+    })
+    // A set read that way can be edited like any other.
+    arrangement.setPerform({ ...arrangement.snapshot.perform, follow: true }, 'Follow rules')
+    expect(stored(arrangement)).toMatchObject({ version: 1, follow: true, quantize: 'bar', morphBars: 2 })
+    arrangement.undo()
+    expect(arrangement.snapshot.perform.follow).toBe(false)
+  })
+
+  it('hands back the same set until it changes, whatever else does', () => {
+    const arrangement = new Arrangement()
+    arrangement.setPerform(twoScenes(), 'Add scenes')
+    const kept = arrangement.snapshot.perform
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'Intro' }], 'Set marker')
+    // It is in bars and beats: a change of tempo leaves it as it is.
+    arrangement.setTempo(90)
+    expect(arrangement.snapshot.perform).toBe(kept)
+    arrangement.setPerform({ ...twoScenes(), follow: true }, 'Follow rules')
+    expect(arrangement.snapshot.perform).not.toBe(kept)
+    expect(kept.follow).toBe(false)
+  })
+
+  it('leaves the strokes as they were, and tells whoever follows the arrangement', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    const before = arrangement.snapshot
+    const clips = track(arrangement.score, 7).clips
+    const heard = vi.fn()
+    arrangement.onChange(heard)
+    arrangement.setPerform(twoScenes(), 'Add scenes')
+    expect(heard).toHaveBeenCalledTimes(1)
+    expect(arrangement.snapshot.strokes).toBe(before.strokes)
+    expect(arrangement.snapshot.sounds).toBe(before.sounds)
+    expect(track(arrangement.score, 7).clips).toBe(clips)
+  })
+
+  it('moves the edit mark, so a changed set is a change to save', () => {
+    const arrangement = new Arrangement()
+    const mark = arrangement.editMark
+    arrangement.setPerform(twoScenes(), 'Add scenes')
+    expect(arrangement.editMark).not.toBe(mark)
+    arrangement.undo()
+    expect(arrangement.editMark).toBe(mark)
+  })
+
+  it('goes with the piece when another takes its place, and comes with the one that is opened', () => {
+    const other = new Arrangement()
+    const noon = { id: 'noon', name: 'Noon', rides: {}, dials: {} }
+    other.setPerform({ ...emptyPerformSet(), scenes: [noon] }, 'Add scene')
+    const saved = parseScore(other.serialize())
+
+    const arrangement = new Arrangement()
+    arrangement.setPerform(twoScenes(), 'Add scenes')
+    arrangement.replace(saved)
+    expect(arrangement.snapshot.perform.scenes.map((scene) => scene.id)).toEqual(['noon'])
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.replace()
+    expect(arrangement.snapshot.perform).toEqual(emptyPerformSet())
   })
 })

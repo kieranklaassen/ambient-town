@@ -148,14 +148,15 @@ export function nextSceneName(set: PerformSet): string {
 
 /**
  * A name none of `taken` is: the name itself, or the name with the first
- * number after it that is free ("Dusk 2", then "Dusk 3").
+ * number after it that is free ("Dusk 2", then "Dusk 3"). Capitals do not
+ * tell two names apart: a scene is gone to by name, however it is typed.
  */
 export function freeName(taken: readonly string[], name: string): string {
-  const used = new Set(taken)
-  if (!used.has(name)) return name
+  const used = new Set(taken.map((other) => other.toLowerCase()))
+  if (!used.has(name.toLowerCase())) return name
   for (let n = 2; ; n += 1) {
     const numbered = `${name} ${n}`
-    if (!used.has(numbered)) return numbered
+    if (!used.has(numbered.toLowerCase())) return numbered
   }
 }
 

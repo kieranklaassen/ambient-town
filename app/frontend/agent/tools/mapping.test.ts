@@ -219,6 +219,9 @@ describe('the controls of the performance', () => {
     const host = createTestHost()
     const picking = await call(host, 'set_map_mode', { mode: 'key', pick: 'action:perform.scene.3' })
     expect(picking.picked).toEqual({ control: 'action:perform.scene.3', name: 'Scene 3' })
+    // A place the list does not name is picked by its id, and has its name all the same.
+    const later = await call(host, 'set_map_mode', { mode: 'key', pick: 'action:perform.cue.12' })
+    expect(later.picked).toEqual({ control: 'action:perform.cue.12', name: 'Cue 12' })
   })
 })
 

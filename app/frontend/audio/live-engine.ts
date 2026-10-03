@@ -1257,6 +1257,11 @@ export class LiveEngine {
     return this.performSpaceValue
   }
 
+  /** The master reverb's mix as the arrangement has it, wherever the Space dial has the graph's. */
+  get composedReverbMix(): number {
+    return this.plateValues.mix
+  }
+
   /**
    * The Space dial of a performance: the master reverb's mix on the graph
    * alone, drier below the middle and wetter above it. The arrangement keeps

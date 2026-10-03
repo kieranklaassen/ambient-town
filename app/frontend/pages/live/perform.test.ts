@@ -173,10 +173,8 @@ describe('the three dials every piece has', () => {
       { kind: 'ride', track: WIND, input: { min: 0.5, max: 1 }, curve: 's' },
     ])
     // Another order of the sounds is another ladder.
-    expect(standardDials([WIND, BED, BELL])[0].targets.map((target) => target.kind === 'ride' && target.track)).toEqual([
-      BED,
-      BELL,
-    ])
+    const reordered = standardDials([WIND, BED, BELL])[0].targets
+    expect(reordered.map((target) => target.kind === 'ride' && target.track)).toEqual([BED, BELL])
   })
 
   it('has nothing for Energy to move in a piece of one sound or none', () => {
@@ -305,15 +303,19 @@ describe('a rig before the sound is on', () => {
   })
 
   it('follows its rules from the start when the set says so', () => {
-    expect(new PerformRig({ ...twoScenes(), follow: true }, { bpm: () => 120, seed: () => 1 }).snapshot.following).toBe(
-      true,
-    )
+    const rig = new PerformRig({ ...twoScenes(), follow: true }, { bpm: () => 120, seed: () => 1 })
+    expect(rig.snapshot.following).toBe(true)
   })
 
   it('is in a scene the moment it is asked for, with nothing to wait for', () => {
     const rig = rigOf()
     expect(rig.go('night')).toBe(true)
-    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null, rides: { [BED]: 0.5, [BELL]: 1 }, performing: true })
+    expect(rig.snapshot).toMatchObject({
+      scene: 'night',
+      queued: null,
+      rides: { [BED]: 0.5, [BELL]: 1 },
+      performing: true,
+    })
     expect(rig.rideOf(BED)).toBe(0.5)
     // The line and the morph it was asked with are for an engine: here it stands at once all the same.
     expect(rig.go('dawn', { quantize: 4, morphBars: 8 })).toBe(true)
@@ -966,6 +968,22 @@ describe('a rig whose engine goes and comes', () => {
     expect(told).not.toHaveBeenCalled()
   })
 
+  it('keeps the performance when its engine was closed before it let go', () => {
+    const { rig, engine } = liveRig()
+    rig.go('dawn')
+    rig.dial('energy', 0.2)
+    engine.dispose()
+    expect(() => rig.detach()).not.toThrow()
+    expect(rig.snapshot).toMatchObject({
+      live: false,
+      scene: 'dawn',
+      rides: { [BED]: 1, [BELL]: 0 },
+      dials: { energy: 0.2 },
+    })
+    // And it goes on from there with no engine.
+    expect(rig.go('night')).toBe(true)
+  })
+
   it('drops what was waiting for its line when the engine goes', () => {
     const { rig, engine, advance } = liveRig()
     rig.go('dawn')
@@ -1193,7 +1211,7 @@ describe('a rig kept on a piece', () => {
 })
 
 describe('what a rig tells of the music', () => {
-  it('passes on bars, beats, scenes, sounds, dials and cues as the engine reports them, until told to stop', async () => {
+  it('passes on bars, beats, scenes, rides, dials and cues as the engine tells them, until told to stop', async () => {
     const set = { ...twoScenes(), cues: [{ id: 'bell', name: 'Bell', sample: '8' }] }
     const rig = rigOf(set)
     const { host, engine, advance } = sound()

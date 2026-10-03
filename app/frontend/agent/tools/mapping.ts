@@ -40,7 +40,11 @@ function describeMapping(host: AgentHost, mapping: Mapping) {
 export function describeMap(host: AgentHost, options: { controls?: boolean } = {}) {
   const { map } = host.state()
   const targets = host.mapTargets()
-  const picked = map.picked === null ? null : targets.find((item) => controlTargetKey(item.target) === map.picked)
+  // A scene or a cue past the places the page lists can be picked too, and has its name all the same.
+  const picked =
+    map.picked === null
+      ? null
+      : [...targets, ...performMapTargets(PERFORM_PLACES)].find((item) => controlTargetKey(item.target) === map.picked)
   return {
     mode: map.mode ?? 'off',
     picked: map.picked === null ? null : { control: map.picked, name: picked?.label ?? map.picked },

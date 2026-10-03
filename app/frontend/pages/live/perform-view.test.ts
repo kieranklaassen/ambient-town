@@ -92,7 +92,8 @@ describe('the words for a line and a morph', () => {
   })
 
   it('says a morph in bars, and a cut as at once', () => {
-    expect(MORPH_CHOICES.map(morphWords)).toEqual(['at once', 'over 1 bar', 'over 2 bars', 'over 4 bars', 'over 8 bars'])
+    const words = ['at once', 'over 1 bar', 'over 2 bars', 'over 4 bars', 'over 8 bars']
+    expect(MORPH_CHOICES.map(morphWords)).toEqual(words)
     expect(morphWords(0.5)).toBe('over 0.5 bars')
     expect(morphWords(-1)).toBe('at once')
     // The morph every set starts with is one the deck offers.
@@ -161,7 +162,8 @@ describe('the sounds of the piece as the deck lists them', () => {
 
   it('says out before it says Energy, and coming in before either', () => {
     const low = { ...REST, energy: 0 }
-    expect(soundCells(standing({ rides: { [BELL]: 0 }, dials: low }), SOUNDS)[1]).toMatchObject({ stand: 'out', word: 'Out' })
+    const out = soundCells(standing({ rides: { [BELL]: 0 }, dials: low }), SOUNDS)[1]
+    expect(out).toMatchObject({ stand: 'out', word: 'Out' })
     expect(
       soundCells(standing({ rides: { [BELL]: 0 }, queuedRides: { [BELL]: 1 }, dials: low }), SOUNDS)[1],
     ).toMatchObject({ stand: 'coming', level: 0 })
@@ -247,12 +249,8 @@ describe('what a scene does when its time is up', () => {
   it('is said in a few words, a scene by its name', () => {
     const set = twoScenes()
     expect(followWords(scene('dawn', { follow: DEFAULT_FOLLOW }), set)).toBe('next, after 8 bars')
-    expect(
-      followWords(
-        scene('dawn', { follow: rule({ a: { scene: 'night' }, b: 'other', chance: 0.7, after: { unit: 'bars', value: 1 } }) }),
-        set,
-      ),
-    ).toBe('Night 70%, any other 30%, after 1 bar')
+    const split = rule({ a: { scene: 'night' }, b: 'other', chance: 0.7, after: { unit: 'bars', value: 1 } })
+    expect(followWords(scene('dawn', { follow: split }), set)).toBe('Night 70%, any other 30%, after 1 bar')
     expect(followWords(scene('dawn', { follow: rule({ after: { unit: 'seconds', value: 30 } }) }), set)).toBe(
       'next, after 30 s',
     )
@@ -311,8 +309,12 @@ describe('names and ids for what is added to a set', () => {
     // The first number that is free, not one past the highest.
     expect(freeName(['Dusk', 'Dusk 3'], 'Dusk')).toBe('Dusk 2')
     expect(freeName(['Dusk 2', 'Dusk 3'], 'Dusk')).toBe('Dusk')
-    // Another spelling is another name.
-    expect(freeName(['dusk'], 'Dusk')).toBe('Dusk')
+  })
+
+  it('takes a name typed in other capitals as the same name, and keeps it as it was typed', () => {
+    expect(freeName(['dusk'], 'Dusk')).toBe('Dusk 2')
+    expect(freeName(['DUSK', 'dusk 2'], 'Dusk')).toBe('Dusk 3')
+    expect(freeName(['Dusk'], 'dusk')).toBe('dusk 2')
   })
 
   it('makes an id from a scene’s name that no scene has', () => {

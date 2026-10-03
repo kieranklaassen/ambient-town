@@ -2,7 +2,13 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createScore, serializeScore, type StorageLike } from '@kieranklaassen/live-mix'
+import {
+  createScore,
+  emptyPerformSet,
+  serializeScore,
+  type PerformSet,
+  type StorageLike,
+} from '@kieranklaassen/live-mix'
 
 import { instrumentOf } from '@/audio/arrangement-score'
 
@@ -195,5 +201,91 @@ describe('useArrangement', () => {
     expect([result.current.canUndo, result.current.canRedo]).toEqual([false, true])
     act(() => void result.current.arrangement.redo())
     expect(result.current.strokes).toHaveLength(1)
+  })
+})
+
+describe('the set a piece is performed with, in the saved arrangement', () => {
+  function twoScenes(): PerformSet {
+    return {
+      ...emptyPerformSet(),
+      scenes: [
+        { id: 'dawn', name: 'Dawn', rides: { 'brush-7': 1, synth: 0 }, dials: { energy: 0.4 }, morphBars: 4 },
+        {
+          id: 'night',
+          name: 'Night',
+          rides: { 'brush-7': 0.5 },
+          dials: {},
+          follow: { a: 'next', b: 'stay', chance: 0.7, after: { unit: 'bars', value: 8 } },
+        },
+      ],
+      cues: [{ id: 'bell', name: 'Bell', sample: '7' }],
+      quantize: 'beat',
+      follow: true,
+    }
+  }
+
+  it('is read back as it was written, with the strokes', () => {
+    const { storage, items } = memoryStorage()
+    const arrangement = new Arrangement()
+    arrangement.commit([rain()], 'Paint')
+    arrangement.setPerform(twoScenes(), 'Add scenes')
+    expect(storeArrangement(storage, arrangement.serialize())).toBe(true)
+    expect(items.get(ARRANGEMENT_STORAGE_KEY)).toContain('"perform":{')
+
+    const reopened = new Arrangement(readStoredArrangement(storage) ?? undefined)
+    expect(reopened.snapshot.perform).toEqual(twoScenes())
+    expect(reopened.strokes).toEqual(arrangement.strokes)
+    expect(reopened.snapshot.canUndo).toBe(false)
+  })
+
+  it('takes no room in the save of a piece that has none', () => {
+    const { storage, items } = memoryStorage()
+    const arrangement = new Arrangement()
+    arrangement.commit([rain()], 'Paint')
+    arrangement.setPerform(twoScenes(), 'Add scenes')
+    arrangement.undo()
+    storeArrangement(storage, arrangement.serialize())
+    expect(items.get(ARRANGEMENT_STORAGE_KEY)).not.toContain('"perform"')
+    expect(new Arrangement(readStoredArrangement(storage) ?? undefined).snapshot.perform).toEqual(emptyPerformSet())
+  })
+
+  it('reads a set that was damaged in the store as none, and the rest of the piece as it was', () => {
+    const { storage, items } = memoryStorage()
+    const arrangement = new Arrangement()
+    arrangement.commit([rain()], 'Paint')
+    arrangement.setPerform(twoScenes(), 'Add scenes')
+    storeArrangement(storage, arrangement.serialize())
+    const saved = JSON.parse(items.get(ARRANGEMENT_STORAGE_KEY) ?? '') as { score: { meta: Record<string, unknown> } }
+    saved.score.meta.perform = 'nonsense'
+    items.set(ARRANGEMENT_STORAGE_KEY, JSON.stringify(saved))
+
+    const reopened = new Arrangement(readStoredArrangement(storage) ?? undefined)
+    expect(reopened.snapshot.perform).toEqual(emptyPerformSet())
+    expect(reopened.strokes).toEqual(arrangement.strokes)
+    // The save itself could be read: nothing was set aside.
+    expect(items.has(ARRANGEMENT_BACKUP_KEY)).toBe(false)
+  })
+
+  it('is written back a moment after it changes, and is there when the page opens again', () => {
+    vi.useFakeTimers()
+    const { storage, items } = memoryStorage()
+    const first = renderHook(() => useArrangement(storage))
+    expect(first.result.current.perform).toEqual(emptyPerformSet())
+
+    act(() => first.result.current.arrangement.setPerform(twoScenes(), 'Add scenes'))
+    expect(first.result.current.perform).toEqual(twoScenes())
+    expect(first.result.current.saveState).toBe('saving')
+    expect(items.has(ARRANGEMENT_STORAGE_KEY)).toBe(false)
+    act(() => void vi.advanceTimersByTime(SAVE_DELAY_MS))
+    expect(first.result.current.saveState).toBe('saved')
+    first.unmount()
+
+    const second = renderHook(() => useArrangement(storage))
+    expect(second.result.current.perform).toEqual(twoScenes())
+    expect(second.result.current.canUndo).toBe(false)
+    // Taken out of the piece again, it is out of the save.
+    act(() => second.result.current.arrangement.setPerform(emptyPerformSet(), 'Delete scenes'))
+    act(() => second.result.current.saveNow())
+    expect(items.get(ARRANGEMENT_STORAGE_KEY)).not.toContain('"perform"')
   })
 })

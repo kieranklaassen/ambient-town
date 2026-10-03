@@ -25,8 +25,10 @@ afterEach(async () => {
   for (const engine of engines.splice(0)) await engine.close()
 })
 
-const painted = (sampleId: number, id: string) =>
-  createSampleRegion({ sampleId, name: `Sound ${sampleId}`, url: `/${sampleId}.wav`, startSec: 0, sourceDurationSec: 4, id })
+const painted = (sampleId: number, id: string) => {
+  const name = `Sound ${sampleId}`
+  return createSampleRegion({ sampleId, name, url: `/${sampleId}.wav`, startSec: 0, sourceDurationSec: 4, id })
+}
 
 /** A page whose audio has started, with two painted sounds on the field. */
 async function page() {

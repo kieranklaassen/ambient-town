@@ -372,7 +372,8 @@ export default function PerformDeck({
         <button
           type="button"
           aria-pressed={editing}
-          disabled={set.scenes.length === 0 && set.cues.length === 0}
+          // On, it can always be let go of: also once the last scene and the last cue are gone.
+          disabled={!editing && set.scenes.length === 0 && set.cues.length === 0}
           onClick={() => setEditing((on) => !on)}
           className={`al-cell ${editing ? 'al-cell--on' : ''}`}
           data-testid="perform-edit"
@@ -485,6 +486,7 @@ export default function PerformDeck({
             rig={rig}
             onChange={change}
             onPick={setPickedId}
+            onGo={onGo}
           />
         ) : (
           <>
@@ -734,10 +736,12 @@ interface SceneEditorProps {
   rig: PerformRig
   onChange: (next: PerformSet, label: string) => void
   onPick: (scene: string | null) => void
+  /** Go to the scene as a press on its pad does: the page starts the sound first if it is off. */
+  onGo: (scene: string) => void
 }
 
 /** The scene that is picked, in four blocks: what it is, what it brings in, the dials it sets, what follows it. */
-function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick }: SceneEditorProps) {
+function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, onGo }: SceneEditorProps) {
   const [name, setName] = useState(scene.name)
   useEffect(() => setName(scene.name), [scene.name])
   const put = (next: PerformScene, label: string) => onChange(withScene(set, next), label)
@@ -747,7 +751,11 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick }
   /** The names the other scenes have: a scene is gone to by name from outside the page, so no two share one. */
   const otherNames = set.scenes.filter((other) => other.id !== scene.id).map((other) => other.name)
 
+  // Esc puts the name back and leaves the field: the blur that follows it keeps nothing of what was typed.
+  const leaving = useRef(false)
+
   function rename() {
+    if (leaving.current) return
     const typed = name.trim()
     if (typed === '' || typed === scene.name) {
       setName(scene.name)
@@ -780,6 +788,12 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick }
     onPick(copy.id)
   }
 
+  function move(to: number) {
+    onChange(moveScene(set, scene.id, to), 'Move scene')
+    // Still the scene picked in its new place, also where it was only shown for being the first.
+    onPick(scene.id)
+  }
+
   return (
     <>
       <div className="al-deck__block al-deck__form" data-testid="perform-scene-editor">
@@ -793,8 +807,10 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick }
             onKeyDown={(event) => {
               if (event.key === 'Enter') event.currentTarget.blur()
               if (event.key === 'Escape') {
+                leaving.current = true
                 setName(scene.name)
                 event.currentTarget.blur()
+                leaving.current = false
               }
             }}
             maxLength={40}
@@ -891,7 +907,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick }
             type="button"
             disabled={index <= 0}
             aria-label="Move the scene earlier"
-            onClick={() => onChange(moveScene(set, scene.id, index - 1), 'Move scene')}
+            onClick={() => move(index - 1)}
             className="al-cell al-deck__num"
             data-testid="perform-scene-earlier"
             {...infoProps('Move earlier', 'Moves this scene one place towards the start of the row. Next and Previous in a follow rule go by this order, as do the keys and pads mapped to a place.')}
@@ -902,7 +918,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick }
             type="button"
             disabled={index >= set.scenes.length - 1}
             aria-label="Move the scene later"
-            onClick={() => onChange(moveScene(set, scene.id, index + 1), 'Move scene')}
+            onClick={() => move(index + 1)}
             className="al-cell al-deck__num"
             data-testid="perform-scene-later"
             {...infoProps('Move later', 'Moves this scene one place towards the end of the row. Next and Previous in a follow rule go by this order, as do the keys and pads mapped to a place.')}
@@ -911,7 +927,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick }
           </button>
           <button
             type="button"
-            onClick={() => rig.go(scene.id)}
+            onClick={() => onGo(scene.id)}
             className="al-cell"
             data-testid="perform-scene-go"
             {...infoProps('Go', `Goes to this scene ${lineWords(set.quantize)}, to hear it as it now is.`)}
