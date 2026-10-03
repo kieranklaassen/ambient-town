@@ -115,6 +115,8 @@ export interface PanelAnchor {
   host: HTMLElement
   top: number
   right: number
+  /** Under a cell of the status bar there is no room: the panel hangs over the bar, this far from the foot of the screen. */
+  lift: number | null
 }
 
 interface Box {
@@ -138,6 +140,23 @@ export function panelPlace(cell: Box, viewportWidth: number, width = 0): { top: 
 /** A panel under the top bar is no taller than the screen under it: what does not fit scrolls inside it. */
 export function panelFit(top: number): { maxHeight: string; maxWidth: string; overflowY: 'auto' } {
   return { maxHeight: `calc(100dvh - ${top}px)`, maxWidth: '100vw', overflowY: 'auto' }
+}
+
+/**
+ * How far from the foot of the screen a panel of this bar starts, for a bar
+ * at the foot of the shell (`data-panels="up"`, the status bar): its panels
+ * open upward. Null for any other bar, whose panels hang under it.
+ */
+export function panelLift(bar: HTMLElement, viewportHeight: number): number | null {
+  if (!bar.closest('[data-panels="up"]')) return null
+  return Math.max(0, viewportHeight - bar.getBoundingClientRect().top)
+}
+
+/** Where a panel is put up and down, and how tall it may be: under its bar, or over one at the foot. */
+export function panelBlock(anchor: Pick<PanelAnchor, 'top' | 'lift'>) {
+  return anchor.lift === null
+    ? { top: anchor.top, ...panelFit(anchor.top) }
+    : { bottom: anchor.lift, ...panelFit(anchor.lift) }
 }
 
 /** Which row takes focus after `key`, among `count` rows with the `at`th focused; null when the key moves nothing. */
@@ -529,7 +548,11 @@ export default function SettingsMenu({
         bottom: bar.getBoundingClientRect().bottom,
         right: button.getBoundingClientRect().right,
       }
-      setAnchor({ host, ...panelPlace(cell, document.documentElement.clientWidth, PANEL_WIDTH) })
+      setAnchor({
+        host,
+        ...panelPlace(cell, document.documentElement.clientWidth, PANEL_WIDTH),
+        lift: panelLift(bar, document.documentElement.clientHeight),
+      })
     }
     place()
     window.addEventListener('resize', place)
@@ -616,7 +639,7 @@ export default function SettingsMenu({
             role="dialog"
             aria-label="Settings"
             className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
-            style={{ top: anchor.top, right: anchor.right, width: PANEL_WIDTH, ...panelFit(anchor.top) }}
+            style={{ right: anchor.right, width: PANEL_WIDTH, ...panelBlock(anchor) }}
             onKeyDown={handleKeyDown}
             data-testid="settings-panel"
             {...infoProps(

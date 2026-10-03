@@ -420,7 +420,7 @@
     where the window is wide enough. Where it is not, the right half
     (`al-topbar__end`) goes onto a second row as one, and in a window
     narrower still the cells wrap one by one. The notes between the halves
-    keep at least six cells of their row. A hairline closes every row,
+    keep at least three cells of their row. A hairline closes every row,
     drawn over the cells so a lit cell does not cover it.
   */
   .al-topbar,
@@ -465,7 +465,7 @@
 
   .al-topbar__notes {
     display: flex;
-    flex: 1 1 120px;
+    flex: 1 1 60px;
     align-items: center;
     justify-content: flex-end;
     min-inline-size: 0;
@@ -2445,11 +2445,69 @@
   before it (`al-gap`), except where the bar folds into a menu.
 */
 .al-top.workstation-region,
+.al-foot.workstation-region,
 .al-toolbar {
   background: var(--lm-bar);
 }
 
+/*
+  The status bar at the foot: one row of cells that never wraps. Its hint
+  gives way first, then the load readout. Under its row lies what is left of
+  the screen after the last whole cell, in the bar's ground.
+*/
+.al-statusbar {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  block-size: 20px;
+  overflow: hidden;
+}
+
+.al-statusbar > * {
+  box-sizing: border-box;
+  block-size: 20px;
+}
+
+.al-statusbar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/*
+  A window a little too narrow for the top bar's one row: the app's name gives
+  up its place and its dot stays, and the output level keeps half its width.
+  So the bar is still one row down to a window 1280 wide.
+*/
+@media (max-width: 1379px) {
+  .al-top:not([data-menu]) .al-topbar__name {
+    justify-content: center;
+    inline-size: 20px;
+  }
+
+  .al-top:not([data-menu]) .al-topbar__name > h1 {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .al-top:not([data-menu]) .al-topbar__meter {
+    inline-size: 40px;
+  }
+}
+
+/* What room a row has left, between its cells: the bar's ground shows there. */
+.al-toolbar__space {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
 .al-top .al-topbar::after,
+.al-statusbar::after,
 .al-toolbar.al-wrapbar::after {
   background: repeating-linear-gradient(
     to bottom,
@@ -2462,7 +2520,8 @@
 .al-top .al-topbar > :not(.al-topbar__cells, .al-topbar__end, .al-topbar__notes),
 .al-top .al-topbar__cells > *,
 .al-top .al-topbar__end > *,
-.al-toolbar > :not(p) {
+.al-statusbar > :not(p),
+.al-toolbar > :not(p, .al-toolbar__space) {
   background-color: var(--lm-panel);
   box-shadow:
     inset 0 3px 0 var(--lm-light),
@@ -2482,6 +2541,7 @@
 }
 
 .al-top:not([data-menu]) .al-gap,
+.al-statusbar .al-gap,
 .al-toolbar .al-gap {
   --al-gap-cut: 4px;
 
@@ -2536,6 +2596,7 @@
 }
 
 .al-top [aria-pressed='true'].al-cell--on,
+.al-statusbar [aria-pressed='true'].al-cell--on,
 .al-toolbar [aria-pressed='true'].al-cell--on {
   background:
     linear-gradient(

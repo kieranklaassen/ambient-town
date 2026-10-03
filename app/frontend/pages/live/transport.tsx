@@ -157,7 +157,7 @@ function TempoField({ bpm, bars, onChange }: TempoFieldProps) {
   const shown = draft ?? bpmLabel(bpm)
   return (
     <label
-      className="flex shrink-0 items-center border-r border-al-border bg-al-sunken pr-1.5 font-mono text-[10px] text-al-dim"
+      className="al-gap flex shrink-0 items-center border-r border-al-border bg-al-sunken pr-1.5 font-mono text-[10px] text-al-dim"
       title={`Tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The piece is ${barsLabel(bars)}, so the loop is ${formatSeconds(loopLengthAt(bpm, bars))} seconds long at this tempo. Strokes keep their bar and beat when it changes, and play at their own speed`}
       {...infoProps(
         'Tempo',
@@ -373,30 +373,8 @@ export default function Transport({
   const linkable = link?.status === 'on' || link?.status === 'off'
   // The loop's length at this tempo: the piece's bars, however many seconds that is.
   const loopLabel = `${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))}s`
-  // How far in the zoom goes: a sixteenth of the piece, and in a long one on to a single bar.
-  const mostZoom = zoomMax(bars)
   return (
     <div className="al-topbar__cells" role="group" aria-label="Transport">
-      {link !== undefined && (
-        <button
-          type="button"
-          onClick={onLinkToggle}
-          disabled={!linkable}
-          className={`al-cell al-gap min-w-10 border-l border-al-border ${link.status === 'on' ? 'al-cell--on' : ''} ${
-            link.status === 'on' && (link.unfollowedBpm !== null || link.offsetBeats !== 0) ? 'al-cell--target' : ''
-          }`}
-          aria-pressed={link.status === 'on'}
-          aria-label="Ableton Link"
-          data-testid="transport-link"
-          data-link={link.status}
-          data-peers={link.peers}
-          title={linkTitle(link)}
-          {...infoProps('Ableton Link', linkInfo(link))}
-        >
-          {linkLabel(link)}
-        </button>
-      )}
-      {bpm !== undefined && onBpmChange && <TempoField bpm={bpm} bars={bars} onChange={onBpmChange} />}
       <button
         type="button"
         onClick={(event) => {
@@ -541,7 +519,7 @@ export default function Transport({
       <button
         type="button"
         onClick={() => onLoopEnabledChange(!loopEnabled)}
-        className={`al-cell al-gap w-10 ${loopEnabled ? 'al-cell--on' : ''}`}
+        className={`al-cell w-10 ${loopEnabled ? 'al-cell--on' : ''}`}
         aria-pressed={loopEnabled}
         aria-label="Loop"
         data-testid="transport-loop"
@@ -559,24 +537,7 @@ export default function Transport({
           <path d="M9.5 3.5 V6 a1.5 1.5 0 0 1 -1.5 1.5 H2.5 M4 9 L2.5 7.5 L4 6" />
         </svg>
       </button>
-      {follow !== undefined && (
-        <button
-          type="button"
-          onClick={onFollowToggle}
-          className={`al-cell w-10 ${follow === 'on' ? 'al-cell--on' : follow === 'held' ? 'al-cell--target' : ''}`}
-          aria-pressed={follow !== 'off'}
-          aria-label="Follow"
-          data-testid="transport-follow"
-          data-follow={follow}
-          title={followTitle(follow)}
-          {...infoProps('Follow', infoText(FOLLOW_INFO[follow], keyLine('view.follow')))}
-        >
-          <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
-            <path d="M1 5 H7 M4.5 2.5 L7 5 L4.5 7.5" />
-            <path d="M10 1 V9" />
-          </svg>
-        </button>
-      )}
+      {follow !== undefined && <FollowCell follow={follow} onToggle={onFollowToggle} />}
       {markers && (
         <>
           <button
@@ -720,71 +681,144 @@ export default function Transport({
           </button>
         </>
       )}
-      {zoom !== undefined && onZoomChange && (
-        <>
-          <button
-            type="button"
-            onClick={() => onZoomChange(stepZoom(zoom, -1, mostZoom))}
-            disabled={zoom <= ZOOM_MIN}
-            className="al-cell al-gap w-5"
-            aria-label="Zoom out"
-            data-testid="zoom-out"
-            title="Zoom the timeline out (-)"
-            {...infoProps(
-              'Zoom out',
-              infoText(
-                zoom <= ZOOM_MIN
-                  ? 'The whole loop is in view already, so there is no further out to go.'
-                  : 'Zooms the timeline out one step, to half the size, until the whole loop is in view at 1×.',
-                keyLine('view.zoomOut'),
-              ),
-            )}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            onClick={() => onZoomChange(ZOOM_MIN)}
-            disabled={zoom <= ZOOM_MIN}
-            className="al-cell w-9 font-mono text-[10px] tabular-nums disabled:opacity-100"
-            aria-label={`Zoom ${zoomLabel(zoom)}: show the whole loop`}
-            data-testid="zoom-readout"
-            title="How far the timeline is zoomed in. Click to see the whole loop; Ctrl or Cmd and the wheel zooms where the pointer is"
-            {...infoProps(
-              'Zoom',
-              infoText(
-                `How far the timeline is zoomed in: 1× fits the whole loop in the pane, and it goes up to ${mostZoom}×.${
-                  zoom > ZOOM_MIN ? ' A press shows the whole loop again.' : ''
-                }`,
-                'Ctrl or Cmd with the wheel zooms where the pointer is.',
-              ),
-            )}
-          >
-            {zoomLabel(zoom)}
-          </button>
-          <button
-            type="button"
-            onClick={() => onZoomChange(stepZoom(zoom, 1, mostZoom))}
-            disabled={zoom >= mostZoom}
-            className="al-cell w-5"
-            aria-label="Zoom in"
-            data-testid="zoom-in"
-            title="Zoom the timeline in (+)"
-            {...infoProps(
-              'Zoom in',
-              infoText(
-                zoom >= mostZoom
-                  ? `Zoomed in as far as it goes, ${mostZoom}×.`
-                  : `Zooms the timeline in one step, to twice the size, up to ${mostZoom}×. With Follow on, the view keeps the playhead in sight.`,
-                keyLine('view.zoomIn'),
-              ),
-            )}
-          >
-            +
-          </button>
-        </>
+      {/* The tempo and what keeps it in time with others, after where the piece is. */}
+      {bpm !== undefined && onBpmChange && <TempoField bpm={bpm} bars={bars} onChange={onBpmChange} />}
+      {link !== undefined && (
+        <button
+          type="button"
+          onClick={onLinkToggle}
+          disabled={!linkable}
+          className={`al-cell min-w-10 ${link.status === 'on' ? 'al-cell--on' : ''} ${
+            link.status === 'on' && (link.unfollowedBpm !== null || link.offsetBeats !== 0) ? 'al-cell--target' : ''
+          }`}
+          aria-pressed={link.status === 'on'}
+          aria-label="Ableton Link"
+          data-testid="transport-link"
+          data-link={link.status}
+          data-peers={link.peers}
+          title={linkTitle(link)}
+          {...infoProps('Ableton Link', linkInfo(link))}
+        >
+          {linkLabel(link)}
+        </button>
       )}
+      {zoom !== undefined && onZoomChange && <ZoomCells zoom={zoom} onZoomChange={onZoomChange} bars={bars} />}
     </div>
+  )
+}
+
+/**
+ * Follow: whether the timeline keeps the playhead in view. A cell of the
+ * view, at the end of the row over the field; in a small screen's menu, of
+ * the transport.
+ */
+export function FollowCell({
+  follow,
+  onToggle,
+  className = '',
+}: {
+  follow: FollowState
+  onToggle?: () => void
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      className={`al-cell w-10 ${className} ${follow === 'on' ? 'al-cell--on' : follow === 'held' ? 'al-cell--target' : ''}`}
+      aria-pressed={follow !== 'off'}
+      aria-label="Follow"
+      data-testid="transport-follow"
+      data-follow={follow}
+      title={followTitle(follow)}
+      {...infoProps('Follow', infoText(FOLLOW_INFO[follow], keyLine('view.follow')))}
+    >
+      <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
+        <path d="M1 5 H7 M4.5 2.5 L7 5 L4.5 7.5" />
+        <path d="M10 1 V9" />
+      </svg>
+    </button>
+  )
+}
+
+/** How far the timeline is zoomed in, and the two cells that step it: beside Follow, since both are about what of the piece is in view. */
+export function ZoomCells({
+  zoom,
+  onZoomChange,
+  bars = FIELD_BARS,
+  lead = true,
+}: {
+  zoom: number
+  onZoomChange: (zoom: number) => void
+  bars?: number
+  /** They start a group of their own; beside Follow they are part of its group. */
+  lead?: boolean
+}) {
+  // How far in the zoom goes: a sixteenth of the piece, and in a long one on to a single bar.
+  const mostZoom = zoomMax(bars)
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => onZoomChange(stepZoom(zoom, -1, mostZoom))}
+        disabled={zoom <= ZOOM_MIN}
+        className={`al-cell w-5 ${lead ? 'al-gap' : ''}`}
+        aria-label="Zoom out"
+        data-testid="zoom-out"
+        title="Zoom the timeline out (-)"
+        {...infoProps(
+          'Zoom out',
+          infoText(
+            zoom <= ZOOM_MIN
+              ? 'The whole loop is in view already, so there is no further out to go.'
+              : 'Zooms the timeline out one step, to half the size, until the whole loop is in view at 1×.',
+            keyLine('view.zoomOut'),
+          ),
+        )}
+      >
+        −
+      </button>
+      <button
+        type="button"
+        onClick={() => onZoomChange(ZOOM_MIN)}
+        disabled={zoom <= ZOOM_MIN}
+        className="al-cell w-9 font-mono text-[10px] tabular-nums disabled:opacity-100"
+        aria-label={`Zoom ${zoomLabel(zoom)}: show the whole loop`}
+        data-testid="zoom-readout"
+        title="How far the timeline is zoomed in. Click to see the whole loop; Ctrl or Cmd and the wheel zooms where the pointer is"
+        {...infoProps(
+          'Zoom',
+          infoText(
+            `How far the timeline is zoomed in: 1× fits the whole loop in the pane, and it goes up to ${mostZoom}×.${
+              zoom > ZOOM_MIN ? ' A press shows the whole loop again.' : ''
+            }`,
+            'Ctrl or Cmd with the wheel zooms where the pointer is.',
+          ),
+        )}
+      >
+        {zoomLabel(zoom)}
+      </button>
+      <button
+        type="button"
+        onClick={() => onZoomChange(stepZoom(zoom, 1, mostZoom))}
+        disabled={zoom >= mostZoom}
+        className="al-cell w-5"
+        aria-label="Zoom in"
+        data-testid="zoom-in"
+        title="Zoom the timeline in (+)"
+        {...infoProps(
+          'Zoom in',
+          infoText(
+            zoom >= mostZoom
+              ? `Zoomed in as far as it goes, ${mostZoom}×.`
+              : `Zooms the timeline in one step, to twice the size, up to ${mostZoom}×. With Follow on, the view keeps the playhead in sight.`,
+            keyLine('view.zoomIn'),
+          ),
+        )}
+      >
+        +
+      </button>
+    </>
   )
 }
 

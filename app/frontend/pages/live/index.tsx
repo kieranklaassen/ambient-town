@@ -204,13 +204,14 @@ import {
   snapSec,
   type SampleRegion,
 } from './timeline-model'
-import Transport, { type TransportState } from './transport'
+import Transport, { FollowCell, ZoomCells, type TransportState } from './transport'
 import { useAgent, type AgentServer } from './use-agent'
 import { useAgentKey } from './use-agent-key'
 import { useArrangement } from './use-arrangement'
 import { useAudioOutput } from './use-audio-output'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { SeedControl } from './seed-control'
+import StatusBar from './status-bar'
 import { StartNote } from './start-note'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
@@ -297,7 +298,7 @@ function OutputMeter({ live }: { live: boolean }) {
     'data-testid': 'output-meter',
   } as const
   return (
-    <div className="w-20 px-1.5" {...infoProps('Output level', OUTPUT_LEVEL_INFO)}>
+    <div className="al-topbar__meter w-20 px-1.5" {...infoProps('Output level', OUTPUT_LEVEL_INFO)}>
       {live ? <Meter {...shared} /> : <Meter {...shared} reading={SILENT_READING} />}
     </div>
   )
@@ -3113,6 +3114,156 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     </>
   )
 
+  // What the tool in hand does, or what a press would do to what is under the pointer: the status bar's line.
+  const hint = proposalHover
+    ? proposalHint(proposalHover, tool)
+    : toolHint(tool, strokeHover, {
+        hasBrush: brushSample !== null,
+        pencil: pencil && penSeen,
+      })
+
+  // Cells with two places: in the status bar at the foot and, with the piece's seed,
+  // in the row over the field; on a small screen, which has neither, in the top bar's menu.
+  const seedCell = (
+    <SeedControl
+      seed={seed}
+      onSeedChange={(next) => arrangement.setSeed(next)}
+      onNewSeed={() => arrangement.setSeed(anotherSeed(seed))}
+    />
+  )
+  const perfCell = (
+    <PerformanceMeter
+      monitor={performanceMonitor}
+      open={performanceOpen}
+      onOpenChange={setPerformanceOpen}
+      deviceName={deviceName}
+    />
+  )
+  const mapCells = (
+    <div className="flex items-stretch border-l border-al-border" role="group" aria-label="Mapping" {...{ [MAP_SKIP]: '' }}>
+      <button
+        type="button"
+        onClick={() => mapping.toggle('key')}
+        aria-pressed={mapping.mode === 'key'}
+        title={`Key Map: give a control or a marker a key of the computer keyboard (${shortcutLabel('view.keyMap')})`}
+        className={`al-cell w-[30px] px-0 ${mapping.mode === 'key' ? 'al-cell--on' : ''}`}
+        data-testid="key-map-toggle"
+        data-mappings={mapping.keyTable.length}
+        {...infoProps(
+          'Key Map',
+          infoText(
+            mapping.mode === 'key'
+              ? 'Key Map is on: click a boxed control or a marker, then press the key it should have. Press again, or Esc, to leave.'
+              : 'Gives keys of the computer keyboard to buttons, markers and knobs, as in Ableton Live: every control that can take one is boxed, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.',
+            keyLine('view.keyMap'),
+          ),
+        )}
+      >
+        Key
+      </button>
+      <button
+        type="button"
+        onClick={() => mapping.toggle('midi')}
+        aria-pressed={mapping.mode === 'midi'}
+        title={`MIDI Map: give a control or a marker a knob, fader or pad of a controller (${shortcutLabel('view.midiMap')})`}
+        className={`al-cell w-[30px] border-r-0 px-0 ${mapping.mode === 'midi' ? 'al-cell--on' : ''}`}
+        data-testid="midi-map-toggle"
+        data-mappings={mapping.midiTable.length}
+        {...infoProps(
+          'MIDI Map',
+          infoText(
+            mapping.mode === 'midi'
+              ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
+              : 'Gives the knobs, faders and pads of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the Keys chain.',
+            keyLine('view.midiMap'),
+          ),
+        )}
+      >
+        MIDI
+      </button>
+    </div>
+  )
+  const infoCell = (
+    <button
+      type="button"
+      onClick={() => setInfoView(!infoView)}
+      aria-pressed={infoView}
+      className={`al-cell al-gap w-10 border-l border-r-0 ${infoView ? 'al-cell--on' : ''}`}
+      data-testid="info-toggle"
+      {...infoProps(
+        'Info',
+        infoText(
+          infoView
+            ? 'Hides the box in the bottom left corner that says what the control under the pointer does. The bottom bar takes its room.'
+            : 'Shows a box in the bottom left corner that says what the control under the pointer does, as the Info View of Ableton Live does.',
+          keyLine('view.info'),
+        ),
+      )}
+    >
+      Info
+    </button>
+  )
+  const settingsCell = (
+    <SettingsMenu
+      open={settingsOpen}
+      onOpenChange={setSettingsOpen}
+      scheme={scheme}
+      onSchemeChange={changeScheme}
+      onShortcuts={() => setShortcutsOpen(true)}
+      desktopApp={macApp}
+      outsideAgent={outsideAgent}
+      agentKey={agentKey.key ?? undefined}
+      canClear={regions.length > 0}
+      onClear={clearField}
+      account={saved.account?.email ?? null}
+      audio={{
+        output: {
+          supported: audioOutput.supported,
+          devices: audioOutput.devices,
+          systemLabel: audioOutput.systemLabel,
+          deviceId: audioOutput.deviceId,
+          deviceLabel: audioOutput.deviceLabel,
+          missing: audioOutput.missing,
+          activeLabel: audioOutput.activeLabel,
+          namesHidden: audioOutput.namesHidden,
+          resampledFromHz: audioOutput.resampledFromHz,
+          error: audioOutput.error,
+          onDeviceChange: (deviceId) => void audioOutput.setDevice(deviceId),
+          onShowNames: () => void audioOutput.showNames().then(input.refreshDevices),
+        },
+        input: { devices: input.devices, deviceId: input.deviceId, onDeviceChange: input.setDevice },
+        buffer: audioOutput.buffer,
+        runningBuffer: audioOutput.runningBuffer,
+        onBufferChange: audioOutput.setBuffer,
+        latency: input.latency,
+        onRestart: audioOutput.restart,
+      }}
+      displaySize={
+        displaySize.applies
+          ? { size: displaySize.size, onChange: displaySize.setSize, restarts: displaySize.restarts }
+          : undefined
+      }
+      onSignOut={() => {
+        saved.signOut().catch((error: unknown) => {
+          setSessionError(error instanceof Error ? error.message : String(error))
+        })
+      }}
+      link={
+        link && linkState.status !== 'unavailable'
+          ? {
+              on: linkState.status === 'on',
+              startStopSync: linkState.startStopSync,
+              onStartStopSyncChange: (on) => void changeLink({ startStopSync: on }),
+              audio: linkState.audio,
+              audioError: linkState.audioError,
+              onAudioChange: (on) => void changeLink({ audio: on }),
+              canReceive: linkCanReceive,
+            }
+          : undefined
+      }
+    />
+  )
+
   return (
     // With the arbiter the kit's faders, mutes and effect chains write to the
     // arrangement's document too, so they are saved and undone with the strokes.
@@ -3161,8 +3312,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {...infoProps(
             'Top bar',
             layout.menuBar
-              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: the tempo, the key, saving, the seed, export, upload, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row.'
-              : 'Playing and recording on the left, then the key, undo and redo, and saving. On the right: the seed, export, upload, the output level, the mapping modes, the info view, the agent and the settings. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.',
+              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, the tempo, the key, the seed, export, upload, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row.'
+              : 'From the left: the browser switch, the session and its file, undo and redo, then playing and recording, where the playhead is, the tempo and the key. On the right: the output level, export, upload and the agent. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.',
           )}
         >
          {/* Under a one-row bar the notes have no cell to stand in: they show below it, over the field's edge. */}
@@ -3172,7 +3323,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {layout.menuBar && <MenuCell open={menuOpen} onOpenChange={setMenuOpen} />}
           <BrowserCell place={layout.browser} narrow={layout.narrow} onShownChange={setBrowserShown} />
           <div
-            className={`flex shrink-0 items-center gap-1.5 border-r border-al-border px-1 ${layout.menuBar ? 'w-5 justify-center' : 'w-[90px]'}`}
+            className={`al-topbar__name flex shrink-0 items-center gap-1.5 border-r border-al-border px-1 ${layout.menuBar ? 'w-5 justify-center' : 'w-[90px]'}`}
             data-lead="first"
             {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
           >
@@ -3192,6 +3343,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               Ambient Town
             </h1>
           </div>
+          <SessionControls
+            sessions={saved}
+            saveState={saveState}
+            panel={sessionPanel}
+            onPanelChange={setSessionPanel}
+            onSave={saveSession}
+            onSaveFile={() => saveSessionFile(true)}
+            onOpen={openSession}
+            onPickFile={pickSessionFile}
+            onOpenFile={openSessionFile}
+            fileAsk={fileAsk}
+            menu={!hosted}
+            serverName={desktopAccount.serverName}
+            onSaveToAccount={saveSessionToAccount}
+          />
+          <HistoryControls
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onUndo={() => arrangement.undo()}
+            onRedo={() => arrangement.redo()}
+          />
           <Transport
             transport={transport}
             playhead={playhead}
@@ -3209,9 +3381,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             keepEnabled={started}
             onKeep={() => void keep.keep()}
             onKeepSourceChange={keep.setSource}
-            follow={followState}
+            // Follow and the zoom close the row over the field; in a small screen's menu they stay with the transport.
+            follow={layout.menuBar ? followState : undefined}
             onFollowToggle={toggleFollow}
-            zoom={zoom}
+            zoom={layout.menuBar ? zoom : undefined}
             onZoomChange={changeZoom}
             pass={pass}
             onPassChange={setPass}
@@ -3228,27 +3401,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
           />
           <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
-          <HistoryControls
-            canUndo={canUndo}
-            canRedo={canRedo}
-            onUndo={() => arrangement.undo()}
-            onRedo={() => arrangement.redo()}
-          />
-          <SessionControls
-            sessions={saved}
-            saveState={saveState}
-            panel={sessionPanel}
-            onPanelChange={setSessionPanel}
-            onSave={saveSession}
-            onSaveFile={() => saveSessionFile(true)}
-            onOpen={openSession}
-            onPickFile={pickSessionFile}
-            onOpenFile={openSessionFile}
-            fileAsk={fileAsk}
-            menu={!hosted}
-            serverName={desktopAccount.serverName}
-            onSaveToAccount={saveSessionToAccount}
-          />
           {!layout.menuBar && <div className="al-topbar__notes">{topBarNotes}</div>}
           {audioStatus === 'failed' && (
             <button
@@ -3267,11 +3419,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           )}
           {/* The right half stays together: it goes onto the next row as one. */}
           <div className="al-topbar__end">
-          <SeedControl
-            seed={seed}
-            onSeedChange={(next) => arrangement.setSeed(next)}
-            onNewSeed={() => arrangement.setSeed(anotherSeed(seed))}
-          />
+          {layout.menuBar && seedCell}
+          <div className="flex items-center border-l border-al-border">
+            <OutputMeter live={started} />
+          </div>
           <ExportPanel
             open={exportOpen}
             onOpenChange={setExportOpen}
@@ -3308,75 +3459,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             soundOn={started}
             renders={uploadRenders}
           />
-          <div className="flex items-center border-l border-al-border">
-            <OutputMeter live={started} />
-          </div>
-          <PerformanceMeter
-            monitor={performanceMonitor}
-            open={performanceOpen}
-            onOpenChange={setPerformanceOpen}
-            deviceName={deviceName}
-          />
-          <div className="flex items-stretch border-l border-al-border" role="group" aria-label="Mapping" {...{ [MAP_SKIP]: '' }}>
-            <button
-              type="button"
-              onClick={() => mapping.toggle('key')}
-              aria-pressed={mapping.mode === 'key'}
-              title={`Key Map: give a control or a marker a key of the computer keyboard (${shortcutLabel('view.keyMap')})`}
-              className={`al-cell w-[30px] px-0 ${mapping.mode === 'key' ? 'al-cell--on' : ''}`}
-              data-testid="key-map-toggle"
-              data-mappings={mapping.keyTable.length}
-              {...infoProps(
-                'Key Map',
-                infoText(
-                  mapping.mode === 'key'
-                    ? 'Key Map is on: click a boxed control or a marker, then press the key it should have. Press again, or Esc, to leave.'
-                    : 'Gives keys of the computer keyboard to buttons, markers and knobs, as in Ableton Live: every control that can take one is boxed, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.',
-                  keyLine('view.keyMap'),
-                ),
-              )}
-            >
-              Key
-            </button>
-            <button
-              type="button"
-              onClick={() => mapping.toggle('midi')}
-              aria-pressed={mapping.mode === 'midi'}
-              title={`MIDI Map: give a control or a marker a knob, fader or pad of a controller (${shortcutLabel('view.midiMap')})`}
-              className={`al-cell w-[30px] border-r-0 px-0 ${mapping.mode === 'midi' ? 'al-cell--on' : ''}`}
-              data-testid="midi-map-toggle"
-              data-mappings={mapping.midiTable.length}
-              {...infoProps(
-                'MIDI Map',
-                infoText(
-                  mapping.mode === 'midi'
-                    ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
-                    : 'Gives the knobs, faders and pads of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the Keys chain.',
-                  keyLine('view.midiMap'),
-                ),
-              )}
-            >
-              MIDI
-            </button>
-          </div>
-          <button
-            type="button"
-            onClick={() => setInfoView(!infoView)}
-            aria-pressed={infoView}
-            className={`al-cell al-gap w-10 border-l border-r-0 ${infoView ? 'al-cell--on' : ''}`}
-            data-testid="info-toggle"
-            {...infoProps(
-              'Info',
-              infoText(
-                infoView
-                  ? 'Hides the box in the bottom left corner that says what the control under the pointer does. The bottom bar takes its room.'
-                  : 'Shows a box in the bottom left corner that says what the control under the pointer does, as the Info View of Ableton Live does.',
-                keyLine('view.info'),
-              ),
-            )}
-          >
-            Info
-          </button>
+          {layout.menuBar && perfCell}
+          {layout.menuBar && mapCells}
+          {layout.menuBar && infoCell}
           <button
             type="button"
             onClick={() => agent.window.setOpen(!agent.window.open)}
@@ -3395,64 +3480,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           </button>
           {/* The Rails app's own cell: the desktop app signs in under File, since its top bar has no room for one. */}
           {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
-          <SettingsMenu
-            open={settingsOpen}
-            onOpenChange={setSettingsOpen}
-            scheme={scheme}
-            onSchemeChange={changeScheme}
-            onShortcuts={() => setShortcutsOpen(true)}
-            desktopApp={macApp}
-            outsideAgent={outsideAgent}
-            agentKey={agentKey.key ?? undefined}
-            canClear={regions.length > 0}
-            onClear={clearField}
-            account={saved.account?.email ?? null}
-            audio={{
-              output: {
-                supported: audioOutput.supported,
-                devices: audioOutput.devices,
-                systemLabel: audioOutput.systemLabel,
-                deviceId: audioOutput.deviceId,
-                deviceLabel: audioOutput.deviceLabel,
-                missing: audioOutput.missing,
-                activeLabel: audioOutput.activeLabel,
-                namesHidden: audioOutput.namesHidden,
-                resampledFromHz: audioOutput.resampledFromHz,
-                error: audioOutput.error,
-                onDeviceChange: (deviceId) => void audioOutput.setDevice(deviceId),
-                onShowNames: () => void audioOutput.showNames().then(input.refreshDevices),
-              },
-              input: { devices: input.devices, deviceId: input.deviceId, onDeviceChange: input.setDevice },
-              buffer: audioOutput.buffer,
-              runningBuffer: audioOutput.runningBuffer,
-              onBufferChange: audioOutput.setBuffer,
-              latency: input.latency,
-              onRestart: audioOutput.restart,
-            }}
-            displaySize={
-              displaySize.applies
-                ? { size: displaySize.size, onChange: displaySize.setSize, restarts: displaySize.restarts }
-                : undefined
-            }
-            onSignOut={() => {
-              saved.signOut().catch((error: unknown) => {
-                setSessionError(error instanceof Error ? error.message : String(error))
-              })
-            }}
-            link={
-              link && linkState.status !== 'unavailable'
-                ? {
-                    on: linkState.status === 'on',
-                    startStopSync: linkState.startStopSync,
-                    onStartStopSyncChange: (on) => void changeLink({ startStopSync: on }),
-                    audio: linkState.audio,
-                    audioError: linkState.audioError,
-                    onAudioChange: (on) => void changeLink({ audio: on }),
-                    canReceive: linkCanReceive,
-                  }
-                : undefined
-            }
-          />
+          {layout.menuBar && settingsCell}
           </div>
          </div>
         </header>
@@ -3693,16 +3721,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             <PaintToolbar
               tool={tool}
               onToolChange={setTool}
-              hint={
-                proposalHover
-                  ? proposalHint(proposalHover, tool)
-                  : toolHint(tool, strokeHover, {
-                      hasBrush: brushSample !== null,
-                      pencil: pencil && penSeen,
-                    })
-              }
               pencil={{ seen: penSeen, on: pencil, onChange: changePencil }}
-              hintIsHover={strokeHover !== null || proposalHover !== null}
               brushName={brushSample?.name ?? null}
               brushColour={brushSample ? (brushColours.get(brushSample.id) ?? null) : null}
               brushKind={
@@ -3747,12 +3766,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               length={{ bars, onChange: changeBars, onDuplicate: duplicateLoop }}
               vibe={vibe}
               onVibeChange={(change) => arrangement.setVibe(change)}
-              mixShown={stripView === 'mix'}
-              onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
               proposed={proposed.length}
               onKeepProposed={() => keepProposals(proposed.map((proposal) => proposal.id))}
               onDropProposed={() => dropProposals(proposed.map((proposal) => proposal.id))}
               compact={layout.menuBar}
+              seed={layout.menuBar ? undefined : seedCell}
+              view={
+                layout.menuBar ? undefined : (
+                  <>
+                    <FollowCell follow={followState} onToggle={toggleFollow} className="al-gap" />
+                    <ZoomCells zoom={zoom} onZoomChange={changeZoom} bars={bars} lead={false} />
+                  </>
+                )
+              }
             />
           }
         />
@@ -3776,7 +3802,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               row: layout.deviceStart,
               rows: layout.deviceRows,
             })}
-            fillsFoot
+            fillsFoot={layout.statusRows === 0}
           >
             <PaneSplitter
               orientation="horizontal"
@@ -3798,6 +3824,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             rows: layout.deviceRows,
           })}
           rows={layout.deviceRows}
+          fillsFoot={layout.statusRows === 0}
           open={barOpen}
           onOpenChange={setBarOpen}
           narrow={layout.narrow}
@@ -3916,6 +3943,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPointerUp={endDrag}
           />
         </DeviceStrip>
+        {layout.statusRows > 0 && (
+          <StatusBar
+            className="sg-col-1 sg-span-edge sg-row-1 sg-rows-1"
+            style={paneVars({ col: 1, row: layout.statusStart, rows: layout.statusRows })}
+            infoView={infoView}
+            onInfoViewChange={setInfoView}
+            onFind={() => setPaletteOpen(true)}
+            hint={hint}
+            hintIsHover={strokeHover !== null || proposalHover !== null}
+            mixShown={stripView === 'mix'}
+            onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
+          >
+            {perfCell}
+            {mapCells}
+            {settingsCell}
+          </StatusBar>
+        )}
         <Grit scheme={scheme} />
       </main>
     </LiveMixProvider>
