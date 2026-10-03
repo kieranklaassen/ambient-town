@@ -966,7 +966,9 @@ export class PushPages {
         { min: MIN_BARS, max: MAX_BARS },
         () => arrangement.bars,
         (bars) => barsLabel(bars),
-        (bars) => void arrangement.setBars(bars),
+        (bars) => this.setLength(page, bars),
+        // One touch is one step: turned shorter and back within it, what was cut off the end is there again.
+        { touch: () => arrangement.beginGesture(), release: () => arrangement.endGesture() },
       ),
       {
         key: 'piece:depth',
@@ -1125,6 +1127,20 @@ export class PushPages {
     }
   }
 
+  /** Sets how many bars the piece is, and says what a shorter piece cost: strokes past its end go. */
+  private setLength(page: AgentHost, bars: number): void {
+    const { arrangement } = page
+    const before = arrangement.strokes.length
+    arrangement.setBars(bars)
+    const gone = before - arrangement.strokes.length
+    const length = `The piece is ${barsLabel(arrangement.bars)}`
+    this.owner.say(
+      gone > 0
+        ? `${length}: ${gone === 1 ? '1 stroke' : `${gone} strokes`} past its end went. Undo brings ${gone === 1 ? 'it' : 'them'} back`
+        : length,
+    )
+  }
+
   /** The lengths of the piece across the upper buttons, while Fixed Length is held. */
   lengthView(page: AgentHost, base: View): View {
     const { arrangement } = page
@@ -1133,10 +1149,7 @@ export class PushPages {
       top[i] = {
         label: barsLabel(bars),
         on: arrangement.bars === bars,
-        press: () => {
-          arrangement.setBars(bars)
-          this.owner.say(`The piece is ${barsLabel(arrangement.bars)}`)
-        },
+        press: () => this.setLength(page, bars),
         does: `Makes the piece ${barsLabel(bars)} long`,
       }
     })

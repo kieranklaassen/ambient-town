@@ -355,6 +355,30 @@ describe('the length of the piece', () => {
     expect(script.render()?.top[0]?.label).toBe('Sine')
   })
 
+  it('says what a shorter piece cost, and brings it back within one touch of the Length encoder', async () => {
+    const made = await rig()
+    const { push, host } = made
+    paint(made, stroke(RAIN, 0, 4), stroke(SEA, 20, 4, 6), stroke(SEA, 26, 4, 9))
+    push.press('fixedLength')
+    push.tap('upper4')
+    push.release('fixedLength')
+    expect(host.arrangement.strokes).toHaveLength(1)
+    expect(said(made)).toBe('The piece is 8 bars: 2 strokes past its end went. Undo brings them back')
+    push.tap('undo')
+    expect(host.arrangement.strokes).toHaveLength(3)
+    // On the Piece page the encoder is held while it is turned: shorter and back is no loss.
+    push.tap('sessionDisplay')
+    expect(names(made)?.[1]).toBe('Length')
+    push.touch('track2', true)
+    push.turn('track2', -8 * PUSH_STEPS_PER_ROW)
+    expect(host.arrangement.bars).toBe(8)
+    expect(host.arrangement.strokes).toHaveLength(1)
+    push.turn('track2', 8 * PUSH_STEPS_PER_ROW)
+    push.touch('track2', false)
+    expect(host.arrangement.bars).toBe(16)
+    expect(host.arrangement.strokes).toHaveLength(3)
+  })
+
   it('leaves the loop as it was when Fixed Length was held for a look at the lengths and let go', async () => {
     const made = await rig()
     const { push, host, script, clock } = made
