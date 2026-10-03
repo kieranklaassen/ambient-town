@@ -2269,19 +2269,40 @@
     user-select: none;
   }
 
+  /*
+    The name is shown whole or not at all, never cut short: it stands with the
+    chevron on the first line of a wrapping row, and a name too long for the
+    cell falls to a second line the cell does not show. The chevron is as high
+    as the cell, so that first line always is.
+  */
   .al-fxp__name {
     flex: 1 1 auto;
-    gap: 3px;
+    flex-flow: row-reverse wrap;
+    gap: 0 3px;
+    align-content: flex-start;
     justify-content: space-between;
     min-inline-size: 16px;
     padding-inline: 5px 3px;
+    overflow: hidden;
     white-space: nowrap;
   }
 
+  .al-fxp__name > svg {
+    order: -1;
+    block-size: 100%;
+  }
+
   .al-fxp__label {
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    block-size: 100%;
+  }
+
+  /* A name within a pixel of fitting fits: the cell may stand that far into the gap before it. */
+  .lm-plate__presets > .al-fxp {
+    max-inline-size: calc(100% + 1px);
+    margin-inline-start: -1px;
   }
 
   .al-fxp__step {
@@ -2304,22 +2325,12 @@
 
   /*
     On a plate the cell has the room the plate's name leaves, and the preset's
-    name comes first: it is shown whole wherever it fits. Under 136px the step
-    cells give it their room. Under a pointer they come back while the plate
-    is pointed at or the cell is in use, and the name is cut short for that
-    long; under a finger the list does the stepping. Under 50px the name goes
-    too and the chevron alone opens the list.
+    name comes first. Under 136px the step cells give it their room; under
+    50px there is room for the chevron alone, which opens the list.
   */
   @container lm-plate-presets (max-width: 135px) {
     .al-fxp__step {
       display: none;
-    }
-
-    @media (hover: hover) {
-      .lm-plate:hover .al-fxp__step,
-      .al-fxp:focus-within .al-fxp__step {
-        display: flex;
-      }
     }
   }
 
@@ -2336,24 +2347,42 @@
       justify-content: center;
       padding-inline: 3px;
     }
+  }
 
-    .al-fxp .al-fxp__step,
-    .lm-plate:hover .al-fxp .al-fxp__step {
+  /* Under a finger nothing points at the plate: the list does the stepping. */
+  @media (hover: none) {
+    .lm-plate .al-fxp__step {
       display: none;
     }
   }
+}
 
-  /* Under a finger the step cells are a cell wide, as a plate's other tools are. */
-  @media (pointer: coarse) {
-    .al-fxp__step {
-      flex-basis: 20px;
-    }
+/*
+  While a plate is pointed at, in use or open, its move and remove cells stand
+  over the end of its name. The name is under them then, so it gives way as far
+  as those three cells, and the preset cell takes what it needs of that room:
+  the preset's name whole, and the two step cells beside it. The cell keeps its
+  right edge, so the step cells stay under the pointer while the names they
+  step through come and go. These stand outside the layer the cell's own rules
+  are in, because the plate's rules do.
+*/
+@media (hover: hover) {
+  .lm-plate:is(:hover, :focus-within, .lm-plate--open) .lm-plate__foot:has(.al-fxp) > .lm-plate__lead {
+    /* All of the giving way is the name's: a share in a million would still wrap a name that fits to the pixel. */
+    flex-shrink: 1000000;
+    min-inline-size: 48px;
+  }
 
-    @container lm-plate-presets (max-width: 143px) {
-      .al-fxp__step {
-        display: none;
-      }
-    }
+  .lm-plate:is(:hover, :focus-within, .lm-plate--open) .lm-plate__presets:has(> .al-fxp) {
+    flex: 0 1 auto;
+    container-type: normal;
+  }
+}
+
+/* Under a finger that can also point, those three cells are 20px each. */
+@media (hover: hover) and (pointer: coarse) {
+  .lm-plate:is(:hover, :focus-within, .lm-plate--open) .lm-plate__foot:has(.al-fxp) > .lm-plate__lead {
+    min-inline-size: 60px;
   }
 }
 

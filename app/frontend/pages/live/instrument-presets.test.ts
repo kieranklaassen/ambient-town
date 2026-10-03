@@ -43,6 +43,12 @@ describe('presetIsOn', () => {
   it('is never on for a preset that names no knob the device has', () => {
     expect(presetIsOn(preset('Old', { gone: 1 }), { cutoff: 1000, mix: 0.5, drive: 0 }, SPECS)).toBe(false)
   })
+
+  it('is on for a preset that names nothing while every knob is where the device starts it', () => {
+    // Three effects ship their starting sound as a named preset: it is that preset, not "Default".
+    expect(presetIsOn(preset('As it starts', {}), { cutoff: 1000, mix: 0.5, drive: 0 }, SPECS)).toBe(true)
+    expect(presetIsOn(preset('As it starts', {}), { cutoff: 1000, mix: 0.6, drive: 0 }, SPECS)).toBe(false)
+  })
 })
 
 describe('currentPreset', () => {

@@ -22,7 +22,9 @@ function near(spec: ParamSpec, a: number, b: number): boolean {
  * has been turned has left the preset behind as much as one it names.
  */
 export function presetIsOn(preset: Preset, values: Values, specs: Specs): boolean {
-  if (!Object.keys(preset.params).some((name) => name in specs)) return false
+  // One that names nothing is the device as it starts; one that names only knobs the device lacks is not its preset.
+  const named = Object.keys(preset.params)
+  if (named.length > 0 && !named.some((name) => name in specs)) return false
   return Object.entries(specs).every(([name, spec]) => {
     const value = preset.params[name] ?? spec.default
     return near(spec, values[name], Math.min(spec.max, Math.max(spec.min, value)))
