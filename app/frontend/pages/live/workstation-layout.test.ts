@@ -9,6 +9,7 @@ import {
   DEFAULT_BROWSER_COLS,
   DEFAULT_DEVICE_ROWS,
   DEFAULT_MIX_ROWS,
+  DEFAULT_PERFORM_ROWS,
   DEFAULT_STRIP_VIEW,
   DEFAULT_VIEW_ROWS,
   FALLBACK_LAYOUT,
@@ -72,12 +73,18 @@ describe('defaults', () => {
 describe('the bottom bar\'s view', () => {
   it('starts on the mix with room for a long fader, and keeps the chain at its height', () => {
     expect(DEFAULT_STRIP_VIEW).toBe('mix')
-    expect(DEFAULT_VIEW_ROWS).toEqual({ chain: DEFAULT_DEVICE_ROWS, mix: DEFAULT_MIX_ROWS })
+    expect(DEFAULT_VIEW_ROWS).toEqual({
+      chain: DEFAULT_DEVICE_ROWS,
+      mix: DEFAULT_MIX_ROWS,
+      perform: DEFAULT_PERFORM_ROWS,
+    })
     expect(DEFAULT_MIX_ROWS * WORKSTATION_CELL).toBe(260)
+    // The perform deck: a head row, a row of labels and two rows of pads, with two to spare.
+    expect(DEFAULT_PERFORM_ROWS * WORKSTATION_CELL).toBe(200)
   })
 
   it('knows a view from anything else', () => {
-    expect(['chain', 'mix'].every(isStripView)).toBe(true)
+    expect(['chain', 'mix', 'perform'].every(isStripView)).toBe(true)
     expect([null, undefined, '', 'Mix', 'mixer', 1].some(isStripView)).toBe(false)
   })
 
@@ -89,6 +96,9 @@ describe('the bottom bar\'s view', () => {
     expect(readStoredStripView(kept)).toBe('chain')
     storeStripView(kept, 'mix')
     expect(readStoredStripView(kept)).toBe('mix')
+    // Left on the perform deck, the next visit opens on it.
+    storeStripView(kept, 'perform')
+    expect(readStoredStripView(kept)).toBe('perform')
   })
 
   it('falls back to the mix on a value it does not know, and without storage', () => {

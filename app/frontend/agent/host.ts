@@ -38,6 +38,8 @@ import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
 import type { ExportNote, ExportSummary } from '@/pages/live/export-file'
 import type { ExportSettings } from '@/pages/live/export-settings'
 import type { Hand } from '@/pages/live/focus-hand'
+import type { MoveOptions, PerformRig } from '@/pages/live/perform'
+import type { FocusBar } from '@/pages/live/perform-strip'
 import type { LayerFadeDb } from '@/pages/live/layer-fade'
 import type { TakeLatency } from '@/pages/live/live-input-settings'
 import type { MadeLibrary } from '@/pages/live/made-library'
@@ -136,7 +138,13 @@ export interface AgentPageState {
    * screen: whether the page has it, and whether it can here at all (not
    * inside another page's frame, nor in a phone's browser).
    */
-  focus: { on: boolean; fullScreen: boolean; canFullScreen: boolean }
+  focus: {
+    on: boolean
+    fullScreen: boolean
+    canFullScreen: boolean
+    /** Which bar focus mode has under the field: the hand to draw with, or the perform bar. */
+    bar: FocusBar
+  }
   /**
    * How large the page is drawn, in percent, and whether that can be changed here: only on a touch screen, in a page
    * that is the whole tab or one the static build scales itself. `restarts`: a size above 100 starts the page again.
@@ -377,6 +385,12 @@ export interface AgentHost {
   readonly sketches: Sketches
   /** The hand: the five sounds focus mode draws with. Read after `settle()`, it knows the sounds as the page lists them. */
   readonly hand: Hand
+  /**
+   * The performance: scenes, the sounds that are in, three dials and cues,
+   * played on top of the piece and never written to it. The set it plays is
+   * the arrangement's (`arrangement.snapshot.perform`, `arrangement.setPerform`).
+   */
+  readonly perform: PerformRig
   /** Where MIDI control events land; its table is the MIDI map. */
   readonly surface: ControlSurface
   /** Where the computer's mapped keys land; its table is the key map. */
@@ -437,6 +451,8 @@ export interface AgentHost {
    * promise waits for that.
    */
   setFocus(on: boolean): void | Promise<void>
+  /** Which bar focus mode has under the field: Draw and Perform on the bar's top edge. Kept for when the mode is next on. */
+  setFocusBar(bar: FocusBar): void
   /**
    * Asks for the whole screen, or gives it back. False where the browser
    * refuses: it gives the screen only on a press of the person's own.
@@ -530,6 +546,21 @@ export interface AgentHost {
   fillSketch(sketchId: string, stroke: SampleRegion): void
   /** Takes sketches off the field; one whose sound is being made stops being made. */
   dropSketches(ids: readonly string[]): void
+  /**
+   * Goes to a scene of the set as a press on its pad does: on the next line,
+   * and a piece that stands still starts playing. False for a scene the set
+   * does not have.
+   */
+  goToScene(sceneId: string, options?: MoveOptions): boolean
+  /**
+   * Plays a cue of the set as a press on its pad does, reading its sound
+   * first where that is still to be done. Answers the time on the audio clock
+   * it starts, or null when it could not: the sound is off, the set has no
+   * such cue, or its sound cannot be read.
+   */
+  playCue(cueId: string): Promise<number | null>
+  /** Plays any sound the page lists once, on the cue grid: what a press on a sound of the hand does on the perform bar of focus mode. */
+  fireSound(soundId: number): Promise<number | null>
   /** Deal: every slot of the hand that is not held gets the next sound of its kind. */
   dealHand(): void
   /**

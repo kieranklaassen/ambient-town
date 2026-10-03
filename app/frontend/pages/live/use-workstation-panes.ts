@@ -8,6 +8,7 @@ import {
   BROWSER_STORAGE_KEY,
   DEFAULT_AGENT_COLS,
   DEFAULT_BROWSER_COLS,
+  DEFAULT_STRIP_VIEW,
   DEFAULT_VIEW_ROWS,
   HEADER_ROWS,
   MIN_DEVICE_ROWS,
@@ -28,6 +29,7 @@ import {
   storeSwitch,
   workstationForm,
   type AgentPane,
+  type BarView,
   type StripView,
   type WorkstationLayout,
 } from './workstation-layout'
@@ -47,6 +49,8 @@ export interface WorkstationPanes {
   layout: WorkstationLayout
   /** What the bottom bar shows. Each view keeps its own height. */
   stripView: StripView
+  /** The chain or the mix: the one that shows, or under the perform deck the one that showed last. */
+  barView: BarView
   /** Shows the other view, at the height that view was last given. */
   setStripView: (view: StripView) => void
   /**
@@ -99,7 +103,13 @@ function readCellPx(el: HTMLElement): number {
 /** The bottom bar: which view shows, and the height each view was last given. */
 interface StripPane {
   view: StripView
+  /** The chain or the mix, whichever showed last: what the device strip is on under the perform deck. */
+  bar: BarView
   rows: Readonly<Record<StripView, number>>
+}
+
+function stripPaneOn(view: StripView, bar: BarView): Pick<StripPane, 'view' | 'bar'> {
+  return { view, bar: view === 'perform' ? bar : view }
 }
 
 /**
@@ -122,7 +132,7 @@ export function useWorkstationPanes(
   const [shellSize, setShellSize] = useState({ widthPx: 0, heightPx: 0 })
   const [browserCols, setBrowserCols] = useState(DEFAULT_BROWSER_COLS)
   const [strip, setStrip] = useState<StripPane>(() => ({
-    view: readStoredStripView(storage),
+    ...stripPaneOn(readStoredStripView(storage), DEFAULT_STRIP_VIEW),
     rows: DEFAULT_VIEW_ROWS,
   }))
   const deviceRows = strip.rows[strip.view]
@@ -136,7 +146,7 @@ export function useWorkstationPanes(
   }, [])
   const setStripView = useCallback(
     (view: StripView) => {
-      setStrip((current) => (current.view === view ? current : { ...current, view }))
+      setStrip((current) => (current.view === view ? current : { ...current, ...stripPaneOn(view, current.bar) }))
       storeStripView(storage, view)
     },
     [storage],
@@ -340,6 +350,7 @@ export function useWorkstationPanes(
     barRef,
     layout,
     stripView: strip.view,
+    barView: strip.bar,
     setStripView,
     setPanes,
     agentPane,

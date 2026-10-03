@@ -12,7 +12,16 @@ import { AGENT_AUTHOR, controlTargetKey, type StorageLike } from '@kieranklaasse
 import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
 import { clampTapeSpeed } from '@/audio/tape'
-import { fallbackTargetLabel, markerMapTargets } from '@/pages/live/map-targets'
+import {
+  PERFORM_CUE_ACTION,
+  PERFORM_RESET_ACTION,
+  PERFORM_SCENE_ACTION,
+  fallbackTargetLabel,
+  markerMapTargets,
+  performActionPlace,
+  performDialMacro,
+  performMapTargets,
+} from '@/pages/live/map-targets'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import {
   KEY_MAP_STORAGE_KEY,
@@ -28,6 +37,7 @@ import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import { beatSecAt } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { Hand } from '@/pages/live/focus-hand'
+import { DialMacro, PERFORM_DIALS, PerformRig, followPiece } from '@/pages/live/perform'
 import { lastOf, scatterHand } from '@/pages/live/focus-scatter'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import { createPickPrefs } from '@/pages/live/pick-prefs'
@@ -120,6 +130,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const sketches = new Sketches()
   // Always the same hand: its lots are drawn by this seed.
   const hand = new Hand(null, () => 7)
+  // The performance follows the arrangement as the page's does; with no engine a move stands at once.
+  const perform = new PerformRig(arrangement.snapshot.perform, {
+    bpm: () => arrangement.bpm,
+    seed: () => arrangement.snapshot.seed,
+  })
+  followPiece(perform, arrangement)
   const log: string[] = []
   // The undo steps there were before the last throw of the hand, and how many throws there have been.
   let lastThrow: { step: number; before: readonly number[] } | null = null
@@ -177,7 +193,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     browserShown: true,
     barOpen: true,
     // A window on a desktop: it can have the whole screen, and a test says when the browser refuses.
-    focus: { on: false, fullScreen: false, canFullScreen: true },
+    focus: { on: false, fullScreen: false, canFullScreen: true, bar: 'hand' },
     displaySize: { size: 100, applies: false },
     shortcutsOpen: false,
     browser: { mode: 'samples', tab: 'factory' },
@@ -360,7 +376,25 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   })
 
   // What a mapped key or pad does when it is an action: a test reads the log.
-  const action = (id: string) => () => void log.push(`action ${id}`)
+  // The performance's are done as the page does them: a scene and a cue by
+  // their place in the row, and Reset.
+  const action = (id: string) => () => {
+    log.push(`action ${id}`)
+    const set = arrangement.snapshot.perform
+    const scene = performActionPlace(id, PERFORM_SCENE_ACTION)
+    if (scene !== null) {
+      const found = set.scenes[scene - 1]
+      if (found) host.goToScene(found.id)
+      return
+    }
+    const cue = performActionPlace(id, PERFORM_CUE_ACTION)
+    if (cue !== null) {
+      const found = set.cues[cue - 1]
+      if (found) void host.playCue(found.id)
+      return
+    }
+    if (id === PERFORM_RESET_ACTION) perform.reset()
+  }
   const storage = options.storage ?? null
   const server = options.server ?? (library.length > 0 || options.account !== undefined)
 
@@ -528,6 +562,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
 
   const surface = createLiveControlSurface(() => engine, { storage, action })
   const keySurface = createLiveControlSurface(() => engine, { storage, key: KEY_MAP_STORAGE_KEY, action })
+  // A controller's knob given to a dial turns it, as on the page.
+  for (const each of [surface, keySurface]) {
+    for (const dial of PERFORM_DIALS) {
+      each.registerMacro(performDialMacro(dial.id), new DialMacro(perform, dial.id, dial.rest))
+    }
+  }
   const mapLabels = new Map<string, string>()
 
   const host: TestHost = {
@@ -539,6 +579,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     proposals,
     sketches,
     hand,
+    perform,
     surface,
     keySurface,
     noteRouter,
@@ -610,6 +651,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.focus = { ...page.focus, on }
       // As on the page: entering it is picking up the brush.
       if (on) page.tool = 'paint'
+    },
+    setFocusBar: (bar) => {
+      page.focus = { ...page.focus, bar }
     },
     setFullScreen: async (on) => {
       if (!page.focus.canFullScreen) return false
@@ -890,6 +934,16 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.selectedId = stroke.id
     },
     dropSketches: (ids) => void sketches.take(ids),
+    // As on the page: a piece that stands still starts playing, as a scene launched in Live does.
+    goToScene: (sceneId, moves) => {
+      if (!perform.go(sceneId, moves)) return false
+      if (page.transport === 'stopped') host.playFromStart()
+      else if (page.transport === 'paused') host.setTransport('playing')
+      return true
+    },
+    // No engine plays under Node: a cue is asked for and nothing sounds.
+    playCue: (cueId) => Promise.resolve(perform.cue(cueId)),
+    fireSound: (soundId) => Promise.resolve(perform.fire(soundId)),
     dealHand: () => hand.deal(),
     // As on the page: one commit, and the throw before it taken back first where that was asked for.
     scatterHand: ({ throw: nth, again = false } = {}) => {
@@ -978,10 +1032,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       }
       if (target) mapLabels.set(controlTargetKey(target.target), target.label)
     },
-    // A test host has no page of buttons: the workstation's fixed controls and the markers.
+    // A test host has no page of buttons: the workstation's fixed controls, the markers, and the performance's.
     mapTargets: () => [
       ...LIVE_CONTROLS.map((spec) => ({ target: spec.target, label: `${spec.group} ${spec.label}` })),
       ...markerMapTargets(),
+      ...performMapTargets(),
     ],
     mapLabel: (target) => mapLabels.get(controlTargetKey(target)) ?? fallbackTargetLabel(target),
     mapControl: (kind, source, target) => {

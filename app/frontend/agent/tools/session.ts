@@ -13,9 +13,11 @@ import { SESSION_NAME_LENGTH, type SavedSummary } from '@/pages/live/saved-sessi
 import type { SessionFile } from '@/pages/live/use-saved-sessions'
 import { SCHEMES } from '@/pages/live/scheme-switch'
 import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
+import { STRIP_VIEWS, type StripView } from '@/pages/live/workstation-layout'
 
 import { agentGuide } from '../guide'
 import { describeMarkers } from './markers'
+import { describePerformBriefly } from './perform'
 import type { KeySource, ModelFrom } from '../desktop'
 import type { AgentHost } from '../host'
 import {
@@ -264,7 +266,15 @@ export function describeState(host: AgentHost) {
   }
   if (state.focus.on) {
     hints.push(
-      'Focus mode is on: the person sees the field alone, with the hand under it, five sounds they draw with (get_hand). The top bar, the browser, the bottom bar and the status bar are put away; set_layout with focus false brings them back.',
+      state.focus.bar === 'perform'
+        ? 'Focus mode is on, with the perform bar under the field: the person sees the field alone and plays the piece on it, with its scenes, the hand\'s five sounds as cues and the three dials (get_perform), and a press on a stroke brings its sound in or takes it out. set_layout with focusBar "hand" gives them the hand to draw with, and with focus false brings the panes back.'
+        : 'Focus mode is on: the person sees the field alone, with the hand under it, five sounds they draw with (get_hand). The top bar, the browser, the bottom bar and the status bar are put away; set_layout with focus false brings them back.',
+    )
+  }
+  const performed = describePerformBriefly(host)
+  if (performed.performing) {
+    hints.push(
+      'The piece is being performed: a scene, sounds brought in or taken out, or a dial ride on top of it, so what is heard is not the mix alone. get_perform says where it stands; reset_performance gives the piece back as it was composed.',
     )
   }
   const uploading = soundcloudHint(host)
@@ -412,6 +422,8 @@ export function describeState(host: AgentHost) {
       last: state.lastExport,
     },
     made: { sounds: made.sounds.length, presets: made.presets.length, chains: made.chains.length },
+    // Performing: how many scenes and cues the piece has, the scene in play, and whether anything rides on the piece (get_perform has the rest).
+    perform: performed,
     // The Upload panel: the SoundCloud account, and where the upload is (get_soundcloud has the rest).
     soundcloud: describeSoundcloudBriefly(host),
     view: {
@@ -427,6 +439,8 @@ export function describeState(host: AgentHost) {
       barOpen: state.barOpen,
       // The field alone, with the hand under it (get_hand); and whether the page has the whole screen.
       focus: state.focus.on,
+      // The bar focus mode has under the field: the hand to draw with, or the perform bar.
+      focusBar: state.focus.bar,
       fullScreen: state.focus.fullScreen,
       // Only where it can be changed: a touch screen, in a page that is the whole tab or scales itself.
       ...(state.displaySize.applies ? { displaySize: state.displaySize.size } : {}),
@@ -480,7 +494,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, the layout, and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -541,7 +555,7 @@ export const sessionTools: AgentTool[] = [
     name: 'set_layout',
     title: 'Arrange the panes',
     description:
-      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back), that bar\'s height in 20px cells (what dragging the dividers does; Chain and Mix each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), whether the browser shows and whether the bottom bar is open or folded to one row, focus mode (focus: the top bar, the browser, the bottom bar and the status bar are put away and the field is left with one bar under it, the hand, five sounds to draw with, see get_hand; a phone or an iPad starts in it, and leaving it brings the panes back as they were), full screen (fullScreen: the page takes the whole screen; a browser gives that only on a press of the person\'s own, so the answer says when it was refused), how large a touch screen draws the whole page (displaySize, in percent; the view has it only where it can be changed), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
+      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back; "perform": the perform deck, with the scenes, the sounds that are in, the three dials and the cues, see get_perform; it opens the bar when it is folded, and the performance goes on as it is when the deck is put away again), that bar\'s height in 20px cells (what dragging the dividers does; Chain, Mix and Perform each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), whether the browser shows and whether the bottom bar is open or folded to one row, focus mode (focus: the top bar, the browser, the bottom bar and the status bar are put away and the field is left with one bar under it, the hand, five sounds to draw with, see get_hand; a phone or an iPad starts in it, and leaving it brings the panes back as they were), which bar focus mode has under the field (focusBar "hand": the hand, to draw with; "perform": the perform bar, where the piece is played: its scenes, the hand\'s sounds as cues and the dials, and a press on a stroke brings its sound in or takes it out), full screen (fullScreen: the page takes the whole screen; a browser gives that only on a press of the person\'s own, so the answer says when it was refused), how large a touch screen draws the whole page (displaySize, in percent; the view has it only where it can be changed), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
     area: 'session',
     input: object({
       browserMode: choice('What the browser lists.', ['samples', 'presets', 'chains']),
@@ -549,13 +563,14 @@ export const sessionTools: AgentTool[] = [
       browserCols: integer('Browser width in cells.', { minimum: 6, maximum: 60 }),
       previewMode: boolean('The browser\'s Preview cell: on, a click on a row plays it as well as picking it; off, only its play cell does. The person\'s own setting, kept across visits.'),
       deviceRows: integer('Height in cells of the view the bottom bar shows (after stripView, when both are given).', { minimum: 2, maximum: 40 }),
-      stripView: choice('What the bottom bar shows.', ['chain', 'mix']),
+      stripView: choice('What the bottom bar shows: one channel\'s chain, the mix, or the perform deck.', STRIP_VIEWS),
       agentPane: choice('Where the agent sits while it is open.', ['docked', 'floating']),
       agentCols: integer('Width in cells of the agent pane while it is docked.', { minimum: 12, maximum: 60 }),
       infoView: boolean('Show the info view in the bottom left corner: it names the control under the pointer and says what it does. The person\'s own setting, kept across visits.'),
       browserShown: boolean('Show the browser: a pane at the left of the field, or on a narrow screen a drawer over it, which starts shut. Put away, the field takes its columns.'),
       barOpen: boolean('Open the bottom bar, or fold it down to one row so the field takes its rows. What plays through it goes on playing.'),
       focus: boolean('Focus mode: the field alone, with the hand under it. Off, the panes come back as they were. The person\'s own setting, kept across visits.'),
+      focusBar: choice('The bar focus mode has under the field: the hand to draw with (Draw), or the perform bar (Perform). Kept for when the mode is next on.', ['hand', 'perform']),
       fullScreen: boolean('The page on the whole screen (true), or back in its window (false). Refused where the page is inside another page or in a phone\'s browser, and where the browser wants a press of the person\'s own for it.'),
       displaySize: choice('How large the whole page is drawn, in percent: 100 is a 20-point row, 125 what a phone starts at, 150 the easiest for a finger. Only on a touch screen, in a page that is the whole tab or that scales itself inside another: elsewhere it is refused.', DISPLAY_SIZES),
       shortcutsOpen: boolean('Show the keyboard-shortcut sheet.'),
@@ -567,13 +582,14 @@ export const sessionTools: AgentTool[] = [
         browserCols?: number
         previewMode?: boolean
         deviceRows?: number
-        stripView?: 'chain' | 'mix'
+        stripView?: StripView
         agentPane?: 'docked' | 'floating'
         agentCols?: number
         infoView?: boolean
         browserShown?: boolean
         barOpen?: boolean
         focus?: boolean
+        focusBar?: 'hand' | 'perform'
         fullScreen?: boolean
         displaySize?: DisplaySize
         shortcutsOpen?: boolean
@@ -611,6 +627,9 @@ export const sessionTools: AgentTool[] = [
       if (args.infoView !== undefined) host.setInfoView(args.infoView)
       if (args.browserShown !== undefined) host.setBrowserShown(args.browserShown)
       if (args.barOpen !== undefined) host.setBarOpen(args.barOpen)
+      // As the Perform cell of the status bar does: a folded bar opens on the deck.
+      else if (args.stripView === 'perform') host.setBarOpen(true)
+      if (args.focusBar !== undefined) host.setFocusBar(args.focusBar)
       if (args.focus !== undefined && args.focus !== host.state().focus.on) {
         // Leaving a mode the key entered gives the window back: what is read and asked below is the screen after that.
         await host.setFocus(args.focus)

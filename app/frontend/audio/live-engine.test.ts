@@ -233,7 +233,7 @@ describe('LiveEngine graph', () => {
       params: {},
       bypass: false,
     })
-    // master fader → plate → the vibe's stage (post-fader inserts) → the limiter every piece starts with → analyser meter → destination
+    // master fader → plate → the vibe's stage → the Tone stage of a performance (post-fader inserts) → the limiter every piece starts with → analyser meter → destination
     const meter = ctx.analysers[0]
     expect(meter.fftSize).toBe(2048)
     expect(master.isConnectedTo(plateNode)).toBe(true)
@@ -244,7 +244,8 @@ describe('LiveEngine graph', () => {
     // On, and very soft: nothing pushed into it, a ceiling 1 dB under full scale.
     expect(limiter.bypass).toBe(false)
     expect([limiter.getParam('gain'), limiter.getParam('ceiling')]).toEqual([0, -1])
-    expect(asNode(live.vibeStage.output).isConnectedTo(asNode(limiter.input))).toBe(true)
+    expect(asNode(live.vibeStage.output).isConnectedTo(asNode(live.toneStage.input))).toBe(true)
+    expect(asNode(live.toneStage.output).isConnectedTo(asNode(limiter.input))).toBe(true)
     expect(asNode(limiter.output).isConnectedTo(meter)).toBe(true)
     expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
     // It was there from the start: nothing to undo.
@@ -779,15 +780,20 @@ describe('LiveEngine instruments', () => {
     expect(made[0].device.dispose).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the plate and the vibe first on the master so added effects follow them', async () => {
+  it('keeps the plate, the vibe and the Tone stage first on the master so added effects follow them', async () => {
     const { ctx, live } = await build()
-    expect(live.engine.master.inserts.slice(0, MASTER_PINNED_INSERTS)).toEqual([live.plate, live.vibeStage])
+    expect(live.engine.master.inserts.slice(0, MASTER_PINNED_INSERTS)).toEqual([
+      live.plate,
+      live.vibeStage,
+      live.toneStage,
+    ])
     const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS]
     const effect = fakeInstrument(ctx, 'echo', []).device
     live.engine.master.addInsert(effect)
-    expect(live.engine.master.inserts).toEqual([live.plate, live.vibeStage, limiter, effect])
+    expect(live.engine.master.inserts).toEqual([live.plate, live.vibeStage, live.toneStage, limiter, effect])
     expect(asNode(live.plate.output).isConnectedTo(asNode(live.vibeStage.input))).toBe(true)
-    expect(asNode(live.vibeStage.output).isConnectedTo(asNode(limiter.input))).toBe(true)
+    expect(asNode(live.vibeStage.output).isConnectedTo(asNode(live.toneStage.input))).toBe(true)
+    expect(asNode(live.toneStage.output).isConnectedTo(asNode(limiter.input))).toBe(true)
     expect(asNode(limiter.output).isConnectedTo(asNode(effect.input))).toBe(true)
   })
 })

@@ -18,6 +18,8 @@ That shell is what Leave brings back. A touch screen opens in **focus mode** (`d
 
 Two switches are on every screen, with Live's keys: the browser (Mod+Alt+B) and the bottom bar's fold (Mod+Alt+L). An agent has both in `set_layout` (`browserShown`, `barOpen`).
 
+The status bar has no row on a small screen. Its cells are in the menu: the load, the mapping modes, Info, the settings, and **Perform** (`docs/perform.md`), which puts the perform deck in the bottom bar and opens it.
+
 A new cell in the top bar needs nothing for a phone: it lands in the menu. Give it `data-lead=""` only if it has to stay in the one row.
 
 ## Size

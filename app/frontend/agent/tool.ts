@@ -19,6 +19,7 @@ export const TOOL_AREA_IDS = [
   'mix',
   'devices',
   'playing',
+  'performing',
   'input',
 ] as const
 

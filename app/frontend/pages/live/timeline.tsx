@@ -507,6 +507,12 @@ interface TimelineProps {
    */
   onOpenChain?: (clipId: string) => void
   /**
+   * The piece is being performed and the field is played, not drawn on: a
+   * press on a stroke is handed over here, with the stroke, and nothing is
+   * laid, moved or selected. Left out, the field is the tools'.
+   */
+  onPerformPress?: (clip: SampleRegion) => void
+  /**
    * The click that laid this stroke was the first of a double-click on the
    * stroke under it: it goes again, as if it had not been painted. Left out,
    * it is removed like any other.
@@ -626,6 +632,7 @@ export default function Timeline({
   onClipRemove,
   onClipCopy,
   onOpenChain,
+  onPerformPress,
   onPaintTakeBack,
   onErase,
   onGestureStart,
@@ -1406,6 +1413,16 @@ export default function Timeline({
     const eraser = isEraserEnd(event)
     if (event.button !== 0 && !eraser) return
     if (unheard(event)) return
+    // Performing: no tool is at work. A press on a stroke is the performance's, and the open field takes none.
+    if (onPerformPress) {
+      const played = strokeUnder(event.target)
+      const clip = played && regionsRef.current.find((region) => region.id === played.id)
+      if (clip) {
+        event.preventDefault()
+        onPerformPress(clip)
+      }
+      return
+    }
     // Read from the watch, not the last render: the pen that is seen first is this one.
     const penAndHand = pencil && penWatch.seen
     if (kind === 'pen' && penAndHand) penTakesOver()
@@ -1901,8 +1918,8 @@ export default function Timeline({
     clip: SampleRegion,
     fades: ClipFades,
   ) {
-    // Paint, erase and automate work on the stroke through the field's handler.
-    if (event.button !== 0 || toolOf(event) !== 'select') return
+    // Paint, erase and automate work on the stroke through the field's handler, and so does a performance.
+    if (event.button !== 0 || toolOf(event) !== 'select' || onPerformPress) return
     if (unheard(event)) return
     // A finger: should the pen come down or a second finger join it, the stroke goes back as it was.
     if (pointerKind(event) === 'touch') {

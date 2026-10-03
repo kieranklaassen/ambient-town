@@ -136,6 +136,92 @@ describe('map_control', () => {
   })
 })
 
+describe('the controls of the performance', () => {
+  it('are listed whatever the bottom bar shows: scenes and cues by place, Reset, and the three dials', async () => {
+    const { controls } = await call(createTestHost(), 'get_map', { controls: true })
+    const named = (control: string) => controls.find((entry: Row) => entry.control === control)
+    expect(named('action:perform.scene.1')).toEqual({ control: 'action:perform.scene.1', name: 'Scene 1' })
+    expect(named('action:perform.scene.8')).toEqual({ control: 'action:perform.scene.8', name: 'Scene 8' })
+    expect(named('action:perform.cue.1')).toEqual({ control: 'action:perform.cue.1', name: 'Cue 1' })
+    expect(named('action:perform.cue.8')).toEqual({ control: 'action:perform.cue.8', name: 'Cue 8' })
+    expect(named('action:perform.reset')).toEqual({ control: 'action:perform.reset', name: 'Reset the performance' })
+    expect(named('macro:perform.energy')).toEqual({ control: 'macro:perform.energy', name: 'Energy dial' })
+    expect(named('macro:perform.space')).toEqual({ control: 'macro:perform.space', name: 'Space dial' })
+    expect(named('macro:perform.tone')).toEqual({ control: 'macro:perform.tone', name: 'Tone dial' })
+    // The list names the first eight places; a place up to sixteen is still mapped by its id.
+    expect(named('action:perform.scene.9')).toBeUndefined()
+    const ids = controls.map((entry: Row) => entry.control)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('gives a scene, a cue and Reset a key or a pad, and the press is that action', async () => {
+    const host = createTestHost()
+    await call(host, 'capture_scene', { name: 'Verse' })
+    await call(host, 'capture_scene', { name: 'Chorus' })
+    await call(host, 'go_to_scene', { scene: 'Verse' })
+    host.setTransport('stopped')
+
+    const scene = await call(host, 'map_control', { control: 'action:perform.scene.2', key: 'w' })
+    expect(scene.keys).toEqual([{ control: 'action:perform.scene.2', name: 'Scene 2', key: 'KeyW', keyName: 'W' }])
+    // The key goes to whichever scene is second, and a piece that stands still starts.
+    host.keySurface.handle(key('KeyW'))
+    expect(host.log).toContain('action perform.scene.2')
+    expect(host.perform.snapshot.scene).toBe('chorus')
+    expect(host.page.transport).toBe('playing')
+    await call(host, 'edit_scene', { scene: 'Verse', moveTo: 2 })
+    host.keySurface.handle(key('KeyW'))
+    expect(host.perform.snapshot.scene).toBe('verse')
+
+    // A place with nothing in it does nothing.
+    const more = await call(host, 'map_control', { control: 'action:perform.cue.16', kind: 'note', number: 44 })
+    expect(more.midi).toEqual([
+      { control: 'action:perform.cue.16', name: 'Cue 16', source: expect.stringContaining('44') },
+    ])
+    host.surface.handle(pad(44))
+    expect(host.log).toContain('action perform.cue.16')
+
+    const reset = await call(host, 'map_control', { control: 'action:perform.reset', key: 'F9' })
+    expect(reset.keys.map((entry: Row) => entry.name)).toEqual(['Scene 2', 'Reset the performance'])
+    expect(host.perform.snapshot.performing).toBe(true)
+    host.keySurface.handle(key('F9'))
+    expect(host.log).toContain('action perform.reset')
+    expect(host.perform.snapshot).toMatchObject({ performing: false, scene: null })
+
+    // A place past the last one, and anything else under the name, is no control.
+    expect(await refusal(host, 'map_control', { control: 'action:perform.scene.17', key: 'e' })).toMatch(
+      /No control "action:perform.scene.17"/,
+    )
+    expect(await refusal(host, 'map_control', { control: 'action:perform.scene.0', key: 'e' })).toMatch(/No control/)
+    expect(await refusal(host, 'map_control', { control: 'macro:perform.warmth', kind: 'cc', number: 3 })).toMatch(
+      /scenes, cues, Reset and dials of the performance/,
+    )
+
+    const off = await call(host, 'unmap_control', { map: 'key', control: 'action:perform.scene.2' })
+    expect(off.keys.map((entry: Row) => entry.control)).toEqual(['action:perform.reset'])
+  })
+
+  it('gives a dial a knob of a controller, and the knob turns the dial', async () => {
+    const host = createTestHost()
+    const result = await call(host, 'map_control', { control: 'macro:perform.energy', kind: 'cc', number: 21 })
+    expect(result.midi).toEqual([
+      { control: 'macro:perform.energy', name: 'Energy dial', source: expect.stringContaining('21') },
+    ])
+    host.surface.handle(cc(21, 0))
+    expect(host.perform.snapshot.dials.energy).toBe(0)
+    expect((await call(host, 'get_perform')).dials[0]).toMatchObject({ dial: 'energy', value: 0 })
+    host.surface.handle(cc(21, 127))
+    expect(host.perform.snapshot.dials.energy).toBe(1)
+    // The dial is the performance's: the knob wrote nothing into the piece.
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('picks one in a map mode for the person to give their own key', async () => {
+    const host = createTestHost()
+    const picking = await call(host, 'set_map_mode', { mode: 'key', pick: 'action:perform.scene.3' })
+    expect(picking.picked).toEqual({ control: 'action:perform.scene.3', name: 'Scene 3' })
+  })
+})
+
 describe('unmap_control', () => {
   it('takes the key off one control and leaves its controller', async () => {
     const host = createTestHost()

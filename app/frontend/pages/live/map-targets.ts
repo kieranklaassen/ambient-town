@@ -34,6 +34,7 @@ import { liveControl, placedDeviceId, type LiveControlId } from '@/audio/live-co
 import type { LiveEngine } from '@/audio/live-engine'
 
 import { MARKER_JUMPS } from './markers'
+import { PERFORM_DIALS } from './perform'
 
 export type MapKind = 'key' | 'midi'
 
@@ -53,6 +54,8 @@ export interface MapSpot extends MapTarget {
 export const MAP_SKIP = 'data-map-skip'
 /** Names the action a press of this element is: `data-map-target="marker.set"`. */
 export const MAP_TARGET = 'data-map-target'
+/** Names the macro this element turns: `data-map-macro="perform.energy"`. A controller's knob sets it. */
+export const MAP_MACRO = 'data-map-macro'
 /** The prefix of an action that is a click on the button with that test id. */
 export const UI_ACTION = 'ui:'
 
@@ -74,7 +77,7 @@ const STRIP_CONTROLS = { fader: 'level', pan: 'pan', mute: 'mute', solo: 'solo' 
 const PRESSED = 'button, [role="button"], [role="switch"], [role="tab"], input[type="checkbox"]'
 
 /** Everything that may be a spot; `mapTargetFor` says which of them are. */
-const CANDIDATES = `[${MAP_TARGET}], [data-lm-param], [data-testid]`
+const CANDIDATES = `[${MAP_TARGET}], [${MAP_MACRO}], [data-lm-param], [data-testid]`
 
 function testIdOf(element: Element): string | null {
   return element.getAttribute('data-testid')
@@ -159,6 +162,14 @@ export function mapTargetFor(element: Element, live: LiveEngine | null): MapTarg
 
   const named = element.getAttribute(MAP_TARGET)
   if (named) return { target: { kind: 'action', id: named }, label: spokenName(element) }
+
+  const macro = element.getAttribute(MAP_MACRO)
+  if (macro) {
+    return {
+      target: { kind: 'macro', macro },
+      label: element.getAttribute('aria-label') ?? spokenName(element.querySelector('[role="slider"]') ?? element),
+    }
+  }
 
   if (element.hasAttribute('data-lm-param')) return paramTarget(element, live)
 
@@ -256,10 +267,78 @@ export function markerMapTargets(count = 9): MapTarget[] {
   ]
 }
 
+// Perform actions --------------------------------------------------------------
+
+/** How many scenes and cues a key or a pad can be given by their place: `perform.scene.<n>`. */
+export const PERFORM_PLACES = 16
+/** How many of those places a list of what can be mapped names when the deck is not showing. */
+export const PERFORM_PLACES_LISTED = 8
+export const PERFORM_SCENE_ACTION = 'perform.scene.'
+export const PERFORM_CUE_ACTION = 'perform.cue.'
+/** The piece as composed again, from a key or a pad wherever the page is. */
+export const PERFORM_RESET_ACTION = 'perform.reset'
+
+/** The macro a dial of the performance is to the surface: `perform.energy`. */
+export function performDialMacro(dial: string): string {
+  return `perform.${dial}`
+}
+
+/**
+ * The targets of a performance the list of mappings always offers, the deck
+ * showing or not: the scenes and the cues by their place in the row, Reset,
+ * and the three dials.
+ */
+export function performMapTargets(places = PERFORM_PLACES_LISTED): MapTarget[] {
+  const action = (id: string, label: string): MapTarget => ({ target: { kind: 'action', id }, label })
+  const numbered = (prefix: string, label: string) =>
+    Array.from({ length: places }, (_, index) => action(`${prefix}${index + 1}`, `${label} ${index + 1}`))
+  return [
+    ...numbered(PERFORM_SCENE_ACTION, 'Scene'),
+    ...numbered(PERFORM_CUE_ACTION, 'Cue'),
+    action(PERFORM_RESET_ACTION, 'Reset the performance'),
+    ...PERFORM_DIALS.map(
+      (dial): MapTarget => ({ target: { kind: 'macro', macro: performDialMacro(dial.id) }, label: `${dial.name} dial` }),
+    ),
+  ]
+}
+
+/**
+ * The place a perform action names, counted from 1: `perform.scene.3` under
+ * the prefix `perform.scene.` is 3. Null when the id is not such an action.
+ */
+export function performActionPlace(id: string, prefix: string): number | null {
+  if (!id.startsWith(prefix)) return null
+  const rest = id.slice(prefix.length)
+  if (!/^\d+$/.test(rest)) return null
+  const place = Number(rest)
+  return place >= 1 ? place : null
+}
+
+const PERFORM_LABELS: readonly { prefix: string; label: string }[] = [
+  { prefix: PERFORM_SCENE_ACTION, label: 'Scene' },
+  { prefix: PERFORM_CUE_ACTION, label: 'Cue' },
+]
+
+function performLabel(target: ControlTarget): string | null {
+  if (target.kind === 'macro' && target.macro.startsWith('perform.')) {
+    const dial = target.macro.slice('perform.'.length)
+    return `${dial.charAt(0).toUpperCase()}${dial.slice(1)} dial`
+  }
+  if (target.kind !== 'action') return null
+  if (target.id === PERFORM_RESET_ACTION) return 'Reset the performance'
+  for (const { prefix, label } of PERFORM_LABELS) {
+    const place = performActionPlace(target.id, prefix)
+    if (place !== null) return `${label} ${place}`
+  }
+  return null
+}
+
 // Names --------------------------------------------------------------------------
 
 /** A target's name when the page has none for it: the markers by number, else the surface's own words. */
 export function fallbackTargetLabel(target: ControlTarget): string {
+  const perform = performLabel(target)
+  if (perform) return perform
   if (target.kind === 'action') {
     const jump = markerJumpNumber(target.id)
     if (jump !== null) return `Marker ${jump}`

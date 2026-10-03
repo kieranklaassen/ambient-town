@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-209 things a person can do: 200 an agent can do too, through 138 tools, and 9 only a person can.
+224 things a person can do: 215 an agent can do too, through 150 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -459,6 +459,26 @@ message.
 | Hold the loop on one chord; let the chords drift | Chords panel, Hold and Drift | `set_chords` | The drift is drawn from the seed and the round, so it is the same every time; Drift is saved with the chords and an undo step. |
 | Roll four new chords, or another for one place | Chords panel, New four and New chord | `generate_chords` |  |
 
+### Performing
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| Show the perform deck in the bottom bar, and go back to the mix | Status bar, Perform; Shift+P; Find; Mix at the start of the deck's head | `set_layout` | With stripView "perform", which also opens a folded bar; "mix" goes back. What is being performed goes on as it is while the deck is put away. |
+| In focus mode, swap the hand for the perform bar, and back | Focus mode, Draw and Perform on the top edge of the bar under the field; Shift+P | `set_layout` | With focusBar. The perform bar has the scenes, the hand's five sounds as cues, the dials and Reset; each is the tool of its row here. |
+| See the scenes, the sounds that are in, the dials, the cues and where the performance stands | The perform deck: the live set the piece is performed with, and the line in its head | `get_perform` | A performance rides on top of the piece and is never written to it. get_state says in a line whether the piece is being performed. |
+| Go to a scene on the next line, and call off one that waits | Perform deck, a scene's pad; the scenes of focus mode's perform bar; a key or a pad mapped to its place | `go_to_scene` | A piece that stands still starts playing. now goes at once; cancel calls off the scene that waits, as a second press does. No undo step. |
+| Bring a sound in, or take a sound out, without touching its fader | Perform deck, Sounds in, a sound's cell; in focus mode with the perform bar, a press on a stroke of the sound on the field | `set_sound_in` | All of the sound's strokes go with it, and the keys are a sound too. level puts it somewhere between. The mix stays as composed and it is no undo step. |
+| Turn Energy, Space and Tone | Perform deck, Dials: the three knobs, and the pad that moves Energy and Tone under one finger; the sliders of focus mode's perform bar; a controller's knob mapped to a dial | `set_dial` | A dial goes from 0 to 100. rest puts it back, as a double click does. The pad is two dials: two calls. |
+| Play a cue on the next beat | Perform deck, Cues, a cue's pad; a key or a pad mapped to its place | `play_cue` | It needs the sound to be on. The agent cannot hear it; the person does. |
+| Play a sound of the hand once, as a cue, while performing in focus mode | Focus mode's perform bar, the five sounds of the hand | `play_cue`, `get_hand` | play_cue with the soundId get_hand names: any listed sound plays once on the next beat, and nothing is laid on the field. |
+| Make the sample in hand a cue; take a cue away | Perform deck, Cues, the + pad; with Edit on, the × beside a cue | `add_cue`, `remove_cue` | The agent names the sound outright and needs no brush. One undo step each. |
+| Keep what is sounding as a scene | Perform deck, Capture, or the + pad at the end of the scenes; the + of focus mode's perform bar | `capture_scene` | Set the sounds and the dials first, then capture. The agent can name the scene in the same call. One undo step. |
+| Change a scene: its name, its morph, which sounds it brings in, the dials it sets and what follows it; update it from now, duplicate it, move it | Perform deck, Edit, then the blocks beside the scenes | `edit_scene` | Edit is the person's way to a scene; the agent names the scene outright. One undo step per call. |
+| Delete a scene | Perform deck, Edit, Delete | `remove_scene` | One undo step brings it back. |
+| Set what a move waits for, how long a scene takes to come in, and whether the set plays itself by its follow rules | The perform deck's head: Go on, Morph over, Follow rules | `set_perform_options` | Saved with the piece, and one undo step. The agent can also set what a cue waits for (cuesOn), which the deck shows beside Cues. |
+| Give the piece back as it was composed | Perform deck, Reset; Reset on focus mode's perform bar; a key or a pad mapped to it | `reset_performance` | Every sound as the mix has it, the dials at rest, no scene in play. The scenes and cues stay. |
+| Give a key or a pad to a scene, a cue or Reset, and a controller's knob to a dial | Key Map or MIDI Map mode, then the pad or the knob on the perform deck | `map_control`, `get_map`, `unmap_control` | A scene and a cue are mapped by their place in the row (action:perform.scene.2, action:perform.cue.1), Reset as action:perform.reset, a dial as macro:perform.energy, macro:perform.space or macro:perform.tone. They work whatever the bottom bar shows, and the agent maps them without the deck showing. |
+
 ### Input, MIDI and export
 
 | What a person can do | Where | Agent tool | Note |
@@ -674,6 +694,23 @@ message.
 | `set_chords` | Set up the chords |  |
 | `swap_chord` | Swap one chord |  |
 | `generate_chords` | Generate new chords |  |
+
+### Performing
+
+| Tool | What it does | |
+| --- | --- | --- |
+| `get_perform` | Read the performance | reads only |
+| `go_to_scene` | Go to a scene |  |
+| `set_sound_in` | Bring a sound in or take it out |  |
+| `set_dial` | Turn Energy, Space or Tone |  |
+| `play_cue` | Play a cue |  |
+| `add_cue` | Make a sound a cue |  |
+| `remove_cue` | Take a cue away |  |
+| `capture_scene` | Capture what is sounding as a scene |  |
+| `edit_scene` | Change a scene |  |
+| `remove_scene` | Delete a scene |  |
+| `set_perform_options` | Set how moves land |  |
+| `reset_performance` | Give the piece back as composed |  |
 
 ### Input, MIDI and export
 

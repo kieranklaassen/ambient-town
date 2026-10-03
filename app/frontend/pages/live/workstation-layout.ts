@@ -176,19 +176,25 @@ export const DEFAULT_BROWSER_COLS = 12
 export const DEFAULT_DEVICE_ROWS = 7
 
 /**
- * What the bottom bar shows: one channel drawn as a signal chain, or every
- * channel side by side as an upright mixer strip.
+ * What the bottom bar shows: one channel drawn as a signal chain, every
+ * channel side by side as an upright mixer strip, or the perform deck
+ * (scenes, the sounds that are in, dials and cues).
  */
-export const STRIP_VIEWS = ['chain', 'mix'] as const
+export const STRIP_VIEWS = ['chain', 'mix', 'perform'] as const
 export type StripView = (typeof STRIP_VIEWS)[number]
+/** The two views the device strip draws itself. Perform is a deck of its own in the same cells. */
+export type BarView = Exclude<StripView, 'perform'>
 
-export const DEFAULT_STRIP_VIEW: StripView = 'mix'
+export const DEFAULT_STRIP_VIEW: BarView = 'mix'
 /** Seven one-row lines of a mixer strip around a fader six rows long. */
 export const DEFAULT_MIX_ROWS = 13
+/** A head row, a row of labels, and two rows of scene pads three cells tall, with two to spare. */
+export const DEFAULT_PERFORM_ROWS = 10
 /** The bar's height in rows for each view, until its divider is dragged. */
 export const DEFAULT_VIEW_ROWS: Readonly<Record<StripView, number>> = {
   chain: DEFAULT_DEVICE_ROWS,
   mix: DEFAULT_MIX_ROWS,
+  perform: DEFAULT_PERFORM_ROWS,
 }
 export const STRIP_VIEW_STORAGE_KEY = 'ambient-live.strip-view'
 

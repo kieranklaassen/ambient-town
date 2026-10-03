@@ -14,6 +14,7 @@ import {
   controlTargetKey,
   encodeWav,
   type Author,
+  type PerformCue,
   type PlanarAudio,
   type Score,
   type StorageLike,
@@ -122,6 +123,11 @@ import {
   findMapSpots,
   markerJumpNumber,
   markerMapTargets,
+  PERFORM_CUE_ACTION,
+  PERFORM_RESET_ACTION,
+  PERFORM_SCENE_ACTION,
+  performActionPlace,
+  performMapTargets,
   uiAction,
 } from './map-targets'
 import {
@@ -193,6 +199,10 @@ import {
   type FollowState,
 } from './timeline-view'
 import SettingsMenu from './settings-menu'
+import { soundTrack, trackSound, type MoveOptions } from './perform'
+import PerformDeck, { type CueLook } from './perform-deck'
+import { cueSampleId } from './perform-view'
+import PerformStrip, { FOCUS_PERFORM_STORAGE_KEY, FocusBarTab, type FocusBar } from './perform-strip'
 import { SILENT_READING } from './signal-flow'
 import Timeline, { type Brush, type SampleInfo } from './timeline'
 import {
@@ -221,6 +231,7 @@ import { useAgent, type AgentServer } from './use-agent'
 import { useAgentKey } from './use-agent-key'
 import { useArrangement } from './use-arrangement'
 import { useAudioOutput } from './use-audio-output'
+import { usePerform } from './use-perform'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { SeedControl } from './seed-control'
 import StatusBar from './status-bar'
@@ -257,7 +268,7 @@ import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
 import { useFocusMode } from './use-focus-mode'
 import { useWorkstationPanes } from './use-workstation-panes'
-import { paneVars } from './workstation-layout'
+import { paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
 
 interface LiveProps {
   samples: SampleItem[]
@@ -387,6 +398,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     bars,
     vibe,
     start,
+    perform: performSet,
     controls,
     canUndo,
     canRedo,
@@ -554,6 +566,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [sampleFaults, setSampleFaults] = useState<SampleFaults>(NO_FAULTS)
   // Focus mode: the field alone, with the hand under it. On where the screen is touched, until it is switched by hand.
   const focus = useFocusMode(browserStorage())
+  // Which of its two bars focus mode has under the field: the hand to draw with, or the perform bar.
+  const [focusBar, setFocusBar] = useState<FocusBar>(() =>
+    readStoredSwitch(browserStorage(), FOCUS_PERFORM_STORAGE_KEY) ? 'perform' : 'hand',
+  )
   // It is where the drawing is done: the page that opens in it opens with the brush.
   const [tool, setTool] = useState<PaintTool>(() => (focus.on ? 'paint' : 'select'))
   // What the pointer is over on the field, for the toolbar's hint line.
@@ -613,6 +629,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }, [pickedColours, sounds])
   const brushColoursRef = useRef(brushColours)
   brushColoursRef.current = brushColours
+  // Performing: scenes, the sounds that are in, three dials and cues, played
+  // on top of the piece and never written to it (`perform.ts`).
+  const kindOfSound = useCallback(
+    (sampleId: number) => sampleInfo.get(sampleId)?.analysis?.kind ?? null,
+    [sampleInfo],
+  )
+  const mapSurfaces = useMemo(() => [surface, keySurface], [surface, keySurface])
+  const perform = usePerform({
+    arrangement,
+    engineRef,
+    started,
+    sounds,
+    colours: brushColours,
+    kindOf: kindOfSound,
+    surfaces: mapSurfaces,
+  })
+  // The sounds nothing is heard of in the performance: their strokes are drawn faint.
+  const silentSounds = useMemo(
+    () => new Set(perform.silent.split(' ').map(trackSound).filter((id) => id !== null)),
+    [perform.silent],
+  )
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // The marker picked in its lane: the arrows, Delete and Rename are about it while it is.
   const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
@@ -741,6 +778,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     barRef,
     layout,
     stripView,
+    barView,
     setStripView,
     setPanes,
     agentPane,
@@ -1081,6 +1119,67 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     placePlayhead(previous?.sec ?? 0)
   }
 
+  /**
+   * Goes to a scene of the set on the next line. A piece that stands still
+   * starts playing, as a scene launched in Live does.
+   */
+  function goToScene(sceneId: string, options: MoveOptions = {}): boolean {
+    if (!perform.rig.go(sceneId, options)) return false
+    if (transportRef.current === 'stopped') playFromStart()
+    else if (transportRef.current === 'paused') changeTransport('playing')
+    return true
+  }
+
+  /** Plays a cue of the set on the next beat, reading its sound first where that is still to be done. */
+  async function playCue(cue: PerformCue): Promise<number | null> {
+    const sampleId = cueSampleId(cue)
+    const url = sampleId === null ? null : sampleUrl(sampleId)
+    if (sampleId === null || url === null) return null
+    try {
+      await ensureSampleLoaded(sampleId, url)
+    } catch {
+      // It could not be read: its row in the browser says why.
+      return null
+    }
+    return perform.rig.cue(cue.id)
+  }
+
+  /** Plays any sound the page lists once, on the cue grid: a sound of the hand on the perform bar of focus mode. */
+  async function fireSound(sampleId: number): Promise<number | null> {
+    const url = sampleUrl(sampleId)
+    if (url === null) return null
+    try {
+      await ensureSampleLoaded(sampleId, url)
+    } catch {
+      return null
+    }
+    return perform.rig.fire(sampleId)
+  }
+
+  /** What a cue's pad shows of its sound, and whether the page can play it. */
+  function cueLook(cue: PerformCue): CueLook {
+    const sampleId = cueSampleId(cue)
+    return {
+      name: (sampleId === null ? undefined : library.get(sampleId)?.name) ?? cue.name,
+      kind: sampleId === null ? null : kindOfSound(sampleId),
+      known: sampleId !== null && sampleUrl(sampleId) !== null,
+    }
+  }
+
+  /** Perform in the bottom bar, or the chain or the mix it showed before; in focus mode, the perform bar or the hand. */
+  function togglePerform() {
+    if (layout.focus) {
+      changeFocusBar(focusBar === 'perform' ? 'hand' : 'perform')
+      return
+    }
+    if (stripView === 'perform') {
+      setStripView(barView)
+      return
+    }
+    setStripView('perform')
+    setBarOpen(true)
+  }
+
   /** Marker `number`, counted from the left from 1: what a key or a pad mapped to it does. */
   function jumpToMarkerNumber(number: number) {
     const marker = markerByNumber(arrangement.snapshot.markers, number)
@@ -1139,11 +1238,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     )
     const out = new Set<string>()
     for (const region of regions) {
+      // Out of the performance: drawn as faint as one that sits a pass out.
+      if (silentSounds.has(region.sampleId)) {
+        out.add(region.id)
+        continue
+      }
       if (region.chance >= 1) continue
       if (!strokeSounds(region, passes.get(region.sampleId) ?? pass, seed)) out.add(region.id)
     }
     return out
-  }, [regions, lanePasses, pass, seed])
+  }, [regions, lanePasses, pass, seed, silentSounds])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -2091,6 +2195,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     changeTransport('stopped')
     placePlayhead(0)
     const tempoBefore = arrangement.bpm
+    // So does what was being performed: the new piece starts as it was composed.
+    perform.rig.reset(0)
     arrangement.replace(playable)
     // The field is as long as the new one's tempo makes it.
     if (arrangement.bpm !== tempoBefore) retime(tempoBefore / arrangement.bpm)
@@ -2374,6 +2480,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   mapActionRef.current = (id) => {
     const marker = markerJumpNumber(id)
     if (marker !== null) return () => jumpToMarkerNumber(marker)
+    // A scene or a cue by its place in the set: it works whatever the bottom bar shows.
+    const scene = performActionPlace(id, PERFORM_SCENE_ACTION)
+    if (scene !== null) {
+      return () => {
+        const found = performSet.scenes[scene - 1]
+        if (found) goToScene(found.id)
+      }
+    }
+    const cue = performActionPlace(id, PERFORM_CUE_ACTION)
+    if (cue !== null) {
+      return () => {
+        const found = performSet.cues[cue - 1]
+        if (found) void playCue(found)
+      }
+    }
+    if (id === PERFORM_RESET_ACTION) return () => perform.rig.reset()
     switch (id) {
       case MARKER_SET_ACTION:
         return toggleMarkerAtPlayhead
@@ -2428,6 +2550,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return
       case 'view.mixer':
         setStripView(stripView === 'mix' ? 'chain' : 'mix')
+        return
+      case 'view.perform':
+        togglePerform()
         return
       case 'view.settings':
         setSettingsOpen(true)
@@ -3058,6 +3183,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (!on) stopSample()
   }
 
+  /** Focus mode's bar: the hand to draw with, or the perform bar. Kept for the next visit. */
+  function changeFocusBar(bar: FocusBar) {
+    setFocusBar(bar)
+    storeSwitch(browserStorage(), FOCUS_PERFORM_STORAGE_KEY, bar === 'perform')
+    if (bar === 'perform') stopSample()
+  }
+
   // With Any, the stroke just drawn was one sound of the round: the next stroke is the next.
   // A paint that was taken back (a double-click, a pen that turned out to be rubbing) is no stroke.
   const paintEndedRef = useRef<string | null>(null)
@@ -3115,7 +3247,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     infoView,
     browserShown: layout.browser !== 'hidden',
     barOpen,
-    focus: { on: focus.on, fullScreen: focus.fullScreen, canFullScreen: focus.canFullScreen },
+    focus: { on: focus.on, fullScreen: focus.fullScreen, canFullScreen: focus.canFullScreen, bar: focusBar },
     displaySize: { size: displaySize.size, applies: displaySize.applies, restarts: displaySize.restarts },
     shortcutsOpen,
     browser: browserView,
@@ -3294,6 +3426,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setInfoView,
     setBrowserShown,
     setBarOpen,
+    setFocusBar: changeFocusBar,
     setFocus: async (on) => {
       setFocusMode(on)
       await focus.settled()
@@ -3345,6 +3478,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     fillSketch,
     dropSketches: sketchFill.drop,
     hand,
+    perform: perform.rig,
+    goToScene,
+    playCue: async (cueId) => {
+      const cue = arrangement.snapshot.perform.cues.find((candidate) => candidate.id === cueId)
+      return cue ? playCue(cue) : null
+    },
+    fireSound,
     dealHand,
     scatterHand: (options = {}) => scatterTheHand(options.throw, options.again === true),
     // A channel is shown as a chain: the mix gives way to it, and a folded bar opens.
@@ -3364,6 +3504,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       return [
         ...onPage.map(({ target, label }) => ({ target, label })),
         ...markerMapTargets().filter((item) => !there.has(controlTargetKey(item.target))),
+        // A scene, a cue, Reset and the dials can be given a key or a knob while the deck is put away.
+        ...performMapTargets().filter((item) => !there.has(controlTargetKey(item.target))),
       ]
     },
     mapLabel: mapping.labelFor,
@@ -3650,6 +3792,34 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       Info
     </button>
   )
+  // On a small screen the status bar's Perform cell waits in the menu, as Info does.
+  const performCell = (
+    <button
+      type="button"
+      onClick={() => {
+        togglePerform()
+        setMenuOpen(false)
+      }}
+      aria-pressed={stripView === 'perform'}
+      className={`al-cell gap-1.5 px-2 border-l border-r-0 ${stripView === 'perform' ? 'al-cell--on' : ''}`}
+      data-testid="perform-toggle"
+      data-performing={perform.performing ? '' : undefined}
+      {...infoProps(
+        'Perform',
+        infoText(
+          stripView === 'perform'
+            ? 'The bottom bar shows the perform deck: scenes to go to, the sounds that are in, three dials and the cues. Turned off, it shows the chain or the mix again, and what is being performed goes on.'
+            : 'Shows the perform deck in the bottom bar: scenes to go to, the sounds that are in, three dials and the cues. What is played there rides on top of the piece and is not written to it.',
+          perform.performing &&
+            'The dot says something is being performed now: a sound is out, a dial is off its rest, or a scene is in play. Reset, in the deck, gives the piece back as composed.',
+          keyLine('view.perform'),
+        ),
+      )}
+    >
+      {perform.performing && <span aria-hidden="true" className="al-perform-dot" />}
+      Perform
+    </button>
+  )
   const settingsCell = (
     <SettingsMenu
       open={settingsOpen}
@@ -3921,6 +4091,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {layout.menuBar && perfCell}
           {layout.menuBar && mapCells}
           {layout.menuBar && infoCell}
+          {layout.menuBar && performCell}
           <button
             type="button"
             onClick={toggleAgent}
@@ -4150,8 +4321,33 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 : 'The hand is empty: Leave, and pick a sample as your brush'
               : undefined
           }
+          onPerformPress={
+            layout.focus && focusBar === 'perform'
+              ? (clip) => perform.rig.toggle(soundTrack(clip.sampleId))
+              : undefined
+          }
           footer={
-            layout.focus && (
+            layout.focus &&
+            (focusBar === 'perform' ? (
+              <PerformStrip
+                rig={perform.rig}
+                sounds={perform.sounds}
+                hand={handSlots.map((slot) => slot.sound)}
+                playing={transport === 'playing'}
+                onPlay={() => handleShortcut('transport.spaceStop')}
+                onGo={(scene) => void goToScene(scene)}
+                onFire={(sound) => void fireSound(sound.id)}
+                onCapture={perform.capture}
+                onLeave={() => {
+                  // The whole app comes back on what was being played.
+                  setStripView('perform')
+                  setFocusMode(false)
+                }}
+                notes={topBarNotes}
+                tab={<FocusBarTab bar={focusBar} onChange={changeFocusBar} />}
+                compact={layout.narrow}
+              />
+            ) : (
               <FocusStrip
                 slots={handSlots}
                 pick={handState.pick}
@@ -4177,9 +4373,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 onLeave={() => setFocusMode(false)}
                 say={handSay}
                 notes={topBarNotes}
+                tab={<FocusBarTab bar={focusBar} onChange={changeFocusBar} />}
                 compact={layout.narrow}
               />
-            )
+            ))
           }
           sketches={sketchFill.open}
           onSketchDraw={(drawn) => void sketches.add(drawn)}
@@ -4318,9 +4515,39 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             />
           </InfoPane>
         )}
+        {stripView === 'perform' && !layout.focus && (
+          <PerformDeck
+            className="relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1"
+            style={paneVars({ col: layout.infoCols + 1, row: layout.deviceStart, rows: layout.deviceRows })}
+            fillsFoot={layout.statusRows === 0}
+            open={barOpen}
+            onOpenChange={setBarOpen}
+            narrow={layout.narrow}
+            rig={perform.rig}
+            sounds={perform.sounds}
+            onSetChange={perform.change}
+            onCapture={perform.capture}
+            onGo={(scene) => void goToScene(scene)}
+            onCue={(cue) => void playCue(cue)}
+            cueLook={cueLook}
+            brush={brushSample ? { id: brushSample.id, name: brushSample.name } : null}
+            playing={transport === 'playing'}
+            onLeave={() => setStripView('mix')}
+          >
+            <PaneSplitter
+              orientation="horizontal"
+              label="Resize the perform deck"
+              info="Drag up or down to set how tall the perform deck is. Perform, the chain and the mix each keep their own height, and the field takes the room that is left."
+              testId="pane-splitter-perform"
+              onPointerDown={startDeviceDrag}
+              onPointerMove={moveDeviceDrag}
+              onPointerUp={endDrag}
+            />
+          </PerformDeck>
+        )}
         <DeviceStrip
-          // Put away in focus mode, and still there: what plays through it goes on playing.
-          className={`relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1${layout.focus ? ' hidden' : ''}`}
+          // Put away in focus mode and under the perform deck, and still there: what plays through it goes on playing.
+          className={`relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1${layout.focus || stripView === 'perform' ? ' hidden' : ''}`}
           style={paneVars({
             // After the info view while it shows; from the shell's left edge otherwise.
             col: layout.infoCols + 1,
@@ -4366,7 +4593,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           channel={deviceChannel}
           onChannelChange={setDeviceChannel}
           chainAsked={chainAsked}
-          view={stripView}
+          view={barView}
           onViewChange={setStripView}
           mix={{
             channels: mixChannels,
@@ -4458,6 +4685,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             hintIsHover={strokeHover !== null || proposalHover !== null}
             mixShown={stripView === 'mix'}
             onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
+            performShown={stripView === 'perform'}
+            performing={perform.performing}
+            onPerformShownChange={togglePerform}
           >
             {perfCell}
             {mapCells}

@@ -53,6 +53,14 @@ describe('get_hand', () => {
     const shown = await call(host, 'get_hand')
     expect(shown.focusMode).toBe(true)
     expect(shown.note).toBeUndefined()
+    // With the perform bar up in its place the hand is not seen either, and the answer says how to show it.
+    await call(host, 'set_layout', { focusBar: 'perform' })
+    const covered = await call(host, 'get_hand')
+    expect(covered.focusMode).toBe(true)
+    expect(covered.note).toContain('The perform bar is up')
+    expect(covered.note).toContain('focusBar "hand"')
+    await call(host, 'set_layout', { focusBar: 'hand' })
+    expect((await call(host, 'get_hand')).note).toBeUndefined()
     // Reading it changed nothing.
     expect(ids(shown)).toEqual(ids(hand))
     expect(host.arrangement.strokes).toEqual([])
