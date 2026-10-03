@@ -31,6 +31,16 @@ class SoundFilesControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "sound_files" => [ UID ] }, response.parsed_body)
   end
 
+  test "create keeps the file without a job that reads it through again" do
+    sign_in_as(@user)
+
+    assert_no_enqueued_jobs only: ActiveStorage::AnalyzeJob do
+      post sound_files_path, params: { uid: UID, audio: audio }
+    end
+    assert_response :created
+    assert_equal "audio/x-wav", @user.sound_files.sole.audio.content_type
+  end
+
   test "create again with the same uid changes nothing" do
     sign_in_as(@user)
     post sound_files_path, params: { uid: UID, audio: audio }
