@@ -1234,7 +1234,14 @@ export class PushPages {
       switch (kind) {
         case 'sounds': {
           const tab = SOUND_TABS.find((entry) => entry.tab === state.browser.tab) ?? SOUND_TABS[0]
-          const sounds = state.sounds.filter((sound) => sound.source === tab.source)
+          const listed = state.sounds.filter((sound) => sound.source === tab.source)
+          // The factory sounds come by kind, as the browser on screen lists them: the kinds in the
+          // order the list first names them. The other lists are flat there, and here.
+          const byKind = tab.source === 'factory'
+          const kinds = new Map<string, number>()
+          for (const sound of listed) if (sound.kind && !kinds.has(sound.kind)) kinds.set(sound.kind, kinds.size)
+          const place = (sound: (typeof listed)[number]) => kinds.get(sound.kind ?? '') ?? kinds.size
+          const sounds = byKind ? [...listed].sort((a, b) => place(a) - place(b)) : listed
           const cursor = sounds.findIndex((sound) => sound.id === state.brush?.id)
           const picked = cursor >= 0 ? sounds[cursor] : null
           const playing = picked !== null && state.playingSampleId === picked.id
@@ -1260,6 +1267,7 @@ export class PushPages {
               else this.owner.say('Pick a sound first: the buttons under the display')
             },
             action: { label: 'Lay across', does: 'Lays the picked sound as one stroke across the whole piece' },
+            ...(byKind ? { group: groups(sounds, (sound) => sound.kind ?? '') } : {}),
             play: {
               label: playing ? 'Stop' : 'Hear',
               on: playing,

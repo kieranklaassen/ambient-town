@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { standIn } from '@/agent/testing-engine'
 import { CHAINS, PRESETS } from '@/audio/factory'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
+import { groupByKind } from '@/pages/live/sample-browser'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { PUSH_LED_COLORS } from './colors'
@@ -697,10 +698,40 @@ describe('the browser', () => {
     expect(script.settings.page).toBe('mix')
   })
 
+  it('lists the factory sounds by kind, as the browser on screen does, and steps a kind on with Shift and Page right', async () => {
+    const made = await rig({ model: 3 })
+    const { push, host, script } = made
+    push.tap('mix')
+    push.tap('add')
+    const factory = host.state().sounds.filter((sound) => sound.source === 'factory')
+    const onScreen = groupByKind(factory, (sound) => sound.kind).flatMap((group) => group.rows)
+    // The library names some kinds twice over, apart: the screen gathers them, and so does the list here.
+    expect(onScreen.map((sound) => sound.id)).not.toEqual(factory.map((sound) => sound.id))
+    const listed: (string | null)[] = []
+    for (let bank = 0; bank * 8 < factory.length; bank += 1) {
+      listed.push(...(script.render()?.cells.map((cell) => cell?.value ?? null) ?? []))
+      push.tap('pageRight')
+    }
+    expect(listed.filter((name) => name !== null)).toEqual(onScreen.map((sound) => sound.name))
+    // From the first sound, Shift and Page right picks the first of the next kind.
+    for (let bank = 0; bank * 8 < factory.length; bank += 1) push.tap('pageLeft')
+    push.tap('lower1')
+    expect(host.page.brush?.id).toBe(onScreen[0].id)
+    push.press('shift')
+    push.tap('pageRight')
+    push.release('shift')
+    const next = onScreen.find((sound) => sound.kind !== onScreen[0].kind)!
+    expect(host.page.brush?.id).toBe(next.id)
+  })
+
   it('hears a sound before it is used, and each one the list is walked to while it plays', async () => {
     const made = await rig({ model: 3 })
     const { push, host, script } = made
-    const factory = host.state().sounds.filter((sound) => sound.source === 'factory')
+    // By kind, as the list comes.
+    const factory = groupByKind(
+      host.state().sounds.filter((sound) => sound.source === 'factory'),
+      (sound) => sound.kind,
+    ).flatMap((group) => group.rows)
     push.tap('mix')
     push.tap('add')
     push.tap('upper7')
