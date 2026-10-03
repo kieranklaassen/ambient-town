@@ -25,6 +25,12 @@ module Authentication
       Current.session ||= find_session_by_cookie || find_session_by_token || start_auto_login_session
     end
 
+    # The email address and password of a sign-in. One that leaves either out is a wrong sign-in, which
+    # the person is told in words: `authenticate_by` raises for a key that is not there.
+    def credentials
+      params.permit(:email_address, :password).with_defaults(email_address: "", password: "")
+    end
+
     def find_session_by_cookie
       Session.find_by(id: cookies.signed[:session_id]) if cookies.signed[:session_id]
     end

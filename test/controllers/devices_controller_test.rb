@@ -26,6 +26,17 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
     assert_nil response.parsed_body["token"]
   end
 
+  test "create with an email address or a password left out is a wrong sign-in, not an error of the server's" do
+    assert_no_difference -> { Session.count } do
+      [ {}, { email_address: @user.email_address }, { password: "password" }, { email_address: [ @user.email_address ], password: "password" } ].each do |given|
+        post device_path, params: given, as: :json
+
+        assert_response :unauthorized
+        assert_equal "Try another email address or password.", response.parsed_body["error"]
+      end
+    end
+  end
+
   test "the token stands in for the cookie on everything the account has" do
     token = device_token
 
