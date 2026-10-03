@@ -1992,6 +1992,8 @@ export default function Timeline({
     clip: SampleRegion,
     fades: ClipFades,
   ) {
+    // While the piece is performed a press plays it, and two quick ones are two presses: nothing is edited.
+    if (onPerformPress) return
     // A double-click does not say what made it: the press before it did.
     // (The brush's double-click is the field's own: it has paint to take back first.)
     if (pointerTool(tool, lastKindRef.current, { pencil: pencil && penWatch.seen }) !== 'select') return

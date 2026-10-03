@@ -88,6 +88,7 @@ describe('the words for a line and a morph', () => {
 
   it('has words for a line the deck does not offer', () => {
     expect(lineWords(8)).toBe('on the next 8 bars')
+    expect(lineWords(1)).toBe('on the next bar')
     expect(lineWords({ seconds: 3 })).toBe('on the next line')
   })
 
@@ -313,6 +314,9 @@ describe('names and ids for what is added to a set', () => {
 
   it('takes a name typed in other capitals as the same name, and keeps it as it was typed', () => {
     expect(freeName(['dusk'], 'Dusk')).toBe('Dusk 2')
+    // A name that ends in a number counts on from it.
+    expect(freeName(['Dusk 2'], 'Dusk 2')).toBe('Dusk 3')
+    expect(freeName(['Dusk 2', 'Dusk 3'], 'dusk 2')).toBe('dusk 4')
     expect(freeName(['DUSK', 'dusk 2'], 'Dusk')).toBe('Dusk 3')
     expect(freeName(['Dusk'], 'dusk')).toBe('dusk 2')
   })
@@ -329,6 +333,7 @@ describe('names and ids for what is added to a set', () => {
     // An accent is dropped with the letter kept; a long name is cut.
     expect(sceneIdFor(set, 'Café')).toBe('cafe')
     expect(sceneIdFor(set, 'a very long name for a scene indeed').length).toBeLessThanOrEqual(24)
+    expect(sceneIdFor(set, 'a name that is cut right at a gap').endsWith('-')).toBe(false)
   })
 
   it('makes an id for a cue among the cues, whatever the scenes are called', () => {
@@ -341,6 +346,9 @@ describe('names and ids for what is added to a set', () => {
   it('reads the sample a cue plays as the number the page knows it by', () => {
     expect(cueSampleId({ id: 'bell', name: 'Bell', sample: '8' })).toBe(8)
     expect(cueSampleId({ id: 'bell', name: 'Bell', sample: '1000000123' })).toBe(1_000_000_123)
+    expect(cueSampleId({ id: 'bell', name: 'Bell', sample: '' })).toBeNull()
+    expect(cueSampleId({ id: 'bell', name: 'Bell', sample: '0x10' })).toBeNull()
+    expect(cueSampleId({ id: 'bell', name: 'Bell', sample: '-4' })).toBe(-4)
     // One that names something else: a sample of a game's own.
     expect(cueSampleId({ id: 'bell', name: 'Bell', sample: 'bell' })).toBeNull()
     expect(cueSampleId({ id: 'bell', name: 'Bell', sample: '1.5' })).toBeNull()

@@ -6,6 +6,9 @@
 // and is one undo step. Double-clicked, it asks for the effects of its sound,
 // with the select tool and with the brush, which lays nothing then.
 //
+// And one thing it does that a clip does not: while the piece is performed a
+// press on it is handed to the performance, and no tool does anything to it.
+//
 // The field here stands on a real arrangement, wired as the page wires it, so
 // what a drag leaves on the undo history is what the page would have.
 //
@@ -83,6 +86,8 @@ function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
 interface Spies {
   onOpenChain: ReturnType<typeof vi.fn>
   onSeek: ReturnType<typeof vi.fn>
+  onErase: ReturnType<typeof vi.fn>
+  onPerformPress: ReturnType<typeof vi.fn<(clip: SampleRegion) => void>>
 }
 
 /** The field on an arrangement, with the page's own wiring between them. */
@@ -90,11 +95,14 @@ function Field({
   arrangement,
   tool,
   brush,
+  performed,
   spies,
 }: {
   arrangement: Arrangement
   tool: PaintTool
   brush: boolean
+  /** The piece is being performed: a press on a stroke is the performance's. */
+  performed: boolean
   spies: Spies
 }) {
   const [regions, setRegions] = useState(arrangement.strokes)
@@ -145,11 +153,12 @@ function Field({
           arrangement.hold(of.id)
         }}
         onOpenChain={spies.onOpenChain}
+        onPerformPress={performed ? spies.onPerformPress : undefined}
         onPaintTakeBack={(id) => {
           if (lastPaint.current?.clipId === id) arrangement.undoSince(lastPaint.current.before)
           if (arrangement.strokes.some((item) => item.id === id)) remove(id)
         }}
-        onErase={() => {}}
+        onErase={spies.onErase}
         onGestureStart={() => arrangement.beginGesture()}
         onGestureEnd={() => arrangement.endGesture()}
         onPaintStart={() => {}}
@@ -164,11 +173,14 @@ function field({
   strokes = [stroke()],
   tool = 'select',
   brush = true,
-}: { strokes?: readonly SampleRegion[]; tool?: PaintTool; brush?: boolean } = {}) {
+  performed = false,
+}: { strokes?: readonly SampleRegion[]; tool?: PaintTool; brush?: boolean; performed?: boolean } = {}) {
   const arrangement = new Arrangement()
   arrangement.commit(strokes, 'Paint')
-  const spies: Spies = { onOpenChain: vi.fn(), onSeek: vi.fn() }
-  const view = render(<Field arrangement={arrangement} tool={tool} brush={brush} spies={spies} />)
+  const spies: Spies = { onOpenChain: vi.fn(), onSeek: vi.fn(), onErase: vi.fn(), onPerformPress: vi.fn() }
+  const view = render(
+    <Field arrangement={arrangement} tool={tool} brush={brush} performed={performed} spies={spies} />,
+  )
   return { arrangement, spies, view }
 }
 
@@ -558,5 +570,182 @@ describe('A stroke double-clicked', () => {
     expect(selected()).toBe('a')
     expect(arrangement.strokes).toHaveLength(1)
     expect(arrangement.undoSteps).toEqual(before)
+  })
+})
+
+// While the piece is performed the field is played, not drawn on: the page
+// hands the field `onPerformPress`, and a press on a stroke is the
+// performance's (it brings the stroke's sound in or takes it out).
+describe('A stroke pressed while the piece is performed', () => {
+  const TOOLS: readonly PaintTool[] = ['select', 'paint', 'erase', 'automate', 'sketch']
+  const TOUCH = { pointerType: 'touch', pointerId: 7, button: 0, buttons: 1 }
+  /** A place on the open field, clear of the stroke: 24 s along, on row 15. */
+  const OPEN = { clientX: 600, clientY: 300 }
+
+  it('is handed over, whatever tool is in hand, and the tool does nothing to it', () => {
+    for (const tool of TOOLS) {
+      const { arrangement, spies, view } = field({ tool, performed: true })
+      const before = arrangement.undoSteps
+      // Pressed, dragged two rows down and 4.4 s along, and let go: still one press.
+      press()
+      moveBy(110, 40)
+      letGo(110, 40)
+      expect(spies.onPerformPress, tool).toHaveBeenCalledExactlyOnceWith(arrangement.strokes[0])
+      // Not selected, not moved, not painted over, not rubbed out, no point set on it.
+      expect(selected(), tool).toBe('')
+      expect(arrangement.strokes, tool).toEqual([stroke()])
+      expect(spies.onErase, tool).not.toHaveBeenCalled()
+      expect(arrangement.undoSteps, tool).toEqual(before)
+      expect(spies.onSeek, tool).not.toHaveBeenCalled()
+      expect(undescribedControls(view.container)).toEqual([])
+      view.unmount()
+    }
+  })
+
+  it('is handed over from its ends and its handles too, which trim and fade nothing', () => {
+    const { arrangement, spies } = field({ strokes: [stroke({ fadeInSec: 2, gainDb: -6 })], performed: true })
+    const before = arrangement.undoSteps
+    // Its start, and the fade-in handle 2 s in on the top edge: each dragged a good way.
+    for (const at of [
+      { clientX: 103, clientY: 85 },
+      { clientX: 150, clientY: 62 },
+    ]) {
+      fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...at })
+      fireEvent.pointerMove(drawn('a'), { ...MOUSE, clientX: at.clientX + 60, clientY: at.clientY })
+      fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, clientX: at.clientX + 60, clientY: at.clientY })
+    }
+    expect(spies.onPerformPress).toHaveBeenCalledTimes(2)
+    expect(arrangement.strokes).toEqual([stroke({ fadeInSec: 2, gainDb: -6 })])
+    expect(arrangement.undoSteps).toEqual(before)
+    expect(selected()).toBe('')
+  })
+
+  it('is handed over under a finger as under the mouse', () => {
+    for (const tool of TOOLS) {
+      const { arrangement, spies, view } = field({ tool, performed: true })
+      fireEvent.pointerDown(drawn('a'), { ...TOUCH, ...BODY })
+      fireEvent.pointerUp(drawn('a'), { ...TOUCH, buttons: 0, ...BODY })
+      expect(spies.onPerformPress, tool).toHaveBeenCalledExactlyOnceWith(arrangement.strokes[0])
+      expect(selected(), tool).toBe('')
+      expect(arrangement.strokes, tool).toHaveLength(1)
+      view.unmount()
+    }
+  })
+
+  it('hands over the one that was pressed, of several, and each press of its own', () => {
+    const other = stroke({ id: 'b', sampleId: 2, name: 'wind', startSec: 16, row: 8 })
+    const { spies } = field({ strokes: [stroke(), other], performed: true })
+    fireEvent.pointerDown(drawn('b'), { ...MOUSE, clientX: 480, clientY: 185 })
+    fireEvent.pointerUp(drawn('b'), { ...MOUSE, buttons: 0, clientX: 480, clientY: 185 })
+    expect(spies.onPerformPress).toHaveBeenCalledExactlyOnceWith(other)
+    press()
+    letGo(0, 0)
+    expect(spies.onPerformPress).toHaveBeenCalledTimes(2)
+    expect(spies.onPerformPress).toHaveBeenLastCalledWith(stroke())
+    // The other button is no press.
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...BODY, button: 2, buttons: 2 })
+    expect(spies.onPerformPress).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves the open field alone: nothing is laid, rubbed out or let go of, and the playhead stays', () => {
+    for (const tool of TOOLS) {
+      const { arrangement, spies, view } = field({ tool, performed: true })
+      const before = arrangement.undoSteps
+      const surface = screen.getByTestId('timeline-surface')
+      for (const pointer of [MOUSE, TOUCH]) {
+        fireEvent.pointerDown(surface, { ...pointer, ...OPEN })
+        fireEvent.pointerMove(surface, { ...pointer, clientX: OPEN.clientX + 80, clientY: OPEN.clientY })
+        fireEvent.pointerUp(surface, { ...pointer, buttons: 0, clientX: OPEN.clientX + 80, clientY: OPEN.clientY })
+      }
+      expect(spies.onPerformPress, tool).not.toHaveBeenCalled()
+      expect(arrangement.strokes, tool).toEqual([stroke()])
+      expect(arrangement.undoSteps, tool).toEqual(before)
+      expect(spies.onErase, tool).not.toHaveBeenCalled()
+      expect(spies.onSeek, tool).not.toHaveBeenCalled()
+      expect(selected(), tool).toBe('')
+      view.unmount()
+    }
+  })
+
+  /** Two quick presses of the mouse on the stroke, and the double-click a browser makes of them. */
+  function twice(at: { clientX: number; clientY: number }) {
+    for (let count = 0; count < 2; count += 1) {
+      fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...at })
+      fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, ...at })
+      clock += 120
+    }
+    fireEvent.doubleClick(drawn('a'), at)
+  }
+
+  // Two quick presses are two presses for the performance, and that is all:
+  // the browser's double-click after them does not reach the select tool.
+  it('pressed twice quickly with the select tool, is two presses and opens nothing', () => {
+    const { spies } = field({ performed: true })
+    twice(BODY)
+    expect(spies.onPerformPress).toHaveBeenCalledTimes(2)
+    expect(spies.onOpenChain).not.toHaveBeenCalled()
+    expect(selected()).toBe('')
+  })
+
+  // Nor does it take a fade away: playing a piece never changes it.
+  it('pressed twice quickly on a fade handle, keeps its fade', () => {
+    const { arrangement, spies } = field({ strokes: [stroke({ fadeInSec: 2 })], performed: true })
+    const before = arrangement.undoSteps
+    twice({ clientX: 150, clientY: 62 })
+    expect(spies.onPerformPress).toHaveBeenCalledTimes(2)
+    expect(arrangement.strokes[0].fadeInSec).toBe(2)
+    expect(arrangement.undoSteps).toEqual(before)
+  })
+
+  it('pressed twice quickly with the brush, is two presses and nothing more', () => {
+    for (const brush of [true, false]) {
+      const strokes = [stroke({ fadeInSec: 2 })]
+      const { arrangement, spies, view } = field({ tool: 'paint', brush, strokes, performed: true })
+      const before = arrangement.undoSteps
+      twice(BODY)
+      twice({ clientX: 150, clientY: 62 })
+      expect(spies.onPerformPress).toHaveBeenCalledTimes(4)
+      expect(spies.onOpenChain).not.toHaveBeenCalled()
+      expect(selected()).toBe('')
+      expect(arrangement.strokes).toEqual(strokes)
+      expect(arrangement.undoSteps).toEqual(before)
+      view.unmount()
+    }
+  })
+
+  it('is the tools\' again where the piece is not performed', () => {
+    // Select: the stroke is selected and carried.
+    const picked = field({ tool: 'select' })
+    press()
+    moveBy(100, 40)
+    letGo(100, 40)
+    expect(selected()).toBe('a')
+    expect(places(picked.arrangement)).toEqual([{ id: 'a', startSec: 8, row: 5 }])
+    // And the open field lets go of it and moves the playhead.
+    fireEvent.pointerDown(screen.getByTestId('timeline-surface'), { ...MOUSE, ...OPEN })
+    expect(selected()).toBe('')
+    expect(picked.spies.onSeek).toHaveBeenCalledTimes(1)
+    expect(picked.spies.onPerformPress).not.toHaveBeenCalled()
+    picked.view.unmount()
+
+    // Paint: the brush lays a stroke over the one pressed, and one on the open field.
+    const painted = field({ tool: 'paint' })
+    press()
+    letGo(0, 0)
+    const surface = screen.getByTestId('timeline-surface')
+    fireEvent.pointerDown(surface, { ...MOUSE, ...OPEN })
+    fireEvent.pointerUp(surface, { ...MOUSE, buttons: 0, ...OPEN })
+    expect(painted.arrangement.strokes).toHaveLength(3)
+    expect(painted.spies.onPerformPress).not.toHaveBeenCalled()
+    painted.view.unmount()
+
+    // Erase: what the eraser is dragged over is rubbed out.
+    const erased = field({ tool: 'erase' })
+    press()
+    moveBy(40, 0)
+    letGo(40, 0)
+    expect(erased.spies.onErase).toHaveBeenCalledTimes(1)
+    expect(erased.spies.onErase.mock.calls[0][0]).toBe('a')
+    expect(erased.spies.onPerformPress).not.toHaveBeenCalled()
   })
 })

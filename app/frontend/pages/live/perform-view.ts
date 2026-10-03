@@ -58,7 +58,8 @@ export const MORPH_CHOICES: readonly number[] = [0, 1, 2, 4, 8]
 export function lineWords(grid: LaunchQuantize): string {
   const known = QUANTIZE_CHOICES.find((choice) => sameQuantize(choice.value, grid))
   if (known) return known.says
-  return typeof grid === 'number' ? `on the next ${grid} bars` : 'on the next line'
+  if (typeof grid !== 'number') return 'on the next line'
+  return grid === 1 ? 'on the next bar' : `on the next ${grid} bars`
 }
 
 /** How a morph reads: "at once", "over 1 bar", "over 4 bars". */
@@ -148,22 +149,25 @@ export function nextSceneName(set: PerformSet): string {
 
 /**
  * A name none of `taken` is: the name itself, or the name with the first
- * number after it that is free ("Dusk 2", then "Dusk 3"). Capitals do not
- * tell two names apart: a scene is gone to by name, however it is typed.
+ * number after it that is free ("Dusk 2", then "Dusk 3"). A name that ends in
+ * a number counts on from it ("Dusk 2" gives "Dusk 3", not "Dusk 2 2").
+ * Capitals do not tell two names apart: a scene is gone to by name, however
+ * it is typed.
  */
 export function freeName(taken: readonly string[], name: string): string {
   const used = new Set(taken.map((other) => other.toLowerCase()))
   if (!used.has(name.toLowerCase())) return name
-  for (let n = 2; ; n += 1) {
-    const numbered = `${name} ${n}`
-    if (!used.has(numbered.toLowerCase())) return numbered
+  const numbered = /^(.*\S) (\d+)$/.exec(name)
+  const stem = numbered ? numbered[1] : name
+  for (let n = numbered ? Number(numbered[2]) + 1 : 2; ; n += 1) {
+    const next = `${stem} ${n}`
+    if (!used.has(next.toLowerCase())) return next
   }
 }
 
 /** The sample a cue plays, as the number the page knows it by; null for one that names something else. */
 export function cueSampleId(cue: PerformCue): number | null {
-  const id = Number(cue.sample)
-  return Number.isInteger(id) ? id : null
+  return /^-?\d+$/.test(cue.sample) ? Number(cue.sample) : null
 }
 
 /** An id for a new scene of that name. */
@@ -181,8 +185,8 @@ function slug(text: string): string {
     .toLowerCase()
     .normalize('NFKD')
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
     .slice(0, 24)
+    .replace(/^-+|-+$/g, '')
 }
 
 /** The bars a scene takes to come in: its own, or the set's. */

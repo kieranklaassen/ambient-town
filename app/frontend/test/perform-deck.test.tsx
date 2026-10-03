@@ -162,11 +162,13 @@ function soundOn(rig: PerformRig) {
   return {
     engine,
     play: () => act(() => engine.transport.start()),
-    /** Moves the clock on and lets the engine look ahead from there. */
+    /** Moves the clock on, the engine looking ahead every 25 ms as it does while it runs. */
     advance: (sec: number) =>
       act(() => {
-        context.advanceClock(sec)
-        engine.scheduler.tick('timer')
+        for (let step = 0; step < Math.round(sec / 0.025); step += 1) {
+          context.advanceClock(0.025)
+          engine.scheduler.tick('timer')
+        }
       }),
   }
 }
@@ -183,7 +185,10 @@ const knob = (id: string) => within(cell(`dial-${id}`)).getByRole('slider')
 const press = (id: string) => fireEvent.click(cell(id))
 const type = (id: string, value: string) => fireEvent.change(cell(id), { target: { value } })
 /** The headings of the blocks, without the few words beside some of them. */
-const blocks = () => [...cell('deck').querySelectorAll('h3')].map((heading) => heading.firstChild?.textContent)
+const blocks = () =>
+  [...cell('deck').querySelectorAll('h3')].map((heading) =>
+    [...heading.childNodes].map((node) => (node.nodeType === Node.TEXT_NODE ? node.textContent : '')).join(''),
+  )
 /** A scene's dots, one for each sound: what the scene does with it. */
 const dots = (id: string) =>
   [...cell(id).querySelectorAll<HTMLElement>('.al-pad__dots > i')].map((dot) => dot.dataset.stand)
@@ -272,7 +277,9 @@ describe('the perform deck', () => {
     expect(info('title').text).toContain(`Key: ${shortcutLabel('view.perform')}.`)
     expect(info('go-beat')).toEqual({
       title: 'Go on: Beat',
-      text: 'A scene that is pressed, and a sound brought in or out, starts on the next beat. The piece keeps this, so a game that plays it goes the same way.',
+      text:
+        'A scene that is pressed, and a sound brought in or out, starts on the next beat. ' +
+        'The piece keeps this, so a game that plays it goes the same way.',
     })
     expect(info('morph-0').title).toBe('Morph: cut')
     expect(info('morph-0').text).toContain('comes in at once')
@@ -319,7 +326,7 @@ describe('how moves land', () => {
     expect(screen.getByText('Scenes').textContent).toBe('Scenesat once')
     // Each is one undo step, and the three dials every piece has are not among what it keeps.
     expect(steps()).toBe(before + 3)
-    expect(props.onSetChange.mock.calls.every(([next]) => next.dials.length === 0)).toBe(true)
+    expect(vi.mocked(props.onSetChange).mock.calls.every(([next]) => next.dials.length === 0)).toBe(true)
     // The cues have a grid of their own, which stays.
     expect(screen.getByText('Cues').textContent).toBe('Cueson the next beat')
     expect(kept().cueQuantize).toBe('beat')
@@ -426,7 +433,7 @@ describe('scenes', () => {
     expect(line()).toBe('As composed · Night in 3 beats')
     expect(info('scene-2').text).toContain('Waiting for its line. A press calls it off.')
     expect(disabled('reset')).toBe(false)
-    sound.advance(0.5)
+    sound.advance(0.3)
     expect(line()).toBe('As composed · Night in 2 beats')
     sound.advance(0.5)
     expect(line()).toBe('As composed · Night in 1 beat')
@@ -436,9 +443,10 @@ describe('scenes', () => {
     expect(rig.snapshot.queued).toBeNull()
     expect(cell('scene-2').hasAttribute('data-next')).toBe(false)
     expect(line()).toBe('As composed')
-    // Asked for again, it comes in on its line.
+    // Asked for again, it comes in on the bar.
     press('scene-2')
-    sound.advance(0.3)
+    expect(props.onGo).toHaveBeenCalledTimes(2)
+    sound.advance(0.7)
     expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null })
     expect(checked('scene-2')).toBe(true)
     expect(cell('scene-2').hasAttribute('data-next')).toBe(false)
@@ -446,6 +454,7 @@ describe('scenes', () => {
     // Another one waits while the music is still in this one.
     press('scene-1')
     expect(checked('scene-2')).toBe(true)
+    expect(checked('scene-1')).toBe(false)
     expect(cell('scene-1').hasAttribute('data-next')).toBe(true)
     expect(line()).toBe('Night · Dawn in 4 beats')
   })
@@ -511,7 +520,7 @@ describe('scenes', () => {
     const { rig } = deck({ set: { scenes } })
     const pads = within(screen.getByRole('radiogroup', { name: 'Scenes' })).getAllByRole('radio')
     expect(pads).toHaveLength(18)
-    expect(pads.at(-1)?.textContent).toBe('18Part 18')
+    expect(pads[17].textContent).toBe('18Part 18')
     // One past the places a key can be given is pressed like any other.
     press('scene-17')
     expect(rig.snapshot.scene).toBe('s17')
@@ -561,7 +570,7 @@ describe('the sounds that are in', () => {
     press('sound-12')
     expect(cell('sound-12').textContent).toBe('Glass padIn')
     press('sound-12')
-    sound.advance(1.3)
+    sound.advance(1.5)
     expect(rig.rideOf(PAD)).toBe(0)
     expect(cell('sound-12').textContent).toBe('Glass padOut')
     // And the way back in.
@@ -634,24 +643,24 @@ describe('the dials', () => {
     // The knobs beside it follow.
     expect(knob('energy').getAttribute('aria-valuenow')).toBe('25')
     expect(knob('tone').getAttribute('aria-valuenow')).toBe('75')
-    fireEvent.pointerMove(pad, onPad(0.6, 0.1))
-    expect(rig.snapshot.dials).toMatchObject({ energy: 0.6, tone: 0.1 })
+    fireEvent.pointerMove(pad, onPad(0.75, 0.25))
+    expect(rig.snapshot.dials).toMatchObject({ energy: 0.75, tone: 0.25 })
     // Past an edge is the end of the dial.
     fireEvent.pointerMove(pad, { pointerId: 1, clientX: 400, clientY: 0 })
     expect(rig.snapshot.dials).toMatchObject({ energy: 1, tone: 1 })
     // Another pointer over the pad moves nothing, nor does this one once it is let go.
-    fireEvent.pointerMove(pad, { ...onPad(0.3, 0.3), pointerId: 2 })
+    fireEvent.pointerMove(pad, { ...onPad(0.25, 0.25), pointerId: 2 })
     fireEvent.pointerUp(pad, onPad(1, 1))
-    fireEvent.pointerMove(pad, onPad(0.3, 0.3))
+    fireEvent.pointerMove(pad, onPad(0.25, 0.25))
     expect(rig.snapshot.dials).toMatchObject({ energy: 1, tone: 1 })
     // The other button is not a press.
-    fireEvent.pointerDown(pad, { ...onPad(0.3, 0.3), button: 2 })
+    fireEvent.pointerDown(pad, { ...onPad(0.25, 0.25), button: 2 })
     expect(rig.snapshot.dials).toMatchObject({ energy: 1, tone: 1 })
     // A press the system takes away is over too.
-    fireEvent.pointerDown(pad, onPad(0.2, 0.2))
-    fireEvent.pointerCancel(pad, onPad(0.2, 0.2))
-    fireEvent.pointerMove(pad, onPad(0.9, 0.9))
-    expect(rig.snapshot.dials).toMatchObject({ energy: 0.2, tone: 0.2 })
+    fireEvent.pointerDown(pad, onPad(0.5, 0.25))
+    fireEvent.pointerCancel(pad, onPad(0.5, 0.25))
+    fireEvent.pointerMove(pad, onPad(0.75, 0.75))
+    expect(rig.snapshot.dials).toMatchObject({ energy: 0.5, tone: 0.25 })
     // A double click puts both back at rest.
     fireEvent.doubleClick(pad)
     expect(rig.snapshot.dials).toEqual({ energy: 1, space: 0.5, tone: 0.5 })
@@ -816,8 +825,8 @@ describe('cues', () => {
     expect(gone('cue-remove-1')).toBe(true)
   })
 
-  // With a scene in the set, Edit shows the scene in place of the cues: there is no way to a cue's ×.
-  it.fails('takes a cue away in Edit when the set has scenes too', () => {
+  // With a scene in the set, Edit shows the scene in place of the sounds and the dials: the cues stay beside it.
+  it('takes a cue away in Edit when the set has scenes too', () => {
     const { kept } = deck({ set: { scenes: [DAWN], cues: [BOWL, BELL] } })
     press('edit')
     press('cue-remove-1')
@@ -887,16 +896,17 @@ describe('what a key or a controller can be given', () => {
 })
 
 describe('Edit', () => {
-  it('shows the scene that is picked in place of the sounds, the dials and the cues', () => {
+  it('shows the scene that is picked in place of the sounds and the dials, with the cues beside it', () => {
     const { props, rig } = deck({ set: { scenes: [DAWN, NOON, NIGHT] } })
     expect(pressed('edit')).toBe(false)
     expect(gone('scene-editor')).toBe(true)
     press('edit')
     expect(pressed('edit')).toBe(true)
     expect(info('edit').text).toContain('A press on a scene picks it and does not go to it.')
-    expect(blocks()).toEqual(['Scenes', 'Scene 1', 'Sounds in this scene', 'Dials it sets', 'Then'])
+    expect(blocks()).toEqual(['Scenes', 'Scene 1', 'Sounds in this scene', 'Dials it sets', 'Then', 'Cues'])
     expect(screen.getByText('Scenes').textContent).toBe('Scenespress to pick')
-    for (const id of ['sound-11', 'pad', 'dial-energy', 'cue-add']) expect(gone(id), id).toBe(true)
+    for (const id of ['sound-11', 'pad', 'dial-energy']) expect(gone(id), id).toBe(true)
+    expect(gone('cue-add')).toBe(false)
     // With nothing in play it is the first scene.
     expect(field('scene-name').value).toBe('Dawn')
     expect(checked('scene-1')).toBe(true)
@@ -997,6 +1007,12 @@ describe('Edit', () => {
     type('scene-name', 'Night 3')
     fireEvent.blur(field('scene-name'))
     expect(kept().scenes[1].name).toBe('Night 3')
+    // A name typed with its number counts on from it: Night 2 and Night 3 are taken.
+    press('scene-3')
+    field('scene-name').focus()
+    type('scene-name', 'Night 2')
+    fireEvent.blur(field('scene-name'))
+    expect(kept().scenes.map((item) => item.name)).toEqual(['Night 2', 'Night 3', 'Night 4'])
     // The ids stay as they were: a rule that names a scene still finds it.
     expect(kept().scenes.map((item) => item.id)).toEqual(['dawn', 'noon', 'night'])
   })
@@ -1007,7 +1023,8 @@ describe('Edit', () => {
     // The scene's own choice has the set's five and Set before them.
     const own = cell('scene-morph-set').parentElement!
     expect(own.getAttribute('role')).toBe('radiogroup')
-    expect(within(own).getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['Set', 'Cut', '1', '2', '4', '8'])
+    const choices = within(own).getAllByRole('radio')
+    expect(choices.map((radio) => radio.textContent)).toEqual(['Set', 'Cut', '1', '2', '4', '8'])
     // Dawn comes in as the head says.
     expect(checked('scene-morph-set')).toBe(true)
     expect(info('scene-morph-set').text).toContain('over 2 bars now')
@@ -1076,15 +1093,17 @@ describe('Edit', () => {
     expect(field('scene-name').value).toBe('Noon 3')
   })
 
-  it('copies a scene whose name ends in a number under that name and a number after it', () => {
+  it('counts on from the number a scene\'s name ends in, to the first one no scene has', () => {
     const { kept } = deck({ set: { scenes: [scene('scene-1', 'Scene 1'), scene('scene-2', 'Scene 2')] } })
     press('edit')
     press('scene-duplicate')
-    expect(kept().scenes.map((item) => item.name)).toEqual(['Scene 1', 'Scene 1 2', 'Scene 2'])
-    // The copy is picked: back to the first, whose next copy finds that name taken.
+    // Scene 2 is taken: the copy of Scene 1 is Scene 3, not "Scene 1 2".
+    expect(kept().scenes.map((item) => item.name)).toEqual(['Scene 1', 'Scene 3', 'Scene 2'])
+    expect(field('scene-name').value).toBe('Scene 3')
+    // The copy is picked: back to the first, whose next copy finds that name taken too.
     press('scene-1')
     press('scene-duplicate')
-    expect(kept().scenes.map((item) => item.name)).toEqual(['Scene 1', 'Scene 1 3', 'Scene 1 2', 'Scene 2'])
+    expect(kept().scenes.map((item) => item.name)).toEqual(['Scene 1', 'Scene 4', 'Scene 3', 'Scene 2'])
     // No two scenes share an id either.
     expect(new Set(kept().scenes.map((item) => item.id)).size).toBe(4)
   })
@@ -1103,7 +1122,7 @@ describe('Edit', () => {
     expect(cell('scene-2').textContent).toBe('2Night')
   })
 
-  it('has the plain blocks again once the last scene is deleted', () => {
+  it('has the plain blocks again once the last scene is deleted, and Edit can still be let go of', () => {
     const { order } = deck({ set: { scenes: [DAWN] } })
     press('edit')
     press('scene-delete')
@@ -1111,6 +1130,13 @@ describe('Edit', () => {
     expect(gone('scene-editor')).toBe(true)
     expect(blocks()).toEqual(['Scenes', 'Sounds in', 'Dials', 'Cues'])
     expect(undescribedControls(document.body)).toEqual([])
+    // It is still on, and not stuck there: a press lets go of it, and then there is nothing to edit.
+    expect(pressed('edit')).toBe(true)
+    expect(disabled('edit')).toBe(false)
+    press('edit')
+    expect(pressed('edit')).toBe(false)
+    expect(disabled('edit')).toBe(true)
+    expect(screen.getByText('Scenes').textContent).toBe('Sceneson the next bar')
   })
 
   it('moves the scene earlier and later in the row, and not past its ends', () => {
@@ -1319,7 +1345,10 @@ describe('folded', () => {
     expect(cell('open').textContent).toBe('Perform · Night')
     press('open')
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(true)
-    fireEvent.click(screen.getByTestId('bar-fold'))
+    // The cell at the end of the row opens it too.
+    const fold = within(cell('folded')).getByTestId('bar-fold')
+    expect(fold.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(fold)
     expect(onOpenChange).toHaveBeenCalledTimes(2)
     expect(onOpenChange).toHaveBeenLastCalledWith(true)
   })

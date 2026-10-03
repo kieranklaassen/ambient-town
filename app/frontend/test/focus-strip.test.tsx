@@ -15,6 +15,7 @@ import { findInfo } from '@kieranklaassen/live-mix/react'
 
 import { HAND_KINDS, type HandSound } from '@/pages/live/focus-hand'
 import FocusStrip, { CARRY_PX, FocusCell, HOLD_PRESS_MS, PRESS_OVER_MS, type HandSlot } from '@/pages/live/focus-strip'
+import { FocusBarTab, type FocusBar } from '@/pages/live/perform-strip'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
 import { SketchQuestion, type SketchBlank } from '@/pages/live/sketch-stroke'
 import type { Sketch } from '@/pages/live/sketches'
@@ -523,5 +524,67 @@ describe('a sketch\'s question in focus mode', () => {
     expect((screen.getByTestId('sketch-words') as HTMLInputElement).placeholder).toBe('Describe the sound')
     expect(screen.getByTestId('sketch-make').textContent).toBe('Make')
     expect(findInfo(screen.getByTestId('sketch-words'))!.entry.text).toContain('the shape you drew and the piece decide')
+  })
+})
+
+describe('the tab to the other bar of focus mode', () => {
+  /** The tab the page hands the bar, and what it is told when a side of it is pressed. */
+  function handed(bar: FocusBar = 'hand') {
+    const onChange = vi.fn<(bar: FocusBar) => void>()
+    return { onChange, tab: <FocusBarTab bar={bar} onChange={onChange} /> }
+  }
+
+  it('stands on the bar\'s top edge under the notes, where the bar is handed one', () => {
+    const { tab } = handed()
+    strip({ say: 'Dealt: Low drone F', notes: <p data-testid="a-note">Click once for sound</p>, tab })
+    const edge = screen.getByTestId('focus-say').parentElement!
+    expect(edge.className).toBe('al-hand__over')
+    // The line first, then the notes with the tab after them.
+    const beside = screen.getByTestId('a-note').parentElement!
+    expect([...edge.children]).toEqual([screen.getByTestId('focus-say'), beside])
+    expect([...beside.children]).toEqual([screen.getByTestId('a-note'), screen.getByTestId('focus-bar-tab')])
+    // The hand is the bar that shows.
+    expect(screen.getByTestId('focus-bar-hand').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('focus-bar-perform').getAttribute('aria-checked')).toBe('false')
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('is there with nothing said and no notes over the bar', () => {
+    const { tab } = handed()
+    const { container } = strip({ tab })
+    expect(screen.queryByTestId('focus-say')).toBeNull()
+    const edge = container.querySelector('.al-hand__over')!
+    expect(edge.contains(screen.getByTestId('focus-bar-tab'))).toBe(true)
+    // The edge comes before the hand and the cells that change it.
+    expect(screen.getByTestId('focus-strip').firstElementChild).toBe(edge)
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('asks for the other bar on a press, which is no press on the hand', () => {
+    const { onChange, tab } = handed()
+    const { props } = strip({ tab })
+    fireEvent.click(screen.getByTestId('focus-bar-perform'))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('perform')
+    expect(props.onPick).not.toHaveBeenCalled()
+    expect(props.onToolChange).not.toHaveBeenCalled()
+    expect(props.onLeave).not.toHaveBeenCalled()
+    // The hand is still one choice of six: the tab is a choice of its own.
+    const choices = (name: string) => screen.getByRole('radiogroup', { name }).querySelectorAll('[role=radio]')
+    expect(choices('The hand')).toHaveLength(6)
+    expect(choices('Focus mode\'s bar')).toHaveLength(2)
+  })
+
+  it('adds nothing to a bar that is handed none', () => {
+    const bare = strip()
+    expect(screen.queryByTestId('focus-bar-tab')).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Focus mode\'s bar' })).toBeNull()
+    // No top edge at all: the bar is the hand and the cells that change it.
+    expect(bare.container.querySelector('.al-hand__over')).toBeNull()
+    expect(screen.getByTestId('focus-strip').children).toHaveLength(2)
+    bare.unmount()
+    // With notes and no tab, the notes are all there is beside the line.
+    strip({ say: 'Dealt', notes: <p data-testid="a-note">Click once for sound</p> })
+    expect([...screen.getByTestId('a-note').parentElement!.children]).toEqual([screen.getByTestId('a-note')])
+    expect(screen.queryByTestId('focus-bar-tab')).toBeNull()
   })
 })

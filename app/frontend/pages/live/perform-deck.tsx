@@ -566,74 +566,74 @@ export default function PerformDeck({
                 </div>
               </div>
             </div>
-            <div className="al-deck__block al-deck__cues">
-              <h3 className="al-deck__label">
-                Cues
-                <span>{lineWords(set.cueQuantize)}</span>
-              </h3>
-              <div className="al-deck__grid">
-                {set.cues.map((cue, index) => {
-                  const look = cueLook(cue)
-                  return (
-                    <div key={cue.id} className="al-pad__pair">
-                      <button
-                        type="button"
-                        onClick={() => onCue(cue)}
-                        disabled={!look.known}
-                        className="al-cell al-pad"
-                        data-testid={`perform-cue-${index + 1}`}
-                        data-map-target={index < PERFORM_PLACES ? `${PERFORM_CUE_ACTION}${index + 1}` : undefined}
-                        data-hit={hit.has(cue.id) ? '' : undefined}
-                        {...infoProps(
-                          `Cue ${index + 1}: ${cue.name}`,
-                          look.known
-                            ? `Plays ${look.name} once, ${lineWords(cue.quantize ?? set.cueQuantize)}, through the same effects as the painted sounds. Each press is a voice of its own. A game plays it by this name.`
-                            : 'Its sound is not among the ones the page lists now, so it cannot be played here.',
-                        )}
-                      >
-                        <span className="al-pad__top">
-                          {look.kind && <SoundIcon kind={look.kind} className="shrink-0" />}
-                          <span className="truncate">{cue.name}</span>
-                        </span>
-                      </button>
-                      {editing && (
-                        <button
-                          type="button"
-                          aria-label={`Take the cue ${cue.name} away`}
-                          onClick={() => change(withoutCue(set, cue.id), 'Remove cue')}
-                          className="al-cell al-pad__x"
-                          data-testid={`perform-cue-remove-${index + 1}`}
-                          {...infoProps(
-                            'Take the cue away',
-                            `Takes ${cue.name} out of the cues. The sound itself stays where it was. One undo step.`,
-                          )}
-                        >
-                          ×
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
-                <button
-                  type="button"
-                  onClick={addCue}
-                  disabled={!brush}
-                  aria-label="Add a cue"
-                  className="al-cell al-pad al-pad--empty"
-                  data-testid="perform-cue-add"
-                  {...infoProps(
-                    'Add a cue',
-                    brush
-                      ? `Makes ${brush.name}, the sample in hand, a cue: a pad that plays it once on the next beat. One undo step.`
-                      : 'Makes the sample in hand a cue. Pick one as the brush first.',
-                  )}
-                >
-                  +
-                </button>
-              </div>
-            </div>
           </>
         )}
+        <div className="al-deck__block al-deck__cues">
+          <h3 className="al-deck__label">
+            Cues
+            <span>{lineWords(set.cueQuantize)}</span>
+          </h3>
+          <div className="al-deck__grid">
+            {set.cues.map((cue, index) => {
+              const look = cueLook(cue)
+              return (
+                <div key={cue.id} className="al-pad__pair">
+                  <button
+                    type="button"
+                    onClick={() => onCue(cue)}
+                    disabled={!look.known}
+                    className="al-cell al-pad"
+                    data-testid={`perform-cue-${index + 1}`}
+                    data-map-target={index < PERFORM_PLACES ? `${PERFORM_CUE_ACTION}${index + 1}` : undefined}
+                    data-hit={hit.has(cue.id) ? '' : undefined}
+                    {...infoProps(
+                      `Cue ${index + 1}: ${cue.name}`,
+                      look.known
+                        ? `Plays ${look.name} once, ${lineWords(cue.quantize ?? set.cueQuantize)}, through the same effects as the painted sounds. Each press is a voice of its own. A game plays it by this name.`
+                        : 'Its sound is not among the ones the page lists now, so it cannot be played here.',
+                    )}
+                  >
+                    <span className="al-pad__top">
+                      {look.kind && <SoundIcon kind={look.kind} className="shrink-0" />}
+                      <span className="truncate">{cue.name}</span>
+                    </span>
+                  </button>
+                  {editing && (
+                    <button
+                      type="button"
+                      aria-label={`Take the cue ${cue.name} away`}
+                      onClick={() => change(withoutCue(set, cue.id), 'Remove cue')}
+                      className="al-cell al-pad__x"
+                      data-testid={`perform-cue-remove-${index + 1}`}
+                      {...infoProps(
+                        'Take the cue away',
+                        `Takes ${cue.name} out of the cues. The sound itself stays where it was. One undo step.`,
+                      )}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+            <button
+              type="button"
+              onClick={addCue}
+              disabled={!brush}
+              aria-label="Add a cue"
+              className="al-cell al-pad al-pad--empty"
+              data-testid="perform-cue-add"
+              {...infoProps(
+                'Add a cue',
+                brush
+                  ? `Makes ${brush.name}, the sample in hand, a cue: a pad that plays it once on the next beat. One undo step.`
+                  : 'Makes the sample in hand a cue. Pick one as the brush first.',
+              )}
+            >
+              +
+            </button>
+          </div>
+        </div>
       </div>
     </section>
   )
