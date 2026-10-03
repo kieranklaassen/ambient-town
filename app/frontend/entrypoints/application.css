@@ -295,17 +295,11 @@
 }
 
 /*
-  A plate's presets, move and remove cells show while it is pointed at, has
-  the focus or is open. A finger points at nothing, and a press on a knob
-  gives it no focus in Safari, so on a touch screen they are always there.
-*/
-@media (hover: none) {
-  .workstation-shell .lm-plate .lm-plate__tools {
-    display: flex;
-  }
-}
+  A plate's move and remove cells show while it is pointed at, has the focus
+  or is open. A finger points at nothing, so the kit keeps the plate a finger
+  pressed last in hand (`lm-plate--held`) and they show on that one: always
+  there, they left the preset's name no room on a touch screen.
 
-/*
   Under a finger those cells are a whole row high and a cell wide. The preset
   list was 11px high there: the dense shell's rule for a device's title row
   (as high as its row) reaches it too, and a plate's tools have no row height
@@ -316,8 +310,8 @@
     height: 20px;
   }
 
-  .workstation-shell .lm-plate__tools .lm-button {
-    min-width: 20px;
+  .workstation-shell .lm-plate {
+    --lm-plate-tool: 20px;
   }
 }
 
@@ -2358,30 +2352,29 @@
 }
 
 /*
-  While a plate is pointed at, in use or open, its move and remove cells stand
-  over the end of its name. The name is under them then, so it gives way as far
-  as those three cells, and the preset cell takes what it needs of that room:
-  the preset's name whole, and the two step cells beside it. The cell keeps its
-  right edge, so the step cells stay under the pointer while the names they
-  step through come and go. These stand outside the layer the cell's own rules
-  are in, because the plate's rules do.
+  While a plate is pointed at, in use, open or in hand, its move and remove
+  cells stand over the end of its name. The name is under them then, whole
+  words of it or none, so it gives way as far as those three cells, and the
+  preset cell takes what it needs of that room: the preset's name whole, and
+  with a pointer the two step cells beside it. The cell keeps its right edge,
+  so the step cells stay under the pointer while the names they step through
+  come and go. These stand outside the layer the cell's own rules are in,
+  because the plate's rules do.
 */
-@media (hover: hover) {
-  .lm-plate:is(:hover, :focus-within, .lm-plate--open) .lm-plate__foot:has(.al-fxp) > .lm-plate__lead {
-    /* All of the giving way is the name's: a share in a million would still wrap a name that fits to the pixel. */
-    flex-shrink: 1000000;
-    min-inline-size: 48px;
-  }
-
-  .lm-plate:is(:hover, :focus-within, .lm-plate--open) .lm-plate__presets:has(> .al-fxp) {
-    flex: 0 1 auto;
-    container-type: normal;
-  }
+.lm-plate:is(:hover, :focus-within, .lm-plate--open, .lm-plate--held) .lm-plate__foot:has(.al-fxp) > .lm-plate__lead {
+  /* All of the giving way is the name's: a share in a million would still wrap a name that fits to the pixel. */
+  flex-shrink: 1000000;
+  min-inline-size: 48px;
 }
 
-/* Under a finger that can also point, those three cells are 20px each. */
-@media (hover: hover) and (pointer: coarse) {
-  .lm-plate:is(:hover, :focus-within, .lm-plate--open) .lm-plate__foot:has(.al-fxp) > .lm-plate__lead {
+.lm-plate:is(:hover, :focus-within, .lm-plate--open, .lm-plate--held) .lm-plate__presets:has(> .al-fxp) {
+  flex: 0 1 auto;
+  container-type: normal;
+}
+
+/* Under a finger those three cells are 20px each. */
+@media (pointer: coarse) {
+  .lm-plate:is(:hover, :focus-within, .lm-plate--open, .lm-plate--held) .lm-plate__foot:has(.al-fxp) > .lm-plate__lead {
     min-inline-size: 60px;
   }
 }

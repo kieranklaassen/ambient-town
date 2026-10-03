@@ -75,7 +75,8 @@ describe('application.css live-mix theme', () => {
   })
 
   it('declares no --lm-* token itself: the kit stylesheet owns them', () => {
-    expect(css).not.toMatch(/--lm-[a-z0-9-]+\s*:/)
+    // Bar the one size the kit leaves to its host: how wide a plate's tool cell is, larger under a finger.
+    expect(css).not.toMatch(/--lm-(?!plate-tool\s*:)[a-z0-9-]+\s*:/)
     // Every token the app reads anywhere in the sheet is one the kit defines.
     const read = [...css.matchAll(/var\(--lm-([a-z0-9-]+)\)/g)].map(([, token]) => token)
     expect(read.length).toBeGreaterThan(shell.size)
