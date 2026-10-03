@@ -473,6 +473,43 @@ describe('the tempo and the tape', () => {
   })
 })
 
+describe('what changes how the pads play', () => {
+  it('says which octave the pads are on, since in key every octave looks the same', async () => {
+    const made = await rig()
+    const { push, script } = made
+    const from = script.settings.octave
+    script.render()
+    const before = JSON.stringify(push.padColors())
+    push.tap('octaveUp')
+    expect(script.settings.octave).toBe(from + 1)
+    script.render()
+    // Nothing on the pads tells one octave from the next.
+    expect(JSON.stringify(push.padColors())).toBe(before)
+    expect(said(made)).toBe(`Pads from C${from + 1}`)
+    push.tap('octaveDown')
+    expect(said(made)).toBe(`Pads from C${from}`)
+    for (let i = 0; i < 12; i += 1) push.tap('octaveUp')
+    expect(said(made)).toBe('The pads are as high as they go')
+    for (let i = 0; i < 12; i += 1) push.tap('octaveDown')
+    expect(said(made)).toBe('The pads are as low as they go')
+  })
+
+  it('says what Accent and Repeat turned on and off', async () => {
+    const made = await rig()
+    const { push, host, script } = made
+    push.tap('accent')
+    expect(script.settings.accent).toBe(true)
+    expect(said(made)).toBe('Accent on: every pad plays at full level')
+    push.tap('accent')
+    expect(said(made)).toBe('Accent off: a pad plays as hard as it is hit')
+    push.tap('repeat')
+    expect(host.state().latch).toBe(true)
+    expect(said(made)).toBe('Latch on: a note goes on sounding until it is played again')
+    push.tap('repeat')
+    expect(said(made)).toBe('Latch off')
+  })
+})
+
 describe('recording and keeping', () => {
   it('keeps what was just played with Capture, which lights while there is something to keep', async () => {
     const made = await rig({ model: 3 })

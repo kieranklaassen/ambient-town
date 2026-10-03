@@ -1015,12 +1015,22 @@ export class PushScript {
         return row === stroke.row ? stroke : { ...stroke, row }
       })
     }
+    // In key, every octave of pads looks the same: the display says which one it is.
+    const octave = (by: number) => {
+      const to = clamp(settings.octave + by, PUSH_OCTAVE_MIN, PUSH_OCTAVE_MAX)
+      if (to === settings.octave) {
+        this.say(by > 0 ? 'The pads are as high as they go' : 'The pads are as low as they go')
+        return
+      }
+      this.set({ octave: to })
+      this.say(`Pads from ${NOTE_NAMES[state.scale.root]}${to}`)
+    }
     jobs.set('octaveUp', {
       does: field
         ? 'Moves the selected stroke a row nearer the front of the room'
         : 'Moves the note pads an octave up',
       led: field ? (selected && selected.row > 0 ? 'ready' : 0) : settings.octave < PUSH_OCTAVE_MAX ? 'ready' : 0,
-      press: field ? nudgeRow(-1) : () => this.set({ octave: settings.octave + 1 }),
+      press: field ? nudgeRow(-1) : () => octave(1),
     })
     jobs.set('octaveDown', {
       does: field
@@ -1033,17 +1043,23 @@ export class PushScript {
         : settings.octave > PUSH_OCTAVE_MIN
           ? 'ready'
           : 0,
-      press: field ? nudgeRow(1) : () => this.set({ octave: settings.octave - 1 }),
+      press: field ? nudgeRow(1) : () => octave(-1),
     })
     jobs.set('repeat', {
       does: 'Latch: a note that is played goes on sounding until it is played again',
       led: lit(state.latch),
-      press: () => page.setLatch(!state.latch),
+      press: () => {
+        page.setLatch(!state.latch)
+        this.say(state.latch ? 'Latch off' : 'Latch on: a note goes on sounding until it is played again')
+      },
     })
     jobs.set('accent', {
       does: 'Every pad plays at full level, however softly it is hit',
       led: lit(settings.accent),
-      press: () => this.set({ accent: !settings.accent }),
+      press: () => {
+        this.set({ accent: !settings.accent })
+        this.say(settings.accent ? 'Accent off: a pad plays as hard as it is hit' : 'Accent on: every pad plays at full level')
+      },
     })
     jobs.set('lock', {
       does: 'Scale lock: every key and pad that is played lands on a note of the key',
