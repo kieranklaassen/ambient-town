@@ -495,6 +495,28 @@ function silentLine(): string | null {
   return screen.getByTestId('session-note').firstElementChild?.textContent ?? null
 }
 
+/**
+ * Whether something with this test id was put on the page while `run` went on, were it for one render only:
+ * what a person would see flash by.
+ */
+async function everShown(testId: string, run: () => Promise<unknown>): Promise<boolean> {
+  const selector = `[data-testid="${testId}"]`
+  let shown = false
+  const look = (records: MutationRecord[]) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node instanceof Element && (node.matches(selector) || node.querySelector(selector))) shown = true
+      }
+    }
+  }
+  const observer = new MutationObserver(look)
+  observer.observe(document.body, { childList: true, subtree: true })
+  await run()
+  look(observer.takeRecords())
+  observer.disconnect()
+  return shown
+}
+
 async function settle() {
   await act(async () => {
     await Promise.resolve()
@@ -1811,10 +1833,12 @@ describe('a session in a file, in the desktop app', () => {
       await act(async () => void (await page.sessions.openFile(PLACE)))
       expect(silentSounds()).toHaveLength(1)
 
-      // Saved, nothing is silent that the person was not told of: the panel and the line go together.
-      await act(async () => void (await page.sessions.saveFile()))
+      // Saved, nothing is silent that the person was not told of: the panel and the line go together, and
+      // the lines of the File menu do not show in the panel's place on the way.
+      const menuFlashed = await everShown('session-menu-lines', () => act(async () => void (await page.sessions.saveFile())))
       expect(screen.queryByTestId('session-silent')).toBeNull()
       expect(screen.queryByTestId('session-note')).toBeNull()
+      expect(menuFlashed).toBe(false)
     })
 
     it('gives every silent sound a line of its own, and the top bar how many', async () => {
@@ -2638,9 +2662,13 @@ describe('sounds that are audio files, in the account', () => {
     expect(page.sessions.note).toBe(said)
     account.state.down = false
 
-    // Saved from here, the account keeps the file it has for it: a machine that can read it plays it.
-    await act(async () => void (await page.sessions.save()))
+    // Saved from here, the account keeps the file it has for it: a machine that can read it plays it. The
+    // panel shuts with the save, and the list of the account's sessions does not show under Open on the way.
+    expect(screen.getByTestId('session-silent')).toBeTruthy()
+    const listFlashed = await everShown('saved-sessions', () => act(async () => void (await page.sessions.save())))
     expect(page.sessions.note).toBeNull()
+    expect(screen.queryByTestId('session-silent')).toBeNull()
+    expect(listFlashed).toBe(false)
     expect(account.kept.get(1)?.files).toEqual([
       { sampleId: LOCAL, uid: uids.kick, name: 'drums/kick.mp3', type: 'audio/mpeg', file: `audio/files/${uids.kick}.mp3` },
     ])
