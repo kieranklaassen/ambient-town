@@ -119,10 +119,25 @@ describe('Return in the Samples list', () => {
     const view = show()
     expect(list().getAttribute('aria-label')).toContain('Return lays the picked one across the piece')
     expect(resolveInfo(list())!.text).toContain('Return lays it across the whole piece')
-    expect(resolveInfo(row('Air.aif'))!.text).toContain('Return lays it across the whole piece.')
+    expect(resolveInfo(row('Air.aif'))!.text).toContain('Return lays it across the whole piece, on the first rows free the whole way; with none free it lays nothing.')
     // A row that cannot be read says why instead.
     expect(resolveInfo(row('Broken.m4a'))!.text).not.toContain('Return')
     expect(undescribedControls(view.container)).toEqual([])
+  })
+
+  it('says in the footer why nothing was laid when the room is full, in place of the line on the brush', () => {
+    const note = 'Nothing laid: no 2 rows together are free across the whole piece. Erase a stroke, or pick a smaller brush.'
+    const view = show({ layNote: note })
+    const said = screen.getByTestId('sample-lay-note')
+    expect(said.textContent).toBe(note)
+    expect(said.getAttribute('role')).toBe('status')
+    expect(screen.getByTestId('sample-footer').contains(said)).toBe(true)
+    expect(resolveInfo(screen.getByTestId('sample-footer'))!.text).toContain('When Return finds no rows free across the whole piece it lays nothing')
+    expect(undescribedControls(view.container)).toEqual([])
+    view.unmount()
+    // No note, no line.
+    show()
+    expect(screen.queryByTestId('sample-lay-note')).toBeNull()
   })
 
   it('is not promised where it does nothing', () => {

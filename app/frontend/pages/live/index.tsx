@@ -151,7 +151,7 @@ import { findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
 import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
 import { BrowserCell, MenuCell } from './shell-cells'
-import { droppedStroke, strokeAcross, type DraggedSample, type SampleDragPayload } from './sample-drag'
+import { droppedStroke, noRoomAcross, strokeAcross, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import { NO_FAULTS, withoutFaults, type SampleFaults } from './sample-faults'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
@@ -2580,23 +2580,32 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setSampleDrag(null)
   }
 
+  // Why the last Return in the browser laid nothing: said under the list until the field or the brush changes.
+  const [layNote, setLayNote] = useState<string | null>(null)
+  useEffect(() => setLayNote(null), [regions, brushSample?.id, brushRows])
+
   /**
    * Return on a row of the browser: its sound as one stroke across the whole
    * piece, on the first rows free from the start to the end, at the brush's
    * size. One undo step. With the loop running it sounds from where the
-   * playhead is.
+   * playhead is. With no such rows free it lays nothing and says so: it is
+   * never put on top of a stroke that is there.
    */
   function layAcross(sample: SampleItem) {
-    // Laying a stroke is painting one: what the browser was auditioning stops,
-    // so the preview is not heard on top of the stroke.
-    stopAuditions()
-    if (brushSample?.id !== sample.id) pickBrush(sample)
     const region = strokeAcross(
       { sampleId: sample.id, name: sample.name, url: sample.url },
       arrangement.strokes,
       brushRows,
       sampleInfo.get(sample.id)?.durationSec ?? null,
     )
+    if (!region) {
+      setLayNote(noRoomAcross(brushRows))
+      return
+    }
+    // Laying a stroke is painting one: what the browser was auditioning stops,
+    // so the preview is not heard on top of the stroke.
+    stopAuditions()
+    if (brushSample?.id !== sample.id) pickBrush(sample)
     ensureSound(sample.id, sample.name, sample.url)
     arrangement.commit([...arrangement.strokes, region], 'Lay across the piece')
     setSelectedId(region.id)
@@ -3514,6 +3523,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             showChain('sound')
           }}
           onLayAcross={layAcross}
+          layNote={layNote}
           onGrab={grabSample}
           onDragChange={changeSampleDrag}
           brushColours={brushColours}
