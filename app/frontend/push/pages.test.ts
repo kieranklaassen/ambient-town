@@ -1102,12 +1102,19 @@ describe('the setup page', () => {
     expect(script.settings).toMatchObject({ ledBrightness: 0.5, displayBrightness: 0.75 })
     expect(stored.at(-1)).toMatchObject({ ledBrightness: 0.5, displayBrightness: 0.75 })
     script.render()
-    expect(push.ledBrightness).toBeLessThan(full.led)
-    expect(push.displayBrightness).toBeLessThan(full.display)
+    // In the device's own units, 0 to 127 and 0 to 255: a share of 0 to 1 handed over as it is put the lights out.
+    expect(full).toEqual({ led: 127, display: 255 })
+    expect(push.ledBrightness).toBe(64)
+    expect(push.displayBrightness).toBe(191)
     expect(values(made)?.slice(6)).toEqual(['50 %', '75 %'])
     // Never to nothing: a dark device cannot be turned up again by looking at it.
     push.turn('track7', -1000)
     expect(script.settings.ledBrightness).toBe(0.05)
+    script.render()
+    expect(push.ledBrightness).toBe(6)
+    push.turn('track7', 1000)
+    script.render()
+    expect(push.ledBrightness).toBe(127)
   })
 
   it('leads on to the sessions, the export and the piece, and back with the button that showed it', async () => {

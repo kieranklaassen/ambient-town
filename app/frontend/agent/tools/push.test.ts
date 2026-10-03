@@ -143,7 +143,9 @@ describe('set_push', () => {
     const full = push.ledBrightness
     await ok(host, 'set_push', { ledBrightness: 0.3, displayBrightness: 0.5 })
     tick()
-    expect(push.ledBrightness).toBeLessThan(full)
+    expect(full).toBe(127)
+    expect(push.ledBrightness).toBe(38)
+    expect(push.displayBrightness).toBe(128)
     expect(await refused(host, 'set_push', { ledBrightness: 4 })).toMatch(/ledBrightness/)
   })
 

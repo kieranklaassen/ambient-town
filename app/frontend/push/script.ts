@@ -1542,11 +1542,12 @@ export class PushScript {
     this.device.setTouchStripValue((state.controls['reverb.mix'] - mix.min) / (mix.max - mix.min))
     const { ledBrightness, displayBrightness } = this.settingsValue
     if (ledBrightness !== this.sentBrightness.led) {
-      if (ledBrightness !== null) this.device.setLedBrightness(ledBrightness)
+      // The device counts its lights from 0 to 127 and its display from 0 to 255; the setting is a share of that.
+      if (ledBrightness !== null) this.device.setLedBrightness(Math.round(ledBrightness * 127))
       this.sentBrightness.led = ledBrightness
     }
     if (displayBrightness !== this.sentBrightness.display) {
-      if (displayBrightness !== null) this.device.setDisplayBrightness(displayBrightness)
+      if (displayBrightness !== null) this.device.setDisplayBrightness(Math.round(displayBrightness * 255))
       this.sentBrightness.display = displayBrightness
     }
 
