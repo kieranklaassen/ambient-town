@@ -28,6 +28,7 @@ import {
   keepSoundFiles,
   readSoundFiles,
   savedBefore,
+  silentSoundsLabel,
   soundFileEntry,
   soundFileExtension,
   soundFileType,
@@ -527,6 +528,15 @@ describe('what the person is told of sounds that could not be read', () => {
     expect(unreadSoundsNote(many)).toBe(
       '5 sounds are silent here. “a”: Its audio is not with the session. “b”: Its audio is not with the session. “c”: Its audio is not with the session. And 2 more.',
     )
+  })
+
+  it('is a few words for the top bar, with what matters before a name that may be cut', () => {
+    expect(silentSoundsLabel([])).toBeNull()
+    expect(
+      silentSoundsLabel([{ name: 'field recordings/a long walk by the river.flac', why: 'Its audio is not with the session' }]),
+    ).toBe('Silent here: “field recordings/a long walk by the river.flac”')
+    const many = ['a', 'b', 'c', 'd', 'e'].map((name) => ({ name, why: 'Its audio is not with the session' }))
+    expect(silentSoundsLabel(many)).toBe('Silent here: 5 sounds')
   })
 })
 

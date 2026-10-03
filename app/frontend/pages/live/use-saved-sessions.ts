@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { parseScore, type Score, type StorageLike } from '@kieranklaassen/live-mix'
 
@@ -37,6 +37,7 @@ import {
   soundsWithoutFile,
   unreadSoundsNote,
   type CarriedSoundFile,
+  type SilentSound,
   type SoundFileHost,
   type SoundToCarry,
 } from './session-audio-files'
@@ -101,6 +102,11 @@ export interface NewerSave {
 
 /** What a session that has never been saved is called, in the file it is first saved to. */
 const UNTITLED = 'Untitled'
+/** No sound is silent: one list, so that saying so again changes nothing. */
+const NO_SILENT_SOUNDS: readonly SilentSound[] = []
+/** What the person is told of the sounds that could not be read. */
+const silentSounds = (unread: readonly SilentSound[]): readonly SilentSound[] =>
+  unread.length === 0 ? NO_SILENT_SOUNDS : unread.map(({ name, why }) => ({ name, why }))
 
 interface UseSavedSessionsOptions {
   /** The account's server: the Rails app behind the page, or in the desktop app its shell's way to it; null in the static build. */
@@ -174,10 +180,13 @@ export interface SavedSessions {
   settle: (keep: 'theirs' | 'mine') => Promise<void>
   open: (id: number) => Promise<OpenedSession>
   /**
-   * What the last session opened here has to tell the person: which of the
-   * sounds it carries could not be read, and why. Null when there is nothing
-   * to tell; the next open, save or new session clears it.
+   * The sounds the last session opened here carries that could not be read,
+   * each with why: their strokes are silent. Empty when there are none; a
+   * save that lands, the next open or a new session empties it. The same
+   * list as long as nothing of it changes, so an effect can wait on it.
    */
+  silent: readonly SilentSound[]
+  /** `silent` in one line, as an agent is told it. Null when there are none. */
   note: string | null
   remove: (id: number) => Promise<void>
   /**
@@ -267,7 +276,8 @@ export function useSavedSessions({
   const busyRef = useRef(busy)
   busyRef.current = busy
   const [newer, setNewer] = useState<NewerSave | null>(null)
-  const [note, setNote] = useState<string | null>(null)
+  const [silent, setSilent] = useState<readonly SilentSound[]>(NO_SILENT_SOUNDS)
+  const note = useMemo(() => unreadSoundsNote(silent), [silent])
   // Of the audio files the session last opened from the account came with, the ones that could
   // not be read here, as they came: the session's file is given them all the same.
   const unreadRef = useRef<EarlierCopy | null>(null)
@@ -457,7 +467,7 @@ export function useSavedSessions({
         // A sound that cannot be read here keeps the audio the session's own file has for it.
         const carried = await carriedForFile(serialized, current?.file ?? null)
         const saved = await push(target, serialized, wanted, { id: over, revision: current?.revision, carried })
-        setNote(null)
+        setSilent(NO_SILENT_SOUNDS)
         const file = options.copy ? null : (current?.file ?? null)
         if (file !== null && current) {
           // On a file too, which this did not write: the account has what is on the field, and the
@@ -502,7 +512,7 @@ export function useSavedSessions({
         swapRef.current(score)
         setNewer(null)
         const unread = unreadSoundsNote(brought.unread)
-        setNote(unread)
+        setSilent(silentSounds(brought.unread))
         const silent = new Map(brought.unread.map(({ uid }) => [uid, soundFile(uid)]))
         unreadRef.current =
           silent.size === 0
@@ -634,7 +644,7 @@ export function useSavedSessions({
         const bytes = await fileBytes(serialized, name, carried.read)
         const written = await target.save({ path: as ? null : (current?.file ?? null), name, bytes })
         if (!written) return null
-        setNote(null)
+        setSilent(NO_SILENT_SOUNDS)
         readRecent()
         const file: SessionFile = { name: written.name, path: written.path, bytes: bytes.length }
         // In a browser the file is a copy: the session stays where it was.
@@ -685,7 +695,7 @@ export function useSavedSessions({
         markSaved(arrangement.editMark)
         readRecent()
         const unread = unreadSoundsNote(brought.unread)
-        setNote(unread)
+        setSilent(silentSounds(brought.unread))
         return { name: picked.name, path: picked.path, bytes: picked.bytes.length, ...(unread ? { note: unread } : {}) }
       })
     },
@@ -696,7 +706,7 @@ export function useSavedSessions({
   const startNew = useCallback(() => {
     swapRef.current(null)
     setNewer(null)
-    setNote(null)
+    setSilent(NO_SILENT_SOUNDS)
     relink(null)
     markSaved(arrangement.editMark)
   }, [arrangement, markSaved, relink])
@@ -845,6 +855,7 @@ export function useSavedSessions({
     sync,
     settle,
     open,
+    silent,
     note,
     remove,
     saveFile,
