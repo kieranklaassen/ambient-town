@@ -633,14 +633,12 @@ export class PushScript {
       this.say(`${PUSH_BUTTON_NAMES[button]}: ${job.does}`)
       return
     }
+    // Any other button pressed while a hold is down is what the hold was for: letting it go does nothing more.
+    this.held.forEach((_used, other) => this.held.set(other, true))
     if (job.hold) {
       this.held.set(button, false)
       this.heldSince.set(button, this.now())
       return
-    }
-    // A length picked while Fixed Length is held is what the hold was for.
-    if (this.held.has('fixedLength') && (PUSH_UPPER_BUTTONS as readonly PushButton[]).includes(button)) {
-      this.held.set('fixedLength', true)
     }
     job.press()
   }
