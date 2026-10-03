@@ -3,8 +3,8 @@ import { isMadeUrl, madeSampleIdFromUrl } from '@/audio/made-sounds'
 import { isTakeUrl, takeSampleIdFromUrl } from '@/audio/takes'
 
 import { paintRow } from './paint-tools'
-import { MIN_CLIP_SEC, applySourceDuration } from './timeline-clips'
-import { LOOP_LENGTH_SEC, SNAP_SEC, createSampleRegion, snapSec, type SampleRegion } from './timeline-model'
+import { MIN_CLIP_SEC, applySourceDuration, freeRow, rowLimit } from './timeline-clips'
+import { LOOP_LENGTH_SEC, SNAP_SEC, clampRows, createSampleRegion, snapSec, type SampleRegion } from './timeline-model'
 
 export const SAMPLE_DRAG_MIME = 'application/x-ambient-sample'
 
@@ -177,6 +177,35 @@ export function droppedStroke(
   if (length.knownSec == null) return region
   const room = Math.max(MIN_CLIP_SEC, LOOP_LENGTH_SEC - region.startSec)
   return { ...region, durationSec: Math.max(MIN_CLIP_SEC, Math.min(length.knownSec, room)) }
+}
+
+/**
+ * The stroke a sample laid across the whole piece becomes: Return on its row
+ * in the browser. It runs from the start to the end on the first rows nothing
+ * lies on over that stretch, so it does not land on a stroke that is there,
+ * and it keeps that length whatever its sound's own turns out to be: a
+ * shorter sound comes round again inside it, a longer one is cut at the end.
+ */
+export function strokeAcross(
+  sample: SampleDragPayload,
+  strokes: readonly SampleRegion[],
+  rows: number,
+  decodedSec: number | null,
+  id?: string,
+): SampleRegion {
+  const tall = clampRows(rows)
+  return createSampleRegion({
+    sampleId: sample.sampleId,
+    name: sample.name,
+    url: sample.url,
+    startSec: 0,
+    durationSec: LOOP_LENGTH_SEC,
+    ...(decodedSec == null ? {} : { sourceDurationSec: decodedSec }),
+    row: freeRow(strokes, 0, LOOP_LENGTH_SEC, tall, rowLimit(tall)),
+    rows: tall,
+    fixedLength: true,
+    ...(id === undefined ? {} : { id }),
+  })
 }
 
 /** A drag image nobody sees: one clear pixel, made once so it is loaded by the time a drag starts. */

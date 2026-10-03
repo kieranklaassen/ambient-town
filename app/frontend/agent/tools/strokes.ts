@@ -20,10 +20,12 @@ import {
   clipEndSec,
   duplicateClip,
   eraseSpan,
+  freeRow,
   isClipLooping,
   moveClip,
   moveClipRows,
   reverseClip,
+  rowLimit,
   setClipGain,
   setFadeIn,
   setFadeOut,
@@ -205,19 +207,8 @@ function checkedAutomation(points: [number, number][]): AutomationPoint[] {
   return points.map(([t, value]): AutomationPoint => [t, value])
 }
 
-/** The lowest top row a stroke `rows` tall can have and still be whole inside the room. */
-export function rowLimit(rows: number): number {
-  return Math.max(0, ROOM_ROWS - rows)
-}
-
-/** The first row where a stroke of this span overlaps nothing; the top when the field is full there. */
-export function freeRow(strokes: readonly SampleRegion[], startSec: number, endSec: number, rows: number, limit: number): number {
-  const busy = strokes.filter((stroke) => stroke.startSec < endSec && clipEndSec(stroke) > startSec)
-  for (let row = 0; row <= limit; row += 1) {
-    if (busy.every((stroke) => stroke.row + stroke.rows <= row || stroke.row >= row + rows)) return row
-  }
-  return 0
-}
+// Where a stroke left without a row goes: the field's own rule, which Return on a browser row keeps too.
+export { freeRow, rowLimit }
 
 /** Applies what a call gave to a stroke, through the same limits the handles on the field keep. */
 export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boolean): SampleRegion {
