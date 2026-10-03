@@ -2317,6 +2317,64 @@ describe('a session in a file and in the account, in the desktop app', () => {
     expect(inAccount(account)).toHaveLength(2)
   })
 
+  it('gives the account at the next Save a first save it could not be given', async () => {
+    const { account, disk, page } = desktop()
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(page.sessions.current?.file).toBe(PLACE))
+
+    // Save to account, with the account out of reach: the file has it, and the account is owed it.
+    account.state.down = true
+    fireEvent.click(line('session-account-save'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ id: null, behind: true }))
+    expect(screen.getByTestId('session-error').textContent).toBe(
+      'Saved to its file. The account could not be reached: your account gets it at the next save.',
+    )
+    expect(account.kept.size).toBe(0)
+
+    // As the line said: the next Save, of the file, goes to the account too.
+    account.state.down = false
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ id: 1, behind: false, edited: false }))
+    expect(inAccount(account)).toEqual(['a', 'b'])
+    expect(await inFile(disk)).toEqual(['a', 'b'])
+  })
+
+  it('does not owe the account a save once the session is saved as another file', async () => {
+    const { account, disk, page } = desktop()
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(page.sessions.current?.file).toBe(PLACE))
+    account.state.down = true
+    fireEvent.click(line('session-account-save'))
+    await waitFor(() => expect(page.sessions.current?.behind).toBe(true))
+
+    account.state.down = false
+    disk.pick(OTHER)
+    await act(async () => void (await page.sessions.saveFile({ as: true })))
+    expect(page.sessions.current).toMatchObject({ id: null, file: OTHER, behind: false })
+    expect(account.kept.size).toBe(0)
+  })
+
+  it('drops the question about a newer save when the app is signed out', async () => {
+    const { account, page } = await kept()
+    await savedElsewhere(account)
+    act(() => page.arrangement.commit([stroke('a'), stroke('here')], 'Paint'))
+    await act(async () => void (await page.sessions.sync()))
+    expect(page.sessions.newer).not.toBeNull()
+
+    // Signed out while the panel asks: by the person, or by a sign-in the server has ended.
+    await act(async () => void (await page.sessions.signOut()))
+    await waitFor(() => expect(page.sessions.account).toBeNull())
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+  })
+
   it('saves to the file alone once signed out, and to both again after signing in', async () => {
     const { account, disk, page } = await kept()
     fireEvent.click(line('session-sign-out'))
