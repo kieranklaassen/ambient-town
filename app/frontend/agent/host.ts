@@ -432,7 +432,7 @@ export interface AgentHost {
   setBrowserShown(shown: boolean): void
   setBarOpen(open: boolean): void
   /**
-   * Focus mode on or off: what the cell at the end of the tool row and Leave
+   * Focus mode on or off: what the Focus cell (status bar, or the tool row on a small screen) and Leave
    * do. Leaving a mode the key entered gives the window back too, and the
    * promise waits for that.
    */

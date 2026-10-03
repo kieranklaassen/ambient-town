@@ -496,7 +496,7 @@ export default function FocusStrip({
           {...infoProps(
             'Leave',
             infoText(
-              'Leaves focus mode: the top bar, the browser, the bottom bar and the rest come back as they were, and the piece stays as it is. The app then opens that way until focus mode is switched on again, with the cell at the end of the tool row or from Find.',
+              'Leaves focus mode: the top bar, the browser, the bottom bar and the rest come back as they were, and the piece stays as it is. The app then opens that way until focus mode is switched on again, with the Focus cell (in the status bar beside Mix, or at the end of the tool row on a small screen) or from Find.',
               keysLine(`Esc, or ${shortcutLabel('view.fullScreen')} twice`),
             ),
           )}
@@ -514,7 +514,7 @@ interface FocusCellProps {
   className?: string
 }
 
-/** The way into focus mode by pointer: a cell at the end of the field's tool row. */
+/** The way into focus mode by pointer: a cell of the status bar, beside Mix; on a small screen, which has no status bar, at the end of the field's tool row. */
 export function FocusCell({ on, onChange, className = '' }: FocusCellProps) {
   return (
     <button

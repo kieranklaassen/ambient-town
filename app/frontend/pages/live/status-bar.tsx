@@ -20,6 +20,8 @@ interface StatusBarProps {
   /** Whether the bottom bar shows the mix; the Mix cell switches it with the chain. */
   mixShown: boolean
   onMixShownChange: (shown: boolean) => void
+  /** What else switches what shows round the field (the way into focus mode): it starts the group Mix closes. */
+  view?: ReactNode
   /** The readouts and the cells that open a mode or a panel, between the hint and Mix. */
   children: ReactNode
 }
@@ -41,6 +43,7 @@ export default function StatusBar({
   hintIsHover,
   mixShown,
   onMixShownChange,
+  view,
   children,
 }: StatusBarProps) {
   return (
@@ -52,7 +55,7 @@ export default function StatusBar({
       data-fill-block-end=""
       {...infoProps(
         'Status bar',
-        'At the left, the info view and Find. Then a line on what the tool in hand does. At the right: the load on the computer, the mapping modes, the settings and the Mix switch.',
+        'At the left, the info view and Find. Then a line on what the tool in hand does. At the right: the load on the computer, the mapping modes, the settings, focus mode and the Mix switch.',
       )}
     >
       <div className="al-bar al-statusbar">
@@ -106,6 +109,7 @@ export default function StatusBar({
           <span className="block truncate px-1.5 @max-[79px]:hidden">{hint}</span>
         </p>
         {children}
+        {view}
         <button
           type="button"
           aria-pressed={mixShown}
@@ -115,7 +119,7 @@ export default function StatusBar({
               : 'Show the mix in the bottom bar: a strip for every sound, the keys, the mic and the master'
           }
           onClick={() => onMixShownChange(!mixShown)}
-          className={`al-cell al-gap w-10 border-r-0 ${mixShown ? 'al-cell--on' : ''}`}
+          className={`al-cell ${view ? '' : 'al-gap'} w-10 border-r-0 ${mixShown ? 'al-cell--on' : ''}`}
           data-testid="mixer-toggle"
           {...infoProps(
             'Mix',
