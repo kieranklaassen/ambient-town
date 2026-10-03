@@ -318,10 +318,11 @@ None. The repo declares no Compound Packs.
   sixteenth off its tail. Undo brings it back. — low — deferred
 - **Kieran, playing live** — Help names the blank display buttons "Upper 2" rather than by where they are. — low —
   deferred
-- **Kieran, playing live** — The Effects list on the display shows the app's device names as they are, among
-  them "Dattorro Plate", "Zita Reverb" and "1176 Limiter", which name a person or a product. The Effect presets
-  work has display names for these on its list (Plate Reverb, Hall Reverb, FET Limiter); the Push shows whatever
-  name the app gives. — low — deferred to that work
+- **Kieran, playing live** — During the run the Effects list on the display read "Dattorro Plate", "Zita Reverb"
+  and "1176 Limiter". That was the branch's audio library, a pin behind `main`: the Push takes an effect's name
+  from the registry, where the plate takes it, and with `main` brought in the three read Plate Reverb, Hall
+  Reverb and FET Limiter in the list, in what the display says and over the Device page. Seen in the page built
+  from `main`; `pages.test.ts`, "names an effect as its plate does", holds it there. — none — settled
 - **An agent in the same session** — `set_push { screen: true }` is refused until a person has clicked Connect
   screen once ("The browser has not been allowed this USB device yet"). That is the browser's rule, and the
   refusal says so. — none — as intended

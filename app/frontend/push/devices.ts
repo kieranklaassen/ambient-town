@@ -78,7 +78,8 @@ function words(name: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
-function deviceTitle(engine: LiveEngine, deviceId: string): string {
+/** A device's name as its plate has it: the registry's, which is a display name and never the id's wording. */
+export function deviceTitle(engine: LiveEngine, deviceId: string): string {
   return (
     describeFactoryDevice(deviceId)?.name ?? engine.engine.devices.get(deviceId)?.name ?? words(deviceId)
   )
