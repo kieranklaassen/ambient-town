@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
 import { takeSampleId, takeUrl } from '@/audio/takes'
+import { DEFAULT_BARS, setFieldBars } from '@/audio/tempo'
 
 import {
   DROP_REACH_PX,
@@ -14,9 +15,10 @@ import {
   parseSampleDrag,
   readSampleDragData,
   serializeSampleDrag,
+  strokeAcross,
 } from './sample-drag'
-import { MIN_CLIP_SEC } from './timeline-clips'
-import { LOOP_LENGTH_SEC, PLACEHOLDER_DURATION_SEC, ROOM_ROWS, SNAP_SEC } from './timeline-model'
+import { MIN_CLIP_SEC, applySourceDuration, clipRepeats } from './timeline-clips'
+import { LOOP_LENGTH_SEC, PLACEHOLDER_DURATION_SEC, ROOM_ROWS, SNAP_SEC, createSampleRegion } from './timeline-model'
 
 describe('serializeSampleDrag / parseSampleDrag', () => {
   it('round-trips a sample id payload', () => {
@@ -210,6 +212,60 @@ describe('droppedStroke', () => {
     const one = droppedStroke(sample, place, { decodedSec: null, knownSec: null })
     const two = droppedStroke(sample, place, { decodedSec: null, knownSec: null })
     expect(one.id).not.toBe(two.id)
+  })
+})
+
+describe('strokeAcross', () => {
+  const sample = { sampleId: 7, name: 'Warm pad', url: '/warm-pad' }
+  const lying = (row: number, rows: number, startSec = 0, durationSec = 4) =>
+    createSampleRegion({ sampleId: 3, name: 'Rain', url: '/rain', startSec, durationSec, row, rows })
+
+  afterEach(() => setFieldBars(DEFAULT_BARS))
+
+  it('runs from the start of the piece to its end, in the top rows of an empty field', () => {
+    const stroke = strokeAcross(sample, [], 2, null)
+    expect(stroke).toMatchObject({ sampleId: 7, name: 'Warm pad', url: '/warm-pad', startSec: 0, durationSec: LOOP_LENGTH_SEC, row: 0, rows: 2, offsetSec: 0 })
+  })
+
+  it('is as long as the piece is now, not sixteen bars', () => {
+    const sixteen = LOOP_LENGTH_SEC
+    setFieldBars(DEFAULT_BARS * 2)
+    expect(strokeAcross(sample, [], 2, null).durationSec).toBe(sixteen * 2)
+  })
+
+  it('keeps that length when its sound is read later, and a shorter sound comes round inside it', () => {
+    const stroke = strokeAcross(sample, [], 2, null)
+    expect(stroke.sourceDurationSec).toBeNull()
+    const read = applySourceDuration(stroke, 5)
+    expect(read.durationSec).toBe(LOOP_LENGTH_SEC)
+    expect(read.sourceDurationSec).toBe(5)
+    // Read already, it knows its sound's length from the first.
+    const known = strokeAcross(sample, [], 2, 5)
+    expect(known).toMatchObject({ durationSec: LOOP_LENGTH_SEC, sourceDurationSec: 5 })
+    expect(clipRepeats(known)).toBe(LOOP_LENGTH_SEC / 5)
+  })
+
+  it('is cut at the end of the piece when its sound is longer', () => {
+    expect(strokeAcross(sample, [], 2, LOOP_LENGTH_SEC * 3).durationSec).toBe(LOOP_LENGTH_SEC)
+  })
+
+  it('lands on the first rows nothing lies on anywhere along the piece', () => {
+    // One short stroke near the end of the top rows is in the way of the whole stretch.
+    expect(strokeAcross(sample, [lying(0, 2, LOOP_LENGTH_SEC - 4)], 2, null).row).toBe(2)
+    expect(strokeAcross(sample, [lying(0, 2), lying(2, 2)], 2, null).row).toBe(4)
+    // A gap one row tall is too small for a stroke two rows tall.
+    expect(strokeAcross(sample, [lying(0, 1), lying(2, 2)], 2, null).row).toBe(4)
+    expect(strokeAcross(sample, [lying(0, 1), lying(2, 2)], 1, null).row).toBe(1)
+  })
+
+  it('lands in the top rows when every row has a stroke on it', () => {
+    const full = Array.from({ length: ROOM_ROWS }, (_, row) => lying(row, 1))
+    expect(strokeAcross(sample, full, 2, null)).toMatchObject({ row: 0, rows: 2 })
+  })
+
+  it('takes the id it is given, and one of its own each time it is given none', () => {
+    expect(strokeAcross(sample, [], 2, null, 'laid').id).toBe('laid')
+    expect(strokeAcross(sample, [], 2, null).id).not.toBe(strokeAcross(sample, [], 2, null).id)
   })
 })
 

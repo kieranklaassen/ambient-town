@@ -524,14 +524,14 @@ interface ListKeysInput<T> {
   onMove: (row: T) => void
   /** Space: stop what sounds, or start the row's preview. No row when the list is empty: there is still something to stop. */
   onToggle: (row: T | undefined) => void
-  /** Return: what a double-click on the row does. Left out, Return does nothing. */
+  /** Return: the row put to use, a preset or a chain loaded, a sample laid on the field. Left out, Return does nothing. */
   onEnter?: (row: T) => void
 }
 
 /**
  * A list's own keys while it has the focus: up and down walk the rows, each
  * picked as it is landed on (so with Preview on it is heard), Space starts and
- * stops the picked row's preview, Return does what a double-click does. A
+ * stops the picked row's preview, Return puts the picked row to use. A
  * click anywhere in the list gives it the focus. The keys it takes stop here:
  * Space elsewhere is the transport's, and the arrows nudge a stroke.
  */
@@ -575,7 +575,8 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onTogg
       if (!event.repeat) onToggle(rows[Math.max(at, 0)])
     } else if (event.key === 'Enter' && !onControl && onEnter && at >= 0) {
       take()
-      onEnter(rows[at])
+      // A key held down is one Return: a sample is laid once, not once for every repeat.
+      if (!event.repeat) onEnter(rows[at])
     }
   }
 
