@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-193 things a person can do: 184 an agent can do too, through 129 tools, and 9 only a person can.
+193 things a person can do: 184 an agent can do too, through 130 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -60,6 +60,36 @@ await window.ambientLive.call('create_sound', {
 
 `call` never rejects: a refusal comes back as `{ ok: false, error }` with a
 sentence that says what to do instead.
+
+## A few tools sent, every tool reached
+
+There is a tool for everything a person can do, and the list grows with every
+control. The agent window does not send them all to its model. Sent whole, the
+definitions were a hundred and fifty thousand characters with every message,
+and when the list reached one more than the desktop app would carry, the
+agent there answered every message with "Tools can be at most 128".
+
+So the model is handed a fixed few tools outright (`agent/window-tools.ts`,
+`DIRECT_TOOLS`): what looking, making a sound, painting it and shaping it
+take. Two of them reach all the others:
+
+- `find_tools` looks tools up. With a query it searches each tool's name,
+  title and description and the rows of the matrix below that name it, so the
+  person's own words for a thing find its tool ("export an mp3", "map a midi
+  knob"); the best few come back in full, with the JSON Schema of their
+  arguments. With names it hands over exactly those. With neither it lists
+  every tool by area.
+- `use_tool` runs any tool by name, with its arguments. It is that tool that
+  runs: the row in the agent pane, its undo and its answer are the tool's own.
+  Arguments that do not fit are refused with what the tool takes.
+
+The guide still names every tool with a few words on each, so the model knows
+what there is before it looks anything up. What it is sent no longer grows
+with the app, and there is still nothing a person can do that it cannot.
+
+An agent from outside is handed every tool as before: over the bridge, WebMCP
+and `window.ambientLive` the list is whole, and `find_tools` is in it for an
+agent that would rather search than read.
 
 ## Where it runs
 
@@ -160,17 +190,23 @@ rows and the effects of sounds and the master is on the one undo history the
 person has. Mod+Z takes back what the agent did.
 
 **The server is one endpoint.** `POST /agent/turns` (`app/models/agent/turn.rb`)
-takes the conversation and the browser's tool definitions, asks the model for
-its next message, and returns it with the tool calls it wants. The browser
-runs them (`agent/chat.ts`) and asks again until the model answers in words.
-The server runs no tool and stores nothing.
+takes the conversation and the tool definitions the browser hands the model,
+asks the model for its next message, and returns it with the tool calls it
+wants. The browser runs them (`agent/chat.ts`) and asks again until the model
+answers in words. The server runs no tool and stores nothing. In the desktop
+app the shell does the same job (`desktop/agent-turn.mjs`), with the same
+limits; a test holds the two together.
 
 **The agent knows what the person sees.** The guide (`agent/guide.ts`: the
 app's words, the size of the field, every device, every tool) is the system
 prompt. The session as it stands (`get_state`) rides on each message the
 person sends. A device is in the guide by its id and the first clause of its
 description (up to the first colon or full stop), so a description should open
-with what the device is; `list_devices` gives the whole of it.
+with what the device is; `list_devices` gives the whole of it. A tool is in
+it by its name and title, and `find_tools` gives the whole of it. What is
+written by hand in the guide has a length to keep to; the lists of tools and
+devices do not, so a new tool or device costs its own line and nobody else's
+words.
 
 **Sounds are made from the devices the app already has.** `create_sound`
 renders a recipe offline: an instrument or preset, notes, an effect chain, or
@@ -192,11 +228,24 @@ A new control needs its tool and its row:
 
 1. Put what the control calls on the `AgentHost` (the live page builds it in
    `pages/live/index.tsx`, just before it renders).
-2. Add the tool to the right file under `agent/tools/`, with a description
-   written for a reader who has never seen the app.
-3. Add a row to `agent/coverage.ts`.
+2. Add the tool to the right file under `agent/tools/`, with a title of a few
+   words (50 characters at most) and a description written for a reader who
+   has never seen the app.
+3. Add a row to `agent/coverage.ts` that says what the person does in the
+   words they would use. The row is what the agent finds the tool by:
+   `agent/tools/finding.test.ts` fails a row whose own words do not find one
+   of its tools.
 4. `UPDATE_DOCS=1 npx vitest run app/frontend/agent/coverage.test.ts` rewrites
    the tables below.
+
+That is all. There is no count of tools to stay under and no line to add to
+the guide: the tool is listed there by itself and found by `find_tools`.
+Leave `DIRECT_TOOLS` as it is. It holds what nearly every piece of work
+needs, a test keeps it to forty with `use_tool`, and a name goes on it only
+when another comes off. Words about one control belong in its tool's
+description, or in the brief of the control that asks the agent, rather than
+in the guide's own prose, which has 10,000 characters and is read with every
+message.
 
 ## The matrix
 
@@ -215,7 +264,7 @@ A new control needs its tool and its row:
 | Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix; Mod+Alt+M | `set_layout` |  |
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
-| Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | Header, Info; ? key; the box's own close cell | `set_layout` | What a control does is the agent's through get_guide and each tool's own description. |
+| Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | Header, Info; ? key; the box's own close cell | `set_layout`, `find_tools` | What a control does is the agent's through find_tools, which finds the tool for a thing by the words for it and says what it takes, and through get_guide. |
 | Show the browser and put it away; on a narrow screen it is a drawer over the field | Top bar, Browser; Mod+Alt+B | `set_layout` |  |
 | Fold the bottom bar down to one row, and open it again | Bottom bar, the fold cell of its first row; Mod+Alt+L; its divider dragged to the foot | `set_layout` |  |
 | Draw the whole page larger on a touch screen, for a finger | Settings menu, Size (on a touch screen) | `set_layout` |  |
@@ -477,6 +526,7 @@ A new control needs its tool and its row:
 | `settle_newer_save` | Pick this or the newer save | cannot be undone |
 | `save_session_file` | Save the session to a file |  |
 | `open_session_file` | Open a session file | cannot be undone |
+| `find_tools` | Find a tool | reads only |
 
 ### Transport and history
 
@@ -595,7 +645,7 @@ A new control needs its tool and its row:
 | `note_on` | Hold notes | needs audio |
 | `note_off` | Release notes |  |
 | `play_notes` | Play a phrase | needs audio |
-| `set_play_tools` | Latch and scale lock |  |
+| `set_play_tools` | Latch, scale lock and the key |  |
 | `get_chords` | Read the chords | reads only |
 | `set_chords` | Set up the chords |  |
 | `swap_chord` | Swap one chord |  |
@@ -636,7 +686,9 @@ A new control needs its tool and its row:
 
 - No real model has answered in the window: the work was done without a key.
   The chat loop is tested against a stand-in provider that speaks Anthropic's
-  wire format, in the test suite and in a browser.
+  wire format, in the test suite and in a browser. That goes for finding
+  tools too: whether a model looks a tool up when it should, and how well it
+  words its search, has only been tried with a script in the model's place.
 - WebMCP is registered through the draft API and tested against a stand-in
   `navigator.modelContext`. It has not been run in a browser that ships
   WebMCP, nor from Codex itself. `window.ambientLive` was driven from a

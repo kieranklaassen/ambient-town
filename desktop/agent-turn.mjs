@@ -16,8 +16,10 @@ import Anthropic from '@anthropic-ai/sdk'
  */
 export const DEFAULT_MODEL = 'claude-sonnet-5-5'
 
+// The limits of `Agent::Turn`, number for number; the test holds the two together. The page
+// hands the model a fixed few tools (app/frontend/agent/window-tools.ts), far fewer than this.
 export const MAX_MESSAGES = 200
-export const MAX_TOOLS = 128
+export const MAX_TOOLS = 256
 export const MAX_OUTPUT_TOKENS = 16_000
 
 /** Word for word `Agent::Turn::PREAMBLE`; the test holds the two together. */

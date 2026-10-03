@@ -986,7 +986,9 @@ async function standInModel() {
     request.on('end', () => {
       const asked = JSON.parse(body)
       requests.push({ key: request.headers['x-api-key'], body: asked })
-      const content = replies.shift() ?? [{ type: 'text', text: 'The stand-in has nothing left to say.' }]
+      // A reply written as a function is given what was asked: the model reads its tools' results.
+      const next = replies.shift() ?? [{ type: 'text', text: 'The stand-in has nothing left to say.' }]
+      const content = typeof next === 'function' ? next(asked) : next
       response.writeHead(200, { 'Content-Type': 'application/json' })
       response.end(
         JSON.stringify({
@@ -1134,7 +1136,11 @@ describe(
       assert.equal(asked.key, GIVEN)
       assert.equal(asked.body.model, 'claude-sonnet-5-5')
       assert.match(asked.body.system[0].text, /^You are the agent inside Ambient Town/)
-      assert.ok(asked.body.tools.some((tool) => tool.name === 'set_agent_key'))
+      // The model is handed a fixed few of the page's tools, and the two that find and run the rest.
+      const handed = asked.body.tools.map((tool) => tool.name)
+      const inPage = await page.evaluate(() => globalThis.ambientLive.tools().length)
+      assert.ok(handed.includes('find_tools') && handed.includes('use_tool') && handed.includes('create_sound'))
+      assert.ok(handed.length <= 40 && handed.length < inPage, `${handed.length} of ${inPage} tools were sent`)
       assert.match(asked.body.messages.at(-1).content, /^What is on the timeline\?/)
       // Nothing of the request names the key: it went in the header alone.
       assert.equal(JSON.stringify(asked.body).includes(GIVEN), false)
@@ -1145,7 +1151,8 @@ describe(
 
     it('carries out what the model asks for with the page’s own tools', async () => {
       model.replies.push(
-        [{ type: 'tool_use', id: 'toolu_1', name: 'set_theme', input: { theme: 'paper' } }],
+        // set_theme is not one of the tools the model is handed: it is run by name.
+        [{ type: 'tool_use', id: 'toolu_1', name: 'use_tool', input: { name: 'set_theme', arguments: { theme: 'paper' } } }],
         [{ type: 'text', text: 'The page is paper now.' }],
       )
       const before = model.requests.length
@@ -1160,6 +1167,105 @@ describe(
       assert.equal(result.content[0].type, 'tool_result')
       assert.equal(result.content[0].tool_use_id, 'toolu_1')
       assert.equal((await pageHolds()).includes(GIVEN), false)
+    })
+
+    // The message that first met a real model, and was refused before it got there: the page sent
+    // every tool it has, one more than the shell would carry. The model here is a script that does
+    // what a model would with the tools it is handed, the two that reach the rest included.
+    it('makes a pad from a few words and paints it across the first half, with a fixed few tools', async () => {
+      /** The result of the model's last tool call, as the page sent it back. */
+      const lastResult = (asked) => {
+        const results = asked.messages.at(-1).content.filter((block) => block.type === 'tool_result')
+        return JSON.parse(results.at(-1).content)
+      }
+      let half
+      let soundId
+      model.replies.push(
+        (asked) => {
+          // The session rides on the person's message: how long the piece is, is in it.
+          const session = JSON.parse(/<session>\n([\s\S]*)\n<\/session>/.exec(asked.messages.at(-1).content)[1])
+          half = session.transport.loopLengthSec / 2
+          return [
+            { type: 'text', text: 'A glass pad in D minor.' },
+            { type: 'tool_use', id: 'toolu_key', name: 'set_play_tools', input: { root: 2, scale: 'minor' } },
+            {
+              type: 'tool_use',
+              id: 'toolu_make',
+              name: 'create_sound',
+              input: {
+                name: 'Slow glass pad',
+                description: 'A slow, glassy D minor pad.',
+                instrument: { deviceId: 'sine' },
+                notes: [50, 57, 62, 65, 69].map((note, index) => ({ note, atSec: index * 0.5, durSec: 10, gain: 0.5 })),
+                durationSec: 12,
+                loop: true,
+              },
+            },
+          ]
+        },
+        (asked) => {
+          soundId = lastResult(asked).soundId
+          assert.equal(typeof soundId, 'number', JSON.stringify(lastResult(asked)))
+          return [
+            {
+              type: 'tool_use',
+              id: 'toolu_paint',
+              name: 'add_strokes',
+              input: { strokes: [{ soundId, startSec: 0, durationSec: half, row: 2, rows: 2 }] },
+            },
+          ]
+        },
+        // A marker where the pad ends: no tool for that was handed over, so it is looked up.
+        [{ type: 'tool_use', id: 'toolu_find', name: 'find_tools', input: { query: 'set a marker' } }],
+        (asked) => {
+          const [found] = lastResult(asked).tools
+          assert.equal(found.name, 'set_marker')
+          assert.equal(found.arguments.properties.positionSec.type, 'number')
+          return [
+            {
+              type: 'tool_use',
+              id: 'toolu_mark',
+              name: 'use_tool',
+              input: { name: 'set_marker', arguments: { positionSec: half, name: 'Pad ends' } },
+            },
+          ]
+        },
+        [{ type: 'text', text: 'A slow glass pad in D minor runs across the first half.' }],
+      )
+      const before = model.requests.length
+      await page.getByTestId('agent-input').fill('Make a slow glassy pad in D minor and paint it across the first half')
+      await page.getByTestId('agent-send').click()
+      await page
+        .getByTestId('agent-said-agent')
+        .filter({ hasText: 'A slow glass pad in D minor runs across the first half.' })
+        .waitFor({ timeout: 60000 })
+      assert.equal(await page.getByText('Tools can be at most').count(), 0)
+
+      // Every request carried the same few tools, however many the page has.
+      const sent = model.requests.slice(before).map((asked) => asked.body.tools.map((tool) => tool.name))
+      assert.equal(sent.length, 5)
+      for (const names of sent) assert.deepEqual(names, sent[0])
+      assert.ok(sent[0].length <= 40, `${sent[0].length} tools were sent`)
+      assert.equal(sent[0].includes('set_marker'), false)
+
+      // What is on the page now: the key, the pad, its stroke over the first half, the marker.
+      const call = (name, args = {}) =>
+        page.evaluate(([tool, input]) => globalThis.ambientLive.call(tool, input), [name, args])
+      const state = await page.evaluate(() => globalThis.ambientLive.state())
+      assert.deepEqual([state.playing.scaleLock.rootName, state.playing.scaleLock.scale], ['D', 'minor'])
+      const strokes = (await call('list_strokes')).result.strokes.filter((stroke) => stroke.soundId === soundId)
+      assert.equal(strokes.length, 1)
+      assert.equal(strokes[0].startSec, 0)
+      assert.ok(Math.abs(strokes[0].durationSec - half) < 0.01, `${strokes[0].durationSec} is not ${half}`)
+      const sound = (await call('get_sound', { soundId })).result
+      assert.equal(sound.name, 'Slow glass pad')
+      const marker = state.transport.markers.find((entry) => entry.name === 'Pad ends')
+      assert.ok(marker && Math.abs(marker.positionSec - half) < 0.01, JSON.stringify(state.transport.markers))
+      // Each step shows in the pane as the tool that ran, the one behind use_tool by its own name.
+      for (const tool of ['set_play_tools', 'create_sound', 'add_strokes', 'find_tools', 'set_marker']) {
+        assert.ok((await page.locator(`[data-tool="${tool}"]`).count()) > 0, `${tool} is not a row of the pane`)
+      }
+      assert.equal(await page.locator('[data-tool="use_tool"]').count(), 0)
     })
 
     it('tells an agent where the key came from, and never the key', async () => {

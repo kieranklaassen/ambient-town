@@ -4,6 +4,12 @@
 // drift from them. The agent window sends it with every turn, followed by the
 // session as it stands; an outside agent (WebMCP, a script, the local bridge)
 // reads it with `get_guide`.
+//
+// It names every tool with a few words on each, and that is all it says of
+// most of them: the agent window's model is handed a few tools outright and
+// reads the rest when it needs one (`window-tools.ts`, `find_tools`). What is
+// written by hand here has a length it must keep to (`guide.test.ts`); the
+// lists of tools and devices grow with the app, a line or less for each.
 
 import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
 import {
@@ -88,6 +94,12 @@ function toolLines(): string {
   }).join('\n')
 }
 
+const TOOLS = `Tools. There is one for everything the person can do in the app, and each does one thing; combine them. In the agent window you are handed the ones most work takes, and two that reach all the others: find_tools looks tools up, by a few words for what you want to do or by name, and answers with what each takes; use_tool runs one by its name. So a tool named in this guide or in a tool's answer that is not in your own list is still yours: read its arguments with find_tools, then run it with use_tool. Never tell the person something cannot be done before find_tools has looked for it. An agent from outside the app has every tool in its own list and calls each directly.
+Every tool, by area, with what it is for:`
+
+/** What is written by hand, and so has a length to keep to; the rest of the guide is lists made from the app's own tables. */
+export const GUIDE_PROSE: readonly string[] = [WORDS, MAKING, TOOLS]
+
 /** Everything that is true of the app whatever the session holds. */
 export function agentGuide(): string {
   return [
@@ -96,7 +108,7 @@ export function agentGuide(): string {
     `Devices (id: what it is, in short; list_devices says the rest and finds one by a word). Instruments make sound from notes; everything else is an effect.\n${deviceLines()}`,
     `Preset categories: ${FACTORY_PRESET_CATEGORIES.map((category) => category.id).join(', ')}. Chain categories: ${FACTORY_CHAIN_CATEGORIES.map((category) => category.id).join(', ')}.`,
     `Scales for the scale lock: ${SCALES.map((scale) => scale.id).join(', ')}. Chord feels: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label} (${feel.description})`).join('; ')}.`,
-    `Your tools, by area. Each does one thing the person can do; combine them.\n${toolLines()}`,
+    `${TOOLS}\n${toolLines()}`,
   ].join('\n\n')
 }
 

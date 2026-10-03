@@ -309,7 +309,7 @@ describe('window.ambientLive without WebMCP', () => {
     const unknown = await api.call('paint_it_black', {})
     expect(unknown.ok).toBe(false)
     expect(unknown.ok ? '' : unknown.error).toContain('There is no tool "paint_it_black"')
-    expect(unknown.ok ? '' : unknown.error).toContain('get_state')
+    expect(unknown.ok ? '' : unknown.error).toContain('find_tools')
 
     // A tool that needs the audio engine says how to get one.
     const silent = await api.call('get_mix')
