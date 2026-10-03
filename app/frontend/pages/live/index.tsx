@@ -3054,7 +3054,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           data-testid="session-note"
           {...infoProps(
             'Silent sounds',
-            'Which of the sounds the opened session carries could not be read here, and why: their strokes are silent. The session still names them, and a save keeps the audio it came with. The line goes at the next save or open.',
+            'Which of the sounds the opened session carries could not be read here, and why: their strokes are silent. The session still names them, and a save keeps the audio it came with. The line goes once the session is saved, or another is opened.',
           )}
         >
           {saved.note}

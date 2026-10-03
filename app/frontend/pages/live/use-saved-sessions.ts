@@ -399,6 +399,33 @@ export function useSavedSessions({
     [made, readCarried],
   )
 
+  /**
+   * The audio files a save carries. A sound that cannot be read now (one from
+   * a folder, after a restart, before the folder is opened again) keeps the
+   * audio the session's file at `path` has for it: a save never takes out of
+   * the session what only that file still has. `sent` is what the account
+   * sent for such sounds, which comes before what the file had.
+   */
+  const carriedForFile = useCallback(
+    async (serialized: string, path: string | null, sent: EarlierCopy | null = null): Promise<Carried> => {
+      const carried = await readCarried(serialized)
+      const { sounds } = carried
+      let { read } = carried
+      if (sent) read = [...read, ...carriedBefore(soundsWithoutFile(sounds, read), sent)]
+      const missing = soundsWithoutFile(sounds, read)
+      if (missing.length === 0 || path === null || !files) return { sounds, read }
+      try {
+        const earlier = await files.open(path)
+        if (!earlier) return { sounds, read }
+        return { sounds, read: [...read, ...carriedBefore(missing, await readSessionFile(earlier.bytes))] }
+      } catch {
+        // No file there any more, or not one that can be read: those sounds go without.
+        return { sounds, read }
+      }
+    },
+    [files, readCarried],
+  )
+
   const signIn = useCallback(
     async (address: string, password: string) => {
       const signedIn = await asking('signing-in', () => requireServer().signIn(address, password))
@@ -423,12 +450,14 @@ export function useSavedSessions({
       if (!wanted) throw new Error('Give the session a name to save it under.')
       return asking('saving', async () => {
         await beforeSaveRef.current?.()
-        setNote(null)
         // Read together: edits made while the requests are out are not in it.
         const mark = arrangement.editMark
         const serialized = arrangement.serialize()
         const over = options.copy || current?.id == null ? undefined : current.id
-        const saved = await push(target, serialized, wanted, { id: over, revision: current?.revision })
+        // A sound that cannot be read here keeps the audio the session's own file has for it.
+        const carried = await carriedForFile(serialized, current?.file ?? null)
+        const saved = await push(target, serialized, wanted, { id: over, revision: current?.revision, carried })
+        setNote(null)
         const file = options.copy ? null : (current?.file ?? null)
         if (file !== null && current) {
           // On a file too, which this did not write: the account has what is on the field, and the
@@ -443,7 +472,7 @@ export function useSavedSessions({
         return saved
       })
     },
-    [arrangement, asking, markSaved, push, relink, requireServer],
+    [arrangement, asking, carriedForFile, markSaved, push, relink, requireServer],
   )
 
   const open = useCallback(
@@ -546,33 +575,6 @@ export function useSavedSessions({
   )
 
   /**
-   * The audio files a save to a file carries. A sound that cannot be read now
-   * (one from a folder, after a restart, before the folder is opened again)
-   * keeps the audio the session's file at `path` has for it: saving over a
-   * file never takes out of it what only it still has. `sent` is what the
-   * account sent for such sounds, which comes before what the file had.
-   */
-  const carriedForFile = useCallback(
-    async (serialized: string, path: string | null, sent: EarlierCopy | null = null): Promise<Carried> => {
-      const carried = await readCarried(serialized)
-      const { sounds } = carried
-      let { read } = carried
-      if (sent) read = [...read, ...carriedBefore(soundsWithoutFile(sounds, read), sent)]
-      const missing = soundsWithoutFile(sounds, read)
-      if (missing.length === 0 || path === null || !files) return { sounds, read }
-      try {
-        const earlier = await files.open(path)
-        if (!earlier) return { sounds, read }
-        return { sounds, read: [...read, ...carriedBefore(missing, await readSessionFile(earlier.bytes))] }
-      } catch {
-        // No file there any more, or not one that can be read: those sounds go without.
-        return { sounds, read }
-      }
-    },
-    [files, readCarried],
-  )
-
-  /**
    * Gives the account what was just written to the session's file. Whatever
    * goes wrong, the file has the save: the link says the account is behind,
    * and the answer says why in words for the person.
@@ -628,11 +630,11 @@ export function useSavedSessions({
         const mark = arrangement.editMark
         const serialized = arrangement.serialize()
         const name = current?.name ?? UNTITLED
-        setNote(null)
         const carried = await carriedForFile(serialized, current?.file ?? null)
         const bytes = await fileBytes(serialized, name, carried.read)
         const written = await target.save({ path: as ? null : (current?.file ?? null), name, bytes })
         if (!written) return null
+        setNote(null)
         readRecent()
         const file: SessionFile = { name: written.name, path: written.path, bytes: bytes.length }
         // In a browser the file is a copy: the session stays where it was.
@@ -757,9 +759,12 @@ export function useSavedSessions({
         // The file has a save the account could not be given then, and nothing has changed since: it goes now.
         if (!link.behind || link.edited) return null
         try {
-          const saved = await asking('saving', () =>
-            push(server, arrangement.serialize(), theirs.name, { id: link.id ?? undefined, revision: link.revision }),
-          )
+          const saved = await asking('saving', async () => {
+            const serialized = arrangement.serialize()
+            // On a launch the folder is not open: a sound that cannot be read keeps what its file has.
+            const carried = await carriedForFile(serialized, link.file)
+            return push(server, serialized, theirs.name, { id: link.id ?? undefined, revision: link.revision, carried })
+          })
           const now = linkRef.current
           if (now?.id === saved.id) relink({ ...now, revision: saved.revision, behind: false })
           return 'pushed'
@@ -784,7 +789,7 @@ export function useSavedSessions({
         return 'newer'
       }
     },
-    [arrangement, asking, pull, push, refresh, relink, server],
+    [arrangement, asking, carriedForFile, pull, push, refresh, relink, server],
   )
 
   const settle = useCallback(
