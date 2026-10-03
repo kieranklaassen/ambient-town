@@ -5,6 +5,7 @@ import type { AgentTool, ToolArea } from '../tool'
 import { deviceTools } from './devices'
 import { generatingTools } from './generating'
 import { ioTools } from './io'
+import { layingTools } from './laying'
 import { makingTools } from './making'
 import { mappingTools } from './mapping'
 import { markerTools } from './markers'
@@ -28,6 +29,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...generatingTools,
   ...patchTools,
   ...strokeTools,
+  ...layingTools,
   ...proposalTools,
   ...mixTools,
   ...deviceTools,

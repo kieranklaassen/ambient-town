@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-191 things a person can do: 182 an agent can do too, through 129 tools, and 9 only a person can.
+192 things a person can do: 183 an agent can do too, through 130 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -297,6 +297,7 @@ A new control needs its tool and its row:
 | Walk the list with the keys: pick the row above or below, play or stop it, load it | Browser, Presets and Chains, with the list focused: Up, Down, Space, Return | `audition_patch`, `stop_audition`, `load_preset`, `load_chain` | The keys are the person's way through the list; the agent names the preset or chain it means. |
 | Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition`, `measure_patch` | The agent cannot hear; measure_patch reads level, attack, ring, brightness and width instead, of one in the lists or of one not saved yet. |
 | Load a preset onto the instrument | Presets footer, Load onto Keys, for the picked row; or a double-click on a row | `load_preset` |  |
+| Lay an instrument preset across the whole piece, playing the piece's chords | Browser, Presets, with the list focused: Return on the picked row, which loads it onto Keys too | `lay_preset` | The preset is rendered playing the Chords device's loop once round, kept under Made and laid as one stroke on the first free rows. load: true loads it onto Keys as Return does. It does not follow the chords or the key afterwards. |
 | Load a chain onto a channel | Chains footer, Load onto the channel lit in Onto, for the picked row; or a double-click on a row | `load_chain` |  |
 | Save an instrument preset or an effect chain | Agent window; Browser, Make with Instrument or Effect picked (shows under Presets and Chains, Made) | `save_preset`, `save_chain` | Described outright, or captured from a channel as the person has set it. A save comes back measured, with where it is outside what the factory patches keep to; one nothing comes out of is refused. |
 | Delete a made preset or chain | Made row, × | `delete_patch` |  |
@@ -552,6 +553,7 @@ A new control needs its tool and its row:
 | `select_stroke` | Select a stroke |  |
 | `set_paint_tool` | Pick the paint tool |  |
 | `set_brush` | Pick the brush |  |
+| `lay_preset` | Lay an instrument across the piece |  |
 | `propose_strokes` | Propose strokes |  |
 | `list_proposals` | Read the proposals | reads only |
 | `resolve_proposals` | Keep or drop proposals |  |
