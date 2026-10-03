@@ -44,6 +44,8 @@ import type { MapKind, MapTarget } from '@/pages/live/map-targets'
 import type { PaintTool } from '@/pages/live/paint-tools'
 import type { PickPrefs } from '@/pages/live/pick-prefs'
 import type { ProposalAnswerer, Proposals } from '@/pages/live/proposals'
+import type { Sketches } from '@/pages/live/sketches'
+import type { SampleRegion } from '@/pages/live/timeline-model'
 import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
 import type { SavedSummary, SessionLink } from '@/pages/live/saved-sessions'
@@ -364,6 +366,8 @@ export interface AgentHost {
   readonly made: MadeLibrary
   /** Strokes an agent has proposed and nobody has answered: the ghosts on the field. */
   readonly proposals: Proposals
+  /** Sounds drawn on the field before they exist: each waits for a sound to fill it. */
+  readonly sketches: Sketches
   /** Where MIDI control events land; its table is the MIDI map. */
   readonly surface: ControlSurface
   /** Where the computer's mapped keys land; its table is the key map. */
@@ -502,6 +506,10 @@ export interface AgentHost {
   keepProposals(ids: readonly string[], by: ProposalAnswerer): void
   /** Takes proposed strokes off the field: what the eraser on the ghosts does. */
   dropProposals(ids: readonly string[], by: ProposalAnswerer): void
+  /** Fills a sketch: it goes, and this stroke stands where it was drawn, selected. One undo step. */
+  fillSketch(sketchId: string, stroke: SampleRegion): void
+  /** Takes sketches off the field; one whose sound is being made stops being made. */
+  dropSketches(ids: readonly string[]): void
 
   // Devices -----------------------------------------------------------------------
   showChannel(channel: DeviceChannel): void

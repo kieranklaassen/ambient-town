@@ -49,7 +49,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | M | Computer MIDI Keyboard on and off | The same |
 | A S D F G H J K L, W E T Y U O P | Notes, while the computer keyboard is on | The same: A is C3 |
 | Z and X | Octave down and up, while the computer keyboard is on | The same |
-| Alt+drag (Cmd+drag on a Mac) | Drag without snapping | The same. On a Mac, Alt also lets go of the grid for a trim, a painted stroke and the eraser; on a stroke dragged by its body Alt is the copy, below |
+| Alt+drag (Cmd+drag on a Mac) | Drag without snapping | The same for a stroke dragged by its body, a trim and the eraser. On a Mac, Alt also lets go of the grid for a trim, a painted stroke and the eraser; on a stroke dragged by its body Alt is the copy, below. With the Paint tool, and with Select on the open field, Cmd+drag on a Mac is the sketch (under the app's own keys): there Alt is the key that leaves the grid |
 | Ctrl+drag (Alt+drag on a Mac) | Drag a copy of a clip | Drag a copy of a stroke: the stroke stays where it stood and the copy lands on the beat, or off it with the key above held as well. The key is read as the drag goes and once more on letting go, as in Live, so letting go of it before the mouse button makes the drag a move |
 | Double-click a clip | Show the clip in the detail view | Show the effects of the stroke's sound in the bottom bar, which opens if it was folded. On a fade knob or the level grip a double-click still resets that. With the paint tool it lays nothing; a sample row of the browser and the name of a mixer strip do the same |
 | Esc | Close a dialog | Close the sheet or the settings, leave a map mode, or leave a field |
@@ -69,7 +69,8 @@ Live has no key for these, and leaves the keys free:
 
 | Key | What it does |
 |---|---|
-| 1 2 3 4 | Select, paint, erase, automate |
+| 1 2 3 4 5 | Select, paint, erase, automate, sketch |
+| Mod+drag on the field | With the Paint tool, or with Select on the open field: sketch a sound to be made, from where it starts to where it ends, up for loud and down for soft; then say what it is (docs/sketch.md). Cmd on a Mac, Ctrl elsewhere. A Mod+click sketches one bar. The Sketch tool does the same with no key held |
 | ` (the key left of 1) | Keep what was just played, on one key |
 | [ and ] | Move the chord that plays one step round the ring |
 | Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |

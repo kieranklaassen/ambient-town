@@ -22,12 +22,12 @@ import {
   type InfoEntry,
 } from '@kieranklaassen/live-mix/react'
 
-import { BEATS_PER_BAR, FIELD_BARS, MAX_BARS, MIN_BARS, barsLabel } from '@/audio/tempo'
+import { BEATS_PER_BAR, BEAT_SEC, FIELD_BARS, MAX_BARS, MIN_BARS, SNAP_SEC, TEMPO_BPM, barsLabel } from '@/audio/tempo'
 
 import DepthRuler from './depth-ruler'
 import type { LanePlayhead } from './lane-playheads'
 import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
-import { formatShortcutKeys, isMacPlatform, shortcutLabel } from './keymap'
+import { dragSketches, formatShortcutKeys, isMacPlatform, shortcutLabel } from './keymap'
 import {
   PAINT_TOOLS,
   automationAt,
@@ -35,6 +35,7 @@ import {
   dragAutomationPoint,
   paintRow,
   paintedSpan,
+  sketchKeyHint,
   strokeCursor,
   strokesUnderErase,
   toolHint,
@@ -64,6 +65,16 @@ import ProposedStroke from './proposed-stroke'
 import { proposalAt, proposalHint, proposalsUnderErase, type Proposal } from './proposals'
 import { readSampleDragData, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import { DraggedStroke, FloatingStroke, useSampleDragGhost } from './sample-drag-ghost'
+import { SketchQuestion, SketchStroke } from './sketch-stroke'
+import {
+  SKETCH_CLICK_BEATS,
+  createSketchTrace,
+  drawnSketch,
+  traceSketch,
+  type DrawnSketch,
+  type Sketch,
+  type SketchTrace,
+} from './sketches'
 import StrokeHandles, { AutomationGuide, HANDLE_INFO, LEVEL_POINT_INFO } from './stroke-handles'
 import TimelineClip from './timeline-clip'
 import {
@@ -148,6 +159,8 @@ const PINCH_LAND_MS = 250
 const PRESSURE_STEP_PX = 6
 /** How often at most a stroke being painted is given the level its pressure has drawn so far. */
 const PRESSURE_REDRAW_MS = 90
+/** How far apart a sketch's line is kept as it is drawn, in px. */
+const SKETCH_STEP_PX = 4
 
 /** What the field knows about a sample once it has been decoded. */
 export interface SampleInfo {
@@ -206,6 +219,18 @@ type Gesture =
   | { kind: 'pan'; pointerId: number; lastX: number }
   /** The brush over a proposed stroke: every ghost the pointer passes is kept. */
   | { kind: 'keep'; pointerId: number }
+  /** A sketch being drawn: where a sound is to be, and how loud along the way. */
+  | {
+      kind: 'sketch'
+      pointerId: number
+      anchorSec: number
+      /** Where the press landed, down the field. */
+      anchorY: number
+      originX: number
+      originY: number
+      trace: SketchTrace
+      moved: boolean
+    }
   | {
       kind: 'erase'
       pointerId: number
@@ -302,6 +327,8 @@ const OPEN_FIELD_INFO: Record<PaintTool, string> = {
   erase:
     'A drag takes paint from every stroke on the row it starts on, and a click on the open field takes nothing. Alt leaves the beat grid.',
   automate: 'A press on the open field does nothing: the points go on strokes.',
+  sketch:
+    'The line you draw is the level of the sound to come: its highest point is the sound at its full level, lower is softer, and a level drag is a level sound. A click on the open field sketches one bar from that point. Alt leaves the beat grid. The sketch then asks what it should sound like, and does not sound until a sound fills it.',
 }
 const NO_BRUSH_FIELD_INFO = 'Until then a click puts the playhead there and lets go of the selection.'
 const DEPTH_INFO =
@@ -331,7 +358,8 @@ export function fieldInfo(
     title: PAINT_TOOLS.find((entry) => entry.tool === tool)?.label ?? 'Paint field',
     text: infoText(
       toolHint(tool, null, { hasBrush }),
-      tool === 'paint' && !hasBrush ? NO_BRUSH_FIELD_INFO : OPEN_FIELD_INFO[tool],
+      // The sketch key works from the two tools that put sounds on the field, with a brush or without.
+      `${tool === 'paint' && !hasBrush ? NO_BRUSH_FIELD_INFO : OPEN_FIELD_INFO[tool]}${placing ? ` ${sketchKeyHint()}` : ''}`,
       // Depth is where a stroke is put: the tools that place one say it, and
       // the paint tool's own hint already says that lower is further away.
       placing && (depth <= 0 ? FLAT_DEPTH_INFO : !painting && DEPTH_INFO),
@@ -383,6 +411,10 @@ const WHOLE_STROKE_INFO: Record<PaintTool, string> = {
   automate: infoText(
     "A click adds a level point where the pointer is and selects the stroke; a drag from there moves the point into place. The stroke's level runs through its points: the top is its full level, the bottom silence.",
     'Alt-click on a point removes it. There is no double-click: every press adds a point or takes hold of the one under it.',
+  ),
+  sketch: infoText(
+    'A sketch is drawn over what is there, as paint is: a drag from here draws where a new sound should be, a click sketches one bar, and this stroke stays as it is.',
+    'Alt leaves the beat grid. Once a sound fills the sketch it is a stroke like this one, and where the two run past each other on the same rows they crossfade.',
   ),
 }
 /** Until its sound has decoded, the select tool can only move a stroke. */
@@ -507,6 +539,21 @@ interface TimelineProps {
   onProposalPress?: (proposal: Proposal) => void
   /** The ghost under the pointer changed; null when it is over none. */
   onProposalHover?: (proposal: Proposal | null) => void
+  /** Sketches: sounds drawn before they exist, each with the question it asks. */
+  sketches?: readonly Sketch[]
+  /**
+   * A sketch was drawn, with the Sketch tool or with the sketch key held.
+   * Left out, the field takes no sketches: the tool and the key draw nothing.
+   */
+  onSketchDraw?: (drawn: DrawnSketch) => void
+  /** A sketch's question was answered: these words are what it should sound like. */
+  onSketchAsk?: (sketchId: string, words: string) => void
+  /** A sketch was let go from its question. */
+  onSketchDrop?: (sketchId: string) => void
+  /** Stop, on the sketch whose sound is being made. */
+  onSketchStop?: (sketchId: string) => void
+  /** Why a sketch's words go to the generator here and not to the agent's model; null where the model answers. */
+  sketchHeld?: string | null
   /** How many bars the piece is: the ruler, the grid and the brace along the top of the ruler run to its end. */
   bars?: number
   /** The loop is on: the brace is lit. */
@@ -529,8 +576,12 @@ interface TimelineProps {
 const NO_RECORDING: readonly RecordingStroke[] = []
 const NO_LANE_PLAYHEADS: readonly LanePlayhead[] = []
 const NO_PROPOSALS: readonly Proposal[] = []
+const NO_SKETCHES: readonly Sketch[] = []
+const NO_SKETCH = () => {}
 const NO_PLAYED: ReadableValue<readonly KeepGhostStroke[]> = createValueStore<readonly KeepGhostStroke[]>([])
 const noneOf = (pieces: readonly unknown[]) => pieces.length === 0
+/** The grid step of a sketch drag: Alt alone leaves the grid, since the other key for that is the one that sketches. */
+const sketchSnapSec = (event: { altKey: boolean }) => (event.altKey ? 0 : SNAP_SEC)
 const NO_KEEP = () => {}
 
 export default function Timeline({
@@ -576,6 +627,12 @@ export default function Timeline({
   onProposalDrop,
   onProposalPress,
   onProposalHover,
+  sketches = NO_SKETCHES,
+  onSketchDraw,
+  onSketchAsk = NO_SKETCH,
+  onSketchDrop = NO_SKETCH,
+  onSketchStop = NO_SKETCH,
+  sketchHeld = null,
   bars = FIELD_BARS,
   loopEnabled = true,
   onBarsChange,
@@ -659,6 +716,10 @@ export default function Timeline({
     // Only the proposals changing can orphan it.
   }, [proposals])
   const [size, setSize] = useState({ width: 0, height: 0 })
+  // The sketch under the pointer as it is drawn. It changes with every move of
+  // the pointer, so it is kept out of this component's state and drawn by the
+  // one thing that shows it.
+  const [drawing] = useState(() => createValueStore<DrawnSketch | null>(null))
   const [eraseSpan, setEraseSpan] = useState<{
     fromSec: number
     toSec: number
@@ -788,6 +849,9 @@ export default function Timeline({
       onGestureEnd()
     } else if (gesture.kind === 'keep') {
       onGestureEnd()
+    } else if (gesture.kind === 'sketch') {
+      // Nothing was on the field yet: the sketch is made on letting go.
+      drawing.set(null)
     } else if (gesture.kind === 'erase') {
       // The eraser takes its paint on letting go, and this was not let go.
       setEraseSpan(null)
@@ -1339,6 +1403,33 @@ export default function Timeline({
       return
     }
 
+    // A sketch: with its own tool anywhere, and with the sketch key held under
+    // the brush anywhere and under Select on the open field. (On a stroke,
+    // Select's keys are the stroke's own: move free, or carry a copy.)
+    const sketching =
+      onSketchDraw !== undefined &&
+      (tool === 'sketch' ||
+        (kind !== 'touch' && dragSketches(event) && (tool === 'paint' || (tool === 'select' && !pressed))))
+    if (sketching) {
+      onFollowHold('edit')
+      capture(event)
+      event.preventDefault()
+      const trace = createSketchTrace(pxPerSec > 0 ? SKETCH_STEP_PX / pxPerSec : 0)
+      traceSketch(trace, at.sec, at.y)
+      gestureRef.current = {
+        kind: 'sketch',
+        pointerId: event.pointerId,
+        anchorSec: at.sec,
+        anchorY: at.y,
+        originX: event.clientX,
+        originY: event.clientY,
+        trace,
+        moved: false,
+      }
+      drawing.set(drawnSketch(trace, paintedSpan(at.sec, at.sec, sketchSnapSec(event)), rowPx))
+      return
+    }
+
     if (tool === 'erase') {
       onFollowHold('edit')
       capture(event)
@@ -1547,6 +1638,16 @@ export default function Timeline({
       return
     }
 
+    if (gesture.kind === 'sketch') {
+      if (Math.hypot(event.clientX - gesture.originX, event.clientY - gesture.originY) > CLICK_SLOP_PX) {
+        gesture.moved = true
+      }
+      if (!gesture.moved) return
+      traceSketch(gesture.trace, at.sec, at.y)
+      drawing.set(drawnSketch(gesture.trace, paintedSpan(gesture.anchorSec, at.sec, sketchSnapSec(event)), rowPx))
+      return
+    }
+
     if (gesture.kind === 'paint') {
       const pen = gesture.pen
       const now = performance.now()
@@ -1713,6 +1814,29 @@ export default function Timeline({
       return
     }
 
+    if (gesture.kind === 'sketch') {
+      drawing.set(null)
+      const step = sketchSnapSec(event)
+      const at = locate(event)
+      if (gesture.moved && at) {
+        traceSketch(gesture.trace, at.sec, at.y)
+        onSketchDraw?.(drawnSketch(gesture.trace, paintedSpan(gesture.anchorSec, at.sec, step), rowPx))
+        return
+      }
+      // A click: one bar from there, as far as the loop has room, at one level.
+      const { startSec } = paintedSpan(gesture.anchorSec, gesture.anchorSec, step)
+      const level = createSketchTrace(gesture.trace.stepSec)
+      traceSketch(level, startSec, gesture.anchorY)
+      onSketchDraw?.(
+        drawnSketch(
+          level,
+          { startSec, durationSec: Math.min(SKETCH_CLICK_BEATS * BEAT_SEC, LOOP_LENGTH_SEC - startSec) },
+          rowPx,
+        ),
+      )
+      return
+    }
+
     if (gesture.kind === 'erase') {
       setEraseSpan(null)
       const at = locate(event)
@@ -1835,7 +1959,7 @@ export default function Timeline({
   const fieldCursor =
     tool === 'paint' && hotProposal !== null
       ? 'copy'
-      : tool === 'paint' && brush
+      : (tool === 'paint' && brush) || tool === 'sketch'
         ? 'crosshair'
         : tool === 'erase'
           ? 'cell'
@@ -2019,7 +2143,11 @@ export default function Timeline({
                   data-testid="timeline-surface"
                   {...infoProps(fieldEntry.title, fieldEntry.text)}
                 >
-                  {regions.length === 0 && recording.length === 0 && proposals.length === 0 && !carried.place && (
+                  {regions.length === 0 &&
+                    recording.length === 0 &&
+                    proposals.length === 0 &&
+                    sketches.length === 0 &&
+                    !carried.place && (
                     <EmptyFieldHint
                       scroll={scroll}
                       played={played}
@@ -2027,9 +2155,11 @@ export default function Timeline({
                       note={emptyNote}
                     >
                       <span className="bg-al-sunken px-2">
-                        {brush
-                          ? 'Drag across the field to paint the brush onto the loop'
-                          : 'Pick a sample as your brush, or drag one here'}
+                        {tool === 'sketch' && onSketchDraw
+                          ? 'Drag across the field where a sound should be, then say what it is'
+                          : brush
+                            ? 'Drag across the field to paint the brush onto the loop'
+                            : 'Pick a sample as your brush, or drag one here'}
                       </span>
                     </EmptyFieldHint>
                   )}
@@ -2150,6 +2280,35 @@ export default function Timeline({
                         hot={proposal.id === hotProposal}
                       />
                     ))}
+                  {pxPerSec > 0 &&
+                    sketches.map((sketch) => (
+                      <SketchStroke
+                        key={sketch.id}
+                        id={sketch.id}
+                        sketch={sketch}
+                        state={sketch.state}
+                        label={sketch.words || undefined}
+                        pxPerSec={pxPerSec}
+                        rowPx={rowPx}
+                      />
+                    ))}
+                  {pxPerSec > 0 && <DrawingSketch drawing={drawing} pxPerSec={pxPerSec} rowPx={rowPx} />}
+                  {pxPerSec > 0 &&
+                    sketches.map((sketch) => (
+                      <SketchQuestion
+                        key={sketch.id}
+                        sketch={sketch}
+                        pxPerSec={pxPerSec}
+                        rowPx={rowPx}
+                        loopPx={loopPx}
+                        fieldPx={fieldPx}
+                        bpm={TEMPO_BPM}
+                        held={sketchHeld}
+                        onAsk={onSketchAsk}
+                        onDrop={onSketchDrop}
+                        onStop={onSketchStop}
+                      />
+                    ))}
                   {pxPerSec > 0 && dragged && carried.stroke && carried.place && (
                     <DraggedStroke
                       stroke={carried.stroke}
@@ -2248,6 +2407,20 @@ export default function Timeline({
       />
     </section>
   )
+}
+
+/** The sketch under the pointer while it is drawn. It listens for the drawing itself, which changes with every move. */
+function DrawingSketch({
+  drawing,
+  pxPerSec,
+  rowPx,
+}: {
+  drawing: ReadableValue<DrawnSketch | null>
+  pxPerSec: number
+  rowPx: number
+}) {
+  const drawn = useValue(drawing)
+  return drawn && <SketchStroke sketch={drawn} pxPerSec={pxPerSec} rowPx={rowPx} />
 }
 
 /**

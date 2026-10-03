@@ -115,7 +115,7 @@ export function madeBy(activity: ToolActivity): MadeThing | null {
 }
 
 /** What the row says when the agent is done and nothing was made. */
-function nothingMade(result: Exclude<SendResult, { outcome: 'held' }>): string {
+export function nothingMade(result: Exclude<SendResult, { outcome: 'held' }>): string {
   switch (result.outcome) {
     case 'failed':
       return result.error
@@ -129,7 +129,7 @@ function nothingMade(result: Exclude<SendResult, { outcome: 'held' }>): string {
 }
 
 /** How far the agent is, as the row's line says it. */
-function stepWords(agent: AgentWindowModel): string {
+export function stepWords(agent: AgentWindowModel): string {
   const progress = agent.progress
   if (!progress) return 'Working'
   if (progress.running) return `Step ${progress.done + 1}: ${progress.running.title}`
