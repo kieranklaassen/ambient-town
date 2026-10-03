@@ -13,8 +13,9 @@
  * Letters work as they do in Live: with the computer keyboard on (M), the
  * note keys A S D F G H J K L and W E T Y U O P play the instrument and Z/X
  * shift the octave; with it off, those letters are shortcuts (A automation,
- * S solo, W whole loop). Letters that are no note key (B, M, R) are shortcuts
- * either way.
+ * S solo, W whole loop, F full screen). Letters that are no note key (B, M,
+ * R) are shortcuts either way, and so is Shift+F: full screen once, focus
+ * mode pressed twice (`focus-keys.ts`).
  */
 
 export type ShortcutAction =
@@ -30,6 +31,7 @@ export type ShortcutAction =
   | 'loop.toggle'
   | 'loop.duplicate'
   | 'view.follow'
+  | 'view.fullScreen'
   | 'view.zoomIn'
   | 'view.zoomOut'
   | 'view.zoomAll'
@@ -216,6 +218,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'loop.toggle': 'Mod+L',
   'loop.duplicate': 'Mod+Shift+D',
   'view.follow': 'Mod+Shift+F',
+  'view.fullScreen': 'Shift+F',
   'view.zoomIn': '+',
   'view.zoomOut': '-',
   'view.zoomAll': 'W',
@@ -390,6 +393,13 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     title: 'View',
     entries: [
       { keys: 'Mod+Shift+F', description: 'Follow: the timeline moves with the playhead, or stays put' },
+      {
+        keys: 'Shift+F',
+        description:
+          'Full screen, and back. Pressed twice quickly: focus mode, the field alone with a hand of five sounds under it, and out of it again',
+        own: true,
+      },
+      { keys: 'F', description: 'Full screen and focus mode, as Shift+F', own: true, keysOff: true },
       { keys: '+ / -', description: 'Zoom the timeline in or out (Mod+wheel zooms where the pointer is)' },
       { keys: 'W', description: 'Show the whole loop', keysOff: true },
       { keys: 'Mod+Alt+M', description: 'Show the mixer in the bottom bar, or the chain again' },
@@ -710,6 +720,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   if (event.shiftKey && letter === 'f' && mod !== event.altKey) {
     return 'view.follow'
   }
+  // Full screen is the app's own: Shift+F whatever the computer keyboard is doing, where a bare F is a note.
+  if (bareKey(event) && event.shiftKey && letter === 'f') return 'view.fullScreen'
 
   // Mod and a letter, each where Live has it.
   if (mod && letter !== null) {
@@ -799,6 +811,9 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         return 'mixer.solo'
       case 'w':
         return 'view.zoomAll'
+      // In Live a bare F shows the fade handles, which a stroke here always has.
+      case 'f':
+        return 'view.fullScreen'
     }
   }
 
@@ -868,6 +883,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'view.zoomIn':
     case 'view.zoomOut':
     case 'view.zoomAll':
+    case 'view.fullScreen':
     case 'view.info':
     case 'keyboard.toggle':
     case 'tool.select':

@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  HAND_KINDS,
+  HAND_SIZE,
+  HAND_STORAGE_KEY,
+  Hand,
+  anySlot,
+  bagOf,
+  brushSlot,
+  dealHand,
+  emptyHand,
+  fillHand,
+  parseHand,
+  type HandSound,
+} from './focus-hand'
+
+/** `each` sounds of every kind the hand holds, and two beats it has no slot for. */
+function library(each = 4): HandSound[] {
+  const sounds: HandSound[] = []
+  HAND_KINDS.forEach((kind, slot) => {
+    for (let index = 0; index < each; index += 1) {
+      const id = (slot + 1) * 100 + index
+      sounds.push({ id, name: `${kind} ${index + 1}`, url: `factory:${id}`, kind })
+    }
+  })
+  sounds.push({ id: 901, name: 'beat 1', url: 'factory:901', kind: 'beat' }, { id: 902, name: 'beat 2', url: 'factory:902', kind: 'beat' })
+  return sounds
+}
+
+function memory(initial: Record<string, string> = {}) {
+  const kept = new Map(Object.entries(initial))
+  return {
+    kept,
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  }
+}
+
+describe('the hand as it is dealt', () => {
+  it('holds one sound of each kind, in the order of its slots', () => {
+    const sounds = library()
+    const hand = fillHand(emptyHand(7), sounds)
+    expect(hand.ids).toHaveLength(HAND_SIZE)
+    hand.ids.forEach((id, slot) => {
+      expect(sounds.find((sound) => sound.id === id)?.kind).toBe(HAND_KINDS[slot])
+    })
+  })
+
+  it('is the same hand for the same seed, however the sounds are listed', () => {
+    const sounds = library()
+    expect(fillHand(emptyHand(7), sounds).ids).toEqual(fillHand(emptyHand(7), [...sounds].reverse()).ids)
+  })
+
+  it('goes through every sound of a kind before one comes round again', () => {
+    const sounds = library(6)
+    let hand = fillHand(emptyHand(11), sounds)
+    const seen = [hand.ids[0]]
+    for (let deal = 1; deal < 6; deal += 1) {
+      hand = dealHand(hand, sounds)
+      seen.push(hand.ids[0])
+    }
+    expect(new Set(seen).size).toBe(6)
+    // The seventh is the first again.
+    expect(dealHand(hand, sounds).ids[0]).toBe(seen[0])
+  })
+
+  it('changes every slot on a deal, and none that is held', () => {
+    const sounds = library()
+    const first = { ...fillHand(emptyHand(3), sounds), held: [false, true, false, false, true] }
+    const next = dealHand(first, sounds)
+    next.ids.forEach((id, slot) => {
+      if (first.held[slot]) expect(id).toBe(first.ids[slot])
+      else expect(id).not.toBe(first.ids[slot])
+    })
+  })
+
+  it('leaves a slot empty when there is no sound of its kind, and keeps the only one there is', () => {
+    const sounds = library(1).filter((sound) => sound.kind !== 'texture')
+    const hand = fillHand(emptyHand(5), sounds)
+    expect(hand.ids[2]).toBeNull()
+    const next = dealHand(hand, sounds)
+    expect(next.ids[2]).toBeNull()
+    expect(next.ids[0]).toBe(hand.ids[0])
+  })
+
+  it('gives a slot another sound when its own is no longer listed, and leaves the rest', () => {
+    const sounds = library()
+    const hand = fillHand(emptyHand(9), sounds)
+    const without = sounds.filter((sound) => sound.id !== hand.ids[1])
+    const next = fillHand(hand, without)
+    expect(next.ids[1]).not.toBe(hand.ids[1])
+    expect(without.find((sound) => sound.id === next.ids[1])?.kind).toBe('pad')
+    expect(next.ids.filter((_, slot) => slot !== 1)).toEqual(hand.ids.filter((_, slot) => slot !== 1))
+    // Nothing gone: the very same hand, so nothing is stored or drawn again.
+    expect(fillHand(hand, sounds)).toBe(hand)
+  })
+
+  it('does not deal a sound put in the slot by hand straight back into it', () => {
+    const sounds = library()
+    const hand = fillHand(emptyHand(4), sounds)
+    const bag = bagOf(sounds, 0, hand.seed)
+    // The sound the next deal would bring is put there now.
+    const put = { ...hand, ids: hand.ids.map((id, slot) => (slot === 0 ? bag[1].id : id)) }
+    expect(dealHand(put, sounds).ids[0]).toBe(bag[2].id)
+  })
+})
+
+describe('Any', () => {
+  it('takes every slot once a round, and never the same one twice running', () => {
+    const hand = fillHand(emptyHand(21), library())
+    const slots = Array.from({ length: 50 }, (_, stroke) => anySlot(hand, stroke))
+    for (let round = 0; round < 10; round += 1) {
+      expect([...slots.slice(round * 5, round * 5 + 5)].sort()).toEqual([0, 1, 2, 3, 4])
+    }
+    slots.forEach((slot, index) => {
+      if (index > 0) expect(slot).not.toBe(slots[index - 1])
+    })
+  })
+
+  it('goes round the slots that have a sound', () => {
+    const sounds = library().filter((sound) => sound.kind === 'pad' || sound.kind === 'drone')
+    const hand = fillHand(emptyHand(2), sounds)
+    const slots = new Set(Array.from({ length: 12 }, (_, stroke) => anySlot(hand, stroke)))
+    expect([...slots].sort()).toEqual([0, 1])
+    expect(anySlot(fillHand(emptyHand(2), []))).toBeNull()
+  })
+
+  it('is the brush while it is picked, and a picked slot is while it is', () => {
+    const hand = fillHand(emptyHand(8), library())
+    expect(brushSlot(hand)).toBe(anySlot(hand))
+    expect(brushSlot({ ...hand, pick: 3 })).toBe(3)
+    expect(brushSlot({ ...hand, pick: 3, ids: hand.ids.map((id, slot) => (slot === 3 ? null : id)) })).toBeNull()
+  })
+})
+
+describe('the stored hand', () => {
+  it('comes back as it was', () => {
+    const hand = { ...fillHand(emptyHand(6), library()), pick: 2 as const, strokes: 9, held: [true, false, false, false, false] }
+    expect(parseHand(JSON.stringify(hand))).toEqual(hand)
+  })
+
+  it('is not taken from anything else', () => {
+    expect(parseHand(null)).toBeNull()
+    expect(parseHand('nonsense')).toBeNull()
+    expect(parseHand(JSON.stringify({ seed: 1, turns: [0], ids: [], held: [] }))).toBeNull()
+    expect(parseHand(JSON.stringify({ ...emptyHand(1), ids: [1, 2, 'x', 4, 5] }))).toBeNull()
+    // A pick that names no slot is Any.
+    expect(parseHand(JSON.stringify({ ...emptyHand(1), pick: 12 }))?.pick).toBe('any')
+  })
+})
+
+describe('Hand', () => {
+  it('fills from the sounds it is given, tells who listens, and keeps itself', () => {
+    const storage = memory()
+    const hand = new Hand(storage, () => 5)
+    let told = 0
+    hand.onChange(() => (told += 1))
+    hand.setSounds(library())
+    expect(told).toBe(1)
+    expect(hand.hand().map((sound) => sound?.kind)).toEqual([...HAND_KINDS])
+    expect(parseHand(storage.kept.get(HAND_STORAGE_KEY))).toEqual(hand.snapshot)
+
+    // The next visit finds the same hand.
+    const again = new Hand(storage, () => 99)
+    again.setSounds(library())
+    expect(again.snapshot).toEqual(hand.snapshot)
+  })
+
+  it('picks a slot, holds it through a deal, and takes a sound put in it', () => {
+    const hand = new Hand(null, () => 5)
+    hand.setSounds(library())
+    hand.pick(1)
+    expect(hand.brush()?.kind).toBe('pad')
+    hand.hold(1, true)
+    const held = hand.sound(1)
+    hand.deal()
+    expect(hand.sound(1)).toBe(held)
+    expect(hand.put(4, 901)).toBe(true)
+    expect(hand.sound(4)?.name).toBe('beat 1')
+    expect(hand.put(4, 12345)).toBe(false)
+  })
+
+  it('moves Any on with each stroke, and does not pick an empty slot', () => {
+    const hand = new Hand(null, () => 5)
+    hand.setSounds(library().filter((sound) => sound.kind !== 'drone'))
+    hand.pick(0)
+    expect(hand.snapshot.pick).toBe('any')
+    const first = hand.brush()
+    hand.turn()
+    expect(hand.brush()).not.toBe(first)
+  })
+})

@@ -22,6 +22,11 @@ export interface PaletteActions {
   onUploadPanel: () => void
   onAgent: () => void
   onStripView: (view: 'mix' | 'chain') => void
+  /** Focus mode on or off, and the hand's three cells. */
+  onFocus: () => void
+  onDeal: () => void
+  onScatter: () => void
+  onNewInHand: () => void
   /** The loop is on: played through once there is nothing to come round to, and Realign is locked. */
   loopEnabled: boolean
   /** A stroke is selected: muting, reversing, copying and cutting are about it. */
@@ -111,6 +116,35 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         group: 'Panels',
         words: 'ask chat words',
         run: () => now().onAgent(),
+      },
+      {
+        id: 'focus.toggle',
+        title: 'Focus mode on or off',
+        group: 'View',
+        words: 'field alone hand panes bars hide zen draw',
+        keys: 'Shift+F, twice',
+        run: () => now().onFocus(),
+      },
+      {
+        id: 'hand.deal',
+        title: 'Deal the hand: five other sounds',
+        group: 'The hand',
+        words: 'focus random lot shuffle next sounds',
+        run: () => now().onDeal(),
+      },
+      {
+        id: 'hand.scatter',
+        title: 'Scatter the hand onto the field',
+        group: 'The hand',
+        words: 'focus random lot throw strokes sketch',
+        run: () => now().onScatter(),
+      },
+      {
+        id: 'hand.new',
+        title: 'New sound in the hand',
+        group: 'The hand',
+        words: 'focus generate make seed fresh',
+        run: () => now().onNewInHand(),
       },
       {
         id: 'strip.mix',

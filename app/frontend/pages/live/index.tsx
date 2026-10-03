@@ -21,7 +21,9 @@ import {
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
 
-import { clampBpm } from '@/audio/tempo'
+import { generateAndKeep } from '@/agent/tools/generating'
+import { GENERATED_KIND_LABELS } from '@/audio/generated-sounds'
+import { beatSecAt, clampBpm, loopLengthAt } from '@/audio/tempo'
 import CommandPalette from './command-palette'
 import { palettePlaces } from './palette'
 import { usePaletteCommands } from './use-palette-commands'
@@ -98,6 +100,7 @@ import {
   chordPickDegree,
   isChordPick,
   isMixerMute,
+  isTypingTarget,
   mixerMuteIndex,
   shortcutLabel,
   type ShortcutAction,
@@ -144,6 +147,9 @@ import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import { backUpArrangement } from './arrangement-storage'
+import { HAND_KINDS, Hand, brushSlot, type HandPick, type HandSound } from './focus-hand'
+import { scatterHand, scatterLine } from './focus-scatter'
+import FocusStrip, { FocusCell, type HandSlot } from './focus-strip'
 import HistoryControls from './history-controls'
 import { keyLine } from './info-keys'
 import InfoPane from './info-pane'
@@ -245,6 +251,7 @@ import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
 import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
+import { useFocusMode } from './use-focus-mode'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { paneVars } from './workstation-layout'
 
@@ -285,6 +292,8 @@ const AUDIO_STATUS_INFO: Record<AudioStatus, string> = {
 
 /** How many brush colours the kit's themes carry; a seventh sample starts over at the first. */
 const BRUSH_COLOURS = 6
+/** How long the bar under the field in focus mode says what a press did. */
+const HAND_SAY_MS = 4500
 
 /** What the info view says the header's meter measures. */
 const OUTPUT_LEVEL_INFO =
@@ -528,7 +537,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [sampleInfo, setSampleInfo] = useState<ReadonlyMap<number, SampleInfo>>(new Map())
   // Why each sound that could not be read has no audio: its row in the browser says so.
   const [sampleFaults, setSampleFaults] = useState<SampleFaults>(NO_FAULTS)
-  const [tool, setTool] = useState<PaintTool>('select')
+  // Focus mode: the field alone, with the hand under it. On where the screen is touched, until it is switched by hand.
+  const focus = useFocusMode(browserStorage())
+  // It is where the drawing is done: the page that opens in it opens with the brush.
+  const [tool, setTool] = useState<PaintTool>(() => (focus.on ? 'paint' : 'select'))
   // What the pointer is over on the field, for the toolbar's hint line.
   const [strokeHover, setStrokeHover] = useState<StrokeHover | null>(null)
   // Every sound there is to paint with, by id, as it is listed now.
@@ -549,6 +561,33 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [brushPick, library],
   )
   const [brushRows, setBrushRows] = useState(DEFAULT_STROKE_ROWS)
+  // The hand: five sounds to draw with in focus mode, dealt by lot from the
+  // sounds the page makes itself. Every other sound is listed with no kind:
+  // it is never dealt, and stays in a slot an agent put it in.
+  const handSounds: readonly HandSound[] = useMemo(
+    () => [
+      ...[...factoryItems, ...madeSamples].map(({ id, name, url, kind, durationSec, description }) => ({
+        id,
+        name,
+        url,
+        kind,
+        durationSec,
+        description,
+      })),
+      ...[...samples, ...localSamples, ...takes.takes].map(({ id, name, url }) => ({ id, name, url, kind: null })),
+    ],
+    [factoryItems, madeSamples, samples, localSamples, takes.takes],
+  )
+  const [hand] = useState(() => {
+    const dealt = new Hand(browserStorage())
+    dealt.setSounds(handSounds)
+    return dealt
+  })
+  const handState = useSyncExternalStore(
+    useCallback((listener: () => void) => hand.onChange(listener), [hand]),
+    () => hand.snapshot,
+  )
+  useEffect(() => hand.setSounds(handSounds), [hand, handSounds])
   // A sound keeps the colour it was first given: the arrangement remembers
   // the ones it uses, and a brush picked but not yet painted holds its own here.
   const [pickedColours, setPickedColours] = useState<ReadonlyMap<number, number>>(new Map())
@@ -708,7 +747,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     startAgentDrag,
     moveAgentDrag,
     endDrag,
-  } = useWorkstationPanes(browserStorage(), agent.window.open)
+  } = useWorkstationPanes(browserStorage(), agent.window.open, focus.on)
 
   const clipFades = useMemo(() => effectiveFades(regions), [regions])
   // A marker an undo took away is no longer the one selected.
@@ -2337,6 +2376,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       case 'view.follow':
         toggleFollow()
         return
+      case 'view.fullScreen':
+        // Once is full screen; twice quickly is focus mode.
+        focus.pressKey()
+        return
       case 'view.zoomIn':
         changeZoom(stepZoom(zoom, 1))
         return
@@ -2538,6 +2581,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           setBrowserShown(false)
           return
         }
+        // A field being typed in is left first; with none, Esc is the way out of focus mode.
+        if (focus.on && !isTypingTarget(document.activeElement)) {
+          setFocusMode(false)
+          return
+        }
         if (document.activeElement instanceof HTMLElement) {
           document.activeElement.blur()
         }
@@ -2572,6 +2620,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onUploadPanel: () => setUploadOpen(!uploadOpen),
     onAgent: () => agent.window.setOpen(!agent.window.open),
     onStripView: setStripView,
+    onFocus: () => setFocusMode(!focus.on),
+    onDeal: dealHand,
+    onScatter: () => void scatterTheHand(),
+    onNewInHand: () => void newHandSound(),
     loopEnabled,
     strokeSelected: selected !== null,
   })
@@ -2688,6 +2740,201 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     arrangement.commit([...arrangement.strokes, region], 'Lay across the piece')
     setSelectedId(region.id)
   }
+
+  // Focus mode --------------------------------------------------------------------
+  //
+  // The field alone, with the hand under it (`focus-strip.tsx`). What the
+  // bar's cells do is here, and an agent's tools call the same functions.
+
+  // What the bar has to say about the last press, over the field's edge; it goes by itself.
+  const [handSay, setHandSay] = useState<string | null>(null)
+  const handSayTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  function sayOfHand(line: string) {
+    if (handSayTimer.current !== null) clearTimeout(handSayTimer.current)
+    setHandSay(line)
+    handSayTimer.current = setTimeout(() => {
+      handSayTimer.current = null
+      setHandSay(null)
+    }, HAND_SAY_MS)
+  }
+  useEffect(
+    () => () => {
+      if (handSayTimer.current !== null) clearTimeout(handSayTimer.current)
+    },
+    [],
+  )
+
+  // In focus mode the brush is the hand's: the picked slot's sound, or the one Any has come to.
+  // (Read off the store, which `handState` keeps this render in step with.)
+  const handBrush = focus.on && handState ? hand.brush() : null
+  const handBrushId = handBrush?.id ?? null
+  useEffect(() => {
+    if (!handBrush || brushPick?.id === handBrush.id) return
+    setBrushSample(handBrush)
+    colourSample(handBrush.id)
+    void ensureSampleLoaded(handBrush.id, handBrush.url).catch(() => {
+      // Unreachable sample: it can still be painted, at a placeholder length.
+    })
+    // Only the hand moving on changes the brush: one picked some other way meanwhile stays.
+  }, [handBrushId])
+
+  // Entering it is picking up the brush: the page that was selecting is now drawing.
+  const focusWas = useRef(focus.on)
+  useEffect(() => {
+    if (focus.on === focusWas.current) return
+    focusWas.current = focus.on
+    setMenuOpen(false)
+    if (!focus.on) return
+    setTool('paint')
+    setSelectedId(null)
+  }, [focus.on, setMenuOpen])
+
+  /** A slot of the hand was pressed, or Any: it is the brush. A slot's sound is heard, or stopped if it was sounding. */
+  function pickHand(pick: HandPick, hear = true) {
+    if (pick === 'any') {
+      // Pressed again, Any skips the sound it had come to.
+      if (hand.snapshot.pick === 'any') hand.turn()
+      else hand.pick('any')
+      stopSample()
+      setTool('paint')
+      setSelectedId(null)
+      const next = hand.brush()
+      sayOfHand(next ? `Any: each stroke is the next sound of the hand. Next, ${next.name}` : 'The hand is empty')
+      return
+    }
+    const sound = hand.sound(pick)
+    if (!sound) return
+    hand.pick(pick)
+    setTool('paint')
+    setSelectedId(null)
+    if (playingSampleId === sound.id || readingSampleId === sound.id) stopSample()
+    else if (hear) void playSample(sound)
+    sayOfHand(`${GENERATED_KIND_LABELS[HAND_KINDS[pick]]}: ${sound.name}${sound.description ? `. ${sound.description}` : ''}`)
+  }
+
+  function holdHand(slot: number, held: boolean) {
+    const sound = hand.sound(slot)
+    if (!sound) return
+    hand.hold(slot, held)
+    sayOfHand(held ? `${sound.name} is held: Deal leaves it where it is` : `${sound.name} is let go: Deal changes it again`)
+  }
+
+  /** A slot's sound was carried off it: the field draws it as the stroke it will be, and takes it where it is let go. */
+  function carryHand(slot: number) {
+    const sound = hand.sound(slot)
+    if (!sound) return
+    stopSample()
+    grabSample(sound)
+    setSampleDrag({
+      sampleId: sound.id,
+      name: sound.name,
+      url: sound.url,
+      durationSec: sound.durationSec ?? null,
+      rows: brushRows,
+      colour: colourSample(sound.id),
+      byPointer: true,
+    })
+  }
+
+  /** Deal: every slot that is not held gets the next sound of its kind. */
+  function dealHand() {
+    hand.deal()
+    stopSample()
+    lastThrowRef.current = null
+    const names = hand.hand().flatMap((sound) => (sound ? [sound.name] : []))
+    sayOfHand(names.length > 0 ? `Dealt: ${names.join(', ')}` : 'Nothing to deal: no sounds are listed yet')
+  }
+
+  // The last throw of the hand, and the undo steps there were before it: pressed again while it
+  // is still the last thing done, Scatter takes it back and throws another way.
+  const lastThrowRef = useRef<{ before: readonly number[]; nth: number } | null>(null)
+  // Each throw falls another way; a visit starts somewhere of its own.
+  const throwsRef = useRef(Math.floor(Math.random() * 1_000_000))
+
+  /**
+   * Scatter: the hand thrown onto the field (`focus-scatter.ts`), one undo
+   * step, and the loop starts if it was stopped. `nth` names the throw, for
+   * whoever wants the same one again; left out, each throw is a new one.
+   */
+  function scatterTheHand(nth?: number) {
+    const last = lastThrowRef.current
+    const again = last !== null && arrangement.undoSince(last.before)
+    const throwNumber = nth ?? (throwsRef.current += 1)
+    const before = arrangement.undoSteps
+    const laid = scatterHand({
+      sounds: hand.hand(),
+      strokes: arrangement.strokes,
+      seed: hand.snapshot.seed,
+      throw: throwNumber,
+      loopSec: loopLengthAt(bpm, bars),
+      beatSec: beatSecAt(bpm),
+      decodedSec: (soundId) => sampleInfo.get(soundId)?.durationSec ?? null,
+    })
+    sayOfHand(scatterLine(laid, again))
+    if (laid.length === 0) {
+      lastThrowRef.current = null
+      return { laid, again, throw: throwNumber }
+    }
+    stopAuditions()
+    for (const stroke of laid) ensureSound(stroke.sampleId, stroke.name, stroke.url)
+    arrangement.commit([...arrangement.strokes, ...laid], 'Scatter the hand')
+    lastThrowRef.current = { before, nth: throwNumber }
+    setSelectedId(null)
+    if (transportRef.current !== 'playing') playFromStart()
+    return { laid, again, throw: throwNumber }
+  }
+
+  // New: a sound nobody has heard, made in the place of the one that is the brush.
+  const [makingHandSound, setMakingHandSound] = useState(false)
+  async function newHandSound(slot: number = brushSlot(hand.snapshot) ?? 0) {
+    const host = agent.host()
+    if (!host || makingHandSound) return null
+    const kind = HAND_KINDS[slot]
+    setMakingHandSound(true)
+    sayOfHand(`Making a new ${GENERATED_KIND_LABELS[kind].toLowerCase()}`)
+    try {
+      const made = await generateAndKeep(host, { kind, audition: true })
+      // The page lists what was made a render later: the hand hears of it then.
+      if (!hand.put(slot, made.soundId)) {
+        await agent.settle()
+        hand.put(slot, made.soundId)
+      }
+      sayOfHand(`New ${GENERATED_KIND_LABELS[kind].toLowerCase()}: ${made.name}`)
+      return made
+    } catch (failure) {
+      sayOfHand(`No new sound: ${failure instanceof Error ? failure.message : String(failure)}`)
+      return null
+    } finally {
+      setMakingHandSound(false)
+    }
+  }
+
+  /** Focus mode on or off, by a control or an agent. */
+  function setFocusMode(on: boolean) {
+    focus.set(on)
+    if (!on) stopSample()
+  }
+
+  // With Any, the stroke just drawn was one sound of the round: the next stroke is the next.
+  // A paint that was taken back (a double-click, a pen that turned out to be rubbing) is no stroke.
+  const paintEndedRef = useRef<string | null>(null)
+  function endPaint() {
+    stopSample()
+    paintEndedRef.current = lastPaintRef.current?.clipId ?? null
+  }
+  function endFieldGesture() {
+    endGesture()
+    const painted = paintEndedRef.current
+    paintEndedRef.current = null
+    if (painted === null || !focus.on || hand.snapshot.pick !== 'any') return
+    if (arrangement.strokes.some((stroke) => stroke.id === painted)) hand.turn()
+  }
+
+  // The hand as the bar draws it: each slot's sound, whether it is held, and the colour its strokes have.
+  const handSlots: HandSlot[] = HAND_KINDS.map((_, slot) => {
+    const sound = handState.ids[slot] === null ? null : hand.sound(slot)
+    return { sound, held: handState.held[slot], colour: sound ? (brushColours.get(sound.id) ?? null) : null }
+  })
 
   // The ref does not re-render; `started` flips once the engine exists.
   const live = started ? engineRef.current : null
@@ -3306,6 +3553,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     />
   )
 
+  // In focus mode a docked agent is put away with the other panes, and is back as it was on leaving;
+  // one that floats is a window of the person's own placing, and stays.
+  const agentAway = layout.focus && agentPane === 'docked'
+
   return (
     // With the arbiter the kit's faders, mutes and effect chains write to the
     // arrangement's document too, so they are saved and undone with the strokes.
@@ -3331,7 +3582,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         <AgentWindow
           model={agent.window}
           storage={browserStorage()}
-          docked={layout.agentCols > 0}
+          docked={layout.agentCols > 0 || agentAway}
+          away={agentAway}
           canDock={agentFits}
           onDockedChange={(docked) => setAgentPane(docked ? 'docked' : 'floating')}
           style={paneVars({
@@ -3352,8 +3604,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           />
         </AgentWindow>
         <header
-          className="workstation-region lm-pane al-top sg-col-1 sg-span-edge sg-row-1 sg-rows-1 bg-al-panel text-[11px]"
-          style={paneVars({ row: 1, rows: layout.headerRows })}
+          // In focus mode it is put away, not taken down: every cell keeps what it holds.
+          className={`workstation-region lm-pane al-top sg-col-1 sg-span-edge sg-row-1 sg-rows-1 bg-al-panel text-[11px]${layout.focus ? ' hidden' : ''}`}
+          style={paneVars({ row: 1, rows: Math.max(1, layout.headerRows) })}
           data-rows={layout.headerRows}
           data-menu={layout.menuBar ? (menuOpen ? 'open' : 'closed') : undefined}
           data-testid="top-bar"
@@ -3365,7 +3618,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           )}
         >
          {/* Under a one-row bar the notes have no cell to stand in: they show below it, over the field's edge. */}
-         {layout.menuBar && <div className="al-toasts">{topBarNotes}</div>}
+         {layout.menuBar && !layout.focus && <div className="al-toasts">{topBarNotes}</div>}
          {/* The cells wrap where the window is too narrow for one row; the bar takes the rows they need. */}
          <div ref={barRef} id="top-bar-cells" className="al-bar al-topbar">
           {layout.menuBar && <MenuCell open={menuOpen} onOpenChange={setMenuOpen} />}
@@ -3449,7 +3702,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
           />
           <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
-          {!layout.menuBar && <div className="al-topbar__notes">{topBarNotes}</div>}
+          {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}
           {audioStatus === 'failed' && (
             <button
               type="button"
@@ -3708,6 +3961,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onFollowHold={holdFollow}
           onDropSample={handleDropSample}
           dragged={sampleDrag}
+          onDragEnd={() => setSampleDrag(null)}
           onClipAdd={addClip}
           onClipChange={changeClip}
           onClipRemove={removeClip}
@@ -3717,11 +3971,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onPaintTakeBack={takeBackPaint}
           onErase={eraseClip}
           onGestureStart={beginGesture}
-          onGestureEnd={endGesture}
+          onGestureEnd={endFieldGesture}
           onSelect={selectOnField}
           onHoverChange={setStrokeHover}
           onPaintStart={startPaintAudition}
-          onPaintEnd={stopSample}
+          onPaintEnd={endPaint}
           recording={recording.strokes}
           played={keep.ghosts}
           onKeepPlayed={keepGhost}
@@ -3730,6 +3984,44 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onProposalDrop={(id) => dropProposals([id])}
           onProposalPress={hearProposal}
           onProposalHover={setProposalHover}
+          focus={layout.focus}
+          emptyLine={
+            layout.focus
+              ? brush
+                ? 'Draw anywhere. Each stroke is a sound of the hand'
+                : 'The hand is empty: Leave, and pick a sample as your brush'
+              : undefined
+          }
+          footer={
+            layout.focus && (
+              <FocusStrip
+                slots={handSlots}
+                pick={handState.pick}
+                next={brushSlot(handState)}
+                onPick={pickHand}
+                onHold={holdHand}
+                onCarry={carryHand}
+                soundingId={playingSampleId}
+                readingId={readingSampleId}
+                playing={transport === 'playing'}
+                onPlay={() => handleShortcut('transport.spaceStop')}
+                onDeal={dealHand}
+                onScatter={() => void scatterTheHand()}
+                onNew={() => void newHandSound()}
+                making={makingHandSound}
+                tool={tool}
+                onToolChange={setTool}
+                canUndo={canUndo}
+                canRedo={canRedo}
+                onUndo={() => handleShortcut('history.undo')}
+                onRedo={() => handleShortcut('history.redo')}
+                onLeave={() => setFocusMode(false)}
+                say={handSay}
+                notes={topBarNotes}
+                compact={layout.narrow}
+              />
+            )
+          }
           emptyNote={
             <StartNote
               start={start}
@@ -3766,6 +4058,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             },
           }}
           toolbar={
+            // In focus mode the field has no tool row: the bar under it holds the tools it needs.
+            layout.focus ? undefined : (
             <PaintToolbar
               tool={tool}
               onToolChange={setTool}
@@ -3811,14 +4105,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               compact={layout.menuBar}
               seed={layout.menuBar ? undefined : seedCell}
               view={
-                layout.menuBar ? undefined : (
+                layout.menuBar ? (
+                  <FocusCell on={focus.on} onChange={setFocusMode} className="border-l border-r-0" />
+                ) : (
                   <>
-                    <FollowCell follow={followState} onToggle={toggleFollow} className="al-gap" />
+                    <FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />
+                    <FollowCell follow={followState} onToggle={toggleFollow} />
                     <ZoomCells zoom={zoom} onZoomChange={changeZoom} bars={bars} lead={false} />
                   </>
                 )
               }
             />
+            )
           }
         />
         {layout.infoRows > 0 && (
@@ -3855,7 +4153,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           </InfoPane>
         )}
         <DeviceStrip
-          className="relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1"
+          // Put away in focus mode, and still there: what plays through it goes on playing.
+          className={`relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1${layout.focus ? ' hidden' : ''}`}
           style={paneVars({
             // After the info view while it shows; from the shell's left edge otherwise.
             col: layout.infoCols + 1,

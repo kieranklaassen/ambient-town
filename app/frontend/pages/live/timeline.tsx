@@ -457,6 +457,8 @@ interface TimelineProps {
   onDropSample: (sample: SampleDragPayload, startSec: number, row: number) => void
   /** A sample on its way here from the browser: it is drawn as the stroke it will be, where it would land. */
   dragged?: DraggedSample | null
+  /** A sample carried by a pointer was let go off the field: nothing lands, and the carry is over. */
+  onDragEnd?: () => void
   onClipAdd: (clip: SampleRegion) => void
   onClipChange: (clip: SampleRegion) => void
   onClipRemove: (clipId: string) => void
@@ -518,6 +520,15 @@ interface TimelineProps {
   onBarsChange?: (bars: number) => void
   /** The tool row above the ruler. */
   toolbar?: ReactNode
+  /**
+   * Focus mode: the field alone. The ruler, the marker lane and the depth
+   * ruler beside the field are put away, and the pane is the room.
+   */
+  focus?: boolean
+  /** What stands under the field, inside its pane: focus mode's hand. */
+  footer?: ReactNode
+  /** What an empty field says first, in place of the line about the brush. */
+  emptyLine?: ReactNode
   /** What an empty field says under its first line: where this piece starts. */
   emptyNote?: ReactNode
   /** The markers, in their lane under the ruler; left out, the timeline has no lane. */
@@ -555,6 +566,7 @@ export default function Timeline({
   onFollowHold,
   onDropSample,
   dragged = null,
+  onDragEnd,
   onClipAdd,
   onClipChange,
   onClipRemove,
@@ -580,6 +592,9 @@ export default function Timeline({
   loopEnabled = true,
   onBarsChange,
   toolbar,
+  focus = false,
+  footer,
+  emptyLine,
   emptyNote,
   markers,
   className = '',
@@ -1290,6 +1305,11 @@ export default function Timeline({
       const payload = event.dataTransfer ? readSampleDragData(event.dataTransfer) : null
       if (payload) onDropSample(payload, place.startSec, place.row)
     },
+    // Carried by a pointer (a sound of the hand): it lands where the pointer lifted, or the carry is over.
+    onPointerDrop: (place) => {
+      if (dragged && place) onDropSample(dragged, place.startSec, place.row)
+      else onDragEnd?.()
+    },
   })
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
@@ -1860,6 +1880,9 @@ export default function Timeline({
       className={`workstation-region lm-pane al-field-pane flex flex-col border-l border-al-border bg-al-chrome ${className}`}
       style={style}
       data-testid="paint-timeline"
+      data-focus={focus ? '' : undefined}
+      // In focus mode it is the shell's last pane: it takes the part of a row left over at the foot.
+      data-fill-block-end={focus ? '' : undefined}
       aria-label="Paint field"
       {...infoProps(
         'Paint field',
@@ -1868,20 +1891,22 @@ export default function Timeline({
     >
       {toolbar}
       <div className="flex min-h-0 flex-1">
-        <DepthRuler
-          amount={depth}
-          heightPx={size.height > 0 ? fieldPx : 0}
-          rowPx={rowPx}
-          marked={regions.find((region) => region.id === selectedId) ?? null}
-          corner={
-            markers && (
-              <MarkerCorner
-                atPlayhead={markers.atPlayhead}
-                onToggleAtPlayhead={markers.onToggleAtPlayhead}
-              />
-            )
-          }
-        />
+        {!focus && (
+          <DepthRuler
+            amount={depth}
+            heightPx={size.height > 0 ? fieldPx : 0}
+            rowPx={rowPx}
+            marked={regions.find((region) => region.id === selectedId) ?? null}
+            corner={
+              markers && (
+                <MarkerCorner
+                  atPlayhead={markers.atPlayhead}
+                  onToggleAtPlayhead={markers.onToggleAtPlayhead}
+                />
+              )
+            }
+          />
+        )}
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div
             ref={viewRef}
@@ -1903,7 +1928,8 @@ export default function Timeline({
               data-testid="timeline-loop"
             >
               <div
-                className="relative h-5 shrink-0 cursor-pointer border-b border-al-border bg-al-panel"
+                // Put away in focus mode, and still there: what the field measures itself against does not move.
+                className={`relative h-5 shrink-0 cursor-pointer border-b border-al-border bg-al-panel${focus ? ' hidden' : ''}`}
                 onClick={(event) => {
                   const bounds = event.currentTarget.getBoundingClientRect()
                   if (bounds.width <= 0) return
@@ -1953,7 +1979,7 @@ export default function Timeline({
                   data-bars={bars}
                 />
               </div>
-              {onBarsChange && (
+              {onBarsChange && !focus && (
                 <div
                   role="slider"
                   tabIndex={0}
@@ -1980,7 +2006,7 @@ export default function Timeline({
                   )}
                 />
               )}
-              {markers && <MarkerLane {...markers} />}
+              {markers && !focus && <MarkerLane {...markers} />}
               <div
                 ref={roomRef}
                 // What the rows do not fill (under a row's worth each) stays empty under the back of the room.
@@ -2027,9 +2053,10 @@ export default function Timeline({
                       note={emptyNote}
                     >
                       <span className="bg-al-sunken px-2">
-                        {brush
-                          ? 'Drag across the field to paint the brush onto the loop'
-                          : 'Pick a sample as your brush, or drag one here'}
+                        {emptyLine ??
+                          (brush
+                            ? 'Drag across the field to paint the brush onto the loop'
+                            : 'Pick a sample as your brush, or drag one here')}
                       </span>
                     </EmptyFieldHint>
                   )}
@@ -2222,6 +2249,7 @@ export default function Timeline({
           )}
         </div>
       </div>
+      {footer}
       {pxPerSec > 0 && dragged && carried.stroke && !carried.place && (
         // Not over the field yet: the stroke hangs from the pointer, over every pane.
         <FloatingStroke host={carried.host}>

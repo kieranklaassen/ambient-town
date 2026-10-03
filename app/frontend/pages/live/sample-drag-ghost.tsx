@@ -94,6 +94,7 @@ export function useSampleDragGhost({
   viewRef,
   rowPx,
   onDropBeside,
+  onPointerDrop,
 }: {
   dragged: DraggedSample | null
   /** The sample's length once it has been read; null until then. */
@@ -103,6 +104,8 @@ export function useSampleDragGhost({
   rowPx: number
   /** The sample was let go beside the field, near enough to land: at this place, the nearest on the field. */
   onDropBeside?: (event: DragEvent, place: DropPlace) => void
+  /** A sample carried by a pointer was let go: on the field at this place, or off it (null). */
+  onPointerDrop?: (place: DropPlace | null) => void
 }): SampleDragGhost {
   const [place, setPlace] = useState<DropPlace | null>(null)
   const float = useRef<HTMLElement | null>(null)
@@ -113,6 +116,8 @@ export function useSampleDragGhost({
   rowPxRef.current = rowPx
   const onDropBesideRef = useRef(onDropBeside)
   onDropBesideRef.current = onDropBeside
+  const onPointerDropRef = useRef(onPointerDrop)
+  onPointerDropRef.current = onPointerDrop
 
   /** Hangs the stroke from the pointer: its start at the pointer, its rows around it, as it lands. */
   const hang = useCallback(() => {
@@ -129,8 +134,43 @@ export function useSampleDragGhost({
   }, [rows])
 
   const active = dragged !== null
+  const byPointer = dragged?.byPointer === true
+
+  // Carried by a pointer held down: it is followed by its own moves, and lands where it lifts.
   useEffect(() => {
-    if (!active) return
+    if (!active || !byPointer) return
+    // Only on the field itself: the hand it came from lies right under the field's edge.
+    const placeAt = (event: PointerEvent): DropPlace | null => {
+      const lane = laneRef.current?.getBoundingClientRect()
+      const view = viewRef.current?.getBoundingClientRect()
+      if (!lane || !view) return null
+      return dropPlace(event, lane, view, rows, rowPxRef.current, 0)
+    }
+    const onMove = (event: PointerEvent) => {
+      pointer.current = { x: event.clientX, y: event.clientY }
+      const next = placeAt(event)
+      setPlace((previous) =>
+        previous?.startSec === next?.startSec && previous?.row === next?.row ? previous : next,
+      )
+      hang()
+    }
+    const onUp = (event: PointerEvent) => onPointerDropRef.current?.(placeAt(event))
+    const onCancel = () => onPointerDropRef.current?.(null)
+    // Ahead of everything on the page: whoever started the carry hears of its end after the field has.
+    window.addEventListener('pointermove', onMove, true)
+    window.addEventListener('pointerup', onUp, true)
+    window.addEventListener('pointercancel', onCancel, true)
+    return () => {
+      window.removeEventListener('pointermove', onMove, true)
+      window.removeEventListener('pointerup', onUp, true)
+      window.removeEventListener('pointercancel', onCancel, true)
+      pointer.current = null
+      setPlace(null)
+    }
+  }, [active, byPointer, rows, hang, laneRef, viewRef])
+
+  useEffect(() => {
+    if (!active || byPointer) return
     /** Where a drop at this point lands: on the field, or beside it within reach, unless something else there takes drops. */
     const placeAt = (event: DragEvent): DropPlace | null => {
       const lane = laneRef.current?.getBoundingClientRect()
@@ -177,7 +217,7 @@ export function useSampleDragGhost({
       pointer.current = null
       setPlace(null)
     }
-  }, [active, rows, hang, laneRef, viewRef])
+  }, [active, byPointer, rows, hang, laneRef, viewRef])
 
   const floatRef = useCallback(
     (element: HTMLElement | null) => {

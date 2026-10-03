@@ -61,6 +61,8 @@ export interface WorkstationPaneIntent {
   browser?: boolean
   /** Whether the bottom bar is open; folded, it is one row. Absent means it is open. */
   barOpen?: boolean
+  /** Focus mode: the field has the whole shell, and every bar and pane round it is put away. Absent means it is off. */
+  focus?: boolean
 }
 
 /** Where the browser is: a pane beside the field, a drawer over it, or put away. */
@@ -123,6 +125,12 @@ export interface WorkstationLayout {
    * bar: its rows, taken from the field. 0 while it is hidden or in its corner.
    */
   infoRows: number
+  /**
+   * Focus mode: the field is the whole shell. The top bar, the browser, the
+   * bottom bar, the info view, the status bar and a docked agent have no
+   * rows or columns, and stay as they were for when the mode is left.
+   */
+  focus: boolean
 }
 
 /** Fallback used before the shell is measured (SSR / first layout). */
@@ -148,6 +156,7 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
   browser: 'pane',
   barOpen: true,
   infoRows: 0,
+  focus: false,
 }
 
 /** The header is one row of the module. */
@@ -260,6 +269,11 @@ export const BAR_STORAGE_KEY = 'ambient-live.bottom-bar'
 export const SHORT_BAR_STORAGE_KEY = 'ambient-live.bottom-bar.short'
 /** Whether the info view shows as a strip in a narrow shell, where it starts hidden. */
 export const NARROW_INFO_STORAGE_KEY = 'ambient-live.info-view.narrow'
+/**
+ * Whether focus mode is on. Until it is switched by hand it is on where the
+ * screen is touched (a phone, an iPad) and off where it is pointed at.
+ */
+export const FOCUS_STORAGE_KEY = 'ambient-live.focus'
 
 /** 380px: a suggestion fits on one row of the agent pane. */
 export const DEFAULT_AGENT_COLS = 19
@@ -315,6 +329,7 @@ function clamp(value: number, min: number, max: number): number {
  * render, not a window that turns into one.
  */
 function fallbackLayout(intent: WorkstationPaneIntent): WorkstationLayout {
+  if (intent.focus) return focusLayout(FALLBACK_LAYOUT.colCount, FALLBACK_LAYOUT.rowCount, { narrow: false, short: false })
   const fallback: WorkstationLayout = {
     ...FALLBACK_LAYOUT,
     infoCols: intent.infoView ? Math.min(FALLBACK_LAYOUT.browserCols, MAX_INFO_COLS) : 0,
@@ -328,6 +343,38 @@ function fallbackLayout(intent: WorkstationPaneIntent): WorkstationLayout {
   if ((intent.agentCols ?? 0) <= 0) return fallback
   const agentCols = clamp(intent.agentCols ?? 0, MIN_AGENT_COLS, fallback.timelineCols - MIN_TIMELINE_COLS)
   return { ...fallback, agentCols, timelineCols: fallback.timelineCols - agentCols }
+}
+
+/**
+ * The shell in focus mode: the field from the first cell to the last, and
+ * nothing else with a row or a column. What kind of screen it is stays known,
+ * so what the field itself shows can still fit a phone.
+ */
+function focusLayout(colCount: number, rowCount: number, form: WorkstationForm): WorkstationLayout {
+  return {
+    headerRows: 0,
+    statusRows: 0,
+    statusStart: rowCount + 1,
+    browserCols: MIN_BROWSER_COLS,
+    timelineCol: 1,
+    timelineCols: colCount,
+    agentCols: 0,
+    contentStart: 1,
+    contentRows: rowCount,
+    deviceStart: rowCount + 1,
+    deviceRows: 0,
+    barSideRows: 0,
+    infoCols: 0,
+    colCount,
+    rowCount,
+    narrow: form.narrow,
+    short: form.short,
+    menuBar: form.narrow || form.short,
+    browser: 'hidden',
+    barOpen: false,
+    infoRows: 0,
+    focus: true,
+  }
 }
 
 /** The shell's size in whole cells. A drawer needs no room beside the field, so the field's least is the least. */
@@ -354,6 +401,8 @@ export function workstationForm(size: WorkstationSize): WorkstationForm {
  * field in the middle and gives it the room: the top bar is one row with a
  * menu, the browser is a drawer over the field, the info view a strip, and
  * the bottom bar folds to one row.
+ *
+ * In focus mode the field is the whole shell, on any screen.
  */
 export function layoutWorkstation(
   size: WorkstationSize,
@@ -364,6 +413,8 @@ export function layoutWorkstation(
 
   const { colCount, rowCount } = countCells(size)
   const { narrow, short } = workstationForm(size)
+  // The field alone fits any shell with a row to it.
+  if (intent.focus) return rowCount >= 1 ? focusLayout(colCount, rowCount, { narrow, short }) : fallbackLayout(intent)
   const menuBar = narrow || short
   // The top bar is as many rows as its cells wrap onto. A shell with rows to spare for that is never short.
   const headerRows = menuBar
@@ -427,6 +478,7 @@ export function layoutWorkstation(
     browser,
     barOpen,
     infoRows,
+    focus: false,
   }
 }
 
