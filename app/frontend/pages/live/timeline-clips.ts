@@ -30,13 +30,18 @@ export function rowLimit(rows: number): number {
   return Math.max(0, ROOM_ROWS - rows)
 }
 
-/** The first row where a stroke of this span overlaps nothing; the top when the field is full there. */
-export function freeRow(strokes: readonly SampleRegion[], startSec: number, endSec: number, rows: number, limit: number): number {
+/** The first row where a stroke of this span overlaps nothing; null when the field is full there. */
+export function openRow(strokes: readonly SampleRegion[], startSec: number, endSec: number, rows: number, limit: number): number | null {
   const busy = strokes.filter((stroke) => stroke.startSec < endSec && clipEndSec(stroke) > startSec)
   for (let row = 0; row <= limit; row += 1) {
     if (busy.every((stroke) => stroke.row + stroke.rows <= row || stroke.row >= row + rows)) return row
   }
-  return 0
+  return null
+}
+
+/** The first row where a stroke of this span overlaps nothing; the top when the field is full there. */
+export function freeRow(strokes: readonly SampleRegion[], startSec: number, endSec: number, rows: number, limit: number): number {
+  return openRow(strokes, startSec, endSec, rows, limit) ?? 0
 }
 
 /** Length of one pass of the source from where the stroke enters it; null until decoded. */

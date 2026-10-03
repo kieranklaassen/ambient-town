@@ -23,7 +23,6 @@ import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaa
 
 import { clampBpm } from '@/audio/tempo'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
-import { layPreset } from '@/agent/tools/laying'
 import { isArrangementScore } from '@/audio/arrangement-score'
 import { clampFadeSec } from '@/audio/bounce'
 import { clampFadeInSec } from '@/audio/fade-in'
@@ -39,7 +38,7 @@ import {
   storeExportPasses,
   strokeSounds,
 } from '@/audio/passes'
-import { chainById, describeFactoryDevice, presetById, type PresetPatch } from '@/audio/factory'
+import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
 import { loadPacks } from '@/audio/factory-packs'
 import {
   KEY_MAP_STORAGE_KEY,
@@ -64,7 +63,6 @@ import {
 import { NoteRouter } from '@/audio/play-tools'
 import { isLinkInputId, linkInputId } from '@/audio/link-receive'
 import { NO_LINK_CHANNELS } from '@/audio/link-sync'
-import { playsSample } from '@/audio/made-render'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
 import MakeRow from './make-row'
@@ -153,7 +151,7 @@ import { findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
 import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
 import { BrowserCell, MenuCell } from './shell-cells'
-import { droppedStroke, strokeAcross, type DraggedSample, type SampleDragPayload } from './sample-drag'
+import { droppedStroke, noRoomAcross, strokeAcross, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import { NO_FAULTS, withoutFaults, type SampleFaults } from './sample-faults'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
@@ -2582,60 +2580,35 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setSampleDrag(null)
   }
 
+  // Why the last Return in the browser laid nothing: said under the list until the field or the brush changes.
+  const [layNote, setLayNote] = useState<string | null>(null)
+  useEffect(() => setLayNote(null), [regions, brushSample?.id, brushRows])
+
   /**
    * Return on a row of the browser: its sound as one stroke across the whole
    * piece, on the first rows free from the start to the end, at the brush's
    * size. One undo step. With the loop running it sounds from where the
-   * playhead is.
+   * playhead is. With no such rows free it lays nothing and says so: it is
+   * never put on top of a stroke that is there.
    */
   function layAcross(sample: SampleItem) {
-    // Laying a stroke is painting one: what the browser was auditioning stops,
-    // so the preview is not heard on top of the stroke.
-    stopAuditions()
-    if (brushSample?.id !== sample.id) pickBrush(sample)
     const region = strokeAcross(
       { sampleId: sample.id, name: sample.name, url: sample.url },
       arrangement.strokes,
       brushRows,
       sampleInfo.get(sample.id)?.durationSec ?? null,
     )
+    if (!region) {
+      setLayNote(noRoomAcross(brushRows))
+      return
+    }
+    // Laying a stroke is painting one: what the browser was auditioning stops,
+    // so the preview is not heard on top of the stroke.
+    stopAuditions()
+    if (brushSample?.id !== sample.id) pickBrush(sample)
     ensureSound(sample.id, sample.name, sample.url)
     arrangement.commit([...arrangement.strokes, region], 'Lay across the piece')
     setSelectedId(region.id)
-  }
-
-  // The preset being rendered for the field, and why the last one could not be laid.
-  const [layingPresetId, setLayingPresetId] = useState<string | null>(null)
-  const [layError, setLayError] = useState<string | null>(null)
-
-  /**
-   * Return on a preset of the browser: the preset loaded onto Keys, then the
-   * instrument rendered playing the chords of the piece and laid as one
-   * stroke across the whole of it. What the agent's lay_preset does with
-   * `load`.
-   */
-  async function layPresetAcross(preset: PresetPatch) {
-    const page = agent.host()
-    if (!page || layingPresetId !== null) return
-    setLayingPresetId(preset.id)
-    setLayError(null)
-    // The stroke is about to sound: a preview still playing would be heard on top of it.
-    factory.preview.stop()
-    try {
-      // Loaded first, so the stroke is the step an undo takes back; a preset
-      // that is on Keys already is not loaded a second time.
-      if (factory.presetId !== preset.id) await factory.loadPreset(preset)
-      // A sample instrument plays the brush, and there is none to play.
-      if (playsSample(preset) && !brushSample) {
-        setLayError(`${preset.name} plays a sample: pick one under Samples first, and Return lays it playing that.`)
-        return
-      }
-      await layPreset(page, preset.id)
-    } catch (failure) {
-      setLayError(failure instanceof Error ? failure.message : String(failure))
-    } finally {
-      setLayingPresetId(null)
-    }
   }
 
   // The ref does not re-render; `started` flips once the engine exists.
@@ -3507,10 +3480,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               instrumentId={instrumentId}
               loadingId={factory.presetLoadingId}
               preview={factory.preview}
-              error={factory.error ?? layError}
+              error={factory.error}
               onLoad={(preset) => void factory.loadPreset(preset)}
-              onLayAcross={(preset) => void layPresetAcross(preset)}
-              layingId={layingPresetId}
               onPreview={factory.previewPreset}
               made={madeLibrary.presets}
               onDelete={(preset) => made.removePatch(preset.id)}
@@ -3552,6 +3523,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             showChain('sound')
           }}
           onLayAcross={layAcross}
+          layNote={layNote}
           onGrab={grabSample}
           onDragChange={changeSampleDrag}
           brushColours={brushColours}

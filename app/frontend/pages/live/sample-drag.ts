@@ -3,7 +3,7 @@ import { isMadeUrl, madeSampleIdFromUrl } from '@/audio/made-sounds'
 import { isTakeUrl, takeSampleIdFromUrl } from '@/audio/takes'
 
 import { paintRow } from './paint-tools'
-import { MIN_CLIP_SEC, applySourceDuration, freeRow, rowLimit } from './timeline-clips'
+import { MIN_CLIP_SEC, applySourceDuration, openRow, rowLimit } from './timeline-clips'
 import { LOOP_LENGTH_SEC, SNAP_SEC, clampRows, createSampleRegion, snapSec, type SampleRegion } from './timeline-model'
 
 export const SAMPLE_DRAG_MIME = 'application/x-ambient-sample'
@@ -185,6 +185,8 @@ export function droppedStroke(
  * lies on over that stretch, so it does not land on a stroke that is there,
  * and it keeps that length whatever its sound's own turns out to be: a
  * shorter sound comes round again inside it, a longer one is cut at the end.
+ * Null when no rows of that height are free the whole way: it is not put on
+ * top of a stroke that is there.
  */
 export function strokeAcross(
   sample: SampleDragPayload,
@@ -192,8 +194,10 @@ export function strokeAcross(
   rows: number,
   decodedSec: number | null,
   id?: string,
-): SampleRegion {
+): SampleRegion | null {
   const tall = clampRows(rows)
+  const row = openRow(strokes, 0, LOOP_LENGTH_SEC, tall, rowLimit(tall))
+  if (row === null) return null
   return createSampleRegion({
     sampleId: sample.sampleId,
     name: sample.name,
@@ -201,11 +205,19 @@ export function strokeAcross(
     startSec: 0,
     durationSec: LOOP_LENGTH_SEC,
     ...(decodedSec == null ? {} : { sourceDurationSec: decodedSec }),
-    row: freeRow(strokes, 0, LOOP_LENGTH_SEC, tall, rowLimit(tall)),
+    row,
     rows: tall,
     fixedLength: true,
     ...(id === undefined ? {} : { id }),
   })
+}
+
+/** What the browser says when Return laid nothing because `strokeAcross` found no room. */
+export function noRoomAcross(rows: number): string {
+  const tall = clampRows(rows)
+  return tall === 1
+    ? 'Nothing laid: no row is free across the whole piece. Erase a stroke first.'
+    : `Nothing laid: no ${tall} rows together are free across the whole piece. Erase a stroke, or pick a smaller brush.`
 }
 
 /** A drag image nobody sees: one clear pixel, made once so it is loaded by the time a drag starts. */

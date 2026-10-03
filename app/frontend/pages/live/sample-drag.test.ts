@@ -12,6 +12,7 @@ import {
   droppedStroke,
   hideDragImage,
   isAllowedSampleUrl,
+  noRoomAcross,
   parseSampleDrag,
   readSampleDragData,
   serializeSampleDrag,
@@ -230,42 +231,56 @@ describe('strokeAcross', () => {
   it('is as long as the piece is now, not sixteen bars', () => {
     const sixteen = LOOP_LENGTH_SEC
     setFieldBars(DEFAULT_BARS * 2)
-    expect(strokeAcross(sample, [], 2, null).durationSec).toBe(sixteen * 2)
+    expect(strokeAcross(sample, [], 2, null)!.durationSec).toBe(sixteen * 2)
   })
 
   it('keeps that length when its sound is read later, and a shorter sound comes round inside it', () => {
-    const stroke = strokeAcross(sample, [], 2, null)
+    const stroke = strokeAcross(sample, [], 2, null)!
     expect(stroke.sourceDurationSec).toBeNull()
     const read = applySourceDuration(stroke, 5)
     expect(read.durationSec).toBe(LOOP_LENGTH_SEC)
     expect(read.sourceDurationSec).toBe(5)
     // Read already, it knows its sound's length from the first.
-    const known = strokeAcross(sample, [], 2, 5)
+    const known = strokeAcross(sample, [], 2, 5)!
     expect(known).toMatchObject({ durationSec: LOOP_LENGTH_SEC, sourceDurationSec: 5 })
     expect(clipRepeats(known)).toBe(LOOP_LENGTH_SEC / 5)
   })
 
   it('is cut at the end of the piece when its sound is longer', () => {
-    expect(strokeAcross(sample, [], 2, LOOP_LENGTH_SEC * 3).durationSec).toBe(LOOP_LENGTH_SEC)
+    expect(strokeAcross(sample, [], 2, LOOP_LENGTH_SEC * 3)!.durationSec).toBe(LOOP_LENGTH_SEC)
   })
 
   it('lands on the first rows nothing lies on anywhere along the piece', () => {
     // One short stroke near the end of the top rows is in the way of the whole stretch.
-    expect(strokeAcross(sample, [lying(0, 2, LOOP_LENGTH_SEC - 4)], 2, null).row).toBe(2)
-    expect(strokeAcross(sample, [lying(0, 2), lying(2, 2)], 2, null).row).toBe(4)
+    expect(strokeAcross(sample, [lying(0, 2, LOOP_LENGTH_SEC - 4)], 2, null)!.row).toBe(2)
+    expect(strokeAcross(sample, [lying(0, 2), lying(2, 2)], 2, null)!.row).toBe(4)
     // A gap one row tall is too small for a stroke two rows tall.
-    expect(strokeAcross(sample, [lying(0, 1), lying(2, 2)], 2, null).row).toBe(4)
-    expect(strokeAcross(sample, [lying(0, 1), lying(2, 2)], 1, null).row).toBe(1)
+    expect(strokeAcross(sample, [lying(0, 1), lying(2, 2)], 2, null)!.row).toBe(4)
+    expect(strokeAcross(sample, [lying(0, 1), lying(2, 2)], 1, null)!.row).toBe(1)
   })
 
-  it('lands in the top rows when every row has a stroke on it', () => {
+  it('is no stroke at all when no rows of its height are free the whole way: it never lands on one that is there', () => {
     const full = Array.from({ length: ROOM_ROWS }, (_, row) => lying(row, 1))
-    expect(strokeAcross(sample, full, 2, null)).toMatchObject({ row: 0, rows: 2 })
+    expect(strokeAcross(sample, full, 2, null)).toBeNull()
+    expect(strokeAcross(sample, full, 1, null)).toBeNull()
+    // Twelve strokes two rows tall, as twelve Returns at the brush's size leave the room.
+    const twelve = Array.from({ length: ROOM_ROWS / 2 }, (_, at) => lying(at * 2, 2, 0, LOOP_LENGTH_SEC))
+    expect(strokeAcross(sample, twelve, 2, null)).toBeNull()
+    // One row free is room for a stroke one row tall, and none for one two rows tall.
+    expect(strokeAcross(sample, full.slice(0, -1), 1, null)?.row).toBe(ROOM_ROWS - 1)
+    expect(strokeAcross(sample, full.slice(0, -1), 2, null)).toBeNull()
+    // Strokes that are not in the way anywhere along the piece do not fill it.
+    expect(strokeAcross(sample, full.slice(2), 2, null)?.row).toBe(0)
+  })
+
+  it('says why nothing was laid, by the height of the brush', () => {
+    expect(noRoomAcross(1)).toBe('Nothing laid: no row is free across the whole piece. Erase a stroke first.')
+    expect(noRoomAcross(2)).toBe('Nothing laid: no 2 rows together are free across the whole piece. Erase a stroke, or pick a smaller brush.')
   })
 
   it('takes the id it is given, and one of its own each time it is given none', () => {
-    expect(strokeAcross(sample, [], 2, null, 'laid').id).toBe('laid')
-    expect(strokeAcross(sample, [], 2, null).id).not.toBe(strokeAcross(sample, [], 2, null).id)
+    expect(strokeAcross(sample, [], 2, null, 'laid')!.id).toBe('laid')
+    expect(strokeAcross(sample, [], 2, null)!.id).not.toBe(strokeAcross(sample, [], 2, null)!.id)
   })
 })
 
