@@ -130,6 +130,10 @@ export const PUSH_CONFIRM_MS = 4000
  * rested on Delete, or looked at the lengths under Fixed Length, changed its mind.
  */
 export const PUSH_TAP_MS = 600
+
+// A step the page named reads as words ("Paint stroke"). The mixer names its own steps by the
+// track they are on ("mute brush-3000000001"), which is nothing to show a person.
+const SPOKEN_STEP = /^[A-Z][^\d_]*$/
 /** Taps further apart than this start counting again. */
 export const PUSH_TAP_GAP_MS = 2000
 /** How far a click of the tape encoder pushes or pulls the tape. */
@@ -876,10 +880,13 @@ export class PushScript {
           ? 'warm'
           : 0,
       press: () => {
+        const sounding =
+          state.chordsPlaying || state.latched.length > 0 || state.playingSampleId !== null || state.previewingId !== null
         page.setChordsPlaying(false)
         page.noteRouter.releaseLatched()
         page.stopSample()
         page.stopPreview()
+        if (!sounding) this.say('No chords, held notes or listening to stop. Play stops the piece')
       },
     })
 
@@ -892,7 +899,7 @@ export class PushScript {
         const label = shift ? arrangement.redoLabel : arrangement.undoLabel
         const done = shift ? arrangement.redo() : arrangement.undo()
         if (!done) this.say(shift ? 'Nothing to redo' : 'Nothing to undo')
-        else if (label) this.say(`${shift ? 'Redo' : 'Undo'}: ${label}`)
+        else if (label && SPOKEN_STEP.test(label)) this.say(`${shift ? 'Redo' : 'Undo'}: ${label}`)
         else this.say(shift ? 'Redone' : 'Undone')
       },
     })
@@ -1039,10 +1046,11 @@ export class PushScript {
         this.say('Select a stroke to move it nearer or further')
         return
       }
-      this.editSelected(page, 'Move stroke', (stroke) => {
+      const moved = this.editSelected(page, 'Move stroke', (stroke) => {
         const row = clamp(stroke.row + by, 0, rowLimit(stroke.rows))
         return row === stroke.row ? stroke : { ...stroke, row }
       })
+      if (!moved) this.say(`${selected.name} is at the ${by < 0 ? 'front' : 'back'} of the room`)
     }
     // In key, every octave of pads looks the same: the display says which one it is.
     const octave = (by: number) => {

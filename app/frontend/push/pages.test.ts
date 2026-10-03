@@ -583,6 +583,42 @@ describe('what changes how the pads play', () => {
   })
 })
 
+describe('a press that can do nothing says why', () => {
+  it('Stop Clip with nothing to stop, and Octave on a stroke already at the front or the back', async () => {
+    const made = await rig()
+    const { push, host } = made
+    push.tap('stopClip')
+    expect(said(made)).toBe('No chords, held notes or listening to stop. Play stops the piece')
+    const front = stroke(RAIN, 0, 4, 0)
+    paint(made, front)
+    host.select(front.id)
+    push.tap('session')
+    push.tap('octaveUp')
+    expect(host.arrangement.strokes[0].row).toBe(0)
+    expect(said(made)).toBe('Rain is at the front of the room')
+    for (let i = 0; i < 30; i += 1) push.tap('octaveDown')
+    expect(host.arrangement.strokes[0].row).toBe(22)
+    expect(said(made)).toBe('Rain is at the back of the room')
+  })
+
+  it('Undo names a step the page named, and not one the mixer named by its track', async () => {
+    const made = await rig()
+    const { push, host } = made
+    paint(made, stroke(RAIN, 0, 4))
+    push.tap('mix')
+    push.tap('lower1')
+    host.page.activeSound = { sampleId: RAIN.id, name: RAIN.name, colour: 1 }
+    push.tap('mute')
+    const label = host.arrangement.undoLabel
+    // The mixer's own name for the step: a track id, nothing to read.
+    expect(label).toMatch(/brush-\d+/)
+    push.tap('undo')
+    expect(said(made)).toBe('Undone')
+    push.tap('undo')
+    expect(said(made)).toBe('Undo: Paint stroke')
+  })
+})
+
 describe('recording and keeping', () => {
   it('keeps what was just played with Capture, which lights while there is something to keep', async () => {
     const made = await rig({ model: 3 })
