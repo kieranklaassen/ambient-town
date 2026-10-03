@@ -2587,6 +2587,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * playhead is.
    */
   function layAcross(sample: SampleItem) {
+    // Laying a stroke is painting one: what the browser was auditioning stops,
+    // so the preview is not heard on top of the stroke.
+    stopAuditions()
     if (brushSample?.id !== sample.id) pickBrush(sample)
     const region = strokeAcross(
       { sampleId: sample.id, name: sample.name, url: sample.url },
