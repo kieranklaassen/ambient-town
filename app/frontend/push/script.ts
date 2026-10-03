@@ -523,7 +523,10 @@ export class PushScript {
       }
       // A press picks the stroke that fills most of the pad; another goes on to the next one under it.
       const at = under.findIndex((stroke) => stroke.id === state.selectedId)
-      page.select(under[(at + 1) % under.length].id)
+      const picked = under[(at + 1) % under.length]
+      page.select(picked.id)
+      // Several strokes can lie under one pad: the display names the one the press picked.
+      this.say(`${picked.name} · ${placeText(picked.startSec)} to ${placeText(clipEndSec(picked))}`)
       return
     }
     if (this.using('delete') || this.using('duplicate')) return

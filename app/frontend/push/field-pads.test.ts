@@ -107,6 +107,16 @@ describe('the field on the pads', () => {
     expect(host.page.selectedId).toBe(wide.id)
   })
 
+  it('names the stroke a press picked, since one pad can have several under it', async () => {
+    const made = await rig()
+    const { push } = made
+    paint(made, stroke(RAIN, 0, 8), stroke(SEA, 1, 2, 1))
+    push.tapPad(7, 0)
+    expect(said(made)).toBe('Rain · 1.1 to 5.1')
+    push.tapPad(7, 0)
+    expect(said(made)).toBe('Sea · 1.3 to 2.3')
+  })
+
   it('sends the playhead to a pad with Shift', async () => {
     const made = await rig()
     const { push, host } = made
