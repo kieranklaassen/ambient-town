@@ -99,8 +99,8 @@ own full screen and knows nothing of this key.
 |---|---|
 | 1340 px and more | One row: Play, Any, the five slots, then Deal to Leave |
 | 1000 to 1340 px (an iPad on its side) | The same row; a name that does not fit on one line has two. Under 1100 px the cells with a word are a little narrower |
-| Under 1000 px (an iPad upright) | Two rows: the sounds over the rest, which fills its row |
-| Under 720 px (a phone) | Two rows; the tools are glyphs, a slot has an icon over two short lines of its name and no Hold cell (press and hold the slot instead) |
+| Under 1000 px (an iPad upright) | Two rows: the sounds over the rest, which fills its row. A long name has two lines here too |
+| Under 720 px (a phone) | Two rows; the tools are glyphs, a slot has an icon over up to three short lines of its name and no Hold cell (press and hold the slot instead) |
 
 A row is two cells of the grid tall (40 px). The field is whole rows tall,
 and what its pane has left under the last row (less than one row's height)

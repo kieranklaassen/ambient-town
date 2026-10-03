@@ -725,7 +725,7 @@ export function FollowCell({
     <button
       type="button"
       onClick={onToggle}
-      className={`al-cell w-10 ${className} ${follow === 'on' ? 'al-cell--on' : follow === 'held' ? 'al-cell--target' : ''}`}
+      className={`al-cell w-[30px] px-0 ${className} ${follow === 'on' ? 'al-cell--on' : follow === 'held' ? 'al-cell--target' : ''}`}
       aria-pressed={follow !== 'off'}
       aria-label="Follow"
       data-testid="transport-follow"

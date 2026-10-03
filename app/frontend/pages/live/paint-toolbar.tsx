@@ -820,7 +820,7 @@ export default function PaintToolbar({
         className={`flex items-center truncate border-r border-al-border px-1.5 text-al-text ${
           compact
             ? "w-[120px] shrink-0"
-            : "al-gap max-w-[120px] min-w-0 flex-[1000_1_60px]"
+            : "al-gap max-w-[120px] min-w-0 flex-[1000_1_40px]"
         }`}
         title={selected.name}
         data-testid="stroke-name"
@@ -907,7 +907,7 @@ export default function PaintToolbar({
           aria-pressed={selected.reversed}
           onClick={onReverseSelected}
           title="Play the selected stroke backwards (R)"
-          className={`al-cell w-[52px] ${selected.reversed ? "al-cell--on" : ""}`}
+          className={`al-cell w-12 ${selected.reversed ? "al-cell--on" : ""}`}
           data-testid="reverse-stroke"
           {...infoProps(
             "Reverse",
@@ -925,7 +925,7 @@ export default function PaintToolbar({
           type="button"
           onClick={onDuplicateSelected}
           title={`Duplicate the selected stroke (${shortcutLabel("stroke.duplicate")})`}
-          className="al-cell w-[60px]"
+          className="al-cell w-14"
           {...infoProps(
             "Duplicate",
             infoText(

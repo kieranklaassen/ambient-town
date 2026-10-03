@@ -3353,13 +3353,13 @@
 }
 
 /*
-  One row with little to spare (an iPad on its side, a small window): a name
-  that does not fit on one line has two, as on a narrow screen, so it is read
-  whole where one line showed nine letters of it. Under 1100 px the cells
+  Under 1340 px (an iPad either way up, a small window) a name that does not
+  fit on one line has two, so it is read whole where one line showed nine
+  letters of it on an iPad on its side. Under 1100 px the cells
   with a word give the slots what they have over their word, and the sounds
   ask for what keeps the row whole down to 1000 px (564 and 436).
 */
-@container hand (1000px <= width < 1340px) {
+@container hand (width < 1340px) {
   .al-hand__sound {
     gap: 1px;
   }
@@ -3413,22 +3413,31 @@
   flex: 1 1 26px;
 }
 
-/* On a narrow screen Play and Any give way to the slots, and a slot has room for an icon and two short lines of its name. */
+/* On a narrow screen Play and Any give way to the slots, and a slot has room for an icon and three short lines of its name. */
 .al-hand[data-compact] .al-hand__square {
   flex-basis: 30px;
 }
 
 .al-hand[data-compact] .al-hand__sound {
-  gap: 2px;
+  gap: 1px;
   padding: 0 2px;
+}
+
+/* The icon's row is no taller than the icon, so a name of three words has its three lines in the cell's 36 px. */
+.al-hand[data-compact] .al-hand__kind {
+  block-size: 8px;
+  line-height: 8px;
 }
 
 .al-hand[data-compact] .al-hand__name {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
+  /* Room under the last line for a letter's tail, taken from no one. */
+  margin-block-end: -2px;
+  padding-block-end: 2px;
   font-size: 9px;
-  line-height: 10px;
+  line-height: 9px;
   white-space: normal;
   overflow-wrap: anywhere;
 }
