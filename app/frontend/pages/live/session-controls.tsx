@@ -800,7 +800,7 @@ const RECENT_ROWS = 5
 export default function SessionControls({
   sessions,
   saveState,
-  panel,
+  panel: openPanel,
   onPanelChange,
   onSave,
   onSaveFile,
@@ -814,6 +814,10 @@ export default function SessionControls({
 }: SessionControlsProps) {
   const mac = isMacPlatform()
   const { account, current, available, files } = sessions
+  // A save, or another session, leaves no sound silent a paint before the
+  // panel that said so is shut. It counts as shut from here, so the Open list
+  // or the File lines do not show in its place for that frame.
+  const panel = openPanel === 'silent' && sessions.silent.length === 0 ? null : openPanel
   const compact = menu ?? !available
   const close = () => onPanelChange(null)
   const toggle = (which: SessionPanel) => (open: boolean) => onPanelChange(open ? which : null)
@@ -1027,7 +1031,7 @@ export default function SessionControls({
             <FileAskPanel path={fileAsk.path} onOpen={onOpenFile} onClose={close} />
           ) : panel === 'newer' && sessions.newer ? (
             <NewerPanel sessions={sessions} onClose={close} />
-          ) : panel === 'silent' && sessions.silent.length > 0 ? (
+          ) : panel === 'silent' ? (
             <SilentPanel sessions={sessions} onClose={close} />
           ) : panel === 'sign-in' && available && !account ? (
             <SignInForm
@@ -1194,7 +1198,7 @@ export default function SessionControls({
         testId="session-open"
         info={infoProps('Open', infoText(openInfo, keyLine('session.open')))}
       >
-        {panel === 'silent' && sessions.silent.length > 0 ? (
+        {panel === 'silent' ? (
           <SilentPanel sessions={sessions} onClose={close} />
         ) : fileAsk ? (
           <FileAskPanel path={fileAsk.path} onOpen={onOpenFile} onClose={close} />
