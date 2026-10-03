@@ -11,7 +11,7 @@ The top bar has one **File** cell with **New session**, **Open…**, the last fi
 - **Save** (**Mod+S**) asks where the first time, in the system's own dialog, and from then on writes over that file at one press.
 - **Save As** (**Mod+Shift+S**, or a press on the session's name in the top bar) asks where again. The session is on the new file from then on, and the first file stays as it was last saved.
 - **Open** (**Mod+O**) shows the system's dialog and puts the file picked on the field. It asks first when the field has changes that are saved nowhere.
-- **File** in the menu bar has the same four with **New Session**, and **Open Recent** with the last twelve files. On a Mac the Dock's menu lists them too.
+- **File** in the menu bar has the same four with **New Session**, and **Open Recent** with the last twelve files. On a Mac the Dock's menu lists them too. Where there is an account it has the account's lines as well (`docs/cloud-sync.md`).
 - A double click on a `.ambient` file, or a drop on the app's icon, opens it in the app.
 
 Signed in to the account (the lines under the file's in **File**), a session on a file can be kept in the account too: Save then writes both, and a save made on another machine or in a browser is picked up. `docs/cloud-sync.md` has how.

@@ -219,7 +219,8 @@ a file and what is not.
 Between saves the app keeps what is on the field by itself, as before, so
 closing it loses nothing.
 
-**The account.** Under **File**, **Sign in to ambient.town…** signs the app in
+**The account.** Under **File**, in the app's top bar and in the menu bar
+alike, **Sign in to ambient.town…** signs the app in
 to the account the website uses. **Save to account** then keeps the session
 there as well as in its file, and from then on Save writes both; **Open from
 account…** lists what is there, and a session saved on another machine or in
@@ -268,7 +269,7 @@ engine's load. `docs/performance-meter.md` has the rest.
 `npm --prefix desktop test` drives the real window: joining and leaving an
 Ableton Link session, scan, a plug-in on the master with sound through it, its editor, a plug-in instrument, export
 through both, the CPU and memory figures, a restart, the menu's keys, a
-launch without the host, a session saved to a file, saved over it, saved as another, opened from the menu and from the dialog, and opened by starting the app with the file (the system's dialogs are answered by the test), the account (signing in under File, a save to the file and the account, a newer save opened, a clash settled, signing out, against a stand-in for the server), a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
+launch without the host, a session saved to a file, saved over it, saved as another, opened from the menu and from the dialog, and opened by starting the app with the file (the system's dialogs are answered by the test), the account (signing in under File, a save to the file and the account, a newer save opened, a clash settled, signing out, and the same items in the menu bar, against a stand-in for the server), a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
 key from the clipboard, a conversation with a tool call through it, a key a
 login bash exports, the switch, and another model picked in Settings and by
 an agent. The keys there are made up and the model

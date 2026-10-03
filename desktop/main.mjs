@@ -346,6 +346,10 @@ const account =
         server: process.env.AMBIENT_LIVE_SERVER,
         // Chromium's own network: the system's proxy and certificates.
         fetch: (input, init) => net.fetch(input, init),
+        // The File menu has the account's items for who is signed in now.
+        onChange: () => {
+          if (app.isReady()) setMenu()
+        },
       })
 desktop.account = account !== null
 
@@ -376,11 +380,25 @@ function handOver(path) {
  * text field needs from the menu on a Mac, and the window's own. The File
  * menu's items have the page's keys (New, Open, Save, Save As where Live has
  * them), so they carry none here: the page hears the key, and the menu asks
- * the page for the same thing.
+ * the page for the same thing. The account's items are the lines the page's
+ * File cell has, under the same conditions: none until the server has
+ * answered, then the sign-in, or what someone signed in can do.
  */
 function setMenu() {
   const mac = process.platform === 'darwin'
   const recent = sessionFiles.recent()
+  const signIn = account?.status()
+  const ask = (action) => (_item, window) => askPage({ action }, window)
+  const accountItems = !signIn?.available
+    ? []
+    : signIn.account
+      ? [
+          { type: 'separator' },
+          { label: 'Open from Account…', click: ask('open-account') },
+          { label: 'Save to Account', click: ask('save-account') },
+          { label: 'Sign Out', toolTip: signIn.account.email, click: ask('sign-out') },
+        ]
+      : [{ type: 'separator' }, { label: `Sign In to ${signIn.server}…`, click: ask('sign-in') }]
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(mac ? [{ role: 'appMenu' }] : []),
@@ -403,6 +421,7 @@ function setMenu() {
           { type: 'separator' },
           { label: 'Save', click: (_item, window) => askPage({ action: 'save' }, window) },
           { label: 'Save As…', click: (_item, window) => askPage({ action: 'save-as' }, window) },
+          ...accountItems,
         ],
       },
       {

@@ -328,6 +328,37 @@ describe('signed in', () => {
   })
 })
 
+describe('what the menu bar is told', () => {
+  it('hears of each change in who is signed in and whether there is a server, once, and of nothing else', async () => {
+    const heard = []
+    const account = make({ onChange: (status) => heard.push(status) })
+    const server = new URL(url).host
+    const out = { server, available: true, account: null }
+    const signedIn = { server, available: true, account: { email: EMAIL } }
+
+    // The server answers for the first time; a second look finds nothing new.
+    await account.look()
+    await account.look()
+    assert.deepEqual(heard, [out])
+
+    assert.equal((await account.signIn(EMAIL, 'not it')).status, 401)
+    await account.signIn(EMAIL, PASSWORD)
+    await account.look()
+    await account.request({ method: 'GET', path: '/arrangements' })
+    assert.deepEqual(heard, [out, signedIn])
+
+    await account.signOut()
+    await account.signOut()
+    assert.deepEqual(heard, [out, signedIn, out])
+
+    // A sign-in the server ended is heard of when the app finds out.
+    await account.signIn(EMAIL, PASSWORD)
+    rails.state.tokens.clear()
+    await account.request({ method: 'GET', path: '/arrangements' })
+    assert.deepEqual(heard, [out, signedIn, out, signedIn, out])
+  })
+})
+
 describe('a form', () => {
   it('keeps a name with quotes or line ends in it from breaking out of its header', () => {
     const { body } = multipart({ uid: 'x' }, { field: 'audio', name: 'a"\r\nX-Evil: 1.wav', type: 'audio/wav', bytes: Uint8Array.from([1]) })
