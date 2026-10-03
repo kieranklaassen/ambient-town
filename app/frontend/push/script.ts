@@ -825,7 +825,7 @@ export class PushScript {
       press: () => (shift ? this.keep(page) : this.record(page)),
     })
     jobs.set('capture', {
-      does: 'Keep: what was just played, though nothing was recording, becomes strokes on the field',
+      does: 'Keeps what was just played, though nothing was recording: it becomes strokes on the field',
       led: state.keep.state === 'keeping' ? 'on' : state.keep.heldSec > 0 ? 'on' : 'ready',
       press: () => this.keep(page),
     })

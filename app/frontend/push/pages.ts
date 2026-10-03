@@ -1426,7 +1426,7 @@ export class PushPages {
               }
               this.owner.say(`${picked.name} added to ${channelLabel}`)
             },
-            action: { label: 'Add', does: `Adds the picked effect to the end of ${channelLabel}'s chain` },
+            action: { label: 'Add', does: `Adds the picked effect to the end of the chain of ${channelLabel}` },
             play: null,
             empty: 'Audio is starting',
             group: groups(effects, (effect) => effect.kind),
