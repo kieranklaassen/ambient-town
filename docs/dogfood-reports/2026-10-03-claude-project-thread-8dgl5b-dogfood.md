@@ -134,45 +134,52 @@ flowchart TD
 
 | # | Flow | Journey / Scenario | Status | Issue | Fix | Commit |
 |---|------|--------------------|--------|-------|-----|--------|
-| 1 | Connect | Connect a Push 3 and its screen from the Push block; pads, buttons and display come up | Pending | | | |
-| 2 | Connect | The block's Field choice sets the pads, follows Session on the device, and has its info text | Pending | | | |
-| 3 | Connect | Help with Learn: buttons say what they do and do nothing; Learn leaves | Pending | | | |
-| 4 | Connect | Unplug and plug back in mid-session: held notes let go, the device comes back as it was | Pending | | | |
-| 5 | Live input | Setup page: open the input from the Push, see it open, set level and channels | Pending | | | |
-| 6 | Live input | Record a take with Record: lights, transport, the take lands on the field and on the pads | Pending | | | |
-| 7 | Live input | Record with the second pedal | Pending | | | |
-| 8 | Live input | Play the input with nothing recording, then Capture: kept as strokes | Pending | | | |
-| 9 | Live input | Record with the input shut: the display says why | Pending | | | |
-| 10 | Playing | Pads as notes into the real engine: sound at the output, lights, Octave, Layout, Accent, Repeat | Pending | | | |
-| 11 | Playing | The chord grid: Note again, scene buttons for places and Play, a chord swapped from a pad | Pending | | | |
-| 12 | Playing | Play the pads, then Capture: the notes become a take on the field | Pending | | | |
-| 13 | Field | The pads show the same strokes, in the same places, as the field on screen | Pending | | | |
-| 14 | Field | Select from a pad and from the screen stay in step; Octave moves it; Delete and Duplicate held | Pending | | | |
-| 15 | Field | Paint the brush from a pad; no brush says how to get one; undo takes it back | Pending | | | |
-| 16 | Field | Shift and a pad seeks; the playhead column runs across while playing | Pending | | | |
-| 17 | Field | Markers on the scene buttons: set, visit, remove; the ruler on screen shows the same | Pending | | | |
-| 18 | Shaping | Stroke page: move, lengthen, level, fades, mute, reverse; the screen follows each | Pending | | | |
-| 19 | Shaping | Mix page: levels, pans, channels; pick a sound, Mute and Solo it | Pending | | | |
-| 20 | Shaping | Device page: Add an effect from the browser, turn it, step presets, switch it off, take it out | Pending | | | |
-| 21 | Shaping | Master, the volume encoder and its press; the touch strip | Pending | | | |
-| 22 | Piece | Tempo by encoder and by Tap Tempo; the beat light blinks on the beat | Pending | | | |
-| 23 | Piece | Length: Fixed Length tapped and held, Double Loop | Pending | | | |
-| 24 | Piece | Piece page: depth, seed, vibe, zoom, Another and Plain, the tools | Pending | | | |
-| 25 | Piece | Tape: the small encoder's press, pushed and pulled, let go | Pending | | | |
-| 26 | Browse | Sounds: walk, Hear, Lay across; the Takes tab holds what was recorded | Pending | | | |
-| 27 | Browse | Presets: Hear, Load on the keys as the person; the screen's instrument follows | Pending | | | |
-| 28 | Browse | Chains and instruments: Load; Swap lists the device's own presets | Pending | | | |
-| 29 | Finish | Undo and redo through a run of edits made from the device | Pending | | | |
-| 30 | Finish | Save says where the piece is kept; New asks twice; Sessions page without an account | Pending | | | |
-| 31 | Finish | Export from the Push: passes, shape, format, then the file | Pending | | | |
-| 32 | All buttons | Every button of a Push 3, pressed in the running page: each does something, no errors | Pending | | | |
-| 33 | All buttons | Every button of a Push 2, the same; its Browse, Add Track, Add Device and swing encoder | Pending | | | |
-| 34 | All buttons | The remaining ones in use: User, Lock, Automate, Stop Clip, Select, arrows, wheel | Pending | | | |
-| 35 | Agent | `get_push` and `set_push` on the page: the display, every button, the field | Pending | | | |
-| 36 | Looks | Each page of the display read as a picture: legible, nothing cut that matters | Pending | | | |
-| 37 | Hardware | The same on a real Push 3: lights, feel, the buttons it really has | Pending | | | |
+| 1 | Connect | Connect a Push 3 and its screen from the Push block; pads, buttons and display come up | Pass | | | |
+| 2 | Connect | The block's Field choice sets the pads, follows Session on the device, and has its info text | Pass | | | |
+| 3 | Connect | Help with Learn: buttons say what they do and do nothing; Learn leaves | Fixed | Two sentences read badly ("Capture: Keep: what was just played", "the end of Keys's chain") | Reworded | `12ce4b9` |
+| 4 | Connect | Unplug and plug back in mid-session: held notes let go, the device comes back as it was | Pass | | | |
+| 5 | Live input | Setup page: open the input from the Push, see it open, set level and channels | Pass | | | |
+| 6 | Live input | Record a take with Record: lights, transport, the take lands on the field and on the pads | Pass | | | |
+| 7 | Live input | Record with the second pedal | Pass | | | |
+| 8 | Live input | Play the input with nothing recording, then Capture: kept as strokes | Pass | | | |
+| 9 | Live input | Record with the input shut: the display says why | Fixed | Said nothing unless the Setup page was up | Reads the refusal after the page has settled | `670ce6e` |
+| 10 | Playing | Pads as notes into the real engine: sound at the output, lights, Octave, Layout, Accent, Repeat | Fixed | Octave, Accent and Repeat changed the pads with no word of it | Each says what it changed | `267f050` |
+| 11 | Playing | The chord grid: Note again, scene buttons for places and Play, a chord swapped from a pad | Pass | | | |
+| 12 | Playing | Play the pads, then Capture: the notes become a take on the field | Pass | | | |
+| 13 | Field | The pads show the same strokes, in the same places, as the field on screen | Fixed | One pad covers several strokes; a press gave no sign which it took | The display names the stroke and its place | `fda0e4c` |
+| 14 | Field | Select from a pad and from the screen stay in step; Octave moves it; Delete and Duplicate held | Pass | | | |
+| 15 | Field | Paint the brush from a pad; no brush says how to get one; undo takes it back | Fixed | Undo gave no sign of what it took back | "Undo: Paint stroke" | `713be32` |
+| 16 | Field | Shift and a pad seeks; the playhead column runs across while playing | Pass | | | |
+| 17 | Field | Markers on the scene buttons: set, visit, remove; the ruler on screen shows the same | Pass | | | |
+| 18 | Shaping | Stroke page: move, lengthen, level, fades, mute, reverse; the screen follows each | Fixed | A take 12.3 beats long read "3 bars" | The length as it is | `3e7d841` |
+| 19 | Shaping | Mix page: levels, pans, channels; pick a sound, Mute and Solo it | Pass | | | |
+| 20 | Shaping | Device page: Add an effect from the browser, turn it, step presets, switch it off, take it out | Pass | | | |
+| 21 | Shaping | Master, the volume encoder and its press; the touch strip | Fixed | Neither is on a page: they turned with nothing to read | The display says which and the value | `d19c43e` |
+| 22 | Piece | Tempo by encoder and by Tap Tempo; the beat light blinks on the beat | Pass | | | |
+| 23 | Piece | Length: Fixed Length tapped and held, Double Loop | Fixed | A look at the lengths switched the loop off; a shorter piece cut strokes without a word | An unused hold does nothing; the cut is said | `b222b9c`, `b5dce0e` |
+| 24 | Piece | Piece page: depth, seed, vibe, zoom, Another and Plain, the tools | Pass | | | |
+| 25 | Piece | Tape: the small encoder's press, pushed and pulled, let go | Pass | | | |
+| 26 | Browse | Sounds: walk, Hear, Lay across; the Takes tab holds what was recorded | Fixed | The list's order was not the screen's | By kind, as on screen | `c6c1a31` |
+| 27 | Browse | Presets: Hear, Load on the keys as the person; the screen's instrument follows | Pass | | | |
+| 28 | Browse | Chains and instruments: Load; Swap lists the device's own presets | Pass | | | |
+| 29 | Finish | Undo and redo through a run of edits made from the device | Pass | | | |
+| 30 | Finish | Save says where the piece is kept; New asks twice; Sessions page without an account | Pass | | | |
+| 31 | Finish | Export from the Push: passes, shape, format, then the file | Fixed | Nothing said a render was still running | The title holds "rendering" | `5d46d50` |
+| 32 | All buttons | Every button of a Push 3, pressed in the running page: each does something, no errors | Fixed | Quantize made a take start over at its end; three presses did nothing visible; Undo read out a track id | See below | `cf19003`, `863ef31` |
+| 33 | All buttons | Every button of a Push 2, the same; its Browse, Add Track, Add Device and swing encoder | Fixed | Help told a Push 2 to press Learn, which it does not have | Names Shift and Setup | `de57b83` |
+| 34 | All buttons | The remaining ones in use: User, Lock, Automate, Stop Clip, Select, arrows, wheel | Fixed | The arrows and Select picked a stroke without naming it | Named, as a pad press is | `8c0aad3` |
+| 35 | Agent | `get_push` and `set_push` on the page: the display, every button, the field | Fixed | Dimming to 30 % put every light out | Scaled to the device's own units | `64de5ca` |
+| 36 | Looks | Each page of the display read as a picture: legible, nothing cut that matters | Pass | | | |
+| 37 | Hardware | The same on a real Push 3: lights, feel, the buttons it really has | Blocked (needs human verify) | No Push can be reached from here | | |
 
 Status values: `Pending`, `Pass`, `Fixed`, `Skipped`, `Blocked (needs human verify)`, `Blocked (human decision)`. Start every scenario at `Pending` so this table doubles as the resume checkpoint.
+
+**How scenarios 32 and 33 were run.** A script in the page pressed every button the model has, one after another,
+once with the Device page up and once with the browser list up. Before each press it noted the display, the lights, the
+pads, the transport and the piece; after it, what changed; then it put the piece back (undo until the strokes, bars,
+markers and tempo matched) and waited for the display to clear. A press that changed nothing at all failed. On a
+Push 3 that is 78 buttons, on a Push 2 65. After the fixes every button changes something, the blank buttons
+above and below the display on a page with fewer than eight labels aside: those have nothing written beside them and do nothing, which is what a blank label means.
 
 ## Pack Compliance
 
@@ -180,32 +187,210 @@ None. The repo declares no Compound Packs.
 
 ## What Was Fixed
 
-_Filled in as the run goes._
+### The build this run tests — `b515f3c`
+- **Symptom:** 31 buttons of a Push 3 did nothing; the paint field, the live input, takes, markers, sessions and
+  export could not be reached from the device.
+- **Fix:** see Diff Summary. `app/frontend/push/buttons.test.ts` presses every button of both models in a session
+  and fails on one that changes nothing, has no Help sentence or never lights.
+
+### Record said nothing when it could not start — `670ce6e`
+- **Symptom:** with the microphone refused, Record on the device did not light and the display stayed as it was,
+  on every page but Setup.
+- **Root cause:** `record()` read the page's state right after `startRecording()` resolved; the page writes the
+  refusal on its next draw.
+- **Fix:** `app/frontend/push/script.ts` waits for `page.settle()`, then says `recording.error`, or the input's
+  own error when nothing started.
+- **Regression test:** `pages.test.ts`, "says why even where the page only shows a refusal once it has drawn again".
+
+### Octave, Accent and Repeat changed the pads without a word — `267f050`
+- **Symptom:** the pads moved an octave, or began to play at full level, or latched, and nothing on the display
+  said so; at the top octave the button simply stopped answering.
+- **Fix:** `script.ts`: "Pads from C4", "The pads are as high as they go", a sentence each for Accent and Repeat,
+  and on the field "Rain is at the front of the room".
+- **Regression test:** `pages.test.ts`, the test on what changes how the pads play.
+
+### A pad of the field did not say which stroke it took — `fda0e4c`, `8c0aad3`
+- **Symptom:** a pad stands for an eighth of the piece and three rows of the room, so several strokes can lie
+  under one. A press selected one of them; from the device there was no telling which. The arrows, Select, the
+  centre and Clip pressed again had the same silence.
+- **Fix:** one `pick()` in `script.ts` selects and says "Take 3 · 1.1 to 16.4"; every way of selecting uses it.
+- **Regression test:** `field-pads.test.ts`, "names the stroke a press picked, since one pad can have several
+  under it".
+
+### Undo gave no sign of what it took back — `713be32`, `863ef31`
+- **Symptom:** Undo on the device changed something somewhere; then, once it spoke, it read out the mixer's own
+  name for a step ("mute brush-3000000001").
+- **Fix:** `Arrangement.undoLabel` and `redoLabel` (`app/frontend/pages/live/arrangement.ts`); the script says
+  "Undo: Paint stroke", and only "Undone" for a step the page did not name in words.
+- **Regression test:** `field-pads.test.ts` (undo and redo say the step), `pages.test.ts` (no ids).
+
+### A take's length read as the nearest bar — `3e7d841`
+- **Symptom:** the Stroke page showed "3 bars" for a take 12.3 beats long.
+- **Root cause:** the value was rounded to the step the encoder moves in.
+- **Fix:** `app/frontend/push/pages.ts` writes the stroke's real length; a turn still lands on whole beats.
+- **Regression test:** `pages.test.ts`, "writes a take's length as it is, not as the nearest beat".
+
+### The volume encoder and the touch strip turned blind — `d19c43e`
+- **Symptom:** neither is on a page of the display, so master gain, the input level and the reverb mix moved with
+  nothing to read.
+- **Fix:** `script.ts` says "Master -3.0 dB", "Live input -6.0 dB", "Reverb 100 %" while they move.
+- **Regression test:** `pages.test.ts`, "says what the volume encoder and the touch strip came to".
+
+### A button held a while and let go did its tap — `b222b9c`
+- **Symptom:** holding Fixed Length to look at the lengths, then letting go, switched the loop off. A hand that
+  rested on Delete and thought better of it deleted the selected stroke.
+- **Root cause:** release ran the tap job whenever the hold had used nothing, however long it was.
+- **Fix:** `PUSH_TAP_MS` (0.6 s) in `script.ts`: past it an unused hold is only a hold.
+- **Regression test:** `field-pads.test.ts`, "deletes nothing when Delete was held a while and let go without a
+  pad"; `pages.test.ts` for Fixed Length.
+
+### A shorter piece cut strokes without saying so — `b5dce0e`
+- **Symptom:** 16 bars to 4 from the device removed every stroke past bar 4, silently; and a turn of the Length
+  encoder on the Piece page was an undo step a click.
+- **Fix:** `pages.ts` `setLength` says "The piece is 4 bars: 2 strokes past its end went. Undo brings them back";
+  the encoder's touch is one gesture, so one Undo brings all of it back.
+- **Regression test:** `pages.test.ts`, "says what a shorter piece cost, and brings it back within one touch of
+  the Length encoder".
+
+### The factory sounds were in another order than on screen — `c6c1a31`
+- **Symptom:** walking the list on the Push jumped about the list on screen: the screen groups by kind, the
+  display did not.
+- **Fix:** `pages.ts` sorts the factory tab with the screen's own `groupByKind`; Shift with Page left or right
+  steps a kind.
+- **Regression test:** `pages.test.ts`, "lists the factory sounds by kind, as the browser on screen does".
+
+### Nothing said an export was still rendering — `5d46d50`
+- **Symptom:** "Rendering" showed for a moment, then the Export page looked as before for the twenty seconds and
+  more a piece takes.
+- **Fix:** `pages.ts`: the title carries "· rendering" for as long as the page is exporting.
+- **Regression test:** `pages.test.ts`, the Export test, with the clock run past the message.
+
+### Quantize made a take start over at its end — `cf19003`
+- **Symptom:** Quantize on a 9.36 s take snapped its end forward to 9.5 s. A stroke longer than its sound loops,
+  so the take began again for its last moment.
+- **Root cause:** the end was snapped without regard to how long the sound is.
+- **Fix:** `script.ts`: a stroke that plays once is never made longer than its sound.
+- **Regression test:** `field-pads.test.ts`, Quantize on a take with a sound 9.363 s long.
+
+### Presses that could do nothing did nothing — `863ef31`
+- **Symptom:** Stop Clip with nothing to stop, and Octave on a stroke already at the front or back of the room.
+- **Fix:** each says why ("No chords, held notes or listening to stop. Play stops the piece").
+- **Regression test:** `pages.test.ts`, "a press that can do nothing says why".
+
+### Help sent a Push 2 to a button it does not have — `de57b83`
+- **Symptom:** in Help the display read "Learn leaves Help"; a Push 2 has no Learn.
+- **Fix:** `script.ts` names Shift and Setup on a model without Learn.
+- **Regression test:** `pages.test.ts`, the Push 2 Help line.
+
+### Two Help sentences — `12ce4b9`
+- **Symptom:** "Capture: Keep: what was just played..." and "...the end of Keys's chain".
+- **Fix:** reworded in `script.ts` and `pages.ts`.
+- **Regression test:** none: wording only, read again on the display in scenario 36.
+
+### Dimming put the lights out — `64de5ca`
+- **Symptom:** `set_push { ledBrightness: 0.5 }` in the page left the stand-in at brightness 1 of 127; the Pad
+  lights encoder on Setup did the same. On a real Push every pad and button would go all but dark, the buttons
+  that turn it back up among them.
+- **Root cause:** the setting is a share from 0.05 to 1; live-mix's `setLedBrightness` takes 0 to 127 and
+  `setDisplayBrightness` 0 to 255, and the share was handed over as it was. The tests asked only for "less than
+  full".
+- **Fix:** `script.ts` scales the share to the device's units.
+- **Regression test:** `pages.test.ts` and `app/frontend/agent/tools/push.test.ts` now ask for the exact values
+  (50 % is 64, 75 % of the display 191, 5 % is 6, and back to 127). Seen in the page after: 64 and 153, then 127
+  and 255.
 
 ## Paper Cuts (by persona)
 
-_Filled in as the run goes._
+- **Kieran, playing live** — A stroke that lies wholly behind a longer one in the same rows cannot be seen on the
+  pads: the pad shows one colour. The arrows still reach it, and now name it. — low — deferred
+- **Kieran, playing live** — The Push block on screen sits under the Keys chain and is out of sight while the
+  bottom bar shows Mix; connecting after a reload means going back to Chain. Once connected it comes back by
+  itself. — low — deferred
+- **Kieran, playing live** — Markers are numbered by where they are, not when they were set, so setting one before
+  the others renumbers them; the dim scene button can answer "Marker 1 set". — low — deferred
+- **Kieran, playing live** — Session puts the field on the pads and leaves the display on the page it had; it
+  takes Session again, or Session display, for the Piece page. — low — deferred (it is what the control map says)
+- **Kieran, playing live** — With Fixed Length held, the upper buttons are the lengths and the title says Length,
+  while the encoders still show and turn the page underneath. — low — deferred
+- **Kieran, playing live** — The Setup page's title keeps the last microphone error after the input has been
+  opened another way. — low — deferred
+- **Kieran, playing live** — Quantize brings a take's end back to the beat before it, which trims up to a
+  sixteenth off its tail. Undo brings it back. — low — deferred
+- **Kieran, playing live** — Help names the blank display buttons "Upper 2" rather than by where they are. — low —
+  deferred
+- **Kieran, playing live** — The Effects list on the display shows the app's device names as they are, among
+  them "Dattorro Plate", "Zita Reverb" and "1176 Limiter", which name a person or a product. The Effect presets
+  work has display names for these on its list (Plate Reverb, Hall Reverb, FET Limiter); the Push shows whatever
+  name the app gives. — low — deferred to that work
+- **An agent in the same session** — `set_push { screen: true }` is refused until a person has clicked Connect
+  screen once ("The browser has not been allowed this USB device yet"). That is the browser's rule, and the
+  refusal says so. — none — as intended
 
 ## Console Errors
 
-_Filled in as the run goes._
+None. The page's console stayed empty through the session, and the stand-in's own list of protocol errors
+(`VirtualPush.errors`, anything a real Push would not understand) stayed empty on both models, the every-button
+runs included.
 
 ## Human Verifications
 
-_Filled in as the run goes._
+Scenario 37 waits on a real Push 3. Nothing here was driven on one: every press, turn and picture above came from
+simulated MIDI and a decoded copy of the display frames. On the device itself, in the order that would find the
+most:
+
+1. **Connect Push**, then **Connect screen**, with Live shut. Do the pads light and does the display come up?
+2. **Learn**, then press along every row of buttons. Does each say a sentence? One that says nothing is a button
+   whose number in live-mix is wrong: Add Device, Add Track and Master may not exist on a Push 3 at all, and the
+   jog wheel's press and sides, the two encoder presses and the second pedal have numbers taken from other
+   drivers, not from Ableton.
+3. **Setup**, the seventh and eighth encoders: do the pad lights and the display dim evenly, and is 5 % still
+   readable? (This is the fix of scenario 35; only the numbers were seen.)
+4. **Session**: are a sound's colour, the selected stroke breathing to white, the dull amber of something not yet
+   kept and the faint playhead column told apart at a glance?
+5. A take with **Record** and with a foot on the second pedal, with a guitar or a synth on the interface: does
+   the take land where it was played (the Setup title gives the offset it applies)?
+6. How the encoders feel: 280 steps for a full turn of a parameter, 16 for a choice, 4 for a row of a list.
+7. The browser's own dialogs, which a headless page does not show: the MIDI permission, the USB chooser, and in
+   the desktop app the file picker behind Save.
 
 ## Decisions for a Human
 
-_Filled in as the run goes._
+### Metronome is a light, not a click
+- **What's broken:** nothing fails; Metronome turns the beat light on Tap Tempo on and off, and nothing is heard.
+  The app has no click to switch on.
+- **Why escalated:** an audible click is a new sound in the mix (where it goes, whether it is exported, whether
+  takes hear it): a product decision, not a fix.
+- **Options:** leave it a light (ambient pieces rarely want a click) / add a click that only the monitor hears.
+- **Recommendation:** leave it, until a take against the grid is missed in practice.
 
 ## Learnings
 
-_Filled in as the run goes._
+- **A device answers on its display.** Nearly every fix here is the same one: a press did the right thing and said
+  nothing, and with eyes on the device rather than the laptop that reads as a dead button. The rule that came out
+  of it: a press whose result is not on the page in front of you is said in a sentence.
+- **Press every button in the running page, and put the piece back each time.** The unit test that presses every
+  button passed while three buttons still did nothing a person could see, because it counted any change of state.
+  The run in the page compared what a person can see.
+- **"Less than full" is not a test of a unit.** The brightness tests passed with the lights out. A value that
+  crosses into another module's units is asserted exactly, in those units.
+- **Read state after the page has settled.** A promise from the page resolving does not mean its state has been
+  drawn; `page.settle()` is the line between the two.
+- **A tap and a hold on one button need a clock.** Without one, looking is doing.
 
 ### Pack candidates
 
-None yet.
+The repo has no packs to refine; these are the two judgments that would go in one.
+
+- Every control of a hardware surface says in a sentence what it did when the result is not in view, and says why
+  when it could do nothing.
+- A button with a held job does its tapped job only on a short press.
 
 ## Final Status
 
-In progress: the matrix is at `Pending`.
+**Ready to merge; not yet proven on hardware.** 36 of 37 scenarios are `Pass` or `Fixed`; scenario 37 is
+`Blocked (needs human verify)` and stays so until a Push 3 is on the desk. Sixteen issues were fixed, fifteen
+with a regression test that failed before and passes after, one wording-only.
+
+Automated suite, run once after the last fix and again after bringing `main` in: `npm run check` (TypeScript)
+clean; `npm test` passed, 5,014 tests in 207 files before the merge and 5,030 in 208 after. The Ruby tests were not run: the branch changes no Ruby. GitHub Actions starts no
+jobs on this repository, so these local runs are the record.
