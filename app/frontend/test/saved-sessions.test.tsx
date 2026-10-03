@@ -1785,6 +1785,26 @@ describe('a session in a file, in the desktop app', () => {
       expect(screen.queryByTestId('session-note')).toBeNull()
     })
 
+    it('keeps the line about a silent sound until a save goes through', async () => {
+      const { disk } = await savedWithBoth()
+      const page = setup({ files: disk.files, soundFiles: fakeSoundFiles({ undecodable: [MP3] }).host })
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.openFile()))
+      expect(page.sessions.note).not.toBeNull()
+
+      // Save As, and the dialog closed: nothing was saved, and the strokes are as silent as they were.
+      await act(async () => void (await page.sessions.saveFile({ as: true })))
+      expect(page.sessions.note).not.toBeNull()
+      // A write that fails leaves it too.
+      disk.state.fails = 'The disk is full.'
+      await refusal(() => page.sessions.saveFile())
+      expect(page.sessions.note).not.toBeNull()
+
+      disk.state.fails = null
+      await act(async () => void (await page.sessions.saveFile()))
+      expect(page.sessions.note).toBeNull()
+    })
+
     it('keeps in the file the audio of a sound that cannot be read, when the session is saved over it', async () => {
       const { disk, uids } = await savedWithBoth()
       // An app that cannot decode the MP3 and has no folder to read it from: the sound stays a Local one, silent.
@@ -2543,8 +2563,14 @@ describe('sounds that are audio files, in the account', () => {
       ['rain-2', takeSampleId(1)],
     ])
 
-    // Saved from here, the account keeps the file it has for it: a machine that can read it plays it.
+    // A save the account refuses leaves the line where it is.
     act(() => page.arrangement.commit([...page.arrangement.strokes, stroke('later', takeSampleId(1), takeUrl(takeSampleId(1)))], 'Paint'))
+    account.state.down = true
+    await refusal(() => page.sessions.save())
+    expect(page.sessions.note).toBe(said)
+    account.state.down = false
+
+    // Saved from here, the account keeps the file it has for it: a machine that can read it plays it.
     await act(async () => void (await page.sessions.save()))
     expect(page.sessions.note).toBeNull()
     expect(account.kept.get(1)?.files).toEqual([
@@ -2606,6 +2632,72 @@ describe('sounds that are audio files, in the account', () => {
       expect((await readSessionFile(disk.kept.get(PLACE)!)).files).toMatchObject([{ uid: uids.kick }, { uid: uids.rain }])
       expect(account.kept.get(1)?.files).toMatchObject([{ uid: uids.kick }, { uid: uids.rain }])
       expect(account.soundFiles.get(uids.kick)).toEqual(MP3)
+    })
+
+    /** On a file and in the account, then a Local MP3 painted and saved while the account is out of reach. */
+    async function savedWhileAway() {
+      const account = fakeServer()
+      const disk = fakeDisk()
+      const storage = memoryStorage()
+      const first = setup({
+        server: account.server,
+        files: disk.files,
+        account: OWNER,
+        menu: true,
+        storage,
+        soundFiles: withBoth().host,
+      })
+      await settle()
+      act(() => first.arrangement.commit([stroke('a', takeSampleId(9), takeUrl(takeSampleId(9)))], 'Paint'))
+      disk.pick(PLACE)
+      await act(async () => void (await first.sessions.saveFile({ account: true })))
+      account.state.down = true
+      act(() => first.arrangement.commit([...first.arrangement.strokes, kick()], 'Paint'))
+      await act(async () => void (await first.sessions.saveFile()))
+      expect(first.sessions.current).toMatchObject({ id: 1, file: PLACE, behind: true, edited: false })
+      expect(account.soundFiles.size).toBe(0)
+      first.unmount()
+      cleanup()
+      account.state.down = false
+      // The app as it is opened again: the same session, and the folder not open.
+      const again = (options: Setup = {}) =>
+        setup({
+          server: account.server,
+          files: disk.files,
+          account: OWNER,
+          menu: true,
+          storage,
+          arrangement: first.arrangement,
+          soundFiles: fakeSoundFiles().host,
+          ...options,
+        })
+      const entry = async () => {
+        const uid = await soundFileUid(MP3)
+        return { sampleId: LOCAL, uid, name: 'drums/kick.mp3', type: 'audio/mpeg', file: `audio/files/${uid}.mp3` }
+      }
+      return { account, disk, again, entry }
+    }
+
+    it('reach the account from the session’s file when the save it missed is given after a restart, the folder closed', async () => {
+      const { account, again, entry } = await savedWhileAway()
+      const page = again()
+      // At the start the app looks at the account and gives it the save the file has.
+      await waitFor(() => expect(page.sessions.current).toMatchObject({ behind: false, revision: 1 }))
+      expect(account.kept.get(1)?.files).toEqual([await entry()])
+      expect(account.soundFiles.get((await entry()).uid)).toEqual(MP3)
+      expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'kick'])
+    })
+
+    it('reach the account from the session’s file when it is saved to the account alone, the folder closed', async () => {
+      const { account, again, entry } = await savedWhileAway()
+      account.state.down = true
+      const page = again()
+      await settle()
+      account.state.down = false
+      // As an agent's save_session does it: to the account, with the file left as it is.
+      await act(async () => void (await page.sessions.save()))
+      expect(account.kept.get(1)?.files).toEqual([await entry()])
+      expect(account.soundFiles.get((await entry()).uid)).toEqual(MP3)
     })
 
     it('write the file with the audio the account sent for a sound that cannot be read here, when a newer save is picked up', async () => {
