@@ -8,6 +8,7 @@ import {
   devicePresetPatch,
   presetIsOn,
   presetSlug,
+  retiredPresets,
   stepPreset,
 } from './instrument-presets'
 
@@ -61,6 +62,25 @@ describe('currentPreset', () => {
     expect(currentPreset(both, values, SPECS, 'Dry')?.name).toBe('Dry')
     // One that was picked and no longer fits does not count.
     expect(currentPreset(both, values, SPECS, 'Glass pad')?.name).toBe('Dry, spelled out')
+  })
+})
+
+describe('retiredPresets', () => {
+  it('names the preset a saved piece is on once that preset was retuned, apart from the listed ones', () => {
+    const descriptor = {
+      id: 'ember',
+      version: 1,
+      params: SPECS,
+      presets: { 'Warm pad': WARM.params, Dimmed: { cutoff: 400, mix: 0.3 } },
+      retiredPresets: { Dim: { cutoff: 900, mix: 0.3 } },
+    }
+    const retired = retiredPresets(descriptor)
+    expect(retired).toEqual([preset('Dim', { cutoff: 900, mix: 0.3 })])
+    const saved = { cutoff: 900, mix: 0.3, drive: 0 }
+    expect(currentPreset([WARM], saved, SPECS)).toBeNull()
+    expect(currentPreset(retired, saved, SPECS)?.name).toBe('Dim')
+    expect(retiredPresets({ id: 'ember', version: 1, params: SPECS })).toEqual([])
+    expect(retiredPresets(null)).toEqual([])
   })
 })
 

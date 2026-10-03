@@ -9,6 +9,8 @@ import {
   findTrack,
   parseScore,
   patchDeviceParams,
+  presetParams,
+  resolvePreset,
   serializeScore,
   validateScore,
   type DeviceDescriptor,
@@ -403,6 +405,21 @@ describe('arrangement score', () => {
     expect(isRenderable(document.score, withEcho)).toBe(true)
     expect(repairOps(document.score, withEcho)).toEqual([])
     expect(document.score.master.inserts).toContainEqual(echo)
+  })
+
+  it('keeps a device saved on a preset that was since retuned on the settings it was saved with', () => {
+    const tape = STOCK_WASM_DEVICES.find((device) => device.id === 'tape')!
+    // The retune goes by a new name; the name the piece was saved with loads what it loaded then.
+    expect(tape.presets).not.toHaveProperty('Studio master')
+    expect(presetParams(tape, resolvePreset(tape, 'Studio master')).drive).toBe(0.4)
+    expect(presetParams(tape, resolvePreset(tape, 'Mastering deck')).drive).toBe(0.55)
+    const withTape = new DeviceRegistry([...devices.list(), tape])
+    const document = withSound(7)
+    const saved = { id: 'tape-1', deviceId: 'tape', preset: 'Studio master', params: {}, bypass: false }
+    document.apply({ type: 'device.add', owner: 'master', device: saved })
+    expect(isRenderable(document.score, withTape)).toBe(true)
+    expect(repairOps(document.score, withTape)).toEqual([])
+    expect(document.score.master.inserts).toContainEqual(saved)
   })
 
   it('takes the limiter out for a build that has none, and plays the rest', () => {
