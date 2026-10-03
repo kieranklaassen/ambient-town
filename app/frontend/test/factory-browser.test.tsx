@@ -1359,6 +1359,30 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(foot.classList.contains('h-5')).toBe(false)
   })
 
+  it('gives a chain its name whole in a narrow list: the one effect goes under it, and no room is kept beside it', () => {
+    chains(null)
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../entrypoints/application.css'), 'utf8')
+    const nameOf = (row: HTMLElement) => row.querySelector<HTMLElement>('.al-list__name')!
+    const one = CHAINS.find((chain) => chain.effects.length === 1)!
+    const lone = screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === one.id)!
+    // The effect stands beside the name while both fit, and wraps under it when they do not: the row is one cell at least.
+    expect(nameOf(lone).parentElement!.classList.contains('al-row__line--wraps')).toBe(true)
+    expect(lone.classList.contains('min-h-5')).toBe(true)
+    expect(lone.classList.contains('h-5')).toBe(false)
+    expect(css).toMatch(/\.al-row__line--wraps \{[^}]*flex-wrap: wrap;/)
+    // No chain's name is held to a share of its line: there is no dim text beside it to leave room for.
+    for (const row of screen.getAllByTestId('chain-row')) {
+      expect(nameOf(row).textContent).toBe(CHAINS.find((chain) => chain.id === row.dataset.patchId)!.name)
+      expect(nameOf(row).className).not.toContain('max-w-')
+    }
+    cleanup()
+
+    // A preset's name leaves room for its instrument beside it, until the list is too narrow to show that at all.
+    render(<PresetBrowser enabled loadedId={null} loadingId={null} preview={IDLE_PREVIEW} error={null} onLoad={() => {}} onPreview={() => {}} />)
+    expect(nameOf(screen.getAllByTestId('preset-row')[0]).className).toContain('max-w-[70%]')
+    expect(css).toMatch(/@container \(max-width: 179px\) \{[^@]*\.al-list__name \{[^}]*max-inline-size: none;/)
+  })
+
   const chainHeadings = () => screen.getAllByRole('heading').map((heading) => heading.textContent)
   const labelOf = (id: string) => FACTORY_CHAIN_CATEGORIES.find((category) => category.id === id)!.label
 
