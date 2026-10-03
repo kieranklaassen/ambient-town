@@ -824,7 +824,11 @@ export default function PaintToolbar({
       </span>
       {/* With Select in hand the sizes set how tall the picked stroke is. */}
       {!compact && tool === "select" && sizeCells}
-      <div className="flex shrink-0" data-testid="selection-actions">
+      <div
+        // In the one row its cells go onto the next where the field is too narrow for them; a row of its own scrolls.
+        className={compact ? "flex shrink-0" : "al-wrapbar__group"}
+        data-testid="selection-actions"
+      >
         <FadeField
           key={`in-${selected.id}`}
           label="Fade in"

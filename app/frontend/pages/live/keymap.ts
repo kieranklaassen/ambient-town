@@ -618,8 +618,14 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
     return 'overlay.dismiss'
   }
 
-  // A field of text keeps every key, undo among them: there it takes back what was typed.
-  if (event.typing) return (event.textEntry ?? true) || event.overlayOpen ? null : historyAction(event)
+  if (event.typing) {
+    // Find is reached from anywhere: its key types nothing, in a field or a list.
+    if (!event.overlayOpen && hasMod(event) && !event.shiftKey && !event.altKey && letterOf(event) === 'k') {
+      return 'overlay.palette'
+    }
+    // Otherwise a field of text keeps every key, undo among them: there it takes back what was typed.
+    return (event.textEntry ?? true) || event.overlayOpen ? null : historyAction(event)
+  }
 
   // While a dismissible overlay is open, only Escape acts — avoid transport /
   // loop / seek firing while the user reads the cheat sheet.
