@@ -38,6 +38,12 @@ class User < ApplicationRecord
 
   private_class_method :owner_password, :default_owner_password
 
+  # Whether this is the account the app belongs to. What is there for everyone, such as the
+  # desktop app to download, is the owner's alone to change.
+  def owner?
+    email_address == OWNER_EMAIL
+  end
+
   # What the page shows of who is signed in.
   def account
     { email: email_address }

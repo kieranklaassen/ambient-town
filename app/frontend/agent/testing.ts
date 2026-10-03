@@ -313,6 +313,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     outsideAgent: { on: false, status: 'off', agents: [], commands: null, desktop: false },
     // A browser tab: the key is no business of the page's.
     agentKey: null,
+    // A site with no Mac app to download, as the static build is.
+    desktopApp: null,
   }
   // As on the page: in a piece cut shorter than where the playhead stands, the
   // playhead is folded into what is left and the start marker goes to the start.

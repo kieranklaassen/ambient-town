@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
 // The header's Settings cell and the panel it opens into the themed shell:
-// the colour scheme, the shortcut sheet, the outside agent, in the desktop app
-// the agent window's key, clearing the field and, signed in, signing out.
+// the colour scheme, the shortcut sheet, in a browser the way to the Mac app,
+// the outside agent, in the desktop app the agent window's key, clearing the
+// field and, signed in, signing out.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -13,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import HistoryControls from '@/pages/live/history-controls'
+import { MAC_APP_INFO, macAppDownload, type DesktopApp } from '@/pages/live/mac-app-link'
 import { SCHEMES, type Scheme } from '@/pages/live/scheme-switch'
 import type { AgentKeyStatus } from '@/agent/desktop'
 import SettingsMenu, { agentKeyLine, outsideAgentStatus } from '@/pages/live/settings-menu'
@@ -50,6 +52,9 @@ const NO_KEY: AgentKeyStatus = {
 const SHELL_KEY: AgentKeyStatus = { ...NO_KEY, available: true, source: 'shell', hint: '…0001' }
 const GIVEN_KEY: AgentKeyStatus = { ...NO_KEY, available: true, source: 'given', hint: '…0002' }
 
+/** What the Rails app hands the page while it has a Mac app to download. */
+const DOWNLOAD: DesktopApp = { url: '/download' }
+
 const COMMANDS = {
   claudeCode: 'claude mcp add --scope user ambient-live -- node /app/bridge/stdio.mjs',
   codex: 'codex mcp add ambient-live -- node /app/bridge/stdio.mjs',
@@ -63,7 +68,10 @@ function setup({
   touch = false,
   restarts = false,
   agentKey,
+  desktopApp,
 }: {
+  /** The site has a Mac app to download, and this is a browser: the panel has the row that goes there. */
+  desktopApp?: DesktopApp | null
   /** The desktop app: the panel has the agent key's rows. Left out, a browser. */
   agentKey?: Partial<Pick<AgentKey, 'status' | 'busy' | 'note'>>
   /** A touch screen whose page is the whole tab: the panel has its Size row. */
@@ -109,6 +117,7 @@ function setup({
               onSchemeChange(next)
             }}
             onShortcuts={onShortcuts}
+            desktopApp={desktopApp}
             outsideAgent={{
               ...NO_BRIDGE,
               ...outsideAgent,
@@ -340,6 +349,7 @@ describe('SettingsMenu', () => {
       {},
       { initiallyOpen: true },
       { initiallyOpen: true, canClear: false },
+      { initiallyOpen: true, desktopApp: DOWNLOAD },
       // The outside agent's rows in each state the bridge can be in.
       { initiallyOpen: true, outsideAgent: { on: true, status: 'looking' } as const },
       { initiallyOpen: true, outsideAgent: { on: true, status: 'looking', desktop: true } as const },
@@ -378,6 +388,75 @@ describe('SettingsMenu', () => {
       }
       cleanup()
     }
+  })
+})
+
+describe('SettingsMenu, the Mac app', () => {
+  const row = () => screen.queryByTestId('settings-mac-app') as HTMLAnchorElement | null
+
+  it('has no row for it where the site has no app to download', () => {
+    for (const desktopApp of [undefined, null]) {
+      const { toggle } = setup({ desktopApp })
+      fireEvent.click(toggle)
+      expect(row(), String(desktopApp)).toBeNull()
+      cleanup()
+    }
+  })
+
+  it('goes to the download page in a new tab, so what is playing carries on', () => {
+    const { toggle } = setup({ desktopApp: DOWNLOAD })
+    fireEvent.click(toggle)
+    const link = row()!
+    expect(link.tagName).toBe('A')
+    expect(link.textContent).toBe('Get the Mac app')
+    expect(link.getAttribute('href')).toBe('/download')
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toBe('noopener')
+    // A row like the others, under Keyboard shortcuts and over the outside agent's.
+    expect(link.className).toContain('al-tab w-full')
+    expect(screen.getByTestId('settings-shortcuts').nextElementSibling).toBe(link)
+    expect(link.compareDocumentPosition(screen.getByTestId('clear-field')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('leaves the press to the browser and shuts the panel behind it', () => {
+    const { toggle } = setup({ desktopApp: DOWNLOAD })
+    fireEvent.click(toggle)
+    const link = row()!
+    // The tests' DOM opens no tab; what counts is that nothing here stopped the browser from opening one.
+    expect(fireEvent.click(link)).toBe(true)
+    expect(screen.queryByTestId('settings-panel')).toBeNull()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('is a row Tab and the arrows stop on', () => {
+    const { toggle } = setup({ desktopApp: DOWNLOAD })
+    fireEvent.click(toggle)
+    screen.getByTestId('settings-shortcuts').focus()
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
+    expect(document.activeElement).toBe(row())
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByTestId('outside-agent-off'))
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(row())
+  })
+
+  it('says in the info view where it goes and what the Mac app adds, in what the box holds', () => {
+    const { toggle } = setup({ desktopApp: DOWNLOAD })
+    fireEvent.click(toggle)
+    expect(row()!.getAttribute('data-lm-info-title')).toBe('Get the Mac app')
+    expect(row()!.getAttribute('data-lm-info')).toBe(MAC_APP_INFO)
+    expect(MAC_APP_INFO).toContain('in a new tab')
+    expect(MAC_APP_INFO).toContain('What is playing here carries on.')
+    expect(MAC_APP_INFO.length).toBeLessThanOrEqual(300)
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('is offered in a browser tab only: the desktop app is that app already', () => {
+    expect(macAppDownload(DOWNLOAD, false)).toEqual(DOWNLOAD)
+    expect(macAppDownload(DOWNLOAD, true)).toBeNull()
+    // No app to download on this site, and the static build, which has no site behind it.
+    expect(macAppDownload(null, false)).toBeNull()
+    expect(macAppDownload(undefined, false)).toBeNull()
   })
 })
 

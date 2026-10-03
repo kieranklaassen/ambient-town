@@ -13,17 +13,16 @@ explains how.
 
 ## Download
 
-The Mac app is on the repository's Releases page, under **Ambient Town for
-Mac, latest build**:
-<https://github.com/kieranklaassen/ambient-live/releases/tag/desktop-latest>.
-Download `Ambient-Town-mac-universal.dmg`, open it and drag Ambient Town to
-Applications. It runs on Apple and Intel chips, macOS 11 or newer, and has
-the page and the plug-in host inside it: nothing else to install.
+The Mac app is on the site's download page: <https://ambient.town/download>.
+Download the disk image (`Ambient-Town-mac-universal.dmg`), open it and drag
+Ambient Town to Applications. It runs on Apple and Intel chips, macOS 11 or
+newer, and has the page and the plug-in host inside it: nothing else to
+install.
 
-The app is not signed with an Apple Developer ID, so the Mac stops the first
-launch. Open it once and close the warning, then go to **System Settings →
-Privacy & Security** and press **Open Anyway** next to Ambient Town. The
-same thing from Terminal:
+Until a notarized build is published, the app is not signed with an Apple
+Developer ID, so the Mac stops the first launch. Open it once and close the
+warning, then go to **System Settings → Privacy & Security** and press **Open
+Anyway** next to Ambient Town. The same thing from Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/Ambient Town.app"
@@ -32,17 +31,27 @@ xattr -dr com.apple.quarantine "/Applications/Ambient Town.app"
 The Mac asks for the microphone the first time a live input is opened. A new
 download counts as a new app to the Mac, so it asks again after each one.
 
-What is on the Releases page is as new as its last build, not as new as
-main. To make a new one: **Actions → Desktop app → Run workflow** on main. It
-builds the app on a Mac runner, opens it there and runs the desktop test on
-it, then replaces the download. It does not run on every push because a Mac
-runner costs several times a Linux one on a private repository.
+What is on the download page is as new as the last time it was published,
+not as new as main. A new one is built on a Mac and sent to the site from
+there: `npm run desktop:package -- --universal`, then `npm run
+desktop:publish`. `docs/desktop-download.md` has the commands, what the
+universal build needs, and who may publish.
+
+The **Desktop app** workflow (**Actions → Desktop app → Run workflow** on
+main) still builds the app on a Mac runner, opens it there and runs the
+desktop test on it. What it makes goes to the repository's Releases page
+under `desktop-latest`, not to the site. It does not run on every push
+because a Mac runner costs several times a Linux one on a private
+repository.
 
 Signing it properly, so that the Mac does not ask, takes an Apple Developer
-ID certificate and an app-specific password for notarising as repository
-secrets, and a change in `package.mjs`: the identity, the hardened runtime,
-and the entitlement that lets the host load other makers' plug-ins under it.
-None of that is set up. The plug-in host
+ID certificate and a notarized build. `package.mjs` signs with the
+certificate `AMBIENT_LIVE_SIGN_IDENTITY` names, under the hardened runtime
+and with the entitlement that lets the host load other makers' plug-ins
+(`entitlements.mac.plist`), and notarizes when `APPLE_KEYCHAIN_PROFILE` names
+a keychain profile as well. `docs/desktop-download.md` says what to do once
+with an Apple Developer account. That path has never been run, and the
+workflow has no certificate: it builds ad-hoc. The plug-in host
 inside the app is built with JUCE, so a copy handed to someone else falls
 under JUCE's terms (the AGPLv3, or the JUCE licence you hold); see live-mix's
 `docs/native.md`.
@@ -69,10 +78,12 @@ built before Link was added still runs, and the **Link** cell then says to
 build it again.
 
 `npm run desktop:package` makes the app to hand on from the same two builds:
-a disk image on a Mac, an archive elsewhere, in `desktop/build/dist`. Add
-`-- --universal` on a Mac for both chips (build the host with
+a disk image on a Mac, an archive elsewhere, in `desktop/build/dist`, with a
+`build.json` beside it that says what the build is. Add `-- --universal` on a
+Mac for both chips (build the host with
 `CMAKE_OSX_ARCHITECTURES="arm64;x86_64"` first) and `-- --dir` for just the
-app in a folder.
+app in a folder. `npm run desktop:publish` sends the disk image to the site;
+`docs/desktop-download.md` has the rest.
 
 ## Using plug-ins
 
@@ -295,6 +306,8 @@ opened from the Finder with a key in `~/.zshrc`.
 | `AMBIENT_LIVE_START` | `plain`: a new piece is the plain one (the limiter alone on the master, C major, seed 1) and is not drawn a start of its own; the test sets it |
 | `LIVE_MIX_SCAN_WINDOWS`    | `1` lets the windows show that plug-ins open while they are scanned (Mac); they are kept off the screen otherwise |
 | `AMBIENT_LIVE_APP`         | For the test: a packaged app to drive instead of the checkout   |
+| `AMBIENT_LIVE_SIGN_IDENTITY` | For `desktop:package` on a Mac: the Developer ID certificate to sign with; ad-hoc without it |
+| `APPLE_KEYCHAIN_PROFILE`   | For `desktop:package` with the identity: the `notarytool` keychain profile to notarize with |
 
 In the packaged app the page and the host come from inside it and the first
 two variables still override them.

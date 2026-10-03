@@ -224,6 +224,15 @@ function linkOffer(deviceId: string) {
   return { deviceId, name: channel ? linkSenderLabel(channel) : deviceId }
 }
 
+/** An address of the site in full, so it can be handed to the person as it is; as given where there is no page to read it against. */
+function absoluteUrl(url: string): string {
+  try {
+    return new URL(url, globalThis.location?.href).href
+  } catch {
+    return url
+  }
+}
+
 export function describeState(host: AgentHost) {
   const state = host.state()
   const engine = host.engine()
@@ -410,6 +419,8 @@ export function describeState(host: AgentHost) {
       ...state.panes,
     },
     outsideAgent: describeOutsideAgent(host),
+    // Only where the site has a Mac app to download: the page it is downloaded from. Getting it is the person's.
+    ...(state.desktopApp ? { desktopApp: { url: absoluteUrl(state.desktopApp.url) } } : {}),
     server: host.server,
     hints,
   }
@@ -454,7 +465,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, the layout, and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,

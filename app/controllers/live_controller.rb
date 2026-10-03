@@ -11,11 +11,17 @@ class LiveController < InertiaController
     render inertia: "live/index", props: {
       samples: library,
       agent: { available: Agent.available?, model: Agent.model },
-      account: Current.user&.account
+      account: Current.user&.account,
+      desktopApp: desktop_app
     }
   end
 
   private
+    # Where the desktop app is downloaded, when the site has one to offer.
+    def desktop_app
+      { url: download_path } if DesktopBuild.published.exists?
+    end
+
     def library
       return [] unless Current.user
 

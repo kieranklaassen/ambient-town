@@ -187,6 +187,17 @@ the same account once it is signed in: nothing is set up for it on the server,
 and the column that counts saves and the table of audio files are added by the
 migrations a deploy runs (`docs/cloud-sync.md`).
 
+The Mac app that `/download` offers is on the volume as well, under
+`storage/desktop_builds/`: one disk image of a few hundred megabytes, and a
+second one for as long as a new build is arriving. Nothing is set up for it:
+the table comes with the migrations, the page says there is nothing to
+download until a build is published from the Mac it was made on
+(`npm run desktop:publish`, `docs/desktop-download.md`), and it is behind
+early access with the rest. A build the disk has no room for, with 500 MB to
+spare, is refused before a byte of it is sent. kamal-proxy keeps a copy of
+what passes through it while it does: 8 MB at a time on the way in, and the
+whole file once for each download that is under way.
+
 ## Answers that take a while
 
 Thruster and kamal-proxy each give up on an answer after 30 seconds by

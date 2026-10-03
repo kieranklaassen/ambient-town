@@ -1,6 +1,9 @@
 require "test_helper"
+require "test_helpers/desktop_build_test_helper"
 
 class LiveControllerTest < ActionDispatch::IntegrationTest
+  include DesktopBuildTestHelper
+
   setup { @user = users(:owner) }
 
   test "index renders the live page with the user's samples newest first" do
@@ -74,6 +77,16 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
     get root_path
 
     assert_equal({ "email" => @user.email_address }, inertia_props["props"]["account"])
+  end
+
+  test "index says where the desktop app is downloaded, once there is one" do
+    announce_build(OTHER_IMAGE)
+    get root_path
+    assert_nil inertia_props["props"]["desktopApp"]
+
+    publish_build
+    get root_path
+    assert_equal({ "url" => "/download" }, inertia_props["props"]["desktopApp"])
   end
 
   private

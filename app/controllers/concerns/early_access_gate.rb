@@ -32,9 +32,18 @@ module EarlyAccessGate
     # that redirect and is told in words the page can show.
     def request_early_access
       respond_to do |format|
-        format.html { redirect_to new_early_access_path }
+        format.html do
+          session[:return_to_after_early_access] = after_early_access_url if request.get? || request.head?
+          redirect_to new_early_access_path
+        end
         format.any { render json: { error: LOCKED }, status: :forbidden }
       end
+    end
+
+    # Where a visitor who was asked for the password here goes once they have
+    # given it: the instrument, unless the controller names a page of its own.
+    # The last page asked for decides, so one that names none forgets the rest.
+    def after_early_access_url
     end
 
     def device_token?
