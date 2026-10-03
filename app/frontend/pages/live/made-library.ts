@@ -6,6 +6,7 @@
 
 import { isPatch, type Patch, type StorageLike } from '@kieranklaassen/live-mix'
 
+import { withCurrentPatchIds } from '@/audio/device-ids'
 import type { ChainPatch, PresetPatch } from '@/audio/factory'
 import {
   MADE_SAMPLE_ID_BASE,
@@ -96,6 +97,12 @@ export function isMadeSound(value: unknown): value is MadeSound {
   )
 }
 
+/** A sound's recipe with its devices under their ids of today; the same object when none was renamed. */
+export function currentMadeSound(sound: MadeSound): MadeSound {
+  const patch = withCurrentPatchIds(sound.patch)
+  return patch === sound.patch ? sound : { ...sound, patch }
+}
+
 function readList<T>(value: unknown, keep: (entry: unknown) => entry is T): T[] {
   return Array.isArray(value) ? value.filter(keep) : []
 }
@@ -117,16 +124,17 @@ export function readMadeLibrary(storage: StorageLike | null): MadeLibrarySnapsho
   try {
     const saved = readSaved(storage)
     if (!saved) return EMPTY
+    // What was made while a device went by another id names it by the id of today (`audio/device-ids.ts`).
     return {
-      sounds: readList(saved.sounds, isMadeSound),
+      sounds: readList(saved.sounds, isMadeSound).map(currentMadeSound),
       presets: readList(
         saved.presets,
         (entry): entry is MadePreset => isPatch(entry) && entry.instrument !== undefined,
-      ),
+      ).map(withCurrentPatchIds),
       chains: readList(
         saved.chains,
         (entry): entry is MadeChain => isPatch(entry) && entry.instrument === undefined,
-      ),
+      ).map(withCurrentPatchIds),
     }
   } catch {
     return EMPTY

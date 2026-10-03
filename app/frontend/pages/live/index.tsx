@@ -156,10 +156,12 @@ import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import { backUpArrangement } from './arrangement-storage'
+import type { FingerTapAction } from './finger-taps'
 import { HAND_KINDS, Hand, brushSlot, type HandPick, type HandSound } from './focus-hand'
 import { lastOf, scatterHand, scatterLine } from './focus-scatter'
 import FocusStrip, { FocusCell, type HandSlot } from './focus-strip'
 import HistoryControls from './history-controls'
+import { historyLine } from './history-line'
 import { keyLine } from './info-keys'
 import InfoPane from './info-pane'
 import KeyControl from './key-control'
@@ -309,6 +311,8 @@ const AUDIO_STATUS_INFO: Record<AudioStatus, string> = {
 const BRUSH_COLOURS = 6
 /** How long the bar under the field in focus mode says what a press did. */
 const HAND_SAY_MS = 4500
+/** How long the line that says what a tap of two or three fingers did stays. */
+const TAP_NOTE_MS = 2500
 
 /** What a sketch left without words gets in focus mode: the hand answers it. */
 const HAND_ANSWERS: SketchBlank = {
@@ -1683,11 +1687,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     return true
   }
 
+  // The stroke the brush is laying, until its gesture ends: the length and level it is
+  // given on the way are part of painting it, and the step is named for that.
+  const paintingRef = useRef<string | null>(null)
   const changeClip = useCallback(
     (clip: SampleRegion) => {
       arrangement.commit(
         arrangement.strokes.map((item) => (item.id === clip.id ? clip : item)),
-        'Edit stroke',
+        paintingRef.current === clip.id ? 'Paint stroke' : 'Edit stroke',
       )
     },
     [arrangement],
@@ -1997,6 +2004,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     markSamplePlaying(sampleId)
   }
 
+  // Fingers tapped the field: two undo and three redo, as in a drawing app. No
+  // key is seen pressed and the cell for it may be put away, so a line says what it did.
+  const [tapNote, setTapNote] = useState<string | null>(null)
+  const tapNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  function fingerTap(action: FingerTapAction) {
+    const label = action === 'redo' ? arrangement.redoLabel : arrangement.undoLabel
+    const done = action === 'redo' ? arrangement.redo() : arrangement.undo()
+    if (tapNoteTimer.current !== null) clearTimeout(tapNoteTimer.current)
+    setTapNote(historyLine(action, label, done))
+    tapNoteTimer.current = setTimeout(() => {
+      tapNoteTimer.current = null
+      setTapNote(null)
+    }, TAP_NOTE_MS)
+  }
+  useEffect(
+    () => () => {
+      if (tapNoteTimer.current !== null) clearTimeout(tapNoteTimer.current)
+    },
+    [],
+  )
+
   // The stroke the brush laid last, and the undo steps there were before it: see `takeBackPaint`.
   const lastPaintRef = useRef<{ clipId: string; before: readonly number[] } | null>(null)
   // The stroke Any last moved on for (focus mode): taken back, the round moves back with it.
@@ -2004,6 +2032,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   function addClip(clip: SampleRegion) {
     lastPaintRef.current = { clipId: clip.id, before: arrangement.undoSteps }
+    paintingRef.current = clip.id
     ensureSound(clip.sampleId, clip.name, clip.url)
     arrangement.commit([...arrangement.strokes, clip], 'Paint stroke')
   }
@@ -3199,6 +3228,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
   function endFieldGesture() {
     endGesture()
+    paintingRef.current = null
     const painted = paintEndedRef.current
     paintEndedRef.current = null
     turnedForRef.current = null
@@ -3580,6 +3610,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         }}
         onDismiss={linkOffers.dismiss}
       />
+      {tapNote && (
+        <p
+          className="truncate px-1.5 text-[10px] text-al-muted"
+          role="status"
+          data-testid="tap-note"
+          {...infoProps(
+            'Undo by tap',
+            'On a touch screen two fingers tapped together on the field undo, and three redo. This line says what the tap took back or brought again, and goes after a moment.',
+          )}
+        >
+          {tapNote}
+        </p>
+      )}
       {audioStatus === 'held' && (
         <p
           className="truncate px-1.5 text-[10px] text-al-muted"
@@ -4298,6 +4341,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           // The stroke is selected by then, so the Strokes channel is its sound's.
           onOpenChain={() => showChain('sound')}
           onPaintTakeBack={takeBackPaint}
+          onFingerTap={fingerTap}
           onErase={eraseClip}
           onGestureStart={beginGesture}
           onGestureEnd={endFieldGesture}

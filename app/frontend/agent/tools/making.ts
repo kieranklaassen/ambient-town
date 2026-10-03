@@ -7,6 +7,7 @@ import { analyzeSound, type Patch, type PatchDevice, type PlanarAudio } from '@k
 import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
 import type { PhraseNote } from '@kieranklaassen/live-mix/dsp'
 
+import { withCurrentPatchIds } from '@/audio/device-ids'
 import { planarFromSample } from '@/audio/factory'
 import {
   MADE_DEFAULT_PEAK_DB,
@@ -126,16 +127,17 @@ function patchFrom(host: AgentHost, args: RecipeArguments, name: string): Patch 
     fail('Give presetId or instrument, not both.')
   }
   const shell = { id: 'sound', name, category: 'made', description: '' }
+  // A device named by an id it had before it was renamed is kept under the id of today.
   if (args.presetId !== undefined) {
     const { patch, type } = findPatch(host, args.presetId)
     if (type !== 'preset') fail(`"${args.presetId}" is an effect chain. Put its effects in "effects", or name an instrument preset.`)
-    return { ...shell, instrument: patch.instrument, effects: [...patch.effects, ...(args.effects ?? [])] }
+    return withCurrentPatchIds({ ...shell, instrument: patch.instrument, effects: [...patch.effects, ...(args.effects ?? [])] })
   }
-  return {
+  return withCurrentPatchIds({
     ...shell,
     ...(args.instrument ? { instrument: args.instrument } : {}),
     effects: args.effects ?? [],
-  }
+  })
 }
 
 /** Checks a recipe the way a person would before pressing render: complete, and made of devices that exist. */

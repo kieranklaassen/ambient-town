@@ -5,7 +5,9 @@
 // pressure draws the stroke's level, and the eraser end of a pen erases. Two
 // fingers pinch the loop in and out and carry it along, and one reaches
 // further than a mouse for the handles of the selected stroke. And the Pencil
-// cell of the paint toolbar, with the tool a finger lends the pen.
+// cell of the paint toolbar, with the tool a finger lends the pen. Two fingers
+// tapped together undo and three redo, and so that such a tap leaves nothing
+// behind, a finger's own press waits a moment before it changes anything.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page.
@@ -84,6 +86,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
@@ -126,6 +129,7 @@ interface Spies {
   onPaintEnd: ReturnType<typeof vi.fn>
   onFollowHold: ReturnType<typeof vi.fn>
   onKeepPlayed: ReturnType<typeof vi.fn>
+  onFingerTap: ReturnType<typeof vi.fn>
 }
 
 /** The field with strokes that change as the page would change them. */
@@ -204,6 +208,7 @@ function Field({
         onGestureEnd={spies.onGestureEnd}
         onPaintStart={spies.onPaintStart}
         onPaintEnd={spies.onPaintEnd}
+        onFingerTap={spies.onFingerTap}
         played={playedNow}
         onKeepPlayed={spies.onKeepPlayed}
       />
@@ -241,6 +246,7 @@ function field({
     onPaintEnd: vi.fn(),
     onFollowHold: vi.fn(),
     onKeepPlayed: vi.fn(),
+    onFingerTap: vi.fn(),
   }
   const view = render(
     <Field
@@ -293,12 +299,61 @@ describe('Before a pen has been seen', () => {
   it('has a finger do what the tool that is picked does, as on a phone', () => {
     const { spies, surface } = field({ tool: 'paint' })
     fireEvent.pointerDown(surface, { ...FINGER, clientX: 100, clientY: 50 })
+    // Not yet: it may be the first of two fingers that pinch, or tap to undo.
+    expect(spies.onClipAdd).not.toHaveBeenCalled()
+    // On its way somewhere, it paints from where it landed.
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 150, clientY: 50 })
     expect(spies.onClipAdd).toHaveBeenCalledTimes(1)
+    expect(spies.onPaintStart).toHaveBeenCalledTimes(1)
     fireEvent.pointerMove(surface, { ...FINGER, clientX: 200, clientY: 50 })
     fireEvent.pointerUp(surface, { ...FINGER, clientX: 200, clientY: 50 })
     expect(onField).toHaveLength(1)
     expect(onField[0]).toMatchObject({ startSec: 4, durationSec: 4, automation: [] })
+    expect(spies.onGestureStart).toHaveBeenCalledTimes(1)
     expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('lays the whole sound where a finger taps with the brush, when it lifts, without sounding it', () => {
+    const { spies, surface } = field({ tool: 'paint' })
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 100, clientY: 50 })
+    // It wanders as far as a finger does without meaning to.
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 106, clientY: 54 })
+    expect(onField).toHaveLength(0)
+    clock += 90
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: 106, clientY: 54 })
+    expect(onField).toHaveLength(1)
+    // The sound is 8 s long, and is laid whole from the beat the finger landed on.
+    expect(onField[0]).toMatchObject({ startSec: 4, durationSec: 8 })
+    expect(spies.onPaintStart).not.toHaveBeenCalled()
+    expect(spies.onPaintEnd).toHaveBeenCalledTimes(1)
+    expect(spies.onGestureStart).toHaveBeenCalledTimes(1)
+    expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('lays the stroke under a finger that stays down, once no second finger has come, and sounds the brush', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { spies, surface } = field({ tool: 'paint' })
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 100, clientY: 50 })
+    act(() => void vi.advanceTimersByTime(249))
+    expect(onField).toHaveLength(0)
+    act(() => void vi.advanceTimersByTime(1))
+    expect(onField).toHaveLength(1)
+    expect(spies.onPaintStart).toHaveBeenCalledTimes(1)
+    // From there it is the stroke a mouse would have begun at once.
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 300, clientY: 50 })
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: 300, clientY: 50 })
+    expect(onField[0]).toMatchObject({ startSec: 4, durationSec: 8 })
+    expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('lays nothing for a finger the system takes back while it waits', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { spies, surface } = field({ tool: 'paint' })
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 100, clientY: 50 })
+    fireEvent.pointerCancel(surface, { ...FINGER, clientX: 100, clientY: 50 })
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(onField).toHaveLength(0)
+    expect(spies.onGestureStart).not.toHaveBeenCalled()
   })
 
   it('puts the playhead where a finger taps with the select tool, when it lifts', () => {
@@ -731,9 +786,10 @@ describe('Two fingers', () => {
   it('take back the stroke the first of them had begun to paint', () => {
     const { spies, surface } = field({ tool: 'paint', pencil: false })
     fireEvent.pointerDown(surface, { ...FINGER, clientX: 300, clientY: 100 })
-    expect(onField).toHaveLength(1)
     clock += 60
+    // It had gone far enough to begin its stroke before the second came down.
     fireEvent.pointerMove(surface, { ...FINGER, clientX: 320, clientY: 100 })
+    expect(onField).toHaveLength(1)
     fireEvent.pointerDown(surface, { ...PALM, clientX: 520, clientY: 100 })
     expect(onField).toHaveLength(0)
     expect(spies.onPaintEnd).toHaveBeenCalledTimes(1)
@@ -810,13 +866,17 @@ describe('Two fingers', () => {
     fireEvent.pointerMove(surface, { ...FINGER, clientX: 100, clientY: 100 })
     expect(zoomed()).toBe(2)
     fireEvent.pointerUp(surface, { ...FINGER, clientX: 100, clientY: 100 })
-    // Only what the first finger began before the second joined it, and that was taken back.
-    expect(spies.onClipAdd).toHaveBeenCalledTimes(1)
+    // The first finger had laid nothing when the second joined it, and neither lays anything after.
+    expect(spies.onClipAdd).not.toHaveBeenCalled()
+    expect(spies.onGestureStart).not.toHaveBeenCalled()
     expect(onField).toHaveLength(0)
+    // They moved: it was no tap.
+    expect(spies.onFingerTap).not.toHaveBeenCalled()
     // The next finger paints as it always did.
     clock += 1000
     fireEvent.pointerDown(surface, { ...FINGER, clientX: 100, clientY: 100 })
-    expect(spies.onClipAdd).toHaveBeenCalledTimes(2)
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 150, clientY: 100 })
+    expect(spies.onClipAdd).toHaveBeenCalledTimes(1)
     expect(onField).toHaveLength(1)
   })
 
@@ -882,6 +942,196 @@ describe('Two fingers', () => {
     lift(surface, 400, 800, 400)
     fireEvent.pointerUp(surface, { ...PEN, clientX: 150, clientY: 50, pressure: 0 })
     expect(onField).toHaveLength(1)
+  })
+})
+
+describe('Fingers tapped together', () => {
+  const view = () => screen.getByTestId('timeline-view')
+  const THIRD = { pointerType: 'touch', pointerId: 23, button: 0, buttons: 1 }
+
+  /** Two fingers down on the open field, one a moment after the other. */
+  function land(surface: HTMLElement, a = 300, b = 380, y = 100) {
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: a, clientY: y })
+    clock += 30
+    fireEvent.pointerDown(surface, { ...PALM, clientX: b, clientY: y })
+  }
+
+  /** Both up again, a moment later and one after the other. */
+  function lift(surface: HTMLElement, a = 300, b = 380, y = 100, afterMs = 80) {
+    clock += afterMs
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: a, clientY: y })
+    clock += 10
+    fireEvent.pointerUp(surface, { ...PALM, clientX: b, clientY: y })
+  }
+
+  it('undo with two, and leave the field as it was', () => {
+    for (const tool of ['paint', 'select', 'erase', 'sketch'] as const) {
+      const { spies, surface } = field({ tool, pencil: false })
+      land(surface)
+      expect(spies.onFingerTap).not.toHaveBeenCalled()
+      lift(surface)
+      expect(spies.onFingerTap, tool).toHaveBeenCalledTimes(1)
+      expect(spies.onFingerTap, tool).toHaveBeenLastCalledWith('undo')
+      // Neither finger painted, erased, selected or put the playhead anywhere, and the view is where it was.
+      expect(spies.onClipAdd, tool).not.toHaveBeenCalled()
+      expect(spies.onGestureStart, tool).not.toHaveBeenCalled()
+      expect(spies.onErase, tool).not.toHaveBeenCalled()
+      expect(spies.onSeek, tool).not.toHaveBeenCalled()
+      expect(spies.onSelect, tool).not.toHaveBeenCalled()
+      expect(spies.onPaintStart, tool).not.toHaveBeenCalled()
+      expect(Number(view().dataset.zoom)).toBe(1)
+      cleanup()
+    }
+  })
+
+  it('redo with three', () => {
+    const { spies, surface } = field({ tool: 'paint', pencil: false })
+    land(surface)
+    clock += 30
+    fireEvent.pointerDown(surface, { ...THIRD, clientX: 460, clientY: 100 })
+    clock += 80
+    fireEvent.pointerUp(surface, { ...THIRD, clientX: 460, clientY: 100 })
+    expect(spies.onFingerTap).not.toHaveBeenCalled()
+    lift(surface, 300, 380, 100, 0)
+    expect(spies.onFingerTap).toHaveBeenCalledTimes(1)
+    expect(spies.onFingerTap).toHaveBeenLastCalledWith('redo')
+    expect(spies.onClipAdd).not.toHaveBeenCalled()
+  })
+
+  it('undo each time they tap, and paint again with one finger straight after', () => {
+    const { spies, surface } = field({ tool: 'paint', pencil: false })
+    land(surface)
+    lift(surface)
+    clock += 200
+    land(surface)
+    lift(surface)
+    expect(spies.onFingerTap).toHaveBeenCalledTimes(2)
+    clock += 200
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 100, clientY: 50 })
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: 100, clientY: 50 })
+    expect(onField).toHaveLength(1)
+    expect(spies.onFingerTap).toHaveBeenCalledTimes(2)
+  })
+
+  it('on a stroke, with the select tool: it stays where it is, and what was selected stays selected', () => {
+    const clip = stroke()
+    const { spies, surface } = field({ pencil: false, initial: [clip] })
+    fireEvent.pointerDown(drawn(clip.id), { ...FINGER, clientX: 200, clientY: 90 })
+    clock += 30
+    fireEvent.pointerDown(surface, { ...PALM, clientX: 500, clientY: 300 })
+    clock += 80
+    fireEvent.pointerUp(drawn(clip.id), { ...FINGER, clientX: 200, clientY: 90 })
+    fireEvent.pointerUp(surface, { ...PALM, clientX: 500, clientY: 300 })
+    expect(spies.onFingerTap).toHaveBeenLastCalledWith('undo')
+    expect(onField[0]).toEqual(clip)
+    expect(screen.getByTestId('selected').textContent).toBe('')
+  })
+
+  it('on a stroke, with the automate tool: no point is added to its line', () => {
+    const clip = stroke()
+    const { spies, surface } = field({ tool: 'automate', pencil: false, initial: [clip] })
+    fireEvent.pointerDown(drawn(clip.id), { ...FINGER, clientX: 200, clientY: 90 })
+    clock += 30
+    fireEvent.pointerDown(surface, { ...PALM, clientX: 500, clientY: 300 })
+    clock += 80
+    fireEvent.pointerUp(drawn(clip.id), { ...FINGER, clientX: 200, clientY: 90 })
+    fireEvent.pointerUp(surface, { ...PALM, clientX: 500, clientY: 300 })
+    expect(spies.onFingerTap).toHaveBeenLastCalledWith('undo')
+    expect(onField[0]).toEqual(clip)
+    expect(spies.onGestureStart).not.toHaveBeenCalled()
+    // One finger alone adds the point when it lifts, as a mouse does when it presses.
+    clock += 500
+    fireEvent.pointerDown(drawn(clip.id), { ...FINGER, clientX: 200, clientY: 90 })
+    fireEvent.pointerUp(drawn(clip.id), { ...FINGER, clientX: 200, clientY: 90 })
+    expect(onField[0].automation).toHaveLength(1)
+    expect(spies.onGestureStart).toHaveBeenCalledTimes(1)
+    expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('are no tap when they move: that is a pinch, or a hand going somewhere', () => {
+    const { spies, surface } = field({ tool: 'paint', pencil: false })
+    // Apart: the loop is zoomed, and nothing is undone.
+    land(surface, 300, 500)
+    clock += 16
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 200, clientY: 100 })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: 600, clientY: 100 })
+    lift(surface, 200, 600)
+    expect(Number(view().dataset.zoom)).toBe(2)
+    // Down the field together, which moves nothing: no tap either.
+    clock += 500
+    land(surface)
+    clock += 16
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 300, clientY: 160 })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: 380, clientY: 160 })
+    lift(surface, 300, 380, 160)
+    expect(spies.onFingerTap).not.toHaveBeenCalled()
+    expect(onField).toHaveLength(0)
+  })
+
+  it('are no tap when they stay: a hand laid on the field', () => {
+    const { spies, surface } = field({ tool: 'paint', pencil: false })
+    land(surface)
+    lift(surface, 300, 380, 100, 500)
+    expect(spies.onFingerTap).not.toHaveBeenCalled()
+  })
+
+  it('are no tap when the second lands well after the first', () => {
+    const { spies, surface } = field({ tool: 'select', pencil: false })
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 300, clientY: 100 })
+    clock += 300
+    fireEvent.pointerDown(surface, { ...PALM, clientX: 380, clientY: 100 })
+    clock += 40
+    fireEvent.pointerUp(surface, { ...PALM, clientX: 380, clientY: 100 })
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: 300, clientY: 100 })
+    expect(spies.onFingerTap).not.toHaveBeenCalled()
+  })
+
+  it('are no tap with four, or when one is taken back by the system', () => {
+    const { spies, surface } = field({ tool: 'paint', pencil: false })
+    land(surface)
+    fireEvent.pointerDown(surface, { ...THIRD, clientX: 460, clientY: 100 })
+    fireEvent.pointerDown(surface, { ...THIRD, pointerId: 24, clientX: 540, clientY: 100 })
+    clock += 60
+    fireEvent.pointerUp(surface, { ...THIRD, pointerId: 24, clientX: 540, clientY: 100 })
+    fireEvent.pointerUp(surface, { ...THIRD, clientX: 460, clientY: 100 })
+    lift(surface, 300, 380, 100, 0)
+    expect(spies.onFingerTap).not.toHaveBeenCalled()
+    clock += 500
+    land(surface)
+    clock += 60
+    fireEvent.pointerCancel(surface, { ...FINGER, clientX: 300, clientY: 100 })
+    fireEvent.pointerUp(surface, { ...PALM, clientX: 380, clientY: 100 })
+    expect(spies.onFingerTap).not.toHaveBeenCalled()
+  })
+
+  it('are the hand that holds the pen, and no tap, while the pen is at work or just was', () => {
+    const { spies, surface } = field({ tool: 'select' })
+    act(penSeen)
+    draw(surface, [100, 150], 50, { lift: false })
+    land(surface, 500, 580, 400)
+    lift(surface, 500, 580, 400)
+    fireEvent.pointerUp(surface, { ...PEN, clientX: 150, clientY: 50, pressure: 0 })
+    // Straight after the pen has lifted, too.
+    clock += PALM_AFTER_PEN_MS - 100
+    land(surface, 500, 580, 400)
+    lift(surface, 500, 580, 400, 20)
+    expect(spies.onFingerTap).not.toHaveBeenCalled()
+    // With the pen away, the other hand taps and it is heard.
+    clock += PALM_AFTER_PEN_MS + 500
+    land(surface, 500, 580, 400)
+    lift(surface, 500, 580, 400)
+    expect(spies.onFingerTap).toHaveBeenCalledTimes(1)
+  })
+
+  it('are no tap when the pen comes down between them landing and lifting', () => {
+    const { spies, surface } = field({ tool: 'select' })
+    act(penSeen)
+    land(surface, 500, 580, 400)
+    clock += 20
+    fireEvent.pointerDown(surface, { ...PEN, clientX: 100, clientY: 50, pressure: 0.3 })
+    lift(surface, 500, 580, 400, 20)
+    fireEvent.pointerUp(surface, { ...PEN, clientX: 100, clientY: 50, pressure: 0 })
+    expect(spies.onFingerTap).not.toHaveBeenCalled()
   })
 })
 

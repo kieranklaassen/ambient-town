@@ -135,7 +135,7 @@ class FakeAnthropic
       description: "Three long sine notes in D minor through a reverb.",
       instrument: { deviceId: "sine" },
       notes: [ { note: 50, atSec: 0, durSec: 10 }, { note: 57, atSec: 0.5, durSec: 10 }, { note: 65, atSec: 1, durSec: 10 } ],
-      effects: [ { deviceId: "zita-rev1" } ],
+      effects: [ { deviceId: "hall-reverb" } ],
       durationSec: 8, skipSec: 2, loop: true
     }.freeze
 

@@ -21,6 +21,7 @@ import {
 } from '@kieranklaassen/live-mix'
 
 import { addedEffectIndex } from '@/audio/arrangement-score'
+import { currentDeviceId } from '@/audio/device-ids'
 import { describeFactoryDevice } from '@/audio/factory'
 import { checkPatch } from '@/audio/made-render'
 import { PLUGIN_BUFFER_CHOICES, type PluginBuffer } from '@/audio/plugin-host'
@@ -415,7 +416,8 @@ export const deviceTools: AgentTool[] = [
       const resolved = await resolveChannel(host, args)
       const { target } = resolved
       const effect: PatchDevice = {
-        deviceId: args.deviceId,
+        // An id the effect had before it was renamed adds the effect under the id of today.
+        deviceId: currentDeviceId(args.deviceId),
         ...(args.preset !== undefined ? { preset: args.preset } : {}),
         ...(args.params !== undefined ? { params: args.params } : {}),
         ...(args.bypass ? { bypass: true } : {}),

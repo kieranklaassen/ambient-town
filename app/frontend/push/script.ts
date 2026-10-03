@@ -50,6 +50,7 @@ import {
 } from '@/audio/tempo'
 import type { ChordTools } from '@/pages/live/chords-panel'
 import { DEVICE_CHANNELS, type DeviceChannel } from '@/pages/live/device-strip'
+import { historyLine } from '@/pages/live/history-line'
 import { markerByNumber, removeMarker } from '@/pages/live/markers'
 import { clipEndSec, duplicateClip, isClipLooping, openRow, passLengthSec, rowLimit } from '@/pages/live/timeline-clips'
 import {
@@ -131,9 +132,6 @@ export const PUSH_CONFIRM_MS = 4000
  */
 export const PUSH_TAP_MS = 600
 
-// A step the page named reads as words ("Paint stroke"). The mixer names its own steps by the
-// track they are on ("mute brush-3000000001"), which is nothing to show a person.
-const SPOKEN_STEP = /^[A-Z][^\d_]*$/
 /** Taps further apart than this start counting again. */
 export const PUSH_TAP_GAP_MS = 2000
 /** How far a click of the tape encoder pushes or pulls the tape. */
@@ -905,9 +903,7 @@ export class PushScript {
         // Away from the screen an undo shows nowhere: the display says what was taken back.
         const label = shift ? arrangement.redoLabel : arrangement.undoLabel
         const done = shift ? arrangement.redo() : arrangement.undo()
-        if (!done) this.say(shift ? 'Nothing to redo' : 'Nothing to undo')
-        else if (label && SPOKEN_STEP.test(label)) this.say(`${shift ? 'Redo' : 'Undo'}: ${label}`)
-        else this.say(shift ? 'Redone' : 'Undone')
+        this.say(historyLine(shift ? 'redo' : 'undo', label, done))
       },
     })
     jobs.set('delete', {

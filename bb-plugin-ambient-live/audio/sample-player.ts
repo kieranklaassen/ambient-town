@@ -4,7 +4,7 @@
 // owns the whole audio stack and knows nothing about React, rpc, or bb. The UI
 // calls methods; nothing here reads plugin state.
 //
-// v0 uses plain Web Audio per slot. Routing slots through the C++ Dattorro
+// v0 uses plain Web Audio per slot. Routing slots through the C++
 // plate in engine.wasm is the next slice — it needs a multi-slot sample voice
 // in the core first.
 

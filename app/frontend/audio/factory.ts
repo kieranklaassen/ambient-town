@@ -28,6 +28,7 @@ import {
 } from '@kieranklaassen/live-mix/dsp'
 
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
+import { currentDeviceId } from './device-ids'
 import { packPresetById } from './factory-packs'
 import { SINE_DESCRIPTOR } from './instrument'
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
@@ -44,14 +45,18 @@ const descriptors = new Map<string, DeviceDescriptor>([
   [BUILT_IN_INSTRUMENT, SINE_DESCRIPTOR],
 ])
 
-/** Every device a factory patch can name: the library's, and the sine core. */
+/**
+ * Every device a factory patch can name: the library's, and the sine core. A
+ * device that was renamed is found under the id it had too (`device-ids.ts`),
+ * and what comes back carries the id of today.
+ */
 export function describeFactoryDevice(deviceId: string): DeviceDescriptor | undefined {
-  return descriptors.get(deviceId)
+  return descriptors.get(deviceId) ?? descriptors.get(currentDeviceId(deviceId))
 }
 
 /** What the preset list calls an instrument. */
 export function instrumentName(deviceId: string): string {
-  return descriptors.get(deviceId)?.name ?? deviceId
+  return describeFactoryDevice(deviceId)?.name ?? deviceId
 }
 
 /**
@@ -80,7 +85,7 @@ export const SINE_PRESETS: readonly FactoryPreset[] = [
     instrument: SINE,
     effects: [
       { deviceId: 'chorus', preset: 'Subtle widener' },
-      { deviceId: 'zita-rev1', preset: 'Hall', params: { mix: 0.4 } },
+      { deviceId: 'hall-reverb', preset: 'Hall', params: { mix: 0.4 } },
     ],
   },
   {
@@ -91,7 +96,7 @@ export const SINE_PRESETS: readonly FactoryPreset[] = [
     instrument: SINE,
     effects: [
       { deviceId: 'tape-echo', preset: 'Three heads', params: { drive: 0.1, mix: 0.35 } },
-      { deviceId: 'dattorro', preset: 'Small plate', params: { mix: 0.3 } },
+      { deviceId: 'plate-reverb', preset: 'Small plate', params: { mix: 0.3 } },
     ],
   },
   {

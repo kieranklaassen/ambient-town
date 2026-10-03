@@ -7,16 +7,20 @@
 
 import { STOCK_WASM_DEVICES, compileWasm, isWasmDescriptor } from '@kieranklaassen/live-mix/dsp'
 
+import { currentDeviceId } from '@/audio/device-ids'
+
 const descriptors = new Map(STOCK_WASM_DEVICES.map((descriptor) => [descriptor.id, descriptor]))
 const warmed = new Set<string>()
 
 /** Makes one device's module ready: the pointer is on its row in a picker. */
 export function warmDevice(deviceId: string): void {
-  const descriptor = descriptors.get(deviceId)
-  if (!descriptor || !isWasmDescriptor(descriptor) || warmed.has(deviceId)) return
-  warmed.add(deviceId)
+  // A device named by the id it had before it was renamed is the same module.
+  const id = currentDeviceId(deviceId)
+  const descriptor = descriptors.get(id)
+  if (!descriptor || !isWasmDescriptor(descriptor) || warmed.has(id)) return
+  warmed.add(id)
   // A module that cannot be had now is asked for again when the device is made, which says so.
-  compileWasm(descriptor.definition.wasm()).catch(() => warmed.delete(deviceId))
+  compileWasm(descriptor.definition.wasm()).catch(() => warmed.delete(id))
 }
 
 /** How many modules are compiled in one spare moment. */

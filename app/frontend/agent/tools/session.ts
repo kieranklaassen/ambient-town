@@ -2,6 +2,7 @@
 // layout of the page, saving, and the sessions saved to the account.
 
 import { chordNames } from '@/audio/chords'
+import { currentPickKey } from '@/audio/device-ids'
 import { linkSenderLabel, parseLinkInputId } from '@/audio/link-receive'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { maxExportPasses } from '@/audio/passes'
@@ -679,9 +680,11 @@ export const sessionTools: AgentTool[] = [
       ['key', 'on'],
     ),
     run: async (args: { key: string; on: boolean }, host) => {
+      // A device named by an id it had before it was renamed is starred under the id of today, where its rows look.
+      const key = currentPickKey(args.key)
       // A star can always be taken off, even from something that has since gone.
-      if (args.on) checkPickKey(host, args.key)
-      host.picks.setStarred(args.key, args.on)
+      if (args.on) checkPickKey(host, key)
+      host.picks.setStarred(key, args.on)
       await host.settle()
       return describePicks(host)
     },

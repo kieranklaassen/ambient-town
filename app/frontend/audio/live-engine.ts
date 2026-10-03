@@ -8,7 +8,7 @@
 //   synth (InstrumentTrack) ──────────────────────┐
 //   brush tracks (one AudioTrack per sample,      │
 //     each with a level-automation insert)        │
-//     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → Dattorro plate → vibe stage → limiter → meter → destination
+//     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → plate reverb → vibe stage → limiter → meter → destination
 //   live input (LiveInputTrack) ──────────────────┤  (getUserMedia, monitoring through the same mix)
 //   sample audition (a sine core of its own) ─────┘
 //
@@ -102,9 +102,9 @@ import {
 } from '@kieranklaassen/live-mix/native'
 import {
   SAMPLE_DEVICE_IDS,
-  createDattorroReverb,
+  createPlateReverb,
   registerStockWasmDevices,
-  type DattorroReverb,
+  type PlateReverb,
   type WasmDeviceOptions,
 } from '@kieranklaassen/live-mix/dsp'
 
@@ -403,7 +403,7 @@ export type { ReverbParam }
 /** Device-loading overrides (tests pass compiled modules and a mock node factory). */
 export interface LiveEngineDeviceOptions {
   instrument?: WasmDeviceOptions<InstrumentParams>
-  plate?: Parameters<typeof createDattorroReverb>[1]
+  plate?: Parameters<typeof createPlateReverb>[1]
   /** Registry ids of the instruments that play the brush (default: the library's sample devices). */
   sampleInstruments?: ReadonlySet<string>
   /**
@@ -429,7 +429,7 @@ export class LiveEngine {
    * started from an empty one instead. Null when what was handed in plays.
    */
   readonly unplayable: string | null
-  readonly plate: DattorroReverb
+  readonly plate: PlateReverb
   /** Where a vibe's medium sits on the master, after the plate. */
   readonly vibeStage: VibeStage
   /** The filter the Tone dial of a performance moves, after the vibe's stage. At rest the mix goes straight across. */
@@ -518,7 +518,7 @@ export class LiveEngine {
     document: ScoreDocument,
     renderer: ScoreRenderer,
     unplayable: string | null,
-    plate: DattorroReverb,
+    plate: PlateReverb,
     vibeStage: VibeStage,
     toneStage: ToneStage,
     audition: InstrumentDevice,
@@ -622,7 +622,7 @@ export class LiveEngine {
     const [audition, plate] = await Promise.all([
       createInstrument(context, devices.instrument),
       // Made on the knobs the arrangement was saved with: there before the first sound, with nothing to glide from.
-      createDattorroReverb(context, { ...devices.plate, params: { ...reverbOf(document.score) } }),
+      createPlateReverb(context, { ...devices.plate, params: { ...reverbOf(document.score) } }),
     ])
     registerStockWasmDevices(engine.devices)
     // The sine core is an instrument like the library's: an arrangement names it.

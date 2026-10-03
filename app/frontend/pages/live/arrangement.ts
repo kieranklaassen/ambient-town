@@ -101,6 +101,7 @@ import {
   type SoundSpec,
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
+import { withCurrentIds } from '@/audio/device-ids'
 import {
   LIVE_CONTROLS,
   liveControl,
@@ -908,7 +909,8 @@ export class Arrangement {
   private readonly performEntry = new MetaEntry(PERFORM_META_KEY, normalisePerformSet)
 
   constructor(score: Score = createArrangementScore()) {
-    this.document = new ScoreDocument(score)
+    // A piece saved while a device went by another id opens on the id of today (`audio/device-ids.ts`).
+    this.document = new ScoreDocument(withCurrentIds(score))
     // The field is read at this document's tempo and length from here on
     // (`audio/tempo.ts`). The length can come back with an undo, so it is kept
     // up with every change, ahead of whoever else listens to the document.
@@ -1552,7 +1554,7 @@ export class Arrangement {
     this.takenBack = null
     this.tempoEdits = 0
     this.lengthBase = null
-    this.document.load(score)
+    this.document.load(withCurrentIds(score))
     // The field is read at the new document's tempo and length from here on.
     setFieldBars(barsOf(this.document.score))
     const bpm = tempoOf(this.document.score)

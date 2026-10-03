@@ -1,5 +1,7 @@
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
+import { currentPickKey } from '@/audio/device-ids'
+
 // What a person starred and what they picked lately, for the pickers' Starred
 // and Recent chips. Both are the person's own, kept like the colour scheme:
 // in the browser, not in the arrangement.
@@ -10,6 +12,10 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 // `sample:<id>` for a sample to paint with. A file from a local folder is
 // given a new id on every visit (a negative one), so it goes by its name:
 // `sample:local:<name>`.
+//
+// A device that was renamed keeps its stars: a key read from storage is moved
+// on to the device's id of today, and written back under it with the next
+// change.
 
 export const STARRED_STORAGE_KEY = 'ambient-live.starred'
 export const RECENT_STORAGE_KEY = 'ambient-live.recent'
@@ -25,7 +31,9 @@ export const sampleKey = (id: number, name = '') => (id < 0 ? `sample:local:${na
 function readList(storage: StorageLike | null, key: string): string[] {
   try {
     const parsed: unknown = JSON.parse(storage?.getItem(key) ?? '[]')
-    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === 'string') : []
+    if (!Array.isArray(parsed)) return []
+    // The same thing kept under two ids (one of them a former one) is kept once, where it first stood.
+    return [...new Set(parsed.filter((entry): entry is string => typeof entry === 'string').map(currentPickKey))]
   } catch {
     return []
   }

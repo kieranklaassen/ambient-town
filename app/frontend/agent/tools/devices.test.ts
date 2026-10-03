@@ -47,7 +47,7 @@ async function refused(host: AgentHost, name: string, args: unknown = {}): Promi
 const RAIN = { id: 7, name: 'Rain', url: '/rain.wav' }
 const SEA = { id: 8, name: 'Sea', url: '/sea.wav' }
 
-const STAND_INS = ['tape-echo', 'dattorro', 'stereo-widener', 'chorus', 'string-machine'] as const
+const STAND_INS = ['tape-echo', 'plate-reverb', 'stereo-widener', 'chorus', 'string-machine'] as const
 type StandInId = (typeof STAND_INS)[number]
 
 const engines: LiveEngine[] = []
@@ -166,9 +166,9 @@ describe('get_channel', () => {
   it('keeps the chains of two sounds apart', async () => {
     const { host } = await audioHost()
     await ok(host, 'add_effect', { channel: 'sound', soundId: RAIN.id, deviceId: 'tape-echo' })
-    await ok(host, 'add_effect', { channel: 'sound', soundId: SEA.id, deviceId: 'dattorro' })
+    await ok(host, 'add_effect', { channel: 'sound', soundId: SEA.id, deviceId: 'plate-reverb' })
     expect(await chainOf(host, { channel: 'sound', soundId: RAIN.id })).toEqual(['tape-echo'])
-    expect(await chainOf(host, { channel: 'sound', soundId: SEA.id })).toEqual(['dattorro'])
+    expect(await chainOf(host, { channel: 'sound', soundId: SEA.id })).toEqual(['plate-reverb'])
     expect((await ok(host, 'get_channel', { channel: 'sound', soundId: SEA.id })).sound).toEqual({
       soundId: SEA.id,
       name: 'Sea',
@@ -293,19 +293,19 @@ describe.each([MASTER, SOUND, INSTRUMENT, INPUT])('the effects on $title', ({ at
 
   it('add_effect puts an effect where index says, and last when index is past the end', async () => {
     const { host } = await audioHost()
-    await fill(host, at, 'tape-echo', 'dattorro')
+    await fill(host, at, 'tape-echo', 'plate-reverb')
     expect(deviceIds(await ok(host, 'add_effect', { ...at, deviceId: 'stereo-widener', index: 0 }))).toEqual([
       'stereo-widener',
       'tape-echo',
-      'dattorro',
+      'plate-reverb',
     ])
     const inside = await ok(host, 'add_effect', { ...at, deviceId: 'chorus', index: 2, params: { mix: 0.25 } })
-    expect(deviceIds(inside)).toEqual(['stereo-widener', 'tape-echo', 'chorus', 'dattorro'])
+    expect(deviceIds(inside)).toEqual(['stereo-widener', 'tape-echo', 'chorus', 'plate-reverb'])
     expect(inside.effects.map((effect: Result) => effect.index)).toEqual([0, 1, 2, 3])
     expect(inside.effects[2].params.mix).toBe(0.25)
     // A second one of a device that is already there is its own effect.
     const again = await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', index: 99, params: { mix: 1 } })
-    expect(deviceIds(again)).toEqual(['stereo-widener', 'tape-echo', 'chorus', 'dattorro', 'tape-echo'])
+    expect(deviceIds(again)).toEqual(['stereo-widener', 'tape-echo', 'chorus', 'plate-reverb', 'tape-echo'])
     expect(again.effects[1].params.mix).toBe(0.35)
     expect(again.effects[4].params.mix).toBe(1)
     expect(await chainOf(host, at)).toEqual(deviceIds(again))
@@ -441,28 +441,28 @@ describe.each([MASTER, SOUND, INSTRUMENT, INPUT])('the effects on $title', ({ at
   it('move_effect moves an effect to another place and the others close up', async () => {
     const { host, engine } = await audioHost()
     await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', params: { mix: 0.6 }, bypass: true })
-    await fill(host, at, 'dattorro', 'stereo-widener')
+    await fill(host, at, 'plate-reverb', 'stereo-widener')
 
     const toEnd = await ok(host, 'move_effect', { ...at, index: 0, toIndex: 2 })
     expect(toEnd.channel).toBe(at.channel)
-    expect(deviceIds(toEnd)).toEqual(['dattorro', 'stereo-widener', 'tape-echo'])
+    expect(deviceIds(toEnd)).toEqual(['plate-reverb', 'stereo-widener', 'tape-echo'])
     expect(toEnd.effects.map((effect: Result) => effect.index)).toEqual([0, 1, 2])
     // It is the same effect in its new place: switched off, knobs as they were.
     expect(toEnd.effects[2]).toMatchObject({ bypass: true, params: { ...TAPE_ECHO_DEFAULTS, mix: 0.6 } })
-    expect(engine.effectIds(at.channel, at.soundId ?? null)).toEqual(['dattorro', 'stereo-widener', 'tape-echo'])
+    expect(engine.effectIds(at.channel, at.soundId ?? null)).toEqual(['plate-reverb', 'stereo-widener', 'tape-echo'])
 
     expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 2, toIndex: 0 }))).toEqual([
       'tape-echo',
-      'dattorro',
+      'plate-reverb',
       'stereo-widener',
     ])
     expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 0, toIndex: 1 }))).toEqual([
-      'dattorro',
+      'plate-reverb',
       'tape-echo',
       'stereo-widener',
     ])
     expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 2, toIndex: 1 }))).toEqual([
-      'dattorro',
+      'plate-reverb',
       'stereo-widener',
       'tape-echo',
     ])
@@ -470,30 +470,30 @@ describe.each([MASTER, SOUND, INSTRUMENT, INPUT])('the effects on $title', ({ at
     expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 0, toIndex: 9 }))).toEqual([
       'stereo-widener',
       'tape-echo',
-      'dattorro',
+      'plate-reverb',
     ])
     expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 1, toIndex: 1 }))).toEqual([
       'stereo-widener',
       'tape-echo',
-      'dattorro',
+      'plate-reverb',
     ])
     expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 2, toIndex: 7 }))).toEqual([
       'stereo-widener',
       'tape-echo',
-      'dattorro',
+      'plate-reverb',
     ])
     const settled = await ok(host, 'get_channel', at)
-    expect(deviceIds(settled)).toEqual(['stereo-widener', 'tape-echo', 'dattorro'])
+    expect(deviceIds(settled)).toEqual(['stereo-widener', 'tape-echo', 'plate-reverb'])
     expect(settled.effects[1]).toMatchObject({ bypass: true, params: { mix: 0.6 } })
   })
 
   it('remove_effect takes one effect off and says which', async () => {
     const { host, engine } = await audioHost()
-    await fill(host, at, 'tape-echo', 'dattorro')
+    await fill(host, at, 'tape-echo', 'plate-reverb')
     await ok(host, 'add_effect', { ...at, deviceId: 'stereo-widener', params: { width: 0.9 } })
 
     const removed = await ok(host, 'remove_effect', { ...at, index: 1 })
-    expect(removed.removed).toBe('dattorro')
+    expect(removed.removed).toBe('plate-reverb')
     expect(removed.channel).toBe(at.channel)
     expect(deviceIds(removed)).toEqual(['tape-echo', 'stereo-widener'])
     expect(removed.effects[1]).toMatchObject({ index: 1, params: { width: 0.9 } })
@@ -515,7 +515,7 @@ describe.each([MASTER, SOUND, INSTRUMENT, INPUT])('the effects on $title', ({ at
     for (const [name, rest] of edits) {
       expect(await refused(host, name, { ...at, ...rest, index: 0 }), name).toBe('That channel has no effects.')
     }
-    await fill(host, at, 'tape-echo', 'dattorro', 'stereo-widener')
+    await fill(host, at, 'tape-echo', 'plate-reverb', 'stereo-widener')
     for (const [name, rest] of edits) {
       expect(await refused(host, name, { ...at, ...rest, index: 3 }), name).toBe(
         'There is no effect 3: the chain has 3 (0 to 2).',
@@ -531,7 +531,7 @@ describe.each([MASTER, SOUND, INSTRUMENT, INPUT])('the effects on $title', ({ at
       'Those arguments do not fit move_effect: toIndex is required.',
     )
     const after = await ok(host, 'get_channel', at)
-    expect(deviceIds(after)).toEqual(['tape-echo', 'dattorro', 'stereo-widener'])
+    expect(deviceIds(after)).toEqual(['tape-echo', 'plate-reverb', 'stereo-widener'])
     expect(after.effects.every((effect: Result) => effect.bypass === false)).toBe(true)
   })
 })
@@ -578,29 +578,29 @@ describe.each([MASTER, SOUND])('undoing effect edits on $title', ({ at }) => {
 
   it('an edit straight after undo or redo is made to the chain as the arrangement now has it', async () => {
     const { host } = await audioHost()
-    await fill(host, at, 'tape-echo', 'dattorro', 'stereo-widener')
+    await fill(host, at, 'tape-echo', 'plate-reverb', 'stereo-widener')
     await ok(host, 'move_effect', { ...at, index: 0, toIndex: 2 })
     // The move is taken back, so the echo is first again: that is the one removed.
     await ok(host, 'undo')
     const removed = await ok(host, 'remove_effect', { ...at, index: 0 })
     expect(removed.removed).toBe('tape-echo')
-    expect(deviceIds(removed)).toEqual(['dattorro', 'stereo-widener'])
+    expect(deviceIds(removed)).toEqual(['plate-reverb', 'stereo-widener'])
 
     // Back to the echo and the plate, then the widener again: it is there to be switched off.
     await ok(host, 'undo', { steps: 2 })
     await ok(host, 'redo')
     const off = await ok(host, 'update_effect', { ...at, index: 2, bypass: true })
-    expect(deviceIds(off)).toEqual(['tape-echo', 'dattorro', 'stereo-widener'])
+    expect(deviceIds(off)).toEqual(['tape-echo', 'plate-reverb', 'stereo-widener'])
     expect(off.effects.map((effect: Result) => effect.bypass)).toEqual([false, false, true])
 
     await ok(host, 'undo', { steps: 2 })
     const added = await ok(host, 'add_effect', { ...at, deviceId: 'chorus', index: 1 })
-    expect(deviceIds(added)).toEqual(['tape-echo', 'chorus', 'dattorro'])
+    expect(deviceIds(added)).toEqual(['tape-echo', 'chorus', 'plate-reverb'])
   })
 
   it('a move to where the effect already is, and a refused edit, leave nothing to undo', async () => {
     const { host } = await audioHost()
-    await fill(host, at, 'tape-echo', 'dattorro')
+    await fill(host, at, 'tape-echo', 'plate-reverb')
     await ok(host, 'undo', { steps: 2 })
     const start = (await ok(host, 'get_state')).timeline.canUndo
     await ok(host, 'redo', { steps: 2 })
@@ -648,7 +648,7 @@ describe('effect edits on the instrument', () => {
 
   it('are on the undo history, each one a step', async () => {
     const { host } = await audioHost()
-    await fill(host, at, 'tape-echo', 'dattorro')
+    await fill(host, at, 'tape-echo', 'plate-reverb')
     await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.9 } })
     await ok(host, 'move_effect', { ...at, index: 0, toIndex: 1 })
     await ok(host, 'remove_effect', { ...at, index: 0 })
@@ -656,9 +656,9 @@ describe('effect edits on the instrument', () => {
     expect(await chainOf(host, at)).toEqual(['tape-echo'])
 
     await ok(host, 'undo')
-    expect(await chainOf(host, at)).toEqual(['dattorro', 'tape-echo'])
+    expect(await chainOf(host, at)).toEqual(['plate-reverb', 'tape-echo'])
     await ok(host, 'undo')
-    expect(await chainOf(host, at)).toEqual(['tape-echo', 'dattorro'])
+    expect(await chainOf(host, at)).toEqual(['tape-echo', 'plate-reverb'])
     await ok(host, 'undo')
     expect((await ok(host, 'get_channel', at)).effects[0].params.mix).toBe(TAPE_ECHO_DEFAULTS.mix)
     await ok(host, 'undo')
@@ -679,16 +679,16 @@ describe('effect edits on the instrument', () => {
 describe.each([INSTRUMENT, INPUT])('effect edits on $title', ({ at }) => {
   it('make one device for each effect and dispose it when it is removed', async () => {
     const { host, instances } = await audioHost()
-    await fill(host, at, 'tape-echo', 'dattorro', 'tape-echo')
+    await fill(host, at, 'tape-echo', 'plate-reverb', 'tape-echo')
     await ok(host, 'move_effect', { ...at, index: 2, toIndex: 0 })
     await ok(host, 'update_effect', { ...at, index: 0, bypass: true })
     // Moving and editing made no new device.
     expect(instances['tape-echo'].map((entry) => entry.disposed)).toEqual([false, false])
-    expect(instances.dattorro).toHaveLength(1)
+    expect(instances['plate-reverb']).toHaveLength(1)
     // The second echo is now first: that one goes.
     await ok(host, 'remove_effect', { ...at, index: 0 })
     expect(instances['tape-echo'].map((entry) => entry.disposed)).toEqual([false, true])
-    expect(instances.dattorro[0].disposed).toBe(false)
+    expect(instances['plate-reverb'][0].disposed).toBe(false)
   })
 })
 
@@ -697,7 +697,7 @@ describe('effect edits on the live input', () => {
 
   it('are on the undo history, one step each, and saved with the arrangement', async () => {
     const { host } = await audioHost()
-    await fill(host, at, 'tape-echo', 'dattorro')
+    await fill(host, at, 'tape-echo', 'plate-reverb')
     await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.9 } })
     await ok(host, 'move_effect', { ...at, index: 0, toIndex: 1 })
     await ok(host, 'remove_effect', { ...at, index: 0 })
@@ -708,9 +708,9 @@ describe('effect edits on the live input', () => {
 
     // The removal, the move, the turn and the two effects, newest first.
     await ok(host, 'undo')
-    expect(await chainOf(host, at)).toEqual(['dattorro', 'tape-echo'])
+    expect(await chainOf(host, at)).toEqual(['plate-reverb', 'tape-echo'])
     await ok(host, 'undo')
-    expect(await chainOf(host, at)).toEqual(['tape-echo', 'dattorro'])
+    expect(await chainOf(host, at)).toEqual(['tape-echo', 'plate-reverb'])
     await ok(host, 'undo')
     expect((await ok(host, 'get_channel', at)).effects[0].params.mix).not.toBe(0.9)
     await ok(host, 'undo')
@@ -725,21 +725,21 @@ describe('effect edits on the live input', () => {
 describe('effects across channels', () => {
   it('lists every channel\'s effects in get_state and get_mix', async () => {
     const { host } = await audioHost()
-    await fill(host, { channel: 'master' }, 'dattorro')
+    await fill(host, { channel: 'master' }, 'plate-reverb')
     await fill(host, { channel: 'instrument' }, 'chorus', 'tape-echo')
     await fill(host, { channel: 'input' }, 'stereo-widener')
     await fill(host, { channel: 'sound', soundId: RAIN.id }, 'tape-echo')
     expect((await ok(host, 'get_state')).devices.effects).toEqual({
       instrument: ['chorus', 'tape-echo'],
       input: ['stereo-widener'],
-      master: ['dattorro'],
+      master: ['plate-reverb'],
     })
     expect((await ok(host, 'get_mix')).sounds).toMatchObject([{ soundId: RAIN.id, effects: ['tape-echo'] }])
   })
 
   it('an effect is undone without touching another channel\'s, newest first', async () => {
     const { host } = await audioHost()
-    await fill(host, { channel: 'master' }, 'dattorro')
+    await fill(host, { channel: 'master' }, 'plate-reverb')
     await fill(host, { channel: 'sound', soundId: RAIN.id }, 'tape-echo')
     await fill(host, { channel: 'instrument' }, 'chorus')
     await fill(host, { channel: 'input' }, 'stereo-widener')
@@ -751,7 +751,7 @@ describe('effects across channels', () => {
     expect(await chainOf(host, { channel: 'sound', soundId: RAIN.id })).toEqual(['tape-echo'])
     await ok(host, 'undo')
     expect(await chainOf(host, { channel: 'sound', soundId: RAIN.id })).toEqual([])
-    expect(await chainOf(host, { channel: 'master' })).toEqual(['dattorro'])
+    expect(await chainOf(host, { channel: 'master' })).toEqual(['plate-reverb'])
     await ok(host, 'undo')
     expect(await chainOf(host, { channel: 'master' })).toEqual([])
   })

@@ -1,5 +1,5 @@
 // The graph the workstation runs on, built on the library's recording mocks
-// with the real committed engine.wasm and dattorro.wasm: proves the wiring
+// with the real committed engine.wasm and plate-reverb.wasm: proves the wiring
 // (synth + brush tracks → clips group → master 0.8 → plate → meter →
 // destination), that the synth track and the painted half follow the
 // arrangement's score document, the parameter routing, and that engine.wasm
@@ -53,7 +53,7 @@ import {
   type MockAudioWorkletNode,
 } from '@kieranklaassen/live-mix/testing'
 import {
-  DATTORRO_PARAMS,
+  PLATE_REVERB_PARAMS,
   SAMPLE_DEVICE_IDS,
   STOCK_WASM_DEVICES,
   type WorkletNodeFactory,
@@ -118,7 +118,7 @@ vi.mock('./take-recorder-processor?worker&url', () => ({ default: '/take-recorde
 
 const here = dirname(fileURLToPath(import.meta.url))
 let engineModule: WebAssembly.Module
-let dattorroModule: WebAssembly.Module
+let plateModule: WebAssembly.Module
 
 const mockNodeFactory: WorkletNodeFactory = (context, name, options) =>
   (context as unknown as MockAudioContext).createWorkletNode(
@@ -128,9 +128,9 @@ const mockNodeFactory: WorkletNodeFactory = (context, name, options) =>
 
 beforeAll(async () => {
   engineModule = await WebAssembly.compile(await readFile(join(here, 'engine.wasm')))
-  dattorroModule = await WebAssembly.compile(
+  plateModule = await WebAssembly.compile(
     await readFile(
-      join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm/dattorro.wasm'),
+      join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm/plate-reverb.wasm'),
     ),
   )
 })
@@ -146,7 +146,7 @@ async function build(
     asAudioContext(ctx) as AudioContext,
     {
       instrument: { wasm: engineModule, createNode: mockNodeFactory },
-      plate: { wasm: dattorroModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+      plate: { wasm: plateModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
       sampleInstruments,
       // Every arrangement has the master's limiter, and node cannot load its module.
       register: (devices) => {
@@ -273,8 +273,8 @@ describe('LiveEngine graph', () => {
     live.setReverbParam('decay', 0.9)
     live.setReverbParam('predelayMs', 40)
     expect(plateNode.port.posted.calls.map((c) => c[0])).toEqual([
-      { type: 'set-param', paramId: DATTORRO_PARAMS.decay.id, value: 0.9 },
-      { type: 'set-param', paramId: DATTORRO_PARAMS.predelayMs.id, value: 40 },
+      { type: 'set-param', paramId: PLATE_REVERB_PARAMS.decay.id, value: 0.9 },
+      { type: 'set-param', paramId: PLATE_REVERB_PARAMS.predelayMs.id, value: 40 },
     ])
     ctx.currentTime = 2
     live.setMasterGain(0.5)
@@ -3109,8 +3109,8 @@ describe('ControlSurface over the LiveEngine', () => {
     // CC 74 sets mix to 1 and decay to the knob's 0.99, as U27's ranges did.
     expect(surface.handle(cc(74, 127))).toMatchObject({ consumed: true })
     expect(setParams(plateNode)).toEqual([
-      { paramId: DATTORRO_PARAMS.mix.id, value: 1 },
-      { paramId: DATTORRO_PARAMS.decay.id, value: 0.99 },
+      { paramId: PLATE_REVERB_PARAMS.mix.id, value: 1 },
+      { paramId: PLATE_REVERB_PARAMS.decay.id, value: 0.99 },
     ])
     expect(live.plate.getParam('decay')).toBe(0.99)
     surface.handle(cc(74, 64))
@@ -3261,10 +3261,10 @@ describe('ControlSurface over the LiveEngine', () => {
     set('reverb.damping', 0.2)
     set('reverb.predelayMs', 10)
     expect(setParams(plateNode)).toEqual([
-      { paramId: DATTORRO_PARAMS.mix.id, value: 0.5 },
-      { paramId: DATTORRO_PARAMS.decay.id, value: 0.8 },
-      { paramId: DATTORRO_PARAMS.damping.id, value: 0.2 },
-      { paramId: DATTORRO_PARAMS.predelayMs.id, value: 10 },
+      { paramId: PLATE_REVERB_PARAMS.mix.id, value: 0.5 },
+      { paramId: PLATE_REVERB_PARAMS.decay.id, value: 0.8 },
+      { paramId: PLATE_REVERB_PARAMS.damping.id, value: 0.2 },
+      { paramId: PLATE_REVERB_PARAMS.predelayMs.id, value: 10 },
     ])
     // The plate follows the document as it changes; the strips take theirs when it is rendered.
     expect(reverbOf(live.document.score)).toEqual({ mix: 0.5, decay: 0.8, damping: 0.2, predelayMs: 10 })
@@ -3339,8 +3339,8 @@ describe('ControlSurface over the LiveEngine', () => {
     expect(ctx.gains[0].gain.lastEvent('setTargetAtTime')?.args[0]).toBe(DEFAULT_MASTER_GAIN)
     expect(live.plate.getParam('decay')).toBe(0.9)
     live.document.undo()
-    expect(live.plate.getParam('decay')).toBe(DATTORRO_PARAMS.decay.default)
-    expect(reverbOf(live.document.score).decay).toBe(DATTORRO_PARAMS.decay.default)
+    expect(live.plate.getParam('decay')).toBe(PLATE_REVERB_PARAMS.decay.default)
+    expect(reverbOf(live.document.score).decay).toBe(PLATE_REVERB_PARAMS.decay.default)
     expect(live.document.canUndo).toBe(false)
 
     live.document.redo()
@@ -3364,10 +3364,10 @@ describe('ControlSurface over the LiveEngine', () => {
     const made = plateNode.options?.processorOptions as { params: [number, number][] }
     expect(made.params).toEqual(
       expect.arrayContaining([
-        [DATTORRO_PARAMS.mix.id, 0.6],
-        [DATTORRO_PARAMS.decay.id, 0.9],
-        [DATTORRO_PARAMS.damping.id, DATTORRO_PARAMS.damping.default],
-        [DATTORRO_PARAMS.predelayMs.id, DATTORRO_PARAMS.predelayMs.default],
+        [PLATE_REVERB_PARAMS.mix.id, 0.6],
+        [PLATE_REVERB_PARAMS.decay.id, 0.9],
+        [PLATE_REVERB_PARAMS.damping.id, PLATE_REVERB_PARAMS.damping.default],
+        [PLATE_REVERB_PARAMS.predelayMs.id, PLATE_REVERB_PARAMS.predelayMs.default],
       ]),
     )
     expect(setParams(plateNode)).toEqual([])

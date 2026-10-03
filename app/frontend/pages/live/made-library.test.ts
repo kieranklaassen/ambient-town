@@ -60,7 +60,7 @@ function preset(id: string, name = id): MadePreset {
     category: 'pad',
     description: 'Strings in a hall.',
     instrument: { deviceId: 'string-machine' },
-    effects: [{ deviceId: 'zita-rev1', preset: 'Hall' }],
+    effects: [{ deviceId: 'hall-reverb', preset: 'Hall' }],
   }
 }
 
@@ -70,7 +70,7 @@ function chain(id: string, name = id): MadeChain {
     name,
     category: 'space',
     description: 'An echo into a plate.',
-    effects: [{ deviceId: 'tape-echo' }, { deviceId: 'dattorro', params: { mix: 0.4 } }],
+    effects: [{ deviceId: 'tape-echo' }, { deviceId: 'plate-reverb', params: { mix: 0.4 } }],
   }
 }
 

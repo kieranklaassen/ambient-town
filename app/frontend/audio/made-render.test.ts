@@ -90,7 +90,7 @@ describe('checkPatch', () => {
       checkPatch(
         patch({ deviceId: BUILT_IN_INSTRUMENT, params: { gain: 0.2 } }, [
           { deviceId: 'tape-echo', preset: 'Three heads', params: { mix: 0.35, time: 2000 } },
-          { deviceId: 'dattorro', preset: 'Small plate', bypass: true },
+          { deviceId: 'plate-reverb', preset: 'Small plate', bypass: true },
           { deviceId: 'stereo-widener' },
         ]),
       ),

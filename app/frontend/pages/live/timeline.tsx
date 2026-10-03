@@ -25,6 +25,15 @@ import {
 import { BEATS_PER_BAR, BEAT_SEC, FIELD_BARS, MAX_BARS, MIN_BARS, SNAP_SEC, TEMPO_BPM, barsLabel } from '@/audio/tempo'
 
 import DepthRuler from './depth-ruler'
+import {
+  fingerTapOver,
+  joinFingerTap,
+  liftFingerTap,
+  startFingerTap,
+  strayFingerTap,
+  type FingerTap,
+  type FingerTapAction,
+} from './finger-taps'
 import type { LanePlayhead } from './lane-playheads'
 import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
 import { dragSketches, formatShortcutKeys, isMacPlatform, shortcutLabel } from './keymap'
@@ -186,7 +195,20 @@ interface PenStroke {
   drawnAt: number
 }
 
+/** What a finger's press does once it is known to be alone: see the `wait` of `Gesture`. */
+type Waiting =
+  | { kind: 'paint'; region: SampleRegion; anchorSec: number; overId: string | null }
+  | { kind: 'keep'; proposalId: string }
+  | { kind: 'automate'; clipId: string; x: number; y: number; bounds: DOMRect }
+
 type Gesture =
+  /**
+   * A finger whose press would change the piece. It may be the first of two
+   * that pinch, or that tap to undo, so it changes nothing until it has moved,
+   * lifted, or been alone for as long as two take to land together: taken
+   * back, it leaves no step on the history and takes nothing from redo.
+   */
+  | { kind: 'wait'; pointerId: number; originX: number; originY: number; at: number; what: Waiting }
   | {
       kind: 'paint'
       pointerId: number
@@ -518,6 +540,11 @@ interface TimelineProps {
    * it is removed like any other.
    */
   onPaintTakeBack?: (clipId: string) => void
+  /**
+   * Fingers tapped the field together, as in a drawing app: two ask for undo,
+   * three for redo. Left out, a tap of two or three fingers does nothing.
+   */
+  onFingerTap?: (action: FingerTapAction) => void
   onErase: (clipId: string, fromSec: number, toSec: number) => void
   /** Everything changed between these two is one edit: a painted stroke, a drag, an erase. */
   onGestureStart: () => void
@@ -634,6 +661,7 @@ export default function Timeline({
   onOpenChain,
   onPerformPress,
   onPaintTakeBack,
+  onFingerTap,
   onErase,
   onGestureStart,
   onGestureEnd,
@@ -827,12 +855,15 @@ export default function Timeline({
    */
   function penTakesOver() {
     undoPinch()
+    // And they were no tap.
+    if (fingerTapRef.current) fingerTapRef.current.broken = true
     // Whatever held the view, or was left over from holding it, is the pen's own hand from here.
     for (const finger of fingersRef.current.values()) {
       if (finger.spent) finger.palm = true
     }
     const gesture = gestureRef.current
-    if (gesture?.kind === 'tap' || gesture?.kind === 'pan') {
+    if (gesture?.kind === 'tap' || gesture?.kind === 'pan' || gesture?.kind === 'wait') {
+      clearWaitTimer()
       palmsRef.current.add(gesture.pointerId)
       gestureRef.current = null
     }
@@ -847,6 +878,36 @@ export default function Timeline({
   // Fingers on the field, by pointer, and the two of them that hold the view.
   const fingersRef = useRef(new Map<number, Finger>())
   const pinchRef = useRef<Pinch | null>(null)
+  // Fingers that landed together and have not moved: lifted soon, they were a tap.
+  const fingerTapRef = useRef<FingerTap | null>(null)
+  const onFingerTapRef = useRef(onFingerTap)
+  onFingerTapRef.current = onFingerTap
+  const pencilRef = useRef(pencil)
+  pencilRef.current = pencil
+  // A finger's press that waits to see whether it is alone: when it has waited long enough.
+  const waitTimerRef = useRef<number | null>(null)
+  const aloneRef = useRef<(pointerId: number) => void>(() => {})
+
+  function clearWaitTimer() {
+    if (waitTimerRef.current === null) return
+    window.clearTimeout(waitTimerRef.current)
+    waitTimerRef.current = null
+  }
+  useEffect(() => clearWaitTimer, [])
+
+  /**
+   * A finger of a tap has gone. Once the last of them has, two that tapped
+   * undo and three redo. With the pencil on, touches beside a pen at work are
+   * its hand, and ask for nothing.
+   */
+  function fingerGone(pointerId: number, cancelled: boolean) {
+    const tap = fingerTapRef.current
+    if (!tap) return
+    const action = liftFingerTap(tap, pointerId, performance.now(), cancelled)
+    if (fingerTapOver(tap)) fingerTapRef.current = null
+    if (!action || (pencilRef.current && penWatch.seen && penWatch.atWork())) return
+    onFingerTapRef.current?.(action)
+  }
 
   /** The field lets go of the pointer that held it. */
   function letGoOfField(pointerId: number) {
@@ -861,14 +922,17 @@ export default function Timeline({
 
   /** A gesture that ends without being let go: what it had begun is undone, and what only happens on letting go does not. */
   function takeBackGesture(gesture: Gesture) {
-    if (gesture.kind === 'scratch') {
+    if (gesture.kind === 'wait') {
+      // It had done nothing yet, and now never will.
+      clearWaitTimer()
+    } else if (gesture.kind === 'scratch') {
       setEraseSpan(null)
       onGestureEnd()
     } else if (gesture.kind === 'paint') {
-      // The stroke it had laid goes with it.
+      // The stroke it had laid goes with it, as if it had not been painted: it leaves no step behind.
       onPaintEnd()
-      onClipRemove(gesture.id)
       onGestureEnd()
+      ;(onPaintTakeBack ?? onClipRemove)(gesture.id)
     } else if (gesture.kind === 'automate') {
       // The point it added or moved: the stroke's line is as it was before the press.
       if (regionsRef.current.some((region) => region.id === gesture.clipId)) onClipChange(gesture.before)
@@ -938,6 +1002,8 @@ export default function Timeline({
     if (!pinch.begun) {
       if (!moved && Math.abs(gapPx - pinch.startGapPx) <= PINCH_SLOP_PX) return
       pinch.begun = true
+      // They hold the view from here: lifted, they were no tap.
+      if (fingerTapRef.current) fingerTapRef.current.broken = true
     }
     const next = pinchZoom(pinch.startZoom, pinch.startGapPx, gapPx, zoomMax(bars))
     if (moved && !pinch.held && next > ZOOM_MIN) {
@@ -997,6 +1063,8 @@ export default function Timeline({
       spent: false,
     }
     fingers.set(event.pointerId, finger)
+    // Landing with two that may be a tap, it makes theirs a tap of three; landing any later, no tap at all.
+    if (fingerTapRef.current) joinFingerTap(fingerTapRef.current, event.pointerId, now)
     if (pinchRef.current) {
       // A third finger has nothing to hold.
       finger.spent = true
@@ -1011,6 +1079,8 @@ export default function Timeline({
     if (!first.spent && now - first.at > PINCH_LAND_MS) return
     const pinch = pinchOf(firstId, event.pointerId)
     if (!pinch) return
+    // Two that are both new to the field may be a tap; one that stayed down from a pinch before is not.
+    if (!first.spent) fingerTapRef.current = startFingerTap(first.at, firstId, event.pointerId)
     takeBack(firstId)
     pinchRef.current = pinch
     first.spent = true
@@ -1030,6 +1100,10 @@ export default function Timeline({
     if (!finger) return
     finger.x = event.clientX
     finger.y = event.clientY
+    if (fingerTapRef.current) {
+      const travelPx = Math.hypot(finger.x - finger.startX, finger.y - finger.startY)
+      strayFingerTap(fingerTapRef.current, event.pointerId, travelPx)
+    }
     if (!finger.spent) return
     event.stopPropagation()
     const pinch = pinchRef.current
@@ -1044,6 +1118,7 @@ export default function Timeline({
     const pinch = pinchRef.current
     if (pinch && (pinch.a === event.pointerId || pinch.b === event.pointerId)) pinchRef.current = null
     if (finger.spent) event.stopPropagation()
+    fingerGone(event.pointerId, event.type === 'pointercancel')
   }
 
   // A finger that lifts where the room does not hear it (the stroke under it
@@ -1059,6 +1134,11 @@ export default function Timeline({
         fingersRef.current.delete(id)
         const pinch = pinchRef.current
         if (pinch && (pinch.a === id || pinch.b === id)) pinchRef.current = null
+        // Not heard where it lifted, it is no finger of a tap either.
+        const tap = fingerTapRef.current
+        if (!tap) return
+        liftFingerTap(tap, id, performance.now(), true)
+        if (fingerTapOver(tap)) fingerTapRef.current = null
       })
     }
     window.addEventListener('pointerup', lifted, true)
@@ -1406,6 +1486,121 @@ export default function Timeline({
     onDropSample(payload, snapSec(at.sec), paintRow(at.y, rows, rowPx))
   }
 
+  /** The brush comes down and lays its stroke. `sounding` while the pointer is still down: the brush is heard as long as it is held. */
+  function beginPaint(
+    pointerId: number,
+    region: SampleRegion,
+    press: { anchorSec: number; originX: number; originY: number; at: number; overId: string | null; pen: PenStroke | null },
+    sounding: boolean,
+  ) {
+    onFollowHold('edit')
+    gestureRef.current = { kind: 'paint', pointerId, id: region.id, ...press, moved: false }
+    onGestureStart()
+    onClipAdd(region)
+    onSelect(region.id)
+    if (sounding) onPaintStart(region.sampleId)
+  }
+
+  /** The brush on a ghost keeps it, and every other ghost the drag passes over. */
+  function beginKeep(pointerId: number, proposalId: string) {
+    onFollowHold('edit')
+    gestureRef.current = { kind: 'keep', pointerId }
+    onGestureStart()
+    onProposalKeep?.(proposalId)
+  }
+
+  /**
+   * The automate tool on a stroke: it takes the point that is there, or adds
+   * one, and with Alt takes one away. True when it has hold of a point.
+   */
+  function beginAutomate(
+    pointerId: number,
+    clipId: string,
+    press: { x: number; y: number; bounds: DOMRect; originX: number; originY: number; altKey: boolean },
+  ): boolean {
+    const clip = regionsRef.current.find((region) => region.id === clipId)
+    if (!clip) return false
+    const { x, y, bounds } = press
+    onFollowHold('edit')
+    onSelect(clip.id)
+    const existing = automationNodeAt(clip, x, y, bounds.width, bounds.height)
+    if (existing >= 0 && press.altKey) {
+      onClipChange(removeAutomationPoint(clip, existing))
+      return false
+    }
+    // A node added and then dragged into place is one edit.
+    onGestureStart()
+    const grab = automationAt(x, y, bounds.width, bounds.height)
+    let index = existing
+    let origin = clip.automation[existing]
+    if (index < 0) {
+      const added = addAutomationPoint(clip, grab[0], grab[1])
+      onClipChange(added.clip)
+      index = added.index
+      origin = added.clip.automation[index]
+    }
+    gestureRef.current = {
+      kind: 'automate',
+      pointerId,
+      clipId: clip.id,
+      before: clip,
+      index,
+      bounds,
+      origin,
+      grab,
+      originX: press.originX,
+      originY: press.originY,
+      moved: false,
+    }
+    showHover({ clipId: clip.id, part: 'point', node: index, ghost: null })
+    return true
+  }
+
+  /** A finger's press waits: the field has the pointer, and nothing else has happened yet. */
+  function waitAlone(event: ReactPointerEvent<HTMLElement>, what: Waiting) {
+    capture(event)
+    event.preventDefault()
+    clearWaitTimer()
+    const pointerId = event.pointerId
+    gestureRef.current = {
+      kind: 'wait',
+      pointerId,
+      originX: event.clientX,
+      originY: event.clientY,
+      at: performance.now(),
+      what,
+    }
+    waitTimerRef.current = window.setTimeout(() => {
+      waitTimerRef.current = null
+      aloneRef.current(pointerId)
+    }, PINCH_LAND_MS)
+  }
+
+  /**
+   * The finger that waited was alone: its press goes ahead, as a mouse's does
+   * at once. `held` while it is still down. Lifted, it was a tap, and the
+   * brush lays its stroke without sounding.
+   */
+  function beginWaiting(gesture: Extract<Gesture, { kind: 'wait' }>, held: boolean) {
+    clearWaitTimer()
+    gestureRef.current = null
+    const { pointerId, originX, originY, at, what } = gesture
+    if (what.kind === 'paint') {
+      beginPaint(pointerId, what.region, { anchorSec: what.anchorSec, originX, originY, at, overId: what.overId, pen: null }, held)
+    } else if (what.kind === 'keep') {
+      beginKeep(pointerId, what.proposalId)
+    } else {
+      beginAutomate(pointerId, what.clipId, { x: what.x, y: what.y, bounds: what.bounds, originX, originY, altKey: false })
+    }
+    // The pointer was the field's while it waited: with nothing begun after all, the field lets go of it.
+    if (!gestureRef.current) letGoOfField(pointerId)
+  }
+  // The timer calls the field as it is now, not as it was when the finger landed.
+  aloneRef.current = (pointerId) => {
+    const gesture = gestureRef.current
+    if (gesture?.kind === 'wait' && gesture.pointerId === pointerId) beginWaiting(gesture, true)
+  }
+
   function handleFieldPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     const kind = pointerKind(event)
     lastKindRef.current = kind
@@ -1500,56 +1695,30 @@ export default function Timeline({
     // The brush on a ghost keeps it, and every other ghost the drag passes
     // over; it lays down no paint of its own, and needs no sound picked.
     if (tool === 'paint' && proposed) {
-      onFollowHold('edit')
+      if (kind === 'touch') {
+        waitAlone(event, { kind: 'keep', proposalId: proposed.id })
+        return
+      }
       capture(event)
       event.preventDefault()
-      gestureRef.current = { kind: 'keep', pointerId: event.pointerId }
-      onGestureStart()
-      onProposalKeep?.(proposed.id)
+      beginKeep(event.pointerId, proposed.id)
       return
     }
 
     if (tool === 'automate') {
       if (!pressed) return
-      const clip = regionsRef.current.find((region) => region.id === pressed.id)
-      if (!clip) return
-      onFollowHold('edit')
+      if (!regionsRef.current.some((region) => region.id === pressed.id)) return
       const bounds = pressed.element.getBoundingClientRect()
       const x = event.clientX - bounds.left
       const y = event.clientY - bounds.top
-      onSelect(clip.id)
-      const existing = automationNodeAt(clip, x, y, bounds.width, bounds.height)
-      if (existing >= 0 && event.altKey) {
-        onClipChange(removeAutomationPoint(clip, existing))
+      if (kind === 'touch') {
+        waitAlone(event, { kind: 'automate', clipId: pressed.id, x, y, bounds })
         return
       }
-      // A node added and then dragged into place is one edit.
-      onGestureStart()
-      const grab = automationAt(x, y, bounds.width, bounds.height)
-      let index = existing
-      let origin = clip.automation[existing]
-      if (index < 0) {
-        const added = addAutomationPoint(clip, grab[0], grab[1])
-        onClipChange(added.clip)
-        index = added.index
-        origin = added.clip.automation[index]
-      }
+      const press = { x, y, bounds, originX: event.clientX, originY: event.clientY, altKey: event.altKey }
+      if (!beginAutomate(event.pointerId, pressed.id, press)) return
       capture(event)
       event.preventDefault()
-      gestureRef.current = {
-        kind: 'automate',
-        pointerId: event.pointerId,
-        clipId: clip.id,
-        before: clip,
-        index,
-        bounds,
-        origin,
-        grab,
-        originX: event.clientX,
-        originY: event.clientY,
-        moved: false,
-      }
-      showHover({ clipId: clip.id, part: 'point', node: index, ghost: null })
       return
     }
 
@@ -1558,9 +1727,6 @@ export default function Timeline({
     if (pressed && tool === 'select') return
 
     if (tool === 'paint' && brush) {
-      onFollowHold('edit')
-      capture(event)
-      event.preventDefault()
       const stepSec = dragSnapSec(event)
       const span = paintedSpan(at.sec, at.sec, stepSec)
       const info = sampleInfo.get(brush.sampleId)
@@ -1585,22 +1751,25 @@ export default function Timeline({
             }
           : null
       if (pen && event.pressure > 0) tracePressure(pen.trace, at.sec, event.pressure)
-      gestureRef.current = {
-        kind: 'paint',
-        pointerId: event.pointerId,
-        id: region.id,
-        anchorSec: at.sec,
-        originX: event.clientX,
-        originY: event.clientY,
-        at: performance.now(),
-        overId: pressed?.id ?? null,
-        moved: false,
-        pen,
+      if (kind === 'touch') {
+        waitAlone(event, { kind: 'paint', region, anchorSec: at.sec, overId: pressed?.id ?? null })
+        return
       }
-      onGestureStart()
-      onClipAdd(region)
-      onSelect(region.id)
-      onPaintStart(brush.sampleId)
+      capture(event)
+      event.preventDefault()
+      beginPaint(
+        event.pointerId,
+        region,
+        {
+          anchorSec: at.sec,
+          originX: event.clientX,
+          originY: event.clientY,
+          at: performance.now(),
+          overId: pressed?.id ?? null,
+          pen,
+        },
+        true,
+      )
       return
     }
 
@@ -1657,6 +1826,13 @@ export default function Timeline({
       showPlayed(over ? playedAt(playedRef.current, over.sec, over.row) : null)
     }
     if (!gesture || gesture.pointerId !== event.pointerId) return
+    if (gesture.kind === 'wait') {
+      // Within a tap's reach of where it landed it may still be one of two.
+      if (Math.hypot(event.clientX - gesture.originX, event.clientY - gesture.originY) <= TAP_SLOP_PX) return
+      // It is on its way somewhere: its press goes ahead, and the next move carries on from there.
+      beginWaiting(gesture, true)
+      return
+    }
     const at = locate(event)
     if (!at) return
 
@@ -1766,8 +1942,15 @@ export default function Timeline({
   function endFieldPointer(event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) {
     // A palm lifting: it was never heard.
     if (palmsRef.current.delete(event.pointerId)) return
-    const gesture = gestureRef.current
+    let gesture = gestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
+    // A finger that waited and has lifted was a tap: what its press does, it does now.
+    const tapped = gesture.kind === 'wait' && !cancelled ? gesture.what : null
+    if (gesture.kind === 'wait' && !cancelled) {
+      beginWaiting(gesture, false)
+      gesture = gestureRef.current
+      if (!gesture) return
+    }
     gestureRef.current = null
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
@@ -1776,7 +1959,7 @@ export default function Timeline({
       takeBackGesture(gesture)
       return
     }
-    if (gesture.kind === 'pan') return
+    if (gesture.kind === 'pan' || gesture.kind === 'wait') return
 
     if (gesture.kind === 'tap') {
       const wandered =
@@ -1829,7 +2012,11 @@ export default function Timeline({
 
     if (gesture.kind === 'paint') {
       onPaintEnd()
-      const painted = regionsRef.current.find((region) => region.id === gesture.id)
+      const paintedId = gesture.id
+      // Laid in this same moment, the field has not been told of the stroke yet.
+      const painted =
+        regionsRef.current.find((region) => region.id === paintedId) ??
+        (tapped?.kind === 'paint' ? tapped.region : undefined)
       // A stroke drawn with a pen keeps the level its pressure drew, to its last moment.
       if (gesture.pen && gesture.moved && painted) {
         const automation = pressureLevels(gesture.pen.trace, painted.startSec, painted.durationSec)
@@ -2101,6 +2288,7 @@ export default function Timeline({
                     'The brace along the top is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.',
                     `${formatShortcutKeys('Mod', isMacPlatform())} and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.`,
                     'On a touch screen two fingers on the field pinch to zoom and, moved together, carry the loop along; zoomed in, one finger dragged across the open field does the same.',
+                    'Two fingers tapped on the field undo, and three redo.',
                     startMarked && 'The triangle left behind marks where the playhead was last put.',
                   ),
                 )}
