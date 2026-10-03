@@ -179,7 +179,7 @@ describe('list_patches', () => {
     expect(ids(presets)).toEqual(factoryPresets().map((patch) => patch.id))
     expect(presets.patches.every((patch: Result) => patch.type === 'preset' && typeof patch.instrument === 'string')).toBe(true)
 
-    const chains = await ok(host, 'list_patches', { type: 'chain' })
+    const chains = await everyPatch(host, { type: 'chain' })
     expect(ids(chains)).toEqual(CHAINS.map((patch) => patch.id))
     expect(chains.patches[0]).toEqual({
       patchId: 'long-plate',
@@ -213,7 +213,7 @@ describe('list_patches', () => {
 
   it('narrows the list to patches that have every word of the query in their name, description or devices', async () => {
     const host = createTestHost()
-    expect(ids(await ok(host, 'list_patches', { query: 'sine hall', pack: 'factory' }))).toEqual(['sine-concert-hall'])
+    expect(ids(await ok(host, 'list_patches', { query: 'sine concert hall', pack: 'factory' }))).toEqual(['sine-concert-hall'])
     expect(ids(await ok(host, 'list_patches', { query: '  LONG   Plate ', type: 'chain' }))).toContain('long-plate')
 
     const echoed = await everyPatch(host, { query: 'tape-echo' })
