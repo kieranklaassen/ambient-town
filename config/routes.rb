@@ -5,6 +5,7 @@ Rails.application.routes.draw do
   resources :samples, only: %i[ create destroy ]
   resources :arrangements, only: %i[ index show create update destroy ]
   resources :takes, only: %i[ index show create ], param: :uid
+  resources :sound_files, only: %i[ index show create ], param: :uid
 
   namespace :agent do
     resources :turns, only: :create

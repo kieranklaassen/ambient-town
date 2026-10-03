@@ -21,7 +21,7 @@
 // audio file in it.
 
 import { isRecord, type SavedSession, type SavedTake } from './saved-sessions'
-import { soundFileExtension, type CarriedSoundFile, type SavedSoundFile } from './session-audio-files'
+import { soundFileEntry, type CarriedSoundFile, type SavedSoundFile } from './session-audio-files'
 import { ZipError, unzip, zipFiles, type ZipEntry } from './zip'
 
 /** What a session file's name ends in, without the dot. */
@@ -34,9 +34,7 @@ export const SESSION_FILE_VERSION = 1
 
 const MANIFEST = 'session.json'
 const audioEntry = (uid: string): string => `audio/${uid}.wav`
-/** Where an audio file goes: in a folder of its own, so one never lands on a take of the same uid. */
-const soundFileEntry = (sound: Pick<SavedSoundFile, 'uid' | 'name' | 'type'>): string =>
-  `audio/files/${sound.uid}.${soundFileExtension(sound)}`
+// An audio file goes in a folder of its own (`soundFileEntry`), so one never lands on a take of the same uid.
 
 /** What goes into a file: a saved session without the account's id and date for it. */
 export interface SessionToFile {

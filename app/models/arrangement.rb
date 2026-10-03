@@ -1,7 +1,8 @@
 # A session saved to the owner's account: the score document the page plays,
 # as the browser wrote it, the recipes of the sounds made in the app that it
-# uses, and which recorded takes it uses. The server keeps all three as they
-# are; of the takes it reads only the uid, which names a Take with the audio.
+# uses, which recorded takes it uses, and which audio files. The server keeps
+# all four as they are; of the takes and the files it reads only the uid,
+# which names a Take or a SoundFile with the audio.
 #
 # It can be open in more than one place: two browsers, the desktop app. Each
 # save counts up `lock_version`, and a save that says which count it started
@@ -18,9 +19,11 @@ class Arrangement < ApplicationRecord
   validate :score_must_be_a_document
   validate :made_must_be_a_list
   validate :takes_must_be_uploaded
+  validate :files_must_be_uploaded
 
-  # A take is kept for as long as a saved session names it.
+  # A take and a sound file are kept for as long as a saved session names them.
   after_commit -> { Take.prune(user) }, on: %i[ update destroy ]
+  after_commit -> { SoundFile.prune(user) }, on: %i[ update destroy ]
 
   scope :latest_first, -> { order(updated_at: :desc, id: :desc) }
   # The lists never need the documents, which can run to megabytes.
@@ -32,11 +35,15 @@ class Arrangement < ApplicationRecord
   end
 
   def document
-    summary.merge(score: score, made: made, takes: takes)
+    summary.merge(score: score, made: made, takes: takes, files: files)
   end
 
   def take_uids
     takes.is_a?(Array) ? takes.filter_map { |take| take["uid"] if take.is_a?(Hash) } : []
+  end
+
+  def file_uids
+    files.is_a?(Array) ? files.filter_map { |file| file["uid"] if file.is_a?(Hash) } : []
   end
 
   private
@@ -54,5 +61,13 @@ class Arrangement < ApplicationRecord
 
       missing = take_uids.uniq - user.takes.where(uid: take_uids).pluck(:uid)
       errors.add(:base, "The audio of #{missing.size} recorded #{'take'.pluralize(missing.size)} was not uploaded") if missing.any?
+    end
+
+    def files_must_be_uploaded
+      return errors.add(:files, "must be a list") unless files.is_a?(Array)
+      return errors.add(:files, "must each name a sound file") unless files.all? { |file| file.is_a?(Hash) && file["uid"].is_a?(String) }
+
+      missing = file_uids.uniq - user.sound_files.where(uid: file_uids).pluck(:uid)
+      errors.add(:base, "#{missing.size} audio #{'file'.pluralize(missing.size)} #{missing.size == 1 ? 'was' : 'were'} not uploaded") if missing.any?
     end
 end

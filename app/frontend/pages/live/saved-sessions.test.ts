@@ -231,8 +231,14 @@ describe('the Rails app, asked with fetch', () => {
     const listed = { id: 4, name: 'Rain study', updatedAt: '2026-10-02T03:40:00Z', revision: 2 }
 
     expect(await server.list()).toEqual([listed])
-    // Saved before sessions kept their takes: it has none.
-    expect(await server.open(4)).toEqual({ ...listed, score: { tracks: [] }, made: [{ sampleId: MADE }], takes: [] })
+    // Saved before sessions kept their takes and their audio files: it has none.
+    expect(await server.open(4)).toEqual({
+      ...listed,
+      score: { tracks: [] },
+      made: [{ sampleId: MADE }],
+      takes: [],
+      files: [],
+    })
     // Without an id it is a new saved session; with one, it is saved over.
     expect(await server.save({ name: 'Rain study', score: { tracks: [] }, made: [], takes: [] })).toEqual(listed)
     expect(
@@ -317,6 +323,50 @@ describe('the Rails app, asked with fetch', () => {
       status: 404,
       message: 'The audio of that take is not in your account.',
     })
+  })
+
+  it('lists the audio files the account has, uploads one as it is and fetches one as it was uploaded', async () => {
+    vi.stubGlobal('document', { querySelector: () => ({ content: 'token-1' }) })
+    const mp3 = Uint8Array.from([0x49, 0x44, 0x33, 64, 128, 32])
+    const uid = '9f86d081884c7d659a2feaa0c55ad015'
+    const entry = { sampleId: -1, uid, name: 'drums/kick.mp3', type: 'audio/mpeg', file: `audio/files/${uid}.mp3` }
+    const summary = { id: 4, name: 'Rain study', updated_at: '2026-10-02T03:40:00Z', revision: 2 }
+    const { server, asked } = answering(
+      json({ sound_files: [uid, 7] }),
+      json({ uid }, 201),
+      new Response(mp3, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } }),
+      json({ error: "That sound's file is not in your account." }, 404),
+      json(summary),
+      json({ ...summary, score: { tracks: [] }, made: [], takes: [], files: [entry] }),
+    )
+
+    expect(await server.soundFiles()).toEqual([uid])
+    await server.uploadSoundFile(uid, new Blob([mp3], { type: 'audio/mpeg' }))
+    expect(`${asked[1].init.method} ${asked[1].path}`).toBe('POST /sound_files')
+    const form = asked[1].init.body as FormData
+    expect(form.get('uid')).toBe(uid)
+    const file = form.get('audio') as File
+    expect(file.type).toBe('audio/mpeg')
+    // Byte for byte: an MP3 stays an MP3.
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(mp3)
+
+    expect(new Uint8Array(await server.soundFile(uid))).toEqual(mp3)
+    expect(asked[2].path).toBe(`/sound_files/${uid}`)
+    await expect(server.soundFile('gone')).rejects.toMatchObject({ status: 404 })
+
+    // A saved session says which audio files it carries, and is read back saying so.
+    await server.save({ id: 4, name: 'Rain study', score: { tracks: [] }, made: [], takes: [], files: [entry] })
+    expect(JSON.parse(asked[4].init.body as string)).toMatchObject({ files: [entry] })
+    expect((await server.open(4)).files).toEqual([entry])
+  })
+
+  it('takes a server with no place for audio files to keep none', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const { server } = answering(new Response('<h1>Not found</h1>', { status: 404 }), json({ error: 'No.' }, 500))
+
+    expect(await server.soundFiles()).toBeNull()
+    // Any other refusal is a refusal.
+    await expect(server.soundFiles()).rejects.toMatchObject({ status: 500 })
   })
 
   it('refuses an answer that is not a saved session', async () => {

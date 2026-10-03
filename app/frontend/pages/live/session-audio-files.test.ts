@@ -20,14 +20,22 @@ import { MadeLibrary } from './made-library'
 import { fetchTakes, packSession, takesNamedBy, unpackSession } from './saved-sessions'
 import {
   adoptSoundFiles,
+  carriedBefore,
   decodeSoundFile,
+  fetchSoundFiles,
   isFileSampleId,
   isSavedSoundFile,
+  keepSoundFiles,
   readSoundFiles,
+  savedBefore,
+  soundFileEntry,
   soundFileExtension,
   soundFileType,
   soundFileUid,
   soundFilesIn,
+  soundsWithoutFile,
+  unreadSoundsNote,
+  type CarriedSoundFile,
   type SavedSoundFile,
 } from './session-audio-files'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
@@ -415,6 +423,21 @@ describe('bringing carried files in as takes', () => {
       ['hum', hum, takeUrl(hum)],
     ])
     expect(opened.snapshot.sounds[0]).toMatchObject({ sampleId: LOCAL, local: true })
+    // Which of the sounds it names are silent, and why: once each, and nothing of what it does not name.
+    expect(brought.unread).toEqual([
+      { name: 'drums/kick.wav', why: 'Unable to decode audio data', uid: 'kick-uid' },
+      { name: 'Rain', why: 'Its audio is not with the session', uid: 'not-there' },
+    ])
+  })
+
+  it('says that a file with no sound in it is one', async () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([kick()], 'Paint')
+    const file = fileOf(arrangement, [entry(LOCAL, 'kick-uid', 'drums/kick.wav')], { 'kick-uid': bytesOf(1) })
+    const silent = async (): Promise<PlanarAudio> => ({ sampleRate: 48_000, channels: [new Float32Array(0)] })
+    const brought = await adoptSoundFiles(file, memoryTakeShelf().shelf, silent)
+    expect(brought.unread).toEqual([{ name: 'drums/kick.wav', why: 'There is no sound in it', uid: 'kick-uid' }])
+    expect((await adoptSoundFiles(carried(), memoryTakeShelf().shelf, decodeBytes)).unread).toEqual([])
   })
 
   it('opens a session with nothing carried as it is', async () => {
@@ -491,5 +514,139 @@ describe('bringing carried files in as takes', () => {
     expect(mine.summaries.get(takeSampleId(1))).toMatchObject({ uid: 'hat-uid', name: 'hat.mp3' })
     expect(made.sound(MADE)?.source).toBe(takeSampleId(1))
     expect(opened.strokes.map((region) => region.sampleId)).toEqual([MADE])
+  })
+})
+
+describe('what the person is told of sounds that could not be read', () => {
+  it('is nothing when all could, and otherwise which and why in one line', () => {
+    expect(unreadSoundsNote([])).toBeNull()
+    expect(unreadSoundsNote([{ name: 'kick.m4a', why: 'This app cannot read “kick.m4a”: its kind of audio (AAC).' }])).toBe(
+      '“kick.m4a” is silent here: This app cannot read “kick.m4a”: its kind of audio (AAC).',
+    )
+    const many = ['a', 'b', 'c', 'd', 'e'].map((name) => ({ name, why: 'Its audio is not with the session' }))
+    expect(unreadSoundsNote(many)).toBe(
+      '5 sounds are silent here. “a”: Its audio is not with the session. “b”: Its audio is not with the session. “c”: Its audio is not with the session. And 2 more.',
+    )
+  })
+})
+
+describe('keeping the audio files in the account', () => {
+  const KICK = bytesOf(16, 8)
+  const RAIN = bytesOf(64, 128, 32)
+  const sounds = [
+    { sampleId: LOCAL, name: 'drums/kick.wav', url: '' },
+    { sampleId: LIBRARY, name: 'Rain', url: RAIN_URL },
+  ]
+  const read: CarriedSoundFile[] = [
+    { sampleId: LOCAL, uid: 'kick-uid', name: 'drums/kick.wav', type: 'audio/wav', bytes: KICK },
+    { sampleId: LIBRARY, uid: 'rain-uid', name: 'Rain', type: 'audio/mpeg', bytes: RAIN },
+  ]
+  const kickEntry = { sampleId: LOCAL, uid: 'kick-uid', name: 'drums/kick.wav', type: 'audio/wav', file: 'audio/files/kick-uid.wav' }
+  const rainEntry = { sampleId: LIBRARY, uid: 'rain-uid', name: 'Rain', type: 'audio/mpeg', file: 'audio/files/rain-uid.mp3' }
+
+  /** An account with these audio files in it. */
+  function account(has: Record<string, Uint8Array> = {}, keeps = true) {
+    const files = new Map(Object.entries(has))
+    const uploaded: { uid: string; type: string }[] = []
+    return {
+      files,
+      uploaded,
+      server: {
+        soundFiles: async () => (keeps ? [...files.keys()] : null),
+        uploadSoundFile: async (uid: string, file: Blob) => {
+          uploaded.push({ uid, type: file.type })
+          files.set(uid, new Uint8Array(await file.arrayBuffer()))
+        },
+        soundFile: async (uid: string) => {
+          const bytes = files.get(uid)
+          if (!bytes) throw new Error('That sound\'s file is not in your account.')
+          return bytes.slice().buffer
+        },
+      },
+    }
+  }
+
+  it('names a carried file by its uid and its extension', () => {
+    expect(soundFileEntry({ uid: 'rain-uid', name: 'Rain', type: 'audio/mpeg' })).toBe('audio/files/rain-uid.mp3')
+  })
+
+  it('uploads the ones the account lacks as they are, and says of each what a session file says', async () => {
+    const mine = account({ 'rain-uid': RAIN })
+    expect(await keepSoundFiles(mine.server, sounds, read)).toEqual([kickEntry, rainEntry])
+    expect(mine.uploaded).toEqual([{ uid: 'kick-uid', type: 'audio/wav' }])
+    expect(mine.files.get('kick-uid')).toEqual(KICK)
+  })
+
+  it('uploads one file once for two sounds of the same audio', async () => {
+    const mine = account()
+    const twice = [read[0], { ...read[0], sampleId: -2, name: 'drums/kick copy.wav' }]
+    const kept = await keepSoundFiles(mine.server, [sounds[0], { sampleId: -2, name: 'drums/kick copy.wav', url: '' }], twice)
+    expect(mine.uploaded).toHaveLength(1)
+    expect(kept?.map((file) => [file.sampleId, file.uid])).toEqual([
+      [LOCAL, 'kick-uid'],
+      [-2, 'kick-uid'],
+    ])
+  })
+
+  it('asks nothing of the account for a session with no such sounds', async () => {
+    const asked = vi.fn(async () => [])
+    expect(await keepSoundFiles({ soundFiles: asked, uploadSoundFile: vi.fn() }, [], [])).toEqual([])
+    expect(asked).not.toHaveBeenCalled()
+  })
+
+  it('answers null from a server that keeps no audio files, and uploads nothing', async () => {
+    const old = account({}, false)
+    expect(await keepSoundFiles(old.server, sounds, read)).toBeNull()
+    expect(old.uploaded).toEqual([])
+  })
+
+  it('keeps the file the account’s copy names for a sound that cannot be read now', async () => {
+    const mine = account({ 'kick-uid': KICK })
+    const before = vi.fn(async () => [kickEntry, { ...rainEntry, uid: 'gone-uid' }, 'stray'])
+    // Only the Library sound could be read.
+    expect(await keepSoundFiles(mine.server, sounds, [read[1]], before)).toEqual([rainEntry, kickEntry])
+    expect(before).toHaveBeenCalledTimes(1)
+
+    // Its copy is asked for only when a sound could not be read, and not at all when the account has no files.
+    before.mockClear()
+    await keepSoundFiles(mine.server, sounds, read, before)
+    await keepSoundFiles(account().server, [sounds[0]], [], before)
+    expect(before).not.toHaveBeenCalled()
+
+    // A copy that cannot be read costs the sound its file, not the save.
+    const failing = async () => {
+      throw new Error('The server could not be reached.')
+    }
+    expect(await keepSoundFiles(mine.server, sounds, [read[1]], failing)).toEqual([rainEntry])
+  })
+
+  it('knows a sound again by its number and its name together', () => {
+    const missing = soundsWithoutFile(sounds, [read[1]])
+    expect(missing).toEqual([sounds[0]])
+    expect(savedBefore(missing, [kickEntry, rainEntry])).toEqual([kickEntry])
+    // Another machine gave the number to a sound of its own.
+    expect(savedBefore(missing, [{ ...kickEntry, name: 'snare.wav' }])).toEqual([])
+    expect(savedBefore(missing, [null, 7, { sampleId: LOCAL }])).toEqual([])
+  })
+
+  it('takes from an earlier copy the bytes of a sound that cannot be read now', () => {
+    const earlier = {
+      files: [kickEntry, rainEntry],
+      soundFile: (uid: string) => (uid === 'kick-uid' ? KICK.slice().buffer : null),
+    }
+    expect(carriedBefore([sounds[0]], earlier)).toEqual([
+      { sampleId: LOCAL, uid: 'kick-uid', name: 'drums/kick.wav', type: 'audio/wav', bytes: KICK },
+    ])
+    // Named there, with no bytes to it: nothing to carry.
+    expect(carriedBefore([sounds[1]], earlier)).toEqual([])
+  })
+
+  it('fetches each file a saved session names once, and leaves out one that cannot be had', async () => {
+    const mine = account({ 'kick-uid': KICK })
+    const fetched = vi.spyOn(mine.server, 'soundFile')
+    const soundFile = await fetchSoundFiles(mine.server, [kickEntry, { ...kickEntry, sampleId: -2 }, rainEntry, 'stray'])
+    expect(fetched.mock.calls.map(([uid]) => uid)).toEqual(['kick-uid', 'rain-uid'])
+    expect(new Uint8Array(soundFile('kick-uid')!)).toEqual(KICK)
+    expect(soundFile('rain-uid')).toBeNull()
   })
 })

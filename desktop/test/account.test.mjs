@@ -16,7 +16,7 @@ const PASSWORD = 'made-up-password'
 
 /** A server that answers as the Rails app does for a device, and keeps what it was asked. */
 function standIn() {
-  const state = { tokens: new Set(), asked: [], arrangements: [{ id: 1, name: 'Dusk', updated_at: '2026-10-02T21:00:00Z', revision: 0 }], takes: new Map(), up: true }
+  const state = { tokens: new Set(), asked: [], arrangements: [{ id: 1, name: 'Dusk', updated_at: '2026-10-02T21:00:00Z', revision: 0 }], takes: new Map(), files: new Map(), up: true }
   let issued = 0
   const server = createServer(async (request, response) => {
     const chunks = []
@@ -61,6 +61,14 @@ function standIn() {
     }
     if (request.url === '/takes/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11') {
       return answer(200, Buffer.from([82, 73, 70, 70, 0, 255, 1]), 'audio/wav')
+    }
+    if (request.url === '/sound_files' && request.method === 'GET') return answer(200, { sound_files: [...state.files.keys()] })
+    if (request.url === '/sound_files' && request.method === 'POST') {
+      state.files.set('uploaded', body)
+      return answer(201, { uid: 'uploaded' })
+    }
+    if (request.url === '/sound_files/9f86d081884c7d659a2feaa0c55ad015') {
+      return answer(200, Buffer.from([0x49, 0x44, 0x33, 0, 255, 1]), 'application/octet-stream')
     }
     return answer(404, { error: 'That saved session is gone.' })
   })
@@ -251,7 +259,32 @@ describe('signed in', () => {
     assert.equal((await account.request({ method: 'POST', path: '/takes', form: { fields: {} } })).status, 422)
   })
 
-  it('asks for nothing but the saved sessions and their takes', async () => {
+  it('sends an audio file as it is, lists the ones the account has, and brings one back as bytes', async () => {
+    const uid = '9f86d081884c7d659a2feaa0c55ad015'
+    const mp3 = Uint8Array.from([0x49, 0x44, 0x33, 0, 13, 10, 255, 45, 45])
+    const sent = await account.request({
+      method: 'POST',
+      path: '/sound_files',
+      form: { fields: { uid }, file: { field: 'audio', name: uid, type: 'audio/mpeg', bytes: mp3 } },
+    })
+    assert.equal(sent.status, 201)
+    const [asked] = rails.state.asked
+    const form = await new Response(asked.body, { headers: { 'Content-Type': asked.headers['content-type'] } }).formData()
+    assert.equal(form.get('uid'), uid)
+    assert.equal(form.get('audio').type, 'audio/mpeg')
+    // Byte for byte: an MP3 stays an MP3.
+    assert.deepEqual(new Uint8Array(await form.get('audio').arrayBuffer()), mp3)
+
+    assert.deepEqual(text(await account.request({ method: 'GET', path: '/sound_files' })), { sound_files: ['uploaded'] })
+    const fetched = await account.request({ method: 'GET', path: `/sound_files/${uid}` })
+    assert.equal(fetched.type, 'application/octet-stream')
+    assert.deepEqual(fetched.body, Uint8Array.from([0x49, 0x44, 0x33, 0, 255, 1]))
+    // One the page worked out without a hash, and a second sound of the same audio kept as a take.
+    assert.equal((await account.request({ method: 'GET', path: '/sound_files/crc-0a1b2c3d-4f00' })).status, 404)
+    assert.equal((await account.request({ method: 'GET', path: `/takes/${uid}-2` })).status, 404)
+  })
+
+  it('asks for nothing but the saved sessions, their takes and their audio files', async () => {
     for (const [method, path] of [
       ['GET', '/'],
       ['GET', '/device'],
@@ -263,6 +296,10 @@ describe('signed in', () => {
       ['GET', '//elsewhere.example/arrangements'],
       ['PUT', '/arrangements/1'],
       ['GET', '/takes/../device'],
+      ['GET', '/sound_files/../device'],
+      ['GET', '/sound_files/9F86D081'],
+      ['DELETE', '/sound_files/9f86d081884c7d659a2feaa0c55ad015'],
+      ['GET', '/sound_files?x=1'],
       ['POST', '/soundcloud/uploads'],
       [undefined, undefined],
     ]) {

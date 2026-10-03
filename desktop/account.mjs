@@ -7,8 +7,8 @@
 // handed a token, which goes with every request from then on. The requests
 // are made here, in the shell, not in the page: the page says what it wants
 // (`request`), and never sees the token or picks the server. What it may ask
-// for is the short list below, the saved sessions and the audio of their
-// takes, and nothing else on that server.
+// for is the short list below, the saved sessions with the audio of their
+// takes and the audio files they use, and nothing else on that server.
 //
 // The token is kept in `account.json` in the app's own folder, readable by
 // the owner alone, as the agent's key is. It is not put in the system's
@@ -30,7 +30,7 @@ const LOOK_TIMEOUT_MS = 8000
 
 const NOT_SIGNED_IN = 'Sign in to save sessions and open them again.'
 
-/** What the page may ask the server for: the saved sessions and their takes. */
+/** What the page may ask the server for: the saved sessions, their takes and their audio files. */
 const ALLOWED = [
   ['GET', /^\/arrangements$/],
   ['POST', /^\/arrangements$/],
@@ -39,7 +39,10 @@ const ALLOWED = [
   ['DELETE', /^\/arrangements\/\d+$/],
   ['GET', /^\/takes$/],
   ['POST', /^\/takes$/],
-  ['GET', /^\/takes\/[0-9a-f-]{1,64}$/],
+  ['GET', /^\/takes\/[0-9a-z-]{1,64}$/],
+  ['GET', /^\/sound_files$/],
+  ['POST', /^\/sound_files$/],
+  ['GET', /^\/sound_files\/[0-9a-z-]{1,64}$/],
 ]
 
 const allowed = (method, path) =>

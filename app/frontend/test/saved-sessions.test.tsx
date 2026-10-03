@@ -56,9 +56,12 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
   const kept = new Map<number, SavedSession>()
   // The audio of takes, by uid, as it was uploaded.
   const audio = new Map<string, ArrayBuffer>()
+  // The audio files of Local and Library sounds, by uid, as they were uploaded.
+  const soundFiles = new Map<string, Uint8Array>()
   let lastId = 0
   let clock = 0
-  const state = { signedIn, down: false }
+  // `keepsSoundFiles` false is a server from before it kept audio files.
+  const state = { signedIn, down: false, keepsSoundFiles: true }
   const calls: string[] = []
 
   const reach = (call: string) => {
@@ -94,7 +97,7 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
       if (!saved) throw new ServerError('That saved session is gone.', 404)
       return JSON.parse(JSON.stringify(saved)) as SavedSession
     },
-    async save({ id, revision, name, score, made, takes }: SessionDraft) {
+    async save({ id, revision, name, score, made, takes, files = [] }: SessionDraft) {
       account(id === undefined ? 'create' : `update ${id}`)
       const before = id === undefined ? undefined : kept.get(id)
       if (id !== undefined && !before) throw new ServerError('That saved session is gone.', 404)
@@ -104,6 +107,8 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
       }
       const missing = takes.filter((take) => !audio.has(take.uid)).length
       if (missing > 0) throw new ServerError(`The audio of ${missing} recorded take was not uploaded`, 422)
+      const lacking = files.filter((file) => !soundFiles.has(file.uid)).length
+      if (lacking > 0) throw new ServerError(`${lacking} audio file was not uploaded`, 422)
       if ([...kept.values()].some((other) => other.name === name && other.id !== id)) {
         throw new ServerError('Name is already the name of a saved session', 422)
       }
@@ -115,6 +120,8 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
         score: JSON.parse(JSON.stringify(score)) as unknown,
         made: JSON.parse(JSON.stringify(made)) as unknown[],
         takes: JSON.parse(JSON.stringify(takes)) as unknown[],
+        // A save that says nothing of audio files leaves none behind.
+        files: JSON.parse(JSON.stringify(files)) as unknown[],
       }
       kept.set(saved.id, saved)
       return summary(saved)
@@ -137,8 +144,22 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
       if (!wav) throw new ServerError('The audio of that take is not in your account.', 404)
       return wav
     },
+    async soundFiles() {
+      account('files')
+      return state.keepsSoundFiles ? [...soundFiles.keys()] : null
+    },
+    async uploadSoundFile(uid, file) {
+      account(`upload file ${uid}`)
+      if (!soundFiles.has(uid)) soundFiles.set(uid, new Uint8Array(await file.arrayBuffer()))
+    },
+    async soundFile(uid) {
+      account(`fetch file ${uid}`)
+      const file = soundFiles.get(uid)
+      if (!file) throw new ServerError("That sound's file is not in your account.", 404)
+      return file.slice().buffer
+    },
   }
-  return { server, kept, audio, state, calls }
+  return { server, kept, audio, soundFiles, state, calls }
 }
 
 function stroke(id: string, sampleId = 7, url = '/rain.wav'): SampleRegion {
@@ -423,6 +444,7 @@ function setup({
             onSaveToAccount={saveToAccount}
           />
           {error && <span data-testid="session-error">{error}</span>}
+          {!error && sessions.note && <span data-testid="session-note">{sessions.note}</span>}
           {!menu && <SignInCell sessions={sessions} panel={panel} onPanelChange={setPanel} />}
         </header>
         <button type="button" data-testid="elsewhere">
@@ -475,6 +497,9 @@ async function refusal(doing: () => Promise<unknown>): Promise<Error> {
   if (!(caught instanceof Error)) throw new Error('it was not refused')
   return caught
 }
+
+/** The name on a row of the saved sessions, without when it was saved: a time today, a date on any other day. */
+const savedName = (row: HTMLElement) => row.children[1]?.textContent
 
 function type(testId: string, value: string) {
   fireEvent.change(screen.getByTestId(testId), { target: { value } })
@@ -945,7 +970,7 @@ describe('Open', () => {
     expect(calls.filter((call) => call === 'list')).toHaveLength(2)
 
     const rows = screen.getAllByTestId('saved-session-open')
-    expect(rows.map((row) => row.textContent?.replace(/\d.*$/, ''))).toEqual(['Two', 'One'])
+    expect(rows.map(savedName)).toEqual(['Two', 'One'])
 
     fireEvent.click(rows[1])
     await waitFor(() => expect(screen.queryByTestId('saved-sessions')).toBeNull())
@@ -1057,7 +1082,7 @@ describe('Open', () => {
     // The row that asks is not one of the list's rows, so the list is one row
     // long before the answer too: it is the asking row going that says it is done.
     await waitFor(() => expect(screen.queryByTestId('saved-session-ask')).toBeNull())
-    expect(screen.getAllByTestId('saved-session-open').map((row) => row.textContent?.replace(/\d.*$/, ''))).toEqual([
+    expect(screen.getAllByTestId('saved-session-open').map(savedName)).toEqual([
       'One',
     ])
     expect([...kept.keys()]).toEqual([1])
@@ -1187,7 +1212,8 @@ describe('recorded takes', () => {
     calls.length = 0
     act(() => writer.arrangement.commit([stroke('take', TAKE, takeUrl(TAKE)), stroke('rain')], 'Paint'))
     await act(async () => void (await writer.sessions.save()))
-    expect(calls).toEqual(['takes', 'update 1'])
+    // The Library sound's file cannot be had here, and the account has none to keep for it.
+    expect(calls).toEqual(['takes', 'files', 'update 1'])
   })
 
   it('come with the session into a browser that never recorded them', async () => {
@@ -1215,7 +1241,7 @@ describe('recorded takes', () => {
     calls.length = 0
     act(() => page.arrangement.commit([...page.arrangement.strokes, stroke('rain')], 'Paint'))
     await act(async () => void (await page.sessions.save()))
-    expect(calls).toEqual(['takes', 'update 1'])
+    expect(calls).toEqual(['takes', 'files', 'update 1'])
   })
 
   it('leave the session unsaved, and say why, when the audio cannot be uploaded', async () => {
@@ -1736,6 +1762,46 @@ describe('a session in a file, in the desktop app', () => {
       ])
       expect(page.arrangement.snapshot.sounds[0]).toMatchObject({ sampleId: LOCAL, local: true })
       expect([...mine.summaries.values()].map((take) => take.uid)).toEqual([uids.rain])
+      // It says which sound is silent, and why, in the decoder's own words.
+      expect(screen.getByTestId('session-note').textContent).toBe(
+        '“drums/kick.mp3” is silent here: Unable to decode audio data.',
+      )
+    })
+
+    it('says nothing when every file it carries could be read, and no longer once another session is on the field', async () => {
+      const { disk } = await savedWithBoth()
+      const page = setup({ files: disk.files, soundFiles: fakeSoundFiles({ undecodable: [MP3] }).host })
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.openFile()))
+      expect(page.sessions.note).toMatch(/^“drums\/kick.mp3” is silent here/)
+      act(() => page.sessions.startNew())
+      expect(page.sessions.note).toBeNull()
+      cleanup()
+
+      const whole = setup({ files: disk.files })
+      disk.pick(PLACE)
+      await act(async () => void (await whole.sessions.openFile()))
+      expect(whole.sessions.note).toBeNull()
+      expect(screen.queryByTestId('session-note')).toBeNull()
+    })
+
+    it('keeps in the file the audio of a sound that cannot be read, when the session is saved over it', async () => {
+      const { disk, uids } = await savedWithBoth()
+      // An app that cannot decode the MP3 and has no folder to read it from: the sound stays a Local one, silent.
+      const page = setup({ files: disk.files, soundFiles: fakeSoundFiles({ undecodable: [MP3] }).host })
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.openFile()))
+      act(() => page.arrangement.commit([...page.arrangement.strokes, stroke('later', takeSampleId(1), takeUrl(takeSampleId(1)))], 'Paint'))
+      await act(async () => void (await page.sessions.saveFile()))
+
+      // Only the file still had it, and it has it yet: an app that can read it plays it.
+      const entries = await unzip(disk.kept.get(PLACE)!)
+      expect(entries.get(`audio/files/${uids.kick}.mp3`)).toEqual(MP3)
+      const again = await readSessionFile(disk.kept.get(PLACE)!)
+      expect(again.files).toEqual([
+        { sampleId: LOCAL, uid: uids.kick, name: 'drums/kick.mp3', type: 'audio/mpeg', file: `audio/files/${uids.kick}.mp3` },
+      ])
+      expect(strokesOf(again.score)).toEqual(['kick', 'rain', 'rain-2', 'later'])
     })
 
     it('carries them as the takes they have become when the session is saved to a file again from there', async () => {
@@ -2251,6 +2317,64 @@ describe('a session in a file and in the account, in the desktop app', () => {
     expect(inAccount(account)).toHaveLength(2)
   })
 
+  it('gives the account at the next Save a first save it could not be given', async () => {
+    const { account, disk, page } = desktop()
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(page.sessions.current?.file).toBe(PLACE))
+
+    // Save to account, with the account out of reach: the file has it, and the account is owed it.
+    account.state.down = true
+    fireEvent.click(line('session-account-save'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ id: null, behind: true }))
+    expect(screen.getByTestId('session-error').textContent).toBe(
+      'Saved to its file. The account could not be reached: your account gets it at the next save.',
+    )
+    expect(account.kept.size).toBe(0)
+
+    // As the line said: the next Save, of the file, goes to the account too.
+    account.state.down = false
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ id: 1, behind: false, edited: false }))
+    expect(inAccount(account)).toEqual(['a', 'b'])
+    expect(await inFile(disk)).toEqual(['a', 'b'])
+  })
+
+  it('does not owe the account a save once the session is saved as another file', async () => {
+    const { account, disk, page } = desktop()
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(page.sessions.current?.file).toBe(PLACE))
+    account.state.down = true
+    fireEvent.click(line('session-account-save'))
+    await waitFor(() => expect(page.sessions.current?.behind).toBe(true))
+
+    account.state.down = false
+    disk.pick(OTHER)
+    await act(async () => void (await page.sessions.saveFile({ as: true })))
+    expect(page.sessions.current).toMatchObject({ id: null, file: OTHER, behind: false })
+    expect(account.kept.size).toBe(0)
+  })
+
+  it('drops the question about a newer save when the app is signed out', async () => {
+    const { account, page } = await kept()
+    await savedElsewhere(account)
+    act(() => page.arrangement.commit([stroke('a'), stroke('here')], 'Paint'))
+    await act(async () => void (await page.sessions.sync()))
+    expect(page.sessions.newer).not.toBeNull()
+
+    // Signed out while the panel asks: by the person, or by a sign-in the server has ended.
+    await act(async () => void (await page.sessions.signOut()))
+    await waitFor(() => expect(page.sessions.account).toBeNull())
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+  })
+
   it('saves to the file alone once signed out, and to both again after signing in', async () => {
     const { account, disk, page } = await kept()
     fireEvent.click(line('session-sign-out'))
@@ -2286,6 +2410,240 @@ describe('a session in a file and in the account, in the desktop app', () => {
     expect(screen.getByTestId('session-newer-open').getAttribute('data-lm-info')).toContain('are lost')
     expect(screen.getByTestId('session-newer-keep').getAttribute('data-lm-info')).toContain('over the account')
     expect(missing()).toEqual([])
+  })
+})
+
+describe('sounds that are audio files, in the account', () => {
+  const PLACE = '/music/Rain study.ambient'
+  const LOCAL = -1
+  const LIBRARY = 7
+  const MP3 = Uint8Array.from([0x49, 0x44, 0x33, 64, 128, 32])
+  const WAV = new Uint8Array(encodeWav(tone(0.25, -0.5, 0.125), { bitDepth: 32 }))
+  const mp3Audio = Float32Array.from([0x49, 0x44, 0x33, 64, 128, 32].map((byte) => byte / 256))
+  const kick = (): SampleRegion => ({
+    ...createSampleRegion({ sampleId: LOCAL, name: 'drums/kick.mp3', url: 'blob:kick', startSec: 1, sourceDurationSec: 2 }),
+    id: 'kick',
+  })
+  const at = { 'blob:kick': { bytes: MP3, type: 'audio/mpeg' }, '/rain.wav': { bytes: WAV, type: 'audio/x-wav' } }
+  /** A browser with the folder open and the server's library at hand. */
+  const withBoth = () => fakeSoundFiles({ at, listed: { [LOCAL]: { name: 'drums/kick.mp3', url: 'blob:kick' } } })
+
+  /** One machine paints with a Local and a Library sound and saves the session to the account. */
+  async function savedWithBoth(account = fakeServer()) {
+    const writer = setup({ server: account.server, account: OWNER, soundFiles: withBoth().host })
+    act(() => writer.arrangement.commit([kick(), stroke('rain'), stroke('rain-2')], 'Paint'))
+    await act(async () => void (await writer.sessions.save('Rain study')))
+    return { account, writer, uids: { kick: await soundFileUid(MP3), rain: await soundFileUid(WAV) } }
+  }
+
+  it('go to the account as they are with the session that uses them, once', async () => {
+    const { account, writer, uids } = await savedWithBoth()
+
+    expect(account.calls.filter((call) => call.startsWith('upload'))).toEqual([
+      `upload file ${uids.kick}`,
+      `upload file ${uids.rain}`,
+    ])
+    // The bytes that were read: the MP3 is still an MP3 there.
+    expect(account.soundFiles.get(uids.kick)).toEqual(MP3)
+    expect(account.soundFiles.get(uids.rain)).toEqual(WAV)
+    // What a session file says of them, the saved session says too.
+    expect(account.kept.get(1)?.files).toEqual([
+      { sampleId: LOCAL, uid: uids.kick, name: 'drums/kick.mp3', type: 'audio/mpeg', file: `audio/files/${uids.kick}.mp3` },
+      { sampleId: LIBRARY, uid: uids.rain, name: 'Rain', type: 'audio/x-wav', file: `audio/files/${uids.rain}.wav` },
+    ])
+    // The audio was there before the session that names it.
+    expect(account.calls.indexOf(`upload file ${uids.rain}`)).toBeLessThan(account.calls.indexOf('create'))
+
+    account.calls.length = 0
+    act(() => writer.arrangement.commit([...writer.arrangement.strokes, stroke('rain-3')], 'Paint'))
+    await act(async () => void (await writer.sessions.save()))
+    expect(account.calls).toEqual(['files', 'update 1'])
+    expect(account.kept.get(1)?.files).toHaveLength(2)
+  })
+
+  it('come with the session into an app that has neither the folder nor the library', async () => {
+    const { account, writer, uids } = await savedWithBoth()
+    writer.unmount()
+    cleanup()
+
+    const mine = memoryTakeShelf([{ number: 1, audio: tone(0.9) }], 'mine')
+    const elsewhere = fakeSoundFiles()
+    const page = setup({ server: account.server, account: OWNER, takes: mine.shelf, soundFiles: elsewhere.host, menu: true })
+    await settle()
+    account.calls.length = 0
+    const opened = await act(async () => page.sessions.open(1))
+
+    expect(account.calls).toEqual(['open 1', `fetch file ${uids.kick}`, `fetch file ${uids.rain}`])
+    expect(elsewhere.fetched).toEqual([])
+    // Kept here as takes, as the files of a session file are.
+    const [kickTake, rainTake] = [takeSampleId(2), takeSampleId(3)]
+    expect(mine.summaries.get(kickTake)).toMatchObject({ name: 'drums/kick.mp3', uid: uids.kick })
+    expect(mine.audio.get(kickTake)?.channels[0]).toEqual(mp3Audio)
+    expect(mine.audio.get(rainTake)?.channels[0]).toEqual(Float32Array.from([0.25, -0.5, 0.125]))
+    expect(page.arrangement.strokes.map((entry) => [entry.id, entry.sampleId, entry.url])).toEqual([
+      ['kick', kickTake, takeUrl(kickTake)],
+      ['rain', rainTake, takeUrl(rainTake)],
+      ['rain-2', rainTake, takeUrl(rainTake)],
+    ])
+    expect(opened).not.toHaveProperty('note')
+    expect(page.sessions.note).toBeNull()
+    expect(page.sessions.unsaved).toBe(false)
+
+    // Saved from here they go as the takes they have become, under the uids they came with.
+    account.calls.length = 0
+    act(() => page.arrangement.commit([...page.arrangement.strokes, stroke('later', kickTake, takeUrl(kickTake))], 'Paint'))
+    await act(async () => void (await page.sessions.save()))
+    expect(account.calls).toEqual(['takes', `upload ${uids.kick}`, `upload ${uids.rain}`, 'update 1'])
+    expect(account.kept.get(1)?.files).toEqual([])
+    expect(account.kept.get(1)?.takes).toMatchObject([{ uid: uids.kick }, { uid: uids.rain }])
+  })
+
+  it('leave a Library sound the page itself lists as the Library sound it is', async () => {
+    const { account, writer, uids } = await savedWithBoth()
+    writer.unmount()
+    cleanup()
+
+    // The Rails app in another browser: the same library, and no folder open.
+    const mine = memoryTakeShelf([], 'mine')
+    const hosted = fakeSoundFiles({ at, listed: { [LIBRARY]: { name: 'Rain', url: '/rain.wav' } } })
+    const page = setup({ server: account.server, account: OWNER, takes: mine.shelf, soundFiles: hosted.host })
+    await settle()
+    account.calls.length = 0
+    await act(async () => void (await page.sessions.open(1)))
+
+    expect(account.calls).toEqual(['open 1', `fetch file ${uids.kick}`])
+    const kickTake = takeSampleId(1)
+    expect(page.arrangement.strokes.map((entry) => [entry.id, entry.sampleId, entry.url])).toEqual([
+      ['kick', kickTake, takeUrl(kickTake)],
+      ['rain', LIBRARY, '/rain.wav'],
+      ['rain-2', LIBRARY, '/rain.wav'],
+    ])
+    expect(mine.summaries.size).toBe(1)
+  })
+
+  it('say which of them is silent where the session is opened, and why, and stay in the account at the next save', async () => {
+    const { account, writer, uids } = await savedWithBoth()
+    writer.unmount()
+    cleanup()
+
+    const page = setup({
+      server: account.server,
+      account: OWNER,
+      soundFiles: fakeSoundFiles({ undecodable: [MP3] }).host,
+    })
+    await settle()
+    const opened = await act(async () => page.sessions.open(1))
+    const said = '“drums/kick.mp3” is silent here: Unable to decode audio data.'
+    expect(opened.note).toBe(said)
+    expect(screen.getByTestId('session-note').textContent).toBe(said)
+    // The sound is still the session's, with nothing here to play it.
+    expect(page.arrangement.strokes.map((entry) => [entry.id, entry.sampleId])).toEqual([
+      ['kick', LOCAL],
+      ['rain', takeSampleId(1)],
+      ['rain-2', takeSampleId(1)],
+    ])
+
+    // Saved from here, the account keeps the file it has for it: a machine that can read it plays it.
+    act(() => page.arrangement.commit([...page.arrangement.strokes, stroke('later', takeSampleId(1), takeUrl(takeSampleId(1)))], 'Paint'))
+    await act(async () => void (await page.sessions.save()))
+    expect(page.sessions.note).toBeNull()
+    expect(account.kept.get(1)?.files).toEqual([
+      { sampleId: LOCAL, uid: uids.kick, name: 'drums/kick.mp3', type: 'audio/mpeg', file: `audio/files/${uids.kick}.mp3` },
+    ])
+    expect(account.soundFiles.get(uids.kick)).toEqual(MP3)
+  })
+
+  it('say that a file the account no longer has is not with the session', async () => {
+    const { account, writer, uids } = await savedWithBoth()
+    writer.unmount()
+    cleanup()
+    account.soundFiles.delete(uids.kick)
+
+    const page = setup({ server: account.server, account: OWNER })
+    await settle()
+    const opened = await act(async () => page.sessions.open(1))
+    expect(opened.note).toBe('“drums/kick.mp3” is silent here: Its audio is not with the session.')
+    expect(page.arrangement.strokes).toHaveLength(3)
+  })
+
+  it('are left out, and the session saved all the same, on a server that keeps no audio files', async () => {
+    const account = fakeServer()
+    account.state.keepsSoundFiles = false
+    await savedWithBoth(account)
+
+    expect(account.calls.filter((call) => call.startsWith('upload'))).toEqual([])
+    expect(account.kept.get(1)?.files).toEqual([])
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['kick', 'rain', 'rain-2'])
+    expect(screen.queryByTestId('session-error')).toBeNull()
+  })
+
+  it('leave the session unsaved, and say why, when a file cannot be uploaded', async () => {
+    const account = fakeServer()
+    const upload = vi.spyOn(account.server, 'uploadSoundFile').mockRejectedValue(new ServerError('Audio must be smaller than 200MB', 422))
+    const page = setup({ server: account.server, account: OWNER, soundFiles: withBoth().host })
+    act(() => page.arrangement.commit([kick()], 'Paint'))
+
+    const failure = await refusal(() => page.sessions.save('Rain study'))
+    expect(failure.message).toBe('Audio must be smaller than 200MB')
+    expect(upload).toHaveBeenCalledTimes(1)
+    expect(account.kept.size).toBe(0)
+    expect(page.sessions.current).toBeNull()
+  })
+
+  describe('in the desktop app, on a file as well', () => {
+    it('go to the file and to the account at one Save, each read once', async () => {
+      const account = fakeServer()
+      const disk = fakeDisk()
+      const sounds = withBoth()
+      const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true, soundFiles: sounds.host })
+      await settle()
+      act(() => page.arrangement.commit([kick(), stroke('rain')], 'Paint'))
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.saveFile({ account: true })))
+
+      const uids = { kick: await soundFileUid(MP3), rain: await soundFileUid(WAV) }
+      expect(sounds.fetched).toEqual(['blob:kick', '/rain.wav'])
+      expect((await readSessionFile(disk.kept.get(PLACE)!)).files).toMatchObject([{ uid: uids.kick }, { uid: uids.rain }])
+      expect(account.kept.get(1)?.files).toMatchObject([{ uid: uids.kick }, { uid: uids.rain }])
+      expect(account.soundFiles.get(uids.kick)).toEqual(MP3)
+    })
+
+    it('write the file with the audio the account sent for a sound that cannot be read here, when a newer save is picked up', async () => {
+      const account = fakeServer()
+      const disk = fakeDisk()
+      // This machine cannot decode the MP3.
+      const page = setup({
+        server: account.server,
+        files: disk.files,
+        account: OWNER,
+        menu: true,
+        soundFiles: fakeSoundFiles({ undecodable: [MP3] }).host,
+      })
+      await settle()
+      act(() => page.arrangement.commit([stroke('a', takeSampleId(9), takeUrl(takeSampleId(9)))], 'Paint'))
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.saveFile({ account: true })))
+      expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE })
+
+      // Saved from another machine with a Local MP3 in it.
+      const other = new Arrangement()
+      other.commit([kick()], 'Paint')
+      const uid = await soundFileUid(MP3)
+      await account.server.uploadSoundFile(uid, new Blob([MP3], { type: 'audio/mpeg' }))
+      await account.server.save({
+        id: 1,
+        revision: account.kept.get(1)!.revision ?? undefined,
+        name: 'Rain study',
+        ...packSession(other.serialize(), new MadeLibrary()),
+        files: [{ sampleId: LOCAL, uid, name: 'drums/kick.mp3', type: 'audio/mpeg', file: `audio/files/${uid}.mp3` }],
+      })
+
+      expect(await act(async () => page.sessions.sync({ pull: true }))).toBe('pulled')
+      await waitFor(() => expect(page.sessions.current?.edited).toBe(false))
+      expect(page.sessions.note).toBe('“drums/kick.mp3” is silent here: Unable to decode audio data.')
+      const entries = await unzip(disk.kept.get(PLACE)!)
+      expect(entries.get(`audio/files/${uid}.mp3`)).toEqual(MP3)
+    })
   })
 })
 

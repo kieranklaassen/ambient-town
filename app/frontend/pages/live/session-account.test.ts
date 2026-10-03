@@ -69,7 +69,7 @@ describe('the account, asked through the shell', () => {
     const server = desktopSessionServer(account)
 
     expect(await server.list()).toEqual([listed])
-    expect(await server.open(4)).toEqual({ ...listed, score: { tracks: [] }, made: [], takes: [] })
+    expect(await server.open(4)).toEqual({ ...listed, score: { tracks: [] }, made: [], takes: [], files: [] })
     expect(await server.save({ name: 'Rain study', score: { tracks: [] }, made: [], takes: [] })).toEqual(listed)
     expect(
       await server.save({ id: 4, revision: 2, name: 'Rain study', score: { tracks: [] }, made: [], takes: [] }),
@@ -112,6 +112,30 @@ describe('the account, asked through the shell', () => {
 
     expect([...new Uint8Array(await server.takeAudio('uid-2'))]).toEqual([...wav])
     expect(asked[2]).toMatchObject({ method: 'GET', path: '/takes/uid-2' })
+  })
+
+  it('sends an audio file as it is, reads one back, and takes an older server to keep none', async () => {
+    const mp3 = new Uint8Array([0x49, 0x44, 0x33, 64, 128, 32])
+    const uid = '9f86d081884c7d659a2feaa0c55ad015'
+    const { account, asked } = shell(
+      json({ sound_files: [uid] }),
+      json({ uid }, 201),
+      { status: 200, type: 'application/octet-stream', body: mp3 },
+      { status: 404, type: 'text/html', body: new Uint8Array() },
+    )
+    const server = desktopSessionServer(account)
+
+    expect(await server.soundFiles()).toEqual([uid])
+    await server.uploadSoundFile(uid, new Blob([mp3], { type: 'audio/mpeg' }))
+    expect(asked[1]).toMatchObject({ method: 'POST', path: '/sound_files' })
+    expect(asked[1].form?.fields).toEqual({ uid })
+    expect(asked[1].form?.file).toMatchObject({ field: 'audio', name: uid, type: 'audio/mpeg' })
+    expect([...asked[1].form!.file.bytes]).toEqual([...mp3])
+
+    expect([...new Uint8Array(await server.soundFile(uid))]).toEqual([...mp3])
+    expect(asked[2]).toMatchObject({ method: 'GET', path: `/sound_files/${uid}` })
+    // No such place on the server: it keeps no audio files, and the session is saved without them.
+    expect(await server.soundFiles()).toBeNull()
   })
 
   it('says what the server said when it refuses, and that it could not be reached when the shell got no answer', async () => {

@@ -179,12 +179,13 @@ the database, encrypted with keys derived from `secret_key_base`; change that
 and the owner connects again.
 
 A session saved with Save is on the server too: its score, the recipes of the
-sounds made in the app, and the audio of its takes. Signed in on another
-computer, Open has it. What is on the field between saves is kept by each
+sounds made in the app, the audio of its takes, and the audio files of the
+sounds it uses from a folder or the library, as they are (up to 200 MB each,
+in `storage/` with the rest). Signed in on another computer, Open has it. What is on the field between saves is kept by each
 browser in `localStorage` and is not sent anywhere. The desktop app saves to
 the same account once it is signed in: nothing is set up for it on the server,
-and the column that counts saves is added by the migration a deploy runs
-(`docs/cloud-sync.md`).
+and the column that counts saves and the table of audio files are added by the
+migrations a deploy runs (`docs/cloud-sync.md`).
 
 ## Answers that take a while
 

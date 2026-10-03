@@ -53,8 +53,11 @@ class ArrangementsController < ApplicationController
     end
 
     # Read as sent: params would drop the nulls from lists inside the score.
+    # A save that says nothing of audio files has none: one from an app that
+    # does not know of them must not leave another save's behind, to be taken
+    # for the files of sounds that happen to have the same numbers.
     def arrangement_params
-      sent.slice("name", "score", "made", "takes")
+      sent.slice("name", "score", "made", "takes").merge("files" => sent.fetch("files", []))
     end
 
     # The revision the device last saw of this session, when it says.
