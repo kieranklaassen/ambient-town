@@ -45,7 +45,7 @@ A page shown inside another page (the try-it page) has no viewport of its own. T
 - The Add effect list has no room on a phone for its list and its detail side by side: the detail goes under the list as the picked effect's name and the cell that adds it. A press on a row picks it, a press on that cell adds it.
 - A mixer strip's fader and its pan line take a press that lands just beside them (8px either side of a fader, the rest of its row for the pan line).
 - The shell keeps clear of the notch and the home bar (`env(safe-area-inset-*)`), does not zoom on a double tap or when a field takes the focus, and does not bounce when a list reaches its end.
-- Pen and finger on the paint field are in [pencil.md](pencil.md).
+- Pen and finger on the paint field are in [pencil.md](pencil.md). Two fingers tapped together on the field undo and three redo, as in a drawing app; a line says what was taken back.
 
 ## Sound on iOS
 

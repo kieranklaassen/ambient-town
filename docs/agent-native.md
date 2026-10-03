@@ -315,7 +315,7 @@ message.
 | Keep in time with Ableton Live and other Link apps: join and leave the session | Header transport, Link (the desktop app) | `set_link` | Ableton Link runs in the desktop app's plug-in host. A browser tab cannot reach the network Link uses: the cell is there and says so, and the tool reports "absent". |
 | Share play and stop with Link peers | Settings menu, Link (the desktop app) | `set_link` |  |
 | Send the master to Link peers as audio | Settings menu, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
-| Undo and redo | Header; Mod+Z, Mod+Shift+Z or Ctrl+Y; held, the keys step on; in focus mode, the bar under the field | `undo`, `redo` | One history, shared with the person: strokes, the piece, markers, every mixer strip, the master reverb, the instrument and every channel's effects. Not on it: the tempo, the scale lock, latch and computer-keys switches, mappings, the view. In a text field the keys are the field's own. |
+| Undo and redo | Header; Mod+Z, Mod+Shift+Z or Ctrl+Y; held, the keys step on; in focus mode, the bar under the field; on a touch screen two fingers tapped together on the field undo and three redo | `undo`, `redo` | One history, shared with the person: strokes, the piece, markers, every mixer strip, the master reverb, the instrument and every channel's effects. Not on it: the tempo, the scale lock, latch and computer-keys switches, mappings, the view. In a text field the keys are the field's own. |
 | Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 
 ### Sounds
