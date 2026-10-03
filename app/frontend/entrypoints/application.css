@@ -1859,6 +1859,19 @@
     max-inline-size: 100%;
   }
 
+  /* A chain of one effect names it on the line of its own name, and on a
+     line under it where the list is too narrow for both: the row is then
+     two cells, as a longer chain's is. */
+  .al-row__line--wraps {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+
+  .al-row__line--wraps > * {
+    block-size: 19px;
+    line-height: 19px;
+  }
+
   /* One effect of a chain, named on its row; the arrow between two is the
      chain's own, drawn narrower than in the bottom bar. */
   .al-step {
@@ -1878,6 +1891,13 @@
 @container (max-width: 179px) {
   .al-list__aside {
     display: none;
+  }
+
+  /* With nothing beside it, a name has the whole line. */
+  .al-list__name {
+    flex-shrink: 1;
+    min-inline-size: 0;
+    max-inline-size: none;
   }
 
   .al-row--tall {

@@ -255,10 +255,12 @@ function ListRow<T extends Patch>({
 }: ListRowProps<T>) {
   // A chain of two effects or more names them under its name, on a line of their own that runs on to another where the list is too narrow for them all.
   const tall = steps !== undefined && steps.length > 1
+  // A chain of one effect names it beside its own name, and under it where the list is too narrow for both.
+  const lone = steps !== undefined && steps.length === 1
   return (
     <li
       aria-current={where ? 'true' : undefined}
-      className={`group relative flex items-stretch border-b border-al-line text-[11px] ${tall ? 'al-row--tall' : 'h-5'} ${
+      className={`group relative flex items-stretch border-b border-al-line text-[11px] ${tall ? 'al-row--tall' : lone ? 'min-h-5' : 'h-5'} ${
         where ? LOADED_ROW : isPicked ? 'bg-al-raised' : 'hover:bg-al-raised'
       }`}
       data-testid={`${noun}-row`}
@@ -317,8 +319,9 @@ function ListRow<T extends Patch>({
           ),
         )}
       >
-        <span className="flex min-h-[19px] w-full flex-1 items-center gap-1 px-1.5">
-          <span className="max-w-[70%] shrink-0 truncate">
+        <span className={`flex min-h-[19px] w-full flex-1 items-center gap-x-1 px-1.5 ${lone ? 'al-row__line--wraps' : ''}`}>
+          {/* A name leaves room for the dim text beside it. A chain has none there, so its name has the line. */}
+          <span className={`al-list__name truncate ${steps ? 'min-w-0' : 'max-w-[70%] shrink-0'}`}>
             <Matched text={patch.name} query={filter} />
           </span>
           <span className="min-w-0 flex-1" />
