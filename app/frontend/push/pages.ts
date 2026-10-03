@@ -696,7 +696,7 @@ export class PushPages {
     if (stroke.automation && stroke.automation.length > 0) {
       top[3] = {
         label: 'Clear auto',
-        press: () => edit('Clear automation', ({ automation: _automation, ...rest }) => rest as SampleRegion),
+        press: () => edit('Clear automation', (now) => ({ ...now, automation: [] })),
         does: "Takes this stroke's drawn level curve away",
       }
     }

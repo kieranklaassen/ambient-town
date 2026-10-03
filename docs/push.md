@@ -204,8 +204,9 @@ seconds does it.
 
 A button that does one thing tapped and another held (**Delete**,
 **Duplicate**, **Fixed Length**) does the tapped thing only when it is let
-go within 0.6 seconds. Held longer and not used, it does nothing: a hand
-that hovered has not deleted a stroke.
+go within 0.6 seconds with nothing else pressed or turned meanwhile. Held
+longer, or with another button, a pad or an encoder used under it, it does
+nothing when let go: a hand that hovered has not deleted a stroke.
 
 Push 3 has no Browse button and Push 2 no Add, Swap, Capture, Sets, Save,
 Learn, Lock or Session display: every one of those has another way on the

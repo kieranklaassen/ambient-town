@@ -175,6 +175,34 @@ describe('the field on the pads', () => {
     expect(host.arrangement.strokes).toHaveLength(1)
   })
 
+  it('deletes nothing when something else was pressed while Delete was down, however short the hold', async () => {
+    const made = await rig()
+    const { push, host } = made
+    const keep = stroke(RAIN, 0, 8)
+    paint(made, keep)
+    host.select(keep.id)
+    // Another button: the hold was not a tap of Delete.
+    push.press('delete')
+    push.tap('play')
+    push.release('delete')
+    expect(host.arrangement.strokes.map((entry) => entry.id)).toEqual([keep.id])
+    push.tap('play')
+    // A turn of an encoder.
+    push.press('delete')
+    push.turn('tempo', 1)
+    push.release('delete')
+    expect(host.arrangement.strokes.map((entry) => entry.id)).toEqual([keep.id])
+    // A pad played as a note.
+    push.tap('note')
+    push.press('duplicate')
+    push.tapPad(0, 0)
+    push.release('duplicate')
+    expect(host.arrangement.strokes).toHaveLength(1)
+    // And by itself it is still a tap.
+    push.tap('delete')
+    expect(host.arrangement.strokes).toEqual([])
+  })
+
   it('duplicates the stroke under a pad while Duplicate is held', async () => {
     const made = await rig()
     const { push, host } = made

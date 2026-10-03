@@ -391,6 +391,11 @@ The repo has no packs to refine; these are the two judgments that would go in on
 `Blocked (needs human verify)` and stays so until a Push 3 is on the desk. Sixteen issues were fixed, fifteen
 with a regression test that failed before and passes after, one wording-only.
 
+After the run, the review bot on the pull request found two more, both real and both fixed with a test: a
+short hold of Delete, Duplicate or Fixed Length with another button pressed under it still did its tap on
+release (now anything pressed or turned under a hold makes it no tap), and Clear auto on the Stroke page left
+the stroke without its `automation` list where everything else expects an empty one.
+
 Automated suite, run once after the last fix and again after bringing `main` in: `npm run check` (TypeScript)
 clean; `npm test` passed, 5,014 tests in 207 files before the merge and 5,030 in 208 after. The Ruby tests were not run: the branch changes no Ruby. GitHub Actions starts no
 jobs on this repository, so these local runs are the record.

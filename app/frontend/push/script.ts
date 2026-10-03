@@ -385,6 +385,13 @@ export class PushScript {
   handle(event: PushEvent): void {
     const page = this.host.page()
     if (!page) return
+    // Whatever else is pressed or turned while a button is held, the hold was not a tap of that button:
+    // Delete let go after Play was pressed under it deletes nothing.
+    const other =
+      (event.type === 'button' && event.down && event.button !== 'shift') ||
+      (event.type === 'pad' && event.on) ||
+      event.type === 'encoder'
+    if (other) for (const button of this.held.keys()) this.held.set(button, true)
     switch (event.type) {
       case 'pad':
         this.pad(page, event.row, event.column, event.on, event.velocity)
@@ -637,10 +644,6 @@ export class PushScript {
       this.held.set(button, false)
       this.heldSince.set(button, this.now())
       return
-    }
-    // A length picked while Fixed Length is held is what the hold was for.
-    if (this.held.has('fixedLength') && (PUSH_UPPER_BUTTONS as readonly PushButton[]).includes(button)) {
-      this.held.set('fixedLength', true)
     }
     job.press()
   }

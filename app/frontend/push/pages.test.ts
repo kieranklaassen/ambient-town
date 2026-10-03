@@ -109,6 +109,24 @@ describe('the stroke page', () => {
     expect(values(made)?.[1]).toBe('13 beats')
   })
 
+  it('clears a drawn level curve from the Stroke page and leaves the stroke whole', async () => {
+    const made = await rig()
+    const { push, host } = made
+    const drawn = { ...stroke(RAIN, 0, 8), automation: [[0, 0.5] as const, [1, 1] as const] }
+    paint(made, drawn)
+    host.select(drawn.id)
+    push.tap('clip')
+    expect(made.script.render()?.top[3]).toMatchObject({ label: 'Clear auto' })
+    push.tap('upper4')
+    // An empty curve, as everything that reads a stroke counts on; not a stroke without one.
+    expect(host.arrangement.strokes[0].automation).toEqual([])
+    expect(made.script.render()?.top[3]?.label ?? '').toBe('')
+    push.press('shift')
+    push.tap('automate')
+    push.release('shift')
+    expect(said(made)).toBe('No level curve on a selected stroke')
+  })
+
   it('puts the stroke on the eight encoders: where, how long, how far back, how loud, how it comes and goes', async () => {
     const made = await rig()
     const { push, host } = made
@@ -394,6 +412,15 @@ describe('the length of the piece', () => {
     clock.ms += PUSH_TAP_MS - 1
     push.release('fixedLength')
     expect(host.arrangement.snapshot.loopEnabled).toBe(false)
+  })
+
+  it('leaves the loop as it was when another button was pressed while Fixed Length was down', async () => {
+    const made = await rig()
+    const { push, host } = made
+    push.press('fixedLength')
+    push.tap('metronome')
+    push.release('fixedLength')
+    expect(host.arrangement.snapshot.loopEnabled).toBe(true)
   })
 
   it('doubles the piece with Double Loop, until it is as long as it can be', async () => {
