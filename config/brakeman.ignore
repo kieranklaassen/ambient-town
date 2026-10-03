@@ -1,0 +1,28 @@
+{
+  "ignored_warnings": [
+    {
+      "warning_type": "File Access",
+      "warning_code": 16,
+      "fingerprint": "843b1ef1a9dd1204bf932436e612357c783d0a2059b90288ba6e3129e1e437b0",
+      "check_name": "SendFile",
+      "message": "Model attribute used in file name",
+      "file": "app/controllers/desktop_builds_controller.rb",
+      "line": 29,
+      "link": "https://brakemanscanner.org/docs/warning_types/file_access/",
+      "code": "send_file(DesktopBuild.published.find_by(:id => params[:id]).path, :type => \"application/x-apple-diskimage\", :filename => DesktopBuild.published.find_by(:id => params[:id]).filename, :disposition => \"attachment\")",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "DesktopBuildsController",
+        "method": "show"
+      },
+      "user_input": "DesktopBuild.published.find_by(:id => params[:id]).path",
+      "confidence": "Medium",
+      "cwe_id": [
+        22
+      ],
+      "note": "DesktopBuild#path is the builds' folder joined with the row's integer id and \".dmg\": no string a client sent is part of it. The filename option is only the Content-Disposition name, and DesktopBuild::FILENAME holds it to a plain .dmg name with no path in it before a build is saved."
+    }
+  ],
+  "brakeman_version": "8.1.0"
+}

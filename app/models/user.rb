@@ -1,5 +1,7 @@
 class User < ApplicationRecord
-  OWNER_EMAIL = ENV.fetch("OWNER_EMAIL", "kieran@example.com")
+  # Normalized the way an address is on its way into the database, since a deploy's
+  # environment carries what was written there, trailing newline and capitals and all.
+  OWNER_EMAIL = ENV.fetch("OWNER_EMAIL", "kieran@example.com").strip.downcase
 
   has_secure_password
   has_many :sessions, dependent: :destroy
