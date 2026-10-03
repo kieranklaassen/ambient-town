@@ -7,7 +7,11 @@ module AccountEndpoint
   SIGN_IN = "Sign in to save sessions and open them again."
 
   included do
-    rescue_from(ActionController::InvalidAuthenticityToken) { render_error "This page is out of date. Reload it and try again.", :unprocessable_entity }
+    # A device has no page to reload. One that sends or changes something with
+    # a token that has ended is told what it is told when it asks for something.
+    rescue_from ActionController::InvalidAuthenticityToken do
+      device_token? ? request_device_sign_in : render_error("This page is out of date. Reload it and try again.", :unprocessable_entity)
+    end
   end
 
   private

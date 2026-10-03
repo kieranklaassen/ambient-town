@@ -648,7 +648,10 @@ describe('run as a program', () => {
     assert.equal(published()[0].arch, 'universal')
     assert.equal(published()[0].notarized, false)
     const lines = stdout.trimEnd().split('\n')
-    assert.equal(lines[0], `Publishing ${DMG} (0.1.0, universal, 0.0 MB) to ${new URL(url).host} as ${OWNER}.`)
+    // No manifest beside the file: the version is the desktop package's.
+    const { version } = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8'))
+    assert.equal(lines[0], `Publishing ${DMG} (${version}, universal, 0.0 MB) to ${new URL(url).host} as ${OWNER}.`)
+    assert.equal(published()[0].version, version)
     assert.equal(lines.includes('Sent 0.0 of 0.0 MB (100%)'), true)
     assert.equal(lines.includes(`Published ${DMG}.`), true)
     assert.equal(lines.includes(`It can be downloaded at ${url}/download`), true)

@@ -21,6 +21,8 @@ class DesktopBuildsController < ApplicationController
     return redirect_to download_path unless build
 
     hand_to_the_server_in_front
+    # Asked for the headers alone, nothing is sent whose length a server could count.
+    response.headers["Content-Length"] = build.byte_size.to_s if request.head?
     send_file build.path, type: DesktopBuild::CONTENT_TYPE, filename: build.filename, disposition: "attachment"
   end
 
@@ -72,6 +74,7 @@ class DesktopBuildsController < ApplicationController
 
       request.set_header "sendfile.type", "X-Sendfile"
       response.headers["Content-Encoding"] = "identity"
+      response.headers["Accept-Ranges"] = "bytes"
     end
 
     def require_owner

@@ -29,6 +29,17 @@ class DesktopBuildsControllerTest < ActionDispatch::IntegrationTest
     assert_match(/attachment; filename="Ambient-Town-mac-universal.dmg"/, response.headers["Content-Disposition"])
   end
 
+  test "asked for the headers alone, the file's length is told, and that a part of it can be asked for" do
+    build = publish_build
+
+    head desktop_build_path(build), headers: { "X-Sendfile-Type" => "X-Sendfile" }
+
+    assert_response :success
+    assert_equal build.byte_size.to_s, response.headers["Content-Length"]
+    assert_equal "bytes", response.headers["Accept-Ranges"]
+    assert_equal "identity", response.headers["Content-Encoding"]
+  end
+
   test "the file is behind early access, and the password leads to the page that offers it" do
     build = publish_build
 
@@ -74,6 +85,25 @@ class DesktopBuildsControllerTest < ActionDispatch::IntegrationTest
 
     put file_desktop_build_path(1, offset: 0), params: IMAGE, headers: octets
     assert_response :unauthorized
+    assert_equal 0, DesktopBuild.count
+  end
+
+  test "a machine whose sign-in has ended is told to sign in again, not to reload a page" do
+    token = device_token
+    delete device_path, headers: bearer(token)
+
+    with_forgery_protection do
+      post desktop_builds_path, params: announcement, headers: bearer(token), as: :json
+      assert_response :unauthorized
+      assert_equal AccountEndpoint::SIGN_IN, response.parsed_body["error"]
+
+      put file_desktop_build_path(1, offset: 0), params: IMAGE, headers: octets.merge(bearer(token))
+      assert_response :unauthorized
+
+      post desktop_builds_path, params: announcement, as: :json
+      assert_response :unprocessable_entity
+      assert_match(/out of date/, response.parsed_body["error"])
+    end
     assert_equal 0, DesktopBuild.count
   end
 
@@ -196,6 +226,13 @@ class DesktopBuildsControllerTest < ActionDispatch::IntegrationTest
 
     def bearer(token)
       { "Authorization" => "Bearer #{token}" }
+    end
+
+    def with_forgery_protection
+      previous, ActionController::Base.allow_forgery_protection = ActionController::Base.allow_forgery_protection, true
+      yield
+    ensure
+      ActionController::Base.allow_forgery_protection = previous
     end
 
     def device_token

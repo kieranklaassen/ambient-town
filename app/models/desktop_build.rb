@@ -52,7 +52,7 @@ class DesktopBuild < ApplicationRecord
     # holds, and one that got through has nothing left to send. A new one takes the place of
     # any that is still arriving. The answer is not saved when an attribute is wrong.
     def announce(attributes)
-      find_by(sha256: attributes[:sha256].to_s) || begin
+      find_by(sha256: attributes[:sha256].to_s)&.settled || begin
         receiving.destroy_all
         create(attributes)
       end
@@ -113,6 +113,15 @@ class DesktopBuild < ApplicationRecord
     upto <= bytes_received
   end
 
+  # A build whose last slice was counted and never checked, because the server stopped in
+  # between, is checked when it is announced again: no slice is left to send that would do
+  # it. Answers the build, or nothing when its bytes were not the file and it went.
+  def settled
+    finish if !published? && bytes_received == byte_size
+
+    self unless destroyed?
+  end
+
   private
     # Written where it belongs in the file, so that the same slice arriving twice lands on itself.
     def stage(slice, offset, length)
@@ -138,7 +147,7 @@ class DesktopBuild < ApplicationRecord
     # now on, and every other build goes. If it is not, nobody is handed it: a file that was
     # cut or changed on its way here is no app to open.
     def finish
-      if Digest::SHA256.file(path).hexdigest == sha256
+      if path.file? && Digest::SHA256.file(path).hexdigest == sha256
         update!(published_at: Time.current)
         self.class.where.not(id: id).destroy_all
       else

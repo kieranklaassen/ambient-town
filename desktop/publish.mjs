@@ -451,17 +451,18 @@ function askInTerminal(question, { hidden = false } = {}) {
       },
     })
     const lines = createInterface({ input: process.stdin, output, terminal: true })
-    // Ctrl+C at a question is the line's to hear, not the process's.
-    lines.on('SIGINT', () => {
-      lines.close()
-      process.stdout.write('\n')
-      stopped(new PublishError('Stopped.', 0, { stopped: true }))
+    let answer = null
+    // Ctrl+C at a question is the line's to hear, not the process's. Ctrl+D closes the line too.
+    lines.on('SIGINT', () => lines.close())
+    lines.on('close', () => {
+      // The line end went unseen with a hidden answer, and was never typed when the question was left.
+      if (hidden || answer === null) process.stdout.write('\n')
+      if (answer === null) stopped(new PublishError('Stopped.', 0, { stopped: true }))
+      else answered(answer)
     })
-    lines.question(question, (answer) => {
+    lines.question(question, (typed) => {
+      answer = typed
       lines.close()
-      // The line end that was typed went unseen with the rest.
-      if (hidden) process.stdout.write('\n')
-      answered(answer)
     })
     // The question is on the screen by now: from here on nothing typed is.
     quiet = hidden
@@ -562,7 +563,8 @@ async function main(argv) {
 
   const progress = progressPrinter(process.stdout)
   let first = true
-  // Ctrl+C stops between two requests, so a sign-in made here is still ended below.
+  // Ctrl+C lets go of the request on its way and stops the run here, not the
+  // process, so a sign-in made for the run is still ended below.
   const stop = new AbortController()
   const interrupt = () => stop.abort()
   process.once('SIGINT', interrupt)

@@ -122,6 +122,25 @@ class DesktopBuildTest < ActiveSupport::TestCase
     assert_not build.receive(StringIO.new(IMAGE), offset: 0, length: IMAGE.bytesize)
   end
 
+  test "a build that was whole when the server stopped is checked when it is announced again" do
+    build = announce_build
+    File.binwrite build.path.tap { |path| FileUtils.mkdir_p path.dirname }, IMAGE
+    build.update_columns(bytes_received: IMAGE.bytesize)
+
+    assert_equal build, DesktopBuild.announce(announcement)
+    assert_equal build, DesktopBuild.latest
+
+    wrong = announce_build(OTHER_IMAGE)
+    File.binwrite wrong.path, IMAGE.first(OTHER_IMAGE.bytesize)
+    wrong.update_columns(bytes_received: OTHER_IMAGE.bytesize)
+
+    again = DesktopBuild.announce(announcement(OTHER_IMAGE))
+    assert_not_equal wrong.id, again.id
+    assert_equal 0, again.bytes_received
+    assert_not wrong.path.exist?
+    assert_equal build, DesktopBuild.latest
+  end
+
   test "a new announcement takes the place of one that was still arriving" do
     stale = announce_build(OTHER_IMAGE)
     stale.receive(StringIO.new(OTHER_IMAGE[0, 10_000]), offset: 0, length: 10_000)
