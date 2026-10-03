@@ -92,6 +92,22 @@ describe('the stroke page', () => {
     expect(script.render()?.title).toBe('Stroke · Rain · 1.1 to 5.1')
   })
 
+  it('writes a take\'s length as it is, not as the nearest beat', async () => {
+    const made = await rig()
+    const { push, host } = made
+    // 6.15 seconds is 12.3 beats: a bar it is not.
+    const take = stroke(RAIN, 0, 6.15)
+    paint(made, take)
+    host.select(take.id)
+    push.tap('clip')
+    expect(values(made)?.[1]).toBe('12.3 beats')
+    // The encoder still steps in whole beats from there.
+    push.touch('track2', true)
+    push.turn('track2', 4)
+    push.touch('track2', false)
+    expect(values(made)?.[1]).toBe('13 beats')
+  })
+
   it('puts the stroke on the eight encoders: where, how long, how far back, how loud, how it comes and goes', async () => {
     const made = await rig()
     const { push, host } = made

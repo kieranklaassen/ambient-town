@@ -603,7 +603,8 @@ export class PushPages {
           durationSec: Math.min(count * BEAT_SEC, LOOP_LENGTH_SEC - now.startSec),
           fixedLength: true,
         })),
-      held,
+      // A take is seldom a whole number of beats long: the display says what it is, the encoder steps in beats.
+      { ...held, text: () => lengthText(current().durationSec) },
     )
     params[2] = countParam(
       `stroke:${id}:row`,
