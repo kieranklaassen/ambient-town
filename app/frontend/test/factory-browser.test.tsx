@@ -42,6 +42,9 @@ vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrumen
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
+/** Rows a list of `count` shows before it is scrolled: it draws its first rows and the rest as they are reached. */
+const drawnAtFirst = (count: number) => Math.min(count, ROWS_AT_A_TIME)
+
 // The packs' presets are a script of their own, fetched once: here before any list is drawn.
 beforeAll(async () => {
   await loadPacks()
@@ -1099,7 +1102,7 @@ describe('the packs in the Presets list', () => {
     expect(drawnRows()).toHaveLength(own.length)
 
     choose(FACTORY_ONLY)
-    expect(drawnRows()).toHaveLength(PRESETS.length)
+    expect(drawnRows()).toHaveLength(drawnAtFirst(PRESETS.length))
     expect(screen.queryByTestId('preset-pack-note')).toBeNull()
     expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(FACTORY_ONLY)
   })
@@ -1183,7 +1186,7 @@ describe('PresetBrowser and ChainBrowser', () => {
       />,
     )
     const rows = screen.getAllByTestId('preset-row')
-    expect(rows).toHaveLength(PRESETS.length)
+    expect(rows).toHaveLength(drawnAtFirst(PRESETS.length))
     const known = new Set(FACTORY_PRESET_CATEGORIES.map((category) => category.label))
     for (const heading of screen.getAllByRole('heading')) expect(known.has(heading.textContent!)).toBe(true)
 
@@ -1240,11 +1243,14 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(chip.textContent).toBe(`${instrumentName(deviceId)}${own.length}`)
     // All is on until the chip is asked for: the list opens on every sound.
     expect(chip.getAttribute('aria-pressed')).toBe('false')
-    expect(screen.getAllByTestId('preset-row')).toHaveLength(PRESETS.length)
+    expect(screen.getAllByTestId('preset-row')).toHaveLength(drawnAtFirst(PRESETS.length))
     fireEvent.click(chip)
     expect(chip.getAttribute('aria-pressed')).toBe('true')
     expect(chip.title).toContain(instrumentName(deviceId))
-    expect(screen.getAllByTestId('preset-row').map((row) => row.dataset.patchId)).toEqual(own.map((preset) => preset.id))
+    // Its sounds are under their kinds, in the order the bank names the kinds.
+    const kinds = FACTORY_PRESET_CATEGORIES.map((category) => category.id)
+    const underKinds = [...own].sort((a, b) => kinds.indexOf(a.category) - kinds.indexOf(b.category))
+    expect(screen.getAllByTestId('preset-row').map((row) => row.dataset.patchId)).toEqual(underKinds.map((preset) => preset.id))
     expect(screen.getByTestId('preset-more').textContent).toBe(
       `${PRESETS.length - own.length} more in other instrumentsshow all`,
     )
@@ -1254,7 +1260,7 @@ describe('PresetBrowser and ChainBrowser', () => {
     view.rerender(browser('a-plug-in'))
     expect((screen.getByTestId('preset-scope-context') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByTestId('preset-scope-all').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getAllByTestId('preset-row')).toHaveLength(PRESETS.length)
+    expect(screen.getAllByTestId('preset-row')).toHaveLength(drawnAtFirst(PRESETS.length))
     expect(screen.queryByTestId('preset-more')).toBeNull()
   })
 
@@ -1284,7 +1290,7 @@ describe('PresetBrowser and ChainBrowser', () => {
 
   it('lists every chain and names the channel it goes onto', () => {
     const { onChannelChange, onLoad } = chains({ sampleId: 7, name: 'Rain', colour: 2 })
-    expect(screen.getAllByTestId('chain-row')).toHaveLength(CHAINS.length)
+    expect(screen.getAllByTestId('chain-row')).toHaveLength(drawnAtFirst(CHAINS.length))
     const known = new Set(FACTORY_CHAIN_CATEGORIES.map((category) => category.label))
     for (const heading of screen.getAllByRole('heading')) expect(known.has(heading.textContent!)).toBe(true)
 
@@ -1345,7 +1351,7 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(chip.getAttribute('aria-pressed')).toBe('true')
     expect(chainHeadings()[0]).toBe('Master')
     expect(chainHeadings()).toHaveLength(FACTORY_CHAIN_CATEGORIES.length)
-    expect(screen.getAllByTestId('chain-row')).toHaveLength(CHAINS.length)
+    expect(screen.getAllByTestId('chain-row')).toHaveLength(drawnAtFirst(CHAINS.length))
     expect(screen.queryByTestId('chain-more')).toBeNull()
     expect(screen.getByTestId('chain-scope-all').textContent).toBe(`All${CHAINS.length}`)
     expect((screen.getByTestId('patch-filter') as HTMLInputElement).placeholder).toBe(`Search ${CHAINS.length} chains`)
@@ -1433,7 +1439,7 @@ describe('PresetBrowser and ChainBrowser', () => {
         onDelete={onDelete}
       />,
     )
-    expect(screen.getAllByTestId('preset-row')).toHaveLength(PRESETS.length + 1)
+    expect(screen.getAllByTestId('preset-row')).toHaveLength(drawnAtFirst(PRESETS.length + 1))
     expect(screen.getAllByRole('heading')[0].textContent).toBe('Made')
     expect(screen.getAllByTestId('preset-row')[0].dataset.patchId).toBe(made.id)
 
@@ -1478,7 +1484,7 @@ describe('PresetBrowser and ChainBrowser', () => {
       />
     )
     const view = render(browser(null))
-    expect(screen.getAllByTestId('chain-row')).toHaveLength(CHAINS.length + 1)
+    expect(screen.getAllByTestId('chain-row')).toHaveLength(drawnAtFirst(CHAINS.length + 1))
     expect(screen.getAllByRole('heading')[0].textContent).toBe('Made')
     const row = () => within(screen.getByTestId('chain-made')).getByTestId('chain-row')
     expect(row().dataset.patchId).toBe(made.id)
@@ -1514,7 +1520,7 @@ describe('PresetBrowser and ChainBrowser', () => {
     )
     expect(screen.queryByTestId('preset-made')).toBeNull()
     expect(screen.queryAllByTestId('preset-delete')).toHaveLength(0)
-    expect(screen.getAllByTestId('preset-row')).toHaveLength(PRESETS.length)
+    expect(screen.getAllByTestId('preset-row')).toHaveLength(drawnAtFirst(PRESETS.length))
     presets.unmount()
 
     chains({ sampleId: 7, name: 'Rain', colour: 2 })

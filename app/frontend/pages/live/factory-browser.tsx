@@ -269,7 +269,7 @@ export function PresetBrowser({
                 chosenPack
                   ? `The list holds the ${chosenPack.count} presets of ${chosenPack.name}: ${chosenPack.description} All packs shows every preset again.`
                   : pack === FACTORY_ONLY
-                    ? `The list holds the ${PRESETS.length} factory presets alone, five for each instrument. All packs adds the ${PACKS.length} packs, a hundred presets each.`
+                    ? `The list holds the ${PRESETS.length} factory presets alone, twenty for each instrument. All packs adds the ${PACKS.length} packs, a hundred presets each.`
                     : `Which presets the list holds. A pack is a hundred presets across every instrument that share one idea of sound; there are ${PACKS.length}. All packs shows them with the factory presets, ${PRESETS.length + PACK_PRESET_COUNT} in all.`,
               )}
             >

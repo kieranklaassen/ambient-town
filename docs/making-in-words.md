@@ -75,10 +75,12 @@ back measured, and `measure_patch` measures without saving.
   (`audio/render-jobs.ts`), kept like any other render. A trial took about a
   third of a second in Node; it has not been timed in a browser.
 
-For scale, every factory patch that can be rendered without a sample (164
-presets, 76 chains) reads with no problems. Their presets' brightness runs
-from about 200 Hz to 1,200 Hz with 500 in the middle, their width from -12 to
--3 dB; those figures are in `measure_patch`'s description as anchors.
+For scale, every factory patch that can be rendered without a sample (644
+presets, 216 chains) reads with no problems. Nine in ten of their presets
+have their brightness between about 150 Hz and 1,900 Hz with 550 in the
+middle (the darkest sits at 60 Hz and the brightest, a patter of noise, at
+13,000), and their width between -22 and -3 dB; those figures are in
+`measure_patch`'s description as anchors.
 
 A patch that cannot be rendered beside the session (a plug-in in it, a
 sample instrument with no sound to play) is kept and comes back `unmeasured`
