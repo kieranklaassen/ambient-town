@@ -872,8 +872,12 @@ export class PushScript {
       does: 'Undo. With Shift, redo',
       led: snapshot.canUndo || snapshot.canRedo ? 'ready' : 0,
       press: () => {
+        // Away from the screen an undo shows nowhere: the display says what was taken back.
+        const label = shift ? arrangement.redoLabel : arrangement.undoLabel
         const done = shift ? arrangement.redo() : arrangement.undo()
         if (!done) this.say(shift ? 'Nothing to redo' : 'Nothing to undo')
+        else if (label) this.say(`${shift ? 'Redo' : 'Undo'}: ${label}`)
+        else this.say(shift ? 'Redone' : 'Undone')
       },
     })
     jobs.set('delete', {

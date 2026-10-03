@@ -178,9 +178,19 @@ describe('the field on the pads', () => {
     expect(host.page.selectedId).toBe(painted.id)
     script.render()
     expect(push.pad(4, 2).rgb).toEqual(PUSH_LED_COLORS.brush1)
-    // One press, one undo.
+    // One press, one undo, and the display says what was taken back.
     push.tap('undo')
     expect(host.arrangement.strokes).toEqual([])
+    expect(said(made)).toBe('Undo: Paint stroke')
+    push.tap('undo')
+    expect(said(made)).toBe('Nothing to undo')
+    push.press('shift')
+    push.tap('undo')
+    expect(said(made)).toBe('Redo: Paint stroke')
+    expect(host.arrangement.strokes).toHaveLength(1)
+    push.tap('undo')
+    push.release('shift')
+    expect(said(made)).toBe('Nothing to redo')
   })
 
   it('lights what waits to be kept where Keep would lay it, and keeps it with a press', async () => {
