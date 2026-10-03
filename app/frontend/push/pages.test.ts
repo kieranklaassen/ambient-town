@@ -1314,6 +1314,8 @@ describe('Help', () => {
     push.tap('setup')
     push.release('shift')
     expect(script.settings.page).toBe('device')
+    // It names the way out this device has.
+    expect(said(made)).toBe('Help: press a button and this line says what it does. Shift and Setup leaves Help')
     push.tap('record')
     expect(host.log).toEqual([])
     expect(said(made)).toMatch(/^Record: Records the live input/)

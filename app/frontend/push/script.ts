@@ -1551,7 +1551,12 @@ export class PushScript {
     const said = this.message?.text
     const message =
       (typeof said === 'function' ? said() : said) ??
-      (this.help ? 'Help: press a button and this line says what it does. Learn leaves Help' : undefined)
+      (this.help
+        ? `Help: press a button and this line says what it does. ${
+            // A Push 2 has no Learn button: Help is come into and left with Shift and Setup there.
+            pushButtons(this.device.model).has('learn') ? 'Learn' : 'Shift and Setup'
+          } leaves Help`
+        : undefined)
     const key = `${NOTE_NAMES[state.scale.root]} ${SCALES.find((entry) => entry.id === state.scale.scale)?.label ?? ''}`
     const transport =
       state.recording.state !== 'idle'
