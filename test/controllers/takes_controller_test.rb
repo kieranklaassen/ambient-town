@@ -87,6 +87,19 @@ class TakesControllerTest < ActionDispatch::IntegrationTest
     assert_equal ActiveStorage::Blob.service.path_for(@user.takes.find_by!(uid: UID).audio.key), controller.response.stream.to_path
   end
 
+  test "behind the server that stands in front in production, that server is handed the audio to send" do
+    sign_in_as(@user)
+    post takes_path, params: { uid: UID, audio: wav }
+
+    get take_path(UID), headers: { "X-Sendfile-Type" => "X-Sendfile" }
+
+    assert_response :success
+    assert_equal ActiveStorage::Blob.service.path_for(@user.takes.find_by!(uid: UID).audio.key), response.headers["X-Sendfile"]
+    assert_equal "identity", response.headers["Content-Encoding"]
+    assert_equal "bytes", response.headers["Accept-Ranges"]
+    assert_empty response.body
+  end
+
   test "show cannot reach another account's take, or one that is not there" do
     sign_in_as(users(:other))
     post takes_path, params: { uid: UID, audio: wav }

@@ -25,6 +25,15 @@ proxy:
   # The agent's answer takes as long as the model does, and the proxy would cut it
   # off at its default of 30 seconds. Thruster has the same limit: see the Dockerfile.
   response_timeout: 300
+  # The proxy keeps a copy of what passes through it unless told otherwise: above 1 MB the
+  # copy is a file on its own disk, and every site on the server shares that proxy. Uploads
+  # still go that way, since it is what lets a slow connection take longer over a recording
+  # than Thruster allows a request. Answers do not: Thruster sends the large ones itself (a
+  # kept recording, the Mac app) and waits on the slow connection, so a download costs the
+  # proxy's disk nothing. Its limit for that wait is HTTP_WRITE_TIMEOUT in the Dockerfile.
+  buffering:
+    requests: true
+    responses: false
 
 registry:
   server: <%= ENV.fetch("KAMAL_REGISTRY_SERVER", "ghcr.io") %>
