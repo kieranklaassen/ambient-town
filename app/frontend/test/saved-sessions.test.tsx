@@ -2427,6 +2427,29 @@ describe('a session in a file and in the account, in the desktop app', () => {
     expect(inAccount(account)).toHaveLength(2)
   })
 
+  it('saves to the file when the sign-in was ended somewhere else, and says to sign in again', async () => {
+    const { account, disk, page } = await kept()
+    account.state.signedIn = false
+    act(() => page.arrangement.commit([stroke('a'), stroke('ended')], 'Paint'))
+
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ edited: false, behind: true }))
+    expect(await inFile(disk)).toHaveLength(2)
+    expect(inAccount(account)).toHaveLength(1)
+    expect(screen.getByTestId('session-error').textContent).toBe(
+      'Saved to its file. Sign in again to save it to your account too.',
+    )
+    // Signed out here, as the server has it: the cell offers the sign-in, not the account's lines.
+    expect(page.sessions.account).toBeNull()
+    expect(line('session-sign-in')).toBeTruthy()
+    expect(screen.queryByTestId('session-account-save')).toBeNull()
+
+    // Signed in again, the account is given what the file has, without another Save.
+    await act(async () => void (await page.sessions.signIn(OWNER.email, PASSWORD)))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ revision: 1, behind: false }))
+    expect(inAccount(account)).toHaveLength(2)
+  })
+
   it('gives the account at the next Save a first save it could not be given', async () => {
     const { account, disk, page } = desktop()
     await settle()
