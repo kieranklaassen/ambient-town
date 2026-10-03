@@ -123,9 +123,19 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', metaKey: true }))).toBe('overlay.palette')
     expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true }))).toBe('overlay.palette')
     expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true, altKey: true }))).toBeNull()
-    // A field of text keeps the key, and so does a sheet that is open: Find among them.
-    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true, typing: true }))).toBeNull()
+    // It types nothing, so it opens from a field of text or a list too: Find is reached from anywhere.
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true, typing: true }))).toBe('overlay.palette')
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', metaKey: true, typing: true, textEntry: false }))).toBe(
+      'overlay.palette',
+    )
+    // The field still keeps the letter itself, and Key Map's chord.
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', typing: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'K', code: 'KeyK', ctrlKey: true, shiftKey: true, typing: true }))).toBeNull()
+    // A sheet that is open keeps the key, Find among them: its own field closes it.
     expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true, overlayOpen: true }))).toBeNull()
+    expect(
+      resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true, typing: true, overlayOpen: true })),
+    ).toBeNull()
     expect(shortcutKeys('overlay.palette')).toBe('Mod+K')
     // The browser has a search of its own on this key.
     expect(shouldPreventDefault('overlay.palette')).toBe(true)

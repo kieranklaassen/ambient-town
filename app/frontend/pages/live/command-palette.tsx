@@ -17,7 +17,7 @@ interface CommandPaletteProps {
 /** How far Page Up and Page Down go: a little less than the rows that show, so one stays in sight. */
 const PAGE_ROWS = 10
 
-/** The list's own key, as the keymap has it: the field would otherwise keep it, as a field keeps every key. */
+/** The list's own key, as the keymap has it: with the list open its field keeps every key, this one among them. */
 function isOwnKey(event: ReactKeyboardEvent): boolean {
   const action = resolveShortcutAction({
     key: event.key,

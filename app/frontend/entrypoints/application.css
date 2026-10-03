@@ -2528,11 +2528,18 @@
 
 /*
   The status bar at the foot: one row of cells that never wraps. Its hint
-  gives way first, then the load readout. Under its row lies what is left of
-  the screen after the last whole cell, in the bar's ground.
+  gives way first, then the load readout. It stands on the foot of the screen:
+  what is left after the last whole cell lies over it, in the bar's ground.
 */
+.al-foot.workstation-region {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
 .al-statusbar {
   position: relative;
+  flex: 0 0 auto;
   display: flex;
   align-items: stretch;
   block-size: 20px;
@@ -2574,6 +2581,19 @@
   .al-top:not([data-menu]) .al-topbar__meter {
     inline-size: 40px;
   }
+}
+
+/* Cells of a wrapping bar that belong together, and still go onto the next row one by one where the bar is narrower than they are. */
+.al-wrapbar > .al-wrapbar__group {
+  display: flex;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  block-size: auto;
+}
+
+.al-wrapbar__group > * {
+  box-sizing: border-box;
+  block-size: 20px;
 }
 
 /* What room a row has left, between its cells: the bar's ground shows there. */
