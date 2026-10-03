@@ -12,7 +12,7 @@ import { groupByKind } from '@/pages/live/sample-browser'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { PUSH_LED_COLORS } from './colors'
-import { channelDevices, effectChoices } from './devices'
+import { channelDevices, deviceTitle, effectChoices } from './devices'
 import { lengthText, placeText, tempoText } from './pages'
 import { PUSH_STEPS_PER_CHOICE, PUSH_STEPS_PER_ROW, PUSH_TAP_MS } from './script'
 import { createPushRig, type PushRig } from './testing'
@@ -916,6 +916,35 @@ describe('the browser', () => {
     push.tap('upper8')
     expect(said(made)).toBe(`${instrument.name} on the keys`)
     await vi.waitFor(() => expect(engine.instrumentId).toBe(instrument.id))
+  })
+
+  it('names an effect as its plate does: no maker or unit on the display', async () => {
+    const made = await rig({ model: 3 })
+    const { push, host, script } = made
+    const live = host.engine()
+    if (!live) throw new Error('no engine')
+    const effects = effectChoices(host, 'instrument')
+    const names = effects.map((effect) => effect.name)
+    expect(names).toEqual(expect.arrayContaining(['Plate Reverb', 'Hall Reverb', 'FET Limiter']))
+    expect(names.filter((name) => /dattorro|zita|1176/i.test(name))).toEqual([])
+    // The ids are the audio library's own and stay; the name is the registry's, where the plate takes it,
+    // in the list and over the display once the effect is in a chain.
+    for (const [id, name] of [
+      ['dattorro', 'Plate Reverb'],
+      ['zita-rev1', 'Hall Reverb'],
+      ['limiter-1176', 'FET Limiter'],
+    ]) {
+      expect(effects.find((effect) => effect.id === id)?.name).toBe(name)
+      expect(live.engine.devices.get(id)?.name).toBe(name)
+      expect(deviceTitle(live, id)).toBe(name)
+    }
+    const plate = effects.findIndex((effect) => effect.id === 'dattorro')
+    push.tap('add')
+    push.turn('track1', plate * PUSH_STEPS_PER_ROW)
+    expect(script.render()?.title).toBe(`Effects for Keys · ${plate + 1}/${effects.length}`)
+    expect(script.render()?.cells.map((cell) => cell?.value)).toContain('Plate Reverb')
+    push.tap('upper8')
+    expect(said(made)).toBe('Plate Reverb added to Keys')
   })
 
   it('adds an effect to the channel in view, which Delete and its button take out again', async () => {
