@@ -52,6 +52,13 @@ const PASSWORD = 'ambient-live'
 const MADE = MADE_SAMPLE_ID_BASE
 
 /** The account as the Rails app keeps it: sessions by id, a name used once, a sign-in that can lapse. */
+/**
+ * When a row says it was saved, after its name: a time for a save of today
+ * ("04:00"), a date for an older one ("Oct 2", "2 Oct"). The saves here have a
+ * fixed date, so which of the two shows depends on the day the test runs.
+ */
+const SAVED_WHEN = /(?:\p{Lu}\p{Ll}+\.? )?\d.*$/u
+
 function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
   const kept = new Map<number, SavedSession>()
   // The audio of takes, by uid, as it was uploaded.
@@ -945,7 +952,7 @@ describe('Open', () => {
     expect(calls.filter((call) => call === 'list')).toHaveLength(2)
 
     const rows = screen.getAllByTestId('saved-session-open')
-    expect(rows.map((row) => row.textContent?.replace(/\d.*$/, ''))).toEqual(['Two', 'One'])
+    expect(rows.map((row) => row.textContent?.replace(SAVED_WHEN, ''))).toEqual(['Two', 'One'])
 
     fireEvent.click(rows[1])
     await waitFor(() => expect(screen.queryByTestId('saved-sessions')).toBeNull())
@@ -1057,7 +1064,7 @@ describe('Open', () => {
     // The row that asks is not one of the list's rows, so the list is one row
     // long before the answer too: it is the asking row going that says it is done.
     await waitFor(() => expect(screen.queryByTestId('saved-session-ask')).toBeNull())
-    expect(screen.getAllByTestId('saved-session-open').map((row) => row.textContent?.replace(/\d.*$/, ''))).toEqual([
+    expect(screen.getAllByTestId('saved-session-open').map((row) => row.textContent?.replace(SAVED_WHEN, ''))).toEqual([
       'One',
     ])
     expect([...kept.keys()]).toEqual([1])
