@@ -93,6 +93,30 @@ class SoundFilesControllerTest < ActionDispatch::IntegrationTest
     assert_equal ActiveStorage::Blob.service.path_for(@user.sound_files.find_by!(uid: UID).audio.key), controller.response.stream.to_path
   end
 
+  test "behind the server that stands in front in production, that server is handed the file to send" do
+    sign_in_as(@user)
+    post sound_files_path, params: { uid: UID, audio: audio }
+
+    get sound_file_path(UID), headers: { "X-Sendfile-Type" => "X-Sendfile" }
+
+    assert_response :success
+    assert_equal ActiveStorage::Blob.service.path_for(@user.sound_files.find_by!(uid: UID).audio.key), response.headers["X-Sendfile"]
+    assert_equal "identity", response.headers["Content-Encoding"]
+    assert_equal "bytes", response.headers["Accept-Ranges"]
+    assert_empty response.body
+  end
+
+  test "with no server in front, nothing says the file is another's to send" do
+    sign_in_as(@user)
+    post sound_files_path, params: { uid: UID, audio: audio }
+
+    get sound_file_path(UID)
+
+    assert_nil response.headers["X-Sendfile"]
+    assert_nil response.headers["Content-Encoding"]
+    assert_predicate response.body, :present?
+  end
+
   test "show cannot reach another account's file, or one that is not there" do
     sign_in_as(users(:other))
     post sound_files_path, params: { uid: UID, audio: audio }

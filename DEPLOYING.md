@@ -195,16 +195,22 @@ download until a build is published from the Mac it was made on
 (`npm run desktop:publish`, `docs/desktop-download.md`), and it is behind
 early access with the rest. A build the disk has no room for, with 500 MB to
 spare, is refused before a byte of it is sent. kamal-proxy keeps a copy of
-what passes through it while it does: 8 MB at a time on the way in, and the
-whole file once for each download that is under way.
+what comes in while it passes: 8 MB at a time for a build, a whole recording
+for an upload of one. It keeps none of what goes out (`buffering` in
+`config/deploy.yml`): Thruster sends the app and the kept recordings itself,
+with their length and in parts when asked, so a download that was cut off
+carries on, and a download costs the disk the sites share nothing.
 
 ## Answers that take a while
 
 Thruster and kamal-proxy each give up on an answer after 30 seconds by
-default, and the agent's answer takes as long as the model does. Both limits
-are raised to 300 seconds, the longest RubyLLM waits for a model:
-`HTTP_WRITE_TIMEOUT` in the `Dockerfile` and `response_timeout` in
-`config/deploy.yml`. Change one and change the other.
+default, and the agent's answer takes as long as the model does: up to 300
+seconds, the longest RubyLLM waits for a model. kamal-proxy's limit is on how
+long an answer takes to begin, and is those 300 seconds (`response_timeout` in
+`config/deploy.yml`). Thruster's is on the whole answer, the sending of a
+download included, and is an hour (`HTTP_WRITE_TIMEOUT` in the `Dockerfile`):
+a download slower than that is cut off and can be carried on from where it
+stopped.
 
 Hosting plug-ins is the desktop app's job (`desktop/README.md`); the hosted
 page has no Plug-ins tab.

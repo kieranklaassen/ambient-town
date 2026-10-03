@@ -23,7 +23,9 @@ RUN apt-get update -qq && \
 # Set production environment variables and enable jemalloc for reduced memory usage and latency.
 # Thruster gives up on an answer after 30 seconds unless told otherwise, and the agent's
 # takes as long as the model does: up to the 300 seconds RubyLLM waits for one. The proxy
-# in front has the same limit to raise (config/deploy.yml, response_timeout).
+# in front has the same limit to raise (config/deploy.yml, response_timeout). Thruster's
+# limit is on the whole answer, though, and it is Thruster that waits while a slow connection
+# takes the Mac app or a long recording (the proxy keeps no copy of an answer): an hour.
 # Reading a long recording as it is uploaded makes garbage of about its own size. Ruby clears
 # it every 16 MB here instead of every 32, and jemalloc hands what was freed back to the
 # system at once instead of keeping it: without the two, the server sat 110 MB higher after
@@ -32,7 +34,7 @@ ENV RAILS_ENV="production" \
     BUNDLE_DEPLOYMENT="1" \
     BUNDLE_PATH="/usr/local/bundle" \
     BUNDLE_WITHOUT="development" \
-    HTTP_WRITE_TIMEOUT="300" \
+    HTTP_WRITE_TIMEOUT="3600" \
     LD_PRELOAD="/usr/local/lib/libjemalloc.so" \
     MALLOC_CONF="dirty_decay_ms:0,muzzy_decay_ms:0" \
     RUBY_GC_MALLOC_LIMIT_MAX="16000000"

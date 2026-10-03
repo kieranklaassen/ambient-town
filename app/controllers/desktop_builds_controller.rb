@@ -62,21 +62,6 @@ class DesktopBuildsController < ApplicationController
       action_name == "show" && !owner_only?
     end
 
-    # In production Thruster stands in front of the app and marks every request as having
-    # passed it; a client cannot, since Thruster writes its mark over whatever came. Told the
-    # path, it sends the file itself and answers a request for a part of it, so a download
-    # that was cut off carries on where it stopped. Rack would read the whole file out through
-    # Ruby, and start over. Thruster also compresses what it does not know to be compressed, a
-    # disk image included: that costs the shared machine its processor and the browser the
-    # length it shows progress with. Saying the bytes go out as they are stops it.
-    def hand_to_the_server_in_front
-      return unless request.headers["X-Sendfile-Type"] == "X-Sendfile"
-
-      request.set_header "sendfile.type", "X-Sendfile"
-      response.headers["Content-Encoding"] = "identity"
-      response.headers["Accept-Ranges"] = "bytes"
-    end
-
     def require_owner
       render_error OWNER_ONLY, :forbidden unless Current.user.owner?
     end
