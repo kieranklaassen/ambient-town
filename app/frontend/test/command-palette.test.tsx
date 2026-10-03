@@ -1,0 +1,445 @@
+// @vitest-environment jsdom
+//
+// Find: the list of everything the app does. What it shows as letters are
+// typed, how the keys move the lit row and do it, what a place says, and that
+// no key typed in it reaches the page's shortcuts.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
+import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import CommandPalette from '@/pages/live/command-palette'
+import { shortcutLabel, type ShortcutAction } from '@/pages/live/keymap'
+import { palettePlaces, shortcutCommands, type PaletteCommand, type PalettePlace } from '@/pages/live/palette'
+import { useLiveShortcuts } from '@/pages/live/use-live-shortcuts'
+import { usePaletteCommands, type PaletteActions } from '@/pages/live/use-palette-commands'
+
+import { undescribedControls } from './info-coverage'
+
+afterEach(() => {
+  cleanup()
+  document.body.replaceChildren()
+})
+
+const PLACES: PalettePlace[] = [
+  {
+    action: 'Fade a stroke in and out',
+    where: 'Stroke corners, the two fade knobs; paint toolbar, Fade in and Fade out with a stroke selected',
+    group: 'Strokes',
+  },
+  { action: 'Set the tempo', where: 'Header, BPM', group: 'Transport and history' },
+]
+
+function commands(run: (id: string) => void = () => {}): PaletteCommand[] {
+  return [
+    { id: 'play', title: 'Play or stop', group: 'Transport', keys: 'Space', run: () => run('play') },
+    { id: 'loop', title: 'Loop on or off', group: 'Transport', keys: 'Mod+L', run: () => run('loop') },
+    { id: 'zoom', title: 'Zoom in', group: 'View', keys: '+', run: () => run('zoom') },
+    { id: 'graphite', title: 'Theme: graphite', group: 'Colour scheme', run: () => run('graphite') },
+    { id: 'mute', title: 'Mute the selected stroke', group: 'Editing', disabled: true, run: () => run('mute') },
+  ]
+}
+
+function open(list: PaletteCommand[] = commands(), places: PalettePlace[] = PLACES) {
+  const onClose = vi.fn()
+  const view = render(<CommandPalette open onClose={onClose} commands={list} places={places} />)
+  return { ...view, onClose }
+}
+
+const field = () => screen.getByTestId<HTMLInputElement>('command-palette-input')
+const rows = () => screen.queryAllByTestId('command-palette-row')
+const lit = () => rows().filter((row) => row.getAttribute('aria-selected') === 'true')
+const type = (text: string) => fireEvent.change(field(), { target: { value: text } })
+const press = (key: string) => fireEvent.keyDown(field(), { key })
+const titleOf = (row: HTMLElement) => row.querySelector('.al-palette__t')?.textContent
+
+describe('CommandPalette', () => {
+  it('shows nothing while shut', () => {
+    render(<CommandPalette open={false} onClose={() => {}} commands={commands()} places={PLACES} />)
+    expect(screen.queryByTestId('command-palette')).toBeNull()
+    expect(screen.queryByTestId('command-palette-backdrop')).toBeNull()
+  })
+
+  it('opens with the typing in its field, the commands in their order and the first one lit', () => {
+    const { container } = open()
+    expect(document.activeElement).toBe(field())
+    expect(rows().map(titleOf)).toEqual([
+      'Play or stop',
+      'Loop on or off',
+      'Zoom in',
+      'Theme: graphite',
+      'Mute the selected stroke',
+    ])
+    expect(rows().every((row) => row.dataset.kind === 'command')).toBe(true)
+    expect(lit().map(titleOf)).toEqual(['Play or stop'])
+    expect(screen.getByTestId('command-palette-foot').textContent).toBe('5 of 7 shown. Enter does the lit one.')
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('is a dialog with a field that names the lit row of its list', () => {
+    open()
+    const dialog = screen.getByTestId('command-palette')
+    expect(dialog.getAttribute('role')).toBe('dialog')
+    expect(dialog.getAttribute('aria-label')).toBe('Find')
+    expect(field().getAttribute('role')).toBe('combobox')
+    const list = screen.getByRole('listbox')
+    expect(field().getAttribute('aria-controls')).toBe(list.id)
+    expect(rows().every((row) => row.getAttribute('role') === 'option' && row.parentElement === list)).toBe(true)
+    expect(field().getAttribute('aria-activedescendant')).toBe(rows()[0].id)
+    press('ArrowDown')
+    expect(field().getAttribute('aria-activedescendant')).toBe(rows()[1].id)
+  })
+
+  it('prints a command\'s group and its keys as the platform has them', () => {
+    open()
+    const [, loop, , theme] = rows()
+    expect(loop.querySelector('.al-palette__w')?.textContent).toBe('Transport')
+    expect(loop.querySelector('kbd')?.textContent).toBe(shortcutLabel('loop.toggle'))
+    expect(theme.querySelector('.al-palette__w')?.textContent).toBe('Colour scheme')
+    expect(theme.querySelector('kbd')).toBeNull()
+  })
+
+  it('narrows as letters are typed, commands above places, and lights the first again', () => {
+    const { container } = open()
+    press('ArrowDown')
+    type('o')
+    expect(rows().map(titleOf)).toEqual(['Play or stop', 'Loop on or off', 'Fade a stroke in and out'])
+    expect(rows().map((row) => row.dataset.kind)).toEqual(['command', 'command', 'place'])
+    expect(lit().map(titleOf)).toEqual(['Play or stop'])
+    expect(screen.getByTestId('command-palette-foot').textContent).toBe('3 of 7 shown. Enter does the lit one.')
+    expect(undescribedControls(container)).toEqual([])
+
+    type('nothing like it')
+    expect(rows()).toEqual([])
+    expect(field().getAttribute('aria-activedescendant')).toBeNull()
+    expect(screen.getByTestId('command-palette-foot').textContent).toBe('Nothing by that name.')
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('moves the lit row with the arrows, Home, End and the page keys, and stops at the ends', () => {
+    const many = Array.from({ length: 30 }, (_, index) => ({
+      id: `c${index}`,
+      title: `Thing ${index}`,
+      group: 'Test',
+      run: () => {},
+    }))
+    open(many, [])
+    const at = () => rows().indexOf(lit()[0])
+    press('ArrowUp')
+    expect(at()).toBe(0)
+    press('ArrowDown')
+    press('ArrowDown')
+    expect(at()).toBe(2)
+    press('ArrowUp')
+    expect(at()).toBe(1)
+    press('PageDown')
+    expect(at()).toBe(11)
+    press('End')
+    expect(at()).toBe(29)
+    press('ArrowDown')
+    press('PageDown')
+    expect(at()).toBe(29)
+    press('PageUp')
+    expect(at()).toBe(19)
+    press('Home')
+    expect(at()).toBe(0)
+    expect(lit()).toHaveLength(1)
+  })
+
+  it('keeps the lit row in view', () => {
+    const scrolled: string[] = []
+    const before = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id)
+    }
+    try {
+      open()
+      press('ArrowDown')
+      expect(scrolled.at(-1)).toBe(rows()[1].id)
+    } finally {
+      Element.prototype.scrollIntoView = before
+    }
+  })
+
+  it('does the lit command on Enter and closes', () => {
+    const run = vi.fn()
+    const { onClose } = open(commands(run))
+    type('theme')
+    press('Enter')
+    expect(run.mock.calls).toEqual([['graphite']])
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('does a command that is pressed, and leaves the typing in the field', () => {
+    const run = vi.fn()
+    const { onClose } = open(commands(run))
+    // The press does not take the focus out of the field.
+    expect(fireEvent.mouseDown(rows()[2])).toBe(false)
+    fireEvent.click(rows()[2])
+    expect(run.mock.calls).toEqual([['zoom']])
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves alone a command there is nothing for', () => {
+    const run = vi.fn()
+    const { onClose } = open(commands(run))
+    type('mute')
+    expect(lit()[0].getAttribute('aria-disabled')).toBe('true')
+    press('Enter')
+    fireEvent.click(rows()[0])
+    expect(run).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(resolveInfo(rows()[0], document.body)?.text).toContain('nothing for this to work on')
+  })
+
+  it('says where a place is done, whole once it is lit, and Enter does nothing to it', () => {
+    const run = vi.fn()
+    const { onClose, container } = open(commands(run))
+    type('fade')
+    const [row] = rows()
+    expect(row.dataset.kind).toBe('place')
+    expect(titleOf(row)).toBe('Fade a stroke in and out')
+    expect(row.querySelector('.al-palette__w')?.textContent).toBe(PLACES[0].where)
+    // Lit, the row is opened out: its text wraps instead of being cut.
+    expect(row.className).toContain('al-palette__row--open')
+    expect(screen.getByTestId('command-palette-foot').textContent).toBe(
+      '1 of 7 shown. The lit one is done where its row says.',
+    )
+    press('Enter')
+    expect(run).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(resolveInfo(row, document.body)).toMatchObject({ title: 'Where it is done' })
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('lights a place that is pressed, and only the lit one is opened out', () => {
+    const { onClose } = open()
+    type('t')
+    const places = () => rows().filter((row) => row.dataset.kind === 'place')
+    expect(places()).toHaveLength(2)
+    expect(places().some((row) => row.className.includes('al-palette__row--open'))).toBe(false)
+    fireEvent.click(places()[1])
+    expect(lit()).toEqual([places()[1]])
+    expect(places().map((row) => row.className.includes('al-palette__row--open'))).toEqual([false, true])
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('closes on Esc and on a press of the page behind, and not on a press inside', () => {
+    const { onClose } = open()
+    fireEvent.mouseDown(screen.getByTestId('command-palette'))
+    expect(onClose).not.toHaveBeenCalled()
+    press('Escape')
+    expect(onClose).toHaveBeenCalledTimes(1)
+    fireEvent.mouseDown(screen.getByTestId('command-palette-backdrop'))
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('closes on its own key pressed again, and keeps that key from the browser', () => {
+    const { onClose } = open()
+    expect(fireEvent.keyDown(field(), { key: 'k', code: 'KeyK', ctrlKey: true })).toBe(false)
+    expect(fireEvent.keyDown(field(), { key: 'k', code: 'KeyK', metaKey: true })).toBe(false)
+    expect(onClose).toHaveBeenCalledTimes(2)
+    // A letter typed is a letter.
+    expect(fireEvent.keyDown(field(), { key: 'k', code: 'KeyK' })).toBe(true)
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('gives the focus back to what had it when it closes', () => {
+    const cell = document.createElement('button')
+    document.body.append(cell)
+    cell.focus()
+    const { rerender } = open()
+    expect(document.activeElement).toBe(field())
+    rerender(<CommandPalette open={false} onClose={() => {}} commands={commands()} places={PLACES} />)
+    expect(document.activeElement).toBe(cell)
+  })
+
+  it('forgets what was typed once it is shut', () => {
+    const { rerender } = open()
+    type('zoom')
+    rerender(<CommandPalette open={false} onClose={() => {}} commands={commands()} places={PLACES} />)
+    rerender(<CommandPalette open onClose={() => {}} commands={commands()} places={PLACES} />)
+    expect(field().value).toBe('')
+    expect(rows()).toHaveLength(5)
+  })
+
+  it('keeps every key typed in it from the page\'s shortcuts', () => {
+    const actions: ShortcutAction[] = []
+    renderHook(() =>
+      useLiveShortcuts({ onAction: (action) => actions.push(action), overlayOpen: false, computerKeys: false }),
+    )
+    const { onClose } = open()
+    for (const init of [
+      { key: ' ', code: 'Space' },
+      { key: 'Escape', code: 'Escape' },
+      { key: 'ArrowDown', code: 'ArrowDown' },
+      { key: 'F9', code: 'F9' },
+      { key: 'l', code: 'KeyL', ctrlKey: true },
+    ]) {
+      fireEvent.keyDown(field(), init)
+    }
+    expect(actions).toEqual([])
+    // Esc was the list's own.
+    expect(onClose).toHaveBeenCalledTimes(1)
+    // The same keys on the page are shortcuts.
+    fireEvent.keyDown(document.body, { key: ' ', code: 'Space' })
+    expect(actions).toEqual(['transport.spaceStop'])
+  })
+
+  it('has a sentence for the field, every row and the page behind, with the keys read off the keymap', () => {
+    const { container } = open(shortcutCommands(() => {}), palettePlaces())
+    expect(resolveInfo(field(), document.body)?.text).toContain(`Key: ${shortcutLabel('overlay.palette')}.`)
+    expect(resolveInfo(screen.getByTestId('command-palette-backdrop'), document.body)?.text).toContain(
+      `Key: ${shortcutLabel('overlay.dismiss')}.`,
+    )
+    const loop = rows().find((row) => titleOf(row) === 'Loop on or off')!
+    expect(resolveInfo(loop, document.body)).toEqual({
+      title: 'Loop on or off',
+      text: `Enter or a press does this, and the list closes.\nKey: ${shortcutLabel('loop.toggle')}.`,
+    })
+    expect(undescribedControls(container)).toEqual([])
+    type('a')
+    expect(rows().some((row) => row.dataset.kind === 'place')).toBe(true)
+    expect(undescribedControls(container)).toEqual([])
+  })
+})
+
+describe('usePaletteCommands', () => {
+  function actions(over: Partial<PaletteActions> = {}): PaletteActions {
+    return {
+      onShortcut: vi.fn(),
+      onScheme: vi.fn(),
+      onVibe: vi.fn(),
+      onAge: vi.fn(),
+      onRealign: vi.fn(),
+      onBrushRows: vi.fn(),
+      onReseed: vi.fn(),
+      onExportPanel: vi.fn(),
+      onUploadPanel: vi.fn(),
+      onAgent: vi.fn(),
+      onStripView: vi.fn(),
+      loopEnabled: true,
+      strokeSelected: true,
+      ...over,
+    }
+  }
+  const byTitle = (list: readonly PaletteCommand[], title: string) => list.find((entry) => entry.title === title)!
+
+  it('lists the shortcuts, then each choice of the settings as a row of its own', () => {
+    const { result } = renderHook(() => usePaletteCommands(actions()))
+    const shortcuts = shortcutCommands(() => {})
+    expect(result.current.slice(0, shortcuts.length).map((entry) => entry.id)).toEqual(
+      shortcuts.map((entry) => entry.id),
+    )
+    expect(result.current.slice(shortcuts.length).map((entry) => entry.title)).toEqual([
+      'Theme: graphite',
+      'Theme: paper',
+      'Theme: water',
+      'Theme: dusk',
+      'Theme: night',
+      'Theme: sand',
+      'Theme: groovebox',
+      'Theme: chalk',
+      'Theme: mist',
+      'Vibe: clean',
+      'Vibe: tape',
+      'Vibe: cassette',
+      'Vibe: dust',
+      'Vibe: radio',
+      'Vibe: crunch',
+      'Vibe: grit',
+      'Vibe: fog',
+      'Vibe: glass',
+      'Age: keep the strokes',
+      'Age: 1 row a pass',
+      'Age: 2 rows a pass',
+      'Age: 4 rows a pass',
+      'Realign: every pass',
+      'Realign: 10 minutes',
+      'Realign: 1 hour',
+      'Realign: 8 hours',
+      'Realign: never',
+      'Reseed',
+      'Brush size 1',
+      'Brush size 2',
+      'Brush size 3',
+      'Brush size 4',
+      'Show or hide the export panel',
+      'Show or hide the upload panel',
+      'Show or hide the agent',
+      'Show the mix in the bottom bar',
+      'Show the chain in the bottom bar',
+    ])
+    expect(new Set(result.current.map((entry) => entry.id)).size).toBe(result.current.length)
+    expect(new Set(result.current.map((entry) => entry.title)).size).toBe(result.current.length)
+  })
+
+  it('calls what the page handed over for each', () => {
+    const page = actions()
+    const { result } = renderHook(() => usePaletteCommands(page))
+    const list = result.current
+    byTitle(list, 'Loop on or off').run()
+    byTitle(list, 'Theme: dusk').run()
+    byTitle(list, 'Vibe: cassette').run()
+    byTitle(list, 'Age: 2 rows a pass').run()
+    byTitle(list, 'Realign: 1 hour').run()
+    byTitle(list, 'Reseed').run()
+    byTitle(list, 'Brush size 3').run()
+    byTitle(list, 'Show or hide the export panel').run()
+    byTitle(list, 'Show or hide the upload panel').run()
+    byTitle(list, 'Show or hide the agent').run()
+    byTitle(list, 'Show the mix in the bottom bar').run()
+    byTitle(list, 'Show the chain in the bottom bar').run()
+    expect(page.onShortcut).toHaveBeenCalledWith('loop.toggle')
+    expect(page.onScheme).toHaveBeenCalledWith('dusk')
+    expect(page.onVibe).toHaveBeenCalledWith('cassette')
+    expect(page.onAge).toHaveBeenCalledWith(2)
+    expect(page.onRealign).toHaveBeenCalledWith('1h')
+    expect(page.onReseed).toHaveBeenCalledTimes(1)
+    expect(page.onBrushRows).toHaveBeenCalledWith(3)
+    expect(page.onExportPanel).toHaveBeenCalledTimes(1)
+    expect(page.onUploadPanel).toHaveBeenCalledTimes(1)
+    expect(page.onAgent).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(page.onStripView).mock.calls).toEqual([['mix'], ['chain']])
+  })
+
+  it('keeps one list from render to render, and each row calls what was handed over last', () => {
+    const first = actions()
+    const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), {
+      initialProps: first,
+    })
+    const list = result.current
+    const second = actions()
+    rerender(second)
+    expect(result.current).toBe(list)
+    byTitle(list, 'Reseed').run()
+    expect(first.onReseed).not.toHaveBeenCalled()
+    expect(second.onReseed).toHaveBeenCalledTimes(1)
+  })
+
+  it('dims what there is nothing for: the stroke\'s own with none selected, Realign with the loop off', () => {
+    const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), {
+      initialProps: actions(),
+    })
+    const off = (list: readonly PaletteCommand[]) => list.filter((entry) => entry.disabled).map((entry) => entry.title)
+    expect(off(result.current)).toEqual([])
+    rerender(actions({ strokeSelected: false }))
+    expect(off(result.current)).toEqual([
+      'Mute or unmute the selected stroke',
+      'Reverse the selected stroke',
+      'Copy the selected stroke',
+      'Cut the selected stroke',
+    ])
+    rerender(actions({ loopEnabled: false }))
+    expect(off(result.current)).toEqual([
+      'Realign: every pass',
+      'Realign: 10 minutes',
+      'Realign: 1 hour',
+      'Realign: 8 hours',
+      'Realign: never',
+    ])
+  })
+})

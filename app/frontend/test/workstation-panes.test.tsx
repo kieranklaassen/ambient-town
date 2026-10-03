@@ -20,6 +20,7 @@ import {
   DEFAULT_MIX_ROWS,
   INFO_VIEW_STORAGE_KEY,
   MIN_AGENT_COLS,
+  STATUS_ROWS,
   STRIP_VIEW_STORAGE_KEY,
 } from '@/pages/live/workstation-layout'
 
@@ -109,7 +110,8 @@ function mount(storage: ReturnType<typeof memoryStorage> | null = null, agentOpe
     /** Drags the bar's divider until the bar is this many rows tall. */
     dragTo(rows: number) {
       const divider = screen.getByTestId('pane-splitter-devices')
-      const at = { pointerId: 1, clientY: SHELL.height - rows * 20 }
+      // The status bar lies under the bar: its top is that one row higher.
+      const at = { pointerId: 1, clientY: SHELL.height - (rows + STATUS_ROWS) * 20 }
       fireEvent.pointerDown(divider, { pointerId: 1, clientY: 0 })
       fireEvent.pointerMove(divider, at)
       fireEvent.pointerUp(divider, at)
@@ -176,8 +178,8 @@ describe('the bottom bar’s view and its height', () => {
     const shell = mount()
     act(() => shell.panes.setStripView('mix'))
     act(() => shell.panes.setPanes({ deviceRows: 400 }))
-    // 45 rows of window, less the header and the least the timeline keeps.
-    expect(shell.rows).toBe(38)
+    // 45 rows of window, less the header, the status bar and the least the timeline keeps.
+    expect(shell.rows).toBe(37)
   })
 
   it('keeps the picked view in storage and comes back to it', () => {

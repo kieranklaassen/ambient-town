@@ -43,7 +43,7 @@ the other.
 
 Both are modes of the whole page.
 
-1. Turn the mode on: **Key** or **MIDI** in the top bar, **Mod+K** or
+1. Turn the mode on: **Key** or **MIDI** in the top bar, **Mod+Shift+K** or
    **Mod+M**. Every control that can be mapped gets a box, and the browser
    pane shows the list of mappings.
 2. Click a control (or its row in the list). It is picked: the click does not
@@ -142,7 +142,7 @@ tap that picks, a drag that scrolls the Mix).
   input, and unit tests feed messages to the surface.
 - No finger has touched it: the touch screen is Chromium's own, with no
   iPad and no Safari.
-- Nothing was pressed on a Mac: Mod is Ctrl in the checks. Cmd+K and Cmd+R
+- Nothing was pressed on a Mac: Mod is Ctrl in the checks. Cmd+Shift+K and Cmd+R
   are free in the desktop app's menu; a browser may keep Cmd+R for reload.
 - Jumping between markers while it plays was checked by where the playhead
   is, not by ear.

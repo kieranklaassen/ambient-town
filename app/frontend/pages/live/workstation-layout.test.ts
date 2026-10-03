@@ -21,6 +21,8 @@ import {
   MAX_INFO_COLS,
   NARROW_COLS,
   SHORT_ROWS,
+  STATUS_ROWS,
+  statusRowsFor,
   STRIP_VIEW_STORAGE_KEY,
   MIN_AGENT_COLS,
   WORKSTATION_CELL,
@@ -186,7 +188,7 @@ describe('layoutWorkstation', () => {
     expect(two.contentStart).toBe(3)
     expect(two.contentRows).toBe(one.contentRows - 1)
     expect(two.deviceRows).toBe(one.deviceRows)
-    expect(two.headerRows + two.contentRows + two.deviceRows).toBe(45)
+    expect(two.headerRows + two.contentRows + two.deviceRows + two.statusRows).toBe(45)
     // Never fewer than one, never more than four.
     expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6, headerRows: 0 }).headerRows).toBe(1)
     expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6, headerRows: 9 }).headerRows).toBe(MAX_HEADER_ROWS)
@@ -197,7 +199,7 @@ describe('layoutWorkstation', () => {
     )
     expect(least.headerRows).toBe(4)
     expect(least.contentRows).toBe(6)
-    expect(least.deviceRows).toBe(SHORT_ROWS - 4 - 6)
+    expect(least.deviceRows).toBe(SHORT_ROWS - 4 - 6 - STATUS_ROWS)
   })
 
   it('consumes every complete viewport row', () => {
@@ -206,8 +208,11 @@ describe('layoutWorkstation', () => {
       { browserCols: 12, deviceRows: 6 },
     )
     expect(layout.rowCount).toBe(45)
-    expect(layout.headerRows + layout.contentRows + layout.deviceRows).toBe(45)
-    expect(layout.deviceStart + layout.deviceRows - 1).toBe(45)
+    expect(layout.headerRows + layout.contentRows + layout.deviceRows + layout.statusRows).toBe(45)
+    // The status bar has the last row, under the bottom bar.
+    expect(layout.statusRows).toBe(STATUS_ROWS)
+    expect(layout.deviceStart + layout.deviceRows).toBe(layout.statusStart)
+    expect(layout.statusStart).toBe(45)
     expect(layout.timelineCol).toBe(13)
     // No agent pane: the field runs to the shell's edge.
     expect(layout.agentCols).toBe(0)
@@ -283,8 +288,18 @@ describe('layoutWorkstation', () => {
       { widthPx: 1440, heightPx: 900, cellPx: 20 },
       { browserCols: 12, deviceRows: 60 },
     )
-    expect(layout.deviceRows).toBe(38)
+    expect(layout.deviceRows).toBe(37)
     expect(layout.contentRows).toBe(6)
+  })
+
+  it('has no status bar on a small screen, where the top bar\'s menu holds its cells', () => {
+    const phone = layoutWorkstation({ widthPx: 390, heightPx: 844, cellPx: 20 }, { browserCols: 12, deviceRows: 6 })
+    expect(phone.menuBar).toBe(true)
+    expect(phone.statusRows).toBe(0)
+    expect(phone.headerRows + phone.contentRows + phone.infoRows + phone.deviceRows).toBe(phone.rowCount)
+    expect(phone.statusStart).toBe(phone.rowCount + 1)
+    expect(statusRowsFor({ narrow: false, short: true })).toBe(0)
+    expect(statusRowsFor({ narrow: false, short: false })).toBe(STATUS_ROWS)
   })
 
   it('falls back when the shell has not been measured', () => {

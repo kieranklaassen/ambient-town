@@ -76,6 +76,14 @@ export interface WorkstationForm {
 
 export interface WorkstationLayout {
   headerRows: number
+  /**
+   * The status bar's row at the foot of the shell: the panes' switches, the
+   * hint for the tool in hand and the readouts. 0 where the top bar is a menu
+   * (a small screen), which holds them there.
+   */
+  statusRows: number
+  /** The row the status bar is on; the row after the last one while there is none. */
+  statusStart: number
   browserCols: number
   timelineCol: number
   /** The field's width; the agent pane, when it is docked, starts right after it. */
@@ -120,13 +128,15 @@ export interface WorkstationLayout {
 /** Fallback used before the shell is measured (SSR / first layout). */
 export const FALLBACK_LAYOUT: WorkstationLayout = {
   headerRows: 1,
+  statusRows: 1,
+  statusStart: 30,
   browserCols: 12,
   timelineCol: 13,
   timelineCols: 36,
   agentCols: 0,
   contentStart: 2,
-  contentRows: 22,
-  deviceStart: 24,
+  contentRows: 21,
+  deviceStart: 23,
   deviceRows: 7,
   barSideRows: 0,
   infoCols: 0,
@@ -142,6 +152,13 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
 
 /** The header is one row of the module. */
 export const HEADER_ROWS = 1
+/** So is the status bar at the foot, where the shell has one. */
+export const STATUS_ROWS = 1
+
+/** The rows the status bar takes on this kind of screen: none on a small one, where the top bar's menu holds its cells. */
+export function statusRowsFor(form: WorkstationForm): number {
+  return form.narrow || form.short ? 0 : STATUS_ROWS
+}
 /** The most rows the top bar takes from the field, however narrow the window. */
 export const MAX_HEADER_ROWS = 4
 /** Six columns of the module: room for a sample's swatch, icon, name and length. */
@@ -331,7 +348,7 @@ export function workstationForm(size: WorkstationSize): WorkstationForm {
 /**
  * Integer-cell placement for the shell: header, browser, field and bottom
  * bar, and the agent pane at the right of the field while it is docked.
- * Header + content + devices always consume every complete row in the viewport.
+ * Header + content + devices + status bar always consume every complete row in the viewport.
  *
  * A narrow or a short shell (a phone, an iPad sharing its screen) keeps the
  * field in the middle and gives it the room: the top bar is one row with a
@@ -352,7 +369,8 @@ export function layoutWorkstation(
   const headerRows = menuBar
     ? HEADER_ROWS
     : clamp(Math.round(intent.headerRows ?? HEADER_ROWS), HEADER_ROWS, MAX_HEADER_ROWS)
-  if (rowCount < headerRows + MIN_TIMELINE_ROWS + FOLDED_DEVICE_ROWS) return fallbackLayout(intent)
+  const statusRows = statusRowsFor({ narrow, short })
+  if (rowCount < headerRows + MIN_TIMELINE_ROWS + FOLDED_DEVICE_ROWS + statusRows) return fallbackLayout(intent)
 
   const shown = intent.browser ?? true
   const browser: BrowserPlace = !shown ? 'hidden' : narrow ? 'drawer' : 'pane'
@@ -370,11 +388,11 @@ export function layoutWorkstation(
     : 0
 
   // In a narrow shell the info view is a strip above the bottom bar, where there are rows for it.
-  const stripFits = rowCount - headerRows - FOLDED_DEVICE_ROWS - MIN_TIMELINE_ROWS >= INFO_STRIP_ROWS
+  const stripFits = rowCount - headerRows - statusRows - FOLDED_DEVICE_ROWS - MIN_TIMELINE_ROWS >= INFO_STRIP_ROWS
   const infoRows = intent.infoView && narrow && stripFits ? INFO_STRIP_ROWS : 0
 
   // The bar is open only where the field keeps its least over it.
-  const maxDeviceRows = rowCount - headerRows - infoRows - MIN_TIMELINE_ROWS
+  const maxDeviceRows = rowCount - headerRows - statusRows - infoRows - MIN_TIMELINE_ROWS
   const barOpen = (intent.barOpen ?? true) && maxDeviceRows >= MIN_DEVICE_ROWS
   const barSideRows = barOpen && narrow ? BAR_SIDE_ROWS : 0
   const deviceRows = barOpen
@@ -382,11 +400,13 @@ export function layoutWorkstation(
     : FOLDED_DEVICE_ROWS
 
   const contentStart = headerRows + 1
-  const contentRows = rowCount - headerRows - infoRows - deviceRows
+  const contentRows = rowCount - headerRows - statusRows - infoRows - deviceRows
   const deviceStart = contentStart + contentRows + infoRows
 
   return {
     headerRows,
+    statusRows,
+    statusStart: deviceStart + deviceRows,
     browserCols,
     timelineCol: paneCols + 1,
     timelineCols: colCount - paneCols - agentCols,

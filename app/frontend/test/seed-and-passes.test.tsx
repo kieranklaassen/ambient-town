@@ -131,8 +131,6 @@ describe('Sounds in the paint toolbar', () => {
     const props: ComponentProps<typeof PaintToolbar> = {
       tool: 'select',
       onToolChange: vi.fn(),
-      hint: TOOL_HINTS.select,
-      hintIsHover: false,
       brushName: 'pad',
       brushColour: 1,
       brushKind: null,
@@ -153,8 +151,6 @@ describe('Sounds in the paint toolbar', () => {
       onDepthChange: vi.fn(),
       vibe: NO_VIBE,
       onVibeChange: vi.fn(),
-      mixShown: false,
-      onMixShownChange: vi.fn(),
     }
     render(<PaintToolbar {...props} />)
     return onChanceSelected

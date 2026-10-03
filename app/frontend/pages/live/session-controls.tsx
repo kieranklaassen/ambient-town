@@ -948,18 +948,24 @@ export default function SessionControls({
   /** The session's name, or how it is kept: in the File cell's row, it is as wide as the state it took the place of. */
   // A session of the account that is on no file has a name to change; one on a file is saved as another.
   const renames = signedIn && current !== null && current.id !== null && !onFile
+  // Where Save is a line under File and no cell of its own, the name is the cell to save with while there is something to save.
+  const saves = compact && current !== null && current.edited
   const nameCell = named ? (
     <button
       type="button"
       onClick={() => {
-        if (renames) onPanelChange(panel === 'save' ? null : 'save')
+        // Changed since it was saved: the press saves it where it is.
+        if (saves) onSave()
+        else if (renames) onPanelChange(panel === 'save' ? null : 'save')
         else onSaveFile()
       }}
       className={`al-cell gap-1 px-1.5 text-[10px] ${compact ? 'w-[60px]' : 'max-w-[140px] min-w-[60px]'}`}
       title={
-        renames
-          ? `${compact ? `${current.name}. ` : ''}${stateTitle}. Click to rename it or save a copy.`
-          : `${current.name}. ${stateTitle}. Click to save it as another file.`
+        saves
+          ? `${current.name}. ${stateTitle} Click to save.`
+          : renames
+            ? `${compact ? `${current.name}. ` : ''}${stateTitle}. Click to rename it or save a copy.`
+            : `${current.name}. ${stateTitle}. Click to save it as another file.`
       }
       data-testid="save-state"
       data-save-state={saveState}
@@ -968,7 +974,9 @@ export default function SessionControls({
       data-session-file={current.file ?? undefined}
       {...infoProps(
         failed ? 'Not saved' : 'Session',
-        renames
+        saves
+          ? infoText(stateInfo, `A press saves it to ${place}.`, keyLine('session.save'))
+          : renames
           ? infoText(stateInfo, 'A press opens its name, to rename it or to save a copy.')
           : infoText(
               stateInfo,
@@ -983,17 +991,19 @@ export default function SessionControls({
       )}
     </button>
   ) : (
-    <span
-      className={`flex w-[60px] items-center justify-center border-r border-al-border text-[10px] ${
-        failed ? 'text-al-danger' : 'text-al-dim'
-      }`}
-      title={stateTitle}
+    // Kept by the app and in no file or account yet: a press is Save.
+    <button
+      type="button"
+      onClick={pressSave}
+      disabled={saving}
+      className={`al-cell w-[60px] text-[10px] disabled:opacity-100 ${failed ? 'text-al-danger' : 'text-al-dim'}`}
+      title={`${stateTitle}. Click to save it${nameable ? ' under a name' : ' to a file'}.`}
       data-testid="save-state"
       data-save-state={saveState}
-      {...infoProps(failed ? 'Not saved' : label, infoText(stateInfo, keyLine('session.save')))}
+      {...infoProps(failed ? 'Not saved' : label, infoText(stateInfo, `A press is Save. ${saveInfo}`, keyLine('session.save')))}
     >
       {label}
-    </span>
+    </button>
   )
 
   if (compact) {

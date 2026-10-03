@@ -1462,20 +1462,27 @@ describe('a session in a file, in the desktop app', () => {
     expect(page.sessions.busy).toBeNull()
   })
 
-  it('saves as another file from the name in the header, and is on that file from then on', async () => {
+  it('saves as another file from the name in the header, and saves over it from there once it has changed', async () => {
     const disk = fakeDisk()
     const page = setup({ files: disk.files })
     act(() => page.arrangement.commit([stroke('a')], 'Paint'))
     disk.pick(PLACE)
     await act(async () => void (await page.sessions.saveFile()))
 
-    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    // Saved, with nothing changed since: a press on the name asks where, for another file.
     disk.pick(OTHER)
     fireEvent.click(screen.getByTestId('save-state'))
     await waitFor(() => expect(page.sessions.current?.file).toBe(OTHER))
     // The dialog started on the session's own name.
     expect(disk.state.dialogs).toEqual(['save Untitled', 'save Rain study'])
     expect(page.sessions.current).toMatchObject({ id: null, file: OTHER, name: 'Rain, longer', edited: false })
+    // Changed since: the same press saves it over the file it is on, with no dialog.
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    expect(screen.getByTestId('save-state').getAttribute('data-lm-info')).toMatch(/A press saves it to its file\./)
+    fireEvent.click(screen.getByTestId('save-state'))
+    await waitFor(() => expect(page.sessions.current?.edited).toBe(false))
+    expect(disk.state.dialogs).toEqual(['save Untitled', 'save Rain study'])
+    expect(page.sessions.current?.file).toBe(OTHER)
     // The first file is as it was last saved: one stroke.
     const first = new Arrangement(parseScore((await readSessionFile(disk.kept.get(PLACE)!)).score as object))
     expect(first.strokes).toHaveLength(1)
