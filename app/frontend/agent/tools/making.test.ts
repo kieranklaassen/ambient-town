@@ -744,7 +744,7 @@ describe('update_sound', () => {
     expect(await patch()).toEqual({
       instrument: { deviceId: 'sine', params: { gain: 0.2 } },
       effects: [
-        { deviceId: 'chorus', preset: 'Subtle Widener' },
+        { deviceId: 'chorus', preset: 'Subtle widener' },
         { deviceId: 'zita-rev1', preset: 'Hall', params: { mix: 0.4 } },
       ],
     })

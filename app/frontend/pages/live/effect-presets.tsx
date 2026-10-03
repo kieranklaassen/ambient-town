@@ -238,7 +238,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
         data-testid={testId}
         {...infoProps(
           'Presets',
-          `The preset ${name} is on, and the two cells that step through its ${names.length} presets. The name opens the list, to search them, hear them and star them.`,
+          `The preset ${name} is on, and the two cells that step through its ${names.length} presets: on a narrow plate they are there while it is pointed at. The name opens the list, to search them, hear them and star them; where the name has no room, the chevron alone does.`,
         )}
       >
         <button
