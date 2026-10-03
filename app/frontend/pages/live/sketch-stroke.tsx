@@ -12,8 +12,8 @@ import {
   type Sketch,
 } from './sketches'
 
-/** How wide a sketch's question is, in px: fourteen cells, or as much of the loop as there is. */
-export const SKETCH_QUESTION_PX = 280
+/** How wide a sketch's question is, in px: sixteen cells, or as much of the loop as there is. */
+export const SKETCH_QUESTION_PX = 320
 /** A sketch that waits its turn says only that, and can be let go: five cells. */
 const SKETCH_WAITING_PX = 100
 /** How tall one row of it is: a cell. */
@@ -142,7 +142,9 @@ export function SketchQuestion({
   const under = box.top + box.height + rows * QUESTION_ROW_PX <= fieldPx
   const left = Math.max(0, Math.min(box.left, loopPx - width))
   const top = under ? box.top + box.height : Math.max(0, box.top - rows * QUESTION_ROW_PX)
-  const drawn = `${sketchLength(sketch.durationSec, bpm)}${sketch.levels.length > 0 ? `, ${sketchShape(sketch.levels)}` : ''}`
+  // The row has room for how long it is; how its level moves is on the sketch itself, and in what the info view says.
+  const length = sketchLength(sketch.durationSec, bpm)
+  const drawn = `${length}${sketch.levels.length > 0 ? `, ${sketchShape(sketch.levels)}` : ''}`
   const how =
     held === null
       ? 'The agent makes that sound, as long as the sketch, and puts it there with the line you drew as its level: one undo step. It cannot hear, so it measures what it made.'
@@ -220,13 +222,14 @@ export function SketchQuestion({
         {!waiting && (
           <span
             className="flex shrink-0 items-center border-l border-al-border px-1.5 font-mono text-[10px] whitespace-nowrap text-al-muted"
+            title={drawn}
             data-testid="sketch-drawn"
             {...infoProps(
               'What was drawn',
-              'How long the sketch is, in bars and beats, and how its level moves along the way. The highest point of the line is the sound at its full level, the foot of the box silence.',
+              `How long the sketch is, in bars and beats: ${drawn}. The line on it is how its level moves along the way: its highest point is the sound at its full level, the foot of the box silence.`,
             )}
           >
-            {drawn}
+            {length}
           </span>
         )}
         {asking ? (

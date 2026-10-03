@@ -32,6 +32,8 @@ export interface GenerateArguments {
   soundId?: number
   audition?: boolean
   brush?: boolean
+  /** False where the sound goes straight to where it was asked for (a sketch): the browser stays as it is. */
+  show?: boolean
 }
 
 /**
@@ -72,7 +74,7 @@ export async function generateAndKeep(host: AgentHost, args: GenerateArguments) 
   // The key moved on while it rendered, after the sounds that were there had followed it: this one follows now.
   if (!sameKey(pieceKey(host.arrangement.snapshot.key), key)) await followKey(host)
   const entry = findSound(host, sampleId)
-  host.showBrowser({ mode: 'samples', tab: 'made' })
+  if (args.show !== false) host.showBrowser({ mode: 'samples', tab: 'made' })
   if (args.brush) host.pickBrush(entry)
   if (args.audition && host.engine()) await host.playSample(entry)
   await host.settle()

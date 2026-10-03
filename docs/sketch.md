@@ -41,9 +41,9 @@ The line you draw is the stroke's level line (`drawnSketch` in
 Where the box sits is the depth, as for any stroke: lower is further away.
 How tall it is counts as brush size does: taller is louder.
 
-Two other readings of the drag were drawn and not built (the boards: a hill
-that always starts from silence, and a ribbon around the row that was
-pressed). The line was chosen because what is drawn is exactly what the
+Two other readings of the drag were drawn and not built: a hill that always
+starts from silence, and a ribbon around the row that was pressed (the
+boards, https://claude.ai/artifact/SYFyXYKoHajffDGrTF89Wu). The line was chosen because what is drawn is exactly what the
 stroke shows afterwards.
 
 ## The question
@@ -53,7 +53,8 @@ upper one where the field has no room under it
 (`pages/live/sketch-stroke.tsx`):
 
 - a field for the words. **Enter** makes the sound, **Esc** lets the sketch go;
-- what was drawn, read back: `2 bars, swells and fades`;
+- how long it is, read back: `2 bars`. How its level moves (`swells and
+  fades`) is the line on the sketch, and in the info view;
 - **Make**, and a close cell.
 
 The words may be left empty: the shape and the piece decide then. While the
@@ -119,5 +120,6 @@ hints. `set_paint_tool` takes `sketch`.
 ## Not checked
 
 No model has answered a sketch for real: the model path is tested with a
-scripted model. The gesture was driven in headless Chromium on Linux, where
-the sketch key is Ctrl; Cmd on a Mac has not been pressed. Nothing was heard.
+scripted model. The gesture was driven in headless Chromium on Linux, with
+Ctrl and, under a Mac's user agent, with Cmd; Cmd on a real Mac has not been
+pressed. Nothing was heard.

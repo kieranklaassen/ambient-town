@@ -139,6 +139,15 @@ const PENCIL_ON_INFO =
 const PENCIL_OFF_INFO =
   "The pencil and a finger both use the tool that is picked. Turned on, the pencil paints whatever tool is picked, a finger moves, trims and fades strokes, and a resting palm is ignored.";
 
+/**
+ * How wide a tool's cell is: as wide as its name needs, so that the five of
+ * them take no more of the row than four of one width did.
+ */
+export function toolCellWidth(tool: PaintTool, compact: boolean): string {
+  if (tool !== "automate") return "w-10";
+  return compact ? "w-[52px]" : "w-[60px]";
+}
+
 const SIZES = Array.from({ length: MAX_STROKE_ROWS }, (_, index) => index + 1);
 /** What one press of a fade field's arrows adds, in seconds. */
 const FADE_STEP_SEC = 0.5;
@@ -630,7 +639,7 @@ export default function PaintToolbar({
               return;
             onToolChange(entry.tool);
           }}
-          className={`al-cell ${compact ? "w-[52px]" : "w-[60px]"} ${tool === entry.tool ? "al-cell--on al-cell--here" : ""}`}
+          className={`al-cell ${toolCellWidth(entry.tool, compact)} ${tool === entry.tool ? "al-cell--on al-cell--here" : ""}`}
           data-testid={`tool-${entry.tool}`}
           {...infoProps(
             entry.label,

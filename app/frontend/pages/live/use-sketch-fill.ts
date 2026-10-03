@@ -146,7 +146,11 @@ export function useSketchFill({ sketches, agent, host }: UseSketchFillOptions): 
     try {
       const page = host()
       if (!page) throw new Error('The page is not ready yet. Make tries again.')
-      const made = await generateAndKeep(page, { kind: sketchKind(sketch.words, sketch, page.arrangement.bpm) })
+      // The sound goes to the sketch: the browser stays on what the person had open.
+      const made = await generateAndKeep(page, {
+        kind: sketchKind(sketch.words, sketch, page.arrangement.bpm),
+        show: false,
+      })
       // Let go while it rendered: the sound stays under Made, and nothing is laid down.
       if (sketches.find(sketch.id)) await fillSketchWith(host() ?? page, sketch.id, made.soundId)
     } catch (failure) {

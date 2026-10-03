@@ -261,11 +261,13 @@ describe('Sketch: drawing one', () => {
     expect(box.style).toMatchObject({ left: '100px', top: '100px', width: '100px', height: '60px' })
     expect(box.querySelector('polyline')).not.toBeNull()
     // Its question hangs from its lower left corner, with the words to write in hand.
-    expect(question().style).toMatchObject({ left: '100px', top: '160px', width: '280px' })
+    expect(question().style).toMatchObject({ left: '100px', top: '160px', width: '320px' })
     expect(question().dataset.placed).toBe('under')
     expect(document.activeElement).toBe(words())
     expect(words().placeholder).toBe('Describe the sound')
-    expect(screen.getByTestId('sketch-drawn').textContent).toBe('2 bars, swells')
+    // The row reads back how long it is; the whole of what was drawn is its title.
+    expect(screen.getByTestId('sketch-drawn').textContent).toBe('2 bars')
+    expect(screen.getByTestId('sketch-drawn').title).toBe('2 bars, swells')
     expect(screen.getByTestId('sketch-make').textContent).toBe('Make')
 
     // Not painted, and no undo step.
@@ -328,7 +330,7 @@ describe('Sketch: drawing one', () => {
       [700, 150],
       [790, 110],
     ])
-    expect(question().style.left).toBe('520px')
+    expect(question().style.left).toBe('480px')
   })
 
   it('takes back a sketch whose pointer the system took', () => {
@@ -509,6 +511,8 @@ describe('Sketch: filled where there is no model', () => {
     const made = view.page.made.sound(stroke.sampleId)
     expect(made?.generated?.kind).toBe('pad')
     expect(view.page.page.selectedId).toBe(id)
+    // It went to the sketch: the browser is left on what was open.
+    expect(view.page.page.browser).toEqual({ mode: 'samples', tab: 'factory' })
     // One step: undo takes the stroke, and the sketch does not come back.
     act(() => view.page.arrangement.undo())
     expect(view.page.arrangement.snapshot.strokes).toEqual([])

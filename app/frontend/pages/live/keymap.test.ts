@@ -596,6 +596,7 @@ describe('shouldPreventDefault', () => {
       'tool.paint',
       'tool.erase',
       'tool.automate',
+      'tool.sketch',
       'tool.drawMode',
       'tool.automationMode',
       'stroke.delete',
