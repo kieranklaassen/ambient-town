@@ -1842,7 +1842,21 @@
   }
 
   .al-row--tall {
-    block-size: 40px;
+    min-block-size: 40px;
+  }
+
+  /* A chain's effects in order, under its name. A line of them is one cell
+     high, and where there are more than the list is wide they run on to
+     another line, so that no effect's name is cut short. */
+  .al-steps {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+  }
+
+  .al-steps > * {
+    block-size: 20px;
+    max-inline-size: 100%;
   }
 
   /* One effect of a chain, named on its row; the arrow between two is the
@@ -1867,7 +1881,7 @@
   }
 
   .al-row--tall {
-    block-size: 20px;
+    min-block-size: 20px;
   }
 }
 

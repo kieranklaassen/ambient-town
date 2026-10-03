@@ -253,7 +253,7 @@ function ListRow<T extends Patch>({
   detailInfo,
   acts,
 }: ListRowProps<T>) {
-  // A chain of two effects or more names them on a line of its own, under its name.
+  // A chain of two effects or more names them under its name, on a line of their own that runs on to another where the list is too narrow for them all.
   const tall = steps !== undefined && steps.length > 1
   return (
     <li
@@ -317,7 +317,7 @@ function ListRow<T extends Patch>({
           ),
         )}
       >
-        <span className="flex min-h-0 w-full flex-1 items-center gap-1 px-1.5">
+        <span className="flex min-h-[19px] w-full flex-1 items-center gap-1 px-1.5">
           <span className="max-w-[70%] shrink-0 truncate">
             <Matched text={patch.name} query={filter} />
           </span>
@@ -339,7 +339,7 @@ function ListRow<T extends Patch>({
         </span>
         {/* The line of effects runs on under the star, which sits in the name's line. */}
         {tall && (
-          <span className="al-list__aside flex min-h-0 w-[calc(100%+20px)] flex-1 items-center overflow-hidden px-1.5" data-testid={`${noun}-row-steps`}>
+          <span className="al-list__aside al-steps w-[calc(100%+20px)] overflow-hidden px-1.5" data-testid={`${noun}-row-steps`}>
             <StepChips steps={steps} />
           </span>
         )}
@@ -816,15 +816,16 @@ export default function PatchBrowser<T extends Patch>({
             )}
             {picked.steps && picked.steps.length > 0 && (
               <div
-                className="flex h-5 shrink-0 items-center overflow-hidden border-b border-al-line px-1.5"
+                className="flex min-h-5 shrink-0 flex-wrap items-center gap-y-px overflow-hidden border-b border-al-line px-1.5"
                 data-testid={`${noun}-steps`}
                 {...infoProps(
                   'Effects in order',
                   `What the ${noun} is made of: its effects, left to right in the order the signal runs through them, as the bottom bar draws them once it is loaded.`,
                 )}
               >
+                {/* Each line of them is one cell; more effects than fit on one run on to the next. */}
                 {picked.steps.map((step, index) => (
-                  <span key={index} className="flex min-w-0 items-center">
+                  <span key={index} className="flex h-[19px] max-w-full min-w-0 items-center">
                     {index > 0 && <span aria-hidden="true" className="al-arrow text-al-accent" />}
                     <span className="truncate border border-al-hairline px-1 text-[9px] leading-3 text-al-text">
                       {step}
