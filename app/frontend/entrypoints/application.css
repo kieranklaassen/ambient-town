@@ -3314,11 +3314,16 @@
 }
 
 /*
-  Too narrow for the sounds beside the rest (460 and 488 px): the rest has a
-  row of its own and fills it, each cell by its share, and the two rows share
+  Too narrow for the sounds beside the rest (under 1000 px a slot would not
+  have room for its kind and two short lines of its name): the rest has a row
+  of its own and fills it, each cell by its share, and the two rows share
   what the field left over.
 */
-@container hand (width < 948px) {
+@container hand (width < 1000px) {
+  .al-hand__sounds {
+    flex-basis: 100%;
+  }
+
   .al-hand__acts {
     flex: 1 1 100%;
     block-size: calc(40px + var(--al-foot-spare-half, 0px));
@@ -3344,6 +3349,48 @@
 
   .al-hand__act--wide {
     flex-grow: 1.4;
+  }
+}
+
+/*
+  One row with little to spare (an iPad on its side, a small window): a name
+  that does not fit on one line has two, as on a narrow screen, so it is read
+  whole where one line showed nine letters of it. Under 1100 px the cells
+  with a word give the slots what they have over their word, and the sounds
+  ask for what keeps the row whole down to 1000 px (564 and 436).
+*/
+@container hand (1000px <= width < 1340px) {
+  .al-hand__sound {
+    gap: 1px;
+  }
+
+  .al-hand__name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 11px;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+}
+
+@container hand (1000px <= width < 1100px) {
+  .al-hand__sounds {
+    flex-basis: 564px;
+  }
+
+  .al-hand__act,
+  .al-hand__tool {
+    flex-basis: 44px;
+    padding-inline: 2px;
+  }
+
+  .al-hand__act--wide {
+    flex-basis: 52px;
+  }
+
+  .al-hand__sound {
+    padding-inline: 5px;
   }
 }
 

@@ -61,6 +61,25 @@ describe('StatusBar', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
+  it('puts what it is handed for the view before Perform and Mix, as one group with them', () => {
+    bar({ view: <button type="button" className="al-cell al-gap" data-testid="view-cell" /> })
+    const row = screen.getByTestId('status-bar').firstElementChild!
+    expect([...row.children].map((cell) => (cell as HTMLElement).dataset.testid).slice(-4)).toEqual([
+      'readouts',
+      'view-cell',
+      'perform-toggle',
+      'mixer-toggle',
+    ])
+    // The group's gap is the handed cell's: Perform and Mix start none of their own.
+    expect(screen.getByTestId('perform-toggle').classList.contains('al-gap')).toBe(false)
+    expect(screen.getByTestId('mixer-toggle').classList.contains('al-gap')).toBe(false)
+    cleanup()
+    bar()
+    // With nothing handed, Perform starts the group.
+    expect(screen.getByTestId('perform-toggle').classList.contains('al-gap')).toBe(true)
+    expect(screen.getByTestId('mixer-toggle').classList.contains('al-gap')).toBe(false)
+  })
+
   it('shows and hides the info view', () => {
     const props = bar()
     const cell = screen.getByTestId('info-toggle')

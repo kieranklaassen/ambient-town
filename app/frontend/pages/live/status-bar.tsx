@@ -25,7 +25,9 @@ interface StatusBarProps {
   /** Something is being performed: a sound is out, a dial is off its rest, a scene is in play. */
   performing: boolean
   onPerformShownChange: (shown: boolean) => void
-  /** The readouts and the cells that open a mode or a panel, between the hint and Perform. */
+  /** What else switches what shows round the field (the way into focus mode): it starts the group Perform and Mix close. */
+  view?: ReactNode
+  /** The readouts and the cells that open a mode or a panel, between the hint and that group. */
   children: ReactNode
 }
 
@@ -49,6 +51,7 @@ export default function StatusBar({
   performShown,
   performing,
   onPerformShownChange,
+  view,
   children,
 }: StatusBarProps) {
   return (
@@ -60,7 +63,7 @@ export default function StatusBar({
       data-fill-block-end=""
       {...infoProps(
         'Status bar',
-        'At the left, the info view and Find. Then a line on what the tool in hand does. At the right: the load on the computer, the mapping modes, the settings, and the Perform and Mix switches.',
+        'At the left, the info view and Find. Then a line on what the tool in hand does. At the right: the load on the computer, the mapping modes, the settings, focus mode, and the Perform and Mix switches.',
       )}
     >
       <div className="al-bar al-statusbar">
@@ -114,6 +117,7 @@ export default function StatusBar({
           <span className="block truncate px-1.5 @max-[79px]:hidden">{hint}</span>
         </p>
         {children}
+        {view}
         <button
           type="button"
           aria-pressed={performShown}
@@ -123,7 +127,7 @@ export default function StatusBar({
               : 'Perform the piece: scenes, the sounds that are in, dials and cues in the bottom bar'
           } (${shortcutLabel('view.perform')})`}
           onClick={() => onPerformShownChange(!performShown)}
-          className={`al-cell al-gap gap-1.5 px-2 ${performShown ? 'al-cell--on' : ''}`}
+          className={`al-cell ${view ? '' : 'al-gap'} gap-1.5 px-2 ${performShown ? 'al-cell--on' : ''}`}
           data-testid="perform-toggle"
           data-performing={performing ? '' : undefined}
           {...infoProps(
