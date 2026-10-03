@@ -12,6 +12,8 @@ A session can be kept in the account at `ambient.town` as well as in its file, s
 - **Open from account…** lists what is saved there, latest first, to open or delete. A session opened this way is the account's until it is given a file: Save keeps it in the account, and **Save As** puts it on a file as well.
 - **Sign out** signs this app out. Sessions stay in their files and in the account.
 
+**File** in the menu bar has the same, under the same conditions: **Sign In to ambient.town…** once the server has answered, and signed in **Open from Account…**, **Save to Account** and **Sign Out** in its place. Each asks the page for what the cell's line does, so the form and the panels are the ones above. They carry no keys.
+
 **Save As** on a session that is in the account moves it to a new file that is not in the account yet; the account keeps the one saved under the first.
 
 The file is written first, always. When the account cannot be reached, or the sign-in has ended, the save is in the file, a line says so, and the account is given it at the next save, or by itself the next time the app looks and nothing has changed since.
@@ -78,7 +80,7 @@ A request with a token needs no forgery token: a header no other site can add fo
 | `app/controllers/arrangements_controller.rb` | The revision check |
 | `app/controllers/sound_files_controller.rb`, `app/models/sound_file.rb` | The audio files of Local and Library sounds, by uid; one no saved session names goes after an hour |
 | `app/frontend/pages/live/session-audio-files.ts` | `keepSoundFiles` (up, at a save), `fetchSoundFiles` and `adoptSoundFiles` (down, at an open), `unreadSoundsNote` |
-| `desktop/account.mjs` | The shell's side: sign-in, the kept token, the requests |
+| `desktop/account.mjs` | The shell's side: sign-in, the kept token, the requests; `onChange` tells the menu bar who is signed in |
 | `app/frontend/pages/live/session-account.ts` | The shell's account as the server the page knows |
 | `app/frontend/pages/live/use-saved-sessions.ts` | `saveFile` (file, then account), `sync`, `settle` |
 | `app/frontend/pages/live/session-controls.tsx` | The lines under File, and the panel that asks |

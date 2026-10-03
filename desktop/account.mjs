@@ -90,6 +90,7 @@ export class Account {
   #server
   #fetch
   #device
+  #onChange
   #kept
 
   /**
@@ -98,12 +99,14 @@ export class Account {
    * @param {string} [options.server]  The Rails app's address.
    * @param {typeof fetch} [options.fetch]
    * @param {string} [options.device]  What the app calls itself to the server: it is kept with the sign-in.
+   * @param {(status: ReturnType<Account['status']>) => void} [options.onChange]  Hears of it when what `status` answers changes: the server answered for the first time, someone signed in or out, a sign-in ended.
    */
-  constructor({ dir, server = DEFAULT_SERVER, fetch = globalThis.fetch, device = 'Ambient Town desktop' }) {
+  constructor({ dir, server = DEFAULT_SERVER, fetch = globalThis.fetch, device = 'Ambient Town desktop', onChange }) {
     this.#dir = dir
     this.#server = serverOrigin(server) ?? DEFAULT_SERVER
     this.#fetch = fetch
     this.#device = device
+    this.#onChange = onChange
     this.#kept = this.#read()
   }
 
@@ -127,7 +130,9 @@ export class Account {
   }
 
   #write(next) {
+    const before = JSON.stringify(this.status())
     this.#kept = next
+    if (JSON.stringify(this.status()) !== before) this.#onChange?.(this.status())
     // The token is a password: the file is the owner's alone, and never half written.
     const temp = `${this.#file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
     try {

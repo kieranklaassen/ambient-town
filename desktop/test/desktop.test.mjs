@@ -1827,6 +1827,19 @@ describe(
       assert.deepEqual([...new Set(account.asked)], ['GET /up'])
     })
 
+    it('has the sign-in in the menu bar’s File menu too, which opens the same form', async () => {
+      await page.keyboard.press('Escape')
+      const menu = await fileMenu(app)
+      assert.deepEqual(menu.items, ['New Session', 'Open…', 'Open Recent', 'Save', 'Save As…', `Sign In to ${account.host}…`])
+      assert.deepEqual(menu.keys, [])
+      await pickFromFileMenu(app, `Sign In to ${account.host}…`)
+      await page.getByTestId('sign-in-email').waitFor()
+      await page.keyboard.press('Escape')
+      await page.getByTestId('sign-in-email').waitFor({ state: 'detached' })
+      // The cell's lines again, as the next test finds them.
+      await lines()
+    })
+
     it('says what the server said to a wrong password, and signs in with the right one', async () => {
       await page.getByTestId('session-sign-in').click()
       await page.getByTestId('sign-in-email').fill(OWNER.email)
@@ -1840,6 +1853,8 @@ describe(
       await sessionIs((now) => now.account === OWNER.email, 'never signed in')
       assert.deepEqual((await lines()).slice(-3), ['Open from account…', 'Save to account', `Sign out${OWNER.email}`])
       await page.keyboard.press('Escape')
+      // The menu bar has what the cell has, from the moment of the sign-in.
+      assert.deepEqual((await fileMenu(app)).items.slice(5), ['Open from Account…', 'Save to Account', 'Sign Out'])
     })
 
     it('keeps the sign-in in a file of the shell’s that only the person can read, and nowhere in the page', async () => {
@@ -1933,6 +1948,22 @@ describe(
       assert.deepEqual([clips(account.sessions.get(1).score), account.sessions.get(1).revision], [4, theirs + 1])
     })
 
+    it('saves to the account and lists what it holds from the menu bar, as the cell’s lines do', async () => {
+      const before = account.sessions.get(1).revision
+      await paint(20)
+      await page.getByLabel('edited').waitFor()
+      await pickFromFileMenu(app, 'Save to Account')
+      await sessionIs((now) => !now.unsavedChanges && !now.saved.accountBehind, 'never saved from the menu bar')
+      assert.equal(inFile(), 5)
+      assert.deepEqual([clips(account.sessions.get(1).score), account.sessions.get(1).revision], [5, before + 1])
+
+      await pickFromFileMenu(app, 'Open from Account…')
+      await page.getByTestId('saved-session-open').waitFor()
+      assert.match(await page.getByTestId('saved-session-open').textContent(), /Rain study/)
+      await page.keyboard.press('Escape')
+      await page.getByTestId('saved-session-open').waitFor({ state: 'detached' })
+    })
+
     it('is still signed in when the app is started again', async () => {
       await app.close()
       ;({ app, page, problems } = await launch(home, {
@@ -1954,6 +1985,24 @@ describe(
       assert.equal((await lines()).at(-1), `Sign in to ${account.host}…`)
       // The session is still on its file.
       assert.equal((await session()).saved.file, place)
+      await page.keyboard.press('Escape')
+      assert.deepEqual((await fileMenu(app)).items.slice(5), [`Sign In to ${account.host}…`])
+    })
+
+    it('signs in again and out again from the menu bar', async () => {
+      await pickFromFileMenu(app, `Sign In to ${account.host}…`)
+      await page.getByTestId('sign-in-email').fill(OWNER.email)
+      await page.getByTestId('sign-in-password').fill(OWNER.password)
+      await page.getByTestId('sign-in-submit').click()
+      await sessionIs((now) => now.account === OWNER.email, 'never signed in again')
+      await page.keyboard.press('Escape')
+      const kept = JSON.parse(readFileSync(await accountFile(), 'utf8')).token
+      assert.ok(account.tokens.has(kept))
+
+      await pickFromFileMenu(app, 'Sign Out')
+      await sessionIs((now) => now.account === null && now.canSignIn === true, 'never signed out from the menu bar')
+      assert.equal(account.tokens.has(kept), false)
+      assert.deepEqual((await fileMenu(app)).items.slice(5), [`Sign In to ${account.host}…`])
     })
 
     it('raised no errors in the page', () => {
