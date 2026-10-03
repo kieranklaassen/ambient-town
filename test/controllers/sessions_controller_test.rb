@@ -41,6 +41,18 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_not cookies[:session_id].present?
   end
 
+  test "create with an email address or a password left out is a wrong sign-in, not an error of the server's" do
+    [ {}, { email_address: @user.email_address }, { password: "password" } ].each do |given|
+      post session_path, params: given
+      assert_redirected_to new_session_path
+
+      post session_path, params: given, as: :json
+      assert_response :unauthorized
+      assert_equal "Try another email address or password.", response.parsed_body["error"]
+      assert_not cookies[:session_id].present?
+    end
+  end
+
   test "destroy terminates the session and what needs one is gated again" do
     sign_in_as(@user)
 

@@ -14,7 +14,7 @@ class SessionsController < ApplicationController
   # The page signs in with a fetch, so what is playing carries on; the login
   # page posts its form.
   def create
-    if user = User.authenticate_by(params.permit(:email_address, :password))
+    if user = User.authenticate_by(credentials)
       start_new_session_for user
 
       respond_to do |format|

@@ -107,7 +107,8 @@ export default function HeaderPanel({
     return () => window.removeEventListener('resize', place)
   }, [open, width, align])
 
-  const shown = anchor !== null
+  // Shut, it shows nothing from that render on: what it held does not stay for the one in which it lets go of its place.
+  const shown = open && anchor !== null
 
   // Focus goes into the panel when it opens and back to the cell when it closes.
   useEffect(() => {
@@ -160,7 +161,8 @@ export default function HeaderPanel({
       >
         {label}
       </button>
-      {anchor &&
+      {shown &&
+        anchor &&
         createPortal(
           <div
             ref={panelRef}
