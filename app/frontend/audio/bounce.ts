@@ -107,6 +107,7 @@ import {
   LOOP_LENGTH_SEC,
   LiveEngine,
   MASTER_PINNED_INSERTS,
+  PERFORM_SPACE_REST,
   SCHEDULE_TICK_MS,
   type BrushTrack,
   type LiveEngineDeviceOptions,
@@ -286,10 +287,13 @@ function instrumentState(live: LiveEngine, states: PluginStates): InstrumentStat
  */
 export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): MixState {
   const master = live.engine.master
+  const plate = deviceState(live.plate)
+  // A performance is not the piece: with the Space dial turned, the mix goes in as composed.
+  if (live.performSpace !== PERFORM_SPACE_REST) plate.params.mix = live.composedReverbMix
   return {
     sampleRate: live.context.sampleRate,
     masterLevel: master.targetLevel,
-    plate: deviceState(live.plate),
+    plate,
     plateBypass: live.plate.bypass,
     masterEffects: effectsOf(master.inserts, MASTER_PINNED_INSERTS, states),
     vibe: { ...live.vibe },

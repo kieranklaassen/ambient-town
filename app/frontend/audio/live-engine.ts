@@ -170,6 +170,7 @@ import { knownLook, knownSample, type SoundLook, type SoundReader } from './soun
 import { StrokeEdits } from './stroke-edits'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 import { BEAT_SEC } from './tempo'
+import { ToneStage } from './tone-stage'
 import { VibeStage } from './vibe-stage'
 import {
   MEDIUM_DEVICE,
@@ -207,9 +208,29 @@ export const HELD_NOTICE =
 export const BRUSH_PINNED_INSERTS = 1
 /**
  * The master's first insert is the plate the Reverb panel and the MIDI map
- * drive; its second is the stage a vibe's medium sits in.
+ * drive; its second is the stage a vibe's medium sits in; its third is the
+ * filter the Tone dial of a performance moves.
  */
-export const MASTER_PINNED_INSERTS = 2
+export const MASTER_PINNED_INSERTS = 3
+/** How wet the Space dial of a performance makes the master reverb when it is turned all the way up. */
+export const PERFORM_SPACE_WET = 0.9
+/** Where the Space dial rests: the reverb as the arrangement has it. */
+export const PERFORM_SPACE_REST = 0.5
+
+/**
+ * The master reverb's mix with the Space dial of a performance at `space`
+ * (0 … 1): at rest it is `mix`, the arrangement's; down from there it dries
+ * out to nothing, up from there it goes to `PERFORM_SPACE_WET` (or stays, for
+ * a mix that is wetter than that already). A reverb that is switched off, or
+ * turned all the way down, stays out: the dial has nothing to turn up.
+ */
+export function performedMix(mix: number, space: number): number {
+  if (mix <= 0) return 0
+  const value = Math.min(1, Math.max(0, Number.isFinite(space) ? space : PERFORM_SPACE_REST))
+  if (value <= PERFORM_SPACE_REST) return mix * (value / PERFORM_SPACE_REST)
+  const wet = Math.max(mix, PERFORM_SPACE_WET)
+  return mix + (wet - mix) * ((value - PERFORM_SPACE_REST) / (1 - PERFORM_SPACE_REST))
+}
 /**
  * How long the vibe has to rest before the room is made again for it. Each
  * room is a new impulse and a convolver on every track that sounds, so an
@@ -411,6 +432,8 @@ export class LiveEngine {
   readonly plate: PlateReverb
   /** Where a vibe's medium sits on the master, after the plate. */
   readonly vibeStage: VibeStage
+  /** The filter the Tone dial of a performance moves, after the vibe's stage. At rest the mix goes straight across. */
+  readonly toneStage: ToneStage
   // A sine core of the engine's own, straight into the master: its sample
   // voice auditions a sound whatever instrument the keys play.
   private readonly audition: InstrumentDevice
@@ -486,6 +509,8 @@ export class LiveEngine {
   private vibeSettled: Promise<void> = Promise.resolve()
   // Where the master reverb's knobs were last put, so only one that moved is written.
   private plateValues: ReverbValues
+  // Where the Space dial of a performance stands: the reverb's mix follows the arrangement through it.
+  private performSpaceValue = PERFORM_SPACE_REST
 
   private constructor(
     context: AudioContext,
@@ -495,6 +520,7 @@ export class LiveEngine {
     unplayable: string | null,
     plate: PlateReverb,
     vibeStage: VibeStage,
+    toneStage: ToneStage,
     audition: InstrumentDevice,
   ) {
     this.context = context
@@ -508,6 +534,7 @@ export class LiveEngine {
     // The plate was made on these.
     this.plateValues = reverbOf(document.score)
     this.vibeStage = vibeStage
+    this.toneStage = toneStage
     this.audition = audition
     this.fedInstrument = this.synth.device
     this.strokeEdits = new StrokeEdits(document.score)
@@ -610,6 +637,8 @@ export class LiveEngine {
       engine.devices.create(MEDIUM_DEVICE, context, { params: { ...params } }),
     )
     engine.master.addInsert(vibeStage)
+    const toneStage = new ToneStage(context)
+    engine.master.addInsert(toneStage)
 
     const unplayable = makePlayable(document, engine)
     // The app fetches and decodes samples itself (it wants their peaks and
@@ -629,6 +658,7 @@ export class LiveEngine {
       unplayable,
       plate,
       vibeStage,
+      toneStage,
       audition,
     )
     if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
@@ -1213,9 +1243,35 @@ export class LiveEngine {
     const next = reverbOf(this.document.score)
     const last = this.plateValues
     for (const param of REVERB_PARAMS) {
-      if (last[param] !== next[param]) this.plate.setParam(param, next[param])
+      if (last[param] === next[param]) continue
+      // The mix goes through the Space dial of a performance, which is 1:1 at rest.
+      this.plate.setParam(param, param === 'mix' ? performedMix(next.mix, this.performSpaceValue) : next[param])
     }
     this.plateValues = next
+  }
+
+  // A performance ---------------------------------------------------------------
+
+  /** Where the Space dial of a performance stands (0 … 1; 0.5 is the reverb as the arrangement has it). */
+  get performSpace(): number {
+    return this.performSpaceValue
+  }
+
+  /** The master reverb's mix as the arrangement has it, wherever the Space dial has the graph's. */
+  get composedReverbMix(): number {
+    return this.plateValues.mix
+  }
+
+  /**
+   * The Space dial of a performance: the master reverb's mix on the graph
+   * alone, drier below the middle and wetter above it. The arrangement keeps
+   * its own mix, and the knob in the Reverb panel goes on showing that.
+   */
+  setPerformSpace(space: number): void {
+    const value = Math.min(1, Math.max(0, Number.isFinite(space) ? space : PERFORM_SPACE_REST))
+    if (value === this.performSpaceValue) return
+    this.performSpaceValue = value
+    this.plate.setParam('mix', performedMix(this.plateValues.mix, value))
   }
 
   // The vibe -------------------------------------------------------------------
@@ -1957,6 +2013,7 @@ export class LiveEngine {
     this.audition.dispose()
     this.plate.dispose()
     this.vibeStage.dispose()
+    this.toneStage.dispose()
     this.engine.dispose()
   }
 

@@ -1,0 +1,155 @@
+# Perform
+
+A piece is composed on the field: strokes on a loop, a reverb, a key. Perform
+is playing that piece live: bringing sounds in and out, going from one scene
+to the next, turning three dials, firing a cue on the beat. What is played
+rides on top of the piece and is never written to it. **Reset** gives the
+piece back exactly as it was composed.
+
+The same runtime plays a piece inside a game or another page: the library's
+`Performer` (live-mix, `docs/perform.md` there). The app is where the set is
+made; this page is about the app.
+
+## The three things
+
+| | What it is |
+|---|---|
+| **Scene** | Which sounds are in and which are out, where the dials stand, and how many bars it takes to come in. Going to a scene waits for the next line (the next bar, unless told) and then morphs there. A scene says nothing about a sound it was not told about: that sound stays as it is |
+| **Dial** | One hand on many things, 0 to 1. Every piece has three. **Energy** brings the painted sounds in one after another, in the order they were first used, the first never leaving; at rest (all the way up) all of them are in. **Space** is how much of the master reverb the mix is given; in the middle it is as composed. **Tone** is one filter over the whole mix: down from the middle it closes over it, up from the middle the low end goes; in the middle it is out of the way |
+| **Cue** | A sound played once, on the next beat, over whatever is playing |
+
+A sound that is **out** is ridden down after its fader. The mix view still
+shows the mix that was composed, its strokes on the field go faint, and
+nothing about the strokes changes.
+
+## In the whole app: the deck
+
+**Shift+P**, the **Perform** cell in the status bar (in the Menu on a small
+screen), or **Perform** in Find (Mod+K), puts the perform deck in the bottom
+bar where the chain and the mix are. Again, or **Mix** at its left, gives the
+bar back as it was. What is being performed goes on either way, and the cell
+carries a dot for as long as something is not as composed.
+
+The first row:
+
+| Cell | What it does |
+|---|---|
+| Mix | Back to the mix or the chain, whichever showed before |
+| Go on | The line a move waits for: **Now**, the next **Beat**, the next **Bar**, or the next fourth bar. Kept with the piece |
+| Morph over | How many bars a scene takes to come in: 0 (a cut), 1, 2, 4 or 8. A scene can have its own. Kept with the piece |
+| Follow rules | Scenes hand over to each other by their own rules while this is on |
+| the line | Where the performance stands: the scene in play, and what waits and for how many beats. "As composed" when nothing is being performed |
+| Capture | Keeps what is sounding now as a new scene, at the end of the row |
+| Edit | Shows a scene's settings under the pads in place of going to it |
+| Reset | Everything back as composed, over half a second |
+
+Under it, four blocks:
+
+- **Scenes**: a pad each, with a dot for every sound (filled: in; hollow: out;
+  faint: left alone). A press goes to it on the next line. The scene the
+  music is in is filled; one that waits has a line along its top. With the
+  loop stopped, a press starts the piece in that scene.
+- **Sounds in**: every painted sound that has a stroke, and the keys. A press
+  takes it out or brings it back on the next line. A sound the Energy dial
+  holds down says so.
+- **Dials**: a pad (Energy across, Tone up) and the three dials as knobs.
+  A double-click puts a dial back at its rest.
+- **Cues**: a pad each. **+** adds the brush in hand as a cue.
+
+### Editing a scene
+
+With **Edit** on, a press on a pad picks the scene without going to it, and
+its settings take the place of the sounds and the dials. The cues stay beside
+them, each with an **×** that takes it away. On a bar too narrow for all of
+it, the rest is a scroll to the side away.
+
+- its name, and the bars it takes to come in (its own, or the set's);
+- each sound: in, out, or left alone (a press goes round the three);
+- each dial: whether the scene sets it, and to what;
+- **Update** takes what is sounding now; **Duplicate**, **Delete**, and
+  earlier and later in the row; **Go** goes to it;
+- **After**: the follow rule. After so many bars the scene goes on to the
+  next, the previous, the first, the last, any, any other, a scene by name,
+  or stays; with a chance, and something else to do the rest of the time.
+  The draws come from the piece's seed, so the same piece hands over the
+  same way every time it is played from the start.
+
+## In focus mode: the perform bar
+
+Focus mode (`docs/focus.md`) has two bars for its foot, and a small tab over
+the right end of the bar to pick: **Draw** (the hand) and **Perform**.
+Shift+P swaps them. The pick is kept in the browser
+(`ambient-live.focus-perform`).
+
+The perform bar, from the left: Play; the scenes as pads, and **+** to
+capture one; the hand's five sounds as cues (a press plays the sound once on
+the next beat, over the piece); the three dials as sliders; Reset; Leave.
+On a phone the bar is two rows and has one slider, with a cell beside it
+that turns to the next dial.
+
+With the perform bar up, **a press on a stroke takes its sound out**, and a
+press on it again brings it back. Nothing is selected, moved or erased while
+the bar is up, a double press is two presses, and a press on the open field
+does nothing: the field is the instrument.
+
+Under a finger the Draw and Perform tab is two cells tall.
+
+## What is kept, and what is not
+
+- The **set** is part of the piece: the scenes, the cues, Go on and Morph
+  over. It is saved with it (`meta.perform` in the score), and every change
+  to it is one undo step. The three dials are not stored: they are worked
+  out from the piece's sounds each time.
+- The **performance** is this visit's, as the playhead is: the scene in
+  play, a sound taken out by hand, where a dial was left. It is not saved
+  and it is no undo step. Opening another piece resets it.
+- An **export** is the piece as composed. What is being performed is not in
+  the file: not a sound that is out, and not where Space or Tone stand.
+- A scene that names a sound the piece no longer has skips it.
+
+## Keys and controllers
+
+In Key Map and MIDI Map (`docs/markers-and-mapping.md`) the scene pads, the
+cue pads and Reset take a key, a pad or a note: by the pad's place in the
+row, so "the third scene" stays the third scene whatever is put there. Each
+dial takes a controller's knob or fader. The mappings work whatever the
+bottom bar shows.
+
+## For an agent
+
+`get_perform` says where the performance stands and what the set holds.
+`go_to_scene`, `set_sound_in`, `set_dial`, `play_cue` and
+`reset_performance` perform; `capture_scene`, `edit_scene`, `remove_scene`,
+`add_cue`, `remove_cue` and `set_perform_options` change the set, each as
+one undo step. `set_layout` shows the deck (`stripView: "perform"`) and, in
+focus mode, picks the bar (`focusBar`). `get_state` carries a short line on
+the performance, so an agent that hears something other than the mix knows
+why.
+
+`map_control` gives a key or a pad to a scene or a cue by its place in the
+row (`action:perform.scene.<n>`, `action:perform.cue.<n>`, places 1 to 16)
+or to Reset (`action:perform.reset`), and a knob or a fader to a dial
+(`macro:perform.energy`, `macro:perform.space`, `macro:perform.tone`).
+`get_map` lists them with the first eight places, whatever the bottom bar
+shows.
+
+## Where it lives
+
+| | |
+|---|---|
+| `pages/live/perform.ts` | The rig: the page's handle on a performance, and an agent's. The three dials |
+| `pages/live/perform-engine.ts` | What of the app's engine the rig plays on: the strips, Space, Tone, where cues sound |
+| `pages/live/perform-view.ts` | What the deck and the bar draw, worked out from where the performance stands |
+| `pages/live/perform-deck.tsx` | The deck in the bottom bar |
+| `pages/live/perform-strip.tsx` | The perform bar of focus mode, and the Draw and Perform tab |
+| `pages/live/use-perform.ts` | The page's one rig, following the piece and the engine |
+| `audio/tone-stage.ts` | The Tone dial's filter on the master, made the first time the dial leaves the middle |
+| `audio/live-engine.ts` | `setPerformSpace`: the Space dial on the plate's mix |
+| `agent/tools/perform.ts` | The agent's tools |
+
+## Not checked
+
+Everything here was measured in headless Chromium and never heard: that a
+morph is smooth, that a sound leaving on the bar leaves cleanly, how Tone
+sounds at its ends. No real controller has turned a dial. No real phone or
+iPad has had a finger on the bar.

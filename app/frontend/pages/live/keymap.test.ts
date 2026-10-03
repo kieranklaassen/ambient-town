@@ -365,6 +365,23 @@ describe('resolveShortcutAction', () => {
     expect(shortcutKeys('view.fullScreen')).toBe('Shift+F')
   })
 
+  it('maps Shift+P to view.perform always, and leaves a bare P the note it is', () => {
+    for (const computerKeys of [true, false]) {
+      expect(resolveShortcutAction(event({ key: 'P', code: 'KeyP', shiftKey: true, computerKeys }))).toBe('view.perform')
+    }
+    expect(resolveShortcutAction(event({ key: 'p', code: 'KeyP', computerKeys: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'p', code: 'KeyP', computerKeys: false }))).not.toBe('view.perform')
+    // With Mod or Alt it is somebody else's: the browser's print, a letter of another layout.
+    expect(resolveShortcutAction(event({ key: 'P', code: 'KeyP', shiftKey: true, metaKey: true }))).not.toBe('view.perform')
+    expect(resolveShortcutAction(event({ key: 'P', code: 'KeyP', shiftKey: true, ctrlKey: true }))).not.toBe('view.perform')
+    expect(resolveShortcutAction(event({ key: 'P', code: 'KeyP', shiftKey: true, altKey: true }))).not.toBe('view.perform')
+    // In a field of text the letter is typed, and while a sheet or the list is open only Escape acts.
+    expect(resolveShortcutAction(event({ key: 'P', code: 'KeyP', shiftKey: true, typing: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'P', code: 'KeyP', shiftKey: true, overlayOpen: true }))).toBeNull()
+    expect(shouldPreventDefault('view.perform')).toBe(false)
+    expect(shortcutKeys('view.perform')).toBe('Shift+P')
+  })
+
   it('zooms the timeline on + and -, shifted or not, and on the numpad', () => {
     expect(resolveShortcutAction(event({ key: '=', code: 'Equal' }))).toBe('view.zoomIn')
     expect(resolveShortcutAction(event({ key: '+', code: 'Equal', shiftKey: true }))).toBe('view.zoomIn')

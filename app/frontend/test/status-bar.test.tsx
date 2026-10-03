@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 //
 // The status bar at the foot of the shell: the info view's switch, Find, the
-// hint for the tool in hand, and the Mix switch, with the readouts and the
-// mapping modes it is handed in between.
+// hint for the tool in hand, and the Perform and Mix switches, with the
+// readouts and the mapping modes it is handed in between.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -34,6 +34,9 @@ function bar(overrides: Partial<ComponentProps<typeof StatusBar>> = {}) {
     hintIsHover: false,
     mixShown: false,
     onMixShownChange: vi.fn(),
+    performShown: false,
+    performing: false,
+    onPerformShownChange: vi.fn(),
     children: <span data-testid="readouts" />,
     ...overrides,
   }
@@ -42,7 +45,7 @@ function bar(overrides: Partial<ComponentProps<typeof StatusBar>> = {}) {
 }
 
 describe('StatusBar', () => {
-  it('is one row at the foot: Info, Find, the hint, what it is handed, and Mix last', () => {
+  it('is one row at the foot: Info, Find, the hint, what it is handed, then Perform and Mix last', () => {
     bar()
     const row = screen.getByTestId('status-bar').firstElementChild!
     expect([...row.children].map((cell) => (cell as HTMLElement).dataset.testid)).toEqual([
@@ -50,6 +53,7 @@ describe('StatusBar', () => {
       'find-toggle',
       'tool-hint',
       'readouts',
+      'perform-toggle',
       'mixer-toggle',
     ])
     // Its panels have no room under it: they open upward.
@@ -57,19 +61,23 @@ describe('StatusBar', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
-  it('puts what it is handed for the view before Mix, as one group with it', () => {
+  it('puts what it is handed for the view before Perform and Mix, as one group with them', () => {
     bar({ view: <button type="button" className="al-cell al-gap" data-testid="view-cell" /> })
     const row = screen.getByTestId('status-bar').firstElementChild!
-    expect([...row.children].map((cell) => (cell as HTMLElement).dataset.testid).slice(-3)).toEqual([
+    expect([...row.children].map((cell) => (cell as HTMLElement).dataset.testid).slice(-4)).toEqual([
       'readouts',
       'view-cell',
+      'perform-toggle',
       'mixer-toggle',
     ])
-    // The group's gap is the handed cell's: Mix starts none of its own.
+    // The group's gap is the handed cell's: Perform and Mix start none of their own.
+    expect(screen.getByTestId('perform-toggle').classList.contains('al-gap')).toBe(false)
     expect(screen.getByTestId('mixer-toggle').classList.contains('al-gap')).toBe(false)
     cleanup()
     bar()
-    expect(screen.getByTestId('mixer-toggle').classList.contains('al-gap')).toBe(true)
+    // With nothing handed, Perform starts the group.
+    expect(screen.getByTestId('perform-toggle').classList.contains('al-gap')).toBe(true)
+    expect(screen.getByTestId('mixer-toggle').classList.contains('al-gap')).toBe(false)
   })
 
   it('shows and hides the info view', () => {
@@ -142,5 +150,46 @@ describe('StatusBar Mix cell', () => {
     expect(infoOf('mixer-toggle')?.text).toMatch(/shows the chain again/)
     fireEvent.click(cell)
     expect(props.onMixShownChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('StatusBar Perform cell', () => {
+  it('asks for the perform deck in the bottom bar, and names its key', () => {
+    const props = bar()
+    const cell = screen.getByTestId('perform-toggle')
+    expect(cell.textContent).toBe('Perform')
+    expect(cell.getAttribute('aria-pressed')).toBe('false')
+    expect(cell.className).not.toContain('al-cell--on')
+    expect(cell.getAttribute('title')).toContain(`(${shortcutLabel('view.perform')})`)
+    expect(infoOf('perform-toggle')).toMatchObject({
+      title: 'Perform',
+      text: expect.stringMatching(/^Shows the perform deck in the bottom bar.*not written to it\.\nKey: /s),
+    })
+    // Nothing is being performed: no dot, and no word about one.
+    expect(cell.dataset.performing).toBeUndefined()
+    expect(cell.querySelector('.al-perform-dot')).toBeNull()
+    expect(infoOf('perform-toggle')?.text).not.toMatch(/The dot/)
+    fireEvent.click(cell)
+    expect(props.onPerformShownChange).toHaveBeenCalledWith(true)
+  })
+
+  it('is lit while the deck shows, and a click gives the bottom bar back as it was', () => {
+    const props = bar({ performShown: true })
+    const cell = screen.getByTestId('perform-toggle')
+    expect(cell.getAttribute('aria-pressed')).toBe('true')
+    expect(cell.className).toContain('al-cell--on')
+    expect(infoOf('perform-toggle')?.text).toMatch(/shows the chain or the mix again, and what is being performed goes on/)
+    fireEvent.click(cell)
+    expect(props.onPerformShownChange).toHaveBeenCalledWith(false)
+  })
+
+  it('carries a dot while something is being performed, whatever the bottom bar shows', () => {
+    bar({ performing: true })
+    const cell = screen.getByTestId('perform-toggle')
+    expect(cell.dataset.performing).toBe('')
+    expect(cell.querySelector('.al-perform-dot')?.getAttribute('aria-hidden')).toBe('true')
+    // The dot is no part of its name.
+    expect(cell.textContent).toBe('Perform')
+    expect(infoOf('perform-toggle')?.text).toMatch(/The dot says something is being performed now/)
   })
 })

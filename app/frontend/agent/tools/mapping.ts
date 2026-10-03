@@ -11,7 +11,13 @@ import {
   type Mapping,
 } from '@kieranklaassen/live-mix'
 
-import { mappableKeyCode, type MapKind, type MapTarget } from '@/pages/live/map-targets'
+import {
+  PERFORM_PLACES,
+  mappableKeyCode,
+  performMapTargets,
+  type MapKind,
+  type MapTarget,
+} from '@/pages/live/map-targets'
 
 import { boolean, choice, fail, integer, object, string, type AgentTool } from '../tool'
 import type { AgentHost } from '../host'
@@ -34,7 +40,11 @@ function describeMapping(host: AgentHost, mapping: Mapping) {
 export function describeMap(host: AgentHost, options: { controls?: boolean } = {}) {
   const { map } = host.state()
   const targets = host.mapTargets()
-  const picked = map.picked === null ? null : targets.find((item) => controlTargetKey(item.target) === map.picked)
+  // A scene or a cue past the places the page lists can be picked too, and has its name all the same.
+  const picked =
+    map.picked === null
+      ? null
+      : [...targets, ...performMapTargets(PERFORM_PLACES)].find((item) => controlTargetKey(item.target) === map.picked)
   return {
     mode: map.mode ?? 'off',
     picked: map.picked === null ? null : { control: map.picked, name: picked?.label ?? map.picked },
@@ -47,16 +57,23 @@ export function describeMap(host: AgentHost, options: { controls?: boolean } = {
   }
 }
 
-/** The control a tool was told by its id: one on the page now, a marker, or one that is mapped already. */
+/**
+ * The control a tool was told by its id: one on the page now, a marker, a
+ * control of the performance, or one that is mapped already. The page lists
+ * the first scenes and cues of a performance; a key or a pad can be given to
+ * any place up to the last one there is an action for.
+ */
 function findControl(host: AgentHost, control: string): MapTarget {
-  const known = host.mapTargets().find((item) => controlTargetKey(item.target) === control)
+  const known =
+    host.mapTargets().find((item) => controlTargetKey(item.target) === control) ??
+    performMapTargets(PERFORM_PLACES).find((item) => controlTargetKey(item.target) === control)
   if (known) return known
   for (const table of [host.keySurface.table, host.surface.table]) {
     const mapping = table.find((entry) => controlTargetKey(entry.target) === control)
     if (mapping) return { target: mapping.target, label: host.mapLabel(mapping.target) }
   }
   return fail(
-    `No control "${control}" can be mapped now. get_map with controls: true lists the ones on the page (a control in a view that is not showing has to be shown first) and the markers.`,
+    `No control "${control}" can be mapped now. get_map with controls: true lists the ones on the page (a control in a view that is not showing has to be shown first), the markers, and the scenes, cues, Reset and dials of the performance.`,
   )
 }
 
@@ -69,7 +86,7 @@ export function keyCodeFrom(key: string): string {
 
 const KIND = choice('Which map: the computer keyboard or the MIDI controllers.', ['key', 'midi'])
 const CONTROL = string(
-  'The control, by the id get_map gives it: "action:marker.jump.3" (marker 3), "action:ui:transport-loop" (a button), "strip:synth:level", "device:<id>:<parameter>".',
+  'The control, by the id get_map gives it: "action:marker.jump.3" (marker 3), "action:ui:transport-loop" (a button), "strip:synth:level", "device:<id>:<parameter>", "action:perform.scene.2" (the second scene of the performance), "action:perform.cue.1", "action:perform.reset", "macro:perform.energy" (a dial: energy, space or tone).',
 )
 
 export const mappingTools: AgentTool[] = [
@@ -77,7 +94,7 @@ export const mappingTools: AgentTool[] = [
     name: 'get_map',
     title: 'Read the key and MIDI maps',
     description:
-      'Which key of the computer keyboard and which controller knob, fader or pad is given to which control, and whether Key Map or MIDI Map mode is on. With controls: true it also lists everything that can be mapped now: every button and mappable knob on the page as it stands (a control in a view that is not showing is not listed), and the markers, which can be mapped before they are set. A mapped key is no longer its shortcut or its note.',
+      'Which key of the computer keyboard and which controller knob, fader or pad is given to which control, and whether Key Map or MIDI Map mode is on. With controls: true it also lists everything that can be mapped now: every button and mappable knob on the page as it stands (a control in a view that is not showing is not listed), the markers, which can be mapped before they are set, and the controls of the performance (get_perform), which work whatever the bottom bar shows: a scene and a cue by their place in the row, Reset, and the Energy, Space and Tone dials. A mapped key is no longer its shortcut or its note.',
     area: 'input',
     input: object({ controls: boolean('Also list every control that can be mapped now.') }),
     readOnly: true,
@@ -112,7 +129,7 @@ export const mappingTools: AgentTool[] = [
     name: 'map_control',
     title: 'Map a key or controller',
     description:
-      'Gives a control a key of the computer keyboard (key: "1", "q", or a KeyboardEvent code such as "Digit1", "KeyQ", "F5", "Space") or a MIDI message (kind cc with a controller number, or note with a note number; channel 1 to 16, or 0 for any): what picking the control in a map mode and pressing the key or moving the controller does. The control is named by its id from get_map. A control has one key and one controller; a key or a controller may be given to several controls. On a button or a marker a press does what a click does; on a switch (mute, solo) it flips it; on a knob or fader a controller sets it, and a key or a pad goes between its two ends. A mapped key stops being a shortcut and a note: mapping "1" takes it from the select tool. Keys with Ctrl, Cmd, Alt or Shift held are never mapped.',
+      'Gives a control a key of the computer keyboard (key: "1", "q", or a KeyboardEvent code such as "Digit1", "KeyQ", "F5", "Space") or a MIDI message (kind cc with a controller number, or note with a note number; channel 1 to 16, or 0 for any): what picking the control in a map mode and pressing the key or moving the controller does. The control is named by its id from get_map. A control has one key and one controller; a key or a controller may be given to several controls. On a button or a marker a press does what a click does; on a switch (mute, solo) it flips it; on a knob or fader a controller sets it, and a key or a pad goes between its two ends. For performing, a key or a pad is given to a scene or a cue by its place in the row ("action:perform.scene.2" goes to whichever scene is second, up to place 16), or to Reset ("action:perform.reset"), and a knob of a controller to a dial ("macro:perform.energy", "macro:perform.space", "macro:perform.tone"). A mapped key stops being a shortcut and a note: mapping "1" takes it from the select tool. Keys with Ctrl, Cmd, Alt or Shift held are never mapped.',
     area: 'input',
     input: object(
       {

@@ -119,6 +119,7 @@ const SHORTCUT_COMMANDS: Record<CommandAction, CommandWords> = {
   'view.zoomAll': { title: 'Show the whole loop', group: VIEW, words: 'zoom fit all' },
   'view.mixer': { title: 'Mixer or chain in the bottom bar', group: VIEW, words: 'mix' },
   'view.fullScreen': { title: 'Full screen, or back to the window', group: VIEW, words: 'fullscreen whole display' },
+  'view.perform': { title: 'Perform: scenes, dials and cues', group: VIEW, words: 'play live set scene cue dial energy' },
   'view.browser': { title: 'Show or hide the browser', group: VIEW, words: 'samples presets' },
   'view.detail': { title: 'Fold or open the bottom bar', group: VIEW, words: 'devices detail' },
   'browser.focusFilter': { title: 'Search the browser', group: VIEW, words: 'filter samples presets' },

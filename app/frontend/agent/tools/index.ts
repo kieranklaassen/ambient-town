@@ -1,5 +1,5 @@
 // Every tool the app gives an agent, in the order a person would learn the
-// app: look around, make sounds, paint, mix, shape, play, record.
+// app: look around, make sounds, paint, mix, shape, play, perform, record.
 //
 // A model is not handed all of them: the agent window's gets the few most
 // work takes and finds the rest with `find_tools` (`../window-tools.ts`).
@@ -15,6 +15,7 @@ import { mappingTools } from './mapping'
 import { markerTools } from './markers'
 import { mixTools } from './mix'
 import { patchTools } from './patches'
+import { performTools } from './perform'
 import { playingTools } from './playing'
 import { proposalTools } from './proposals'
 import { pushTools } from './push'
@@ -41,6 +42,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...mixTools,
   ...deviceTools,
   ...playingTools,
+  ...performTools,
   ...ioTools,
   ...soundcloudTools,
   ...mappingTools,
@@ -63,5 +65,6 @@ export const TOOL_AREAS: readonly { id: ToolArea; label: string }[] = [
   { id: 'mix', label: 'Mixing' },
   { id: 'devices', label: 'Instrument and effects' },
   { id: 'playing', label: 'Playing' },
+  { id: 'performing', label: 'Performing' },
   { id: 'input', label: 'Input, MIDI and export' },
 ]

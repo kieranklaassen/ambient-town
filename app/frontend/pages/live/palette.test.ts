@@ -31,6 +31,7 @@ const EVERY_ACTION: Record<ShortcutAction, true> = {
   'loop.duplicate': true,
   'view.follow': true,
   'view.fullScreen': true,
+  'view.perform': true,
   'view.zoomIn': true,
   'view.zoomOut': true,
   'view.zoomAll': true,

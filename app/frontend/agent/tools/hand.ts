@@ -27,7 +27,13 @@ export function describeHand(host: AgentHost) {
     const sound = slot === null ? null : host.hand.sound(slot)
     return slot === null || !sound ? null : { slot: HAND_KINDS[slot], soundId: sound.id, name: sound.name }
   }
-  const focus = host.state().focus.on
+  const { on: focus, bar } = host.state().focus
+  // Why the person does not see the hand, when they do not.
+  const note = !focus
+    ? 'Focus mode is off, so the person does not see the hand and their brush is not the hand\'s: set_layout with focus true shows it. The hand can be read, dealt and thrown meanwhile.'
+    : bar === 'perform'
+      ? 'The perform bar is up in place of the hand, so the person does not see the hand: set_layout with focusBar "hand" shows it. While the perform bar is up a press on a stroke takes its sound out or brings it back. The hand can be read, dealt and thrown meanwhile, and its five sounds are the cues of the perform bar (play_cue with soundId).'
+      : null
   return {
     focusMode: focus,
     // The brush of focus mode: one slot's sound, or `any`, each stroke the next sound of a round drawn by lot.
@@ -49,11 +55,7 @@ export function describeHand(host: AgentHost) {
         ...(sound && sound.kind !== kind ? { soundKind: sound.kind ?? 'other' } : {}),
       }
     }),
-    ...(focus
-      ? {}
-      : {
-          note: 'Focus mode is off, so the person does not see the hand and their brush is not the hand\'s: set_layout with focus true shows it. The hand can be read, dealt and thrown meanwhile.',
-        }),
+    ...(note === null ? {} : { note }),
   }
 }
 

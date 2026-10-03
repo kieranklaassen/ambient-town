@@ -32,6 +32,7 @@ export type ShortcutAction =
   | 'loop.duplicate'
   | 'view.follow'
   | 'view.fullScreen'
+  | 'view.perform'
   | 'view.zoomIn'
   | 'view.zoomOut'
   | 'view.zoomAll'
@@ -220,6 +221,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'loop.duplicate': 'Mod+Shift+D',
   'view.follow': 'Mod+Shift+F',
   'view.fullScreen': 'Shift+F',
+  'view.perform': 'Shift+P',
   'view.zoomIn': '+',
   'view.zoomOut': '-',
   'view.zoomAll': 'W',
@@ -411,6 +413,12 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: '+ / -', description: 'Zoom the timeline in or out (Mod+wheel zooms where the pointer is)' },
       { keys: 'W', description: 'Show the whole loop', keysOff: true },
       { keys: 'Mod+Alt+M', description: 'Show the mixer in the bottom bar, or the chain again' },
+      {
+        keys: 'Shift+P',
+        description:
+          'Perform in the bottom bar: scenes, the sounds that are in, dials and cues. Again for the mix. In focus mode: the perform bar, or the hand again',
+        own: true,
+      },
       { keys: 'Mod+Alt+B', description: 'Show the browser, or put it away' },
       { keys: 'Mod+Alt+L', description: 'Fold the bottom bar down to one row, or open it again' },
       { keys: 'Mod+F', description: 'Search in the browser' },
@@ -757,6 +765,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   }
   // Full screen is the app's own: Shift+F whatever the computer keyboard is doing, where a bare F is a note.
   if (bareKey(event) && event.shiftKey && letter === 'f') return 'view.fullScreen'
+  // Perform is the app's own too: Shift+P whatever the computer keyboard is doing, where a bare P is a note.
+  if (bareKey(event) && event.shiftKey && letter === 'p') return 'view.perform'
 
   // Mod and a letter, each where Live has it.
   if (mod && letter !== null) {
@@ -919,6 +929,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'view.zoomOut':
     case 'view.zoomAll':
     case 'view.fullScreen':
+    case 'view.perform':
     case 'view.info':
     case 'keyboard.toggle':
     case 'tool.select':

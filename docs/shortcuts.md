@@ -74,6 +74,7 @@ Live has no key for these, and leaves the keys free, bar Mod+K:
 | ` (the key left of 1) | Keep what was just played, on one key |
 | Shift+F (F too, with the computer keyboard off) | Full screen, and the window again. Pressed twice quickly: focus mode, the field alone with a hand of five sounds under it, and twice again out of it (docs/focus.md). Where the page cannot have the screen (inside another page), one press is focus mode. Live's F shows fade handles, which the app has no key for |
 | Esc, in focus mode | Leaves focus mode, once nothing else is open |
+| Shift+P | Perform in the bottom bar: scenes, the sounds that are in, three dials and cues (docs/perform.md). Again for the mix. In focus mode it swaps the hand for the perform bar and back. A bare P is a note while the computer keyboard is on, so the key is shifted either way |
 | [ and ] | Move the chord that plays one step round the ring |
 | Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |
 | Mod+/ | The shortcut sheet |

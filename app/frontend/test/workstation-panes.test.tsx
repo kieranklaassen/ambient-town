@@ -18,6 +18,7 @@ import {
   DEFAULT_AGENT_COLS,
   DEFAULT_DEVICE_ROWS,
   DEFAULT_MIX_ROWS,
+  DEFAULT_PERFORM_ROWS,
   INFO_VIEW_STORAGE_KEY,
   MIN_AGENT_COLS,
   STATUS_ROWS,
@@ -195,6 +196,42 @@ describe('the bottom bar’s view and its height', () => {
     expect(next.rows).toBe(DEFAULT_DEVICE_ROWS)
     act(() => next.panes.setStripView('mix'))
     expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('mix')
+  })
+
+  it('gives the perform deck a height of its own, and knows what showed under it', () => {
+    const shell = mount()
+    expect(shell.panes.barView).toBe('mix')
+    act(() => shell.panes.setStripView('perform'))
+    expect(shell.panes.stripView).toBe('perform')
+    expect(shell.rows).toBe(DEFAULT_PERFORM_ROWS)
+    // The device strip under the deck stays on the mix it was on.
+    expect(shell.panes.barView).toBe('mix')
+    shell.dragTo(12)
+    expect(shell.rows).toBe(12)
+    act(() => shell.panes.setStripView('chain'))
+    expect(shell.panes.barView).toBe('chain')
+    expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS)
+    act(() => shell.panes.setStripView('perform'))
+    // From the chain, the chain is what the deck gives back.
+    expect(shell.panes.barView).toBe('chain')
+    expect(shell.rows).toBe(12)
+    act(() => shell.panes.setStripView(shell.panes.barView))
+    expect(shell.panes.stripView).toBe('chain')
+  })
+
+  it('comes back on the perform deck when the visit before left it there, over the mix', () => {
+    const storage = memoryStorage()
+    const first = mount(storage)
+    act(() => first.panes.setStripView('chain'))
+    act(() => first.panes.setStripView('perform'))
+    expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('perform')
+    cleanup()
+
+    const next = mount(storage)
+    expect(next.panes.stripView).toBe('perform')
+    expect(next.rows).toBe(DEFAULT_PERFORM_ROWS)
+    // Which of the two showed before is not kept: the deck is over the mix.
+    expect(next.panes.barView).toBe('mix')
   })
 })
 

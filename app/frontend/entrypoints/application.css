@@ -3476,3 +3476,793 @@
   margin-inline-start: auto;
   pointer-events: auto;
 }
+
+/*
+  The perform deck (`perform-deck.tsx`): the bottom bar while a piece is
+  performed. A head row that says how moves land, over blocks on the bar's
+  ground: scenes, the sounds that are in, the dials, the cues. Its pads are
+  cells of the module, two and three rows tall, so a finger finds them.
+  Unlayered, as the bars' own rules are.
+
+  Three ways to be on, as everywhere: the scene the music is in is the one
+  fill; a choice of the head has a line under it; a sound that is in, and a
+  switch that is on, have the tint.
+*/
+.al-deck {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow: hidden;
+  /* The head asks how wide the deck is, not the window: the info view and a narrow shell both take from it. */
+  container: deck / inline-size;
+}
+
+.al-deck__head {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  block-size: 20px;
+  min-inline-size: 0;
+  overflow: hidden;
+  border-block-end: 1px solid var(--lm-border);
+  background: var(--lm-panel);
+}
+
+/* How moves land (Go on, Morph over, Follow rules): cells of the head's one row while it has the room. */
+.al-deck__options {
+  display: contents;
+}
+
+.al-deck__head > *,
+.al-deck__options > * {
+  flex: none;
+}
+
+.al-deck__head > .al-cell,
+.al-deck__options > .al-cell {
+  padding: 0 10px;
+}
+
+/*
+  Under 900px the head does not fit one row (with the info view beside the
+  bar, in a narrow window, on a phone): where the performance stands,
+  Capture, Edit and Reset keep the first row, and how moves land has a row
+  of its own under it, which scrolls sideways where even that is too narrow.
+*/
+@container deck (max-width: 899px) {
+  .al-deck__head {
+    flex-wrap: wrap;
+    align-content: flex-start;
+    block-size: 40px;
+  }
+
+  .al-deck__head > * {
+    block-size: 19px;
+  }
+
+  .al-deck__head > .al-deck__options {
+    display: flex;
+    flex: 0 0 100%;
+    order: 1;
+    align-items: stretch;
+    block-size: 20px;
+    overflow-x: auto;
+    border-block-start: 1px solid var(--lm-border);
+    scrollbar-width: none;
+  }
+
+  .al-deck__options > .al-deck__lab:first-child {
+    padding-inline-start: 8px;
+  }
+}
+
+/* A phone upright: the way back says where this is, so the title gives its room to the line. */
+@container deck (max-width: 479px) {
+  .al-deck .al-deck__title {
+    display: none;
+  }
+}
+
+/* A narrow shell: the blocks keep a width a finger can work and the body scrolls sideways, a block at a time. */
+.al-deck[data-narrow] .al-deck__body {
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.al-deck .al-deck__back {
+  flex: 0 0 60px;
+  inline-size: auto;
+  border-block-end: 0;
+  border-inline-end: 1px solid var(--lm-border);
+}
+
+.al-deck .al-deck__title {
+  flex: 0 0 80px;
+  inline-size: auto;
+  border-block-end: 0;
+}
+
+.al-deck__lab,
+.al-deck__unit {
+  display: flex;
+  align-items: center;
+  color: var(--lm-dim);
+  white-space: nowrap;
+}
+
+.al-deck__lab {
+  padding: 0 6px 0 12px;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.al-deck__unit {
+  padding: 0 6px;
+  font-size: 10px;
+}
+
+.al-deck__row {
+  display: flex;
+  align-items: stretch;
+  min-inline-size: 0;
+}
+
+.al-deck__row > .al-cell {
+  min-inline-size: 40px;
+  padding: 0 8px;
+  border-inline-start: 1px solid var(--lm-border);
+  border-inline-end: 0;
+}
+
+.al-deck__row > .al-cell.al-deck__num {
+  min-inline-size: 28px;
+  font-variant-numeric: tabular-nums;
+}
+
+.al-deck__gap {
+  margin-inline-start: 4px;
+  border-inline-start: 1px solid var(--lm-border);
+}
+
+/* Where the performance stands: it has what room the head has left, and gives way first. */
+.al-deck__head > .al-deck__line {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  color: var(--lm-text);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.al-deck__body {
+  display: flex;
+  flex: 1 1 0;
+  align-items: stretch;
+  gap: 4px;
+  min-block-size: 0;
+  /* A scene's settings keep their width: what does not fit beside them is a scroll to the side away. */
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lm-hairline) transparent;
+  background: var(--lm-bar);
+}
+
+.al-deck__block {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  background: var(--lm-panel);
+}
+
+.al-deck__scenes {
+  flex: 2 1 300px;
+  min-inline-size: 180px;
+}
+
+.al-deck__sounds {
+  flex: 1.5 1 240px;
+  min-inline-size: 180px;
+}
+
+.al-deck__dials {
+  flex: none;
+}
+
+.al-deck__cues {
+  flex: 1 1 180px;
+  min-inline-size: 96px;
+}
+
+.al-deck__form {
+  flex: 1 0 220px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lm-hairline) transparent;
+}
+
+/* The next block shows at the edge, so it is plain there is more to the side. */
+.al-deck[data-narrow] .al-deck__block {
+  flex-shrink: 0;
+  scroll-snap-align: start;
+}
+
+.al-deck[data-narrow] .al-deck__scenes {
+  flex-basis: min(300px, 76cqi);
+}
+
+.al-deck[data-narrow] .al-deck__sounds {
+  flex-basis: min(240px, 76cqi);
+}
+
+.al-deck__label {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  block-size: 20px;
+  margin: 0;
+  padding: 0 8px;
+  border-block-end: 1px solid var(--lm-border);
+  color: var(--lm-muted);
+  font-size: 9px;
+  font-weight: inherit;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.al-deck__label > span {
+  overflow: hidden;
+  color: var(--lm-dim);
+  font-size: 10px;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  text-transform: none;
+}
+
+.al-deck__grid {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  grid-auto-rows: 60px;
+  align-content: start;
+  min-block-size: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lm-hairline) transparent;
+}
+
+.al-deck__grid--two {
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  grid-auto-rows: 40px;
+}
+
+.al-deck__cues .al-deck__grid {
+  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+  grid-auto-rows: 40px;
+}
+
+/* A pad: a cell that is pressed to play. Its light comes from above, as a key's does. */
+.al-deck .al-pad {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 7px 8px 6px;
+  overflow: hidden;
+  border-block-end: 1px solid var(--lm-border);
+  color: var(--lm-text);
+  font-size: 11px;
+  text-align: start;
+  box-shadow:
+    inset 0 3px 0 var(--lm-light),
+    inset 0 -3px 0 var(--lm-shade-in);
+  touch-action: manipulation;
+}
+
+.al-deck .al-pad--row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 8px;
+}
+
+.al-deck .al-pad--empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--lm-dim);
+  font-size: 14px;
+  box-shadow: none;
+}
+
+.al-pad__top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  line-height: 12px;
+}
+
+.al-pad__n {
+  flex: none;
+  color: var(--lm-dim);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.al-pad__dots {
+  display: flex;
+  gap: 3px;
+  block-size: 6px;
+  overflow: hidden;
+}
+
+.al-pad__dots > i,
+.al-pad__dot {
+  box-sizing: border-box;
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.al-pad__dot {
+  inline-size: 8px;
+  block-size: 8px;
+}
+
+.al-pad__dots > i[data-stand='in'],
+.al-pad__dot[data-in] {
+  background: currentColor;
+}
+
+.al-pad__dots > i[data-stand='leaves'] {
+  opacity: 0.3;
+}
+
+.al-pad__sub {
+  flex: none;
+  min-block-size: 10px;
+  overflow: hidden;
+  color: var(--lm-dim);
+  font-size: 9px;
+  line-height: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The scene the music is in: the one fill. */
+.al-deck .al-pad.al-cell--here.al-cell--on,
+.al-deck .al-pad.al-cell--here.al-cell--on:hover:not(:disabled) {
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+  box-shadow: none;
+}
+
+.al-deck .al-pad.al-cell--here .al-pad__n,
+.al-deck .al-pad.al-cell--here .al-pad__sub {
+  color: inherit;
+}
+
+.al-deck .al-pad.al-cell--here .al-pad__dots > i {
+  color: var(--lm-bg) !important;
+}
+
+/* Waiting for its line: the accent along its top, as the hand's next sound has. */
+.al-deck .al-pad[data-next]:not(.al-cell--here),
+.al-deck .al-pad[data-stand='coming'],
+.al-deck .al-pad[data-stand='going'] {
+  box-shadow:
+    inset 0 3px 0 var(--lm-accent),
+    inset 0 -3px 0 var(--lm-shade-in);
+}
+
+/* Picked for the editor. */
+.al-deck .al-pad[data-sel] {
+  outline: 1px solid var(--lm-text);
+  outline-offset: -2px;
+}
+
+/* A cue that was just asked for. */
+.al-deck .al-pad[data-hit] {
+  background: var(--lm-raised);
+}
+
+/* A sound that is in: the tint. One that is out, or held down by Energy, steps back. */
+.al-deck .al-pad--row.al-cell--on,
+.al-deck .al-pad--row.al-cell--on:hover:not(:disabled) {
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--lm-accent) 26%, transparent),
+      color-mix(in srgb, var(--lm-accent) 26%, transparent)
+    ),
+    var(--lm-panel);
+  color: var(--lm-text);
+}
+
+.al-deck .al-pad--row[data-stand='out'],
+.al-deck .al-pad--row[data-stand='leaves'] {
+  color: var(--lm-dim);
+}
+
+.al-deck .al-pad--row[data-stand='low'] {
+  color: var(--lm-muted);
+}
+
+.al-pad__pair {
+  display: flex;
+  min-inline-size: 0;
+}
+
+.al-pad__pair > .al-pad {
+  flex: 1 1 0;
+}
+
+.al-deck .al-pad__x {
+  flex: 0 0 20px;
+  padding: 0;
+  border-block-end: 1px solid var(--lm-border);
+}
+
+/* Energy across and Tone up: a square as tall as the block has room for. */
+.al-deck__dialrow {
+  display: flex;
+  flex: 1 1 0;
+  align-items: stretch;
+  min-block-size: 0;
+}
+
+.al-deck__xy {
+  position: relative;
+  flex: 0 0 144px;
+  align-self: stretch;
+  margin: 8px;
+  overflow: hidden;
+  border: 1px solid var(--lm-border);
+  background: var(--lm-sunken);
+  cursor: crosshair;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.al-deck__xy:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.al-deck__xy-rest {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline: 0;
+  block-size: 1px;
+  background: var(--lm-hairline);
+}
+
+.al-deck__xy-x,
+.al-deck__xy-y {
+  position: absolute;
+  color: var(--lm-dim);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.al-deck__xy-x {
+  inset-block-end: 3px;
+  inset-inline-end: 5px;
+}
+
+.al-deck__xy-y {
+  inset-block-start: 3px;
+  inset-inline-start: 5px;
+}
+
+.al-deck__puck {
+  position: absolute;
+  inline-size: 12px;
+  block-size: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: var(--lm-accent);
+  box-shadow: 0 0 0 1px var(--lm-bg);
+  pointer-events: none;
+}
+
+.al-deck__knobs {
+  display: flex;
+  flex: 0 0 64px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-around;
+  min-block-size: 0;
+  padding-inline-end: 8px;
+  overflow: hidden;
+}
+
+/* The scene editor: labelled rows of one cell's height. */
+.al-deck__field,
+.al-deck__acts {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  block-size: 20px;
+  min-inline-size: 0;
+  border-block-end: 1px solid var(--lm-border);
+}
+
+.al-deck__field > span:first-child {
+  display: flex;
+  flex: 0 0 76px;
+  align-items: center;
+  padding: 0 8px;
+  color: var(--lm-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.al-deck__field > .al-field {
+  flex: 1 1 0;
+  block-size: auto;
+}
+
+.al-deck__field > .al-field.al-deck__value {
+  flex: 0 0 52px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.al-deck__field > .al-cell {
+  flex: 0 0 60px;
+  border-inline-start: 1px solid var(--lm-border);
+  border-inline-end: 0;
+}
+
+.al-deck__field > .al-deck__row {
+  flex: 1 1 0;
+}
+
+.al-deck__field > .al-deck__row > .al-cell {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  padding: 0 2px;
+}
+
+.al-deck__acts > .al-cell {
+  flex: 1 1 0;
+  padding: 0 6px;
+}
+
+.al-deck__acts > .al-cell.al-deck__num {
+  flex: 0 0 40px;
+}
+
+/* The status bar's Perform cell while something is being performed: a dot of the accent before its word. */
+.al-perform-dot {
+  flex: none;
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: var(--lm-accent);
+}
+
+/*
+  Focus mode's bar while the piece is performed (`perform-strip.tsx`): the
+  hand's bar with other cells in it. The scenes have the first row and take
+  what room there is; the hand's sounds as cues, the dials, Reset and Leave
+  follow. Its rows, grounds and gaps are the hand's.
+*/
+/*
+  One row from 1000 px up, whatever the sounds are called: each half asks for
+  a width of its own, not for what its words would like. (Left to its words,
+  the second half tipped onto a row of its own with five long names at 1180.)
+*/
+@container hand (width >= 1000px) {
+  .al-stage > .al-hand__sounds {
+    flex: 1 1 380px;
+  }
+
+  .al-stage > .al-hand__acts {
+    flex: 1.5 1 600px;
+  }
+}
+
+.al-stage__scenes {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.al-stage__scene {
+  flex: 1 0 72px;
+  max-inline-size: 220px;
+}
+
+.al-hand[data-compact] .al-stage__scene {
+  flex-basis: 54px;
+}
+
+.al-stage__n {
+  color: var(--lm-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.al-stage .al-cell--here .al-stage__n {
+  color: inherit;
+}
+
+.al-stage .al-cell--here .al-pad__dots > i {
+  color: var(--lm-bg) !important;
+}
+
+.al-stage__none {
+  flex: 1 1 0;
+  align-self: center;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  color: var(--lm-dim);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-hand .al-stage__cues {
+  flex: 5 1 380px;
+}
+
+/* A cue: its kind's icon, and its name on two short lines beside it. */
+.al-hand .al-stage__cue {
+  flex: 1 1 60px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  touch-action: manipulation;
+}
+
+.al-stage__cue > .al-hand__name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-inline-size: 0;
+  font-size: 10px;
+  line-height: 11px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* A cue that was just asked for. */
+.al-hand .al-cell[data-hit] {
+  background-color: var(--lm-raised);
+  box-shadow:
+    inset 0 3px 0 var(--lm-accent),
+    inset 0 -3px 0 var(--lm-shade-in);
+}
+
+.al-stage__dials {
+  display: flex;
+  flex: 3 1 240px;
+  min-inline-size: 0;
+}
+
+.al-hand[data-compact] .al-stage__dials {
+  flex: 4 1 100px;
+}
+
+.al-stage__dial {
+  display: flex;
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+/* A dial as a bar a finger drags along. */
+.al-stage__track {
+  position: relative;
+  flex: 1 1 0;
+  min-inline-size: 48px;
+  overflow: hidden;
+  border-inline-end: 1px solid var(--lm-border);
+  background: var(--lm-sunken);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+  cursor: ew-resize;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.al-stage__track:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -1px;
+}
+
+.al-stage__fill,
+.al-stage__rest,
+.al-stage__thumb {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+}
+
+.al-stage__fill {
+  background: color-mix(in srgb, var(--lm-accent) 36%, transparent);
+}
+
+.al-stage__rest {
+  inset-inline-start: 50%;
+  inline-size: 1px;
+  background: var(--lm-hairline);
+}
+
+.al-stage__thumb {
+  inline-size: 2px;
+  margin-inline-start: -1px;
+  background: var(--lm-accent);
+}
+
+.al-stage__dialname {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-start: 6px;
+  color: var(--lm-muted);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.al-hand .al-stage__turn {
+  flex: 0 0 48px;
+  padding: 0 2px;
+}
+
+.al-stage__turn > .al-stage__dialname {
+  position: static;
+}
+
+/* Draw and Perform: the switch between focus mode's two bars, on the bar's top edge. */
+.al-hand__notes > .al-stage__tab {
+  display: flex;
+  padding: 0;
+}
+
+.al-stage__tab > .al-cell {
+  block-size: 20px;
+  padding: 0 8px;
+  border-inline-end: 0;
+  font-size: 10px;
+}
+
+.al-stage__tab > .al-cell.al-cell--on,
+.al-stage__tab > .al-cell.al-cell--on:hover:not(:disabled) {
+  background: var(--lm-panel);
+  color: var(--lm-text);
+  box-shadow: inset 0 -2px 0 var(--lm-accent);
+}
+
+/* Under a finger the tab is as tall as the bar's own cells and wide enough to land on. */
+@media (pointer: coarse) {
+  .al-hand__notes > .al-stage__tab {
+    block-size: 40px;
+  }
+
+  .al-stage__tab > .al-cell {
+    block-size: 40px;
+    min-inline-size: 64px;
+    font-size: 11px;
+  }
+}
+
+/* ---- end of the perform deck ---- */

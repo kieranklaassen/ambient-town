@@ -60,6 +60,8 @@ interface FocusStripProps {
   say: string | null
   /** What the top bar would say (the audio waiting, an export): it has no top bar to say it in. */
   notes?: ReactNode
+  /** The switch to focus mode's other bar (`perform-strip.tsx`), on this bar's top edge under the notes. */
+  tab?: ReactNode
   /** A narrow screen: the tools are glyphs, and a slot shows its kind as an icon alone. */
   compact?: boolean
 }
@@ -135,6 +137,7 @@ export default function FocusStrip({
   onLeave,
   say,
   notes,
+  tab,
   compact = false,
 }: FocusStripProps) {
   const pressRef = useRef<Press | null>(null)
@@ -223,14 +226,19 @@ export default function FocusStrip({
         'Focus mode shows the field and this bar. The five cells in the middle are the hand: one sound of each kind, dealt by lot from the factory sounds and what has been made. Draw on the field and each stroke is a sound of the hand. Deal brings five others, Scatter throws the hand onto the field, and Leave brings the rest of the app back.',
       )}
     >
-      {(say || notes) && (
+      {(say || notes || tab) && (
         <div className="al-hand__over">
           {say && (
             <p className="al-hand__say" role="status" data-testid="focus-say" {...infoProps('What just happened', 'Names the sound that was pressed, or says what Deal, Scatter and New did. It goes away by itself.')}>
               {say}
             </p>
           )}
-          {notes && <div className="al-hand__notes">{notes}</div>}
+          {(notes || tab) && (
+            <div className="al-hand__notes">
+              {notes}
+              {tab}
+            </div>
+          )}
         </div>
       )}
       <div className="al-hand__group al-hand__sounds">

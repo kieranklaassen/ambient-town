@@ -65,6 +65,14 @@ So drawing works with no model at all, twice over: an empty sketch takes a
 sound of the hand, and a sketch with words picks a generated sound by its
 words.
 
+## The perform bar
+
+The foot has a second bar: **Perform**. A small tab over the right end of
+the bar picks between **Draw** (the hand) and **Perform**, and Shift+P swaps
+them. The perform bar plays the piece instead of adding to it: scenes to go
+to, the hand's five sounds as cues on the beat, three dials, and a press on
+a stroke takes its sound out and brings it back. See `docs/perform.md`.
+
 ## The key
 
 Full screen and focus mode share one key, as asked: once and twice.

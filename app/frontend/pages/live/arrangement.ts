@@ -62,7 +62,10 @@
 
 import {
   CLIP_PLACEMENT_KEYS,
+  PERFORM_META_KEY,
   ScoreDocument,
+  emptyPerformSet,
+  normalisePerformSet,
   sameJson,
   type Breakpoint,
   type Clip,
@@ -70,6 +73,7 @@ import {
   type JsonObject,
   type JsonValue,
   type Operation,
+  type PerformSet,
   type Score,
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
@@ -742,6 +746,8 @@ export interface ArrangementSnapshot {
   vibe: VibeSetting
   /** What the piece started on (its space, key and seed as they were drawn), or null for a plain start. */
   start: PieceStart | null
+  /** What there is to perform the piece with: its scenes and cues, and how they are played (`perform.ts`). */
+  perform: PerformSet
   /** Where the workstation's own knobs and faders stand: the master reverb, the Master, the keys, all painted sound, the live input. */
   controls: LiveControlValues
   canUndo: boolean
@@ -900,6 +906,7 @@ export class Arrangement {
   private readonly startEntry = new MetaEntry(START_META, readStart)
   private readonly chordsEntry = new MetaEntry(CHORDS_META, chordsFromJson)
   private readonly markersEntry = new MetaEntry(MARKERS_META, markersFromJson)
+  private readonly performEntry = new MetaEntry(PERFORM_META_KEY, normalisePerformSet)
 
   constructor(score: Score = createArrangementScore()) {
     // A piece saved while a device went by another id opens on the id of today (`audio/device-ids.ts`).
@@ -957,6 +964,7 @@ export class Arrangement {
       bpm: tempoOf(score),
       vibe: this.vibeEntry.of(score),
       start: this.startEntry.of(score),
+      perform: this.performEntry.of(score),
       bars: barsOf(score),
       controls: previous && sameControls(previous.controls, controls) ? previous.controls : controls,
       canUndo,
@@ -979,6 +987,7 @@ export class Arrangement {
       previous.bpm === next.bpm &&
       previous.vibe === next.vibe &&
       previous.start === next.start &&
+      previous.perform === next.perform &&
       previous.bars === next.bars &&
       previous.controls === next.controls &&
       previous.canUndo === canUndo &&
@@ -1324,6 +1333,22 @@ export class Arrangement {
     if (sameJson(markersToJson(this.markersEntry.of(score)), next)) return
     // With the tempo their seconds are at: a change of tempo keeps them on their beats.
     this.setMeta(MARKERS_META, { ...next, bpm: tempoOf(score) }, label)
+  }
+
+  /**
+   * The set the piece is performed with (`perform.ts`): its scenes, its cues
+   * and how they are played. An undo step, or part of the gesture that is
+   * open. Everything in it is in bars and beats, so a change of tempo leaves
+   * it as it is. A set that is the one every piece starts with is not kept
+   * at all.
+   */
+  setPerform(set: PerformSet, label: string): void {
+    const score = this.document.score
+    const next = normalisePerformSet(set)
+    const wanted = JSON.parse(JSON.stringify(next)) as JsonObject
+    if (sameJson(JSON.parse(JSON.stringify(this.performEntry.of(score))) as JsonObject, wanted)) return
+    const untouched = sameJson(wanted, JSON.parse(JSON.stringify(emptyPerformSet())) as JsonObject)
+    this.step({ type: 'score.setMeta', patch: { [PERFORM_META_KEY]: untouched ? null : wanted } }, label)
   }
 
   /**

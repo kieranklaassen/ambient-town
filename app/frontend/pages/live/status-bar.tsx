@@ -20,9 +20,14 @@ interface StatusBarProps {
   /** Whether the bottom bar shows the mix; the Mix cell switches it with the chain. */
   mixShown: boolean
   onMixShownChange: (shown: boolean) => void
-  /** What else switches what shows round the field (the way into focus mode): it starts the group Mix closes. */
+  /** Whether the bottom bar shows the perform deck; the Perform cell switches it with what showed before. */
+  performShown: boolean
+  /** Something is being performed: a sound is out, a dial is off its rest, a scene is in play. */
+  performing: boolean
+  onPerformShownChange: (shown: boolean) => void
+  /** What else switches what shows round the field (the way into focus mode): it starts the group Perform and Mix close. */
   view?: ReactNode
-  /** The readouts and the cells that open a mode or a panel, between the hint and Mix. */
+  /** The readouts and the cells that open a mode or a panel, between the hint and that group. */
   children: ReactNode
 }
 
@@ -43,6 +48,9 @@ export default function StatusBar({
   hintIsHover,
   mixShown,
   onMixShownChange,
+  performShown,
+  performing,
+  onPerformShownChange,
   view,
   children,
 }: StatusBarProps) {
@@ -55,7 +63,7 @@ export default function StatusBar({
       data-fill-block-end=""
       {...infoProps(
         'Status bar',
-        'At the left, the info view and Find. Then a line on what the tool in hand does. At the right: the load on the computer, the mapping modes, the settings, focus mode and the Mix switch.',
+        'At the left, the info view and Find. Then a line on what the tool in hand does. At the right: the load on the computer, the mapping modes, the settings, focus mode, and the Perform and Mix switches.',
       )}
     >
       <div className="al-bar al-statusbar">
@@ -112,6 +120,33 @@ export default function StatusBar({
         {view}
         <button
           type="button"
+          aria-pressed={performShown}
+          title={`${
+            performShown
+              ? 'Show the bottom bar as it was before'
+              : 'Perform the piece: scenes, the sounds that are in, dials and cues in the bottom bar'
+          } (${shortcutLabel('view.perform')})`}
+          onClick={() => onPerformShownChange(!performShown)}
+          className={`al-cell ${view ? '' : 'al-gap'} gap-1.5 px-2 ${performShown ? 'al-cell--on' : ''}`}
+          data-testid="perform-toggle"
+          data-performing={performing ? '' : undefined}
+          {...infoProps(
+            'Perform',
+            infoText(
+              performShown
+                ? 'The bottom bar shows the perform deck: scenes to go to, the sounds that are in, three dials and the cues. Turned off, it shows the chain or the mix again, and what is being performed goes on.'
+                : 'Shows the perform deck in the bottom bar: scenes to go to, the sounds that are in, three dials and the cues. What is played there rides on top of the piece and is not written to it.',
+              performing &&
+                'The dot says something is being performed now: a sound is out, a dial is off its rest, or a scene is in play. Reset, in the deck, gives the piece back as composed.',
+              keyLine('view.perform'),
+            ),
+          )}
+        >
+          {performing && <span aria-hidden="true" className="al-perform-dot" />}
+          Perform
+        </button>
+        <button
+          type="button"
           aria-pressed={mixShown}
           title={
             mixShown
@@ -119,7 +154,7 @@ export default function StatusBar({
               : 'Show the mix in the bottom bar: a strip for every sound, the keys, the mic and the master'
           }
           onClick={() => onMixShownChange(!mixShown)}
-          className={`al-cell ${view ? '' : 'al-gap'} w-10 border-r-0 ${mixShown ? 'al-cell--on' : ''}`}
+          className={`al-cell w-10 border-r-0 ${mixShown ? 'al-cell--on' : ''}`}
           data-testid="mixer-toggle"
           {...infoProps(
             'Mix',

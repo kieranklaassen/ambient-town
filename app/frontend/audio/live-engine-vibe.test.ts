@@ -170,7 +170,9 @@ describe('LiveEngine vibe', () => {
     expect(live.engine.space).toEqual(DEFAULT_SPACE)
     expect(media).toEqual([])
     expect(live.vibeStage.medium).toBeNull()
-    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS - 1]).toBe(live.vibeStage)
+    // After the plate; the Tone stage of a performance follows it.
+    expect(live.engine.master.inserts[1]).toBe(live.vibeStage)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS - 1]).toBe(live.toneStage)
     await live.close()
   })
 
