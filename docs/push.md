@@ -74,6 +74,12 @@ says why on the display when it is pressed, and **Learn** (Push 3) or
 **Shift** and **Setup** (Push 2) turns on Help: press any button and the
 display says what it does, without doing it.
 
+The display is also how the device answers. A press whose result is not on
+the page in front of you is said across the title line for a moment: the
+stroke a pad or an arrow came to, by name and place; what Undo took back;
+why Record did not start; the octave the pads are in; the value the volume
+encoder and the touch strip are at; what a shorter piece cut off.
+
 ## The pads
 
 **Note** (the default): the instrument, in the arrangement's key. Rows are a
@@ -106,7 +112,7 @@ pad.
 
 | A press | Does |
 | ------- | ---- |
-| On a stroke | Selects it; again, the next stroke under that pad |
+| On a stroke | Selects it and says its name and place; again, the next stroke under that pad |
 | On an empty pad | Paints the brush there: a column long, in the rows the pad stands for |
 | On dull amber | Keeps that section as a stroke |
 | With **Shift** | Sends the playhead to that column |
@@ -144,7 +150,10 @@ Piece, Browse, Setup, Sessions and Export go back to the page before them
 when their button is pressed again.
 
 In the browser, **Sounds** pressed again goes round its tabs (Factory, Made,
-Library, Local, Takes), and the row the cursor comes to is the brush. Presets
+Library, Local, Takes), and the row the cursor comes to is the brush. The
+factory sounds are in the order of the browser on screen, by kind (drones,
+pads and so on), with the kind written over each name; **Shift** and
+**Page left** or **right** go to the kind before and after. Presets
 and instruments go on the keys and chains and effects on the channel in
 view, as the person's own hand: nothing an agent is holding is refused, and
 each is one undo step. **Its presets** lists the presets of the device the
@@ -163,13 +172,13 @@ seconds does it.
 | **Capture** (Push 3) | Keep: what was just played becomes strokes on the field. Lit while there is something to keep |
 | **Tap Tempo** | Tapped in time, sets the tempo. Blinks on the beat while the beat light is on |
 | **Metronome** | The beat light, on and off: nothing is heard. With Shift, joins and leaves Link |
-| **Fixed Length** | Tapped, the loop on and off. Held, the upper buttons set the piece to 1, 2, 4 ... 128 bars |
+| **Fixed Length** | Tapped, the loop on and off. Held, the upper buttons set the piece to 1, 2, 4 ... 128 bars. A shorter piece says how many strokes past its end went; Undo brings them back |
 | **Double Loop** | Doubles the piece, with everything painted again in the second half |
-| **Stop Clip** | Stops the chords, lets go of latched notes, and stops whatever is being listened to in the browser |
-| **Undo** | Undo; with Shift, redo |
+| **Stop Clip** | Stops the chords, lets go of latched notes, and stops whatever is being listened to in the browser. Lit while there is something to stop |
+| **Undo** | Undo, and says what it took back; with Shift, redo |
 | **Delete** | The selected stroke or marker. Held: a pad of the field, a scene button, a device button |
 | **Duplicate** | The selected stroke. Held: a pad of the field |
-| **Quantize** | The selected stroke onto the beat; with Shift, onto the bar |
+| **Quantize** | The selected stroke onto the beat; with Shift, onto the bar. A take or a sample that plays once keeps its length: it is not stretched into a loop |
 | **Automate** | The Automate tool on screen, on and off; with Shift, clears the selected stroke's level curve |
 | **New** | A new piece (asked twice when this one is not saved); with Shift, another start for this piece |
 | **Save** (Push 3) | Saves: in this browser, and over the session's file or saved session where it has one |
@@ -181,17 +190,22 @@ seconds does it.
 | **User** | MIDI Map on screen, on and off; with Shift, Key Map |
 | **Learn** (Push 3) | Help: a button says what it does. On a Push 2, Shift and Setup |
 | Arrows left and right | Move the playhead a bar; with Shift, a beat. On a list, a row |
-| Arrows up and down | The stroke before and after on the field. On a list, eight rows |
+| Arrows up and down | The stroke before and after on the field, said by name. On a list, eight rows |
 | D-pad centre (Push 3) | Sends the playhead to the selected stroke; with none, selects the one under the playhead. On a list, Return |
 | Scene buttons | Markers 1 to 8: a lit one sends the playhead there, the dim one after them sets the next where the playhead is, and Delete held removes one. Beside the chord grid: the four places, then Play, Hold, Drift, New |
 | Tempo encoder | The tempo, a beat a minute a click |
 | Swing encoder (Push 2) | The tape: pushed or pulled while it is held, back at its own speed when let go |
 | Tempo encoder press (Push 3) | Switches that encoder between the tempo and the tape |
 | Jog wheel (Push 3) | Moves the playhead a beat a click; on a list, walks it. Its press sets or removes a marker (on a list, Return); its sides go to the marker before and after (on a list, the tab before and after) |
-| Master encoder | Master gain; after its press (Push 3), the level of the live input |
-| Touch strip | Reverb mix, with its LEDs as a bar |
+| Master encoder | Master gain; after its press (Push 3), the level of the live input. The display says which and the value |
+| Touch strip | Reverb mix, with its LEDs as a bar; the display says the value |
 | Sustain pedal | Holds what the pads and keys play while it is down |
 | Second pedal | Record, under a foot |
+
+A button that does one thing tapped and another held (**Delete**,
+**Duplicate**, **Fixed Length**) does the tapped thing only when it is let
+go within 0.6 seconds. Held longer and not used, it does nothing: a hand
+that hovered has not deleted a stroke.
 
 Push 3 has no Browse button and Push 2 no Add, Swap, Capture, Sets, Save,
 Learn, Lock or Session display: every one of those has another way on the
@@ -249,6 +263,12 @@ Checked, without a Push:
   encoders, switch pages, start the chords, play and stop, disconnect; and a
   stand-in MIDI keyboard beside it, with its pedal. The pictures the stand-in
   decoded from the display frames are how the screen layout was looked at.
+- A whole session in that page, with a recorded guitar phrase as the
+  microphone: takes with Record and the second pedal, Keep, the field on the
+  pads, every page, an export, and every button of both models pressed one
+  after another with the piece put back between presses. What it found and
+  what was fixed is in
+  `docs/dogfood-reports/2026-10-03-claude-project-thread-8dgl5b-dogfood.md`.
 
 Not checked:
 
@@ -266,7 +286,9 @@ Not checked:
   nothing is lost, since Add, Swap and the lower buttons reach the same.
 - The second pedal, the jog wheel's press and sides, and the two encoder
   presses: their numbers are from other drivers.
-- The brightness commands on a real device.
+- The brightness commands on a real device. The stand-in takes them (0 to
+  127 for the lights, 0 to 255 for the display, which the setting's share is
+  scaled to); how dim 5 % is on the pads is for eyes.
 - The desktop app's USB pick, beyond its test that the page has WebUSB there.
 - The Push and the MIDI block side by side on a real browser. Each asks for
   MIDI by itself and counts on getting port objects of its own, as the Web
