@@ -153,15 +153,6 @@ interface PresetBrowserProps extends PreviewModeProps {
   preview: FactoryPreview
   error: string | null
   onLoad: (preset: PresetPatch) => void
-  /**
-   * Return on the picked preset: it is to be loaded onto Keys, where it is
-   * not there already, and then to lie across the whole piece, playing its
-   * chords. In that order, so the stroke is what an undo takes back. Left
-   * out, Return only loads.
-   */
-  onLayAcross?: (preset: PresetPatch) => void
-  /** The preset being rendered for the field: its row is busy and nothing else loads until it lies there. */
-  layingId?: string | null
   onPreview: (preset: PresetPatch) => void
   /** Presets made in the app, listed first; `onDelete` is the × on their rows. */
   made?: readonly PresetPatch[]
@@ -180,8 +171,6 @@ export function PresetBrowser({
   preview,
   error,
   onLoad,
-  onLayAcross,
-  layingId = null,
   onPreview,
   made = NONE_MADE,
   onDelete,
@@ -245,13 +234,11 @@ export function PresetBrowser({
       enabled={enabled}
       canLoad={canLoad}
       loadedOn={loadedOn}
-      loadingId={loadingId ?? layingId}
+      loadingId={loadingId}
       previewingId={preview.previewingId}
       renderingId={preview.renderingId}
       previewSec={preview.durationSec}
       onLoad={onLoad}
-      onEnter={onLayAcross}
-      enterInfo={`loads the picked preset onto ${keys} and lays it as one stroke across the whole piece, playing the piece's chords`}
       onPreview={onPreview}
       onStopPreview={preview.stop}
       loadLabel={`Load onto ${keys}`}

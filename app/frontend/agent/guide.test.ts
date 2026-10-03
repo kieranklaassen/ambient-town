@@ -59,11 +59,9 @@ describe('agentGuide', () => {
     }
   })
 
-  // Every tool lengthens the guide by its name and title. At 21,000 there were four
-  // characters left, so the next tool of any kind went over: lay_preset was that tool.
-  it('is under 22,000 characters', () => {
+  it('is under 21,000 characters', () => {
     expect(guide.length).toBeGreaterThan(0)
-    expect(guide.length).toBeLessThan(22_000)
+    expect(guide.length).toBeLessThan(21_000)
   })
 
   it('is the same text every time', () => {

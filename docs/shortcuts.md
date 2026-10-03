@@ -39,7 +39,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | Mod+Alt+B | Show and hide the browser | The same: the browser pane at the left of the field, or on a narrow screen the drawer over it |
 | Mod+Alt+L | Show and hide the detail view | Fold the bottom bar down to one row, or open it again |
 | Mod+F | Search in the browser | The cursor goes to the browser's filter |
-| Enter | Load the selected item from the browser | In a browser list that has the keys. A sample is laid as one stroke across the whole piece, from the start to the end, on the first free rows. A preset goes onto Keys and is laid across the piece too, rendered playing the piece's chords. A chain goes onto its channel |
+| Enter | Load the selected item from the browser | In a browser list that has the keys: a preset goes onto Keys, a chain onto its channel, and a sample is laid as one stroke across the whole piece, from the start to the end, on the first free rows |
 | Mod+, | Preferences | The settings |
 | ? | Show and hide the Info View | The same: the info view in the bottom left corner, which says what the control under the pointer does |
 | F1 to F8 | Track activators of tracks 1 to 8 | Mute or unmute strips 1 to 8 of the mixer, in the order it draws them: each painted sound, then the keys, then the mic |
