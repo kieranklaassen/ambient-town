@@ -398,7 +398,8 @@ the stroke without its `automation` list where everything else expects an empty 
 
 Automated suite, run once after the last fix and again after bringing `main` in: `npm run check` (TypeScript)
 clean; `npm test` passed, 5,014 tests in 207 files before the merge and 5,030 in 208 after, and 5,033 with the two
-fixes above. One whole run in between had a single failure, `bridge/server.test.mjs` ("goes round: hello,
-initialize, list, call, reply"), in a file this branch does not touch; it passed four times by itself and in the
-whole run after. The Ruby tests were not run: the branch changes no Ruby. GitHub Actions starts no
+fixes above. Two whole runs had a single failure, `bridge/server.test.mjs` ("goes round: hello,
+initialize, list, call, reply"), in a file this branch did not touch: the test asks that the bridge's log never
+holds the tempo it was passed, 90, and the log's first line names a port picked at random, which now and then has
+a 90 in it (38909 did). The test now leaves that line out. The Ruby tests were not run: the branch changes no Ruby. GitHub Actions starts no
 jobs on this repository, so these local runs are the record.

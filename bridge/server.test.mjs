@@ -257,7 +257,8 @@ describe('an agent and a page', () => {
 
     // Names and who called, never what was passed.
     expect(bridge.logs).toContain('call set_tempo from Claude Code')
-    expect(bridge.logs.join('\n')).not.toContain('90')
+    // The first line names the port the bridge was given, which can have a 90 in it by chance.
+    expect(bridge.logs.filter((line) => !line.startsWith('listening on')).join('\n')).not.toContain('90')
   })
 
   it('returns a refused call as an error the model reads', async () => {
