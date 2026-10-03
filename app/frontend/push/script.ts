@@ -271,7 +271,7 @@ export class PushScript {
   private pageBefore: PushPage = 'device'
   private channelBeforeMaster: DeviceChannel = 'instrument'
   private help = false
-  private message: { text: string; until: number } | null = null
+  private message: { text: string | (() => string); until: number } | null = null
   private pending: { key: string; until: number } | null = null
   private taps: number[] = []
   /** What the small encoder turns on a Push 3, where its press changes it; a Push 2 has an encoder for each. */
@@ -347,8 +347,12 @@ export class PushScript {
 
   // What is said --------------------------------------------------------------------
 
-  /** Says something on the display for a moment, in place of the title. */
-  say(text: string): void {
+  /**
+   * Says something on the display for a moment, in place of the title. A
+   * function is read each time the display is drawn: a value that is being
+   * turned is written as the page has it then, not as it was at the turn.
+   */
+  say(text: string | (() => string)): void {
     this.message = { text, until: this.now() + PUSH_MESSAGE_MS }
   }
 
@@ -386,6 +390,7 @@ export class PushScript {
         // The strip is the plate's mix: a hand's width from dry to all reverb.
         const spec = liveControl('reverb.mix')
         page.setControl('reverb.mix', spec.min + event.value * (spec.max - spec.min))
+        this.say(() => `Reverb ${controlParam(page, 'reverb.mix').text()}`)
         return
       }
       case 'pedal':
@@ -1383,9 +1388,13 @@ export class PushScript {
 
   private encoder(page: AgentHost, encoder: PushEncoder, steps: number): void {
     switch (encoder) {
-      case 'master':
-        this.turn(controlParam(page, this.volumeMode === 'master' ? 'master.gain' : 'input.level'), steps)
+      case 'master': {
+        // This encoder is on no page of the display: the display says what it came to.
+        const param = controlParam(page, this.volumeMode === 'master' ? 'master.gain' : 'input.level')
+        this.turn(param, steps)
+        this.say(() => `${this.volumeMode === 'master' ? 'Master' : 'Live input'} ${param.text()}`)
         return
+      }
       case 'swing':
         this.tape(page, steps)
         return
@@ -1514,8 +1523,9 @@ export class PushScript {
 
     const now = this.now()
     if (this.message && now >= this.message.until) this.message = null
+    const said = this.message?.text
     const message =
-      this.message?.text ??
+      (typeof said === 'function' ? said() : said) ??
       (this.help ? 'Help: press a button and this line says what it does. Learn leaves Help' : undefined)
     const key = `${NOTE_NAMES[state.scale.root]} ${SCALES.find((entry) => entry.id === state.scale.scale)?.label ?? ''}`
     const transport =

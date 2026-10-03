@@ -452,6 +452,22 @@ describe('the tempo and the tape', () => {
     expect(host.page.controls['master.gain']).toBeLessThan(master)
   })
 
+  it('says what the volume encoder and the touch strip came to: neither is on a page of the display', async () => {
+    const made = await rig({ model: 3 })
+    const { push, host } = made
+    push.turn('master', -28)
+    expect(said(made)).toMatch(/^Master -\d+\.\d dB$/)
+    // The line is read when the display is drawn, so it never lags the page by a turn.
+    host.setControl('master.gain', 1)
+    expect(said(made)).toBe('Master +0.0 dB')
+    push.tap('volumeMode')
+    push.turn('master', -28)
+    expect(said(made)).toMatch(/^Live input -\d+\.\d dB$/)
+    push.touch('strip', true)
+    push.slide(1)
+    expect(said(made)).toBe('Reverb 100 %')
+  })
+
   it('blinks Tap Tempo on the beat with Metronome on, the first of the bar the brightest, and nothing while stopped', async () => {
     const made = await rig()
     const { push, host, script, stored } = made
