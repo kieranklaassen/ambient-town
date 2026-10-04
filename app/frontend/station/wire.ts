@@ -327,16 +327,18 @@ export interface Status extends Numbered {
   parts: Record<string, unknown>
 }
 
-/** The main station to all: what one sound looks like. */
+/** The main station to all, or to one remote that has not been told: what one sound of the piece looks like. `looks.ts` says how it is made and read. */
 export interface Look {
   kind: 'look'
-  /** The sound's id. */
+  /** The epoch of the piece it was said for, as in `snap`. */
+  epoch: string
+  /** The sound's id: its source's in the piece. */
   id: string
-  /** What kind of sound it is. Not `kind`, which is the message's. */
+  /** What kind of sound it is; empty when that was never worked out. Not `kind`, which is the message's. */
   soundKind: string
   seconds: number
-  /** The waveform, one number per bucket. */
-  buckets: number[]
+  /** The waveform: every bucket's lowest and then every bucket's highest, a byte each, in base64. Empty for none. */
+  buckets: string
 }
 
 export type Message =
