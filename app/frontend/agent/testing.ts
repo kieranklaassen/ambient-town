@@ -179,6 +179,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     page.panes = { ...page.panes, deviceRows: viewRows[view] }
   }
 
+  // As on the page: what the bar was on before the mixer was asked for, and whether focus mode has it up.
+  let mixerFrom: { view: StripView; open: boolean } | null = null
+  let focusMixer = false
+
   const page: AgentPageState = {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
@@ -186,6 +190,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     computerKeys: true,
     panes: { browserCols: 12, deviceRows: DEFAULT_VIEW_ROWS.chain },
     stripView: 'chain',
+    get mixer() {
+      return (page.focus.on ? focusMixer : page.barOpen) && page.stripView === 'mix'
+    },
     agentPane: 'docked',
     agentCols: DEFAULT_AGENT_COLS,
     agentOpen: false,
@@ -637,6 +644,23 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       viewRows[page.stripView] = page.panes.deviceRows
     },
     setStripView: showView,
+    showMixer: (shown) => {
+      if (shown === page.mixer) return
+      if (shown) {
+        if (!(page.focus.on && focusMixer)) {
+          mixerFrom = { view: page.stripView, open: page.focus.on ? focusMixer : page.barOpen }
+        }
+        showView('mix')
+        if (page.focus.on) focusMixer = true
+        else page.barOpen = true
+        return
+      }
+      const from = mixerFrom
+      mixerFrom = null
+      if (from) showView(from.view)
+      if (page.focus.on) focusMixer = false
+      else page.barOpen = from?.open ?? false
+    },
     setAgentPane: (pane) => {
       page.agentPane = pane
     },
@@ -650,6 +674,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.barOpen = open
     },
     setFocus: (on) => {
+      // The mixer brought up in focus mode goes with the mode, and the bar is on what it showed before.
+      if (!on && focusMixer) {
+        focusMixer = false
+        if (mixerFrom) showView(mixerFrom.view)
+        mixerFrom = null
+      }
       page.focus = { ...page.focus, on }
       // As on the page: entering it is picking up the brush.
       if (on) page.tool = 'paint'

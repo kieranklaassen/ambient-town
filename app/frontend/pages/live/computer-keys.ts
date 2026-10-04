@@ -1,9 +1,10 @@
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
 // The computer keyboard, as in Ableton Live: on, the letter keys play notes;
-// off, the same letters are shortcuts. M switches between the two. It is the
-// person's own setting, kept like the colour scheme, and on until they turn
-// it off: the keys have played the instrument since the app began.
+// off, the same letters are shortcuts. N switches between the two (Live's M,
+// which is the mixer here). It is the person's own setting, kept like the
+// colour scheme, and on until they turn it off: the keys have played the
+// instrument since the app began.
 
 export const DEFAULT_COMPUTER_KEYS = true
 export const COMPUTER_KEYS_STORAGE_KEY = 'ambient-live.computer-keys'

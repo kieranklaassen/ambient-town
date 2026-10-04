@@ -7,14 +7,16 @@
  * (docs/shortcuts.md lists them side by side). Where Live has none (the
  * select and erase tools, the chord control, the sheet itself) the app keeps
  * a key of its own that Live leaves free. `?` shows and hides the info view,
- * as it does in Live, so the sheet sits on Mod+/. One of Live's keys is moved:
- * Mod+K finds things by name here (`palette.ts`), so Key Map is on Mod+Shift+K.
+ * as it does in Live, so the sheet sits on Mod+/. Two of Live's keys are moved:
+ * Mod+K finds things by name here (`palette.ts`), so Key Map is on Mod+Shift+K;
+ * and a bare M is the mixer, so the computer keyboard's switch, Live's M, is
+ * on N beside it. Live's own key for the mixer, Mod+Alt+M, does what M does.
  *
- * Letters work as they do in Live: with the computer keyboard on (M), the
+ * Letters work as they do in Live: with the computer keyboard on (N), the
  * note keys A S D F G H J K L and W E T Y U O P play the instrument and Z/X
  * shift the octave; with it off, those letters are shortcuts (A automation,
  * S solo, W whole loop, F full screen). Letters that are no note key (B, M,
- * R) are shortcuts either way, and so is Shift+F: full screen once, focus
+ * N, R) are shortcuts either way, and so is Shift+F: full screen once, focus
  * mode pressed twice (`focus-keys.ts`).
  */
 
@@ -174,7 +176,7 @@ export interface KeyEventDescriptor {
   textEntry?: boolean
   /** Whether a dismissible overlay (e.g. shortcuts sheet) is open. */
   overlayOpen: boolean
-  /** The computer keyboard plays notes (M): its letters are the instrument's, not shortcuts. */
+  /** The computer keyboard plays notes (N): its letters are the instrument's, not shortcuts. */
   computerKeys: boolean
   /** True when the target moves with the arrow keys itself: a slider, a list, a menu. */
   arrowsTaken: boolean
@@ -225,7 +227,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'view.zoomIn': '+',
   'view.zoomOut': '-',
   'view.zoomAll': 'W',
-  'view.mixer': 'Mod+Alt+M',
+  'view.mixer': 'M',
   'view.settings': 'Mod+,',
   'view.midiMap': 'Mod+M',
   'view.keyMap': 'Mod+Shift+K',
@@ -233,7 +235,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'view.browser': 'Mod+Alt+B',
   'view.detail': 'Mod+Alt+L',
   'browser.focusFilter': 'Mod+F',
-  'keyboard.toggle': 'M',
+  'keyboard.toggle': 'N',
   'keyboard.octaveDown': 'Z',
   'keyboard.octaveUp': 'X',
   'overlay.shortcuts': 'Mod+/',
@@ -412,7 +414,12 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'F', description: 'Full screen and focus mode, as Shift+F', own: true, keysOff: true },
       { keys: '+ / -', description: 'Zoom the timeline in or out (Mod+wheel zooms where the pointer is)' },
       { keys: 'W', description: 'Show the whole loop', keysOff: true },
-      { keys: 'Mod+Alt+M', description: 'Show the mixer in the bottom bar, or the chain again' },
+      {
+        keys: 'M',
+        description:
+          'Show the mixer along the bottom. Again, and the bottom bar is as it was before: its chain, the perform deck, or folded. In focus mode the mixer comes up under the field, and M again puts it away',
+      },
+      { keys: 'Mod+Alt+M', description: 'The mixer, as M does: the key Live has for it' },
       {
         keys: 'Shift+P',
         description:
@@ -459,7 +466,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
   {
     title: 'Playing',
     entries: [
-      { keys: 'M', description: 'Computer keyboard on or off: its letters play notes, or are shortcuts' },
+      {
+        keys: 'N',
+        description:
+          'Computer keyboard on or off: its letters play notes, or are shortcuts. Live has it on M, which is the mixer here',
+      },
       { keys: 'A S D F G H J K L', description: 'White keys, from C' },
       { keys: 'W E T Y U O P', description: 'Black keys' },
       { keys: 'Z', description: 'Octave down' },
@@ -752,7 +763,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
     if (event.code === 'Comma') return 'marker.previous'
     if (event.code === 'Period') return 'marker.next'
   }
-  // M is the computer keyboard's switch; shifted, it sets a marker.
+  // M is the mixer; shifted, it sets a marker.
   if (bareKey(event) && event.shiftKey && letter === 'm') return 'marker.set'
   if (bareKey(event) && event.shiftKey) {
     const digit = /^Digit([1-7])$/.exec(event.code)
@@ -772,7 +783,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   if (mod && letter !== null) {
     if (event.altKey) {
       if (event.shiftKey) return null
-      // Live shows and hides its mixer on Mod+Alt+M, its browser on B and its detail view on L.
+      // Live shows and hides its mixer on Mod+Alt+M (a bare M does the same here), its browser on B and its detail view on L.
       if (letter === 'm') return 'view.mixer'
       if (letter === 'b') return 'view.browser'
       if (letter === 'l') return 'view.detail'
@@ -839,6 +850,10 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       case 'b':
         return 'tool.drawMode'
       case 'm':
+        // The app's own: the mixer on one key, in focus mode and out of it.
+        return 'view.mixer'
+      case 'n':
+        // Live's M, moved one key to the left to leave M to the mixer.
         return 'keyboard.toggle'
       case 'r':
         return 'stroke.reverse'

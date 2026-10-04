@@ -608,6 +608,11 @@ interface TimelineProps {
    * ruler beside the field are put away, and the pane is the room.
    */
   focus?: boolean
+  /**
+   * The pane is the shell's last: it takes the part of a row left over at the
+   * foot. Left out, it is in focus mode; not while the mixer is up under it.
+   */
+  fillsFoot?: boolean
   /** What stands under the field, inside its pane: focus mode's hand. */
   footer?: ReactNode
   /** What an empty field says first, in place of the line about the brush. */
@@ -689,6 +694,7 @@ export default function Timeline({
   onBarsChange,
   toolbar,
   focus = false,
+  fillsFoot = focus,
   footer,
   emptyLine,
   emptyNote,
@@ -2226,7 +2232,7 @@ export default function Timeline({
       data-testid="paint-timeline"
       data-focus={focus ? '' : undefined}
       // In focus mode it is the shell's last pane: it takes the part of a row left over at the foot.
-      data-fill-block-end={focus ? '' : undefined}
+      data-fill-block-end={fillsFoot ? '' : undefined}
       aria-label="Paint field"
       {...infoProps(
         'Paint field',

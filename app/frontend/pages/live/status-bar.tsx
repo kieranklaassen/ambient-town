@@ -17,7 +17,7 @@ interface StatusBarProps {
   hint: string
   /** The hint is about what the pointer is over: it changes too often to be read out. */
   hintIsHover: boolean
-  /** Whether the bottom bar shows the mix; the Mix cell switches it with the chain. */
+  /** Whether the mixer is on screen: the bottom bar open on the mix. The Mix cell shows it, and puts the bar back as it was before. */
   mixShown: boolean
   onMixShownChange: (shown: boolean) => void
   /** Whether the bottom bar shows the perform deck; the Perform cell switches it with what showed before. */
@@ -147,19 +147,22 @@ export default function StatusBar({
         <button
           type="button"
           aria-pressed={mixShown}
-          title={
+          title={`${
             mixShown
-              ? 'Show the bottom bar as a chain again'
+              ? 'Show the bottom bar as it was before'
               : 'Show the mix in the bottom bar: a strip for every sound, the keys, the mic and the master'
-          }
+          } (${shortcutLabel('view.mixer')})`}
           onClick={() => onMixShownChange(!mixShown)}
           className={`al-cell w-10 border-r-0 ${mixShown ? 'al-cell--on' : ''}`}
           data-testid="mixer-toggle"
           {...infoProps(
             'Mix',
-            mixShown
-              ? 'The bottom bar shows the mix: a strip for every sound, the keys, the mic and the master. Turned off, it shows the chain again.'
-              : 'Shows the mix in the bottom bar in place of the chain: a strip for every sound, the keys, the mic and the master.',
+            infoText(
+              mixShown
+                ? 'The bottom bar shows the mix: a strip for every sound, the keys, the mic and the master. Turned off, the bar is as it was before the mix was asked for: on its chain, on the perform deck or folded. A mix that was there all along is folded away.'
+                : 'Shows the mix in the bottom bar, and opens the bar if it is folded: a strip for every sound, the keys, the mic and the master. Pressed again, the bar is as it was before.',
+              keyLine('view.mixer'),
+            ),
           )}
         >
           Mix

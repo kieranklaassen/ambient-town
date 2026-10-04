@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-The keys are Ableton Live's wherever Live has a key for something the app does, bar one: **Mod+K** is the app's own, and Live's Key Map key moved to **Mod+Shift+K** because of it. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the shortcut sheet (**Mod+/**), the info view and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
+The keys are Ableton Live's wherever Live has a key for something the app does, bar two: **Mod+K** is the app's own, and Live's Key Map key moved to **Mod+Shift+K** because of it; and a bare **M** is the mixer, so Live's M, the computer keyboard's switch, is on **N**, the key beside it. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the shortcut sheet (**Mod+/**), the info view and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
 
 **Mod** is Cmd on a Mac and Ctrl elsewhere.
 
@@ -35,7 +35,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | Mod+Shift+F (Alt+Shift+F too) | Follow | Follow |
 | + and - | Zoom in and out | Zoom the timeline in and out |
 | W | Fit the whole song in the window | Show the whole loop |
-| Mod+Alt+M | Show and hide the mixer | The mixer in the bottom bar, or the chain again |
+| Mod+Alt+M | Show and hide the mixer | The mixer along the bottom, as a bare **M** does (see the app's own keys) |
 | Mod+Alt+B | Show and hide the browser | The same: the browser pane at the left of the field, or on a narrow screen the drawer over it |
 | Mod+Alt+L | Show and hide the detail view | Fold the bottom bar down to one row, or open it again |
 | Mod+F | Search in the browser | The cursor goes to the browser's filter |
@@ -46,7 +46,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | S | Solo the selected tracks | Solo the selected sound |
 | Mod+M | MIDI Map Mode | MIDI Map mode: click a control or a marker, then move a knob or fader or hit a pad |
 | Mod+Shift+K (Mod+K in Live) | Key Map Mode | Key Map mode: click a control or a marker, then press the key it should have. Live has it on Mod+K, which is Find here (see the app's own keys) |
-| M | Computer MIDI Keyboard on and off | The same |
+| N (M in Live) | Computer MIDI Keyboard on and off | The same, one key to the left: M is the mixer here |
 | A S D F G H J K L, W E T Y U O P | Notes, while the computer keyboard is on | The same: A is C3 |
 | Z and X | Octave down and up, while the computer keyboard is on | The same |
 | Alt+drag (Cmd+drag on a Mac) | Drag without snapping | The same for a stroke dragged by its body, a trim and the eraser. On a Mac, Alt also lets go of the grid for a trim, a painted stroke and the eraser; on a stroke dragged by its body Alt is the copy, below. With the Paint tool, and with Select on the open field, Cmd+drag on a Mac is the sketch (under the app's own keys): there Alt is the key that leaves the grid |
@@ -56,24 +56,25 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 
 ## The computer keyboard, and the letters
 
-As in Live, the letters do one of two jobs, and **M** switches between them:
+As in Live, the letters do one of two jobs, and **N** switches between them (Live's key for it is M, which is the mixer here):
 
 - **On** (the keyboard cell in the top bar, left of **Key**, is lit): the home row and the row above play the instrument, and Z and X shift the octave.
 - **Off**: those letters are shortcuts. That is where **A** (automate), **S** (solo) and **W** (whole loop) are, since each of them is a note while the keyboard is on.
 
-**B**, **M** and **R** are no note keys, so they work either way. So does **Shift+F**, full screen and focus mode: a bare **F** is a note while the keyboard is on (F3) and the same key as Shift+F while it is off. The switch is on when the app is first opened, because the keys have played the instrument since the app began; it is kept in the browser like the colour scheme. (Live opens with it off.)
+**B**, **M**, **N** and **R** are no note keys, so they work either way. So does **Shift+F**, full screen and focus mode: a bare **F** is a note while the keyboard is on (F3) and the same key as Shift+F while it is off. The switch is on when the app is first opened, because the keys have played the instrument since the app began; it is kept in the browser like the colour scheme. (Live opens with it off.)
 
 ## The app's own keys
 
-Live has no key for these, and leaves the keys free, bar Mod+K:
+Live has no key for these, and leaves the keys free, bar Mod+K and M:
 
 | Key | What it does |
 |---|---|
+| M | The mixer along the bottom, on one key. It opens the bottom bar on the mix from wherever the bar was; M again puts the bar back as it was before: on its chain, on the perform deck, or folded. A mixer that was there all along is folded away. In focus mode the mixer comes up under the field, over the whole width, and M again (or Esc, or its fold cell) puts it away and the field is alone again. Mod+Alt+M, Live's own key for its mixer, does the same. This is the second key taken from Live, where M is the computer keyboard's switch: that is on N here |
 | 1 2 3 4 5 | Select, paint, erase, automate, sketch |
 | Mod+drag on the field | With the Paint tool, or with Select on the open field: sketch a sound to be made, from where it starts to where it ends, up for loud and down for soft; then say what it is (docs/sketch.md). Cmd on a Mac, Ctrl elsewhere. A Mod+click sketches one bar. The Sketch tool does the same with no key held |
 | ` (the key left of 1) | Keep what was just played, on one key |
 | Shift+F (F too, with the computer keyboard off) | Full screen, and the window again. Pressed twice quickly: focus mode, the field alone with a hand of five sounds under it, and twice again out of it (docs/focus.md). Where the page cannot have the screen (inside another page), one press is focus mode. Live's F shows fade handles, which the app has no key for |
-| Esc, in focus mode | Leaves focus mode, once nothing else is open |
+| Esc, in focus mode | Puts the mixer away if M brought it up; otherwise leaves focus mode, once nothing else is open |
 | Shift+P | Perform in the bottom bar: scenes, the sounds that are in, three dials and cues (docs/perform.md). Again for the mix. In focus mode it swaps the hand for the perform bar and back. A bare P is a note while the computer keyboard is on, so the key is shifted either way |
 | [ and ] | Move the chord that plays one step round the ring |
 | Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |
@@ -98,6 +99,8 @@ Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a
 | Playhead to the start | Home or . | Home. The full stop is the next marker now. |
 | The shortcut sheet | ? | Mod+/. ? shows and hides the info view, as in Live. |
 | Key Map mode | Mod+K | Mod+Shift+K. Mod+K opens Find, the list of everything the app does. |
+| The mixer | Mod+Alt+M, and it switched with the chain | M, and Mod+Alt+M still. It shows the mixer and puts the bar back as it was. |
+| Computer keyboard on and off | M | N |
 
 ## What undo takes back
 

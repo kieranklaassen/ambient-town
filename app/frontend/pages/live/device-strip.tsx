@@ -172,6 +172,11 @@ interface DeviceStripProps {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   /**
+   * Focus mode, where the bar is the mixer brought up under the field: its
+   * fold cell puts it away whole, with no row left behind.
+   */
+  foldsAway?: boolean
+  /**
    * A narrow shell: what stands at the left of the bar (where you are, the
    * way back, the mix's counts) lies across its first row, and the strips or
    * the chain have the whole width under it. A chain's own strip is left to the Mix.
@@ -311,6 +316,7 @@ export default function DeviceStrip({
   rows,
   open: barOpen = true,
   onOpenChange,
+  foldsAway = false,
   narrow = false,
   className = '',
   style,
@@ -481,7 +487,7 @@ export default function DeviceStrip({
                 >
                   Mix
                 </h2>
-                {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} className={foldClass} />}
+                {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} away={foldsAway} className={foldClass} />}
               </div>
               {plugins && (
                 <button
@@ -522,7 +528,7 @@ export default function DeviceStrip({
                   <span aria-hidden="true" className="al-arrow al-arrow--back" />
                   Mix
                 </button>
-                {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} className={foldClass} />}
+                {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} away={foldsAway} className={foldClass} />}
               </div>
               <label
                 className={narrow ? 'al-here flex-[1_1_0]' : 'al-here'}

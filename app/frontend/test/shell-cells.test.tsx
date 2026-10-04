@@ -93,4 +93,19 @@ describe('BarFoldCell', () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(true)
     expect(undescribedControls(container)).toEqual([])
   })
+
+  it('puts the mixer away whole in focus mode, and names the mixer\'s key', () => {
+    const onOpenChange = vi.fn()
+    const { container } = render(<BarFoldCell open away onOpenChange={onOpenChange} />)
+    const cell = screen.getByTestId('bar-fold')
+    expect(cell.getAttribute('aria-label')).toBe('Put the mixer away')
+    // No row is left behind there, so the key that brings it back is the mixer's, not the fold's.
+    expect(cell.title).toBe(`Put the mixer away (${shortcutLabel('view.mixer')})`)
+    expect(infoOf('bar-fold')?.title).toBe('Put the mixer away')
+    expect(infoOf('bar-fold')?.text).toContain('focus mode is as it was')
+    expect(infoOf('bar-fold')?.text).toContain(`Key: ${shortcutLabel('view.mixer')}.`)
+    fireEvent.click(cell)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+    expect(undescribedControls(container)).toEqual([])
+  })
 })

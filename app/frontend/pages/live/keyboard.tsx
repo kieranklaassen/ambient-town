@@ -22,7 +22,7 @@ const KEYS = COMPUTER_KEYS
 
 interface KeyboardProps {
   enabled: boolean
-  /** The computer's keys play the notes (M turns it off, and the letters become shortcuts); the keys on screen play either way. */
+  /** The computer's keys play the notes (N turns it off, and the letters become shortcuts); the keys on screen play either way. */
   computerKeys?: boolean
   onNoteOn: (noteId: number, frequency: number) => void
   onNoteOff: (noteId: number) => void

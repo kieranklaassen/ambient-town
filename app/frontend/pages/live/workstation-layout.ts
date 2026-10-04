@@ -13,6 +13,12 @@ export const MIN_TIMELINE_COLS = 12
 export const MIN_AGENT_COLS = 12
 export const MIN_DEVICE_ROWS = 2
 export const MIN_TIMELINE_ROWS = 6
+/**
+ * In focus mode the field's pane holds the bar on its foot as well (the hand
+ * or the perform bar, up to two rows of two cells): the mixer brought up
+ * under it leaves the pane this many rows.
+ */
+export const MIN_FOCUS_ROWS = MIN_TIMELINE_ROWS + 4
 
 /**
  * A shell fewer cells across than this is narrow (a phone held upright, an
@@ -63,6 +69,12 @@ export interface WorkstationPaneIntent {
   barOpen?: boolean
   /** Focus mode: the field has the whole shell, and every bar and pane round it is put away. Absent means it is off. */
   focus?: boolean
+  /**
+   * In focus mode, the mixer is brought up (M): the bottom bar has its rows
+   * under the field, `deviceRows` of them, until it is put away again.
+   * Absent means it is away. Out of focus mode it says nothing.
+   */
+  focusMixer?: boolean
 }
 
 /** Where the browser is: a pane beside the field, a drawer over it, or put away. */
@@ -128,7 +140,9 @@ export interface WorkstationLayout {
   /**
    * Focus mode: the field is the whole shell. The top bar, the browser, the
    * bottom bar, the info view, the status bar and a docked agent have no
-   * rows or columns, and stay as they were for when the mode is left.
+   * rows or columns, and stay as they were for when the mode is left. The
+   * one thing that can be brought up beside the field is the mixer: the
+   * bottom bar then has rows (`deviceRows`) and `barOpen` is true.
    */
   focus: boolean
 }
@@ -335,7 +349,9 @@ function clamp(value: number, min: number, max: number): number {
  * render, not a window that turns into one.
  */
 function fallbackLayout(intent: WorkstationPaneIntent): WorkstationLayout {
-  if (intent.focus) return focusLayout(FALLBACK_LAYOUT.colCount, FALLBACK_LAYOUT.rowCount, { narrow: false, short: false })
+  if (intent.focus) {
+    return focusLayout(FALLBACK_LAYOUT.colCount, FALLBACK_LAYOUT.rowCount, { narrow: false, short: false }, mixerRows(intent))
+  }
   const fallback: WorkstationLayout = {
     ...FALLBACK_LAYOUT,
     infoCols: intent.infoView ? Math.min(FALLBACK_LAYOUT.browserCols, MAX_INFO_COLS) : 0,
@@ -351,12 +367,27 @@ function fallbackLayout(intent: WorkstationPaneIntent): WorkstationLayout {
   return { ...fallback, agentCols, timelineCols: fallback.timelineCols - agentCols }
 }
 
+/** The rows asked for the mixer in focus mode: none while it is away. */
+function mixerRows(intent: WorkstationPaneIntent): number {
+  return intent.focusMixer ? intent.deviceRows : 0
+}
+
 /**
  * The shell in focus mode: the field from the first cell to the last, and
  * nothing else with a row or a column. What kind of screen it is stays known,
  * so what the field itself shows can still fit a phone.
+ *
+ * `barRows` is the mixer brought up under the field (M): the bottom bar from
+ * the shell's left edge to its right, as tall as asked where the field and
+ * the bar on its foot keep their least over it, and not there at all where
+ * they would not.
  */
-function focusLayout(colCount: number, rowCount: number, form: WorkstationForm): WorkstationLayout {
+function focusLayout(colCount: number, rowCount: number, form: WorkstationForm, barRows = 0): WorkstationLayout {
+  const maxDeviceRows = rowCount - MIN_FOCUS_ROWS
+  const barOpen = barRows > 0 && maxDeviceRows >= MIN_DEVICE_ROWS
+  const barSideRows = barOpen && form.narrow ? BAR_SIDE_ROWS : 0
+  const deviceRows = barOpen ? clamp(barRows + barSideRows, MIN_DEVICE_ROWS, maxDeviceRows) : 0
+  const contentRows = rowCount - deviceRows
   return {
     headerRows: 0,
     statusRows: 0,
@@ -366,10 +397,10 @@ function focusLayout(colCount: number, rowCount: number, form: WorkstationForm):
     timelineCols: colCount,
     agentCols: 0,
     contentStart: 1,
-    contentRows: rowCount,
-    deviceStart: rowCount + 1,
-    deviceRows: 0,
-    barSideRows: 0,
+    contentRows,
+    deviceStart: contentRows + 1,
+    deviceRows,
+    barSideRows,
     infoCols: 0,
     colCount,
     rowCount,
@@ -377,7 +408,7 @@ function focusLayout(colCount: number, rowCount: number, form: WorkstationForm):
     short: form.short,
     menuBar: form.narrow || form.short,
     browser: 'hidden',
-    barOpen: false,
+    barOpen,
     infoRows: 0,
     focus: true,
   }
@@ -408,7 +439,8 @@ export function workstationForm(size: WorkstationSize): WorkstationForm {
  * menu, the browser is a drawer over the field, the info view a strip, and
  * the bottom bar folds to one row.
  *
- * In focus mode the field is the whole shell, on any screen.
+ * In focus mode the field is the whole shell, on any screen, bar the mixer
+ * while it is brought up under it.
  */
 export function layoutWorkstation(
   size: WorkstationSize,
@@ -420,7 +452,9 @@ export function layoutWorkstation(
   const { colCount, rowCount } = countCells(size)
   const { narrow, short } = workstationForm(size)
   // The field alone fits any shell with a row to it.
-  if (intent.focus) return rowCount >= 1 ? focusLayout(colCount, rowCount, { narrow, short }) : fallbackLayout(intent)
+  if (intent.focus) {
+    return rowCount >= 1 ? focusLayout(colCount, rowCount, { narrow, short }, mixerRows(intent)) : fallbackLayout(intent)
+  }
   const menuBar = narrow || short
   // The top bar is as many rows as its cells wrap onto. A shell with rows to spare for that is never short.
   const headerRows = menuBar

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-226 things a person can do: 217 an agent can do too, through 150 tools, and 9 only a person can.
+227 things a person can do: 218 an agent can do too, through 150 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -297,7 +297,8 @@ message.
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
 | Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the search | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
 | Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
-| Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; status bar, Mix; Mod+Alt+M | `set_layout` |  |
+| Switch the bottom bar between the chain and the mix | Bottom bar: Chain at the foot of a strip, Mix at the head of a chain | `set_layout` | With stripView. |
+| Jump to the mixer along the bottom, and put it away again | M, or Mod+Alt+M; status bar, Mix; Find. In focus mode the mixer comes up under the field, and M, Esc or its fold cell puts it away | `set_layout` | With mixer. Shown, the bar opens on the mix. Put away, the bar is as it was before: on its chain, on the perform deck or folded; a mixer that was there all along is folded away. Focus mode is left as it was. |
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
 | Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | Status bar, Info; ? key; the box's own close cell | `set_layout`, `find_tools` | What a control does is the agent's through find_tools, which finds the tool for a thing by the words for it and says what it takes, and through get_guide. |
 | Show the browser and put it away; on a narrow screen it is a drawer over the field | Top bar, Browser; Mod+Alt+B | `set_layout` |  |
@@ -488,7 +489,7 @@ message.
 | Play notes | On-screen keys; computer keys | `note_on`, `note_off`, `play_notes` | The agent names MIDI notes outright, so the keyboard's octave shift (Z, X) has no use for it. |
 | Latch; scale lock, key and scale | Keyboard bar | `set_play_tools` |  |
 | Set the key of the piece | Header, Key; the same two fields in the Play block of the bottom bar | `set_play_tools` | With root and scale. The chords and the scale lock are in it; generated sounds are made again in it and the factory sounds are rendered and named there, a moment after the change. Uploads and recorded takes stay as they are. An undo step. |
-| Turn the computer keyboard on and off: its letters play notes, or are shortcuts | Top bar, the keyboard cell left of Key (in the menu on a small screen); M | `set_play_tools` | As in Ableton Live. The agent's notes are MIDI numbers and play either way. |
+| Turn the computer keyboard on and off: its letters play notes, or are shortcuts | Top bar, the keyboard cell left of Key (in the menu on a small screen); N | `set_play_tools` | As in Ableton Live, where the key is M: M is the mixer here. The agent's notes are MIDI numbers and play either way. |
 | Read the chord loop and what each place could take | Chords panel grid | `get_chords` |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Chords panel | `set_chords` |  |
 | Swap one chord for another of the key; step it round the ring | Chords grid; [ and ]; Shift+1 to Shift+7 | `swap_chord` | A click on a chord's name chooses where the keys land; the agent names the place outright. |
