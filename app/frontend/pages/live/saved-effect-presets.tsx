@@ -34,20 +34,22 @@ const NONE: SavedEffectPresets = { all: NOTHING, kept: true, save: () => {}, rem
 const Context = createContext<SavedEffectPresets | null>(null)
 
 export function SavedEffectPresetsProvider({ made, children }: { made: MadeLibrary; children: ReactNode }) {
-  const all = useSyncExternalStore(
+  // The whole snapshot, not its effects: a write of anything else can turn
+  // `saved` off, and that note belongs here too.
+  const snapshot = useSyncExternalStore(
     (listener) => made.onChange(listener),
-    () => made.snapshot.effects,
+    () => made.snapshot,
   )
   const value = useMemo(
     (): SavedEffectPresets => ({
-      all,
+      all: snapshot.effects,
       kept: made.saved,
       save: (preset) => made.saveEffectPreset(preset),
       remove: (deviceId, name) => {
         made.removeEffectPreset(deviceId, name)
       },
     }),
-    [made, all],
+    [made, snapshot],
   )
   return <Context.Provider value={value}>{children}</Context.Provider>
 }

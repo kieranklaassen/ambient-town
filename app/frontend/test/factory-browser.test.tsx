@@ -1325,6 +1325,56 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(within(screen.getByTestId('preset-scope-recent')).getByTestId('chip-count').textContent).toBe('1')
   })
 
+  it('has the search first and the row that makes a new one at the head of the list itself', () => {
+    const order = (container: HTMLElement, wanted: string[]) =>
+      [...container.querySelectorAll<HTMLElement>('[data-testid]')]
+        .map((item) => item.dataset.testid!)
+        .filter((id) => wanted.includes(id))
+    const presets = render(
+      <PresetBrowser
+        enabled
+        loadedId={null}
+        loadingId={null}
+        preview={IDLE_PREVIEW}
+        error="Could not load it."
+        onLoad={vi.fn()}
+        onPreview={vi.fn()}
+        make={<p data-testid="make-row">New preset</p>}
+      />,
+    )
+    // Search, what narrows the list, then the row that adds to it, then the list.
+    expect(
+      order(presets.container, ['patch-filter', 'preset-scope', 'preset-jump', 'make-row', 'patch-error', 'preset-list']),
+    ).toEqual(['patch-filter', 'preset-scope', 'preset-jump', 'make-row', 'patch-error', 'preset-list'])
+    presets.unmount()
+
+    const chains = render(
+      <ChainBrowser
+        enabled
+        channel="instrument"
+        onChannelChange={vi.fn()}
+        sound={null}
+        loadedOn={{}}
+        loadingId={null}
+        preview={IDLE_PREVIEW}
+        error={null}
+        onLoad={vi.fn()}
+        onPreview={vi.fn()}
+        make={<p data-testid="make-row">New chain</p>}
+      />,
+    )
+    expect(
+      order(chains.container, ['patch-filter', 'chain-target', 'chain-scope', 'chain-jump', 'make-row', 'chain-list']),
+    ).toEqual(['patch-filter', 'chain-target', 'chain-scope', 'chain-jump', 'make-row', 'chain-list'])
+    chains.unmount()
+
+    // Left out, a list is as it was.
+    render(
+      <PresetBrowser enabled loadedId={null} loadingId={null} preview={IDLE_PREVIEW} error={null} onLoad={vi.fn()} onPreview={vi.fn()} />,
+    )
+    expect(screen.queryByTestId('make-row')).toBeNull()
+  })
+
   it('leads the chips with the instrument on Keys: a click shows its sounds, and the last row offers the rest', () => {
     const library = PRESETS[SINE_PRESETS.length]
     const deviceId = library.instrument.deviceId

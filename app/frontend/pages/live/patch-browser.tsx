@@ -171,6 +171,8 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   reveal?: string | null
   /** A bar between the search and the chips (where a chain goes). */
   children?: ReactNode
+  /** What heads the list itself, under everything that narrows it: the row that makes a new one. */
+  head?: ReactNode
 }
 
 const NOTHING_MADE: readonly PatchRow<never>[] = []
@@ -493,6 +495,7 @@ export default function PatchBrowser<T extends Patch>({
   previewMode = false,
   onPreviewModeChange,
   children,
+  head,
 }: PatchBrowserProps<T>) {
   const plural = things ?? `${thing}s`
   // "a chain", "an effect".
@@ -822,6 +825,7 @@ export default function PatchBrowser<T extends Patch>({
           cellTestId={(key) => `${noun}-jump-${key}`}
         />
       )}
+      {head && <div className="al-browser__list-head shrink-0">{head}</div>}
       {error && (
         <p
           className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-danger"

@@ -1,7 +1,7 @@
-// Making in words: the browser's Make row. The person picks what they want
-// (a sample to paint with, an instrument preset, an effect preset), says it
-// in a few words, and the agent makes it with the tools it has for that:
-// create_sound, save_preset, save_chain. The row sends the words as a
+// Making in words: the browser's Make row. Each list has one for what it
+// keeps (a sample to paint with, an instrument preset, an effect chain): the
+// person says it in a few words, and the agent makes it with the tools it has
+// for that: create_sound, save_preset, save_chain. The row sends the words as a
 // message of the conversation, so the steps show in the agent pane like any
 // others, and with them a brief saying what is wanted of them (chat.ts).
 // What was made is read off the agent's own tool calls.
@@ -16,18 +16,22 @@ import { agentOut, type AgentOut, type AgentServer, type AgentWindowModel, type 
 /** What the Make row makes. */
 export type MakeKind = 'sample' | 'instrument' | 'effect'
 
+/**
+ * The kinds: `label` is what the row is called in its list, where the thing
+ * goes by the list's own word for it, and `noun` what it is in a sentence.
+ */
 export const MAKE_KINDS: readonly { id: MakeKind; label: string; noun: string }[] = [
-  { id: 'sample', label: 'Sample', noun: 'sample' },
-  { id: 'instrument', label: 'Instrument', noun: 'instrument preset' },
-  { id: 'effect', label: 'Effect', noun: 'effect preset' },
+  { id: 'sample', label: 'New sound', noun: 'sample' },
+  { id: 'instrument', label: 'New preset', noun: 'instrument preset' },
+  { id: 'effect', label: 'New chain', noun: 'effect preset' },
 ]
 
-/** The kind each of the browser's lists keeps: what its Make row starts on. */
+/** The kind each of the browser's lists keeps: what its Make row makes. */
 const KIND_OF_LIST: Record<BrowserMode, MakeKind> = {
   samples: 'sample',
   presets: 'instrument',
   chains: 'effect',
-  // The Effects list has no Make row: the kind is only what the row would start on.
+  // The Effects list has no Make row: the kind is only what one would make.
   effects: 'effect',
 }
 
@@ -48,8 +52,10 @@ export type MakePhase =
 export interface Make {
   /** Null where the agent can be talked to; else why it cannot, in a line. */
   unavailable: string | null
+  /** The same in the few words the held row shows in its field. */
+  unavailableShort: string | null
+  /** What the row makes: the kind the list in view keeps. */
   kind: MakeKind
-  setKind: (kind: MakeKind) => void
   words: string
   setWords: (words: string) => void
   phase: MakePhase
@@ -74,9 +80,9 @@ const TUNE =
   'Read "measured" in the answer. If "problems" is not empty, or it reads far from the words (asked dark and its brightness is high, asked for a long tail and it rings a second, asked wide and it is mono), save again with its id, a few times at most. measure_patch on a factory one of the same category gives numbers to set yours against.'
 
 const BRIEFS: Record<MakeKind, string> = {
-  sample: `This came from the Make row of the browser, with Sample picked: the person wants one new sound to paint with. Make exactly one with create_sound that fits the words, in the key of the piece unless they name another, with brush and audition true so they can paint with it at once and hear it. Something sustained loops (loop true, skipSec of a few seconds). Do not put it on the timeline. If the detected kind or the level is not what the words ask for, change it with update_sound. ${BRIEF_END}`,
-  instrument: `This came from the Make row of the browser, with Instrument picked: the person wants a new instrument preset, a sound of their own to play from the keys. Make exactly one with save_preset. Choose the instrument whose character fits the words (the device list in your guide; get_device for its parameters and its own presets), start from the device preset nearest to the words and set the parameters that matter, then add one to four effects in signal order: colour, movement, then space. Pick the category by how it is played, since that decides the phrase it is heard and measured on. ${TUNE} Then audition_patch it once so the person hears it. Do not load it onto Keys. ${BRIEF_END}`,
-  effect: `This came from the Make row of the browser, with Effect picked: the person wants a new effect preset, a chain of effects to load onto a channel. Make exactly one with save_chain: one to five effects in signal order (get_device for a device's parameters and its own presets), with each mix set so the chain leaves the level about where it found it. Pick the category by what it does. ${TUNE} Then audition_patch it once so the person hears it. Do not load it onto a channel. ${BRIEF_END}`,
+  sample: `This came from the Make row of the browser's Samples list: the person wants one new sound to paint with. Make exactly one with create_sound that fits the words, in the key of the piece unless they name another, with brush and audition true so they can paint with it at once and hear it. Something sustained loops (loop true, skipSec of a few seconds). Do not put it on the timeline. If the detected kind or the level is not what the words ask for, change it with update_sound. ${BRIEF_END}`,
+  instrument: `This came from the Make row of the browser's Presets list: the person wants a new instrument preset, a sound of their own to play from the keys. Make exactly one with save_preset. Choose the instrument whose character fits the words (the device list in your guide; get_device for its parameters and its own presets), start from the device preset nearest to the words and set the parameters that matter, then add one to four effects in signal order: colour, movement, then space. Pick the category by how it is played, since that decides the phrase it is heard and measured on. ${TUNE} Then audition_patch it once so the person hears it. Do not load it onto Keys. ${BRIEF_END}`,
+  effect: `This came from the Make row of the browser's Chains list: the person wants a new effect preset, a chain of effects to load onto a channel. Make exactly one with save_chain: one to five effects in signal order (get_device for a device's parameters and its own presets), with each mix set so the chain leaves the level about where it found it. Pick the category by what it does. ${TUNE} Then audition_patch it once so the person hears it. Do not load it onto a channel. ${BRIEF_END}`,
 }
 
 /** What goes to the model with the words, and is not the person's: what the row asks for. */
@@ -93,10 +99,26 @@ const UNAVAILABLE: Record<AgentOut, string> = {
   'no-model': 'Making in words needs the agent’s model, and this build runs without it.',
 }
 
+/** The same in the few words the row's own field has room for: what is missing and where to give it. */
+const UNAVAILABLE_SHORT: Record<AgentOut, string> = {
+  'signed-out': 'Sign in to make one in words',
+  looking: 'Looking for an API key…',
+  'no-key-here': 'Needs a key: Settings, Agent key',
+  'no-own-key': 'Needs a key: Settings, Agent key',
+  'no-key': 'Needs the agent: Agent, top bar',
+  'no-model': 'The agent is not in this build',
+}
+
 /** Why nothing can be made in words here, or null when the agent can be talked to. */
 export function makeUnavailable(server: AgentServer | null): string | null {
   const out = agentOut(server)
   return out && UNAVAILABLE[out]
+}
+
+/** Why not, in the words the held row shows in its field; null when the agent can be talked to. */
+export function makeUnavailableShort(server: AgentServer | null): string | null {
+  const out = agentOut(server)
+  return out && UNAVAILABLE_SHORT[out]
 }
 
 const SOUND_TOOLS = new Set(['create_sound', 'update_sound', 'generate_sound'])
@@ -144,16 +166,15 @@ export function stepWords(agent: AgentWindowModel): string {
 
 interface UseMakeOptions {
   agent: AgentWindowModel
-  /** The list the browser shows: its Make row starts on the kind that list keeps. */
+  /** The list the browser shows: its Make row makes the kind that list keeps. */
   mode: BrowserMode
   /** Something was made: the page shows it in its list. */
   onMade?: (thing: MadeThing) => void
 }
 
 export function useMake({ agent, mode, onMade }: UseMakeOptions): Make {
-  // The kind picked by hand holds for the list it was picked in; another list starts on its own.
-  const [chosen, setChosen] = useState<{ mode: BrowserMode; kind: MakeKind } | null>(null)
-  const kind = chosen?.mode === mode ? chosen.kind : KIND_OF_LIST[mode]
+  // A list makes what it lists, so what was made shows right under the row that made it.
+  const kind = KIND_OF_LIST[mode]
   const [words, setWords] = useState('')
   const [phase, setPhase] = useState<MakePhase>({ state: 'idle' })
   // What the row says of the last Make is for the list it ended in, until something new is written.
@@ -206,8 +227,8 @@ export function useMake({ agent, mode, onMade }: UseMakeOptions): Make {
 
   return {
     unavailable,
+    unavailableShort: makeUnavailableShort(agent.server),
     kind,
-    setKind: useCallback((next: MakeKind) => setChosen({ mode, kind: next }), [mode]),
     words,
     setWords: useCallback((next: string) => {
       setWords(next)

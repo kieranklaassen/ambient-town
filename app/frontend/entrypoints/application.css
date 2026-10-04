@@ -2932,8 +2932,9 @@
 }
 
 /*
-  The browser in four groups: where to look, what to make, what to show, and
-  the list. A list stands on its pane; only the search box is sunken.
+  The browser in groups: where to look, what to show, and the list. Samples
+  have what to make between the first two. A list stands on its pane; only
+  the search box is sunken.
 */
 .al-browser > div {
   background-color: var(--lm-panel);
@@ -2967,6 +2968,18 @@
 .al-browser > .al-browser__group-end {
   margin-block-end: 4px;
   border-block-end-width: 0;
+}
+
+/*
+  The row that makes a new preset or chain is of the list, not of what
+  narrows it: the gap is over the row, and the list follows it at once.
+*/
+.al-browser > .al-browser__list-head {
+  margin-block-start: 4px;
+}
+
+.al-browser > .al-browser__list-head + .al-list {
+  margin-block-start: 0;
 }
 
 /*
