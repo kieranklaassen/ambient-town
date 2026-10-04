@@ -1832,6 +1832,31 @@ describe('strokes that age', () => {
     ])
   })
 
+  it('keeps the stroke a copy was dragged off in hand through a step taken mid-drag', () => {
+    const arrangement = aging()
+    arrangement.beginGesture()
+    // The copy is laid beside the stroke it was dragged off.
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', startSec: 20 })], 'Duplicate stroke')
+    arrangement.hold('a')
+    // The loop is duplicated from the keys with the pointer still down: the
+    // gesture closes for that step and opens again, still holding the two.
+    expect(arrangement.duplicateBars()).toBe(true)
+    const move = (startSec: number) =>
+      arrangement.commit(
+        arrangement.strokes.map((item) => (item.id === 'c' ? { ...item, startSec } : item)),
+        'Move stroke',
+      )
+    // The drag goes on, and the loop comes round twice before it is let go.
+    move(21)
+    arrangement.age()
+    move(22)
+    arrangement.age()
+    arrangement.endGesture()
+    const rows = new Map(arrangement.strokes.map((item) => [item.id, item.row]))
+    expect(rows.get('a')).toBe(0)
+    expect(rows.get('c')).toBe(0)
+  })
+
   it('waits for an open gesture to end before a pass of age lands', () => {
     const arrangement = aging()
     const held = arrangement.strokes[0]

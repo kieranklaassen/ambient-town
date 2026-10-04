@@ -1064,6 +1064,24 @@ export class Arrangement {
     this.held.clear()
   }
 
+  /**
+   * Closes an open gesture so an edit of its own can be made under the same
+   * pointer-down, and gives back the strokes it was holding out of age.
+   * Null when no gesture was open.
+   */
+  private suspendGesture(): ReadonlySet<string> | null {
+    const held = this.gesture ? new Set(this.held) : null
+    this.endGesture()
+    return held
+  }
+
+  /** Opens again what `suspendGesture` closed, still holding the strokes it held. */
+  private resumeGesture(held: ReadonlySet<string> | null): void {
+    if (!held) return
+    this.beginGesture()
+    for (const id of held) this.held.add(id)
+  }
+
   /** A sound finished decoding: the document learns its length and strokes waiting on it take it. */
   sourceLoaded(sampleId: number, durationSec: number): void {
     const source = sourceOf(this.document.score, sampleId)
@@ -1286,8 +1304,7 @@ export class Arrangement {
     // A step of its own, whatever was being done before it. Ended first: a
     // pass that came round while the pointer was down ages the strokes as
     // the gesture closes, and it is those strokes that are painted again.
-    const held = this.gesture !== null
-    this.endGesture()
+    const held = this.suspendGesture()
     const score = this.document.score
     const from = barsOf(score)
     const next = from * 2
@@ -1300,7 +1317,7 @@ export class Arrangement {
     ]
     this.commit(doubled, 'Duplicate loop', also)
     // What was being done goes on, as one step of its own after this one.
-    if (held) this.beginGesture()
+    this.resumeGesture(held)
     return true
   }
 
@@ -1488,8 +1505,7 @@ export class Arrangement {
   }
 
   undo(): boolean {
-    const held = this.gesture !== null
-    this.endGesture()
+    const held = this.suspendGesture()
     this.controlTurn = null
     const before = this.strokes
     const undone = this.document.undo() !== null
@@ -1497,7 +1513,7 @@ export class Arrangement {
     // What an undo puts back was just handled: it sits the next pass of age out.
     if (undone) this.touch(before, this.strokes)
     // The pointer is still down: what it goes on to do is one step again, not one for each move.
-    if (held) this.beginGesture()
+    this.resumeGesture(held)
     return undone
   }
 
@@ -1509,14 +1525,13 @@ export class Arrangement {
 
   redo(): boolean {
     if (!this.canRedo) return false
-    const held = this.gesture !== null
-    this.endGesture()
+    const held = this.suspendGesture()
     this.controlTurn = null
     const before = this.strokes
     const redone = this.document.redo() !== null
     if (redone) this.settle()
     if (redone) this.touch(before, this.strokes)
-    if (held) this.beginGesture()
+    this.resumeGesture(held)
     return redone
   }
 
