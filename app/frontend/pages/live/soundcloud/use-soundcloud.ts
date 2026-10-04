@@ -619,7 +619,10 @@ export function useSoundcloud({
       // An upload Rails has keeps the sharing it was made with, so a press that says otherwise is another upload.
       if (held?.transfer && held.transfer.sharing !== chosen) held = null
       // What is held is one file: another one picked, or the piece changed since it was rendered, is another upload.
-      if (held && (held.picked !== file || (file === null && held.piece !== pieceNow))) held = null
+      // A file is its bytes: a press on its Upload in the export panel picks the same ones anew, and that is no other file.
+      if (held && (file === null ? held.picked !== null || held.piece !== pieceNow : held.bytes !== file.blob)) held = null
+      // The pick it carries on under is the one that is let go once Rails has the file.
+      if (held) held.picked = file
       heldRef.current = held
 
       stopReading()

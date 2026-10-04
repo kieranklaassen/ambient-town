@@ -1359,6 +1359,55 @@ describe('a file picked in the export panel', () => {
     expect(page.soundcloud.file).toBeNull()
   })
 
+  it('carries on when the same file is picked again: each press on its Upload in the export panel picks the same bytes anew', async () => {
+    const fake = fakeServer()
+    fake.state.holding = true
+    const page = await setup({ fake })
+    const file = rendered(20 * MB)
+    await doing(() => page.soundcloud.pickFile(file))
+    await doing(() => page.soundcloud.upload())
+    await page.release()
+    fake.state.down = true
+    fake.state.holding = false
+    await page.release()
+    expect(page.soundcloud.stage).toMatchObject({ kind: 'failed', error: expect.stringContaining(CARRY_ON) as string })
+
+    fake.state.down = false
+    const again = { ...file }
+    await doing(() => page.soundcloud.pickFile(again))
+    await doing(() => page.soundcloud.upload())
+    // One upload on the server, sent on from the 8 MB it had.
+    expect(fake.created).toHaveLength(1)
+    expect(fake.slices[fake.slices.length - 1].offset).toBeGreaterThanOrEqual(8 * MB)
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+    // The pick it went up under is let go, as any pick is once the server has the file.
+    expect(page.soundcloud.file).toBeNull()
+    const audio = await received(fake, fake.created[0].uid)
+    expect(audio.equals(Buffer.from(await file.blob.arrayBuffer()))).toBe(true)
+  })
+
+  it('carries on with a render that stopped on its way when that render is picked in the export panel', async () => {
+    const fake = fakeServer()
+    fake.state.holding = true
+    const file = rendered(20 * MB)
+    const page = await setup({ fake, file })
+    await doing(() => page.soundcloud.upload())
+    await page.release()
+    fake.state.down = true
+    fake.state.holding = false
+    await page.release()
+    expect(page.soundcloud.stage).toMatchObject({ kind: 'failed', error: expect.stringContaining(CARRY_ON) as string })
+
+    // The render stands in the export panel as the last export: its Upload picks the bytes that are held.
+    fake.state.down = false
+    await doing(() => page.soundcloud.pickFile({ ...file }))
+    await doing(() => page.soundcloud.upload())
+    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+    expect(fake.created).toHaveLength(1)
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+    expect(page.soundcloud.file).toBeNull()
+  })
+
   it('makes way for a render when it is put back, and for another file that is picked', async () => {
     const fake = fakeServer()
     fake.state.holding = true
