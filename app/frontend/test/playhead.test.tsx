@@ -88,33 +88,43 @@ function timeline(overrides: Partial<ComponentProps<typeof Timeline>> = {}) {
 }
 
 const leftOf = (testId: string) => screen.getByTestId(testId).style.left
+/** Where the playhead is: it is moved by a transform, on the page and with no render. */
+const playheadAt = (mark: HTMLElement = screen.getByTestId('playhead')) => mark.style.transform
 
 describe('The playhead on the timeline', () => {
   it('moves as the store is told, on a whole pixel, and the strokes are not rendered again', () => {
     const { playhead } = timeline({ playing: true })
-    expect(leftOf('playhead')).toBe('0px')
+    expect(playheadAt()).toBe('translateX(0px)')
 
     // It has run on from where it was put: the start marker shows, which is the timeline's to draw, once.
     act(() => playhead.set(4))
-    expect(leftOf('playhead')).toBe('100px')
+    expect(playheadAt()).toBe('translateX(100px)')
     expect(leftOf('start-marker')).toBe('0px')
 
     const before = strokes.renders
     expect(before).toBeGreaterThan(0)
     // 4.016 s is 100.4 px, 4.033 s is 100.8 px, 5 s is 125 px.
     act(() => playhead.set(4.016))
-    expect(leftOf('playhead')).toBe('100px')
+    expect(playheadAt()).toBe('translateX(100px)')
     act(() => playhead.set(4.033))
-    expect(leftOf('playhead')).toBe('101px')
+    expect(playheadAt()).toBe('translateX(101px)')
     act(() => playhead.set(5))
-    expect(leftOf('playhead')).toBe('125px')
+    expect(playheadAt()).toBe('translateX(125px)')
     expect(strokes.renders).toBe(before)
+  })
+
+  it('moves with no render at all: the store tells the line itself, outside React', () => {
+    const { playhead } = timeline({ playing: true })
+    // No `act`: nothing waits to be rendered.
+    playhead.set(5)
+    expect(playheadAt()).toBe('translateX(125px)')
   })
 
   it('draws it as before: a line down the field and a triangle on the ruler, each with what it is', () => {
     const { playhead } = timeline({ playhead: createPlayheadStore(8) })
     const line = screen.getByTestId('playhead')
-    expect(line.className).toBe('pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead')
+    // From the left edge, a layer of its own (`al-playhead`), moved to its place.
+    expect(line.className).toBe('al-playhead pointer-events-none absolute inset-y-0 left-0 z-10 w-px bg-al-playhead')
     expect(line.getAttribute('aria-hidden')).toBe('true')
     expect(line.parentElement).toBe(screen.getByTestId('timeline-surface'))
     // The last thing on the field, over the strokes.
@@ -123,11 +133,13 @@ describe('The playhead on the timeline', () => {
     // On the ruler it stands just before the loop brace, at the same place.
     const triangle = screen.getByTestId('loop-brace').previousElementSibling as HTMLElement
     expect(triangle.className).toContain('border-t-al-playhead')
-    expect(triangle.style.left).toBe('200px')
+    expect(triangle.className).toContain('al-playhead')
+    expect(playheadAt(triangle)).toBe('translateX(200px)')
+    expect(playheadAt(line)).toBe('translateX(200px)')
     expect(triangle.parentElement).toBe(screen.getByTestId('timeline-ruler'))
     act(() => playhead.set(16))
-    expect(triangle.style.left).toBe('400px')
-    expect(line.style.left).toBe('400px')
+    expect(playheadAt(triangle)).toBe('translateX(400px)')
+    expect(playheadAt(line)).toBe('translateX(400px)')
   })
 
   it('moves the playhead of each sound on a loop of its own with how long the timeline has run', () => {
@@ -146,7 +158,7 @@ describe('The playhead on the timeline', () => {
     const before = strokes.renders
     // The loop of 32 s came round: the playhead is back at 2 s, and the lane is 34 s into its 40.
     act(() => playhead.set(2, 32))
-    expect(leftOf('playhead')).toBe('50px')
+    expect(playheadAt()).toBe('translateX(50px)')
     expect(lane().style.left).toBe('850px')
     // The same place in the next pass again: only the lane moves.
     act(() => playhead.set(2, 64))
@@ -169,31 +181,53 @@ describe('Following the playhead', () => {
     expect(view().scrollLeft).toBe(800)
   })
 
-  it('turns the page to a playhead put out of sight while it is stopped', () => {
+  it('goes to a playhead put out of sight while it is stopped, and puts it in the middle', () => {
     // At a zoom of 4 the loop is 3200 px, 100 px a second.
     const { playhead } = timeline({ zoom: 4, follow: true })
-    // 24 s is 2400 px: off the right of the pane. It is put a tenth of the pane in from the left.
+    // 24 s is 2400 px: off the right of the pane. It is put in the middle, where playing would hold it.
     act(() => playhead.set(24))
-    expect(view().scrollLeft).toBe(2320)
+    expect(view().scrollLeft).toBe(2000)
     // Still in sight: the view stays.
-    act(() => playhead.set(30))
-    expect(view().scrollLeft).toBe(2320)
+    act(() => playhead.set(27))
+    expect(view().scrollLeft).toBe(2000)
     // Off the left.
     act(() => playhead.set(10))
-    expect(view().scrollLeft).toBe(920)
+    expect(view().scrollLeft).toBe(600)
   })
 
-  it('goes by the playhead and the transport as they are together: Stop turns the page to where it comes back to', () => {
-    const { playhead, again } = timeline({ zoom: 4, follow: true, playing: true })
-    act(() => playhead.set(4))
+  it('is in place at once on Play, with nothing eased: the playhead is in the middle on that same turn', () => {
+    const { playhead, again } = timeline({ zoom: 4, follow: true })
+    // Put somewhere in sight while stopped: the view stays where it is.
+    act(() => playhead.set(7))
     expect(view().scrollLeft).toBe(0)
-    // Stop: the playhead is back where it was put, out of sight, in the same turn as the transport stops.
-    // The stopped view turns the page to it; it is not brought to the middle as a playing one would be.
+    // Play: 700 px in, the view holds it in the middle from the first frame.
+    act(() => again({ playing: true }))
+    expect(view().scrollLeft).toBe(300)
+    // And the frames after move the view by what the playhead moved, told by the store with no render.
+    playhead.set(7.5)
+    expect(view().scrollLeft).toBe(350)
+  })
+
+  it('goes on Stop to where Play will hold the playhead, so that the next Play moves nothing', () => {
+    const { playhead, again } = timeline({ zoom: 4, follow: true, playing: true })
+    act(() => playhead.set(12))
+    expect(view().scrollLeft).toBe(800)
+    // Stop: the playhead is back where it was put, still in sight, in the same turn as the transport stops.
     act(() => {
-      playhead.set(24)
+      playhead.set(10)
       again({ playing: false })
     })
-    expect(view().scrollLeft).toBe(2320)
+    expect(view().scrollLeft).toBe(600)
+    // Out of sight is no different.
+    act(() => again({ playing: true }))
+    act(() => playhead.set(26))
+    act(() => {
+      playhead.set(4)
+      again({ playing: false })
+    })
+    expect(view().scrollLeft).toBe(0)
+    act(() => again({ playing: true }))
+    expect(view().scrollLeft).toBe(0)
   })
 
   it('scrolls a pane zoomed far in on every frame without rendering the timeline again: only the line that says what is in view moves', () => {
@@ -210,12 +244,49 @@ describe('Following the playhead', () => {
     expect(inView().style.left).toBe('56.25%')
 
     const before = strokes.renders
+    // The frames after: the view and the line move as the store tells them, with no render (so no `act`).
+    playhead.set(20.016)
+    expect(view().scrollLeft).toBe(3603)
+    playhead.set(20.5)
+    expect(view().scrollLeft).toBe(3700)
+    expect(inView().style.left).toBe('57.8125%')
+    expect(inView().style.width).toBe('12.5%')
+    act(() => {})
+    expect(strokes.renders).toBe(before)
+
     // Near the end of the loop the view stops at its last pane.
     act(() => playhead.set(31))
     expect(view().scrollLeft).toBe(5600)
     expect(inView().style.left).toBe('87.5%')
     expect(inView().style.width).toBe('12.5%')
-    expect(strokes.renders).toBe(before)
+  })
+
+  it('draws only the strokes near the pane when it is zoomed far in, and the others as the view comes to them', () => {
+    const regions = [0, 8, 16, 24].map((startSec, index) =>
+      createSampleRegion({ id: `s${index}`, sampleId: 1, name: 'pad', startSec, durationSec: 4, row: index }),
+    )
+    // At a zoom of 16 the loop is 12800 px, 400 px a second, in a pane of 800: sixteen panes.
+    const { playhead } = timeline({ zoom: 16, follow: true, playing: true, regions })
+    const strokesOnField = () => screen.getAllByTestId('timeline-clip')
+    const drawn = () => strokesOnField().filter((stroke) => stroke.dataset.outOfView === undefined).map((stroke) => stroke.dataset.region)
+    // Every stroke has its place on the field, drawn or not.
+    expect(strokesOnField().map((stroke) => stroke.dataset.region)).toEqual(['s0', 's1', 's2', 's3'])
+    const place = strokesOnField()[3]
+    expect(place.style.left).toBe('9600px')
+    expect(place.style.width).toBe('1600px')
+    // At the start: the stroke in the pane and nothing far off.
+    expect(drawn()).toEqual(['s0'])
+
+    // 15 s is 6000 px in, the view 5600: the stroke from 16 s (6400 px) is a pane ahead, and drawn.
+    // The start of the loop stays drawn: the view lands there when the loop comes round.
+    act(() => playhead.set(15))
+    expect(view().scrollLeft).toBe(5600)
+    expect(drawn()).toEqual(['s0', 's2'])
+
+    // The loop came round: what is at the start is there already.
+    act(() => playhead.set(0.5, 32))
+    expect(view().scrollLeft).toBe(0)
+    expect(drawn()).toEqual(['s0'])
   })
 
   it('shows a note it is given under the hint on an empty field, and neither once there is a stroke', () => {
@@ -276,13 +347,19 @@ describe('The readouts that count with the playhead', () => {
     render(<Transport transport="playing" playhead={playhead} loopEnabled onTransportChange={vi.fn()} onLoopEnabledChange={vi.fn()} />)
     const readout = screen.getByTestId('playhead-readout')
     const seconds = readout.firstElementChild as HTMLElement
-    expect(seconds.className).toBe('text-al-control-value')
+    // A cell as wide as its figures (`al-ticking`), written to as the playhead moves: no render, so no `act`.
+    expect(seconds.className).toBe('al-ticking text-al-control-value')
     expect(seconds.textContent).toBe('03.50')
-    act(() => playhead.set(3.516))
+    expect(seconds.dataset.figures).toBe('00.00')
+    playhead.set(3.516)
     expect(seconds.textContent).toBe('03.52')
-    act(() => playhead.set(12.004))
+    playhead.set(12.004)
     expect(seconds.textContent).toBe('12.00')
     expect(readout.firstElementChild).toBe(seconds)
+    // A long piece runs past a hundred seconds: the cell is a figure wider.
+    playhead.set(100.5)
+    expect(seconds.textContent).toBe('100.50')
+    expect(seconds.dataset.figures).toBe('000.00')
   })
 
   it('counts down to when the sounds next meet with how long the timeline has run', () => {

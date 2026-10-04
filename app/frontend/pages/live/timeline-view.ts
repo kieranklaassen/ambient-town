@@ -1,6 +1,7 @@
 // What part of the loop the timeline shows: how far it is zoomed in, where
 // it is scrolled to, and whether it follows the playhead as Ableton's does:
 // playing, the playhead stays in the middle and the loop scrolls past.
+// Following never eases: the view is where it belongs on the frame it is asked.
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
@@ -27,13 +28,6 @@ export const FOLLOW_STORAGE_KEY = 'ambient-live.follow'
 
 /** How fast a Ctrl/Cmd wheel zooms: one notch of a mouse wheel (100) is about ×1.65. */
 const WHEEL_ZOOM_RATE = 0.005
-/** How far into the view the playhead lands when following turns the page. */
-const FOLLOW_LEAD = 0.1
-/** How long the view takes to bring the playhead to its middle from somewhere else in view. */
-export const FOLLOW_GLIDE_MS = 300
-/** A playhead no further on than this much playing is the same one, a frame later. */
-const FOLLOW_FRAME_SEC = 0.1
-
 /**
  * Following as the transport bar shows it: `held` is on, but waiting since
  * the view was scrolled by hand or a stroke was edited while it played.
@@ -123,70 +117,28 @@ export interface ViewExtent {
 }
 
 /**
- * Where to scroll to so a playhead that stands still is in view, or null
- * while it is: the view turns the page to a playhead off either side, and
- * puts it a little way in from the left.
- */
-export function followScroll({ playheadPx, scrollLeft, viewPx, contentPx }: ViewExtent): number | null {
-  if (viewPx <= 0 || contentPx <= viewPx) return null
-  if (playheadPx >= scrollLeft && playheadPx < scrollLeft + viewPx) return null
-  const max = contentPx - viewPx
-  const next = Math.min(max, Math.max(0, Math.round(playheadPx - viewPx * FOLLOW_LEAD)))
-  return next === Math.round(scrollLeft) ? null : next
-}
-
-/**
  * Where the view sits to hold the playhead in its middle, or null when the
  * whole loop fits: at either end of the loop the view stops and the playhead
- * runs on to the edge.
+ * runs on to the edge. Playing, the view is put here on every frame, from
+ * wherever it was: Play, a click and the loop coming round all land at once,
+ * with nothing eased.
  */
 export function centredScroll({ playheadPx, viewPx, contentPx }: Omit<ViewExtent, 'scrollLeft'>): number | null {
   if (viewPx <= 0 || contentPx <= viewPx) return null
   return Math.min(contentPx - viewPx, Math.max(0, Math.round(playheadPx) - Math.floor(viewPx / 2)))
 }
 
-/** How much of a gap is still open `elapsedMs` into closing it: it starts and ends gently. */
-export function glideLeft(gapPx: number, elapsedMs: number): number {
-  const t = Math.min(1, Math.max(0, elapsedMs / FOLLOW_GLIDE_MS))
-  return gapPx * (1 - t * t * (3 - 2 * t))
-}
-
-/** What following keeps from one frame to the next while it plays. */
-export interface Following {
-  /** Where it last put the view. */
-  scrollLeft: number
-  /** Whether that had the playhead in the middle, or the view at an end of the loop. */
-  centred: boolean
-  /** A gap being closed: how wide it was, and when closing it began. */
-  glide: { gapPx: number; atMs: number } | null
-}
-
 /**
- * One frame of following while it plays, or null when the whole loop fits.
- * The playhead is held in the middle of the view and the loop runs past
- * under it. A playhead somewhere else in view (Play, a click, following
- * picked up again) is brought there in a short glide, and one out of view
- * (the loop coming round, a jump) at once. A view moved by anything else
- * since `before` starts afresh from where it now is.
+ * Where to scroll to so a playhead that stands still is in view, or null
+ * while it is: the view goes at once to a playhead off either side, and puts
+ * it where playing holds it, so that Play from there moves nothing.
  */
-export function followPlaying(
-  extent: ViewExtent,
-  pxPerSec: number,
-  nowMs: number,
-  before: Following | null,
-): Following | null {
-  const target = centredScroll(extent)
-  if (target === null) return null
-  const { playheadPx, scrollLeft, viewPx } = extent
-  const untouched = before !== null && Math.abs(scrollLeft - before.scrollLeft) < 1
-  const gapPx = target - scrollLeft
-  const inView = playheadPx >= scrollLeft && playheadPx < scrollLeft + viewPx
-  const playedOn = untouched && before.centred && gapPx >= 0 && gapPx <= pxPerSec * FOLLOW_FRAME_SEC + 2
-  if (!inView || Math.abs(gapPx) < 1 || playedOn) return { scrollLeft: target, centred: true, glide: null }
-  const glide = (untouched && before.glide) || { gapPx, atMs: nowMs }
-  const left = glideLeft(glide.gapPx, nowMs - glide.atMs)
-  if (Math.abs(left) < 1) return { scrollLeft: target, centred: true, glide: null }
-  return { scrollLeft: Math.round(target - left), centred: false, glide }
+export function followScroll(extent: ViewExtent): number | null {
+  const { playheadPx, scrollLeft, viewPx, contentPx } = extent
+  if (viewPx <= 0 || contentPx <= viewPx) return null
+  if (playheadPx >= scrollLeft && playheadPx < scrollLeft + viewPx) return null
+  const next = centredScroll(extent)
+  return next === null || next === Math.round(scrollLeft) ? null : next
 }
 
 /** A time on the loop and where in the pane it is seen. */

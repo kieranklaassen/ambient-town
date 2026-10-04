@@ -1,4 +1,5 @@
 import {
+  memo,
   useMemo,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -128,7 +129,12 @@ export function strokeNotes(
   return notes.join(' ')
 }
 
-export default function TimelineClip({
+/**
+ * A stroke on the field. Rendered again only when something it is given is
+ * another: the field renders on every hover and every step of a zoom, and
+ * most of its strokes have nothing new to show then.
+ */
+export default memo(function TimelineClip({
   clip,
   fades,
   crossfade,
@@ -238,4 +244,4 @@ export default function TimelineClip({
       tags={tags}
     />
   )
-}
+})
