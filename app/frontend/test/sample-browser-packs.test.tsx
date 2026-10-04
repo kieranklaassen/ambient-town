@@ -266,7 +266,7 @@ function painting(overrides: Partial<Props> = {}) {
 }
 
 describe('a list that was scrolled', () => {
-  it('goes back to its top when the search, the kind or the chip changes what it shows', () => {
+  it('goes back to its top when the search, the tab, the kind or the chip changes what it shows', () => {
     show()
     const list = screen.getByTestId('sample-keys')
     const scrolled = () => {
@@ -283,6 +283,14 @@ describe('a list that was scrolled', () => {
     fireEvent.click(screen.getByTestId('sample-kind-pad'))
     expect(list.scrollTop).toBe(0)
     fireEvent.click(screen.getByTestId('sample-kind-pad'))
+    // Another tab is another list, and so is the one come back to.
+    scrolled()
+    fireEvent.click(screen.getByTestId('browser-tab-library'))
+    expect(screen.getByTestId('sample-keys').scrollTop).toBe(0)
+    screen.getByTestId('sample-keys').scrollTop = 4575
+    fireEvent.click(screen.getByTestId('browser-tab-factory'))
+    expect(screen.getByTestId('sample-keys')).toBe(list)
+    expect(list.scrollTop).toBe(0)
     // A star alone changes no list: it stays where it was scrolled to.
     scrolled()
     fireEvent.click(within(rows()[0]).getByTestId('sample-star'))

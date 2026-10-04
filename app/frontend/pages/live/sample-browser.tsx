@@ -383,10 +383,10 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   const waiting = sections ? held : visible.length - walkable.length
   const rest = useRef<HTMLButtonElement>(null)
   useDrawAhead(list, rest, waiting > 0, drawn, drawMore)
-  // Another pack, search, chip or kind is another list: it starts from its top.
+  // Another pack, tab, search, chip or kind is another list: it starts from its top.
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0
-  }, [soundPack, filter, scope, narrowed])
+  }, [soundPack, tab, filter, scope, narrowed])
   // The row whose play cell was pressed last, while the brush stays what it was: Return is for the sound being heard. Any pick of a brush lets it go.
   const [heardId, setHeardId] = useState<number | null>(null)
   useEffect(() => setHeardId(null), [brushSampleId, tab])
