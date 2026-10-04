@@ -4239,7 +4239,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           </button>
           {/* The Rails app's own cell: the desktop app signs in under File, since its top bar has no room for one. */}
           {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
-          {layout.menuBar && settingsCell}
+          {/* Wherever there is no status bar: in focus mode too, where Mod+, would otherwise open nothing and hold every key back. */}
+          {layout.statusRows === 0 && settingsCell}
           {/* As at the right end of Ableton Live's control bar: the computer keyboard, Key, MIDI, then the load. */}
           {!layout.menuBar && mapCells}
           {!layout.menuBar && perfCell}

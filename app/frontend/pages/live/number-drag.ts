@@ -71,11 +71,15 @@ function onStep(value: number, { min, step }: NumberRange): number {
   return base + Math.round((value - base) / step) * step
 }
 
-/** The value a drag of `travelPx` (up is more) from `start` comes to: on a step and in range. */
+/**
+ * The value a drag of `travelPx` (up is more) from `start` comes to: on a step
+ * and in range. An end of the range that lies between two steps (a fade's
+ * room, say) is itself where the drag stops.
+ */
 export function dragValue(start: number, travelPx: number, range: NumberRange): number {
   const steps = Math.round(travelPx / pxPerStep(range))
-  const value = onStep(start, range) + steps * range.step
-  return Number(Math.min(range.max, Math.max(range.min, value)).toFixed(decimals(range.step)))
+  const value = Number((onStep(start, range) + steps * range.step).toFixed(decimals(range.step)))
+  return Math.min(range.max, Math.max(range.min, value))
 }
 
 /** The travel that stands for `value`, so a drag held at an end of the range answers at once when it turns back. */
@@ -167,9 +171,9 @@ export function installNumberDrag(root: Document | HTMLElement, gestures?: Numbe
     if (!state) return
     const { field } = state
     field.removeEventListener('pointermove', onMove)
-    field.removeEventListener('pointerup', onUp)
-    field.removeEventListener('pointercancel', onCancel)
-    field.removeEventListener('lostpointercapture', onLost)
+    page.removeEventListener('pointerup', onUp, true)
+    page.removeEventListener('pointercancel', onCancel, true)
+    page.removeEventListener('lostpointercapture', onLost, true)
     view.removeEventListener('keydown', onKey, true)
     if (state.frame !== null) never(state.frame)
     if (put !== undefined) state.last = put
@@ -228,8 +232,10 @@ export function installNumberDrag(root: Document | HTMLElement, gestures?: Numbe
   }
 
   function onLost(event: PointerEvent) {
-    // Without the pointer its lift would never be heard, and the next press would find this one open.
-    if (drag?.pointerId === event.pointerId) finish()
+    // Without the pointer its moves would never be heard, and the next press would find this one open.
+    // For a field that has left the page the browser says so to the page itself.
+    if (drag?.pointerId !== event.pointerId) return
+    if (event.target === drag.field || !drag.field.isConnected) finish()
   }
 
   function onKey(event: KeyboardEvent) {
@@ -264,9 +270,11 @@ export function installNumberDrag(root: Document | HTMLElement, gestures?: Numbe
       frame: null,
     }
     field.addEventListener('pointermove', onMove)
-    field.addEventListener('pointerup', onUp)
-    field.addEventListener('pointercancel', onCancel)
-    field.addEventListener('lostpointercapture', onLost)
+    // On the page, not the field: a field taken off the page under the hand (its stroke deleted, say) hears no
+    // more of the pointer, and the browser tells the page that it is no longer held and where it lifts.
+    page.addEventListener('pointerup', onUp, true)
+    page.addEventListener('pointercancel', onCancel, true)
+    page.addEventListener('lostpointercapture', onLost, true)
     try {
       field.setPointerCapture(press.pointerId)
     } catch {

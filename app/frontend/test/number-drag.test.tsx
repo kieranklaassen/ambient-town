@@ -75,6 +75,17 @@ describe('what a drag comes to', () => {
     expect(travelFor(50, 100, percent)).toBe(100)
     expect(dragValue(50, travelFor(50, 100, percent) - 2, percent)).toBe(99)
   })
+
+  it('stops on an end of the range that lies between two steps, and never past it', () => {
+    // A fade's room is what the stroke has left: seldom a whole number of tenths.
+    const over = { min: 0, max: 2.67, step: 0.1 }
+    expect(dragValue(2, 1000, over)).toBe(2.67)
+    const under = { min: 0, max: 2.33, step: 0.1 }
+    expect(dragValue(2, 1000, under)).toBe(2.33)
+    // From that end the next step down is the nearest one under it.
+    expect(dragValue(2, travelFor(2, 2.67, over) - pxPerStep(over), over)).toBe(2.6)
+    expect(dragValue(2, travelFor(2, 2.33, under) - pxPerStep(under), under)).toBe(2.2)
+  })
 })
 
 /** A number field as the app's are: it keeps what is typed until it is left. */
@@ -216,6 +227,60 @@ describe('a number field, dragged', () => {
     pointer('pointermove', input, 40, { button: 2 })
     pointer('pointerup', input, 40, { button: 2 })
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('answers at once when turned back from past an end that lies between two steps', async () => {
+    const onChange = vi.fn()
+    // A fade with 2.67 s of room, dragged by tenths.
+    render(<input type="number" min={0} max={2.67} step={0.5} data-drag-step={0.1} data-drag-px={4} defaultValue="2" onChange={(event) => onChange(event.target.valueAsNumber)} data-testid="fade" />)
+    uninstall = installNumberDrag(document)
+    const input = screen.getByTestId('fade') as HTMLInputElement
+    pointer('pointerdown', input, 100)
+    pointer('pointermove', input, 96)
+    pointer('pointermove', input, -2000)
+    await frame()
+    expect(onChange).toHaveBeenLastCalledWith(2.67)
+    // One step's travel back from far past the end.
+    pointer('pointermove', input, -1996)
+    await frame()
+    expect(onChange).toHaveBeenLastCalledWith(2.6)
+    pointer('pointerup', input, -1996)
+  })
+
+  it('ends when its field is taken off the page under the hand', async () => {
+    const { input, gestures } = percent()
+    const heard = vi.fn()
+    window.addEventListener('keydown', heard)
+    pointer('pointerdown', input, 100)
+    pointer('pointermove', input, 96)
+    pointer('pointermove', input, 56)
+    await frame()
+    expect(gestures.begin).toHaveBeenCalledTimes(1)
+    // The stroke whose fade it was is deleted with the pointer still down.
+    cleanup()
+    // A browser then tells the page, not the field, that the pointer is no longer held.
+    const lost = new Event('lostpointercapture', { bubbles: true })
+    Object.defineProperty(lost, 'pointerId', { value: 1 })
+    document.dispatchEvent(lost)
+    expect(gestures.end).toHaveBeenCalledTimes(1)
+    expect(document.documentElement.classList.contains('al-number-dragging')).toBe(false)
+    // Esc is the page's again.
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(heard).toHaveBeenCalledTimes(1)
+    window.removeEventListener('keydown', heard)
+  })
+
+  it('ends at the lift at the latest, wherever the lift is heard', async () => {
+    const { input, gestures } = percent()
+    pointer('pointerdown', input, 100)
+    pointer('pointermove', input, 96)
+    pointer('pointermove', input, 56)
+    await frame()
+    cleanup()
+    // No word of the lost pointer: the lift goes to whatever is under it now.
+    pointer('pointerup', document.body, 56)
+    expect(gestures.end).toHaveBeenCalledTimes(1)
+    expect(document.documentElement.classList.contains('al-number-dragging')).toBe(false)
   })
 
   it('drags nothing once it is taken away', () => {
