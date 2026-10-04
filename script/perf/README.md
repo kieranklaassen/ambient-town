@@ -169,6 +169,14 @@ npx vite build -c vite.standalone.config.ts --minify false --outDir /tmp/dist-na
 PERF_DIST=/tmp/dist-named PERF_GESTURE=zoom_wheel node script/perf/profile.mjs
 ```
 
+## bare-frames.mjs
+
+Not a figure but a check on what the speed work leaves out: zoomed in, only the strokes and the ruler marks near the pane are made. It jumps to markers while playing, sets the scroll far away and lets the loop come round, reads the page on every frame just before it is painted, and ends with an error if a frame had no mark on the ruler in the pane or a stroke standing there undrawn.
+
+```sh
+PERF_DIST=<build> node script/perf/bare-frames.mjs
+```
+
 ## What it is not
 
 Headless Chromium paints in software, and its audio thread has no real-time priority on a shared machine. The figures say whether one build is faster than another on the machine that ran both. They are not what a laptop reads: expect a laptop to be several times faster on every line.
