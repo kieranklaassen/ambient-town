@@ -135,6 +135,8 @@ export async function packSessionFile(
 }
 
 const NOT_A_SESSION = 'This file is not an Ambient Town session.'
+/** True for the hidden file a Mac puts beside a real one in a zip it makes (`__MACOSX/._Rain.ambient`): it holds no session. */
+const isHiddenEntry = (name: string): boolean => name.slice(name.lastIndexOf('/') + 1).startsWith('._')
 
 /**
  * Reads a session file. Throws a `SessionFileError` saying what is wrong with
@@ -144,7 +146,7 @@ const NOT_A_SESSION = 'This file is not an Ambient Town session.'
  * is: its host takes a short list of kinds, so the file arrives inside a zip
  * (`standalone/hosted-downloads.ts`). A zip that holds one session file and
  * no session of its own is read as that file, so what was saved there opens
- * again as it came.
+ * again as it came, and so does a session someone zipped to send.
  */
 export async function readSessionFile(bytes: Uint8Array): Promise<SessionFromFile> {
   return read(bytes, true)
@@ -159,7 +161,9 @@ async function read(bytes: Uint8Array, mayBeWrapped: boolean): Promise<SessionFr
   }
   const text = entries.get(MANIFEST)
   if (!text) {
-    const inside = [...entries].filter(([name]) => name.toLowerCase().endsWith(`.${SESSION_FILE_EXTENSION}`))
+    const inside = [...entries].filter(
+      ([name]) => name.toLowerCase().endsWith(`.${SESSION_FILE_EXTENSION}`) && !isHiddenEntry(name),
+    )
     if (mayBeWrapped && inside.length === 1) return read(inside[0][1], false)
     throw new SessionFileError(
       inside.length > 1
