@@ -378,6 +378,12 @@ describe('ghosts that vary from their sound', () => {
     expect(new Set([painted, a, b, c].map((stroke) => stroke.variant.seed)).size).toBe(4)
     expect((await call(host, 'list_proposals')).waiting.map((ghost: Row) => ghost.variant)).toEqual([a, b, c, d].map((ghost) => ghost.variant))
 
+    // And the other way: a stroke painted, or a sketch filled, while they wait takes none of theirs.
+    const [later] = (await call(host, 'add_strokes', { strokes: [{ soundId: long.soundId, startSec: 28, durationSec: 4 }] })).painted
+    const { sketchId } = (await call(host, 'sketch_sound', { startSec: 20, durationSec: 4 })).sketched
+    const { filled } = await call(host, 'fill_sketch', { sketchId, soundId: long.soundId })
+    expect(new Set([painted, a, b, c, later, filled].map((stroke) => stroke.variant.seed)).size).toBe(6)
+
     // Kept by an agent or painted over by the person, with Vary anywhere by then: the stroke is the ghost.
     await call(host, 'set_brush', { vary: { chords: 0, touch: 0 } })
     const { kept } = await call(host, 'resolve_proposals', { answer: 'keep', proposalIds: [a.proposalId] })

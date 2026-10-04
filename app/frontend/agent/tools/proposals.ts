@@ -17,6 +17,7 @@ import {
   STROKE_FIELDS,
   describeIn,
   freeRow,
+  laidAndOffered,
   rowLimit,
   sourceDuration,
   variantsRendered,
@@ -123,11 +124,7 @@ export const proposalTools: AgentTool[] = [
         })
         let stroke = withFields(base, { ...fields, row: undefined }, snap)
         // Clear of what is painted and of what is already proposed, so ghosts do not pile up.
-        const taken = [
-          ...host.arrangement.strokes,
-          ...host.proposals.snapshot.waiting.map((proposal) => proposal.stroke),
-          ...proposed.map((entry) => entry.stroke),
-        ]
+        const taken = [...laidAndOffered(host), ...proposed.map((entry) => entry.stroke)]
         const row =
           fields.row ?? freeRow(taken, stroke.startSec, clipEndSec(stroke), stroke.rows, rowLimit(stroke.rows))
         stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }

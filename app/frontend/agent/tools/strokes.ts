@@ -172,6 +172,15 @@ function describeVariant(stroke: SampleRegion) {
 }
 
 /**
+ * The strokes a new one is counted with when its variant is chosen: those on
+ * the field and the ghosts that wait, each of which has its variant already.
+ * So a stroke laid while ghosts wait takes none of theirs while the pool has room.
+ */
+export function laidAndOffered(host: AgentHost): SampleRegion[] {
+  return [...host.arrangement.strokes, ...host.proposals.snapshot.waiting.map((proposal) => proposal.stroke)]
+}
+
+/**
  * Waits until the variants these strokes play have their audio: a stroke an
  * agent lays, a ghost it proposes and a sketch it fills are there when they
  * can sound. One that cannot be rendered is left to the page, as a sound is.
@@ -393,7 +402,7 @@ export const strokeTools: AgentTool[] = [
           )
         stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
         // Each stroke plays a variant of its sound, as one laid by hand does (stroke-variants.ts).
-        const variant = variantToLay([...host.arrangement.strokes, ...painted], sound.id, seed, vary)
+        const variant = variantToLay([...laidAndOffered(host), ...painted], sound.id, seed, vary)
         sounds.set(sound.id, sound)
         painted.push(variant === undefined ? stroke : { ...stroke, variant })
       }

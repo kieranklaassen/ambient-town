@@ -26,7 +26,7 @@ import StrokeHandles, {
   LEVEL_POINT_INFO,
 } from '@/pages/live/stroke-handles'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
-import Timeline, { fieldInfo, proposalInfo, strokeInfo } from '@/pages/live/timeline'
+import Timeline, { fieldInfo, proposalInfo, strokeInfo, strokePeaks, type SampleInfo } from '@/pages/live/timeline'
 import { strokeNotes } from '@/pages/live/timeline-clip'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import {
@@ -1482,5 +1482,24 @@ describe('the Vary fields', () => {
     fireEvent.click(screen.getByTestId('piece-toggle'))
     expect(screen.getByTestId('vary-field')).toBeTruthy()
     expect(field('touch').value).toBe('25')
+  })
+})
+
+describe('the wave a stroke shows', () => {
+  const peaks = (level: number) => ({ min: new Float32Array([-level]), max: new Float32Array([level]) }) as NonNullable<SampleInfo['peaks']>
+  const read = (wave: SampleInfo['peaks']): SampleInfo => ({ peaks: wave, analysis: null, durationSec: 8 })
+  const listed = peaks(0.5)
+  const varied = peaks(0.25)
+
+  it('is its variant\u2019s once that is read, for a stroke and for a ghost that waits alike', () => {
+    const info = new Map([[7, read(listed)], [1_000_000_000_000_123, read(varied)]])
+    expect(strokePeaks(info, { sampleId: 7 })).toBe(listed)
+    expect(strokePeaks(info, { sampleId: 7, variant: 1_000_000_000_000_123 })).toBe(varied)
+  })
+
+  it('is its sound\u2019s until then, and none while neither is read', () => {
+    expect(strokePeaks(new Map([[7, read(listed)]]), { sampleId: 7, variant: 1_000_000_000_000_123 })).toBe(listed)
+    expect(strokePeaks(new Map([[7, read(listed)], [1_000_000_000_000_123, read(null)]]), { sampleId: 7, variant: 1_000_000_000_000_123 })).toBe(listed)
+    expect(strokePeaks(new Map(), { sampleId: 7, variant: 1_000_000_000_000_123 })).toBeNull()
   })
 })
