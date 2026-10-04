@@ -5,13 +5,17 @@
 // import it.
 
 /**
- * Sample ids at and above this are takes: the base plus the take's number,
- * which counts up from one and is never used twice. Server samples count up
- * from one, local files count down from minus one, factory sounds start at a
- * thousand million and made sounds at two (ending where takes begin, see
- * made-sounds.ts), so the five never meet.
+ * Sample ids from this up to `TAKE_SAMPLE_ID_END` are takes: the base plus
+ * the take's number, which counts up from one and is never used twice.
+ * Server samples count up from one, local files count down from minus one,
+ * factory sounds start at a thousand million and made sounds at two (ending
+ * where takes begin, see made-sounds.ts), and the variants of a factory sound
+ * that strokes play are far above all of them (factory-sounds.ts), so the six
+ * never meet.
  */
 export const TAKE_SAMPLE_ID_BASE = 3_000_000_000
+/** One past the last id a take can have. */
+export const TAKE_SAMPLE_ID_END = 4_000_000_000
 
 /** A take's url: nothing is fetched, the audio is read from the take store. */
 export const TAKE_URL_SCHEME = 'take:'
@@ -23,7 +27,7 @@ export function takeSampleId(number: number): number {
 /** A take's number, or null for any other sample. */
 export function takeNumber(sampleId: number): number | null {
   const number = sampleId - TAKE_SAMPLE_ID_BASE
-  return Number.isInteger(number) && number >= 1 ? number : null
+  return Number.isInteger(number) && number >= 1 && sampleId < TAKE_SAMPLE_ID_END ? number : null
 }
 
 export function isTakeSampleId(sampleId: number): boolean {

@@ -2,6 +2,7 @@
 // commit to the arrangement, one undo step per call, exactly as a drag or a
 // key press is.
 
+import { VARY_KINDS, VARY_STEP, variantChanges, variantOf, variantUrl, type VaryAmounts } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clampChance, soundPasses, soundingPasses, strokeSounds } from '@/audio/passes'
 import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
@@ -15,6 +16,7 @@ import {
 } from '@/pages/live/paint-depth'
 import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, passesLeft } from '@/pages/live/stroke-age'
+import { variantToLay } from '@/pages/live/stroke-variants'
 import {
   MIN_CLIP_SEC,
   clipEndSec,
@@ -144,7 +146,54 @@ export function describeStroke(stroke: SampleRegion) {
       : {}),
     ...(isClipLooping(stroke) ? { repeats: true } : {}),
     ...(stroke.sourceDurationSec == null ? { soundNotDecodedYet: true } : {}),
+    ...describeVariant(stroke),
   }
+}
+
+/**
+ * Which variant of its sound a stroke plays: the seed it was drawn with, how
+ * far it is from the sound in each kind, in per cent, and what that comes to:
+ * the chord it is on (steps along the scale from the sound's own, -2 a third
+ * down), how fast it is played against the sound, how many notes rest.
+ */
+function describeVariant(stroke: SampleRegion) {
+  const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
+  if (!variant || stroke.variant === undefined) return {}
+  const does = variantChanges(stroke.variant)
+  const plays = does && {
+    ...(does.chordSteps !== 0 ? { chordSteps: does.chordSteps } : {}),
+    ...(does.octaves > 0 ? { notesAnOctaveAway: does.octaves } : {}),
+    ...(does.rate !== 1 ? { speed: does.rate } : {}),
+    ...(does.rests > 0 ? { rests: does.rests } : {}),
+    ...(does.swaps > 0 ? { notesSwapped: does.swaps * 2 } : {}),
+    ...(does.laterSec > 0 ? { takenUpLaterSec: round(does.laterSec) } : {}),
+  }
+  return { variant: { seed: variant.seed, ...variant.amounts, ...(plays && Object.keys(plays).length > 0 ? { plays } : {}) } }
+}
+
+/**
+ * The strokes a new one is counted with when its variant is chosen: those on
+ * the field and the ghosts that wait, each of which has its variant already.
+ * So a stroke laid while ghosts wait takes none of theirs while the pool has room.
+ */
+export function laidAndOffered(host: AgentHost): SampleRegion[] {
+  return [...host.arrangement.strokes, ...host.proposals.snapshot.waiting.map((proposal) => proposal.stroke)]
+}
+
+/**
+ * Waits until the variants these strokes play have their audio: a stroke an
+ * agent lays, a ghost it proposes and a sketch it fills are there when they
+ * can sound. One that cannot be rendered is left to the page, as a sound is.
+ */
+export async function variantsRendered(host: AgentHost, strokes: readonly Pick<SampleRegion, 'variant' | 'url'>[]): Promise<void> {
+  if (!host.engine()) return
+  const wanted = new Map(strokes.flatMap((stroke) => (stroke.variant === undefined ? [] : [[stroke.variant, stroke]] as const)))
+  await Promise.all(
+    [...wanted].map(([variant, stroke]) => {
+      const which = variantOf(variant)
+      return which ? host.loadSample(variant, variantUrl(stroke.url, which)).catch(() => null) : null
+    }),
+  )
 }
 
 /**
@@ -308,7 +357,7 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'add_strokes',
     title: 'Paint strokes',
-    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of bars (sixteen unless set_length changed it), loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke.`,
+    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of bars (sixteen unless set_length changed it), loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke. A stroke of a factory sound plays a variant of it, as far from the sound in each kind as Vary says (set_brush, vary; all at 0 lays the sound itself): the result names the variant by its seed and amounts and says what it plays (plays: chordSteps along the scale, speed against the sound's, rests), and it stays with the stroke.`,
     area: 'strokes',
     input: object(
       {
@@ -329,6 +378,8 @@ export const strokeTools: AgentTool[] = [
       const snap = args.snap !== false
       const painted: SampleRegion[] = []
       const sounds = new Map<number, SoundEntry>()
+      const { vary } = host.state()
+      const { seed } = host.arrangement.snapshot
       for (const fields of args.strokes) {
         const sound = findSound(host, fields.soundId)
         const base = createSampleRegion({
@@ -350,12 +401,16 @@ export const strokeTools: AgentTool[] = [
             rowLimit(stroke.rows),
           )
         stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
+        // Each stroke plays a variant of its sound, as one laid by hand does (stroke-variants.ts).
+        const variant = variantToLay([...laidAndOffered(host), ...painted], sound.id, seed, vary)
         sounds.set(sound.id, sound)
-        painted.push(stroke)
+        painted.push(variant === undefined ? stroke : { ...stroke, variant })
       }
       for (const sound of sounds.values()) stillThere(host, sound, 'nothing was painted')
       // Only once every stroke is good: a call that is refused leaves no mixer strip behind.
       for (const sound of sounds.values()) host.ensureSound(sound.id, sound.name, sound.url)
+      // The variants are rendered before the strokes are there, so none is laid silent into a loop that is playing.
+      await variantsRendered(host, painted)
       host.arrangement.commit([...host.arrangement.strokes, ...painted], painted.length === 1 ? 'Paint stroke' : 'Paint strokes')
       if (args.select) host.select(painted[painted.length - 1].id)
       await host.settle()
@@ -617,21 +672,30 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'set_brush',
     title: 'Pick the brush',
-    description: `Makes a sound the brush, as a click on its row in the browser does: the person's next stroke paints it, the paint tool is picked, and a sample instrument (granular synth, sampler) plays it. rows sets the brush size, 1 to ${MAX_STROKE_ROWS}.`,
+    description: `Makes a sound the brush, as a click on its row in the browser does: the person's next stroke paints it, the paint tool is picked, and a sample instrument (granular synth, sampler) plays it. rows sets the brush size, 1 to ${MAX_STROKE_ROWS}. vary sets how far each new stroke of a factory sound is from the sound as listed (the toolbar's Vary), kind by kind in per cent: chords (how often it is played on another chord of the piece's key, a third away first, and notes an octave away), speed (a phrase up to twice or half as fast; one that comes round at double or half time), pattern (rests spread evenly through a phrase, neighbours changing places, a chord without one upper note) and touch (each note a little harder or softer, early or late, a few cents off). Kinds left out stay as they are. Every such stroke, the person's or add_strokes', plays the sound once more that much differently and keeps it, so the piece plays back the same; with all four at 0 a stroke is the sound itself. Strokes already there do not change.`,
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,
       rows: integer('Brush size in rows; thicker is louder.', { minimum: 1, maximum: MAX_STROKE_ROWS }),
+      vary: object(
+        Object.fromEntries(
+          VARY_KINDS.map((kind) => [kind, integer(`How far a new stroke is from its sound in its ${kind}, in per cent, in steps of ${VARY_STEP}.`, { minimum: 0, maximum: 100 })]),
+        ),
+      ),
     }),
-    run: async (args: { soundId?: number; rows?: number }, host) => {
-      if (args.soundId === undefined && args.rows === undefined) fail('Give a soundId, rows, or both.')
+    run: async (args: { soundId?: number; rows?: number; vary?: Partial<VaryAmounts> }, host) => {
+      if (args.soundId === undefined && args.rows === undefined && (args.vary === undefined || Object.keys(args.vary).length === 0)) {
+        fail('Give a soundId, rows, vary, or any of them together.')
+      }
       if (args.soundId !== undefined) host.pickBrush(findSound(host, args.soundId))
       if (args.rows !== undefined) host.setBrushRows(args.rows)
+      if (args.vary !== undefined) host.setVary(args.vary)
       await host.settle()
       const state = host.state()
       return {
         brush: state.brush ? { soundId: state.brush.id, name: state.brush.name } : null,
         brushRows: state.brushRows,
+        vary: state.vary,
         tool: state.tool,
       }
     },

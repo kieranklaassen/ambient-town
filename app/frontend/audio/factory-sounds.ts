@@ -11,13 +11,27 @@
 // then on. A piece may name one before it has arrived, so whoever must tell a
 // sound that is not there from one that is not there yet asks
 // `factorySoundKnown`, which waits.
+//
+// A stroke may play a variant of a factory sound: the same recipe played
+// differently (live-mix's `varySound`), decided by a seed and an amount for
+// each kind of difference: its chords, its speed, its pattern, its touch. A
+// variant is a sample of its own, with an id and a url that say which sound,
+// which seed and how much of each kind, so everything that loads, renders,
+// keeps and follows the key for a factory sound does the same for a variant
+// without knowing there are such things. It is in no list.
 
 import {
   FACTORY_PACKS,
   FACTORY_SOUNDS,
+  VARIATION_KINDS,
+  describeVariant,
   loadFactoryPackSounds,
+  varySound,
   type FactoryPack,
   type FactorySound,
+  type SoundVariation,
+  type VariantChanges,
+  type VariationKind,
 } from '@kieranklaassen/live-mix/dsp'
 
 /**
@@ -64,14 +78,185 @@ export const FACTORY_SAMPLES: readonly FactorySample[] = FACTORY_SOUNDS.map(asSa
 const samplesById = new Map(FACTORY_SAMPLES.map((sample) => [sample.id, sample]))
 const soundsById = new Map(FACTORY_SOUNDS.map((sound) => [sound.id, sound]))
 
-/** The sound a `factory:` url names, if the bank has it or a pack that has arrived does. */
-export function factorySoundFromUrl(url: string): FactorySound | undefined {
-  if (!isFactoryUrl(url)) return undefined
-  return soundsById.get(url.slice(FACTORY_URL_SCHEME.length))
+/** The kinds of difference between a variant and its sound, as the library names them: chords, speed, pattern, touch. */
+export const VARY_KINDS: readonly VariationKind[] = VARIATION_KINDS
+
+/** How far a variant is from its sound, kind by kind: whole per cent, 0 to 100, in steps of `VARY_STEP`. */
+export type VaryAmounts = Readonly<Record<VariationKind, number>>
+
+/** An amount is kept to this many per cent: fine enough to hear, and few enough that a variant's id holds one for every kind. */
+export const VARY_STEP = 5
+
+/** No difference in any kind: the sound as it is listed. */
+export const NO_VARY: VaryAmounts = { chords: 0, speed: 0, pattern: 0, touch: 0 }
+
+/**
+ * Sample ids from here up are variants of factory sounds: the base, plus the
+ * sound's catalogue number times `VARIANT_SPAN`, plus the seed and the amounts
+ * packed into one number under that span. Far above every other kind of
+ * sample id (takes.ts lists them), and inside what a number holds exactly for
+ * catalogue numbers up to ninety thousand.
+ */
+export const VARIANT_SAMPLE_ID_BASE = 1_000_000_000_000_000
+/** How many values an amount has: 0 to 100 in steps of `VARY_STEP`. */
+const AMOUNT_LEVELS = 100 / VARY_STEP + 1
+/**
+ * Where each kind's amount sits in a variant's id. A kind keeps its place for
+ * good, since saved pieces carry these ids; a new kind takes the next one,
+ * and there is room for two more.
+ */
+const KIND_PLACE: Readonly<Record<VariationKind, number>> = { chords: 0, speed: 1, pattern: 2, touch: 3 }
+const KIND_PLACES = 6
+const AMOUNTS_SPAN = AMOUNT_LEVELS ** KIND_PLACES
+/** A variant's seed is a whole number from 1 to this. */
+export const VARIANT_SEEDS = 999
+const VARIANT_SPAN = VARIANT_SEEDS * AMOUNTS_SPAN
+
+/** Which variant of a factory sound: the sound by its catalogue number, the seed, and the amount of each kind in per cent. */
+export interface SoundVariant {
+  number: number
+  seed: number
+  /** Not all 0. */
+  amounts: VaryAmounts
 }
 
+/** An amount as a variant keeps it: 0 to 100 per cent, on a step of `VARY_STEP`. */
+export function clampVaryAmount(amount: number): number {
+  return Number.isFinite(amount) ? Math.min(100, Math.max(0, Math.round(amount / VARY_STEP) * VARY_STEP)) : 0
+}
+
+/** The amounts as a variant keeps them: a kind that is not given is 0. */
+export function clampVaryAmounts(amounts: Partial<Record<VariationKind, number>>): VaryAmounts {
+  return { chords: clampVaryAmount(amounts.chords ?? 0), speed: clampVaryAmount(amounts.speed ?? 0), pattern: clampVaryAmount(amounts.pattern ?? 0), touch: clampVaryAmount(amounts.touch ?? 0) }
+}
+
+/** Whether any kind is above 0: at none, a stroke plays its sound as it is listed. */
+export function variesAtAll(amounts: VaryAmounts): boolean {
+  return VARY_KINDS.some((kind) => amounts[kind] > 0)
+}
+
+export function sameVary(a: VaryAmounts, b: VaryAmounts): boolean {
+  return VARY_KINDS.every((kind) => a[kind] === b[kind])
+}
+
+/** The seed as a variant keeps it: a whole number from 1 to `VARIANT_SEEDS`. */
+export function clampVariantSeed(seed: number): number {
+  if (!Number.isFinite(seed)) return 1
+  return ((((Math.round(seed) - 1) % VARIANT_SEEDS) + VARIANT_SEEDS) % VARIANT_SEEDS) + 1
+}
+
+/** The sample id of a variant of `sound`, or of the sound itself at 0 in every kind. */
+export function variantSampleId(sound: FactorySound, seed: number, amounts: Partial<Record<VariationKind, number>>): number {
+  const kept = clampVaryAmounts(amounts)
+  if (!variesAtAll(kept)) return factorySampleId(sound)
+  const packed = VARY_KINDS.reduce((sum, kind) => sum + (kept[kind] / VARY_STEP) * AMOUNT_LEVELS ** KIND_PLACE[kind], 0)
+  return VARIANT_SAMPLE_ID_BASE + sound.number * VARIANT_SPAN + (clampVariantSeed(seed) - 1) * AMOUNTS_SPAN + packed
+}
+
+/** What a variant's sample id says, or null for any other sample: also for one with an amount in a place this build has no kind for. */
+export function variantOf(sampleId: number): SoundVariant | null {
+  if (!Number.isSafeInteger(sampleId) || sampleId < VARIANT_SAMPLE_ID_BASE) return null
+  const rest = sampleId - VARIANT_SAMPLE_ID_BASE
+  const within = rest % VARIANT_SPAN
+  const packed = within % AMOUNTS_SPAN
+  const levels = Array.from({ length: KIND_PLACES }, (_, place) => Math.floor(packed / AMOUNT_LEVELS ** place) % AMOUNT_LEVELS)
+  const amounts = clampVaryAmounts(Object.fromEntries(VARY_KINDS.map((kind) => [kind, levels[KIND_PLACE[kind]] * VARY_STEP])))
+  const known = new Set(VARY_KINDS.map((kind) => KIND_PLACE[kind]))
+  if (!variesAtAll(amounts) || levels.some((level, place) => level > 0 && !known.has(place))) return null
+  return { number: Math.floor(rest / VARIANT_SPAN), seed: Math.floor(within / AMOUNTS_SPAN) + 1, amounts }
+}
+
+export function isVariantSampleId(sampleId: number): boolean {
+  return variantOf(sampleId) !== null
+}
+
+/** The sample id of the sound a variant is a variant of, or null for any other sample. */
+export function variantSoundSampleId(sampleId: number): number | null {
+  const variant = variantOf(sampleId)
+  return variant ? FACTORY_SAMPLE_ID_BASE + variant.number : null
+}
+
+const VARIANT_MARK = '~'
+const AMOUNT_MARK = '-'
+
+/**
+ * A variant's url, from its sound's: `factory:<sound>~<seed>~<chords>-<speed>-<pattern>-<touch>`,
+ * the amounts in per cent, in the order of their places. Nothing is fetched for it either.
+ */
+export function variantUrl(soundUrl: string, variant: Pick<SoundVariant, 'seed' | 'amounts'>): string {
+  const amounts = [...VARY_KINDS].sort((a, b) => KIND_PLACE[a] - KIND_PLACE[b]).map((kind) => variant.amounts[kind])
+  return `${soundUrl}${VARIANT_MARK}${variant.seed}${VARIANT_MARK}${amounts.join(AMOUNT_MARK)}`
+}
+
+/** A `factory:` url taken apart: the sound's id, and the seed and amounts when it names a variant. */
+function readFactoryUrl(url: string): { soundId: string; seed?: number; amounts?: VaryAmounts } | null {
+  if (!isFactoryUrl(url)) return null
+  const [soundId, seed, packed, ...more] = url.slice(FACTORY_URL_SCHEME.length).split(VARIANT_MARK)
+  if (seed === undefined) return { soundId }
+  if (packed === undefined || more.length > 0 || !/^[1-9]\d*$/.test(seed) || Number(seed) > VARIANT_SEEDS) return null
+  const given = packed.split(AMOUNT_MARK)
+  // An amount for every kind this build has, each on a step: anything else was not written by `variantUrl`.
+  if (given.length !== VARY_KINDS.length || given.some((amount) => !/^(0|[1-9]\d*)$/.test(amount) || Number(amount) > 100 || Number(amount) % VARY_STEP !== 0)) return null
+  const amounts = clampVaryAmounts(Object.fromEntries(VARY_KINDS.map((kind) => [kind, Number(given[KIND_PLACE[kind]])])))
+  return variesAtAll(amounts) ? { soundId, seed: Number(seed), amounts } : null
+}
+
+// The variants asked for so far, by sample id: each is worked out once.
+const variantsById = new Map<number, FactorySample>()
+
+/**
+ * A variant as a sample: the sound's recipe played the variant's way, under
+ * an id of its own (what follows `factory:` in its url) so its render is told
+ * from the sound's wherever a render goes by the sound's id. Its name is the
+ * sound's. The recipe is varied as it is written and moved into the piece's
+ * key when it is rendered, like the sound's own.
+ */
+function variantSample(of: FactorySample, seed: number, amounts: VaryAmounts): FactorySample {
+  const id = variantSampleId(of.sound, seed, amounts)
+  const known = variantsById.get(id)
+  if (known) return known
+  const url = variantUrl(of.url, { seed, amounts })
+  const sound: FactorySound = {
+    ...varySound(of.sound, variation(seed, amounts)),
+    id: url.slice(FACTORY_URL_SCHEME.length),
+  }
+  const sample: FactorySample = { id, name: of.name, url, sound }
+  variantsById.set(id, sample)
+  return sample
+}
+
+/** A seed and amounts in per cent as the library takes them: each amount 0 to 1. */
+function variation(seed: number, amounts: VaryAmounts): SoundVariation {
+  return { seed, chords: amounts.chords / 100, speed: amounts.speed / 100, pattern: amounts.pattern / 100, touch: amounts.touch / 100 }
+}
+
+/** What a variant does to its sound, in numbers (which chord, how fast, how many rests), or null for a sample that is no variant of a sound that is known. */
+export function variantChanges(sampleId: number): VariantChanges | null {
+  const variant = variantOf(sampleId)
+  const of = variant ? samplesById.get(FACTORY_SAMPLE_ID_BASE + variant.number) : undefined
+  return variant && of ? describeVariant(of.sound, variation(variant.seed, variant.amounts)) : null
+}
+
+/**
+ * The sound a `factory:` url names, if the bank has it or a pack that has
+ * arrived does. For a variant's url that is the sound as the variant plays it.
+ */
+export function factorySoundFromUrl(url: string): FactorySound | undefined {
+  const named = readFactoryUrl(url)
+  if (!named) return undefined
+  const sound = soundsById.get(named.soundId)
+  if (!sound || named.seed === undefined || named.amounts === undefined) return sound
+  const of = samplesById.get(factorySampleId(sound))
+  return of ? variantSample(of, named.seed, named.amounts).sound : undefined
+}
+
+/** A factory sound as a sample, by its sample id; for a variant's id, the variant. */
 export function factorySample(sampleId: number): FactorySample | undefined {
-  return samplesById.get(sampleId)
+  const sample = samplesById.get(sampleId)
+  if (sample) return sample
+  const variant = variantOf(sampleId)
+  const of = variant ? samplesById.get(FACTORY_SAMPLE_ID_BASE + variant.number) : undefined
+  return variant && of ? variantSample(of, variant.seed, variant.amounts) : undefined
 }
 
 /** The packs that have sounds, in the library's order: known before any of their sounds are. */

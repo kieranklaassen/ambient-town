@@ -388,6 +388,8 @@ export function describeState(host: AgentHost) {
       pencil: state.pencil,
       brush: state.brush ? { soundId: state.brush.id, name: state.brush.name } : null,
       brushRows: state.brushRows,
+      // How far a new stroke of a factory sound is from its sound, kind by kind: the Vary fields beside the brush size.
+      vary: state.vary,
       selectedStrokeId: state.selectedId,
     },
     devices: {
@@ -532,7 +534,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,

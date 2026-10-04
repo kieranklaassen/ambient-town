@@ -79,6 +79,7 @@ describe('get_state', () => {
       pencil: { on: false, penSeen: false },
       brush: null,
       brushRows: 2,
+      vary: { chords: 0, speed: 0, pattern: 0, touch: 0 },
       selectedStrokeId: null,
     })
     expect(state.devices.effects).toBeNull()
@@ -164,7 +165,7 @@ describe('get_state', () => {
   it('shows the tool, the brush and the selection the person has', async () => {
     const host = createTestHost()
     const [sound] = FACTORY_SAMPLES
-    await call(host, 'set_brush', { soundId: sound.id, rows: 3 })
+    await call(host, 'set_brush', { soundId: sound.id, rows: 3, vary: { chords: 30, touch: 40 } })
     host.page.selectedId = 'region-1'
     const { painting } = await call(host, 'get_state')
     expect(painting).toEqual({
@@ -172,6 +173,7 @@ describe('get_state', () => {
       pencil: { on: false, penSeen: false },
       brush: { soundId: sound.id, name: sound.name },
       brushRows: 3,
+      vary: { chords: 30, speed: 0, pattern: 0, touch: 40 },
       selectedStrokeId: 'region-1',
     })
   })

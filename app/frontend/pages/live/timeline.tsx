@@ -190,6 +190,19 @@ export interface SampleInfo {
   durationSec: number
 }
 
+/**
+ * The wave a stroke shows: its variant's once that is read, its sound's
+ * until then. A ghost has its variant from when it is proposed, and shows the
+ * wave of the stroke that will be kept from it.
+ */
+export function strokePeaks(
+  sampleInfo: ReadonlyMap<number, SampleInfo>,
+  stroke: Pick<SampleRegion, 'sampleId' | 'variant'>,
+): WaveformPeaks | null {
+  const varied = stroke.variant === undefined ? null : sampleInfo.get(stroke.variant)?.peaks
+  return varied ?? sampleInfo.get(stroke.sampleId)?.peaks ?? null
+}
+
 /** The sample the paint tool lays down. */
 export interface Brush {
   sampleId: number
@@ -2707,7 +2720,7 @@ export default function Timeline({
                           clip={region}
                           fades={clipFades.get(region.id) ?? region}
                           crossfade={crossfaded.fadeIn.has(region.id) || crossfaded.fadeOut.has(region.id)}
-                          peaks={sampleInfo.get(region.sampleId)?.peaks ?? null}
+                          peaks={strokePeaks(sampleInfo, region)}
                           analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
                           brush={brushColours.get(region.sampleId) ?? 1}
                           pxPerSec={pxPerSec}
@@ -2806,7 +2819,7 @@ export default function Timeline({
                       <ProposedStroke
                         key={proposal.id}
                         proposal={proposal}
-                        peaks={sampleInfo.get(proposal.stroke.sampleId)?.peaks ?? null}
+                        peaks={strokePeaks(sampleInfo, proposal.stroke)}
                         analysis={sampleInfo.get(proposal.stroke.sampleId)?.analysis ?? null}
                         brush={brushColours.get(proposal.stroke.sampleId) ?? 1}
                         pxPerSec={pxPerSec}

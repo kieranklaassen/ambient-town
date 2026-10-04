@@ -7,6 +7,7 @@
 import { clipEndSec } from '@/pages/live/timeline-clips'
 import type { AnsweredProposal, Proposal } from '@/pages/live/proposals'
 import { MAX_WAITING } from '@/pages/live/proposals'
+import { variantToLay } from '@/pages/live/stroke-variants'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import type { AgentHost, SoundEntry } from '../host'
@@ -16,8 +17,10 @@ import {
   STROKE_FIELDS,
   describeIn,
   freeRow,
+  laidAndOffered,
   rowLimit,
   sourceDuration,
+  variantsRendered,
   withFields,
   type StrokeFields,
 } from './strokes'
@@ -75,7 +78,7 @@ export const proposalTools: AgentTool[] = [
   {
     name: 'propose_strokes',
     title: 'Propose strokes',
-    description: `Suggests strokes without painting them: each shows on the field as a ghost stroke, in place and at size, with your note on it. Nothing sounds, is saved or is an undo step until the person answers on the field: painting over a ghost keeps it (it is then a stroke under the same id), the eraser drops it. Use this whenever the person has not told you outright to paint: when they ask for ideas, when you come from outside the app, when you are unsure. Strokes take the same fields as add_strokes; left without a row each takes the first free one. Up to ${MAX_WAITING} can wait at once.`,
+    description: `Suggests strokes without painting them: each shows on the field as a ghost stroke, in place and at size, with your note on it. Nothing sounds, is saved or is an undo step until the person answers on the field: painting over a ghost keeps it (it is then a stroke under the same id), the eraser drops it. Use this whenever the person has not told you outright to paint: when they ask for ideas, when you come from outside the app, when you are unsure. Strokes take the same fields as add_strokes; left without a row each takes the first free one. A ghost of a factory sound has its variant from the moment it is proposed, as Vary stands then (set_brush, vary), and plays that one when it is kept. Up to ${MAX_WAITING} can wait at once.`,
     area: 'strokes',
     input: object(
       {
@@ -105,6 +108,8 @@ export const proposalTools: AgentTool[] = [
       }
       const snap = args.snap !== false
       const proposed: { stroke: SampleRegion; note: string | null }[] = []
+      const { vary } = host.state()
+      const { seed } = host.arrangement.snapshot
       const sounds = new Map<number, SoundEntry>()
       for (const { note, ...fields } of args.strokes) {
         const sound: SoundEntry = findSound(host, fields.soundId)
@@ -119,16 +124,17 @@ export const proposalTools: AgentTool[] = [
         })
         let stroke = withFields(base, { ...fields, row: undefined }, snap)
         // Clear of what is painted and of what is already proposed, so ghosts do not pile up.
-        const taken = [
-          ...host.arrangement.strokes,
-          ...host.proposals.snapshot.waiting.map((proposal) => proposal.stroke),
-          ...proposed.map((entry) => entry.stroke),
-        ]
+        const taken = [...laidAndOffered(host), ...proposed.map((entry) => entry.stroke)]
         const row =
           fields.row ?? freeRow(taken, stroke.startSec, clipEndSec(stroke), stroke.rows, rowLimit(stroke.rows))
         stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
-        proposed.push({ stroke, note: (note ?? args.note)?.trim() || null })
+        // A ghost is the stroke as it would be painted, so it has its variant already (stroke-variants.ts):
+        // kept, it plays that one. The other ghosts count, so two of one sound are not offered the same.
+        const variant = variantToLay(taken, sound.id, seed, vary)
+        proposed.push({ stroke: variant === undefined ? stroke : { ...stroke, variant }, note: (note ?? args.note)?.trim() || null })
       }
+      // Rendered before the ghosts are there: one painted over at once is heard on the next pass.
+      await variantsRendered(host, proposed.map((entry) => entry.stroke))
       for (const sound of sounds.values()) stillThere(host, sound, 'nothing was proposed')
       const added = host.proposals.propose(proposed, agentName(context))
       await host.settle()

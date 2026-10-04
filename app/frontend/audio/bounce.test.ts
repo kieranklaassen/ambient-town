@@ -64,6 +64,7 @@ import {
   BOUNCE_SILENCE_FLOOR,
   BOUNCE_TAIL_MAX_SEC,
   LOOP_JOIN_SEC,
+  playedVariants,
   RENDER_QUANTUM_FRAMES,
   arrangementEndSec,
   bounce,
@@ -809,6 +810,69 @@ const allPosted = (node: { port: { posted: { calls: unknown[][] } } }) =>
 /** The notes a node was sent, without the `sync` that follows each group and the `dispose` that ends the render. */
 const posted = (node: { port: { posted: { calls: unknown[][] } } }) =>
   allPosted(node).filter((message) => message.type !== 'sync' && message.type !== 'dispose')
+
+describe('a bounce of strokes that play variants of their sound', () => {
+  // A variant's sample id, as `factory-sounds.ts` makes them: far above every sound's own.
+  const VARIANT = 1_000_000_070_001_237
+
+  /** Sound 7 with one stroke as it is listed and one that names a variant of it. */
+  async function varied(live: LiveEngine, withAudio = true): Promise<void> {
+    await live.loadSample(7, new ArrayBuffer(4))
+    if (withAudio) await live.loadSample(VARIANT, new ArrayBuffer(4))
+    await paint(live, clip('a', 7, 0))
+    await edit(
+      live,
+      { type: 'source.add', source: { id: String(VARIANT) } },
+      { type: 'clip.add', track: brushTrackName(7), clip: clip('v', 7, 2, { sourceId: String(VARIANT) }) },
+    )
+  }
+
+  it('captures a variant with its audio, beside the sound whose track its stroke is on', async () => {
+    const { live } = await build()
+    await varied(live)
+    const [seven] = captureMix(live).brushes
+    expect(seven.sampleId).toBe(7)
+    expect(seven.clips.map((played) => [played.id, played.sourceId])).toEqual([
+      ['a', '7'],
+      ['v', String(VARIANT)],
+    ])
+    expect(seven.variants).toEqual([{ sampleId: VARIANT, buffer: live.sample(VARIANT)?.buffer }])
+    expect(seven.buffer).toBe(live.sample(7)?.buffer)
+  })
+
+  it('plays each stroke from its own audio in the file', async () => {
+    const { live } = await build()
+    await varied(live)
+    await bounce(live, { devices, createContext })
+    const played = offline[0].sources
+      .map((source) => ({ at: source.startCalls.calls[0]?.[0] as number, buffer: source.buffer }))
+      .sort((a, b) => a.at - b.at)
+    expect(played.map((each) => each.at)).toEqual([0, 2])
+    expect(played[0].buffer).toBe(live.sample(7)?.buffer)
+    expect(played[1].buffer).toBe(live.sample(VARIANT)?.buffer)
+  })
+
+  it('plays the sound as it is listed where a variant has no audio yet: no stroke of the file is silent for it', async () => {
+    const { live } = await build()
+    await varied(live, false)
+    const [seven] = captureMix(live).brushes
+    expect(seven.clips.map((played) => played.sourceId)).toEqual(['7', '7'])
+    expect(seven.variants).toBeUndefined()
+    await bounce(live, { devices, createContext })
+    expect(offline[0].sources.map((source) => source.startCalls.calls[0]?.[0] as number).sort()).toEqual([0, 2])
+  })
+
+  it('reads the variants off the strokes alone', () => {
+    const audio = {} as AudioBuffer
+    const { clips, variants } = playedVariants(
+      7,
+      [clip('a', 7), clip('b', 7, 2, { sourceId: '900' }), clip('c', 7, 4, { sourceId: '900' }), clip('d', 7, 6, { sourceId: '901' })],
+      (sampleId) => (sampleId === 900 ? audio : null),
+    )
+    expect(clips.map((played) => played.sourceId)).toEqual(['7', '900', '900', '7'])
+    expect(variants).toEqual([{ sampleId: 900, buffer: audio }])
+  })
+})
 
 describe('bounce with a vibe', () => {
   const made: { context: BaseAudioContext; params: Readonly<Record<string, number>> }[] = []

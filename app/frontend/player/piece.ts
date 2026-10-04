@@ -15,7 +15,7 @@
 
 import { createEngine } from '@kieranklaassen/live-mix'
 
-import { factorySample } from '@/audio/factory-sounds'
+import { factorySample, variantOf, variantUrl } from '@/audio/factory-sounds'
 import { factoryShift } from '@/audio/generated-sounds'
 import { LIVE_ENGINE_OPTIONS, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId, madeSoundUrl } from '@/audio/made-sounds'
@@ -170,22 +170,32 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
       ...sounds.filter((sound) => sound.strokes > 0).map((sound) => sound.sampleId),
       ...cueSoundIds(arrangement.score),
     ])
+    // A stroke may play a variant of its sound (stroke-variants.ts): audio of its own, under the sound's name.
+    const variants = new Map<number, { name: string; url: string }>()
+    for (const stroke of arrangement.strokes) {
+      const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
+      if (stroke.variant === undefined || !variant || variants.has(stroke.variant)) continue
+      variants.set(stroke.variant, { name: stroke.name, url: variantUrl(stroke.url, variant) })
+    }
     const cueNames = new Map(
       arrangement.snapshot.perform.cues.map((cue) => [cue.sample, cue.name] as const),
     )
     await Promise.all(
-      [...wanted].map(async (sampleId) => {
-        const name = named.get(sampleId)?.name ?? cueNames.get(String(sampleId)) ?? `Sound ${sampleId}`
+      [...wanted, ...variants.keys()].map(async (sampleId) => {
+        const variant = variants.get(sampleId)
+        const name =
+          variant?.name ?? named.get(sampleId)?.name ?? cueNames.get(String(sampleId)) ?? `Sound ${sampleId}`
         const miss = (why: string) => {
           if (!quiet.has(name)) silent.push({ name, why })
           quiet.add(name)
         }
-        const url = urlOf(sampleId)
+        const url = variant?.url ?? urlOf(sampleId)
         if (url === null) return miss('Its audio is not with the piece.')
         try {
           const loaded = await loader.load(sampleId, url)
-          if (loaded) arrangement.sourceLoaded(sampleId, loaded.durationSec)
-          else miss('Its audio is somewhere this player cannot fetch it from.')
+          // A variant is as long as its sound: only the sound tells the piece its length.
+          if (loaded && !variant) arrangement.sourceLoaded(sampleId, loaded.durationSec)
+          else if (!loaded) miss('Its audio is somewhere this player cannot fetch it from.')
         } catch (failure) {
           miss(failure instanceof Error && failure.message ? failure.message : 'Its audio could not be read.')
         }
