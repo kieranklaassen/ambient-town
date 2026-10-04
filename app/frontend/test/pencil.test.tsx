@@ -1300,6 +1300,11 @@ describe('A stroke held while the loop moves under it', () => {
   const view = () => screen.getByTestId('timeline-view')
   /** The second of the loop that is under a place on the screen, as the field is drawn now. */
   const secondAt = (clientX: number) => (clientX + scrolled()) / (PX_PER_SEC * zoomNow)
+  /** Ctrl and the wheel, and the frame that draws the zoom they asked for. */
+  function zoomWithWheel(at: { deltaY: number; clientX: number; clientY: number }) {
+    fireEvent.wheel(view(), { ...at, ctrlKey: true })
+    frame()
+  }
 
   it('stays under the pointer when the wheel carries the loop along', () => {
     const clip = stroke()
@@ -1327,7 +1332,7 @@ describe('A stroke held while the loop moves under it', () => {
     fireEvent.pointerMove(drawn(clip.id), { ...MOUSE, clientX: 200, clientY: 90 })
     expect(onField[0].startSec).toBe(6)
     // Ctrl and the wheel zoom in about twice on the place pointed at, with the button still down.
-    fireEvent.wheel(view(), { deltaY: -139, ctrlKey: true, clientX: 200, clientY: 90 })
+    zoomWithWheel({ deltaY: -139, clientX: 200, clientY: 90 })
     expect(zoomNow).toBeCloseTo(2, 1)
     expect(secondAt(200)).toBeCloseTo(8, 5)
     // 100 px on is 2 s on at this zoom, and the stroke goes that far.
@@ -1345,7 +1350,7 @@ describe('A stroke held while the loop moves under it', () => {
     fireEvent.pointerDown(drawn(clip.id), { ...MOUSE, clientX: 297, clientY: 90 })
     fireEvent.pointerMove(drawn(clip.id), { ...MOUSE, clientX: 272, clientY: 90 })
     expect(onField[0].durationSec).toBe(7)
-    fireEvent.wheel(view(), { deltaY: -139, ctrlKey: true, clientX: 272, clientY: 90 })
+    zoomWithWheel({ deltaY: -139, clientX: 272, clientY: 90 })
     expect(zoomNow).toBeCloseTo(2, 1)
     // 100 px back is 2 s back at this zoom: the end is at 9 s.
     fireEvent.pointerMove(drawn(clip.id), { ...MOUSE, clientX: 172, clientY: 90 })
