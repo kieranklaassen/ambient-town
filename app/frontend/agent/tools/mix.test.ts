@@ -271,6 +271,26 @@ describe('set_sound_mix', () => {
     expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
   })
 
+  it('writes nothing for what the strip already has', async () => {
+    const { host } = await audioHost()
+    // The sound gets its row, and nothing to undo: all four stand where a new strip does.
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 1, pan: 0, mute: false, solo: false })).toEqual(
+      untouched(RAIN, 0),
+    )
+    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5, mute: true })
+    // Said again, and with one of them new: the step holds only what changed.
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5, mute: true })
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5, pan: 0.25 })).toMatchObject({
+      level: 0.5,
+      pan: 0.25,
+      mute: true,
+    })
+    expect(await ok(host, 'undo', { steps: 2 })).toMatchObject({ undone: 2, canUndo: false })
+    expect((await ok(host, 'get_mix')).sounds).toEqual([untouched(RAIN, 0)])
+  })
+
   it.each([
     [{ level: 3 }, 'level expected ≤ 2, got 3'],
     [{ level: -0.1 }, 'level expected ≥ 0, got -0.1'],
@@ -383,6 +403,17 @@ describe('set_channel_mix', () => {
     await ok(host, 'redo')
     expect(engine.input.strip.mute).toBe(true)
     expect(engine.input.strip.solo).toBe(true)
+  })
+
+  it('writes nothing for what the strip already has', async () => {
+    const { host } = await audioHost()
+    expect(await ok(host, 'set_channel_mix', { channel: 'instrument', mute: false, solo: false })).toEqual(FIXED_STRIPS[0])
+    expect(await ok(host, 'set_channel_mix', { channel: 'input', mute: false })).toEqual(FIXED_STRIPS[1])
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+
+    await ok(host, 'set_channel_mix', { channel: 'instrument', solo: true })
+    await ok(host, 'set_channel_mix', { channel: 'instrument', solo: true })
+    expect(await ok(host, 'undo')).toMatchObject({ undone: 1, canUndo: false })
   })
 
   it('refuses a call that sets nothing, and a strip there is not', async () => {

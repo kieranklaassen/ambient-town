@@ -1,5 +1,4 @@
 // The mix: one strip per painted sound (level, pan, mute, solo), mute and
-// The mix: one strip per painted sound (level, pan, mute, solo), mute and
 // solo of the keys and the mic, each strip's own tools (EQ, compressor, and
 // the master's limiter), and the fixed controls the bottom bar shows as knobs
 // and faders (the plate reverb, the master, the synth, the clips bus, the
@@ -72,8 +71,36 @@ function describeMixRow(host: AgentHost, sampleId: number) {
   }
 }
 
-/** One edit of a strip in the document, in the agent's name, as its own undo step. */
+/**
+ * The edits that put a strip of the document where a call wants it, leaving
+ * out what already stands there: written again it would be an undo step that
+ * takes nothing back.
+ */
+function stripOps(
+  engine: LiveEngine,
+  owner: string,
+  wanted: { level?: number; pan?: number; mute?: boolean; solo?: boolean },
+): Operation[] {
+  const strip = findStripHost(engine.arbiter.score, owner)?.strip
+  const ops: Operation[] = []
+  if (wanted.level !== undefined && wanted.level !== strip?.level) {
+    ops.push({ type: 'strip.set', owner, param: 'level', value: wanted.level })
+  }
+  if (wanted.pan !== undefined && wanted.pan !== strip?.pan) {
+    ops.push({ type: 'strip.set', owner, param: 'pan', value: wanted.pan })
+  }
+  if (wanted.mute !== undefined && wanted.mute !== strip?.mute) {
+    ops.push({ type: 'strip.mute', owner, mute: wanted.mute })
+  }
+  if (wanted.solo !== undefined && wanted.solo !== strip?.solo) {
+    ops.push({ type: 'strip.solo', owner, solo: wanted.solo })
+  }
+  return ops
+}
+
+/** One edit of a strip in the document, in the agent's name, as its own undo step; with nothing to change, no edit. */
 function applyStripOps(engine: LiveEngine, ops: Operation[], label: string): void {
+  if (ops.length === 0) return
   const { outcome, ticket } = engine.arbiter.apply(ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, {
     author: AGENT_AUTHOR,
     label,
@@ -209,13 +236,10 @@ export const mixTools: AgentTool[] = [
         host.ensureSound(sound.id, sound.name, sound.url)
         await engine.whenRendered()
       }
-      const ops: Operation[] = []
-      if (args.level !== undefined) ops.push({ type: 'strip.set', owner, param: 'level', value: args.level })
-      if (args.pan !== undefined) ops.push({ type: 'strip.set', owner, param: 'pan', value: args.pan })
-      if (args.mute !== undefined) ops.push({ type: 'strip.mute', owner, mute: args.mute })
-      if (args.solo !== undefined) ops.push({ type: 'strip.solo', owner, solo: args.solo })
-      if (ops.length === 0) fail('Give level, pan, mute or solo.')
-      applyStripOps(engine, ops, `Mix ${sound.name}`)
+      if (args.level === undefined && args.pan === undefined && args.mute === undefined && args.solo === undefined) {
+        fail('Give level, pan, mute or solo.')
+      }
+      applyStripOps(engine, stripOps(engine, owner, args), `Mix ${sound.name}`)
       await engine.whenRendered()
       await host.settle()
       return describeMixRow(host, sound.id)
@@ -241,9 +265,7 @@ export const mixTools: AgentTool[] = [
       if (args.mute === undefined && args.solo === undefined) fail('Give mute or solo.')
       // Both tracks are in the arrangement, so their strips are written there.
       const owner = args.channel === 'instrument' ? SYNTH_TRACK : INPUT_TRACK
-      const ops: Operation[] = []
-      if (args.mute !== undefined) ops.push({ type: 'strip.mute', owner, mute: args.mute })
-      if (args.solo !== undefined) ops.push({ type: 'strip.solo', owner, solo: args.solo })
+      const ops = stripOps(engine, owner, { mute: args.mute, solo: args.solo })
       applyStripOps(engine, ops, args.channel === 'instrument' ? 'Mix the keys' : 'Mix the mic')
       await engine.whenRendered()
       await host.settle()
