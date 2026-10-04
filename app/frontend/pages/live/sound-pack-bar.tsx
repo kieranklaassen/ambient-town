@@ -105,16 +105,17 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
         </p>
       )}
       {waiting && value !== BANK_ONLY && (
-        <p className="flex h-5 items-center border-t border-al-line text-[10px] text-al-dim" data-testid="sound-packs-waiting">
+        // The words of a fetch that failed are what says a press mends it, so where the pane is too narrow for them on one row they take a second: the line's rule is the first pixel of its first row.
+        <p className="flex min-h-5 items-center border-t border-al-line text-[10px] text-al-dim" data-testid="sound-packs-waiting">
           {failed ? (
             <button
               type="button"
               onClick={fetch}
-              className="al-cell h-full min-w-0 flex-1 justify-start border-r-0 px-1.5 text-left"
+              className="al-cell min-w-0 flex-1 justify-start self-stretch border-r-0 px-1.5 text-left whitespace-normal"
               data-testid="sound-packs-retry"
               {...infoProps('Fetch the packs', 'The sounds of the packs did not arrive, as when the page is offline. A press fetches them again. The factory bank is here meanwhile.')}
             >
-              <span className="truncate">The packs did not arrive. Press to fetch them again.</span>
+              <span className="-mt-px leading-5">The packs did not arrive. Press to fetch them again.</span>
             </button>
           ) : (
             <span className="truncate px-1.5" {...infoProps('Fetching the packs', 'The sounds of the packs are fetched once the page is up, and kept from then on. The factory bank is here meanwhile.')}>
