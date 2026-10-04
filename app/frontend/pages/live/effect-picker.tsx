@@ -1222,7 +1222,8 @@ function AddEffect({
                         />
                       )}
                       <p className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
-                        <span className="w-11 shrink-0 text-al-muted">Presets</span>
+                        {/* Beside the play cell the word is no wider than itself, so the line after it is whole ("twice to swap"). */}
+                        <span className={`${canPreview ? 'w-8' : 'w-11'} shrink-0 text-al-muted`}>Presets</span>
                         <span className="shrink-0 font-mono text-al-text">{cursor.presets.length}</span>
                         <span className="min-w-0 truncate text-al-dim" data-testid="pick-preset-picked">
                           {preset !== null

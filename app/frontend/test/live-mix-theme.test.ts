@@ -138,4 +138,22 @@ describe('kit themes behind the schemes', () => {
       expect(() => block(`[data-lm-theme='${scheme}']`, kitCss), scheme).not.toThrow()
     }
   })
+
+  it('says how a plate looks while its swap or save cell is open outside the layers, where the kit hides and inks the tools', () => {
+    // The kit's stylesheet has no layers, so a layered rule of the app's loses to it whatever it names.
+    expect(kitCss).not.toMatch(/@layer/)
+    expect(block('.lm-plate__tools', kitCss)).toMatch(/display: none;/)
+    const open = ":is(.al-swap, .al-save)[aria-expanded='true']"
+    // A rule outside the layers starts its line: one inside `@layer` is indented.
+    const unlayered = (selector: string) =>
+      new RegExp(`\\n${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)?.[1]
+    expect(unlayered(`.workstation-shell .lm-plate:has(${open}) .lm-plate__tools`)).toMatch(/display: flex;/)
+    // A plate with a display stands its tools two abreast, and keeps them so while they are held in sight.
+    expect(unlayered(`.workstation-shell .lm-plate--display:has(${open}) .lm-plate__tools--above`)).toMatch(
+      /display: grid;/,
+    )
+    const lit = unlayered(`.workstation-shell .lm-plate__tools ${open}:hover`)
+    expect(lit).toMatch(/background: var\(--lm-accent\);/)
+    expect(lit).toMatch(/color: var\(--lm-bg\);/)
+  })
 })
