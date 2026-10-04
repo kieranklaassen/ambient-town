@@ -15,6 +15,10 @@
 // place where the fingers were.) It ends with an error if that is ever more
 // than PERF_PLACE_PX (2) from where it was.
 //
+// Last, two fingers are spread on a spot while the piece plays and the view
+// follows it: the playhead must be in the pane on every frame and following
+// still on, as under the wheel.
+//
 // A zoom out is not held to it: the loop's start or end comes to the edge of
 // the pane, and the place cannot stay.
 import { open, sleep } from './rig.mjs'
@@ -26,6 +30,8 @@ const WHEEL_STEP = 13
 const WHEEL_STEPS = 66
 const out = {}
 let worst = 0
+// Two fingers on a spot made following wait, or lost the playhead.
+let lost = false
 
 /** The pane and the loop in it, as they are laid out now. */
 const laidOut = (page) =>
@@ -198,13 +204,53 @@ async function piece(app) {
     await touch('touchEnd', [])
     await frames(page, 2)
   }
+  // The same spread on a spot while the piece plays and the view follows it: as
+  // under the wheel, that is a zoom about the playhead, and following goes on.
+  // The fingers go 40 px further apart a move, each telling of its own half in
+  // turn: read after the first alone they would be a hand that moved along,
+  // which makes following wait.
+  {
+    await call('set_timeline_view', { zoom: 1, follow: true })
+    await call('set_transport', { state: 'playing', from: 'start' })
+    await sleep(1500)
+    await page.evaluate(() => {
+      const view = document.querySelector('[data-testid="timeline-view"]')
+      const line = document.querySelector('[data-testid="playhead"]')
+      const probe = (window.__inPane = { on: true, frames: 0, out: 0 })
+      const tick = () => {
+        if (!probe.on) return
+        const pane = view.getBoundingClientRect()
+        const at = line.getBoundingClientRect().left
+        probe.frames += 1
+        if (at < pane.left - 1 || at > pane.right + 1) probe.out += 1
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+    const spot = (gap) => [{ x: mid - gap / 2, y, id: 0 }, { x: mid + gap / 2, y, id: 1 }]
+    await touch('touchStart', spot(60))
+    await frames(page, 2)
+    for (let gap = 100; gap <= 260; gap += 40) {
+      await touch('touchMove', spot(gap))
+      await frames(page, 6)
+    }
+    await touch('touchEnd', [])
+    await sleep(1000)
+    const seen = await page.evaluate(() => {
+      window.__inPane.on = false
+      return { frames: window.__inPane.frames, frames_with_the_playhead_out_of_the_pane: window.__inPane.out }
+    })
+    const view = await call('set_timeline_view', {})
+    out.pinch_on_the_spot_while_followed = { ...seen, follow: view.follow, zoom: view.zoom }
+    if (view.follow !== 'on' || seen.frames_with_the_playhead_out_of_the_pane > 0) lost = true
+    await call('set_transport', { state: 'stopped' })
+  }
   out.touch_page_errors = app.errors.slice(0, 3)
   await session.detach()
   await app.close()
 }
 
 console.log(JSON.stringify({ ...out, worst_px: Number(worst.toFixed(2)), most_px: MOST_PX }, null, 1))
-if (worst > MOST_PX) {
-  console.error(`A zoom moved the place it was made at by ${worst.toFixed(1)} px, more than ${MOST_PX}.`)
-  process.exit(1)
-}
+if (worst > MOST_PX) console.error(`A zoom moved the place it was made at by ${worst.toFixed(1)} px, more than ${MOST_PX}.`)
+if (lost) console.error('Two fingers spread on a spot while the view followed the playhead made following wait, or took the playhead out of the pane.')
+if (worst > MOST_PX || lost) process.exit(1)
