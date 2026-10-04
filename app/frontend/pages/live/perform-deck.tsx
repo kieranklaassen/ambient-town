@@ -91,7 +91,10 @@ interface PerformDeckProps {
   /** The bar is open; folded, it is one row that says what it is. */
   open?: boolean
   onOpenChange?: (open: boolean) => void
-  /** A narrow shell: the head and the blocks scroll sideways. */
+  /**
+   * The bar is under 36 cells wide, where its blocks stand one under another:
+   * how moves land is then a block of its own under the cues, and the head keeps one row.
+   */
   narrow?: boolean
   rig: PerformRig
   /** The painted sounds in the order they were first used, then the keys. */
@@ -214,6 +217,68 @@ export default function PerformDeck({
   const line = standingLine(state, playing ? clock.queuedInBeats : null)
   const lands = lineWords(set.quantize)
 
+  // How moves land: cells of the head while it has the room, a block of their own under the cues in a narrow bar.
+  const goCells = QUANTIZE_CHOICES.map((choice) => {
+    const on = sameQuantize(choice.value, set.quantize)
+    return (
+      <button
+        key={choice.label}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        onClick={() => change({ ...set, quantize: choice.value }, 'Go on')}
+        className={`al-cell ${on ? 'al-cell--on' : ''}`}
+        data-testid={`perform-go-${choice.label.toLowerCase().replace(' ', '-')}`}
+        {...infoProps(
+          `Go on: ${choice.label}`,
+          `A scene that is pressed, and a sound brought in or out, starts ${choice.says}. The piece keeps this, so a game that plays it goes the same way.`,
+        )}
+      >
+        {choice.label}
+      </button>
+    )
+  })
+  const morphCells = MORPH_CHOICES.map((bars) => {
+    const on = set.morphBars === bars
+    return (
+      <button
+        key={bars}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        aria-label={bars === 0 ? 'No morph' : `${bars} ${bars === 1 ? 'bar' : 'bars'}`}
+        onClick={() => change({ ...set, morphBars: bars }, 'Morph over')}
+        className={`al-cell al-deck__num ${on ? 'al-cell--on' : ''}`}
+        data-testid={`perform-morph-${bars}`}
+        {...infoProps(
+          bars === 0 ? 'Morph: cut' : `Morph over ${bars} ${bars === 1 ? 'bar' : 'bars'}`,
+          bars === 0
+            ? 'A scene comes in at once, with no morph. A scene with a morph of its own keeps it.'
+            : `A scene comes in ${morphWords(bars)}: its sounds rise and fall and its dials turn over that time. A scene with a morph of its own keeps it.`,
+        )}
+      >
+        {bars === 0 ? 'Cut' : bars}
+      </button>
+    )
+  })
+  const followCell = (
+    <button
+      type="button"
+      aria-pressed={state.following}
+      onClick={() => change({ ...set, follow: !set.follow }, 'Follow rules')}
+      className={`al-cell ${narrow ? '' : 'al-deck__gap'} ${state.following ? 'al-cell--on' : ''}`}
+      data-testid="perform-follow"
+      {...infoProps(
+        'Follow rules',
+        state.following
+          ? 'The set plays itself: each scene hands over by its own rule when its time is up. The seed of the piece decides the draws, so the same seed plays the same evening again. A press of your own always wins.'
+          : 'Lets the set play itself: each scene hands over by its own rule when its time is up (Edit, Then). Off, a scene stays until another is pressed.',
+      )}
+    >
+      Follow rules
+    </button>
+  )
+
   return (
     <section
       className={`workstation-region lm-pane al-bottom al-deck ${className}`}
@@ -276,77 +341,24 @@ export default function PerformDeck({
         </h2>
         {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} className="border-l" />}
         {/* How moves land. In a bar too narrow for one row these have a row of their own under it. */}
-        <div className="al-deck__options" data-testid="perform-options">
-        <span className="al-deck__lab" id="perform-go-label">
-          Go on
-        </span>
-        <div className="al-deck__row" role="radiogroup" aria-labelledby="perform-go-label">
-          {QUANTIZE_CHOICES.map((choice) => {
-            const on = sameQuantize(choice.value, set.quantize)
-            return (
-              <button
-                key={choice.label}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                onClick={() => change({ ...set, quantize: choice.value }, 'Go on')}
-                className={`al-cell ${on ? 'al-cell--on' : ''}`}
-                data-testid={`perform-go-${choice.label.toLowerCase().replace(' ', '-')}`}
-                {...infoProps(
-                  `Go on: ${choice.label}`,
-                  `A scene that is pressed, and a sound brought in or out, starts ${choice.says}. The piece keeps this, so a game that plays it goes the same way.`,
-                )}
-              >
-                {choice.label}
-              </button>
-            )
-          })}
-        </div>
-        <span className="al-deck__lab" id="perform-morph-label">
-          Morph over
-        </span>
-        <div className="al-deck__row" role="radiogroup" aria-labelledby="perform-morph-label">
-          {MORPH_CHOICES.map((bars) => {
-            const on = set.morphBars === bars
-            return (
-              <button
-                key={bars}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                aria-label={bars === 0 ? 'No morph' : `${bars} ${bars === 1 ? 'bar' : 'bars'}`}
-                onClick={() => change({ ...set, morphBars: bars }, 'Morph over')}
-                className={`al-cell al-deck__num ${on ? 'al-cell--on' : ''}`}
-                data-testid={`perform-morph-${bars}`}
-                {...infoProps(
-                  bars === 0 ? 'Morph: cut' : `Morph over ${bars} ${bars === 1 ? 'bar' : 'bars'}`,
-                  bars === 0
-                    ? 'A scene comes in at once, with no morph. A scene with a morph of its own keeps it.'
-                    : `A scene comes in ${morphWords(bars)}: its sounds rise and fall and its dials turn over that time. A scene with a morph of its own keeps it.`,
-                )}
-              >
-                {bars === 0 ? 'Cut' : bars}
-              </button>
-            )
-          })}
-          <span className="al-deck__unit">bars</span>
-        </div>
-        <button
-          type="button"
-          aria-pressed={state.following}
-          onClick={() => change({ ...set, follow: !set.follow }, 'Follow rules')}
-          className={`al-cell al-deck__gap ${state.following ? 'al-cell--on' : ''}`}
-          data-testid="perform-follow"
-          {...infoProps(
-            'Follow rules',
-            state.following
-              ? 'The set plays itself: each scene hands over by its own rule when its time is up. The seed of the piece decides the draws, so the same seed plays the same evening again. A press of your own always wins.'
-              : 'Lets the set play itself: each scene hands over by its own rule when its time is up (Edit, Then). Off, a scene stays until another is pressed.',
-          )}
-        >
-          Follow rules
-        </button>
-        </div>
+        {!narrow && (
+          <div className="al-deck__options" data-testid="perform-options">
+            <span className="al-deck__lab" id="perform-go-label">
+              Go on
+            </span>
+            <div className="al-deck__row" role="radiogroup" aria-labelledby="perform-go-label">
+              {goCells}
+            </div>
+            <span className="al-deck__lab" id="perform-morph-label">
+              Morph over
+            </span>
+            <div className="al-deck__row" role="radiogroup" aria-labelledby="perform-morph-label">
+              {morphCells}
+              <span className="al-deck__unit">bars</span>
+            </div>
+            {followCell}
+          </div>
+        )}
         <p
           className="al-deck__line"
           aria-live="polite"
@@ -635,6 +647,24 @@ export default function PerformDeck({
             </button>
           </div>
         </div>
+        {narrow && (
+          <div className="al-deck__block al-deck__form al-deck__moves" data-testid="perform-options">
+            <h3 className="al-deck__label">How moves land</h3>
+            <div className="al-deck__field al-deck__field--choice">
+              <span id="perform-go-label">Go on</span>
+              <div className="al-deck__row" role="radiogroup" aria-labelledby="perform-go-label">
+                {goCells}
+              </div>
+            </div>
+            <div className="al-deck__field al-deck__field--choice">
+              <span id="perform-morph-label">Morph over</span>
+              <div className="al-deck__row" role="radiogroup" aria-labelledby="perform-morph-label">
+                {morphCells}
+              </div>
+            </div>
+            <div className="al-deck__acts">{followCell}</div>
+          </div>
+        )}
       </div>
     </section>
   )
@@ -823,7 +853,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
             )}
           />
         </label>
-        <div className="al-deck__field">
+        <div className="al-deck__field al-deck__field--choice">
           <span id="perform-scene-morph">Morph over</span>
           <div className="al-deck__row" role="radiogroup" aria-labelledby="perform-scene-morph">
             <button
@@ -939,7 +969,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
       </div>
       <div className="al-deck__block al-deck__sounds">
         <h3 className="al-deck__label">
-          Sounds in this scene
+          Sounds it sets
           <span>in, out, leaves</span>
         </h3>
         <div className="al-deck__grid al-deck__grid--two">

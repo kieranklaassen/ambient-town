@@ -488,6 +488,15 @@ export function layoutWorkstation(
   }
 }
 
+/**
+ * Whether the bottom bar itself is under the narrow width: in a narrow shell,
+ * and in one a little wider where the info view stands beside the bar. The
+ * perform deck's blocks no longer fit side by side there.
+ */
+export function barIsNarrow(layout: Pick<WorkstationLayout, 'colCount' | 'infoCols'>): boolean {
+  return layout.colCount - layout.infoCols < NARROW_COLS
+}
+
 export function paneVars(placement: {
   col?: number
   span?: number
