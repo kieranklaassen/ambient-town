@@ -476,6 +476,29 @@ describe('PluginHost', () => {
     expect(host.state.plugins).toHaveLength(2)
   })
 
+  it('says the host stopped when it goes away while its list is being read', async () => {
+    const fake = new FakePluginHost()
+    const host = new PluginHost({
+      address: FAKE_HOST_ADDRESS,
+      connect: async (address: NativeHostAddress) => {
+        const client = await NativeHostClient.connect(address, { createSocket: fake.createSocket })
+        const known = client.known.bind(client)
+        // The host is asked for its list, and is gone before it answers.
+        client.known = () => {
+          const answer = known()
+          fake.socket.close()
+          return answer
+        }
+        return client
+      },
+    })
+    await host.open()
+    expect(host.state.status).toBe('lost')
+    expect(host.state.error).toMatch(/Restart the app/)
+    await host.scan()
+    expect(fake.calls('scan')).toHaveLength(0)
+  })
+
   it('is quiet once closed', async () => {
     const { host, fake } = rig()
     await host.open()
