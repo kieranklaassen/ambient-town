@@ -3485,6 +3485,11 @@
     margin-inline-start: 0;
   }
 
+  /* The perform bar's second row starts with the cues, a group and not a cell: it starts where the first row does. */
+  .al-stage > .al-hand__acts > :first-child {
+    margin-inline-start: 0;
+  }
+
   .al-hand__act,
   .al-hand__tool,
   .al-hand__glyph {
@@ -3699,6 +3704,16 @@
 .al-deck__head > .al-cell,
 .al-deck__options > .al-cell {
   padding: 0 10px;
+}
+
+/*
+  The cell that folds the bar is one cell wide and its arrow is whole (the
+  head's padding left the arrow no room), and the rule before it is the
+  border's, not the ink's, as the Mix's is.
+*/
+.al-deck .al-deck__fold {
+  padding: 0;
+  border-inline-start-color: var(--lm-border);
 }
 
 /*
@@ -3984,6 +3999,11 @@
   box-shadow: none;
 }
 
+/* A cue holds its name alone: in the pad's middle, where the + beside it is. */
+.al-deck__cues .al-pad:not(.al-pad--empty) {
+  justify-content: center;
+}
+
 .al-pad__top {
   display: flex;
   align-items: center;
@@ -4026,7 +4046,8 @@
   background: currentColor;
 }
 
-.al-pad__dots > i[data-stand='leaves'] {
+.al-pad__dots > i[data-stand='leaves'],
+.al-deck .al-pad--row[data-stand='leaves'] .al-pad__dot {
   opacity: 0.3;
 }
 
@@ -4039,6 +4060,11 @@
   line-height: 12px;
   white-space: normal;
   overflow-wrap: break-word;
+}
+
+/* In a row the word beside the name can take half the pad ("Going out"): three lines, which the pad's 40px hold, keep the name whole. */
+.al-deck .al-pad--row .al-pad__name {
+  -webkit-line-clamp: 3;
 }
 
 .al-pad__sub {
@@ -4078,10 +4104,28 @@
     inset 0 -3px 0 var(--lm-shade-in);
 }
 
+/* The head and the grids clip what stands outside a cell, so the ring of the keyboard's place is drawn inside it, as a field's is. */
+.al-deck .al-cell:focus-visible,
+.al-deck .al-back:focus-visible,
+.al-deck .al-door:focus-visible {
+  outline-offset: -1px;
+}
+
 /* Picked for the editor. */
 .al-deck .al-pad[data-sel] {
   outline: 1px solid var(--lm-text);
   outline-offset: -2px;
+}
+
+/* On the fill of the scene the music is in, the mark is the ink its name has there: the text's is lost on it. */
+.al-deck .al-pad.al-cell--here[data-sel] {
+  outline-color: var(--lm-bg);
+}
+
+/* The ring is that ink too, and stands a step further in than the mark, with the fill on both its sides. */
+.al-deck .al-pad.al-cell--here:focus-visible:not([data-sel]) {
+  outline-color: var(--lm-bg);
+  outline-offset: -3px;
 }
 
 /* A cue that was just asked for. */
@@ -4099,6 +4143,11 @@
     ),
     var(--lm-panel);
   color: var(--lm-text);
+}
+
+/* On the tint the dim ink of its word is too near its ground to read. */
+.al-deck .al-pad--row.al-cell--on .al-pad__sub {
+  color: var(--lm-muted);
 }
 
 .al-deck .al-pad--row[data-stand='out'],
@@ -4228,15 +4277,39 @@
   block-size: auto;
 }
 
+/* A number here is the app's number field: its small mono figures, and none of the browser's arrows over them. */
 .al-deck__field > .al-field.al-deck__value {
   flex: 0 0 52px;
+  appearance: textfield;
+  font-family: var(--font-mono);
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
   text-align: end;
 }
 
+.al-deck__value::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+/* What cannot be changed now steps back: a dial the scene leaves, the rule of a scene that never hands over. */
+.al-deck .al-field:disabled {
+  color: var(--lm-dim);
+}
+
+/* A scene's name can be longer than the list that picks it is wide. */
+.al-deck__select {
+  text-overflow: ellipsis;
+}
+
+/* A switch beside a number is a cell with both its edges, so where it ends is seen, on or off. */
 .al-deck__field > .al-cell {
   flex: 0 0 60px;
   border-inline-start: 1px solid var(--lm-border);
+}
+
+/* Never closes its row, as the rows under it are closed. */
+.al-deck__then > .al-deck__field > .al-cell {
+  flex-grow: 1;
   border-inline-end: 0;
 }
 
@@ -4445,6 +4518,7 @@
 
     .al-deck__sets > .al-deck__field > .al-cell {
       flex: 1 0 60px;
+      border-inline-end: 0;
     }
 
     /* What follows: after how long and where to, and where to the rest of the time beside them. */
@@ -4630,6 +4704,11 @@
 
 .al-hand[data-compact] .al-stage__scene {
   flex-basis: 54px;
+}
+
+/* A scene's cell is wider than a phone's slot of the hand, so its name is not made smaller for a narrow bar: its three lines fit as they are. */
+.al-stage[data-compact] .al-stage__scene .al-hand__name {
+  font-size: 9px;
 }
 
 .al-stage__n {
