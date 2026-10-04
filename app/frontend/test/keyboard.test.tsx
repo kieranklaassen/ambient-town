@@ -87,6 +87,17 @@ describe('Keyboard under fingers', () => {
     expect(black).toContain('pointer-coarse:z-10')
     expect(black).toContain('pointer-coarse:shrink-0')
   })
+
+  it("writes a black key's letter in the white key's colour: the dim ink is the panel's, for a key that is pointed at", () => {
+    render(<Keyboard enabled onNoteOn={vi.fn()} onNoteOff={vi.fn()} />)
+    const black = key('w').className.split(' ')
+    expect(black).toContain('bg-al-key-black')
+    expect(black).toContain('text-al-key-white/70')
+    // The key takes the panel's ground under the pointer, and only there the ink made for it.
+    expect(black).not.toContain('text-al-dim')
+    expect(black).toContain('hover:bg-al-chrome')
+    expect(black).toContain('hover:text-al-dim')
+  })
 })
 
 describe('HistoryControls in a one-row top bar', () => {

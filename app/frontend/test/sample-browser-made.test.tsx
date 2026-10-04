@@ -140,6 +140,17 @@ describe('SampleBrowser Made tab', () => {
     expect(row('Glass pad').textContent).toContain(formatLength(24))
   })
 
+  it('keeps the kind a sound was made as on its row, whatever is heard in it once it is read', () => {
+    const kindOf = (name: string) => row(name).querySelector('svg[aria-label]')?.getAttribute('aria-label')
+    show()
+    expect(kindOf('Shipped drone')).toBe('Drone')
+    cleanup()
+    // Read, the drone is heard as a pad: its row still stands under Drone, and says Drone.
+    const heard = { kind: 'pad' } as NonNullable<NonNullable<ReturnType<Props['sampleInfo']['get']>>['analysis']>
+    show({ sampleInfo: new Map([[FACTORY[0].id, { peaks: null, analysis: heard, durationSec: 30 }]]) })
+    expect(kindOf('Shipped drone')).toBe('Drone')
+  })
+
   it('asks for a sound’s effects on a double-click on its row, and not on one of the row’s buttons', () => {
     const onOpenChain = vi.fn<NonNullable<Props['onOpenChain']>>()
     const { container } = show({ onOpenChain })

@@ -72,16 +72,16 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
                 {section.entries.map((entry) => {
                   // A letter the computer keyboard is playing as a note right now.
                   const asleep = entry.keysOff === true && computerKeys
+                  // What is out of reach is faded, and the line that says why is not: it is the part to be read.
+                  const faded = entry.deferred || asleep ? 'opacity-55' : ''
                   return (
                     <li
                       key={`${entry.keys}-${entry.description}`}
-                      className={`flex items-start justify-between gap-3 px-sg-2 py-sg-1 ${
-                        entry.deferred || asleep ? 'opacity-55' : ''
-                      }`}
+                      className="flex items-start justify-between gap-3 px-sg-2 py-sg-1"
                       data-asleep={asleep ? '' : undefined}
                     >
                       <div className="min-w-0">
-                        <p className="text-xs text-al-text">{entry.description}</p>
+                        <p className={`text-xs text-al-text ${faded}`}>{entry.description}</p>
                         {entry.keysOff && (
                           <p className="text-[10px] text-al-dim">
                             With the computer keyboard off ({shortcutKeys('keyboard.toggle')}){asleep ? ': it is on, so this letter plays a note' : ''}
@@ -92,7 +92,9 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
                           <p className="text-[10px] text-al-dim">{entry.deferredReason}</p>
                         ) : null}
                       </div>
-                      <kbd className="shrink-0 rounded-[1px] border border-al-hairline bg-al-sunken px-1.5 py-0.5 font-mono text-[10px] text-al-control-value">
+                      <kbd
+                        className={`shrink-0 rounded-[1px] border border-al-hairline bg-al-sunken px-1.5 py-0.5 font-mono text-[10px] text-al-control-value ${faded}`}
+                      >
                         {formatShortcutKeys(entryKeys(entry, isMac), isMac)}
                       </kbd>
                     </li>

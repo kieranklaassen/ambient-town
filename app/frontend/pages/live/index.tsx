@@ -4277,7 +4277,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onClick={toggleAgent}
             aria-pressed={agent.window.open}
             title="The agent: ask for sounds and changes in words"
-            className={`al-cell w-[60px] border-l ${agent.window.open ? 'al-cell--on' : ''}`}
+            className={`al-cell w-[60px] border-l border-r-0 ${agent.window.open ? 'al-cell--on' : ''}`}
             data-testid="agent-toggle"
             {...infoProps(
               'Agent',
@@ -4431,12 +4431,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         </SampleBrowser>
         {mapping.mode !== null && (
           <>
-            {/* In the browser's place, over it: the browser keeps its list and its search underneath. */}
+            {/*
+              In the browser's place, over it: the browser keeps its list and its search underneath. Over a browser that
+              is a drawer the panel is a drawer too: the two stand at one height, and the later one lies on top.
+            */}
             {layout.browser !== 'hidden' && (
               <MapPanel
                 model={mapping}
                 kind={mapping.mode}
-                className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : ''}`}
+                className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : 'z-20'}`}
                 style={paneVars({
                   col: 1,
                   span: layout.browserCols,
@@ -4673,12 +4676,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 layout.menuBar ? (
                   <FocusCell on={focus.on} onChange={setFocusMode} className="border-l border-r-0" />
                 ) : (
-                  <>
+                  // What of the piece is in view is one group: where the row wraps it goes onto the next as one.
+                  <div className="flex shrink-0 items-stretch">
                     {/* The row is full at 1280 px: the way into focus mode is in the status bar, and here only where there is none. */}
                     {layout.statusRows === 0 && <FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
                     <FollowCell follow={followState} onToggle={toggleFollow} className={layout.statusRows === 0 ? '' : 'al-gap'} />
                     <ZoomCells zoom={zoom} onZoomChange={changeZoom} bars={bars} lead={false} />
-                  </>
+                  </div>
                 )
               }
             />

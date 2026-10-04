@@ -376,8 +376,8 @@ describe('the info view', () => {
 
   it('is as wide as the browser, and no wider than its text reads well at', () => {
     const shell = mount()
-    act(() => shell.panes.setPanes({ browserCols: 10 }))
-    expect(shell.panes.layout.infoCols).toBe(10)
+    act(() => shell.panes.setPanes({ browserCols: 11 }))
+    expect(shell.panes.layout.infoCols).toBe(11)
     act(() => shell.panes.setPanes({ browserCols: 30 }))
     expect(shell.panes.layout.infoCols).toBe(14)
   })

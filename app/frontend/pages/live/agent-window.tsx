@@ -362,7 +362,7 @@ function Unavailable({ model }: { model: AgentWindowModel }) {
     'An agent outside this page (Codex, a browser assistant) can still work every control: through WebMCP, and through window.ambientLive.'
   // Signed in to the Rails app with no key anywhere: the account can be given one of its own, here.
   const ownKey = model.server?.signedOut ? undefined : model.server?.ownKey
-  const note = 'border-b border-al-border px-1.5 py-1.5 text-[10px] leading-[1.45] text-al-muted'
+  const note = 'border-b border-al-border px-1.5 py-1.5 text-[10px] leading-[15px] text-al-muted'
   const onTheServer = model.server && (
     <>
       Set <span className="font-mono text-al-text">ANTHROPIC_API_KEY</span> in the server’s environment and restart it
@@ -438,7 +438,7 @@ function Unavailable({ model }: { model: AgentWindowModel }) {
         {TOOLS_BY_AREA.map((area) => (
           <p
             key={area.id}
-            className="flex h-5 items-center gap-1.5 border-b border-al-line px-1.5 text-[10px]"
+            className="flex h-5 items-baseline gap-1.5 border-b border-al-line px-1.5 text-[10px] leading-[19px]"
             title={area.tools.join(', ')}
             data-testid="agent-outside-area"
             {...infoProps(
@@ -703,7 +703,7 @@ export default function AgentWindow({
         )}
         {canTalk && !started && (
           <div data-testid="agent-suggestions">
-            <p className="border-b border-al-border px-1.5 py-1.5 text-[10px] leading-[1.45] text-al-muted">
+            <p className="border-b border-al-border px-1.5 py-1.5 text-[10px] leading-[15px] text-al-muted">
               Ask for a sound, a layout or a change. It uses the same controls you do, and what it puts on
               the timeline can be undone step by step.
             </p>
