@@ -31,6 +31,13 @@ import { MockAudioBuffer, asAudioContext, createMockContext } from '@kieranklaas
 import { Arrangement } from '@/pages/live/arrangement'
 import { HAND_KINDS, type HandSound } from '@/pages/live/focus-hand'
 import { shortcutLabel } from '@/pages/live/keymap'
+import {
+  PERFORM_RESET_ACTION,
+  PERFORM_SCENE_ACTION,
+  mapTargetFor,
+  performActionPlace,
+  performDialMacro,
+} from '@/pages/live/map-targets'
 import { PERFORM_DIALS, PerformRig, followPiece, soundTrack, storableSet } from '@/pages/live/perform'
 import PerformStrip, { FOCUS_PERFORM_STORAGE_KEY, FocusBarTab, type FocusBar } from '@/pages/live/perform-strip'
 import { KEYS_SOUND, nextSceneName, sceneIdFor, type DeckSound } from '@/pages/live/perform-view'
@@ -550,6 +557,26 @@ describe('Play, Reset and Leave', () => {
     press('leave')
     expect(props.onLeave).toHaveBeenCalledTimes(1)
     expect(rig.snapshot.scene).toBe('dawn')
+  })
+})
+
+describe('what a key or a controller can be given on this bar', () => {
+  it('is the scenes and Reset by their place, and each dial as a macro, as on the deck', () => {
+    strip({ set: { scenes: [DAWN, NIGHT] } })
+    for (const place of [1, 2]) {
+      const target = cell(`scene-${place}`).getAttribute('data-map-target')
+      expect(target, `scene ${place}`).toBe(`${PERFORM_SCENE_ACTION}${place}`)
+      expect(performActionPlace(target!, PERFORM_SCENE_ACTION)).toBe(place)
+    }
+    // The cell that captures a scene is no place in the set.
+    expect(cell('capture').hasAttribute('data-map-target')).toBe(false)
+    expect(cell('reset').getAttribute('data-map-target')).toBe(PERFORM_RESET_ACTION)
+    for (const dial of PERFORM_DIALS) {
+      expect(mapTargetFor(cell(`dial-${dial.id}`), null), dial.id).toEqual({
+        target: { kind: 'macro', macro: performDialMacro(dial.id) },
+        label: dial.name,
+      })
+    }
   })
 })
 

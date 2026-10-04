@@ -15,6 +15,12 @@ import { GENERATED_KIND_LABELS } from '@/audio/generated-sounds'
 import { HAND_KINDS, type HandSound } from './focus-hand'
 import { keyLine, keysLine } from './info-keys'
 import { shortcutLabel } from './keymap'
+import {
+  PERFORM_PLACES,
+  PERFORM_RESET_ACTION,
+  PERFORM_SCENE_ACTION,
+  performDialMacro,
+} from './map-targets'
 import { PERFORM_DIALS, type PerformDialId, type PerformRig } from './perform'
 import { followWords, lineWords, morphOf, morphWords, sceneDots, standingLine, type DeckSound } from './perform-view'
 import { useValue } from './value-store'
@@ -183,6 +189,7 @@ export default function PerformStrip({
                 onClick={() => pressScene(scene)}
                 className={`al-cell al-hand__sound al-stage__scene ${here ? 'al-cell--on al-cell--here' : ''}`}
                 data-testid={`perform-strip-scene-${index + 1}`}
+                data-map-target={index < PERFORM_PLACES ? `${PERFORM_SCENE_ACTION}${index + 1}` : undefined}
                 data-next={next ? '' : undefined}
                 {...infoProps(
                   `Scene ${index + 1}: ${scene.name}`,
@@ -280,6 +287,7 @@ export default function PerformStrip({
           title="Reset: the piece as it was composed"
           className="al-cell al-hand__act al-hand__gap"
           data-testid="perform-strip-reset"
+          data-map-target={PERFORM_RESET_ACTION}
           {...infoProps(
             'Reset',
             state.performing
@@ -365,6 +373,7 @@ function DialSlider({ rig, dial, value, onName }: DialSliderProps) {
         aria-valuenow={Math.round(value * 100)}
         className="al-stage__track"
         data-testid={`perform-strip-dial-${dial.id}`}
+        data-map-macro={performDialMacro(dial.id)}
         onPointerDown={(event) => {
           if (event.button !== 0) return
           held.current = event.pointerId

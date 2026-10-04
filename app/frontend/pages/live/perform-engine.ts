@@ -18,7 +18,7 @@ export function rigEngineOf(live: LiveEngine): RigEngine {
       return sampleId === null ? null : (live.brushTrack(sampleId)?.track.strip ?? null)
     },
     host: (id, value, glide) => {
-      if (id === SPACE_DIAL) live.setPerformSpace(value)
+      if (id === SPACE_DIAL) live.setPerformSpace(value, glide)
       else if (id === TONE_DIAL) live.toneStage.set(value, glide)
     },
     // With the painted sounds: a cue has their level and effects, and goes through the master's.

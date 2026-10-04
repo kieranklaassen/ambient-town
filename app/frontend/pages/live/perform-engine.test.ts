@@ -84,15 +84,23 @@ describe('what a rig plays on of the app’s engine', () => {
   })
 
   it('moves the master reverb for Space and the filter over the mix for Tone', async () => {
-    const { engine } = await page()
+    const { context, engine } = await page()
     const on = rigEngineOf(engine)
     const composed = reverbOf(engine.document.score).mix
     const toned = vi.spyOn(engine.toneStage, 'set')
 
     on.host(SPACE_DIAL, 1, { at: 3, seconds: 2 })
     expect(engine.performSpace).toBe(1)
-    expect(engine.plate.getParam('mix')).toBe(performedMix(composed, 1))
+    // Space travels over the glide it was given: before the line it starts on, the mix is as composed.
+    expect(engine.plate.getParam('mix')).toBe(composed)
     expect(toned).not.toHaveBeenCalled()
+
+    // Halfway through, the mix is on its way; by the end of it, exactly there.
+    context.advanceClock(4)
+    await vi.waitFor(() => expect(engine.plate.getParam('mix')).toBeGreaterThan(composed))
+    expect(engine.plate.getParam('mix')).toBeLessThan(performedMix(composed, 1))
+    context.advanceClock(1)
+    await vi.waitFor(() => expect(engine.plate.getParam('mix')).toBe(performedMix(composed, 1)))
 
     // Tone glides from when the move begins, over as long as it takes.
     on.host(TONE_DIAL, 0.2, { at: 3, seconds: 2 })
@@ -150,14 +158,19 @@ describe('a performance on the app’s engine', () => {
   })
 
   it('goes to a scene: its sounds on their tracks, its dials on the reverb and the filter', async () => {
-    const { engine, rig, strip } = await performing()
+    const { context, engine, rig, strip } = await performing()
     const composed = reverbOf(engine.document.score).mix
     expect(rig.go('night')).toBe(true)
     expect(strip(7).ride(SCENE_RIDE_LAYER)).toBe(0.5)
     expect(strip(8).ride(SCENE_RIDE_LAYER)).toBe(1)
     expect(engine.performSpace).toBe(1)
-    expect(engine.plate.getParam('mix')).toBe(Math.max(composed, PERFORM_SPACE_WET))
     expect(engine.toneStage.tone).toBe(0.2)
+    // The room comes in over the scene's morph, as its sounds and Tone do.
+    expect(engine.plate.getParam('mix')).toBe(composed)
+    context.advanceClock(60)
+    await vi.waitFor(() =>
+      expect(engine.plate.getParam('mix')).toBe(Math.max(composed, PERFORM_SPACE_WET)),
+    )
     // The reverb the piece keeps is the one it had.
     expect(reverbOf(engine.document.score).mix).toBe(composed)
   })
