@@ -268,7 +268,11 @@ export class PushConnection implements PushControl {
    */
   async resume(): Promise<void> {
     if (!this.wanted || !this.current.midiSupported || this.current.midi !== 'off') return
-    if (await this.midiAllowed()) await this.connect()
+    const attempt = this.attempt
+    const allowed = await this.midiAllowed()
+    // Let go of while the browser was asked (the page left in that moment): it is not taken up for
+    // a page that has gone. Shown again, the page asks again.
+    if (allowed && attempt === this.attempt) await this.connect()
   }
 
   async connect(): Promise<void> {

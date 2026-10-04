@@ -179,6 +179,25 @@ describe('coming back to the page', () => {
     expect(second.connection.status().midi).toBe('off')
   })
 
+  it('is not taken up for a page that left while the browser was asked whether MIDI is allowed', async () => {
+    const storage = memoryStorage()
+    const first = await rig({ storage })
+    await first.connection.connect()
+    await first.connection.dispose()
+
+    const second = await rig({ storage })
+    // The page opens and is left again before the browser has answered.
+    const resuming = second.connection.resume()
+    await second.connection.dispose()
+    await resuming
+    expect(second.asked).toEqual([])
+    expect(second.connection.status().midi).toBe('off')
+    expect(second.push.pad(0, 0).color).toBe(0)
+    // Shown again, it is taken up.
+    await second.connection.resume()
+    expect(second.connection.status().midi).toBe('on')
+  })
+
   it('leaves a Push alone that was never connected or was disconnected', async () => {
     const { connection, asked } = await rig()
     await connection.resume()
