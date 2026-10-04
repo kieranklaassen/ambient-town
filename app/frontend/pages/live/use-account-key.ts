@@ -135,13 +135,17 @@ export function useAccountKey({ served, server, signedIn }: UseAccountKeyOptions
   // next one's, should the page not be served again in between. Taken in while rendering, not
   // after: nothing of the person before reaches the screen, not for one frame.
   const [seen, setSeen] = useState({ served, signedIn })
-  // The served word that is still about the person before: who is signed in has changed since
-  // the page was served. It is the page's own sign-in that is quicker than the page served again.
+  // The served word that is still about the person before: the page signed out after it was
+  // served, quicker than it could be served again, and holds what was that person's.
   const [before, setBefore] = useState<ServedAgent | null>(null)
   if (seen.served !== served || seen.signedIn !== signedIn) {
     asks.current += 1
     setSeen({ served, signedIn })
-    setBefore(seen.served === served ? (served ?? null) : null)
+    // Served again: the word is about whoever is signed in now, and nobody's before it. A
+    // sign-out makes what is held the person before's, and it stays theirs through the next
+    // sign-in; a sign-in the served word has not been through says nothing of a person's key.
+    if (seen.served !== served) setBefore(null)
+    else if (!signedIn) setBefore(served ?? null)
     setAnswered(null)
     setBusy(false)
     setNote(null)

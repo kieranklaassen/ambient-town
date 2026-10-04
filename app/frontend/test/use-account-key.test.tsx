@@ -193,6 +193,20 @@ describe('useAccountKey', () => {
     expect(result.current.agent).toBe(theirs)
   })
 
+  it('keeps the key the page was served for the person signing in, where the serve came first', () => {
+    const rails = server()
+    const { result, rerender } = renderHook(
+      ({ served, signedIn }) => useAccountKey({ served, server: rails, signedIn }),
+      { initialProps: { served: SERVERS, signedIn: false } },
+    )
+    // Served again for the owner, as development signs them back in after a sign-out: the props
+    // say so first, and who is signed in catches up on the render after.
+    rerender({ served: OWN, signedIn: false })
+    rerender({ served: OWN, signedIn: true })
+    expect(result.current.key?.status).toEqual({ source: 'account', hint: '…0005' })
+    expect(result.current.agent).toBe(OWN)
+  })
+
   it('keeps what the page was served of the server’s own key, which is nobody’s, across a sign-in', () => {
     const { result, rerender } = renderHook(
       ({ signedIn }) => useAccountKey({ served: SERVERS, server: server(), signedIn }),
