@@ -78,6 +78,8 @@ export class SessionFiles {
     this.onChange = onChange ?? (() => {})
     /** Every place the person has picked, latest first. */
     this.places = this.#read()
+    /** How many saves have been written: each is written under a name of its own before it is put in place. */
+    this.writes = 0
   }
 
   #read() {
@@ -140,8 +142,11 @@ export class SessionFiles {
       if (!picked) return null
       place = resolve(isSessionPath(picked) ? picked : `${picked}${SUFFIX}`)
     }
-    // Whole or not at all: written beside the file first, then put in its place.
-    const beside = join(dirname(place), `.${basename(place)}.${process.pid}.saving`)
+    // Whole or not at all: written beside the file first, then put in its place. The name it is
+    // written under is short, since the file's own may be as long as a disk takes, and this
+    // save's alone, so two saves of one file that are out together do not write into each other.
+    this.writes += 1
+    const beside = join(dirname(place), `.${basename(place).slice(0, 40)}.${process.pid}-${this.writes}.saving`)
     try {
       await writeFile(beside, bytes)
       await rename(beside, place)
