@@ -775,3 +775,50 @@ GitHub Actions is not starting jobs on this repository, so every row is run loca
 - The pull request stays a draft and unmerged until the rehearsal has reported on its named head; a head that changes afterwards is named again.
 - No code from an approach that was tried and dropped remains in the diff, including whichever of KTD10's two routes was not built.
 - `docs/stations.md` exists and the coverage docs are regenerated.
+
+## After this: sharing a piece with other users
+
+Asked for while this plan was being built: that the work done here leaves room for a piece shared between users, with several people in it at once, that the research for it is done now, and that sharing with another user is then built. The research was done read-only against the code as it stood after U1, U2 and U4 (nothing fetched from the web; what is said of Yjs is from knowledge, since it is not installed). The full notes are in the project's shared files as `ambient-live/stations/sharing-research.md`. This section is what they come to.
+
+### What this pull request must leave room for
+
+Judged by a strict test: stored data, a format a shipped build goes on speaking, or a security boundary. Everything built here passes as it is, and three things are held to on purpose:
+
+- **The account's line never carries another account.** Which station plays is worked out by the stations themselves from messages any of them can send, and a remembered remote attaches without a question. A guest on that line could say it is the main station. Several people in one piece get a line of their own (a second channel that checks who may join and stamps the sender's account). `docs/stations.md` says so, and `test/channels/station_channel_test.rb` holds it.
+- **"Following" and "no engine" stay two switches.** The arrangement follows another (`Arrangement.follow`); whether the page builds an engine is decided where the engine is started. A collaborator at their own computer follows and sounds.
+- **The page ignores what it does not know on the line**: an envelope field it has no name for, a message kind it has not got. The server is redeployed while older pages and an older Mac app stay open, and it has no compatibility number with them.
+
+Two corrections came out of the research and are made in this pull request: an edit made on a remote says whether a person or an agent made it (it was applied as a person's either way), and the digest two stations compare is taken from a form that does not depend on a device's language (the library orders clips that start together by the locale's collation).
+
+### What is there today
+
+- One account. No sign-up, invitation, password reset, mail, or name other than the email address. A second user can only be made from the server's console.
+- A piece is one row with one owner, saved whole and counted, with a refusal on a stale save and nothing merged.
+- A piece's audio belongs to the account that uploaded it and is deleted an hour after no piece of that same account names it.
+- A Library file's address is public and permanent, and it is written into the piece.
+- The Mac app can ask the server only for a fixed list of paths; a new path needs a new build.
+
+### Three levels, smallest first
+
+1. **A copy.** The other person gets a piece of their own; later changes do not travel. It exists by hand today as a session file. In the app it is a new row that attaches the same stored audio, and every build already understands it.
+2. **One piece two accounts may both open and save, one at a time.** A members table, an invitation, a name for a user, and wider rules for opening, saving and fetching audio. The trap is audio: a collaborator's recording must live in the owner's account, or it is refused at the save and deleted an hour later. Shared pieces are listed apart from one's own, so an older build never offers Delete on one. A share that ends answers "not allowed", never "not found" (on "not found" the page quietly saves a private copy).
+3. **Several people in the piece at once.** A line per piece, an order for edits, an engine on a copy that follows, sound numbers that mean the same for everyone (they are counted per browser today and written into the piece), and audio that reaches the others while the piece is open.
+
+### How several people would edit at once
+
+| | One person's copy orders (a host) | The server orders | Yjs |
+|---|---|---|---|
+| Work after control mode | Least: it is control mode with other accounts | Middle: every copy becomes what a remote is now | Most: the piece's derived parts, device chains, counted ids and the undo history all map badly |
+| Someone closes their laptop | If it was the host, everyone stops | Nothing | Nothing |
+| Opening the piece while the other is away | A copy of the last save | The live piece | The live piece |
+| Undo | The last step, whoever made it | One's own steps, if built | One's own steps |
+| Editing with no network, then meeting | One version wins | One version wins | Merged |
+| On this server | Nothing new | A table written at editing rate; no Node needed | Works only as a relay of opaque updates; the server cannot check or merge them without Node |
+
+Recommended: **the server orders the changes.** The channel numbers each edit for its piece, stores it as sent and passes it on; it never applies one. Every copy holds a confirmed piece and its own unanswered edits and is rebuilt when a foreign edit lands under them, which is what a remote does in this pull request (`rebuild`, and the repairs of KTD4, which are pure functions and run the same everywhere). The piece's stored form stays what it is, so older builds keep opening it. Yjs earns its place only if people edit apart for long stretches and expect a merge; nothing else it gives is missing from the other two, and it would replace the operation log, the undo history and the arbiter between person and agent that the app is built on.
+
+What that later step still has to solve, whichever mechanism: an engine that never amends a piece it follows (today the engine writes repairs into the piece when it is built, and a following copy would hand those to everyone), the sound numbers, ageing with more than one transport, and one's own undo.
+
+### What is built next, and what waits
+
+The next pull request, on top of this one, is levels 1 and 2: another person can have an account by an invitation link the owner makes, a piece can be shared with them, both can open and save it one at a time, and its audio stays with the owner. Level 3 is designed above and waits for a decision to build it. Before the first invitation goes out, the owner should know what a second account can cost a small shared server: disk has no allowance per account, an account without a key of its own spends the server's, and a shared piece hands the other person the Library addresses in it.
