@@ -2063,12 +2063,13 @@
 }
 
 /*
-  On a row that is raised or tinted (the cursor's, the instrument whose
-  presets show, what is loaded) the dim ink is too near its ground in the
-  dark themes: what stands beside the name is in the muted ink there.
-  Unlayered, so it holds over the `text-al-dim` utility on the same element.
+  On a row that is raised or tinted (the one under the pointer, the cursor's,
+  the instrument whose presets show, what is loaded) the dim ink is too near
+  its ground in the dark themes: what stands beside the name is in the muted
+  ink there. Unlayered, so it holds over the `text-al-dim` utility on the same
+  element.
 */
-.al-pick__row:is(.al-pick__row--cursor, .al-pick__row--shown, .bg-al-accent-soft) .text-al-dim {
+.al-pick__row:is(:hover, .al-pick__row--cursor, .al-pick__row--shown, .bg-al-accent-soft) .text-al-dim {
   color: var(--lm-muted);
 }
 
