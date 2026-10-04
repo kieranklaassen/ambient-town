@@ -455,6 +455,17 @@ describe('names and dates', () => {
     expect(sessionName(`${'x'.repeat(SESSION_NAME_LENGTH - 1)} tail`)).toBe('x'.repeat(SESSION_NAME_LENGTH - 1))
   })
 
+  it('does not cut a name in the middle of a character', () => {
+    // A cloud takes two places in a string, and the cut falls between them: half of one is no
+    // character, and the server reads no name at all in a save that carries it.
+    const cut = sessionName(`${'x'.repeat(SESSION_NAME_LENGTH - 1)}\u{1F327} tail`)
+    expect(cut).toBe('x'.repeat(SESSION_NAME_LENGTH - 1))
+    expect(JSON.stringify(cut)).not.toMatch(/\\ud83c/i)
+    // One that fits whole is kept.
+    const whole = `${'x'.repeat(SESSION_NAME_LENGTH - 2)}\u{1F327}`
+    expect(sessionName(whole)).toBe(whole)
+  })
+
   it('says when a session was saved in as little room as a list row has', () => {
     const now = new Date(2026, 9, 2, 15, 0)
     expect(savedWhen(new Date(2026, 9, 2, 14, 5).toISOString(), now)).toMatch(/05/)
