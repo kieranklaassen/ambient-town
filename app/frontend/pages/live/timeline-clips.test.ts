@@ -868,6 +868,12 @@ describe('duplicateClip', () => {
     expect(duplicateClip(origin).startSec).toBe(LOOP_LENGTH_SEC - 6)
   })
 
+  it('takes a copy that ends a hair past the end of the loop as fitting: beats in seconds leave float dust', () => {
+    // Sixteen bars at 100 bpm are 38.4 s. The two beats before the last two: 36 + 1.2 + 1.2 is 38.400000000000006.
+    const origin = clip({ startSec: 36, durationSec: 1.2 })
+    expect(duplicateClip(origin, 38.4).startSec).toBe(37.2)
+  })
+
   it('goes back to the start of the loop when there is no room after the original', () => {
     const origin = clip({ id: 'a', row: 3, startSec: LOOP_LENGTH_SEC - 8, durationSec: 6 })
     const copy = duplicateClip(origin)

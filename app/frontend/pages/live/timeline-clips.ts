@@ -464,6 +464,7 @@ export function duplicateClip(
   loopLengthSec: number = LOOP_LENGTH_SEC,
 ): SampleRegion {
   const after = clipEndSec(clip)
-  const startSec = after + clip.durationSec <= loopLengthSec ? after : 0
+  // Room up to the very end of the loop is room: the lengths added up can land a hair past it.
+  const startSec = after + clip.durationSec <= loopLengthSec + FIELD_END_SLACK_SEC ? after : 0
   return { ...clip, id: createRegionId(), startSec }
 }
