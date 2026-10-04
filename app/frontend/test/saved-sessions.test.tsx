@@ -3068,6 +3068,40 @@ describe('another session takes the field while a save is out', () => {
     expect(page.arrangement.strokes).toEqual([])
     expect(page.sessions.current).toBeNull()
   })
+
+  it('writes nothing over the saved session when a new one is started before the save has read the field', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    // The person starts a new session while a plug-in is still handing over what it holds.
+    page.beforeSave.mockImplementationOnce(async () => page.sessions.startNew())
+    let said: unknown = null
+    await act(async () => void (await page.sessions.save().catch((error: unknown) => (said = error))))
+    // The new session, which is empty, did not go over the saved one.
+    expect(strokesOf(kept.get(1)!.score)).toEqual(['a'])
+    expect(page.sessions.current).toBeNull()
+    expect(said).toMatchObject({ message: 'The session was not saved: another took its place on the field first.' })
+  })
+
+  it('writes nothing over a session’s file when a new one is started before the save has read the field', async () => {
+    const disk = fakeDisk()
+    const page = setup({ files: disk.files, menu: true })
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile()))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    page.beforeSave.mockImplementationOnce(async () => page.sessions.startNew())
+    let said: unknown = null
+    await act(async () => void (await page.sessions.saveFile().catch((error: unknown) => (said = error))))
+    expect(strokesOf((await readSessionFile(disk.kept.get(PLACE)!)).score)).toEqual(['a'])
+    // The new session is on no file: the next Save does not go over that one either.
+    expect(page.sessions.current).toBeNull()
+    expect(said).toMatchObject({ message: 'The session was not saved: another took its place on the field first.' })
+  })
 })
 
 describe('another session takes the field while a save meets a question', () => {

@@ -102,6 +102,8 @@ export interface NewerSave {
 
 /** What a session that has never been saved is called, in the file it is first saved to. */
 const UNTITLED = 'Untitled'
+/** What a save says when the session it was asked of has left the field before it could be read. */
+const LEFT_BEFORE_SAVING = 'The session was not saved: another took its place on the field first.'
 /** No sound is silent: one list, so that saying so again changes nothing. */
 const NO_SILENT_SOUNDS: readonly SilentSound[] = []
 /** What the person is told of the sounds that could not be read. */
@@ -477,6 +479,9 @@ export function useSavedSessions({
       const field = fieldRef.current
       const saving = asking('saving', async () => {
         await beforeSaveRef.current?.()
+        // Another session took the field while that was waited for: what would be read now is not
+        // the one this save was asked of, and would go over it.
+        if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
         // Read together: edits made while the requests are out are not in it.
         const mark = arrangement.editMark
         const serialized = arrangement.serialize()
@@ -664,13 +669,15 @@ export function useSavedSessions({
     async ({ as = false, account: toAccount = false }: { as?: boolean; account?: boolean } = {}): Promise<SessionFile | null> => {
       const target = requireFiles()
       const current = linkRef.current
+      const field = fieldRef.current
       return asking('saving', async () => {
         await beforeSaveRef.current?.()
+        // Another session took the field while that was waited for: it is not the one whose file this is.
+        if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
         // Read together: edits made while the file is written are not in it.
         const mark = arrangement.editMark
         const serialized = arrangement.serialize()
         const name = current?.name ?? UNTITLED
-        const field = fieldRef.current
         const carried = await carriedForFile(serialized, current?.file ?? null)
         const bytes = await fileBytes(serialized, name, carried.read)
         const written = await target.save({ path: as ? null : (current?.file ?? null), name, bytes })
