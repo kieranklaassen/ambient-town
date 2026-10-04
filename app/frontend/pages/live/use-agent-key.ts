@@ -75,12 +75,15 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent, 
   const [note, setNote] = useState<string | null>(null)
   // Counts the asks: an answer that comes back after a later one was asked is stale.
   const asks = useRef(0)
+  // Counts the sign-outs: what an answer asked before one says of the account is the person who left's.
+  const signOuts = useRef(0)
 
   // `quiet` is for what nobody pressed: it leaves the line under the switch as it is, whatever comes of it.
   const ask = useCallback(
     (request: (agent: DesktopAgent) => Promise<AgentKeyAnswer | null>, quiet = false): Promise<void> => {
       if (!agent) return Promise.resolve()
       const mine = ++asks.current
+      const mineSignOuts = signOuts.current
       setBusy(true)
       if (!quiet) setNote(null)
       return request(agent)
@@ -88,7 +91,7 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent, 
           (answer) => {
             if (mine !== asks.current || !answer) return
             const { refused, failed, accountFailed, ...next } = answer
-            setStatus(next)
+            setStatus(next.account && mineSignOuts !== signOuts.current ? { ...next, account: null } : next)
             if (!quiet) setNote(refusalNote({ refused, failed, accountFailed }))
           },
           () => {
@@ -119,7 +122,9 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent, 
   // What the account kept is nobody's to see once they have signed out, nor the next
   // person's to be shown as theirs while the server is asked about their own.
   useEffect(() => {
-    if (!signedIn) setStatus((held) => (held?.account ? { ...held, account: null } : held))
+    if (signedIn) return
+    signOuts.current += 1
+    setStatus((held) => (held?.account ? { ...held, account: null } : held))
   }, [signedIn])
   const status = useMemo(
     () => (shellStatus && !signedIn && shellStatus.account ? { ...shellStatus, account: null } : shellStatus),

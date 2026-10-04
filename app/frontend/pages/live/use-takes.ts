@@ -70,19 +70,23 @@ export function useTakes(named: readonly number[] = []) {
 
   /** Reads the stored takes into what this tab knows of them: their numbers, and what the list shows. */
   const read = useCallback(
-    (): Promise<void> =>
+    (again = false): Promise<void> =>
       store()
         .then(async (opened) => {
           const listed = (await opened.list()).filter((take) => !deletedRef.current.has(take.id))
-          for (const take of listed) {
-            idsRef.current.add(take.id)
+          // Reading again: a number this tab already holds with nothing behind it (a take the
+          // piece names, one kept for a take from elsewhere) is in use and stays silent. What
+          // another tab recorded under it is its take, not this one's.
+          const free = again ? listed.filter((take) => !idsRef.current.has(take.id)) : listed
+          for (const take of listed) idsRef.current.add(take.id)
+          for (const take of free) {
             // A take recorded while the list was being read is already here.
             if (!summariesRef.current.has(take.id)) summariesRef.current.set(take.id, take)
           }
           if (!opened.persistent) setPersistent(false)
           setTakes((previous) => {
             const fresh = new Set(previous.map((take) => take.id))
-            return [...listed.filter((take) => !fresh.has(take.id)).map(takeItem), ...previous]
+            return [...free.filter((take) => !fresh.has(take.id)).map(takeItem), ...previous]
           })
         })
         .catch(() => {
@@ -108,7 +112,7 @@ export function useTakes(named: readonly number[] = []) {
   useEffect(() => {
     const look = () => {
       if (document.visibilityState === 'hidden') return
-      listedRef.current = (listedRef.current ?? Promise.resolve()).then(read)
+      listedRef.current = (listedRef.current ?? Promise.resolve()).then(() => read(true))
     }
     window.addEventListener('focus', look)
     document.addEventListener('visibilitychange', look)
