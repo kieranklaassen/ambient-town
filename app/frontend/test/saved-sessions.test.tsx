@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { decodeWav, encodeWav, parseScore, type PlanarAudio, type Score } from '@kieranklaassen/live-mix'
 
 import { memoryStorage } from '@/agent/testing'
+import { createArrangementScore } from '@/audio/arrangement-score'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
@@ -3458,5 +3459,102 @@ describe('a session the account has under one name and a file under another', ()
     expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'b'])
     // The account keeps the name it has for it.
     expect(account.kept.get(1)!.name).toBe('Morning')
+  })
+})
+
+describe('a piece the engine cannot play, on a saved session', () => {
+  const PLACE = '/music/Rain study.ambient'
+
+  /**
+   * What the engine does with a document it cannot render, as it is built (`makePlayable` in
+   * `audio/live-engine.ts`): an empty arrangement is loaded in its place, and the piece is kept as text.
+   */
+  const setAside = (arrangement: Arrangement) => act(() => arrangement.document.load(createArrangementScore()))
+
+  it('lets go of the session in the account: Save does not write the empty piece over it', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+    expect(page.sessions.current).toMatchObject({ id: 1, edited: false })
+
+    setAside(page.arrangement)
+    expect(page.arrangement.strokes).toEqual([])
+    // Mod+S, as the page does it for a session of the account.
+    if (page.sessions.current?.id != null) await act(async () => void (await page.sessions.save()))
+    expect(strokesOf(kept.get(1)!.score)).toEqual(['a'])
+    // The field is a piece that is saved nowhere, and Save asks for a name as for any such.
+    expect(page.sessions.current).toBeNull()
+    expect(readSessionLink(page.storage)).toBeNull()
+    expect(page.sessions.unsaved).toBe(false)
+    expect((await refusal(() => page.sessions.save())).message).toBe('Give the session a name to save it under.')
+    expect(strokesOf(kept.get(1)!.score)).toEqual(['a'])
+  })
+
+  it('lets go of the session’s file: Save asks where, and the file stays as it was saved', async () => {
+    const disk = fakeDisk()
+    const page = setup({ files: disk.files })
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile()))
+    expect(page.sessions.current).toMatchObject({ file: PLACE, edited: false })
+
+    setAside(page.arrangement)
+    // Mod+S: the person shuts the dialog, if there is one.
+    await act(async () => void (await page.sessions.saveFile()))
+    expect(strokesOf((await readSessionFile(disk.kept.get(PLACE)!)).score)).toEqual(['a'])
+    expect(disk.state.dialogs).toEqual(['save Untitled', 'save Untitled'])
+    expect(page.sessions.current).toBeNull()
+  })
+
+  it('is not given to the account by itself, where the file has a save the account is owed', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const storage = memoryStorage()
+    const first = setup({ server: account.server, files: disk.files, account: OWNER, storage, menu: true })
+    await settle()
+    act(() => first.arrangement.commit([stroke('a')], 'Paint'))
+    await act(async () => void (await first.sessions.save('Rain study')))
+    disk.pick(PLACE)
+    await act(async () => void (await first.sessions.saveFile()))
+    // The next save reaches the file and not the account.
+    act(() => first.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    account.state.down = true
+    await act(async () => void (await first.sessions.saveFile()))
+    expect(first.sessions.current).toMatchObject({ id: 1, file: PLACE, behind: true, edited: false })
+    first.unmount()
+    cleanup()
+
+    // The app is opened again, on the piece as the browser kept it, and its engine cannot play that piece.
+    const page = setup({
+      server: account.server,
+      files: disk.files,
+      account: OWNER,
+      storage,
+      arrangement: new Arrangement(parseScore(first.arrangement.serialize())),
+      menu: true,
+    })
+    await settle()
+    setAside(page.arrangement)
+    // The account is back: what it is owed is given to it with nobody pressing.
+    account.state.down = false
+    await act(async () => void (await page.sessions.sync({ pull: true })))
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a'])
+    expect(strokesOf((await readSessionFile(disk.kept.get(PLACE)!)).score)).toEqual(['a', 'b'])
+  })
+
+  it('leaves a save that was out when it happened off the field: the session is not linked again', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    // The engine is built, and sets the piece aside, while the first save is on its way.
+    const save = server.save.bind(server)
+    vi.spyOn(server, 'save').mockImplementationOnce(async (draft) => {
+      page.arrangement.document.load(createArrangementScore())
+      return save(draft)
+    })
+    await act(async () => void (await page.sessions.save('Rain study')))
+    expect(strokesOf(kept.get(1)!.score)).toEqual(['a'])
+    expect(page.sessions.current).toBeNull()
   })
 })
