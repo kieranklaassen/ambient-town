@@ -156,4 +156,19 @@ describe('kit themes behind the schemes', () => {
     expect(lit).toMatch(/background: var\(--lm-accent\);/)
     expect(lit).toMatch(/color: var\(--lm-bg\);/)
   })
+
+  it("stands a stroke's name over the name of the line drawn on it, which the kit orders the other way", () => {
+    // The kit gives neither a place in the stack, so the later of the two, the line's, is drawn on top where they meet.
+    const kitTags = block('.lm-stroke__tag,\n.lm-stroke__automation-label', kitCss)
+    expect(kitTags).toMatch(/position: absolute;/)
+    expect(kitTags).not.toMatch(/z-index/)
+    expect(/\n {2}\.lm-stroke__tag \{([^}]*)\}/.exec(css)?.[1]).toMatch(/z-index: 1;/)
+  })
+
+  it('holds the name of what is loaded to what leaves its channel room, and no shorter', () => {
+    // "on Strokes" is 40px at its 9px and the line has two gaps of 4px between the name and it.
+    expect(/\n {2}\.al-row__line--yields > \.al-list__name \{([^}]*)\}/.exec(css)?.[1]).toMatch(
+      /max-inline-size: min\(70%, 100% - 48px\);/,
+    )
+  })
 })
