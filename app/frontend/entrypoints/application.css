@@ -2115,6 +2115,14 @@
     flex-shrink: 0;
   }
 
+  /* The channel is not carried off with that text: a wrap takes whatever does
+     not fit, and on a narrow line the name's seven tenths and the channel
+     together are wider than the line. The name is held to what leaves room
+     for "on Strokes", the longest of the channels, and the two gaps. */
+  .al-row__line--yields > .al-list__name {
+    max-inline-size: min(70%, 100% - 56px);
+  }
+
   /* One effect of a chain, named on its row; the arrow between two is the
      chain's own, drawn narrower than in the bottom bar. */
   .al-step {

@@ -299,6 +299,8 @@ function ListRow<T extends Patch>({
   const tall = steps !== undefined && steps.length > 1
   // A chain of one effect names it beside its own name, and under it where the list is too narrow for both.
   const lone = steps !== undefined && steps.length === 1
+  // A loaded row says which channel it is on, with the dim text beside it: that text gives way whole where the three do not fit.
+  const yields = Boolean(where && detail && !steps)
   return (
     <li
       aria-current={where ? 'true' : undefined}
@@ -391,9 +393,10 @@ function ListRow<T extends Patch>({
           ),
         )}
       >
-        <span className={`flex min-h-[19px] w-full flex-1 items-center gap-x-1 pr-1.5 ${nested ? 'pl-8' : rowsUnder > 0 ? 'pl-0.5' : 'pl-1.5'} ${lone ? 'al-row__line--wraps' : where && detail && !steps ? 'al-row__line--yields' : ''}`}>
-          {/* A name leaves room for the dim text beside it. A chain has none there, so its name has the line. */}
-          <span className={`al-list__name truncate ${steps ? 'min-w-0' : 'max-w-[70%] shrink-0'}`}>
+        <span className={`flex min-h-[19px] w-full flex-1 items-center gap-x-1 pr-1.5 ${nested ? 'pl-8' : rowsUnder > 0 ? 'pl-0.5' : 'pl-1.5'} ${lone ? 'al-row__line--wraps' : yields ? 'al-row__line--yields' : ''}`}>
+          {/* A name leaves room for the dim text beside it. A chain has none there, so its name has the line. Where that
+              text gives way whole, the rule holds the name to what leaves the channel its place beside it as well. */}
+          <span className={`al-list__name truncate ${steps ? 'min-w-0' : yields ? 'shrink-0' : 'max-w-[70%] shrink-0'}`}>
             <Matched text={patch.name} query={filter} />
           </span>
           <span className="min-w-0 flex-1" />
