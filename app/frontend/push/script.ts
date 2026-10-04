@@ -541,7 +541,10 @@ export class PushScript {
     const strokes = arrangement.strokes
     const cell = fieldCell(row, column, LOOP_LENGTH_SEC)
     if (this.shift) {
-      page.seek(snapSec(cell.startSec))
+      // On the beat, where the pad has one. A pad of half a beat (a piece of one bar) can have none:
+      // the nearest is the one after it, and the playhead goes to the pad's own start.
+      const beat = snapSec(cell.startSec)
+      page.seek(beat < cell.endSec - 1e-6 ? beat : cell.startSec)
       return
     }
     const under = strokesUnder(strokes, cell)
@@ -580,7 +583,11 @@ export class PushScript {
     }
     // The brush, a column long, in the rows the pad stands for; on the beat, like a stroke drawn with the grid on.
     const rows = clampRows(state.brushRows)
-    const startSec = Math.min(snapSec(cell.startSec), LOOP_LENGTH_SEC - BEAT_SEC)
+    // In a piece of one bar a pad is half a beat, and the beat nearest its start can be the one after it:
+    // the stroke goes on the beat the pad is in, so it lies under the pad that was pressed.
+    const nearest = snapSec(cell.startSec)
+    const beatSec = nearest < cell.endSec - 1e-6 ? nearest : nearest - BEAT_SEC
+    const startSec = Math.min(beatSec, LOOP_LENGTH_SEC - BEAT_SEC)
     const endSec = Math.min(LOOP_LENGTH_SEC, Math.max(startSec + BEAT_SEC, snapSec(cell.endSec)))
     const sourceDurationSec = state.sampleInfo.get(brush.id)?.durationSec
     const region = createSampleRegion({
