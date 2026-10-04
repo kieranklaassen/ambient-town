@@ -442,6 +442,22 @@ describe('save_preset', () => {
     expect(ids(await ok(host, 'list_patches', { made: true }))).toHaveLength(3)
   })
 
+  it('gives two patches of one name saved at once an id each', async () => {
+    const host = createTestHost()
+    const saved = await Promise.all([
+      ok(host, 'save_preset', WARM_SINE),
+      ok(host, 'save_preset', { ...WARM_SINE, description: 'The second of the two.' }),
+      ok(host, 'save_chain', { ...DUB_WASH, name: 'Warm sine' }),
+    ])
+    // Each was tried while the others were, and none has taken another's place or its id.
+    expect(saved.map((patch) => patch.patchId)).toEqual(['made-warm-sine', 'made-warm-sine-2', 'made-warm-sine-3'])
+    expect(host.made.snapshot.presets.map((patch) => patch.description)).toEqual(['A sine with a quiet echo.', 'The second of the two.'])
+    expect(host.made.snapshot.chains.map((patch) => patch.id)).toEqual(['made-warm-sine-3'])
+    // Deleting one leaves the others.
+    await ok(host, 'delete_patch', { patchId: 'made-warm-sine' })
+    expect(ids(await ok(host, 'list_patches', { made: true }))).toEqual(['made-warm-sine-2', 'made-warm-sine-3'])
+  })
+
   it('replaces a made preset when given its id, and keeps its category unless told', async () => {
     const host = createTestHost()
     await ok(host, 'save_preset', { ...WARM_SINE, category: 'drone' })

@@ -101,6 +101,11 @@ function saveId(host: AgentHost, type: 'preset' | 'chain', id: string | undefine
   return id
 }
 
+/** A new patch under an id that is still free now it has been tried: another of its name may have been kept in that time. */
+function underFreeId<T extends Patch>(host: AgentHost, type: 'preset' | 'chain', id: string | undefined, patch: T): T {
+  return id === undefined ? { ...patch, id: saveId(host, type, undefined, patch.name) } : patch
+}
+
 /** Refuses a save over a made patch that was deleted while the save was tried: keeping it would bring that patch back. */
 function stillToReplace(host: AgentHost, type: 'preset' | 'chain', id: string | undefined): void {
   if (id === undefined) return
@@ -515,7 +520,7 @@ export const patchTools: AgentTool[] = [
       if (findDeviceDescriptor(host, instrument.deviceId).category !== 'instrument') {
         fail(`"${instrument.deviceId}" is an effect. A preset needs an instrument; an effects-only patch is saved with save_chain.`)
       }
-      const patch = checkedPatch(host, {
+      const tried = checkedPatch(host, {
         id: saveId(host, 'preset', args.id, args.name),
         name: args.name,
         category: args.category ?? (args.id ? host.made.preset(args.id)?.category : undefined) ?? 'pad',
@@ -523,8 +528,9 @@ export const patchTools: AgentTool[] = [
         instrument,
         effects: effects ?? [],
       })
-      const measured = await measuredToKeep(host, patch, 'preset', args.soundId)
+      const measured = await measuredToKeep(host, tried, 'preset', args.soundId)
       stillToReplace(host, 'preset', args.id)
+      const patch = underFreeId(host, 'preset', args.id, tried)
       host.made.savePatch(patch)
       host.showBrowser({ mode: 'presets' })
       await host.settle()
@@ -572,15 +578,16 @@ export const patchTools: AgentTool[] = [
         effects = target.host.inserts.slice(target.pinned).map(capturePatchDevice)
         if (effects.length === 0) fail(`The ${args.channel} channel has no effects to capture.`)
       }
-      const patch = checkedPatch(host, {
+      const tried = checkedPatch(host, {
         id: saveId(host, 'chain', args.id, args.name),
         name: args.name,
         category: args.category ?? (args.id ? host.made.chain(args.id)?.category : undefined) ?? 'space',
         description: args.description ?? (args.id ? host.made.chain(args.id)?.description : undefined) ?? '',
         effects,
       })
-      const measured = await measuredToKeep(host, patch, 'chain')
+      const measured = await measuredToKeep(host, tried, 'chain')
       stillToReplace(host, 'chain', args.id)
+      const patch = underFreeId(host, 'chain', args.id, tried)
       host.made.savePatch(patch)
       host.showBrowser({ mode: 'chains' })
       await host.settle()
