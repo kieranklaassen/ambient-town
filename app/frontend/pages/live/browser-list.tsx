@@ -50,6 +50,8 @@ export function PlayCell({ playing, rendering = false, disabled, onClick, label,
       title={title}
       className={`al-cell w-5 px-0 ${playing ? 'al-cell--on' : 'border-al-line'}`}
       data-testid={testId}
+      // Return on it is the row's, as on the row's name: Space is the key that plays and stops.
+      data-row-play=""
       data-state={rendering ? 'rendering' : playing ? 'playing' : 'idle'}
       {...infoProps(playing || rendering ? 'Stop' : 'Play', info)}
     >
@@ -161,14 +163,17 @@ interface SearchRowProps extends PreviewModeProps {
   countTestId: string
   /** What the search looks through, for the info view. */
   info: string
+  /** Return or Down in the field: the keys go to the list under it, on a row of what it shows. Left out, the two keys do nothing here. */
+  onInto?: () => void
 }
 
 /**
  * The search field that heads a list: a magnifier, the field, then once
  * something is typed how many rows it found and the cell that clears it, and
- * the Preview cell last. Escape in the field clears it too.
+ * the Preview cell last. Escape in the field clears it too, and Return or
+ * Down hands the keys to the list.
  */
-export function SearchRow({ value, onChange, placeholder, shown, total, label, testId, countTestId, info, previewMode = false, onPreviewModeChange }: SearchRowProps) {
+export function SearchRow({ value, onChange, placeholder, shown, total, label, testId, countTestId, info, onInto, previewMode = false, onPreviewModeChange }: SearchRowProps) {
   const typed = value !== ''
   return (
     <div className="al-search flex h-5 shrink-0 border-b border-al-border bg-al-sunken" role="search">
@@ -184,11 +189,13 @@ export function SearchRow({ value, onChange, placeholder, shown, total, label, t
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key !== 'Escape' || !typed) return
+          const into = onInto && (event.key === 'Enter' || event.key === 'ArrowDown') && !event.nativeEvent.isComposing
+          if (!into && (event.key !== 'Escape' || !typed)) return
           // Escape empties the field and stays in it; the page's own shortcuts do not see it.
           event.preventDefault()
           event.stopPropagation()
-          onChange('')
+          if (into) onInto()
+          else onChange('')
         }}
         placeholder={placeholder}
         title={`${label}: a word finds it by name, kind or what it is made of. Escape clears.`}
@@ -197,7 +204,7 @@ export function SearchRow({ value, onChange, placeholder, shown, total, label, t
         autoComplete="off"
         spellCheck={false}
         data-testid={testId}
-        {...infoProps('Search', infoText(info, typed && 'Escape empties it.', keyLine('browser.focusFilter')))}
+        {...infoProps('Search', infoText(info, [onInto && 'Return or Down goes on into the list, where Return puts the picked row to use.', typed && 'Escape empties it.'].filter(Boolean).join(' '), keyLine('browser.focusFilter')))}
       />
       {typed && (
         <>
@@ -524,16 +531,23 @@ interface ListKeysInput<T> {
   onMove: (row: T) => void
   /** Space: stop what sounds, or start the row's preview. No row when the list is empty: there is still something to stop. */
   onToggle: (row: T | undefined) => void
-  /** Return: the row put to use, a preset or a chain loaded, a sample laid on the field. Left out, Return does nothing. */
-  onEnter?: (row: T) => void
+  /**
+   * Return: a row put to use, a preset or a chain loaded, a sample laid on
+   * the field. It is the picked row, or with the focus on a play cell that
+   * cell's own row (`own`). No row when the picked one is not on show (its
+   * group is folded, a search left it out): the list knows what it picked.
+   * Left out, Return does nothing.
+   */
+  onEnter?: (row: T | undefined, own: boolean) => void
 }
 
 /**
  * A list's own keys while it has the focus: up and down walk the rows, each
  * picked as it is landed on (so with Preview on it is heard), Space starts and
  * stops the picked row's preview, Return puts the picked row to use. A
- * click anywhere in the list gives it the focus. The keys it takes stop here:
- * Space elsewhere is the transport's, and the arrows nudge a stroke.
+ * click anywhere in the list gives it the focus, and `focus` gives it from
+ * outside (the search field, a cell of the footer). The keys it takes stop
+ * here: Space elsewhere is the transport's, and the arrows nudge a stroke.
  */
 export function useListKeys<T>({ container, rows, keyOf, current, onMove, onToggle, onEnter }: ListKeysInput<T>) {
   // Only a move by key brings the row into view: a click is already on it.
@@ -552,8 +566,10 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onTogg
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
     // A cell reached with Tab keeps its own Space and Return; the row's own
     // name is not such a cell: on it the two mean what they mean on the list.
+    // A play cell keeps its Space, and its Return is the row's: Space hears, Return uses.
     const target = event.target as HTMLElement
     const onControl = target !== event.currentTarget && !target.hasAttribute('data-row-name')
+    const onPlay = target.hasAttribute('data-row-play')
     const at = rows.findIndex((row) => keyOf(row) === current)
     const take = () => {
       event.preventDefault()
@@ -573,18 +589,27 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onTogg
     } else if (event.key === ' ') {
       take()
       if (!event.repeat) onToggle(rows[Math.max(at, 0)])
-    } else if (event.key === 'Enter' && !onControl && onEnter && at >= 0) {
+    } else if (event.key === 'Enter' && (!onControl || onPlay) && onEnter) {
       take()
       // A key held down is one Return: a sample is laid once, not once for every repeat.
-      if (!event.repeat) onEnter(rows[at])
+      if (event.repeat) return
+      const key = onPlay ? target.closest<HTMLElement>('[data-row-key]')?.dataset.rowKey : undefined
+      const own = key === undefined ? undefined : rows.find((row) => keyOf(row) === key)
+      onEnter(own ?? rows[at], own !== undefined)
     }
   }
 
+  const focus = () => container.current?.focus({ preventScroll: true })
   return {
-    tabIndex: 0,
-    onKeyDown,
-    // After a click on a row or a cell in it the keys are the list's. Taken on
-    // the way down: the play cell and the star keep their clicks from the row.
-    onClickCapture: () => container.current?.focus({ preventScroll: true }),
+    /** What goes on the list's element. */
+    props: {
+      tabIndex: 0,
+      onKeyDown,
+      // After a click on a row or a cell in it the keys are the list's. Taken on
+      // the way down: the play cell and the star keep their clicks from the row.
+      onClickCapture: focus,
+    },
+    /** Hands the list the keys from outside it. */
+    focus,
   }
 }

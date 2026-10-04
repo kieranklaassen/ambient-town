@@ -285,7 +285,9 @@ function ListRow<T extends Patch>({
               : playing
                 ? 'Stops the preview. Nothing else changes.'
                 : infoText(
-                    `Plays this ${noun} beside what you have, without loading it: nothing in the session changes.`,
+                    `Plays this ${noun} beside what you have, without loading it: nothing in the session changes. It picks the row too${
+                      loadable ? ', so Return then loads what you are hearing' : ''
+                    }.`,
                     auditionInfo,
                   )
         }
@@ -595,10 +597,19 @@ export default function PatchBrowser<T extends Patch>({
       setPickedId(entry.row.patch.id)
       onPreview(entry.row.patch)
     },
-    onEnter: ({ row: { patch } }) => {
-      if (loadable) load(patch)
+    // A play cell's own row, else the picked one, on show or not: its group may be folded, and the footer still has it.
+    onEnter: (entry, own) => {
+      const patch = own && entry ? entry.row.patch : picked?.patch
+      if (!loadable || !patch) return
+      setPickedId(patch.id)
+      load(patch)
     },
   })
+  // From the search field into the list: the keys are the list's, on the picked row where the search left it in, else on the best match.
+  function intoList() {
+    listKeys.focus()
+    if (walkable.length > 0 && !walkable.some((entry) => entry.row.patch.id === pickedId)) pick(walkable[0].row.patch)
+  }
 
   const chips: ScopeChip[] = [
     ...(context
@@ -612,7 +623,11 @@ export default function PatchBrowser<T extends Patch>({
   // What the rows call, kept in one place that outlives every draw of the list.
   const acts = useRef<RowActs<T>>(null as never)
   acts.current = {
-    preview: onPreview,
+    // What is heard is what is picked: Return then loads it, and the footer says what it is.
+    preview: (patch) => {
+      setPickedId(patch.id)
+      onPreview(patch)
+    },
     stopPreview: onStopPreview,
     pick,
     load,
@@ -665,6 +680,7 @@ export default function PatchBrowser<T extends Patch>({
         testId="patch-filter"
         countTestId="patch-count"
         info={`Finds the ${plural} that have every word you type in their name, their kind or what they are made of. The best match comes first, in one list.`}
+        onInto={intoList}
         previewMode={previewMode}
         onPreviewModeChange={onPreviewModeChange}
       />
@@ -701,7 +717,7 @@ export default function PatchBrowser<T extends Patch>({
       )}
       <div
         ref={list}
-        {...listKeys}
+        {...listKeys.props}
         aria-label={`The ${plural}: up and down pick, Space plays and stops, Return loads`}
         className="al-list relative min-h-0 flex-1 overflow-y-auto bg-al-sunken"
         data-testid={`${noun}-list`}
@@ -710,7 +726,7 @@ export default function PatchBrowser<T extends Patch>({
           `${rowTitle}s`,
           infoText(
             `The ${plural} the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row, Space plays and stops it.`,
-            `${keysLine('Enter')} It loads the picked ${noun}.`,
+            `${keysLine('Enter')} It loads the picked ${noun}: the row you clicked or are hearing.`,
           ),
         )}
       >
@@ -842,7 +858,12 @@ export default function PatchBrowser<T extends Patch>({
               <button
                 type="button"
                 disabled={!enabled}
-                onClick={() => (sounding(picked.patch.id) ? onStopPreview() : onPreview(picked.patch))}
+                onClick={() => {
+                  if (sounding(picked.patch.id)) onStopPreview()
+                  else onPreview(picked.patch)
+                  // The keys go back to the list: Return loads what is being heard, and does not press this again.
+                  listKeys.focus()
+                }}
                 title="Hear it first: plays beside what you have, changes nothing"
                 className="al-cell w-20"
                 data-testid={`${noun}-audition`}
@@ -850,7 +871,7 @@ export default function PatchBrowser<T extends Patch>({
                   sounding(picked.patch.id) ? 'Stop' : 'Audition',
                   auditionText(
                     picked.patch.id,
-                    `Plays the picked ${noun} before you load it, as the play cell on its row does.`,
+                    `Plays the picked ${noun} before you load it, as the play cell on its row does.${loadable ? ' Return then loads it.' : ''}`,
                   ),
                 )}
               >

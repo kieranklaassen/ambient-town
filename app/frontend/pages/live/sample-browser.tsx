@@ -1,5 +1,5 @@
 import { router, useForm } from '@inertiajs/react'
-import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
@@ -324,6 +324,9 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   ]
   // The rows as they stand on screen, for the arrow keys: a folded kind's are passed over.
   const walkable = groups ? groups.flatMap((group) => (folded.has(group.kind) ? [] : group.rows)) : visible
+  // The row whose play cell was pressed last, while the brush stays what it was: Return is for the sound being heard. Any pick of a brush lets it go.
+  const [heardId, setHeardId] = useState<number | null>(null)
+  useEffect(() => setHeardId(null), [brushSampleId, tab])
   const listKeys = useListKeys({
     container: list,
     rows: walkable,
@@ -339,9 +342,20 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       if (brushSampleId !== sample.id) onPickBrush(sample)
       onPlay(sample)
     },
-    // One that could not be read has nothing to lay.
-    onEnter: onLayAcross && ((sample) => { if (!sampleFaults.has(sample.id)) { prefs.noteRecent(sampleKey(sample.id, sample.name)); onLayAcross(sample) } }),
+    // The row of the play cell the focus is on, else the sound last heard from its play cell, else the brush. One that could not be read has nothing to lay.
+    onEnter: onLayAcross && ((picked, own) => {
+      const sample = (own ? undefined : activeList.find((entry) => entry.id === heardId)) ?? picked
+      if (!sample || sampleFaults.has(sample.id)) return
+      prefs.noteRecent(sampleKey(sample.id, sample.name))
+      onLayAcross(sample)
+    }),
   })
+  // From the search field into the list: the keys are the list's, on the brush where the search left it in, else on the best match.
+  function intoList() {
+    listKeys.focus()
+    const first = walkable[0]
+    if (first && !walkable.some((sample) => sample.id === brushSampleId)) { onPickBrush(first); if (previewMode && enabled) onPlay(first) }
+  }
   // The row painting is done with, when this list has it: the footer says what it is.
   const brush = brushSampleId === null ? undefined : activeList.find((sample) => sample.id === brushSampleId)
 
@@ -426,7 +440,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         onPointerDown={(event) => { if (event.button === 0 && !(event.target as HTMLElement).closest('button')) onGrab?.(sample) }}
         onDragStart={(event) => onDragStart(event, sample)}
         onDragEnd={() => onDragChange?.(null)}
-        onClick={() => { prefs.noteRecent(sampleKey(sample.id, sample.name)); onPickBrush(sample); if (previewMode && enabled) onPlay(sample) }}
+        onClick={() => { setHeardId(null); prefs.noteRecent(sampleKey(sample.id, sample.name)); onPickBrush(sample); if (previewMode && enabled) onPlay(sample) }}
         // On the row itself, not on one of its buttons: the click before it made the sound the brush.
         onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) onOpenChain?.(sample) }}
         aria-current={isBrush ? 'true' : undefined}
@@ -440,7 +454,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
           : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onLayAcross ? ' Return lays it across the whole piece, on the first rows free the whole way; with none free it lays nothing.' : ''}${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}`, marks && `On the row: ${marks}.`)))}
       >
-        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else onPlay(sample) }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : 'Plays this sound once without making it the brush. Anything else being auditioned stops.'} />
+        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else { setHeardId(sample.id); onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once without making it the brush. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece, and makes it the brush.' : ''}`} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
           {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
           <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`}><Matched text={sample.name} query={filter} /></span>
@@ -558,12 +572,12 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           {localError && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{localError}</p>}
         </div>
       )}
-      <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of. Folded groups open while something is typed." previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
+      <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of. Folded groups open while something is typed." onInto={intoList} previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
       <ScopeChips chips={chips} value={scope} onChange={setChosen} label="Which samples show" testId="sample-scope" />
       {kinds && kinds.length > 1 && (
         <KindCells kinds={kinds.map((group) => ({ key: group.kind, label: group.label, count: scoped.filter((sample) => kindOf(sample) === group.kind).length }))} value={narrowed} onChange={(key) => setKind(key as SoundKind | null)} label="Kinds of samples" testId="sample-kinds" cellTestId={(key) => `sample-kind-${key}`} />
       )}
-      <div ref={list} {...listKeys} aria-label={`The samples: up and down pick, Space plays and stops${onLayAcross ? ', Return lays the picked one across the piece' : ''}`} className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', `The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space plays and stops it${onLayAcross ? ', Return lays it across the whole piece on the first free rows, or nothing when none are free' : ''}.`)}>
+      <div ref={list} {...listKeys.props} aria-label={`The samples: up and down pick, Space plays and stops${onLayAcross ? ', Return lays the picked one across the piece' : ''}`} className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', `The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space plays and stops it${onLayAcross ? ', Return lays it across the whole piece on the first free rows, or nothing when none are free' : ''}.`)}>
         {visible.length === 0 ? (
           <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : EMPTY_LIST_INFO[tab]) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (tab === 'made' ? emptyMadeHint(madeWays) : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
         ) : (

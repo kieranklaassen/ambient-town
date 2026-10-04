@@ -98,7 +98,8 @@ interface PickerPanelProps {
  * The panel: a dialog rendered into the themed shell (the bar clips what
  * hangs out of it), fixed above the bar. Escape and a press outside close
  * it; the arrows and return are the picker's, wherever in the panel the
- * focus is, and a letter typed anywhere goes to the search field.
+ * focus is (a chip or a star keeps its own return, a play cell does not),
+ * and a letter typed anywhere goes to the search field.
  */
 export function PickerPanel({
   open,
@@ -187,7 +188,8 @@ export function PickerPanel({
     // The page's own keys (space, delete, the note keys) are not for a panel that is open.
     event.stopPropagation()
     const target = event.target as HTMLElement
-    const onButton = target.closest('button') !== null
+    // A play cell is a button whose Return is the picker's: Space plays and stops, Return loads what is heard.
+    const onButton = target.closest('button') !== null && target.closest('[data-row-play]') === null
     switch (event.key) {
       case 'Escape':
         event.preventDefault()

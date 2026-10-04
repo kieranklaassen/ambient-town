@@ -672,7 +672,13 @@ function LoadedBlock({
           <PlayCell
             playing={playing || rendering}
             rendering={rendering}
-            onClick={() => (playing || rendering ? preview.stop() : preview.play(devicePresetPatch(instrument, preset)))}
+            onClick={() => {
+              if (playing || rendering) return preview.stop()
+              // The cursor goes to what is heard: Return then loads it.
+              setPresetCursor(presetRowKey(row))
+              setPane('right')
+              preview.play(devicePresetPatch(instrument, preset))
+            }}
             label={playing || rendering ? `Stop ${preset}` : `Play ${preset}`}
             title={
               playing || rendering
@@ -685,7 +691,7 @@ function LoadedBlock({
                 ? 'Calls the preview off while it is still being rendered.'
                 : playing
                   ? 'Stops the preview. Nothing else changes.'
-                  : `Plays a short phrase on ${instrument.name} with ${preset}, without loading it: what ${channelLabel} plays stays as it is.`
+                  : `Plays a short phrase on ${instrument.name} with ${preset}, without loading it: what ${channelLabel} plays stays as it is. The cursor goes to the row, so Return then loads what you are hearing.`
             }
           />
         )}

@@ -417,11 +417,12 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                   <PlayCell
                     playing={playing || rendering}
                     rendering={rendering}
-                    onClick={() =>
-                      playing || rendering
-                        ? preview.stop()
-                        : preview.play(effectPresetPatch({ id: device.id, name }, preset))
-                    }
+                    onClick={() => {
+                      if (playing || rendering) return preview.stop()
+                      // The cursor goes to what is heard: Return then loads it.
+                      setCursor(preset)
+                      preview.play(effectPresetPatch({ id: device.id, name }, preset))
+                    }}
                     label={playing || rendering ? `Stop ${preset}` : `Play ${preset}`}
                     title={playing || rendering ? 'Stop' : `Hear ${name} on ${preset} for a few seconds, without loading it`}
                     testId={`${testId}-play-${slug}`}
@@ -430,7 +431,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                         ? 'Calls the preview off while it is still being rendered.'
                         : playing
                           ? 'Stops the preview. Nothing else changes.'
-                          : `Plays a few seconds through ${name} on ${preset} beside the session, without loading it: on the picked sound in the Strokes channel, else on a dry electric piano.`
+                          : `Plays a few seconds through ${name} on ${preset} beside the session, without loading it: on the picked sound in the Strokes channel, else on a dry electric piano. The cursor goes to the row, so Return then loads what you are hearing.`
                     }
                   />
                 )}

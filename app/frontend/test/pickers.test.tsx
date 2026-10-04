@@ -730,6 +730,29 @@ describe('Adding an effect on one of its presets', () => {
     fireEvent.click(screen.getByTestId('pick-row-repeat'))
     expect(screen.queryByTestId('pick-preset-play')).toBeNull()
   })
+
+  it('adds the effect on the preset being heard when return is pressed on its play cell', async () => {
+    const { live, ctx } = await withEffects()
+    registerFake(live, ctx, 'tape-echo', 'Tape Echo', 'delay', { presets: { Slap: { amount: 0.2 } } })
+    const preview: EffectPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    render(<Chain live={live} channel="input" preview={preview} />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    fireEvent.click(screen.getByTestId('pick-row-tape-echo'))
+    fireEvent.click(screen.getByTestId('pick-preset-slap'))
+    const play = screen.getByTestId('pick-preset-play')
+    // A press with the mouse leaves the focus on the cell.
+    play.focus()
+    fireEvent.click(play)
+    expect(preview.play).toHaveBeenCalledTimes(1)
+    // Return is the picker's there, not a second press of the cell.
+    await act(async () => {
+      expect(fireEvent.keyDown(play, { key: 'Enter' })).toBe(false)
+    })
+    expect(preview.play).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(mic(live).map((d) => d.id)).toEqual(['tape-echo']))
+    expect(mic(live)[0].getParam('amount')).toBeCloseTo(0.2)
+    expect(screen.queryByTestId('input-chain-add-panel')).toBeNull()
+  })
 })
 
 describe('The preset cell on an effect', () => {
@@ -914,6 +937,39 @@ describe('The preset cell on an effect', () => {
       fireEvent.doubleClick(screen.getByTestId(`${cell}-row-slap`))
     })
     expect(preview.stop).toHaveBeenCalledTimes(2)
+  })
+
+  it('puts the cursor on the preset whose play cell is pressed, and return there loads what is heard', async () => {
+    const preview: EffectPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    const { live } = await withEffectOnMic(preview, 'tape-echo')
+    const cell = 'input-chain-device-0-presets'
+    fireEvent.click(screen.getByTestId(`${cell}-name`))
+    expect(screen.getByTestId(`${cell}-row-dub`).getAttribute('aria-selected')).toBe('false')
+    const play = screen.getByTestId(`${cell}-play-dub`)
+    play.focus()
+    fireEvent.click(play)
+    expect(screen.getByTestId(`${cell}-row-dub`).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId(`${cell}-action`).textContent).toBe('Load Dub')
+    expect(amountOf(live)).toBeCloseTo(0.5)
+    // Return on the cell is the list's: it loads, and does not press the cell a second time.
+    vi.mocked(preview.stop).mockClear()
+    await act(async () => {
+      expect(fireEvent.keyDown(play, { key: 'Enter' })).toBe(false)
+    })
+    await waitFor(() => expect(amountOf(live)).toBeCloseTo(0.8))
+    expect(preview.play).toHaveBeenCalledTimes(1)
+    expect(preview.stop).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId(`${cell}-picker`)).toBeNull()
+    expect(label()).toBe('Dub')
+  })
+
+  it('leaves return on a star or a chip of the list to that cell', async () => {
+    const { live } = await withEffectOnMic()
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    expect(fireEvent.keyDown(screen.getByTestId(`${CELL}-star-dub`), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(screen.getByTestId(`${CELL}-filter-starred`), { key: 'Enter' })).toBe(true)
+    expect(amountOf(live)).toBeCloseTo(0.5)
+    expect(screen.getByTestId(`${CELL}-picker`)).toBeTruthy()
   })
 
   it('has no play cells where there is no preview, or for an effect a preview cannot render', async () => {
@@ -1191,6 +1247,26 @@ describe('The instrument and preset picker', () => {
     expect(screen.getByTestId('preset-play-pad-loud').getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(screen.getByTestId('preset-play-pad-loud'))
     expect(preview.stop).toHaveBeenCalled()
+  })
+
+  it('puts the cursor on the preset whose play cell is pressed, and return there loads what is heard', async () => {
+    const { live } = await withInstruments()
+    const preview: PresetPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    render(<Keys live={live} preview={preview} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    const play = screen.getByTestId('preset-play-pad-loud')
+    play.focus()
+    fireEvent.click(play)
+    expect(screen.getByTestId('preset-row-pad-loud').getAttribute('aria-selected')).toBe('true')
+    expect(amount(live)).toBeCloseTo(0.5)
+    await act(async () => {
+      expect(fireEvent.keyDown(play, { key: 'Enter' })).toBe(false)
+    })
+    // The preset is on, the preview is stopped and the panel is closed; the cell was not pressed again.
+    await waitFor(() => expect(amount(live)).toBeCloseTo(0.9))
+    expect(preview.play).toHaveBeenCalledTimes(1)
+    expect(preview.stop).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('sound-picker')).toBeNull()
   })
 
   it('stops the preview when an instrument or a preset is loaded', async () => {
