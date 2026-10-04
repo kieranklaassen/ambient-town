@@ -186,6 +186,19 @@ Not a figure but a check on what the speed work leaves out: zoomed in, only the 
 PERF_DIST=<build> node script/perf/bare-frames.mjs
 ```
 
+## zoom-place.mjs
+
+Another check, on what a faster zoom must still do: keep the place it is made at. Ctrl and the wheel keep what is under the pointer there; two fingers keep what was between them between them. On a piece of 128 s, stopped, it turns the wheel in from the whole loop to the most zoom with the pointer at three places in the pane (a step a frame, then sixty steps a second whether or not the page has answered), once more with the pointer moved to another place halfway, and spreads two fingers on a spot and while both move along. On every frame it looks up where the place has gone, and ends with an error if that was ever more than `PERF_PLACE_PX` (2) from where it should be.
+
+```sh
+PERF_DIST=<build> node script/perf/zoom-place.mjs
+PERF_SCALE=2 PERF_DIST=<build> node script/perf/zoom-place.mjs   # a screen of two pixels to the point scrolls by halves
+```
+
+The scroll is whole pixels, so a place read back from it is up to half a pixel out, and a zoom makes that as many times more: sixty-six wheel steps that each read the place anew ended 42 to 69 px off it. The timeline keeps the place a step held and the next step uses it. The check knows its place the same way: read off the page once, at a zoom of 1 with nothing scrolled, and counted on from there when the pointer moves.
+
+A zoom out is not held to it: the loop's start or end comes to the edge of the pane, and the place cannot stay.
+
 ## What it is not
 
 Headless Chromium paints in software, and its audio thread has no real-time priority on a shared machine. The figures say whether one build is faster than another on the machine that ran both. They are not what a laptop reads: expect a laptop to be several times faster on every line.
