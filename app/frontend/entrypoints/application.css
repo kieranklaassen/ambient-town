@@ -2704,6 +2704,29 @@
   stays whole and the preset cell keeps the room the name leaves it.
 */
 
+/*
+  A phone's panel is as wide as the window, and at 320 that is less than the
+  five chips of the instrument list take: Starred was cut by the panel's
+  edge. In a panel that narrow a chip row too full breaks into a second, as
+  the kinds do. Each row of it is a cell high, and the line between two is
+  drawn on the row's own ground, where a row of one line has its border, so
+  a row that fits is as it was. Unlayered: the row is written with utilities
+  that would decide over these.
+*/
+@container (max-width: 479px) {
+  .al-pick [role='group']:not(.al-pick-chips--kinds):has(.al-pick-chip) {
+    flex-wrap: wrap;
+    row-gap: 1px;
+    block-size: auto;
+    min-block-size: 20px;
+    background: linear-gradient(var(--lm-border), var(--lm-border)) 0 19px / 100% 1px no-repeat;
+  }
+
+  .al-pick [role='group']:not(.al-pick-chips--kinds) > .al-pick-chip {
+    block-size: 19px;
+  }
+}
+
 /* ---- end of the pickers ---- */
 
 /*
@@ -3128,6 +3151,43 @@
 
 .al-browser > .al-browser__list-head + .al-list {
   margin-block-start: 0;
+}
+
+/*
+  The browser as a drawer, on a phone. An open bottom bar can leave it less
+  height than its own parts take: the list was then left no row at all, and
+  the foot's action ran on under the bar. Here the drawer scrolls as one,
+  and the list keeps four rows: a group's head and three rows of it.
+*/
+.al-browser.al-drawer {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.al-browser.al-drawer > .al-list {
+  min-block-size: 80px;
+}
+
+/*
+  A drawer with more in it than it has height for holds the list and what
+  stands under it (a line on what went wrong, the picked row's foot) at its
+  own foot, in sight, while what narrows the list goes up under them, to be
+  scrolled back. The page says when (`data-held`) and tells each how much
+  stands under it (`drawer-foot.ts`). It says neither in a drawer so low
+  that they would fill it, where every part scrolls in its own place, nor
+  in one with room for everything, which is drawn as it always was.
+  Unlayered, as the rules above are: the list is written with utilities that
+  would decide over these.
+*/
+.al-browser.al-drawer[data-held] > .al-list,
+.al-browser.al-drawer[data-held] > .al-list ~ :is(p, div) {
+  position: sticky;
+  inset-block-end: var(--al-held, auto);
+}
+
+/* The line on what went wrong has no ground of its own: the pane's shows through it, and held so would the cells it lies over. */
+.al-browser.al-drawer[data-held] > .al-list ~ p {
+  background-color: var(--lm-bar);
 }
 
 /*

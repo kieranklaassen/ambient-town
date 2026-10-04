@@ -1,6 +1,7 @@
 import { router, useForm } from '@inertiajs/react'
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
+import { holdDrawerFoot } from './drawer-foot'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
@@ -581,7 +582,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   const tabClass = (active: boolean) => `al-cell flex-1 ${active ? 'al-cell--on' : ''}`
 
   return (
-    <aside className={`workstation-region lm-pane al-browser flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser" {...infoProps('Browser', MODE_INFO[mode].pane)}>
+    <aside ref={holdDrawerFoot} className={`workstation-region lm-pane al-browser flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser" {...infoProps('Browser', MODE_INFO[mode].pane)}>
       {(presets || chains || effects) && (
         <div className="al-bar flex h-5 shrink-0 border-b border-al-rule" role="tablist" aria-label="Browser">
           {BROWSER_MODES.filter(({ id }) => id !== 'effects' || effects).map(({ id, label }, index, modes) => (
