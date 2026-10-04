@@ -1379,6 +1379,105 @@ describe('folded', () => {
   })
 })
 
+describe('a row longer than the bar', () => {
+  /**
+   * jsdom lays nothing out: the row is given blocks of these widths, 4px apart, in a bar this wide, and told it
+   * was scrolled to `at`. The arrows take 48px of the bar from the row while they are there (a cell and a gap each).
+   */
+  function laidOut(widths: readonly number[], bar: number, at = 0) {
+    const well = cell('more-before').parentElement!
+    const row = cell('more-before').nextElementSibling as HTMLElement
+    const kids = [...row.children] as HTMLElement[]
+    expect(kids).toHaveLength(widths.length)
+    let left = 0
+    kids.forEach((kid, index) => {
+      const start = left
+      Object.defineProperty(kid, 'offsetLeft', { configurable: true, get: () => start })
+      Object.defineProperty(kid, 'offsetWidth', { configurable: true, get: () => widths[index] })
+      left += widths[index] + 4
+    })
+    const full = left - 4
+    Object.defineProperty(well, 'clientWidth', { configurable: true, get: () => bar })
+    Object.defineProperty(row, 'clientWidth', { configurable: true, get: () => (well.hasAttribute('data-more') ? bar - 48 : bar) })
+    Object.defineProperty(row, 'scrollWidth', { configurable: true, get: () => Math.max(full, row.clientWidth) })
+    row.scrollLeft = at
+    const scrollTo = vi.fn((to: ScrollToOptions) => {
+      row.scrollLeft = to.left ?? 0
+      fireEvent.scroll(row)
+    })
+    row.scrollTo = scrollTo as unknown as typeof row.scrollTo
+    // Twice, as the page hears of it: once for the row as it was, once more when the arrows have taken their room.
+    fireEvent.scroll(row)
+    fireEvent.scroll(row)
+    return { well, row, scrollTo }
+  }
+
+  it('has an arrow at each end of the row, out of the way until the row is longer than the bar', () => {
+    deck({ set: { scenes: [DAWN, NIGHT] } })
+    const well = cell('more-before').parentElement!
+    expect(well.lastElementChild).toBe(cell('more-after'))
+    expect(cell('more-before').nextElementSibling?.contains(cell('scene-1'))).toBe(true)
+    expect(well.hasAttribute('data-more')).toBe(false)
+    expect(cell('more-before').getAttribute('aria-label')).toBe('Show what is to the left')
+    expect(cell('more-after').getAttribute('aria-label')).toBe('Show what is to the right')
+    expect(info('more-before').title).toBe('More to the left')
+    expect(info('more-after').title).toBe('More to the right')
+    // A key reaches every cell of the row by itself: the arrows are not a stop on the way.
+    expect(cell('more-before').tabIndex).toBe(-1)
+    expect(cell('more-after').tabIndex).toBe(-1)
+    // Four blocks that fit: no arrows, and a press that reached one all the same would go nowhere.
+    const { scrollTo } = laidOut([300, 240, 224, 164], 940)
+    expect(well.hasAttribute('data-more')).toBe(false)
+    expect(disabled('more-before')).toBe(true)
+    expect(disabled('more-after')).toBe(true)
+    press('more-after')
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, behavior: 'smooth' })
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('says so in Edit, where a scene has more settings than the bar is wide, and a press turns the page', () => {
+    deck({ set: { scenes: [DAWN, NIGHT] } })
+    press('edit')
+    expect(blocks()).toEqual(['Scenes', 'Scene 1', 'Sounds it sets', 'Dials it sets', 'Then', 'Cues'])
+    const { well, row, scrollTo } = laidOut([180, 556, 180, 336, 480, 120], 940)
+    expect(well.hasAttribute('data-more')).toBe(true)
+    expect(row.clientWidth).toBe(892)
+    expect(disabled('more-before')).toBe(true)
+    expect(disabled('more-after')).toBe(false)
+    // The sounds are cut by the end of the bar: they start the next page, with the dials whole beside them.
+    press('more-after')
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 744, behavior: 'smooth' })
+    expect(disabled('more-before')).toBe(false)
+    expect(disabled('more-after')).toBe(false)
+    press('more-after')
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 980, behavior: 'smooth' })
+    expect(disabled('more-after')).toBe(true)
+    press('more-before')
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 372, behavior: 'smooth' })
+    press('more-before')
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, behavior: 'smooth' })
+    expect(disabled('more-before')).toBe(true)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('follows a row that is scrolled by hand, and takes the arrows away when the row fits again', () => {
+    deck({ set: { scenes: [DAWN, NIGHT] } })
+    press('edit')
+    const { well, row } = laidOut([180, 556, 180, 336, 480, 120], 940)
+    row.scrollLeft = 500
+    fireEvent.scroll(row)
+    expect(disabled('more-before')).toBe(false)
+    expect(disabled('more-after')).toBe(false)
+    row.scrollLeft = 980
+    fireEvent.scroll(row)
+    expect(disabled('more-after')).toBe(true)
+    // Out of Edit the row is the four blocks again, which fit.
+    press('edit')
+    laidOut([300, 240, 224, 164], 940)
+    expect(well.hasAttribute('data-more')).toBe(false)
+  })
+})
+
 describe('in the shell', () => {
   it('says when the bar is narrow, and has every cell it has in a wide one', () => {
     deck({ set: { scenes: [DAWN], cues: [{ id: 'bowl', name: 'Bowl', sample: '21' }] }, narrow: true })

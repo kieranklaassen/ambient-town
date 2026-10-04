@@ -72,7 +72,7 @@ With **Edit** on, a press on a pad picks the scene without going to it, and
 its settings take the place of the sounds and the dials. The cues stay beside
 them, each with an **×** that takes it away. On a bar too narrow for all of
 it, the rest is a scroll to the side away (in a narrow bar, a scroll down:
-see below).
+see below), and the row says so: see "A row longer than the bar".
 
 - its name, and the bars it takes to come in (its own, or the set's);
 - each sound: in, out, or left alone (a press goes round the three);
@@ -101,14 +101,40 @@ choices has its label over it, and the three knobs stand in a row beside the
 pad. Under 1060px of bar, Go on, Morph over and Follow rules have a row of
 their own under the first.
 
-That leaves a scene's settings two rows of 40px under their label, so on a
-touch screen they stand in columns of two and none of them is a scroll down
-(a third row lay half under the status bar, where a finger on a number did
-nothing): the name over the morph with Update, Duplicate, Delete and the
-moves beside them; the three dials in a row, each its name over its number
-and **Sets**; After over Go to with Or else beside them. Only the lists (the
-scenes, the sounds a scene sets) scroll down; the rest that does not fit is
-a scroll to the side.
+Under 1060px that leaves a scene's settings two rows of 40px under their
+label, so on a touch screen they stand in columns of two and none of them is
+a scroll down (a third row lay half under the status bar, where a finger on
+a number did nothing): the name over the morph with Update, Duplicate,
+Delete and the moves beside them; the three dials in a row, each its name
+over its number and **Sets**; After over Go to with Or else beside them.
+From 1060px of bar (a 13 inch iPad on its side, or an 11 inch one with the
+browser folded) the head is one row and a block has three: the dials and
+what follows keep their three rows, and the scene has its name, its morph,
+and Update, Duplicate, Delete and the moves on one row, so the three dials
+are in view beside the sounds without a swipe. Only the lists (the scenes,
+the sounds a scene sets) scroll down; the rest that does not fit is a scroll
+to the side.
+
+### A row longer than the bar
+
+While the row of blocks is longer than the bar is wide, it has a cell with
+an arrow at each end: **‹** and **›**. Nothing else said there was more (a
+touch screen and a Mac draw no scrollbar until the row moves, and a row that
+ends between two blocks looks whole). The arrow with nothing more its way is
+dim. A press on **›** turns the page: the first block that is cut by the end
+of the bar, or out of sight past it, becomes the first in view (a block
+wider than the bar goes by a view at a time); **‹** turns back the same way.
+A swipe to the side, or the wheel with Shift held, moves the row as before,
+and the arrows follow.
+
+The arrows take a cell each from the row (two cells, 40px, under a finger)
+and lie over nothing; they stay while the row is scrolled, so nothing shifts
+under a finger. They are there whenever the row does not fit, which in
+practice is Edit: on an iPad 1180 wide one press on **›** brings the three
+dials on. Stacked (under 720px) there are none, since nothing is to the
+side. They are not a stop for the Tab key (a key reaches every cell of the
+row by itself) and the agent has no tool for them: it reads and sets a scene
+without a screen.
 
 On a phone the open bar is eleven rows (220px, 235px at the 125% a phone
 opens at). The deck's first row takes 40px of that and stays put; the 180 to

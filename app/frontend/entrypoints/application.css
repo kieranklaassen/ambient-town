@@ -3681,11 +3681,47 @@
   white-space: nowrap;
 }
 
-.al-deck__body {
+/*
+  The row of blocks and, while it is longer than the bar is wide, a cell at
+  each end of it with an arrow (`useAside` in `perform-deck.tsx`). A row that
+  ends between two blocks looks whole, and a touch screen draws no scrollbar,
+  so the arrows say there is more, and a press on one turns the page that
+  way. They take their own cell of the bar and lie over nothing, and they
+  stay while the row is scrolled (the one with nothing more its way is dim),
+  so nothing moves under a finger that is swiping. One cell wide, and two
+  under a finger, as every cell of the deck is there.
+*/
+.al-deck__well {
   display: flex;
   flex: 1 1 0;
   align-items: stretch;
   gap: 4px;
+  min-block-size: 0;
+  background: var(--lm-bar);
+}
+
+.al-deck .al-deck__edge {
+  display: none;
+  flex: 0 0 20px;
+  padding: 0;
+  border: 0;
+  background: var(--lm-panel);
+  color: var(--lm-text);
+  font-size: 15px;
+}
+
+.al-deck__well[data-more] > .al-deck__edge {
+  display: inline-flex;
+}
+
+.al-deck__body {
+  /* The blocks are measured from the row's own start (`offsetLeft`). */
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: stretch;
+  gap: 4px;
+  min-inline-size: 0;
   min-block-size: 0;
   /* A scene's settings keep their width: what does not fit beside them is a scroll to the side away. */
   overflow-x: auto;
@@ -4186,36 +4222,32 @@
   }
 
   /*
-    A scene's settings beside each other in the bar: under its label a block
-    has room for two rows of 40px (the bar is ten cells, the head up to four,
-    the label one), and a third lay half under the status bar, a scroll down
-    that a finger on a number does not make. So nothing in these blocks is
-    a scroll down: their rows stand in columns of two, each block as wide as
-    its columns ask, and what does not fit beside the scenes is a scroll to
-    the side, as the rest of the bar is. Stacked (under 720px) they keep
-    their rows: there the whole deck scrolls down.
+    A scene's settings beside each other in the bar. Under 1060px the head is
+    two rows, which leaves a block two rows of 40px under its label (the bar
+    is ten cells, the head four, the label one): a third lay half under the
+    status bar, a scroll down that a finger on a number does not make. So
+    there the three blocks lay their rows in columns of two, each block as
+    wide as its columns ask. From 1060px the head is one row and a block has
+    three: the dials and what follows keep their three rows, and the scene,
+    which has four, puts what is done with it on one. What does not fit
+    beside the scenes is a scroll to the side, as the rest of the bar is.
+    Stacked (under 720px) the blocks keep their rows: there the whole deck
+    scrolls down.
   */
   @container deck (min-width: 720px) {
-    .al-deck__scene,
-    .al-deck__sets,
-    .al-deck__then {
+    /* The scene: its name over its morph, and what is done with it beside them. */
+    .al-deck__scene {
       display: grid;
       flex: none;
       grid-auto-flow: column;
       grid-template-rows: 20px 40px 40px;
-      align-content: start;
-      overflow: hidden;
-    }
-
-    .al-deck__scene > .al-deck__label,
-    .al-deck__sets > .al-deck__label,
-    .al-deck__then > .al-deck__label {
-      grid-column: 1 / -1;
-    }
-
-    /* The scene: its name over its morph, and what is done with it beside them. */
-    .al-deck__scene {
       grid-template-columns: 316px 240px;
+      align-content: start;
+      overflow-x: hidden;
+    }
+
+    .al-deck__scene > .al-deck__label {
+      grid-column: 1 / -1;
     }
 
     /* Beside its label here, the row of choices has its six cells of 40px. */
@@ -4234,9 +4266,28 @@
       block-size: auto;
     }
 
+    /* A column after the first has the hairline the block's edge gives the first. */
+    .al-deck__scene > .al-deck__acts {
+      box-shadow: inset 1px 0 0 var(--lm-border);
+    }
+  }
+
+  @container deck (min-width: 720px) and (max-width: 1059px) {
+    .al-deck__sets,
+    .al-deck__then {
+      display: grid;
+      flex: none;
+      align-content: start;
+      overflow-x: hidden;
+    }
+
+    .al-deck__sets > .al-deck__label,
+    .al-deck__then > .al-deck__label {
+      grid-column: 1 / -1;
+    }
+
     /* The three dials stand in a row, as the knobs do: each has its name over its number. */
     .al-deck__sets {
-      grid-auto-flow: row;
       grid-template-rows: 20px 60px;
       grid-template-columns: repeat(3, 112px);
     }
@@ -4262,13 +4313,34 @@
 
     /* What follows: after how long and where to, and where to the rest of the time beside them. */
     .al-deck__then {
+      grid-auto-flow: column;
+      grid-template-rows: 20px 40px 40px;
       grid-template-columns: repeat(2, 240px);
     }
 
-    /* A column after the first has the hairline the block's edge gives the first. */
-    .al-deck__scene > .al-deck__acts,
     .al-deck__sets > .al-deck__field + .al-deck__field,
     .al-deck__then > .al-deck__field:last-child {
+      box-shadow: inset 1px 0 0 var(--lm-border);
+    }
+  }
+
+  @container deck (min-width: 1060px) {
+    /* Three rows: the name, the morph, and what is done with the scene beside where it stands in the row. */
+    .al-deck__scene {
+      grid-auto-flow: row;
+      grid-template-rows: 20px 40px 40px 40px;
+      grid-template-columns: 240px 120px;
+    }
+
+    .al-deck__scene > .al-deck__field {
+      grid-column: 1 / -1;
+    }
+
+    .al-deck__scene > .al-deck__acts {
+      box-shadow: none;
+    }
+
+    .al-deck__scene > .al-deck__acts + .al-deck__acts {
       box-shadow: inset 1px 0 0 var(--lm-border);
     }
   }
@@ -4276,6 +4348,12 @@
   /* The cell that takes a cue away is as wide as a finger, and the cue keeps room for its name beside it. */
   .al-deck .al-pad__x {
     flex-basis: 40px;
+  }
+
+  /* So are the arrows at the ends of a row that is longer than the bar. */
+  .al-deck .al-deck__edge {
+    flex-basis: 40px;
+    font-size: 18px;
   }
 
   .al-deck__cues .al-deck__grid {
@@ -4314,6 +4392,11 @@
   .al-deck__body {
     flex-direction: column;
     overflow: hidden auto;
+  }
+
+  /* Nothing is to the side here, so nothing says there is. */
+  .al-deck__well[data-more] > .al-deck__edge {
+    display: none;
   }
 
   .al-deck__block,
