@@ -3279,7 +3279,9 @@
 
 /*
   The page behind takes the press that closes the list. The list hangs four
-  rows down, in the middle, and is never wider than the window.
+  rows down, in the middle, and is never wider than the window. In a window
+  under 800 high it hangs a tenth of the way down, on a whole pixel: on a
+  part of one its rules and its words are soft.
 */
 .al-palette-page {
   position: fixed;
@@ -3289,6 +3291,7 @@
   align-items: flex-start;
   justify-content: center;
   padding: min(80px, 10dvh) 20px 20px;
+  padding-block-start: min(80px, round(down, 10dvh, 1px));
 }
 
 .al-palette {
@@ -3399,6 +3402,16 @@
 /* A command's group is one or two words, read whole: the title beside it gives way, as it does to the key. */
 .al-palette__row[data-kind='command'] > .al-palette__w {
   flex-shrink: 0;
+}
+
+/*
+  A lit command is read whole, as a lit place is: a name the row cannot hold on one line (a phone, and the tempo's
+  rows, which say a sentence) takes as many as it needs. Each line is a grid row, laid as an open row's are.
+*/
+.al-palette__row--on[data-kind='command'] > .al-palette__t {
+  margin-block-start: -1px;
+  line-height: 20px;
+  white-space: normal;
 }
 
 .al-palette__row--on .al-palette__w,
