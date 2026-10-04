@@ -1097,6 +1097,28 @@ describe('An effect dragged onto a chain', () => {
     expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
   })
 
+  it('takes nothing on a preset the effect does not have, and leaves out a knob it does not have', async () => {
+    const { live } = await keysWith('fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const [only] = layOutChain('instrument')
+    const written = () => live.document.score.tracks[0].strip.inserts.map((device) => [device.deviceId, device.params])
+    // A row dragged out of another build of the app can name what this one does not have: written, the piece would not render.
+    drag('drop', only, carrying({ deviceId: 'repeat', preset: 'No such preset', name: 'No such preset' }), 10)
+    await act(async () => {
+      await live.whenRendered()
+    })
+    expect(written()).toEqual([['fuzz', {}]])
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
+    drag('drop', only, carrying({ deviceId: 'qwert', params: { amount: 0.3, bogus: 1, constructor: 2 }, name: 'Mine' }), 10)
+    await waitFor(() => expect(keysChain(live)).toEqual(['qwert', 'fuzz']))
+    expect(written()).toEqual([
+      ['qwert', { amount: 0.3 }],
+      ['fuzz', {}],
+    ])
+    expect(live.synth.strip.inserts[0].getParam('amount')).toBe(0.3)
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
+  })
+
   it('lets the place go when the drag leaves the chain or is called off', async () => {
     const { live } = await keysWith('repeat', 'fuzz')
     render(<Chain live={live} channel="instrument" />)

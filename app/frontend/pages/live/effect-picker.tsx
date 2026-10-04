@@ -15,6 +15,7 @@ import {
   createPatchDevice,
   findDevice,
   findStripHost,
+  hasPreset,
   scoreDeviceFromPatch,
   type Device,
   type DeviceCategory,
@@ -43,6 +44,7 @@ import {
 
 import { MASTER_LIMITER, addedEffectIndex } from '@/audio/arrangement-score'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { ownKey } from '@/audio/own-key'
 import type { DeviceChannel } from './device-strip'
 import { carriesEffect, readEffectDragData } from './effect-drag'
 import { PlayCell } from './browser-list'
@@ -1504,11 +1506,18 @@ export default function EffectChain({
     const descriptor = effect ? registry.get(effect.deviceId) : undefined
     // Only what this chain's own list offers: an instrument, or a device it does not know, lands nowhere.
     if (!effect || !descriptor || !filter(descriptor)) return
+    // Nor does a preset the effect does not have (a row out of another build of the app), and a knob it
+    // does not have is left out, as from a saved preset: a piece that names either does not render.
+    if (effect.preset !== undefined && !hasPreset(descriptor, effect.preset)) return
+    const params =
+      effect.params === undefined || descriptor.dynamicParams
+        ? effect.params
+        : Object.fromEntries(Object.entries(effect.params).filter(([name]) => ownKey(descriptor.params, name)))
     picker.current?.add(
       {
         deviceId: effect.deviceId,
         ...(effect.preset !== undefined ? { preset: effect.preset } : {}),
-        ...(effect.params !== undefined ? { params: effect.params } : {}),
+        ...(params !== undefined ? { params } : {}),
       },
       at === 'end' ? undefined : at,
       // One of the person's own presets came as knob values: the row's name is the name it was saved under.
