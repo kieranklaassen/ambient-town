@@ -29,6 +29,7 @@ import type { PresetPreview } from '@/pages/live/instrument-picker'
 import InstrumentRack from '@/pages/live/instrument-rack'
 import { MadeLibrary } from '@/pages/live/made-library'
 import { RECENT_STORAGE_KEY, STARRED_STORAGE_KEY, resetPickPrefs } from '@/pages/live/pick-prefs'
+import { tabStops } from '@/pages/live/picker'
 import { SavedEffectPresetsProvider } from '@/pages/live/saved-effect-presets'
 
 import { undescribedControls } from './info-coverage'
@@ -495,6 +496,32 @@ describe('The Add effect picker', () => {
     } finally {
       window.removeEventListener('keydown', pageKeys)
     }
+  })
+
+  it('keeps Tab in the panel: past its last control to the first, and back from the first to the last', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    const stops = tabStops(screen.getByTestId('instrument-chain-add-panel'))
+    const first = stops[0]
+    const last = stops[stops.length - 1]
+    expect(stops.length).toBeGreaterThan(2)
+    expect(stops).toContain(search())
+    // Back from the first control: the browser would go to the page before the panel.
+    const back = createEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+    fireEvent(first, back)
+    expect(back.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(last)
+    // On from the last: the page after the panel.
+    const on = createEvent.keyDown(last, { key: 'Tab' })
+    fireEvent(last, on)
+    expect(on.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(first)
+    // Between two controls of the panel Tab is the browser's own.
+    const within = createEvent.keyDown(stops[1], { key: 'Tab' })
+    fireEvent(stops[1], within)
+    expect(within.defaultPrevented).toBe(false)
+    expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
   })
 
   it('stars a row without picking it, lists it under Starred, and remembers it', async () => {

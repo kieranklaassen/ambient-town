@@ -23,6 +23,7 @@ import {
   type MadeSound,
 } from '@/audio/made-sounds'
 import { knownLook } from '@/audio/sound-look'
+import { fittedEffectPreset } from '@/pages/live/saved-effect-presets'
 
 import type { AgentHost } from '../host'
 import {
@@ -305,8 +306,11 @@ export const makingTools: AgentTool[] = [
         presets: device.presets ?? {},
         ...(host.made.effectPresets(device.id).length > 0
           ? {
+              // As the page lists them: without a knob the effect has no more, which an older version of it left behind.
               savedPresets: Object.fromEntries(
-                host.made.effectPresets(device.id).map((preset) => [preset.name, preset.params]),
+                host.made
+                  .effectPresets(device.id)
+                  .map((preset) => [preset.name, fittedEffectPreset(preset, () => device).params]),
               ),
             }
           : {}),

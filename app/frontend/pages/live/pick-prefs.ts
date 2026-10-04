@@ -2,6 +2,8 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 
 import { currentPickKey } from '@/audio/device-ids'
 
+import { effectPresetName } from './made-library'
+
 // What a person starred and what they picked lately, for the pickers' Starred
 // and Recent chips. Both are the person's own, kept like the colour scheme:
 // in the browser, not in the arrangement.
@@ -15,25 +17,39 @@ import { currentPickKey } from '@/audio/device-ids'
 //
 // A device that was renamed keeps its stars: a key read from storage is moved
 // on to the device's id of today, and written back under it with the next
-// change.
+// change. A preset goes by its name as it is kept (`effectPresetName`), so
+// the spelling of its spaces, which never made it another preset, never makes
+// it another key either.
 
 export const STARRED_STORAGE_KEY = 'ambient-live.starred'
 export const RECENT_STORAGE_KEY = 'ambient-live.recent'
 /** How many picks Recent remembers. */
 export const RECENT_LIMIT = 24
 
+const PRESET = 'preset:'
+
+// A plug-in's id has colons of its own, so a key read back cannot tell the id
+// from the name. The spaces of both are spelt one way, here and there alike.
+const presetTail = (tail: string) => `${PRESET}${effectPresetName(tail)}`
+
 export const deviceKey = (id: string) => `device:${id}`
-export const presetKey = (deviceId: string, preset: string) => `preset:${deviceId}:${preset}`
+export const presetKey = (deviceId: string, preset: string) => presetTail(`${deviceId}:${effectPresetName(preset)}`)
 export const soundKey = (id: string) => `sound:${id}`
 export const chainKey = (id: string) => `chain:${id}`
 export const sampleKey = (id: number, name = '') => (id < 0 ? `sample:local:${name}` : `sample:${id}`)
+
+/** A key read from storage under the id and the spelling of today. */
+function currentKey(key: string): string {
+  const moved = currentPickKey(key)
+  return moved.startsWith(PRESET) ? presetTail(moved.slice(PRESET.length)) : moved
+}
 
 function readList(storage: StorageLike | null, key: string): string[] {
   try {
     const parsed: unknown = JSON.parse(storage?.getItem(key) ?? '[]')
     if (!Array.isArray(parsed)) return []
     // The same thing kept under two ids (one of them a former one) is kept once, where it first stood.
-    return [...new Set(parsed.filter((entry): entry is string => typeof entry === 'string').map(currentPickKey))]
+    return [...new Set(parsed.filter((entry): entry is string => typeof entry === 'string').map(currentKey))]
   } catch {
     return []
   }

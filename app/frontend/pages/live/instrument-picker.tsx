@@ -1040,12 +1040,12 @@ function LoadedBlock({
             )}
           </div>
         </div>
-        <div className="flex h-5 shrink-0 items-stretch justify-between border-t border-al-rule bg-al-panel">
+        <div className="al-pick__foot flex h-5 shrink-0 items-stretch justify-between border-t border-al-rule bg-al-panel">
           <p
             className="flex min-w-0 items-center px-1.5 text-[9px] text-al-dim"
             {...infoProps(
               'Keys of the picker',
-              'Up and Down move the cursor, Left and Right change column. Return loads what the cursor is on and closes the panel; with Shift held the panel stays open. A letter typed anywhere in the panel goes to the search, and Escape closes it.',
+              'Up and Down move the cursor, Left and Right change column. Return loads what the cursor is on and closes the panel; with Shift held the panel stays open. A letter typed anywhere in the panel goes to the search, Tab goes round its controls, and Escape closes it.',
             )}
           >
             <span className="truncate @max-[479px]:hidden">

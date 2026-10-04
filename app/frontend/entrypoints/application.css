@@ -2256,6 +2256,11 @@
     cursor: default;
   }
 
+  /* In a panel's foot the action is as high as the foot is under its rule: a cell of its own height stood a pixel past the panel's edge. */
+  .al-pick__foot > .al-pick__action {
+    block-size: auto;
+  }
+
   .al-pick-chip {
     display: inline-flex;
     flex: 0 0 auto;

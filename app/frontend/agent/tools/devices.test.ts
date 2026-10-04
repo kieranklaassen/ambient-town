@@ -1190,6 +1190,17 @@ describe('the presets a person saves from an effect', () => {
     const on = await ok(host, 'update_effect', { ...AT, preset: 'Old one' })
     expect(on.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 0.6 })
   })
+
+  it('get_device lists a preset saved for an older version of the effect without the knob it has no more', async () => {
+    const { host } = await audioHost()
+    host.made.saveEffectPreset({ name: 'Old hall', deviceId: 'tape-echo', deviceVersion: 1, params: { mix: 0.6, gone: 0.5 } })
+    // What is stored is left as it was saved; what a tool says is what the page's own lists show.
+    expect(host.made.effectPreset('tape-echo', 'Old hall')?.params).toEqual({ mix: 0.6, gone: 0.5 })
+    expect((await ok(host, 'get_device', { deviceId: 'tape-echo' })).savedPresets).toEqual({ 'Old hall': { mix: 0.6 } })
+    // And it loads: the piece takes the knobs the effect has.
+    const on = await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo', preset: 'Old hall' })
+    expect(on.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 0.6 })
+  })
 })
 
 describe('audition_instrument_preset', () => {
