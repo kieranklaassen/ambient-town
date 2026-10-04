@@ -189,6 +189,14 @@ async function sourceAudio(host: AgentHost, recipe: MadeSound): Promise<PlanarAu
   return planarFromSample(loaded.buffer)
 }
 
+/** True while a sound is one `findSound` finds: listed in the browser, or still named by the arrangement. */
+function soundThere(host: AgentHost, soundId: number): boolean {
+  return (
+    host.state().sounds.some((sound) => sound.id === soundId) ||
+    host.arrangement.snapshot.sounds.some((sound) => sound.sampleId === soundId)
+  )
+}
+
 /** A recipe's audio: rendered off the page's own thread where the page can, here where it cannot. */
 export function renderRecipe(host: AgentHost, recipe: MadeSound, source?: PlanarAudio): Promise<PlanarAudio> {
   return host.renderMade?.(recipe, source) ?? renderMadeSound(recipe, { ...host.renderContext(), source })
@@ -229,6 +237,10 @@ async function renderToKeep(host: AgentHost, recipe: MadeSound, replacing: boole
   // The render took a while, and the sound it was for was deleted meanwhile: keeping it would bring that sound back.
   if (replacing && !host.made.sound(recipe.sampleId)) {
     fail(`"${recipe.name}" was deleted while it rendered, so nothing was kept.`)
+  }
+  // Or what it is made from went meanwhile, which nothing held yet: kept, the sound could never be rendered again.
+  if (recipe.source !== null && !soundThere(host, recipe.source)) {
+    fail(`What "${recipe.name}" is made from was deleted or closed while it rendered, so nothing was kept.`)
   }
   host.made.saveSound(kept)
   // Strokes painted with the sound it takes the place of go by its name from here on.
