@@ -81,10 +81,16 @@ export interface FollowerStatus {
   mismatches: number
 }
 
+/**
+ * What a follower does to the page's arrangement: the arrangement itself, or
+ * whoever stands before it and says when the piece may be taken (`station.ts`).
+ */
+export type FollowedPiece = Pick<Arrangement, 'follow' | 'adopt' | 'applyForeign' | 'rebuild' | 'gestureOpen'>
+
 export interface FollowerOptions {
   wire: Wire
   /** The arrangement of this page. It follows the main station from here on, until `close`. */
-  arrangement: Arrangement
+  arrangement: FollowedPiece
   /** This station's id, and this page load's. */
   station: string
   run: string
@@ -164,7 +170,7 @@ function sameStatus(a: FollowerStatus, b: FollowerStatus): boolean {
 
 export class Follower {
   private readonly wire: Wire
-  private readonly arrangement: Arrangement
+  private readonly arrangement: FollowedPiece
   private readonly station: string
   private readonly run: string
   private readonly main: string

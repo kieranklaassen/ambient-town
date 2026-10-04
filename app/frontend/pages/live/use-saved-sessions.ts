@@ -43,6 +43,8 @@ import {
 } from './session-audio-files'
 import { packSessionFile, readSessionFile } from './session-file'
 import type { RecentFile, SessionFiles } from './session-files'
+import { switchedOffLine } from './station-words'
+import type { ReadableValue } from './value-store'
 
 /** What the session controls are waiting on, so they can say so and hold their buttons. */
 export type SessionBusy = 'signing-in' | 'saving' | 'opening' | 'deleting' | null
@@ -145,6 +147,47 @@ interface UseSavedSessionsOptions {
    * (`browserSoundFiles`).
    */
   soundFiles?: Partial<SoundFileHost>
+  /** The page's station, where it has one. */
+  station?: SessionsStation | null
+}
+
+/** The marks a piece has beside what is in it: the saved session it belongs to, and whether it is as it was saved. */
+export interface PieceMarks {
+  link: SessionLink | null
+  /** Nothing of it would be lost: it is as it was last saved or opened, or a start nobody has touched. */
+  saved: boolean
+}
+
+/** What the page's station says to the saved sessions (`use-station.ts`). */
+export interface SessionsStation {
+  /**
+   * True while the field holds a main station's piece: this station is a
+   * remote. Nothing here reads or writes its saved sessions then, the link
+   * stays as it is, and every session control is refused with the line that
+   * names the main station. When it turns false this station's own piece is
+   * back, and its marks are what they were.
+   */
+  follows: ReadableValue<boolean>
+  /** The main station's name, for that line; null while it has none. */
+  main: () => string | null
+  /**
+   * The marks of the piece this tab put aside when it became a remote, where
+   * the page opened on that piece (`readOwnPiece` in `station/station.ts`);
+   * null where it kept none.
+   */
+  own: PieceMarks | null
+}
+
+/** What the saved sessions tell the page's station. */
+export interface SessionsForStation {
+  /**
+   * Resolves once nothing is out that could still change the piece or its
+   * link: the look at the account made as the page opened, which may bring a
+   * newer save, and any save, open or delete. The piece is put aside after it.
+   */
+  settled: () => Promise<void>
+  /** The marks of the piece on the field as they stand. */
+  marks: () => PieceMarks
 }
 
 export interface SavedSessions {
@@ -241,12 +284,16 @@ export function useSavedSessions({
   beforeSave,
   onAccountChange,
   soundFiles,
-}: UseSavedSessionsOptions): SavedSessions {
+  station = null,
+}: UseSavedSessionsOptions): SavedSessions & SessionsForStation {
   const [account, setAccount] = useState<Account | null>(servedAccount)
   const [sessions, setSessions] = useState<readonly SavedSummary[]>([])
   const [busy, setBusy] = useState<SessionBusy>(null)
+  // A page that opened on the piece its tab put aside as a remote has that piece's marks, which were put
+  // aside with it: the link the browser keeps may be another tab's by now.
+  const own = station?.own ?? null
   const [link, setLink] = useState<SessionLink | null>(() => {
-    const kept = readSessionLink(storage)
+    const kept = own ? own.link : readSessionLink(storage)
     if (!kept) return null
     // A link to what this build cannot reach is none: an account with no server, a file with no way to it.
     const id = server ? kept.id : null
@@ -257,8 +304,8 @@ export function useSavedSessions({
   // The arrangement's edit mark when it last matched what was saved, or when
   // it was put on the field. The page opens with nothing to undo, so that is
   // mark 0, unless the session had changes the last visit left unsaved, or
-  // has never been saved at all: then nothing matches.
-  const savedMarkRef = useRef<number>(link && !link.edited ? 0 : Number.NaN)
+  // has never been saved at all: then nothing matches. A piece put aside says itself whether it matched.
+  const savedMarkRef = useRef<number>((own ? own.saved : link && !link.edited) ? 0 : Number.NaN)
   // With no link: the field holds something that was neither opened nor started just now.
   const loose = useCallback(
     () => touched(arrangement) && arrangement.editMark !== savedMarkRef.current,
@@ -292,6 +339,31 @@ export function useSavedSessions({
   const fieldRef = useRef(0)
   // The save that is out, to the account or to the session's file, if one is.
   const savingRef = useRef<Promise<unknown> | null>(null)
+  // The station is a remote: the piece on the field is a main station's, and none of this is about it.
+  const follows = station?.follows ?? null
+  const mainRef = useRef(station?.main)
+  mainRef.current = station?.main
+  /** Throws the line every session control is refused with while the station is a remote. */
+  const mine = useCallback(() => {
+    if (follows?.get()) throw new Error(switchedOffLine('session', mainRef.current?.() ?? null))
+  }, [follows])
+  // Whether this station's own piece was as it was saved when it was put aside.
+  const asSavedRef = useRef(false)
+  // Everything that is out and could still change the piece or its link: what `settled` waits for.
+  const outRef = useRef(new Set<Promise<unknown>>())
+  const out = useCallback(<T,>(asked: Promise<T>): Promise<T> => {
+    outRef.current.add(asked)
+    const done = () => void outRef.current.delete(asked)
+    asked.then(done, done)
+    return asked
+  }, [])
+  const settled = useCallback(async () => {
+    while (outRef.current.size > 0) await Promise.allSettled([...outRef.current])
+  }, [])
+  const marks = useCallback(
+    (): PieceMarks => ({ link: linkRef.current, saved: !touched(arrangement) || arrangement.editMark === savedMarkRef.current }),
+    [arrangement],
+  )
 
   /** The one place the link changes: state, the ref the callbacks read, and storage. */
   const relink = useCallback(
@@ -318,13 +390,35 @@ export function useSavedSessions({
   useEffect(
     () =>
       arrangement.onChange(() => {
+        // A change to a main station's piece says nothing of this station's own.
+        if (follows?.get()) return
         setLoose(loose())
         const current = linkRef.current
         if (!current) return
         const edited = arrangement.editMark !== savedMarkRef.current
         if (current.edited !== edited) relink({ ...current, edited })
       }),
-    [arrangement, loose, relink],
+    [arrangement, follows, loose, relink],
+  )
+
+  // Into control mode and out of it. Going in, the piece has just been put aside: whether it was as
+  // it was saved is kept. Coming out, it is back on the field with a history of its own, so
+  // the mark it is held against is taken anew, and the link, which nothing touched meanwhile, goes back
+  // to the browser, where another tab may have written its own.
+  useEffect(
+    () =>
+      follows?.subscribe(() => {
+        if (follows.get()) {
+          asSavedRef.current = arrangement.editMark === savedMarkRef.current
+          // Another piece has the field: an open or a save still out is not of what is there now.
+          fieldRef.current += 1
+          return
+        }
+        savedMarkRef.current = asSavedRef.current ? arrangement.editMark : Number.NaN
+        setLoose(loose())
+        storeSessionLink(storage, linkRef.current)
+      }),
+    [arrangement, follows, loose, storage],
   )
 
   // Whenever the server hands the page its props again, they say who is signed
@@ -335,22 +429,28 @@ export function useSavedSessions({
   }, [servedAccount])
 
   /** A request the server refused for want of a sign-in means the sign-in has lapsed. */
-  const asking = useCallback(async <T,>(what: SessionBusy, ask: () => Promise<T>): Promise<T> => {
-    // Reading the list holds nothing up.
-    if (what !== null) setBusy(what)
-    try {
-      return await ask()
-    } catch (error) {
-      if (error instanceof ServerError && error.status === 401 && what !== 'signing-in') {
-        setAccount(null)
-        setSessions([])
-        setNewer(null)
-      }
-      throw error
-    } finally {
-      if (what !== null) setBusy(null)
-    }
-  }, [])
+  const asking = useCallback(
+    <T,>(what: SessionBusy, ask: () => Promise<T>): Promise<T> => {
+      const asked = (async () => {
+        // Reading the list holds nothing up.
+        if (what !== null) setBusy(what)
+        try {
+          return await ask()
+        } catch (error) {
+          if (error instanceof ServerError && error.status === 401 && what !== 'signing-in') {
+            setAccount(null)
+            setSessions([])
+            setNewer(null)
+          }
+          throw error
+        } finally {
+          if (what !== null) setBusy(null)
+        }
+      })()
+      return what === null ? asked : out(asked)
+    },
+    [out],
+  )
 
   const requireServer = useCallback((): SessionServer => {
     if (!server) throw new Error('This build has no server to save on: the session is kept in this browser.')
@@ -473,6 +573,7 @@ export function useSavedSessions({
 
   const save = useCallback(
     async (name?: string, options: { copy?: boolean } = {}) => {
+      mine()
       const target = requireServer()
       // Asked for again while a save is out (the key, pressed twice): it starts from what that
       // save leaves, or the account would take the first for a save from somewhere else.
@@ -516,12 +617,13 @@ export function useSavedSessions({
         if (savingRef.current === saving) savingRef.current = null
       }
     },
-    [arrangement, asking, carriedForFile, markSaved, push, relink, requireServer],
+    [arrangement, asking, carriedForFile, markSaved, mine, push, relink, requireServer],
   )
 
   const open = useCallback(
     // `lost` is asked just before the field is taken, by an open nobody pressed for: true leaves the field alone.
     async (id: number, lost?: () => boolean) => {
+      mine()
       const target = requireServer()
       const field = fieldRef.current
       return asking('opening', async () => {
@@ -573,11 +675,12 @@ export function useSavedSessions({
         }
       })
     },
-    [arrangement, asking, made, markSaved, relink, requireServer],
+    [arrangement, asking, made, markSaved, mine, relink, requireServer],
   )
 
   const remove = useCallback(
     async (id: number) => {
+      mine()
       const target = requireServer()
       await asking('deleting', async () => {
         try {
@@ -598,7 +701,7 @@ export function useSavedSessions({
       savedMarkRef.current = Number.NaN
       setLoose(loose())
     },
-    [asking, loose, relink, requireServer],
+    [asking, loose, mine, relink, requireServer],
   )
 
   // The files saved or opened lately, as the shell last listed them.
@@ -682,6 +785,7 @@ export function useSavedSessions({
 
   const saveFile = useCallback(
     async ({ as = false, account: toAccount = false }: { as?: boolean; account?: boolean } = {}): Promise<SessionFile | null> => {
+      mine()
       const target = requireFiles()
       // Asked for again while a save is out (an agent's, beside the person's): it starts from what
       // that save leaves, or the account would take the first for a save from somewhere else.
@@ -729,11 +833,12 @@ export function useSavedSessions({
         if (savingRef.current === saving) savingRef.current = null
       }
     },
-    [arrangement, asking, carriedForFile, fileBytes, markSaved, pushAfterFile, readRecent, relink, requireFiles],
+    [arrangement, asking, carriedForFile, fileBytes, markSaved, mine, pushAfterFile, readRecent, relink, requireFiles],
   )
 
   const openFile = useCallback(
     async (path?: string): Promise<SessionFile | null> => {
+      mine()
       // The dialog is the person's for as long as they like: nothing is held until there is a file to read.
       const picked = await requireFiles().open(path)
       if (!picked) return null
@@ -768,18 +873,19 @@ export function useSavedSessions({
         return { name: picked.name, path: picked.path, bytes: picked.bytes.length, ...(unread ? { note: unread } : {}) }
       })
     },
-    [arrangement, asking, made, markSaved, readRecent, relink, requireFiles],
+    [arrangement, asking, made, markSaved, mine, readRecent, relink, requireFiles],
   )
 
 
   const startNew = useCallback(() => {
+    mine()
     swapRef.current(null)
     fieldRef.current += 1
     setNewer(null)
     setSilent(NO_SILENT_SOUNDS)
     relink(null)
     markSaved(arrangement.editMark)
-  }, [arrangement, markSaved, relink])
+  }, [arrangement, markSaved, mine, relink])
 
   /**
    * Opens the account's copy of the session on the field in its place. A
@@ -816,10 +922,11 @@ export function useSavedSessions({
     [arrangement, asking, carriedForFile, fileBytes, files, markSaved, open, readRecent, relink],
   )
 
-  const sync = useCallback(
+  const look = useCallback(
     async ({ pull: mayPull = false }: { pull?: boolean } = {}) => {
       const current = linkRef.current
-      if (!server || accountRef.current === null || busyRef.current !== null) return null
+      // A remote asks the account nothing: its own session is put aside, and the one on the field is not its own.
+      if (!server || accountRef.current === null || busyRef.current !== null || follows?.get()) return null
       let listed: readonly SavedSummary[]
       try {
         listed = await refresh()
@@ -828,6 +935,8 @@ export function useSavedSessions({
         return null
       }
       const link = linkRef.current
+      // It became a remote while the list was fetched.
+      if (follows?.get()) return null
       if (!current || current.id === null || link?.id !== current.id || busyRef.current !== null) return null
       const theirs = listed.find((entry) => entry.id === link.id)
       // Gone from the account (the next save puts it back), or a server that does not count saves.
@@ -877,11 +986,13 @@ export function useSavedSessions({
         return 'newer'
       }
     },
-    [arrangement, asking, carriedForFile, pull, push, refresh, relink, server],
+    [arrangement, asking, carriedForFile, follows, pull, push, refresh, relink, server],
   )
+  const sync = useCallback((options?: { pull?: boolean }) => out(look(options)), [look, out])
 
   const settle = useCallback(
     async (keep: 'theirs' | 'mine') => {
+      mine()
       const asked = newer
       const link = linkRef.current
       // The account's session of this name becomes this one's, whichever of the two stays.
@@ -898,7 +1009,7 @@ export function useSavedSessions({
         await save()
       }
     },
-    [files, newer, pull, relink, save, saveFile],
+    [files, mine, newer, pull, relink, save, saveFile],
   )
 
   // Signed in, at the start or just now: the list, and a look at whether the
@@ -940,5 +1051,7 @@ export function useSavedSessions({
     openFile,
     recentFiles,
     startNew,
+    settled,
+    marks,
   }
 }

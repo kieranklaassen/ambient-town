@@ -88,6 +88,7 @@ import AgentWindow from './agent-window'
 import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId } from '@/audio/takes'
+import type { AudioPart } from '@/station/status'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
 import {
   exportDoneNote,
@@ -254,6 +255,7 @@ import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { SeedControl } from './seed-control'
 import StatusBar from './status-bar'
 import { StartNote } from './start-note'
+import { remoteDot } from './station-words'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
@@ -280,6 +282,8 @@ import { decodeSoundFile } from './session-audio-files'
 import { useOpeningStart } from './use-opening-start'
 import { useStartPlugins } from './use-start-plugins'
 import { useSavedSessions } from './use-saved-sessions'
+import { desktopLine, pageLine, useStation, useStationSwitches, type LineOpener } from './use-station'
+import { createValueStore, useValue } from './value-store'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
@@ -312,23 +316,24 @@ function browserStorage(): StorageLike | null {
   }
 }
 
-/** What the header's status dot says when it is pointed at. */
-const AUDIO_STATUS_TITLES: Record<AudioStatus, string> = {
+/** What the header's status dot says when it is pointed at. A station with no engine of its own says it in `remoteDot`. */
+const AUDIO_STATUS_TITLES: Record<Exclude<AudioStatus, 'remote'>, string> = {
   starting: 'Audio starting',
   held: 'Audio is waiting for a click or a key',
   live: 'Audio live',
   failed: 'Audio off',
-  remote: 'Silent here: the main station plays',
 }
 
 /** What the info view says about the status square, by where the audio stands. */
-const AUDIO_STATUS_INFO: Record<AudioStatus, string> = {
+const AUDIO_STATUS_INFO: Record<Exclude<AudioStatus, 'remote'>, string> = {
   starting: 'The audio engine is starting. The square before the name lights up once the page can sound.',
   held: 'Waiting: the audio engine is built, but the browser holds sound back until the page is used. A click or a key anywhere starts it.',
   live: 'The square before the name is lit: the audio engine runs and the page can sound.',
   failed: 'The audio engine did not start, so nothing can sound. The reason is further along this bar, with Retry to start it again.',
-  remote: 'Control mode: this station has no audio engine of its own. What is pressed here is heard on the main station.',
 }
+
+/** The main station's audio as a remote has it before the main station has said it. */
+const NO_MAIN_AUDIO = createValueStore<AudioPart | null>(null)
 
 /** How many brush colours the kit's themes carry; a seventh sample starts over at the first. */
 const BRUSH_COLOURS = 6
@@ -406,6 +411,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The timer that clears that mark when the sample has played out.
   const auditionEndRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => clearAuditionEnd, [])
+  // What the page's station turns for the hooks made before it: the autosave and the saved sessions hold
+  // still while the field holds a main station's piece, and the engine is switched off with them.
+  // A station comes only where an account's server is behind the page and someone is signed in to it.
+  const stationSwitches = useStationSwitches({
+    account: hosted ? (servedAccount ?? null) !== null : desktopAccountShell !== null,
+  })
   // Every stroke lives in the arrangement's score document: the engine plays
   // it, the browser saves it, and undo walks back through it.
   const {
@@ -432,7 +443,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     saveState,
     saveNow,
     drawnAtOpen,
-  } = useArrangement(browserStorage())
+  } = useArrangement(browserStorage(), stationSwitches.arrangement)
   // The workstation's own knobs and faders are the arrangement's: turned, they are saved and undone with it.
   const controlsRef = useRef(controls)
   controlsRef.current = controls
@@ -494,6 +505,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       listed: (sampleId) => library.get(sampleId) ?? null,
       decode: (bytes) => decodeSoundFile(bytes, engineRef.current?.context),
     },
+    station: stationSwitches.sessions,
   })
   const [sessionPanel, setSessionPanel] = useState<SessionPanel | null>(null)
   const [sessionError, setSessionError] = useState<string | null>(null)
@@ -594,6 +606,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     output: audioOutput.open,
     onEngine: adoptAudio,
     onEngineGone: releaseAudio,
+    // Off while this station is a remote, and on a browser remembered as one until it knows what it is.
+    on: useValue(stationSwitches.engine),
   })
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   // Find: the list of everything the app does, over the field.
@@ -1762,6 +1776,51 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (inputOn) clearInputFault()
   }, [inputOn, clearInputFault])
 
+  // The page's station among the others of the account: one that plays, or a remote of the main
+  // station, in control mode. The Rails page opens the line of its own server once someone is signed
+  // in. The desktop app asks its shell, which knows who is signed in before the page does and is
+  // asked again when that changes. The static build has neither, and opens nothing.
+  const signedInAs = saved.account?.email ?? null
+  const stationLine = useMemo<LineOpener | null>(() => {
+    if (hosted) return signedInAs !== null ? pageLine() : null
+    return desktopAccountShell ? desktopLine(desktopAccountShell) : null
+  }, [hosted, desktopAccountShell, signedInAs])
+  const lookAtDesktopAccount = desktopAccount.look
+  const pageStation = useStation(stationSwitches, {
+    line: stationLine,
+    arrangement,
+    host: agent.host,
+    looks: sampleInfo,
+    sessions: saved,
+    saveNow,
+    stopRecording: recording.stop,
+    changeField: (place) => changeField(place, false),
+    restore: swapArrangement,
+    started,
+    library: samples.length > 0,
+    transport: () => {
+      // The engine's own transport while there is one: its clock runs where the page is not drawn.
+      const live = engineRef.current?.engine.transport
+      return live
+        ? { state: live.state, elapsedSec: live.elapsed(), pass: live.pass(), rate: live.rate, loop: live.loop.enabled }
+        : { state: transportRef.current, elapsedSec: playhead.elapsed(), pass, rate: tape.speed, loop: loopEnabled }
+    },
+    // The server turned the socket away: the page asks who is signed in now, and shows it.
+    onRefused: async () => {
+      if (hosted) await saved.refresh().catch(() => {})
+      else lookAtDesktopAccount()
+    },
+  })
+  // The main station this one is with, by name, while it is another's remote; and how that station's audio stands.
+  const mainStation = pageStation.snapshot?.main
+  const mainStationName = mainStation && !mainStation.self ? mainStation.name : null
+  const mainStationAudio = useValue(pageStation.snapshot?.remote?.status.audio ?? NO_MAIN_AUDIO)
+  /** What the status square says: of this page's engine, or on a station with none, where what is pressed is heard. */
+  const audioDot =
+    audioStatus === 'remote'
+      ? remoteDot(mainStationName, mainStationAudio?.status ?? null)
+      : { label: AUDIO_STATUS_TITLES[audioStatus], info: AUDIO_STATUS_INFO[audioStatus] }
+
   // Keep: what the keys just played, cut out of a buffer that is always
   // listening, and laid on the field where it was played.
   const keep = useKeep({
@@ -2468,6 +2527,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (!playable) {
       throw new Error('This saved session cannot be played here. What was on the field is still there.')
     }
+    changeField(() => arrangement.replace(playable), true)
+  }
+
+  /**
+   * Another piece takes the field: what sounds is stopped, `place` puts the
+   * piece there, and what the page kept of the piece before is let go. A
+   * session that is opened goes through here (`swapArrangement`), and so does
+   * the piece of a main station as this station goes into control mode and
+   * each one that station sends whole after that (`use-station.ts`): then
+   * `place` also takes the engine down, and `own` is false, the piece being
+   * another station's.
+   */
+  function changeField(place: () => void, own: boolean) {
     // What is sounding belongs to the session that is leaving.
     stopAuditions()
     chords.tools.onPlayingChange(false)
@@ -2477,11 +2549,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     const tempoBefore = arrangement.bpm
     // So does what was being performed: the new piece starts as it was composed.
     perform.rig.reset(0)
-    arrangement.replace(playable)
+    place()
     // The field is as long as the new one's tempo makes it.
     if (arrangement.bpm !== tempoBefore) retime(tempoBefore / arrangement.bpm)
-    // In a Link session with others in it, the session's tempo is the one that stays.
-    linkRef.current?.fieldReplaced()
+    // In a Link session with others in it, the session's tempo is the one that stays. A main
+    // station's piece keeps the tempo it has there: a remote does not set it.
+    if (own) linkRef.current?.fieldReplaced()
     resetSchedule()
     // What an agent proposed was for the session that is leaving.
     proposals.answer(
@@ -2614,7 +2687,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         if (saved.newer) return setSessionPanel('newer')
         return saved.current !== null && saved.current.id !== null ? saveSession() : saveSessionToAccount()
       case 'sign-out':
-        return void saved.signOut().catch(() => {})
+        // A remote leaves control mode first, so its own piece is what stays on this station.
+        return void pageStation.signOut(() => saved.signOut()).catch(() => {})
     }
   }
   useEffect(() => onDesktopFileRequest((request) => fileRequestRef.current(request)), [])
@@ -3959,6 +4033,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         }}
         onDismiss={linkOffers.dismiss}
       />
+      {pageStation.note && (
+        <p
+          className="truncate px-1.5 text-[10px] text-al-muted"
+          role="status"
+          data-testid="station-note"
+          {...infoProps(pageStation.note.heading, pageStation.note.info)}
+        >
+          {pageStation.note.text}
+        </p>
+      )}
       {tapNote && (
         <p
           className="truncate px-1.5 text-[10px] text-al-muted"
@@ -4310,7 +4394,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           : undefined
       }
       onSignOut={() => {
-        saved.signOut().catch((error: unknown) => {
+        // A remote leaves control mode first, so its own piece is what stays on this station.
+        pageStation.signOut(() => saved.signOut()).catch((error: unknown) => {
           setSessionError(error instanceof Error ? error.message : String(error))
         })
       }}
@@ -4406,13 +4491,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           <div
             className={`al-topbar__name flex shrink-0 items-center gap-1.5 border-r border-al-border px-1 ${layout.menuBar ? 'w-5 justify-center' : 'w-[90px]'}`}
             data-lead="first"
-            {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
+            {...infoProps('Audio', audioDot.info)}
           >
             <span
               className={`size-1.5 shrink-0 ${audioStatus === 'live' ? 'bg-al-accent' : 'bg-al-dim'}`}
               data-testid={audioStatus === 'live' ? 'audio-started' : undefined}
               data-audio-status={audioStatus}
-              title={AUDIO_STATUS_TITLES[audioStatus]}
+              title={audioDot.label}
             />
             <h1
               className={layout.menuBar ? 'sr-only' : 'truncate text-[11px] font-normal text-al-text'}

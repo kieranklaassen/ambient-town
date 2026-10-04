@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import type { Score, StorageLike } from '@kieranklaassen/live-mix'
+import { parseScore, type Score, type StorageLike } from '@kieranklaassen/live-mix'
 
 import { isUntouchedStart, newPieceScore } from '@/audio/piece-start'
 
@@ -12,6 +12,7 @@ import {
   type SaveState,
 } from './arrangement-storage'
 import { readSessionLink, storeSessionLink } from './saved-sessions'
+import type { ReadableValue } from './value-store'
 
 interface UseArrangement extends ArrangementSnapshot {
   arrangement: Arrangement
@@ -22,6 +23,24 @@ interface UseArrangement extends ArrangementSnapshot {
   drawnAtOpen: boolean
 }
 
+/** What the page's station says to the autosave (`use-station.ts`). */
+export interface ArrangementStation {
+  /**
+   * True while the field holds a main station's piece: this station is a
+   * remote, and nothing of that piece is written to the browser. When it
+   * turns false this station's own piece is back, and is written at once.
+   */
+  follows: ReadableValue<boolean>
+  /**
+   * This station's own piece in its saved form, as its tab put it aside when
+   * it became a remote (`readOwnPiece` in `station/station.ts`); null when it
+   * kept none. The page opens on it.
+   */
+  own: string | null
+  /** Called when the piece on the field has been written to the browser: what the tab kept aside is behind it from then on. */
+  onStored: () => void
+}
+
 /**
  * What the page opens on: the piece the browser kept, or a new one on a start
  * of its own (`audio/piece-start.ts`) when it kept none. A kept piece that is
@@ -30,8 +49,13 @@ interface UseArrangement extends ArrangementSnapshot {
  * something else. One that belongs to a saved session is left as it is; a
  * saved session whose piece did not come back is let go of.
  * `drawn` says the piece was made now and not read back.
+ *
+ * `own` is the piece a tab put aside when its station became a remote, and
+ * comes before all of that: the page was loaded again as a remote, and what
+ * the browser kept may by now be the piece of another tab, which shares it.
  */
-export function openingScore(storage: StorageLike | null): { score: Score; drawn: boolean } {
+export function openingScore(storage: StorageLike | null, own: string | null = null): { score: Score; drawn: boolean } {
+  if (own !== null) return { score: parseScore(own), drawn: false }
   const stored = readStoredArrangement(storage)
   const link = readSessionLink(storage)
   if (stored && (link || !isUntouchedStart(stored))) {
@@ -48,11 +72,14 @@ export function openingScore(storage: StorageLike | null): { score: Score; drawn
  * the page opens, redrawn on every change, and written back a moment after
  * each one.
  */
-export function useArrangement(storage: StorageLike | null): UseArrangement {
+export function useArrangement(storage: StorageLike | null, station: ArrangementStation | null = null): UseArrangement {
   const [{ arrangement, drawnAtOpen }] = useState(() => {
-    const { score, drawn } = openingScore(storage)
+    const { score, drawn } = openingScore(storage, station?.own ?? null)
     return { arrangement: new Arrangement(score), drawnAtOpen: drawn }
   })
+  const follows = station?.follows ?? null
+  const onStoredRef = useRef(station?.onStored)
+  onStoredRef.current = station?.onStored
   const subscribe = useCallback(
     (listener: () => void) => arrangement.onChange(listener),
     [arrangement],
@@ -67,16 +94,32 @@ export function useArrangement(storage: StorageLike | null): UseArrangement {
   const saveNow = useCallback(() => {
     if (timerRef.current !== null) clearTimeout(timerRef.current)
     timerRef.current = null
+    // The piece on the field is a main station's: none of it goes to the browser, a save still owed included.
+    if (follows?.get()) return
     if (!dirtyRef.current) return
     dirtyRef.current = false
     const stored = storeArrangement(storage, arrangement.serialize())
     // A save the browser refused is still owed: the next ask tries it again.
     if (!stored) dirtyRef.current = true
     setSaveState(stored ? 'saved' : 'failed')
-  }, [arrangement, storage])
+    if (stored) onStoredRef.current?.()
+  }, [arrangement, follows, storage])
+
+  // This station's own piece is back on the field. The browser may have another tab's piece by
+  // now, and the tab is about to forget the one it kept aside: it is written at once.
+  useEffect(
+    () =>
+      follows?.subscribe(() => {
+        if (follows.get()) return
+        dirtyRef.current = true
+        saveNow()
+      }),
+    [follows, saveNow],
+  )
 
   useEffect(() => {
     const unsubscribe = arrangement.onChange(() => {
+      if (follows?.get()) return
       dirtyRef.current = true
       setSaveState('saving')
       if (timerRef.current !== null) clearTimeout(timerRef.current)
@@ -95,7 +138,7 @@ export function useArrangement(storage: StorageLike | null): UseArrangement {
       document.removeEventListener('visibilitychange', onVisibility)
       saveNow()
     }
-  }, [arrangement, saveNow])
+  }, [arrangement, follows, saveNow])
 
   return { arrangement, ...snapshot, saveState, saveNow, drawnAtOpen }
 }
