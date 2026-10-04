@@ -59,6 +59,8 @@ const CALLER_LABELS: Record<ToolCaller, string | null> = {
   webmcp: 'WebMCP',
   script: 'script',
   bridge: 'outside',
+  // A call from a station goes by that station's name.
+  station: 'station',
 }
 
 interface Place {
@@ -178,7 +180,9 @@ function ToolRow({ activity, model, flush }: ToolRowProps) {
                   ? 'Asked for by an agent outside this window, through WebMCP: an assistant built into the browser, for instance.'
                   : activity.caller === 'bridge'
                     ? 'Asked for by an agent outside the app, such as Claude Code or Codex, over the bridge on this machine. It goes by the name it gave. The switch is Outside agent in Settings.'
-                    : 'Asked for from outside this window, by a script that drives the page through window.ambientLive.',
+                    : activity.caller === 'station'
+                      ? 'Asked for by an agent on another station of this account, one in control mode: what it asks for is done here, where the sound is. It goes by that station\'s name.'
+                      : 'Asked for from outside this window, by a script that drives the page through window.ambientLive.',
               )}
             >
               {caller}

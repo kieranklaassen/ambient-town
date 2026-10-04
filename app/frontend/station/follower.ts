@@ -175,6 +175,8 @@ export class Follower {
   /** The edits sent and not answered, oldest first, and the ones made since the last was sent. */
   private pending: Unanswered[] = []
   private unsent: Batch[] = []
+  /** The number the last undo step made here was sent under; null when none was, on the piece held now. */
+  private stepSent: number | null = null
   /** Entries that do not follow the piece held here: of an epoch not held, or after ones that have not come. */
   private ahead: Entry[] = []
   /** The main station's last word on which edits it has dealt with, held until the piece here is as far as it was then. */
@@ -253,6 +255,16 @@ export class Follower {
   }
 
   /**
+   * The number the last undo step made here went to the main station under:
+   * what a `retract` names to have that step taken back (`commands.ts`). Null
+   * while that step has not left yet, and when none was made on the piece
+   * held now.
+   */
+  lastStep(): number | null {
+    return this.unsent.some((batch) => batch.history) ? null : this.stepSent
+  }
+
+  /**
    * Lets go of the wire and of the arrangement, which follows nobody from
    * here on and keeps the piece it holds: put this station's own in its place.
    */
@@ -328,6 +340,7 @@ export class Follower {
       this.main,
     )
     this.sentAt = Date.now()
+    if (batch.history) this.stepSent = message.n
     this.pending.push({ n: message.n, op, message, at: this.sentAt })
     this.sendSoon()
     this.arm()
@@ -456,6 +469,7 @@ export class Follower {
       this.refused += this.pending.length + this.unsent.length
       this.pending = []
       this.unsent = []
+      this.stepSent = null
       this.mainSeq = 0
       this.comparing = true
       this.repair = 'none'

@@ -1,8 +1,11 @@
 // Running a tool, whoever asked: the agent window's model, an outside agent
-// through WebMCP or the local bridge, or a script through
-// `window.ambientLive`. One path checks
+// through WebMCP or the local bridge, a script through
+// `window.ambientLive`, or another station of the account that is in control
+// mode. One path checks
 // the arguments, runs the tool against the page, and tells the listeners, so
 // nothing an agent does is silent: every call shows in the agent window.
+// What a person pressed on a remote takes the same path and is not listed:
+// it is no agent's doing.
 
 import { validateSchema } from '@kieranklaassen/live-mix'
 
@@ -20,7 +23,7 @@ export type { ToolCaller } from './tool'
 export interface ToolActivity {
   id: number
   caller: ToolCaller
-  /** The outside agent's own name, when it gave one: over the bridge. */
+  /** The outside agent's own name, when it gave one: over the bridge. For a call from a station, that station's name. */
   agent?: string
   tool: string
   title: string
@@ -108,35 +111,86 @@ async function attempt(
 }
 
 /**
+ * Runs one call, tells the listeners of it when `listed`, and answers with
+ * what `answer` makes of the outcome and of the undo steps the call left in
+ * the arrangement's history (`ToolActivity.steps`). Never throws.
+ */
+async function run<Answer>(
+  host: AgentHost | null,
+  name: string,
+  args: unknown,
+  context: ToolContext,
+  listed: boolean,
+  answer: (outcome: ToolOutcome, steps: readonly number[]) => Answer,
+): Promise<Answer> {
+  // A script may hand over anything for the name. What is not text names no tool.
+  if (typeof name !== 'string') name = ''
+  const tool = agentTool(name)
+  const before = new Set(host?.arrangement.undoSteps)
+  const outcome = await attempt(host, tool, name, args, context)
+  const steps = (host?.arrangement.undoSteps ?? []).filter((step) => !before.has(step))
+  if (listed) {
+    const { caller, agent } = context
+    const activity: ToolActivity = {
+      id: nextActivity++,
+      caller,
+      ...(agent ? { agent } : {}),
+      tool: name,
+      title: tool?.title ?? name,
+      arguments: args ?? {},
+      outcome,
+      at: Date.now(),
+      ...(steps.length > 0 ? { steps } : {}),
+    }
+    for (const listener of [...listeners]) listener(activity)
+  }
+  return answer(outcome, steps)
+}
+
+/**
  * Runs one tool call against the page and reports it to the listeners. Never
  * throws. `agent` is the caller's own name, when it has given one.
  */
-export async function runTool(
+export function runTool(
   host: AgentHost | null,
   name: string,
   args: unknown,
   caller: ToolCaller,
   agent: string | null = null,
 ): Promise<ToolOutcome> {
-  // A script may hand over anything for the name. What is not text names no tool.
-  if (typeof name !== 'string') name = ''
-  const tool = agentTool(name)
-  const before = new Set(host?.arrangement.undoSteps)
-  const outcome = await attempt(host, tool, name, args, { caller, agent })
-  const steps = (host?.arrangement.undoSteps ?? []).filter((step) => !before.has(step))
-  const activity: ToolActivity = {
-    id: nextActivity++,
-    caller,
-    ...(agent ? { agent } : {}),
-    tool: name,
-    title: tool?.title ?? name,
-    arguments: args ?? {},
-    outcome,
-    at: Date.now(),
-    ...(steps.length > 0 ? { steps } : {}),
-  }
-  for (const listener of [...listeners]) listener(activity)
-  return outcome
+  return run(host, name, args, { caller, agent }, true, (outcome) => outcome)
+}
+
+/** The station a call came from, as the main station knows it. */
+export interface StationCaller {
+  /** The station's name, as the stations list it ("iPhone"). */
+  name: string
+  /** Whether a person pressed something there or an agent there asked for it. */
+  by: 'person' | 'agent'
+}
+
+/** What a call from a station came to here, and the undo steps it left in the arrangement's history. */
+export interface StationToolRun {
+  outcome: ToolOutcome
+  steps: readonly number[]
+}
+
+/**
+ * Runs a call another station sent, on this one: the main station's side of
+ * control mode. An agent's call is reported to the listeners under the
+ * station's name, as an outside agent's is under its own; what a person
+ * pressed there is run and not reported. Answers with the undo steps the call
+ * left here as well, which the station that asked cannot count for itself.
+ * Never throws.
+ */
+export function runStationTool(
+  host: AgentHost | null,
+  name: string,
+  args: unknown,
+  from: StationCaller,
+): Promise<StationToolRun> {
+  const context: ToolContext = { caller: 'station', agent: from.name }
+  return run(host, name, args, context, from.by === 'agent', (outcome, steps) => ({ outcome, steps }))
 }
 
 /** A tool as a model's tool-use API takes it. */

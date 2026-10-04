@@ -146,6 +146,25 @@ export class Publisher {
     return { ...this.digest }
   }
 
+  /**
+   * Takes back the edit a remote sent under `n` in its `run`, as if it had
+   * not been made: the step goes and leaves nothing to redo. Only while that
+   * edit is still the last step of the history. False, with nothing changed,
+   * when anything was done since, here or on another station, and when the
+   * edit never landed.
+   */
+  retract(station: string, run: string, n: number): boolean {
+    const top = this.arrangement.document.history.peekUndo()
+    if (this.closed || !top || top.author.id !== `station:${station}`) return false
+    // A step holds every edit of its gesture: the one named is any of them.
+    let named = false
+    for (let seq = top.seq; seq <= top.lastSeq && !named; seq += 1) {
+      const echo = this.echoes.get(seq)
+      named = echo?.station === station && echo.run === run && echo.n === n
+    }
+    return named && this.arrangement.undoSince(this.arrangement.undoSteps.slice(0, -1))
+  }
+
   /** Lets go of the arrangement and the wire. Nothing is published after this. */
   close(): void {
     this.closed = true

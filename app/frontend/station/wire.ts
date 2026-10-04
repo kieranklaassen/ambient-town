@@ -179,7 +179,7 @@ export interface Snap extends Numbered {
   seq: number
   /** The serialized piece, through `pack`. */
   piece: Packed
-  /** Every part of the status, as in `status`. */
+  /** Every part of the status, as in `status`: its `rev` and its `parts`. */
   status: Record<string, unknown>
 }
 
@@ -266,36 +266,51 @@ export interface Call extends Numbered {
   tool: string
   /** The tool's arguments, which the tool checks. */
   args: unknown
-  /** When it was pressed, in the main station's clock. */
-  pressedAt: number
+  /**
+   * When it was pressed, in the main station's clock. Null from a remote that
+   * has not measured that clock yet: the main station then cannot tell how
+   * old the press is, and does not judge it.
+   */
+  pressedAt: number | null
   by: 'person' | 'agent'
 }
 
-/** The main station to one remote: it has taken the call with this id. */
+/** The main station to one remote: it has taken the call, or heard the `held`, with this id. */
 export interface Ack {
   kind: 'ack'
   id: string
 }
 
-/** The main station to one remote: how the call with this id came out. */
+/** The main station to one remote: how the call or the `retract` with this id came out. */
 export interface Answer {
   kind: 'answer'
   id: string
   /** What `runTool` answered. `commands.ts` says what that is. */
   outcome: unknown
+  /** The undo steps the call left in the main station's history, by their numbers there. Left out when it left none. */
+  steps?: number[]
 }
 
-/** A remote whose line is confirmed again, to its main station: what it still holds down. `commands.ts` says what each is. */
+/**
+ * A remote to its main station: what it still holds down there. Sent when its
+ * line is confirmed again, and whenever a letting go may not have arrived,
+ * until an `ack` with its id comes back. `commands.ts` says what each is.
+ */
 export interface Held extends Numbered {
   kind: 'held'
-  notes: unknown[]
-  audition: unknown
-  rides: unknown[]
+  id: string
+  /** The notes, by MIDI number. */
+  notes: number[]
+  /** Whether a sound or a patch it asked to hear is still its to stop. */
+  audition: boolean
+  /** What it rides by holding on, each by its name. */
+  rides: string[]
 }
 
-/** A remote to its main station: take back the operation it sent under this number. */
+/** A remote to its main station: take back the operation it sent under this number. Answered with an `answer` under `id`. */
 export interface Retract extends Numbered {
   kind: 'retract'
+  id: string
   /** The `n` of its own `op`. */
   op: number
 }
@@ -303,6 +318,12 @@ export interface Retract extends Numbered {
 /** The main station to all: one or more named parts of its status, each whole. `status.ts` says which there are. */
 export interface Status extends Numbered {
   kind: 'status'
+  /**
+   * Its count of what it has said of its status, within its run. A piece sent
+   * whole carries one too, and of two that say the same part the higher count
+   * holds: the line may hand them over in either order.
+   */
+  rev: number
   parts: Record<string, unknown>
 }
 
