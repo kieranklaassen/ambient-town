@@ -1814,11 +1814,6 @@
     user-select: none;
     -webkit-user-select: none;
   }
-
-  /* While it is dragged the number is the accent's, as a control being turned is. */
-  .al-field[data-dragging] {
-    color: var(--lm-accent);
-  }
 }
 
 /*
@@ -4543,6 +4538,14 @@
 }
 
 /* ---- end of the perform deck ---- */
+
+/*
+  While it is dragged the number is the accent's, as a control being turned is.
+  Outside the layers, so a field that names its own ink (the tempo, Bars) lights as the others do.
+*/
+.al-field[data-dragging] {
+  color: var(--lm-accent);
+}
 
 /* A number being dragged keeps its cursor wherever the pointer goes, and selects no text on the way. */
 html.al-number-dragging,
