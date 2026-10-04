@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <title>A small town: a piece played by a game</title>
+    <link rel="icon" href="data:,">
+    <!-- A small game that plays a piece made in Ambient Town through the set player (docs/player.md). -->
+    <style>
+      :root {
+        --ground: #232826;
+        --panel: #1b1f1d;
+        --line: #141816;
+        --rule: #343b38;
+        --ink: #e2e7e4;
+        --ink-soft: #9aa5a0;
+        --accent: #7fd0bd;
+        font: 15px/1.45 'Jost Variable', 'Jost', 'Futura', 'Futura PT', 'Century Gothic', ui-sans-serif, system-ui, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      html { background: var(--panel); color: var(--ink); }
+      body { margin: 0 auto; max-inline-size: 960px; padding: 20px 16px 40px; display: grid; gap: 20px; }
+      h1 { margin: 0; font-size: 20px; font-weight: 400; letter-spacing: 0.02em; }
+      p { margin: 0; color: var(--ink-soft); max-inline-size: 62ch; }
+      header { display: grid; gap: 4px; }
+      .world { position: relative; border: 1px solid var(--line); background: var(--ground); aspect-ratio: 16 / 10; touch-action: none; }
+      .world canvas { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; display: block; outline: none; cursor: crosshair; }
+      .world canvas:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+      .world__start { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 20px; text-align: center; background: #1b1f1dcc; }
+      .bar { display: flex; flex-wrap: wrap; gap: 1px; background: var(--line); border: 1px solid var(--line); }
+      .bar > * { background: var(--panel); min-block-size: 40px; display: flex; align-items: center; padding-inline: 12px; }
+      .bar__standing { flex: 1 1 200px; min-inline-size: 0; }
+      .bar__count { color: var(--ink-soft); font-variant-numeric: tabular-nums; min-inline-size: 13ch; }
+      button, .file {
+        appearance: none; border: 0; margin: 0; min-block-size: 40px; min-inline-size: 40px; padding-inline: 14px;
+        background: var(--panel); color: inherit; font: inherit; cursor: pointer; display: inline-flex; align-items: center;
+      }
+      button:hover, .file:hover { background: #262b29; }
+      button:focus-visible, .file:focus-within { outline: 1px solid var(--accent); outline-offset: -1px; }
+      .world__start button { background: var(--accent); color: #12201c; padding-inline: 24px; }
+      .file input { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; }
+      .player { border: 1px solid var(--line); block-size: 200px; }
+      h2 { margin: 0 0 4px; font-size: 13px; font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
+      section { display: grid; gap: 8px; }
+      pre {
+        margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--line); background: var(--ground);
+        font: 12px/1.6 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+      }
+      @media (max-width: 520px) { .player { block-size: 160px; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>A small town</h1>
+      <p>
+        One piece, composed in Ambient Town, played by a game. Walk somewhere and the music goes there on the
+        next bar; walk uphill and it brightens; touch the bell and it rings on the beat.
+      </p>
+    </header>
+
+    <section>
+      <div class="world">
+        <canvas id="world" tabindex="0" aria-label="The town. Press or drag to walk there, or use the arrow keys."></canvas>
+        <div class="world__start" id="start">
+          <span id="startline">Opening the piece.</span>
+          <button id="startbutton" type="button" hidden>Start</button>
+        </div>
+      </div>
+      <div class="bar">
+        <div class="bar__standing" id="standing" role="status"></div>
+        <div class="bar__count" id="count"></div>
+      </div>
+      <div class="bar" id="places" role="group" aria-label="Walk to"></div>
+    </section>
+
+    <section>
+      <h2>What is playing</h2>
+      <p>The player itself, in a frame: the piece as it was painted, with the sounds that are out drawn faint.</p>
+      <div class="player" id="player"></div>
+      <div class="bar">
+        <label class="file">Play a piece of your own<input id="own" type="file" accept=".ambient"></label>
+      </div>
+    </section>
+
+    <section>
+      <h2>All the game does</h2>
+      <pre id="how"></pre>
+    </section>
+
+    <script type="module" src="./demo.ts"></script>
+  </body>
+</html>

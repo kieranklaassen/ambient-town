@@ -24,6 +24,19 @@ export default defineConfig({
   },
   optimizeDeps: { exclude: ['@kieranklaassen/live-mix'] },
   server: { fs: { allow: ['..'] } },
-  build: { outDir: path('./standalone/dist'), emptyOutDir: true, target: 'es2022' },
+  build: {
+    outDir: path('./standalone/dist'),
+    emptyOutDir: true,
+    target: 'es2022',
+    // Three pages: the instrument, the set player a game or a site puts in a frame, and a small game that
+    // does (docs/player.md).
+    rollupOptions: {
+      input: {
+        index: path('./standalone/index.html'),
+        player: path('./standalone/player.html'),
+        demo: path('./standalone/demo.html'),
+      },
+    },
+  },
   worker: { format: 'es' },
 })

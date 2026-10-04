@@ -12,7 +12,8 @@
 // Scenes, dials, cues and sounds are named by their name or their id; a name
 // is matched without regard to case. Times in events are seconds on the
 // player's audio clock, with `now` beside them so a host can place them on
-// its own.
+// its own: an event is sent a little before what it tells of is heard, and
+// `time - now` is how long until it is.
 //
 // No React, no engine: the client (`client.ts`), which runs in the host
 // page, and the bridge (`bridge.ts`), which runs in the player, both read
@@ -27,9 +28,17 @@ export type PlayerLine = 'now' | 'beat' | 'bar' | number
 
 /** What can be asked of the player, with what each call takes. */
 export interface PlayerCalls {
-  /** Opens a piece: the bytes of a `.ambient` file, or where to fetch one. The piece that was open is closed. */
+  /**
+   * Opens a piece: the bytes of a `.ambient` file, or where to fetch one. The
+   * piece that was open is closed first, so a file that cannot be opened
+   * leaves none open.
+   */
   open: { file?: ArrayBuffer; url?: string }
-  /** Starts the piece from its start, in `scene` when one is named. A browser lets sound start only after a press. */
+  /**
+   * Starts the piece from its start, in `scene` when one is named. A browser
+   * lets sound start only after a press. While the piece already plays nothing
+   * starts again: a scene that is named is cut to at once.
+   */
   play: { scene?: string }
   stop: Record<string, never>
   /** Goes to a scene on the next line, morphing over `over` bars. Both are the piece's own unless given. */
@@ -93,6 +102,8 @@ export interface PlayerState {
   /** Something is not as composed. */
   performing: boolean
   volume: number
+  /** The sounds of the piece that have no audio here, each with why. The rest plays without them. */
+  silent: { name: string; why: string }[]
 }
 
 /** What the player tells its host without being asked. */
@@ -102,13 +113,17 @@ export interface PlayerEvents {
   state: PlayerState
   /** The music came into a scene (`id` null: back to as composed). */
   scene: { id: string | null; name: string | null; time: number; now: number }
-  /** A scene waits for its line (`id` null: nothing waits any more). */
-  queue: { id: string | null; name: string | null; time: number | null; now: number }
+  /**
+   * A scene waits for its line (`id` null: nothing waits any more). `beats` is
+   * how many whole beats until it lands, null while the piece is not playing;
+   * the `scene` event that follows says when to the sample.
+   */
+  queue: { id: string | null; name: string | null; beats: number | null; now: number }
   cue: { id: string; name: string; time: number; now: number }
-  /** A bar begins: `bar` counts from 1 since the piece started. */
-  bar: { bar: number; time: number; now: number }
+  /** A bar begins: `bar` counts from 1 within the piece's loop, `pass` from 1 the times the loop has come round. */
+  bar: { bar: number; pass: number; time: number; now: number }
   /** A beat begins: `beat` counts from 1 within its bar. */
-  beat: { bar: number; beat: number; time: number; now: number }
+  beat: { bar: number; beat: number; pass: number; time: number; now: number }
 }
 
 export type PlayerEventName = keyof PlayerEvents
@@ -150,11 +165,19 @@ export function readRequest(value: unknown): PlayerRequest | null {
   return { [PLAYER_TAG]: value[PLAYER_TAG] as number, id, call: call as PlayerCallName, args: (args ?? {}) as never }
 }
 
+/** A call by a name this build does not know, so the player can refuse it; null for anything else. */
+export function readStranger(value: unknown): { id: number; call: string } | null {
+  if (!tagged(value) || readRequest(value)) return null
+  const { id, call } = value
+  if (typeof id !== 'number' || !Number.isFinite(id) || typeof call !== 'string') return null
+  return { id, call }
+}
+
 /** An answer as the client reads it off the channel; null for anything that is not one. */
 export function readAnswer(value: unknown): PlayerAnswer | null {
   if (!tagged(value)) return null
   const { id, ok } = value
-  if (typeof id !== 'number' || typeof ok !== 'boolean') return null
+  if (typeof id !== 'number' || !Number.isFinite(id) || typeof ok !== 'boolean') return null
   const tag = value[PLAYER_TAG] as number
   if (ok) return isRecord(value.result) ? { [PLAYER_TAG]: tag, id, ok, result: value.result as unknown as PlayerState } : null
   return { [PLAYER_TAG]: tag, id, ok, error: typeof value.error === 'string' ? value.error : 'The player gave no reason.' }

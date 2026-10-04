@@ -157,8 +157,9 @@ export function openPlayer(options: OpenPlayerOptions): Promise<Player> {
   let up: (() => void) | null = null
 
   function hear(message: MessageEvent) {
-    // Only the frame this player made speaks for it.
+    // Only the frame this player made speaks for it, and only while the player's own page is in it.
     if (message.source !== frame.contentWindow) return
+    if (src.origin !== 'null' && message.origin !== src.origin) return
     const reply = readAnswer(message.data)
     if (reply) {
       const asked = waiting.get(reply.id)
@@ -175,7 +176,15 @@ export function openPlayer(options: OpenPlayerOptions): Promise<Player> {
     const told = readEvent(message.data)
     if (!told) return
     if (told.event === 'state') state = told.data as PlayerState
-    if (told.event === 'ready') up?.()
+    if (told.event === 'ready') {
+      if (up) up()
+      else {
+        // The player's page was loaded again: what was asked of the one before will never be answered.
+        state = null
+        for (const { reject } of waiting.values()) reject(new Error('The player was loaded again. Open the piece again.'))
+        waiting.clear()
+      }
+    }
     emit(told.event, told.data)
   }
 
