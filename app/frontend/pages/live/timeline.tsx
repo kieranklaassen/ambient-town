@@ -748,6 +748,11 @@ export default function Timeline({
   zoomRef.current = askedZoomRef.current ?? zoom
   // What a wheel zoom keeps under the pointer, until the new zoom is laid out.
   const anchorRef = useRef<ZoomAnchor | null>(null)
+  // The place the last zoom kept, and how the loop lay once it had. The scroll
+  // is whole pixels, so a place read back from it is a little off, and each
+  // wheel step that read it anew would add its own little to the last: the
+  // next step keeps this place instead, for as long as the loop lies as it was left.
+  const keptPlaceRef = useRef<(ZoomAnchor & { scrollLeft: number; contentPx: number }) | null>(null)
   const onZoomChangeRef = useRef(onZoomChange)
   onZoomChangeRef.current = onZoomChange
   /**
@@ -1390,6 +1395,11 @@ export default function Timeline({
         : { width: contentPx, height: contentHeight },
     )
     scrollViewTo(scrollForAnchor(anchor, scale, viewPx, contentPx))
+    // Kept only where the place could stay: at an end of the loop it could not, and the next step reads what is there.
+    keptPlaceRef.current =
+      pointed && Math.abs(pointed.sec * scale - pointed.viewPx - view.scrollLeft) <= 1
+        ? { ...pointed, scrollLeft: view.scrollLeft, contentPx }
+        : null
     // Zooming in on a place pointed at is looking there by hand: where
     // following would leave it for the playhead, following waits, as after a scroll.
     // (The playhead on its whole pixel, as following sees it: at the pane's very edge the two agree.)
@@ -1419,11 +1429,19 @@ export default function Timeline({
         const bounds = view.getBoundingClientRect()
         const lane = roomRef.current
         const viewPx = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left))
-        const pxPerSec = (lane?.clientWidth ?? 0) / LOOP_LENGTH_SEC
+        const contentPx = lane?.clientWidth ?? 0
+        const pxPerSec = contentPx / LOOP_LENGTH_SEC
+        // The place under the pointer: counted from the one the last step kept
+        // while the loop lies as that step left it, and read off the scroll otherwise.
+        const kept = keptPlaceRef.current
+        const from =
+          kept && kept.scrollLeft === view.scrollLeft && kept.contentPx === contentPx
+            ? kept
+            : { sec: pxPerSec > 0 ? view.scrollLeft / pxPerSec : 0, viewPx: 0 }
         // While the view scrolls along with the playhead there is no place to
         // point at: the zoom keeps the playhead where it is instead.
         anchorRef.current =
-          pxPerSec > 0 && !centringRef.current ? { sec: (view.scrollLeft + viewPx) / pxPerSec, viewPx } : null
+          pxPerSec > 0 && !centringRef.current ? { sec: from.sec + (viewPx - from.viewPx) / pxPerSec, viewPx } : null
         // Several wheel steps can land before the frame: each builds on the last.
         zoomInThisFrame(next)
         return
