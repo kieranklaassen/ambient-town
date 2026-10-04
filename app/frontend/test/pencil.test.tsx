@@ -154,6 +154,7 @@ interface Spies {
   onPaintStart: ReturnType<typeof vi.fn>
   onPaintEnd: ReturnType<typeof vi.fn>
   onFollowHold: ReturnType<typeof vi.fn>
+  onFollowResume: ReturnType<typeof vi.fn>
   onKeepPlayed: ReturnType<typeof vi.fn>
   onFingerTap: ReturnType<typeof vi.fn>
 }
@@ -213,6 +214,10 @@ function Field({
         onFollowHold={(why) => {
           spies.onFollowHold(why)
           setHeld(true)
+        }}
+        onFollowResume={() => {
+          spies.onFollowResume()
+          setHeld(false)
         }}
         onDropSample={() => {}}
         onSeek={spies.onSeek}
@@ -277,6 +282,7 @@ function field({
     onPaintStart: vi.fn(),
     onPaintEnd: vi.fn(),
     onFollowHold: vi.fn(),
+    onFollowResume: vi.fn(),
     onKeepPlayed: vi.fn(),
     onFingerTap: vi.fn(),
   }
@@ -837,6 +843,41 @@ describe('Two fingers', () => {
     expect(scrolled()).toBe(200)
     lift(surface, 200, 600)
     expect(spies.onFollowHold).not.toHaveBeenCalled()
+  })
+
+  it('that land on a stroke while the piece plays and is followed give following back with the stroke', () => {
+    const clip = stroke()
+    const { spies, surface } = field({ pencil: false, follow: true, playing: true, playheadSec: 12, initial: [clip] })
+    // The first comes down on the stroke and takes hold of it: following waits, as for any edit while it plays.
+    fireEvent.pointerDown(drawn(clip.id), { ...FINGER, clientX: 300, clientY: 100 })
+    expect(spies.onFollowHold).toHaveBeenCalledWith('edit')
+    expect(screen.getByTestId('selected').textContent).toBe(clip.id)
+    // The second makes the two a pinch: the stroke is let go as it was, and following is as it was.
+    clock += 40
+    fireEvent.pointerDown(drawn(clip.id), { ...PALM, clientX: 500, clientY: 100 })
+    expect(screen.getByTestId('selected').textContent).toBe('')
+    expect(spies.onFollowResume).toHaveBeenCalledTimes(1)
+    // So the spread is about the playhead, as on the open field, and nothing makes following wait again.
+    spread(surface, 200, 600)
+    expect(zoomed()).toBe(2)
+    expect(scrolled()).toBe(200)
+    lift(surface, 200, 600)
+    expect(spies.onFollowHold).toHaveBeenCalledTimes(1)
+    expect(onField[0]).toEqual(clip)
+  })
+
+  it('that land on a stroke give no following back that the first of them did not take', () => {
+    const clip = stroke()
+    // Stopped, a press on a stroke makes nothing wait; and following that already waits is not this press's to give back.
+    for (const playing of [false, true]) {
+      const { spies, view: page } = field({ pencil: false, follow: !playing, playing, initial: [clip] })
+      fireEvent.pointerDown(drawn(clip.id), { ...FINGER, clientX: 300, clientY: 100 })
+      clock += 40
+      fireEvent.pointerDown(drawn(clip.id), { ...PALM, clientX: 500, clientY: 100 })
+      expect(screen.getByTestId('selected').textContent).toBe('')
+      expect(spies.onFollowResume).not.toHaveBeenCalled()
+      page.unmount()
+    }
   })
 
   it('are read as they lift, when no frame came since they moved', () => {

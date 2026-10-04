@@ -306,6 +306,13 @@ type Gesture =
       moved: boolean
     }
 
+/** A finger's hold of a stroke: what was selected before its press, and whether the view ran with the playhead until it. */
+interface HandDrag {
+  pointerId: number
+  selectedBefore: string | null
+  followed: boolean
+}
+
 /** A finger on the field: where it landed, where it is, and whether it has gone to holding the view. */
 interface Finger {
   startX: number
@@ -538,6 +545,8 @@ interface TimelineProps {
   playing: boolean
   /** The view was scrolled by hand, or a stroke was taken hold of: following waits. */
   onFollowHold: (reason: 'scroll' | 'edit') => void
+  /** The press that made following wait is taken back (a second finger made it a pinch, say): following goes on. */
+  onFollowResume?: () => void
   onDropSample: (sample: SampleDragPayload, startSec: number, row: number) => void
   /** A sample on its way here from the browser: it is drawn as the stroke it will be, where it would land. */
   dragged?: DraggedSample | null
@@ -694,6 +703,7 @@ export default function Timeline({
   follow,
   playing,
   onFollowHold,
+  onFollowResume,
   onDropSample,
   dragged = null,
   onDragEnd,
@@ -943,8 +953,8 @@ export default function Timeline({
   const handSelects = pencil && penSeen
   // Touches the field does not hear until they lift: a palm, or a second finger.
   const palmsRef = useRef(new Set<number>())
-  // The stroke a finger has hold of with the pencil on, and what was selected before it.
-  const handDragRef = useRef<{ pointerId: number; selectedBefore: string | null } | null>(null)
+  // The stroke a finger has hold of, what was selected before it, and whether its press made following wait.
+  const handDragRef = useRef<HandDrag | null>(null)
   const selectedIdRef = useRef(selectedId)
   selectedIdRef.current = selectedId
   // What the last press came from: a double-click does not say.
@@ -985,6 +995,12 @@ export default function Timeline({
     return true
   }
 
+  /** A finger's press on a stroke is taken back: the selection is as it was before it, and so is following. */
+  function handBack(hand: HandDrag) {
+    onSelect(hand.selectedBefore)
+    if (hand.followed) onFollowResume?.()
+  }
+
   /**
    * The pen comes down and takes the field from the hand: what a finger had
    * hold of was a palm resting there, so it goes back as it was.
@@ -1008,7 +1024,7 @@ export default function Timeline({
     if (!hand || clipDrag.pointerId() !== hand.pointerId) return
     palmsRef.current.add(hand.pointerId)
     clipDrag.cancel()
-    onSelect(hand.selectedBefore)
+    handBack(hand)
   }
 
   // Fingers on the field, by pointer, and the two of them that hold the view.
@@ -1098,7 +1114,7 @@ export default function Timeline({
     const hand = handDragRef.current
     handDragRef.current = null
     clipDrag.cancel()
-    if (hand?.pointerId === pointerId) onSelect(hand.selectedBefore)
+    if (hand?.pointerId === pointerId) handBack(hand)
   }
 
   /** Two fingers as they hold the view from here, or null where there is no view to hold. */
@@ -2366,7 +2382,12 @@ export default function Timeline({
     if (unheard(event)) return
     // A finger: should the pen come down or a second finger join it, the stroke goes back as it was.
     if (pointerKind(event) === 'touch') {
-      handDragRef.current = { pointerId: event.pointerId, selectedBefore: selectedIdRef.current }
+      // While the view runs with the playhead this press is what makes it wait.
+      handDragRef.current = {
+        pointerId: event.pointerId,
+        selectedBefore: selectedIdRef.current,
+        followed: centringRef.current,
+      }
     }
     onFollowHold('edit')
     // How it takes hold is read before the press selects the stroke.
@@ -2390,7 +2411,7 @@ export default function Timeline({
     const hand = handDragRef.current
     handDragRef.current = null
     clipDrag.cancel()
-    if (hand?.pointerId === event.pointerId) onSelect(hand.selectedBefore)
+    if (hand?.pointerId === event.pointerId) handBack(hand)
   }
 
   /** Follows the pointer over a stroke: which part of it a press would take hold of. */
