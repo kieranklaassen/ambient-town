@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { FACTORY_SAMPLES, NO_VARY, VARIANT_SEEDS, variantOf, variantSampleId, type VaryAmounts } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, NO_VARY, VARIANT_SEEDS, isVariantSampleId, variantOf, variantSampleId, type VaryAmounts } from '@/audio/factory-sounds'
 
 import {
   DEFAULT_VARY,
@@ -218,7 +218,7 @@ describe('the variant a stroke laid now plays', () => {
 
 describe('the sounds a variant is made ready for ahead', () => {
   const made = 2_000_000_001
-  const variant = variantSampleId(pad.id, VARIANT_SEEDS[0], DEFAULT_VARY)
+  const variant = variantSampleId(pad.sound, 3, AT(25))
 
   it('are the brush alone where there is no hand', () => {
     expect(soundsAhead(pad.id)).toEqual([pad.id])
@@ -233,7 +233,9 @@ describe('the sounds a variant is made ready for ahead', () => {
 
   it('leave out what does not vary: a made sound, a file, a variant itself', () => {
     expect(soundsAhead(made, [pad.id, -3, made])).toEqual([pad.id])
-    expect(soundsAhead(variant, [bell.id])).toEqual([bell.id])
+    // A variant is a factory sound to whoever looks it up by id: it is left out as a variant.
+    expect(isVariantSampleId(variant)).toBe(true)
+    expect(soundsAhead(variant, [bell.id, variant])).toEqual([bell.id])
   })
 })
 
