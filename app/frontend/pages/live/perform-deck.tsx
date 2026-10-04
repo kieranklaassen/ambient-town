@@ -955,6 +955,8 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
             onChange={(event) => setName(event.target.value)}
             onBlur={rename}
             onKeyDown={(event) => {
+              // While a word of the name is being composed, Enter takes the word and Esc calls it off: the name goes on.
+              if (event.nativeEvent.isComposing) return
               if (event.key === 'Enter') event.currentTarget.blur()
               if (event.key === 'Escape') {
                 leaving.current = true

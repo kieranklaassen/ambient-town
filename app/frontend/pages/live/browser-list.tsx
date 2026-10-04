@@ -190,7 +190,7 @@ export function SearchRow({ value, onChange, placeholder, shown, total, label, t
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           const into = onInto && (event.key === 'Enter' || event.key === 'ArrowDown') && !event.nativeEvent.isComposing
-          if (!into && (event.key !== 'Escape' || !typed)) return
+          if (!into && (event.key !== 'Escape' || !typed || event.nativeEvent.isComposing)) return
           // Escape empties the field and stays in it; the page's own shortcuts do not see it.
           event.preventDefault()
           event.stopPropagation()

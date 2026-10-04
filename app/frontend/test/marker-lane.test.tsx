@@ -177,6 +177,18 @@ describe('the marker lane', () => {
     expect(again.calls.onRename).toHaveBeenCalledWith('a', null)
   })
 
+  it('goes on taking the name while a word of it is being composed: Enter and Esc are the input method\'s then', () => {
+    const { calls } = lane({ renamingId: 'b' })
+    const field = screen.getByTestId('marker-name-field') as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'こーだ' } })
+    // Esc calls off the word, Enter takes it: neither is the end of the name.
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    expect(calls.onRename).not.toHaveBeenCalled()
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(calls.onRename).toHaveBeenCalledExactlyOnceWith('b', 'こーだ')
+  })
+
   it('keeps what was typed when the field is clicked away from', () => {
     const { calls } = lane({ renamingId: 'a' })
     const field = screen.getByTestId('marker-name-field') as HTMLInputElement

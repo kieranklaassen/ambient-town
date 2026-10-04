@@ -35,6 +35,7 @@ function Bar({ panels }: { panels?: 'up' }) {
         <div className="al-bar">
           <HeaderPanel open={open} onOpenChange={setOpen} label="Cell" name="Panel" width={300} align="right" testId="cell">
             <button type="button">In the panel</button>
+            <input aria-label="A field of words" data-testid="words" />
           </HeaderPanel>
         </div>
       </div>
@@ -66,5 +67,18 @@ describe('HeaderPanel', () => {
     expect(panel.style.top).toBe('')
     expect(panel.style.left).toBe('780px')
     expect(panel.style.maxHeight).toBe('calc(100dvh - 20px)')
+  })
+
+  it('stays open on an Escape that only calls off a word being composed in one of its fields', () => {
+    windowWithBarAt(0)
+    render(<Bar />)
+    fireEvent.click(screen.getByTestId('cell'))
+    const words = screen.getByTestId('words')
+    words.focus()
+    // What a browser sends while an input method is putting a word together.
+    fireEvent.keyDown(words, { key: 'Escape', isComposing: true })
+    expect(screen.queryByTestId('cell-panel')).not.toBeNull()
+    fireEvent.keyDown(words, { key: 'Escape' })
+    expect(screen.queryByTestId('cell-panel')).toBeNull()
   })
 })

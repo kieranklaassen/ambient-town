@@ -383,6 +383,16 @@ describe('PatchBrowser', () => {
     expect(row('glass').querySelector('mark')).toBeNull()
   })
 
+  it('keeps the search on an Escape that only calls off a word being composed in it', () => {
+    setup()
+    const search = screen.getByTestId('patch-filter') as HTMLInputElement
+    fireEvent.change(search, { target: { value: 'glass' } })
+    // What a browser sends while an input method is putting a word together.
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: true })
+    expect(search.value).toBe('glass')
+    expect(screen.getAllByTestId('preset-row')).toHaveLength(1)
+  })
+
   it('clears the search with Escape in the field, and with the cell that shows once something is typed', () => {
     setup()
     const search = screen.getByTestId('patch-filter') as HTMLInputElement

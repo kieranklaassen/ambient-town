@@ -274,6 +274,8 @@ function MarkerNameField({ marker, number, left, onDone }: MarkerNameFieldProps)
       className="al-marker-name"
       style={{ '--al-marker-at': left } as CSSProperties}
       onKeyDown={(event) => {
+        // While a word of the name is being composed, Enter takes the word and Esc calls it off: the name goes on.
+        if (event.nativeEvent.isComposing) return
         if (event.key === 'Enter') {
           event.preventDefault()
           done(event.currentTarget.value)
