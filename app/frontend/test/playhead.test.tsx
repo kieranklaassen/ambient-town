@@ -261,7 +261,7 @@ describe('Following the playhead', () => {
     expect(inView().style.width).toBe('12.5%')
   })
 
-  it('draws only the strokes near the pane when it is zoomed far in, and the others as the view comes to them', () => {
+  it('draws only the strokes near the pane when it is zoomed far in, and the others as the view comes to them', async () => {
     const regions = [0, 8, 16, 24].map((startSec, index) =>
       createSampleRegion({ id: `s${index}`, sampleId: 1, name: 'pad', startSec, durationSec: 4, row: index }),
     )
@@ -279,14 +279,38 @@ describe('Following the playhead', () => {
 
     // 15 s is 6000 px in, the view 5600: the stroke from 16 s (6400 px) is a pane ahead, and drawn.
     // The start of the loop stays drawn: the view lands there when the loop comes round.
-    act(() => playhead.set(15))
+    // (The strokes of a new pane are drawn at the end of the turn the view moved in, before a frame is painted.)
+    await act(async () => playhead.set(15))
     expect(view().scrollLeft).toBe(5600)
     expect(drawn()).toEqual(['s0', 's2'])
 
     // The loop came round: what is at the start is there already.
-    act(() => playhead.set(0.5, 32))
+    await act(async () => playhead.set(0.5, 32))
     expect(view().scrollLeft).toBe(0)
     expect(drawn()).toEqual(['s0'])
+  })
+
+  it('has the strokes of the pane a jump lands in drawn before the turn is over, with no turn of React between', async () => {
+    const regions = [0, 20].map((startSec, index) =>
+      createSampleRegion({ id: `s${index}`, sampleId: 1, name: 'pad', startSec, durationSec: 4, row: index }),
+    )
+    const { playhead } = timeline({ zoom: 16, follow: true, playing: true, regions })
+    const drawn = () =>
+      screen.getAllByTestId('timeline-clip').filter((stroke) => stroke.dataset.outOfView === undefined).map((stroke) => stroke.dataset.region)
+    expect(drawn()).toEqual(['s0'])
+
+    // As a frame of the playhead or a jump to a marker moves it: outside any render, and nothing waits for React.
+    const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    react.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      playhead.set(21)
+      expect(view().scrollLeft).toBe(8000)
+      // The rest of the turn, which a frame runs before it paints.
+      await Promise.resolve()
+      expect(drawn()).toEqual(['s0', 's1'])
+    } finally {
+      react.IS_REACT_ACT_ENVIRONMENT = true
+    }
   })
 
   it('shows a note it is given under the hint on an empty field, and neither once there is a stroke', () => {
@@ -304,7 +328,7 @@ describe('Following the playhead', () => {
     expect(screen.queryByTestId('note')).toBeNull()
   })
 
-  it('moves that line and the hint on an empty field with a scroll by hand, which following still waits for', () => {
+  it('moves that line and the hint on an empty field with a scroll by hand, which following still waits for', async () => {
     const { onFollowHold } = timeline({ zoom: 4, follow: true, regions: [] })
     const hint = screen.getByTestId('timeline-empty')
     expect(hint.parentElement).toBe(screen.getByTestId('timeline-surface'))
@@ -314,12 +338,36 @@ describe('Following the playhead', () => {
     expect(hint.style.left).toBe('0px')
     expect(hint.style.width).toBe('800px')
 
-    view().scrollLeft = 1200
-    fireEvent.scroll(view())
+    // (To the end of the turn: the field draws for the pane the scroll came to before a frame is painted.)
+    await act(async () => {
+      view().scrollLeft = 1200
+      fireEvent.scroll(view())
+    })
     expect(screen.getByTestId('timeline-empty')).toBe(hint)
     expect(hint.style.left).toBe('1200px')
     expect(hint.style.width).toBe('800px')
     expect((screen.getByTestId('timeline-window').firstElementChild as HTMLElement).style.left).toBe('37.5%')
+    expect(onFollowHold).toHaveBeenCalledExactlyOnceWith('scroll')
+  })
+
+  it('takes a pane that stops at its own end for its own move, and a hand on the pane for a hand', async () => {
+    // The loop is 3200 px to the timeline, and the pane lets it scroll ten short of that.
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(3190)
+    const { playhead, onFollowHold } = timeline({ zoom: 4, follow: true, playing: true })
+    // Near the end the view is asked to the loop's last pane.
+    await act(async () => playhead.set(31))
+    expect(view().scrollLeft).toBe(2400)
+    // The browser stops it at what the pane has, and says so.
+    await act(async () => {
+      view().scrollLeft = 2390
+      fireEvent.scroll(view())
+    })
+    expect(onFollowHold).not.toHaveBeenCalled()
+    // A hand that moves it from there is still a hand.
+    await act(async () => {
+      view().scrollLeft = 1000
+      fireEvent.scroll(view())
+    })
     expect(onFollowHold).toHaveBeenCalledExactlyOnceWith('scroll')
   })
 

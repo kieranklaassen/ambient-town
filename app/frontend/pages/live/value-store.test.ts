@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, renderHook } from '@testing-library/react'
-import { useLayoutEffect } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createValueStore, useValue, useValueSelector } from './value-store'
+import { createValueStore, useValue, useValueSelector, useValueSelectorAtOnce } from './value-store'
 
 afterEach(cleanup)
 
@@ -125,5 +125,123 @@ describe('reading a value store in a component', () => {
     expect(hook.result.current).toBe(2)
     act(() => two.set(20))
     expect(hook.result.current).toBe(20)
+  })
+})
+
+describe('what must be on the page in the frame of the change', () => {
+  // A frame of the playhead and a scroll change the store with no React turn around them.
+  const outsideReact = async (change: () => void) => {
+    const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    react.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      change()
+      // The rest of the turn: what a frame runs before it paints.
+      await Promise.resolve()
+    } finally {
+      react.IS_REACT_ACT_ENVIRONMENT = true
+    }
+  }
+  const pageOf = (scrollPx: number) => Math.floor(scrollPx / 100)
+
+  it('is rendered before the turn is over, where the plain selector waits for React to get one', async () => {
+    const scroll = createValueStore(0)
+    const atOnce = renderHook(() => useValueSelectorAtOnce(scroll, pageOf))
+    const later = renderHook(() => useValueSelector(scroll, pageOf))
+
+    await outsideReact(() => scroll.set(4250))
+    expect(atOnce.result.current).toBe(42)
+    expect(later.result.current).toBe(0)
+
+    await act(async () => {})
+    expect(later.result.current).toBe(42)
+  })
+
+  it('renders again only when what was worked out changes, and by the way it is worked out now', async () => {
+    const scroll = createValueStore(0)
+    let renders = 0
+    const hook = renderHook(
+      ({ pagePx }) => {
+        renders += 1
+        return useValueSelectorAtOnce(scroll, (scrollPx) => Math.floor(scrollPx / pagePx))
+      },
+      { initialProps: { pagePx: 100 } },
+    )
+    await act(async () => scroll.set(99))
+    expect(renders).toBe(1)
+    await act(async () => scroll.set(100))
+    expect(hook.result.current).toBe(1)
+    expect(renders).toBe(2)
+
+    hook.rerender({ pagePx: 50 })
+    expect(hook.result.current).toBe(2)
+    await act(async () => scroll.set(149))
+    expect(hook.result.current).toBe(2)
+    await act(async () => scroll.set(150))
+    expect(hook.result.current).toBe(3)
+  })
+
+  it('renders once for a turn that changes the value more than once', async () => {
+    const scroll = createValueStore(0)
+    let renders = 0
+    const hook = renderHook(() => {
+      renders += 1
+      return useValueSelectorAtOnce(scroll, pageOf)
+    })
+    await act(async () => {
+      scroll.set(450)
+      scroll.set(1230)
+    })
+    expect(hook.result.current).toBe(12)
+    expect(renders).toBe(2)
+  })
+
+  it('leaves it to a render that came meanwhile, as a zoom step that scrolls as it lays itself out is one', async () => {
+    const scroll = createValueStore(0)
+    let renders = 0
+    const hook = renderHook(
+      ({ pagePx, scrollTo }) => {
+        renders += 1
+        const page = useValueSelectorAtOnce(scroll, (scrollPx) => Math.floor(scrollPx / pagePx))
+        const [, laidOut] = useState(0)
+        // As the timeline does on a zoom step: it scrolls its pane as it lays itself out, and measures itself again.
+        useLayoutEffect(() => {
+          scroll.set(scrollTo)
+          laidOut(scrollTo)
+        }, [scrollTo])
+        return page
+      },
+      { initialProps: { pagePx: 100, scrollTo: 0 } },
+    )
+    expect(renders).toBe(1)
+    await act(async () => hook.rerender({ pagePx: 50, scrollTo: 700 }))
+    expect(hook.result.current).toBe(14)
+    // The step and the render its own layout asked for: none for the page alone.
+    expect(renders).toBe(3)
+  })
+
+  it('stops listening when the component goes', async () => {
+    const scroll = createValueStore(0)
+    let renders = 0
+    const hook = renderHook(() => {
+      renders += 1
+      return useValueSelectorAtOnce(scroll, pageOf)
+    })
+    hook.unmount()
+    await act(async () => scroll.set(900))
+    expect(renders).toBe(1)
+  })
+
+  it('does not render a component that went before the turn was over', async () => {
+    const scroll = createValueStore(0)
+    let renders = 0
+    const hook = renderHook(() => {
+      renders += 1
+      return useValueSelectorAtOnce(scroll, pageOf)
+    })
+    await act(async () => {
+      scroll.set(900)
+      hook.unmount()
+    })
+    expect(renders).toBe(1)
   })
 })
