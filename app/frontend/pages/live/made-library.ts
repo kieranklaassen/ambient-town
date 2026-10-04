@@ -341,10 +341,11 @@ export class MadeLibrary {
   /**
    * Gives back an id taken for a sound that was not kept after all, so it is
    * not used up. Only the last one taken goes back: once a later sound has
-   * its id, this one stays out of use.
+   * its id, this one stays out of use. So does one a sound was kept under,
+   * though that sound has been deleted since: it is no longer only taken.
    */
   releaseSampleId(sampleId: number): void {
-    this.claims.delete(sampleId)
+    if (!this.claims.delete(sampleId)) return
     if (this.nextId === sampleId + 1 && !this.sound(sampleId)) this.nextId = sampleId
   }
 
