@@ -1285,6 +1285,23 @@
     opacity: 0.7;
   }
 
+  /* A tall stroke has its name in the top row, starting where the round end
+     has straightened out. On one not much longer than it is tall there is no
+     straight top to speak of, and the round end cuts the name to a letter or
+     two. Such a stroke has its name across the middle instead, where it is
+     widest, as a low stroke has: the kit places the name by the height alone,
+     so the stroke is measured here. */
+  .lm-stroke {
+    container: stroke / size;
+  }
+
+  @container stroke (min-height: 60px) and (aspect-ratio < 7 / 4) {
+    .lm-stroke__tag {
+      top: calc(50% - 7px) !important;
+      left: 6px !important;
+    }
+  }
+
   /* A sketch: where a sound is to be, drawn before the sound exists. A dashed
      box in the accent with the line that was drawn as its level, and what is
      under the line filled in. It takes no pointer; its question does. */
