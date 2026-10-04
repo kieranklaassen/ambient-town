@@ -169,6 +169,8 @@ describe('drawnSketch', () => {
     // Its left end is where the pointer ended up: low.
     expect(drawn.levels[0][1]).toBeLessThan(drawn.levels[drawn.levels.length - 1][1])
     expect(sketchShape(drawn.levels)).toBe('swells')
+    // Where it began counts though it lies outside the span: the top of the box is that height.
+    expect(drawn.row).toBe(Math.floor(100 / ROW_PX))
   })
 
   it('draws a place again when the pointer goes back over it', () => {

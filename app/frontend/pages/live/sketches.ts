@@ -236,12 +236,14 @@ export function drawnSketch(trace: SketchTrace, span: PaintedSpan, rowPx: number
   const traced = [...trace.samples.entries()]
     .map(([step, y]) => ({ sec: step * trace.stepSec, y }))
     .sort((a, b) => a.sec - b.sec)
-  // Of what lies outside the span only where the pointer is now counts: the span was snapped around it,
-  // and anywhere further out is where the pointer had been and came back from, however fast, which is not
-  // in the sketch. What was drawn inside it has the last word at its ends.
-  const lastSec = trace.last === undefined ? null : trace.last * trace.stepSec
-  const inside = ({ sec }: { sec: number }) => sec >= span.startSec && sec <= endSec
-  const along = [...traced.filter((point) => !inside(point) && point.sec === lastSec), ...traced.filter(inside)]
+  // Of what lies outside the span only the nearest counts on each side: where the drag began and where the
+  // pointer is, each of which the span was snapped from. (The trace holds nothing further out than those two.)
+  // What was drawn inside the span has the last word at its ends.
+  const along = [
+    ...traced.filter(({ sec }) => sec < span.startSec).slice(-1),
+    ...traced.filter(({ sec }) => sec > endSec).slice(0, 1),
+    ...traced.filter(({ sec }) => sec >= span.startSec && sec <= endSec),
+  ]
   // What lies outside the span was drawn before it was snapped: it counts at the span's nearer end.
   const points = along.map(({ sec, y }) => ({
     t: span.durationSec > 0 ? unit((Math.min(endSec, Math.max(span.startSec, sec)) - span.startSec) / span.durationSec) : 0,
