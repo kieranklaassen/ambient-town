@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
-
 // What the page hands the lists of an effect's presets: the saved ones fitted
 // to the effect as it is today, the one saved last, and a star that goes when
 // its preset does.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page.
 
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { MadeLibrary, type MadeEffectPreset } from './made-library'
-import { pickPrefs, presetKey, resetPickPrefs } from './pick-prefs'
-import { SavedEffectPresetsProvider, useSavedEffectPresets, type SavedEffectPresets } from './saved-effect-presets'
+import { MadeLibrary, type MadeEffectPreset } from '@/pages/live/made-library'
+import { pickPrefs, presetKey, resetPickPrefs } from '@/pages/live/pick-prefs'
+import { SavedEffectPresetsProvider, useSavedEffectPresets, type SavedEffectPresets } from '@/pages/live/saved-effect-presets'
 
 const kept = (name: string, params: Record<string, number> = { amount: 0.3 }): MadeEffectPreset => ({
   name,

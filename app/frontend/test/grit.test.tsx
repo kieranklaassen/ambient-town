@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page.
+
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import Grit, { SURFACES } from './grit'
-import { SCHEMES } from './scheme-switch'
+import Grit, { SURFACES } from '@/pages/live/grit'
+import { SCHEMES } from '@/pages/live/scheme-switch'
 
 afterEach(cleanup)
 
