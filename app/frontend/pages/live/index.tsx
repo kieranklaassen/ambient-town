@@ -31,6 +31,7 @@ import { beatSecAt, clampBpm, loopLengthAt } from '@/audio/tempo'
 import CommandPalette from './command-palette'
 import { palettePlaces, type PaletteAsk } from './palette'
 import { usePaletteCommands } from './use-palette-commands'
+import { usePassingLine } from './use-passing-line'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { isArrangementScore } from '@/audio/arrangement-score'
 import { clampFadeSec } from '@/audio/bounce'
@@ -255,7 +256,7 @@ import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { SeedControl } from './seed-control'
 import StatusBar from './status-bar'
 import { StartNote } from './start-note'
-import { remoteDot } from './station-words'
+import { PASSING_NOTE, remoteDot } from './station-words'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
@@ -417,6 +418,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const stationSwitches = useStationSwitches({
     account: hosted ? (servedAccount ?? null) !== null : desktopAccountShell !== null,
   })
+  // What a station says in passing when a press did not do what it was pressed for.
+  const stationSay = usePassingLine()
   // Every stroke lives in the arrangement's score document: the engine plays
   // it, the browser saves it, and undo walks back through it.
   const {
@@ -4041,6 +4044,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {...infoProps(pageStation.note.heading, pageStation.note.info)}
         >
           {pageStation.note.text}
+        </p>
+      )}
+      {stationSay.line && (
+        <p
+          className="truncate px-1.5 text-[10px] text-al-muted"
+          role="status"
+          data-testid="station-passing"
+          {...infoProps(PASSING_NOTE.heading, PASSING_NOTE.info)}
+        >
+          {stationSay.line}
         </p>
       )}
       {tapNote && (
