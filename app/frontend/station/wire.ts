@@ -1,0 +1,536 @@
+// What the stations say to each other, and the order it is heard in.
+//
+// The server passes every message on and promises nothing about order: two
+// messages from one station can overtake each other on the way in and again
+// on the way out, and what was relayed while a socket was down is never sent
+// again. So a station numbers the messages whose order matters, and each
+// station that hears them puts them back in order, waits a moment for one
+// that is late, and says so when it does not come. What to do about a missing
+// message is for whoever listens: ask for the piece again, refuse an edit.
+//
+// A page counts from one each time it loads, under a `run` id of its own, so
+// a station that reloads under the same station id is not read with the
+// counters of the page before it. It keeps one count for what it sends to all
+// and one for each station it sends to alone, since no station sees what
+// another was sent alone and would wait for it for ever.
+//
+// A station that comes to the line later hears a sender in mid-count. It
+// waits the same moment for the numbers just before the first it heard, then
+// takes the count up from the lowest it has, and reports nothing: what came
+// before was not sent while it listened.
+//
+// A wire does not join small messages or split big ones. A snapshot of the
+// piece is one message, made small with `pack`.
+
+import type { Line, Stamped } from './cable'
+
+/** How long a wire waits for a message that others have overtaken before it goes on without it. */
+export const WIRE_GAP_MS = 400
+
+/**
+ * Every kind of message, in the order the plan lists them. What two builds
+ * can say to each other is part of what `compat.ts` fingerprints: a kind
+ * added, renamed or taken away here is a reason to raise that number.
+ */
+export const MESSAGE_KINDS = [
+  'hello',
+  'here',
+  'claim',
+  'yield',
+  'gone',
+  'beat',
+  'back',
+  'snap',
+  'entry',
+  'need',
+  'op',
+  'no',
+  'call',
+  'ack',
+  'answer',
+  'held',
+  'retract',
+  'status',
+  'look',
+] as const
+
+export type MessageKind = (typeof MESSAGE_KINDS)[number]
+
+/** The kinds a wire numbers and delivers in order. */
+export const ORDERED_KINDS = ['snap', 'entry', 'op', 'call', 'held', 'retract', 'status'] as const
+
+export type OrderedKind = (typeof ORDERED_KINDS)[number]
+
+/** What a wire adds to a message of an ordered kind. */
+export interface Numbered {
+  /** The sender's page load. */
+  run: string
+  /**
+   * The sender's count within its run, from one. What goes to all stations is
+   * counted in one row and what goes to one station in a row per station,
+   * since no station sees what was sent to another alone.
+   */
+  n: number
+  /** The station it was sent to alone. Absent on what was sent to all. */
+  to?: string
+}
+
+/**
+ * A value made small for the line: its JSON, gzipped and in base64 where the
+ * browser can compress, and as it is where it cannot.
+ */
+export interface Packed {
+  as: 'gzip' | 'json'
+  data: string
+}
+
+/** What a station says of itself, in `hello` and in the `here` that answers one. */
+export interface StationFacts {
+  station: string
+  run: string
+  /** The id the browser keeps for itself across pages. */
+  browser: string
+  name: string
+  /** What kind of station it is (the roster, `roster.ts`, says which there are). Not `kind`, which is the message's. */
+  stationKind: string
+  /** `STATION_COMPAT` of its build. */
+  compat: number
+  build: string
+  plays: boolean
+  /** The server's time of the claim it holds, or null when it holds none. */
+  claimedAt: number | null
+  engineReady: boolean
+  /** The packs it can play, by id. */
+  packs: string[]
+  /** Whether it can play the Library. */
+  library: boolean
+}
+
+/** A station that opened, or came back, to all. */
+export interface Hello extends StationFacts {
+  kind: 'hello'
+}
+
+/** Any station's answer to a `hello`, to the one that said it. */
+export interface Here extends StationFacts {
+  kind: 'here'
+}
+
+/** A station that plays, to all. */
+export interface Claim {
+  kind: 'claim'
+  /** The claim time it kept from before, or null to take the server's stamp on this message. */
+  claimedAt: number | null
+}
+
+/** A station entering control mode, to all: it gives its claim up. */
+export interface Yield {
+  kind: 'yield'
+}
+
+/** The server, to all: the socket this message is stamped with closed. The station and the socket are the stamp's `from` and `sock`. */
+export interface Gone {
+  kind: 'gone'
+}
+
+/** A remote to its main station, every few seconds. */
+export interface Beat {
+  kind: 'beat'
+  /** The remote's clock, in milliseconds. */
+  clock: number
+  /** The epoch and sequence of the piece it holds; null and 0 when it holds none. */
+  epoch: string | null
+  seq: number
+}
+
+/** The main station's answer to a beat. */
+export interface Back {
+  kind: 'back'
+  /** The remote's clock as its beat gave it, and the main station's own. */
+  clock: number
+  mainClock: number
+  epoch: string
+  seq: number
+  /** Of the serialized piece at `seq` (`digest.ts`). */
+  digest: string
+}
+
+/** The piece whole, from the main station to one remote or to all. */
+export interface Snap extends Numbered {
+  kind: 'snap'
+  epoch: string
+  seq: number
+  /** The serialized piece, through `pack`. */
+  piece: Packed
+  /** Every part of the status, as in `status`. */
+  status: Record<string, unknown>
+}
+
+/** One change to the piece, from the main station to all. */
+export interface Entry extends Numbered {
+  kind: 'entry'
+  epoch: string
+  seq: number
+  /** The operation, as the arrangement applies it. The publisher and follower say what it is. */
+  op: unknown
+  /** What kind of entry it is in the history. Not `kind`, which is the message's. */
+  entryKind: string
+  label: string | null
+  /** The remote's operation this entry is the answer to, by its station and the `n` it sent it under. */
+  echo: { station: string; n: number } | null
+}
+
+/** A remote to its main station: what it holds, when it knows it has missed something. */
+export interface Need {
+  kind: 'need'
+  epoch: string | null
+  seq: number
+}
+
+/** An edit made on a remote, to its main station. Its `n` is the name `no`, `retract` and an entry's `echo` know it by. */
+export interface Op extends Numbered {
+  kind: 'op'
+  epoch: string
+  /** The sequence the remote held when it made the edit. */
+  base: number
+  /** The operation, as in `entry`. */
+  op: unknown
+  /** Whether it is a step of the history. */
+  history: boolean
+  /** The gesture it is part of. The follower says what names one. */
+  gesture: string | null
+  label: string | null
+  /** How far it moves the length of the piece, in beats. */
+  beatsDelta: number
+}
+
+/** The main station to one remote: an operation it did not apply. */
+export interface No {
+  kind: 'no'
+  /** The `n` of the `op` refused. */
+  n: number
+  why: string
+}
+
+/** Something pressed on a remote, for the main station to do. */
+export interface Call extends Numbered {
+  kind: 'call'
+  id: string
+  tool: string
+  /** The tool's arguments, which the tool checks. */
+  args: unknown
+  /** When it was pressed, in the main station's clock. */
+  pressedAt: number
+  by: 'person' | 'agent'
+}
+
+/** The main station to one remote: it has taken the call with this id. */
+export interface Ack {
+  kind: 'ack'
+  id: string
+}
+
+/** The main station to one remote: how the call with this id came out. */
+export interface Answer {
+  kind: 'answer'
+  id: string
+  /** What `runTool` answered. `commands.ts` says what that is. */
+  outcome: unknown
+}
+
+/** A remote whose line is confirmed again, to its main station: what it still holds down. `commands.ts` says what each is. */
+export interface Held extends Numbered {
+  kind: 'held'
+  notes: unknown[]
+  audition: unknown
+  rides: unknown[]
+}
+
+/** A remote to its main station: take back the operation it sent under this number. */
+export interface Retract extends Numbered {
+  kind: 'retract'
+  /** The `n` of its own `op`. */
+  op: number
+}
+
+/** The main station to all: one or more named parts of its status, each whole. `status.ts` says which there are. */
+export interface Status extends Numbered {
+  kind: 'status'
+  parts: Record<string, unknown>
+}
+
+/** The main station to all: what one sound looks like. */
+export interface Look {
+  kind: 'look'
+  /** The sound's id. */
+  id: string
+  /** What kind of sound it is. Not `kind`, which is the message's. */
+  soundKind: string
+  seconds: number
+  /** The waveform, one number per bucket. */
+  buckets: number[]
+}
+
+export type Message =
+  | Hello
+  | Here
+  | Claim
+  | Yield
+  | Gone
+  | Beat
+  | Back
+  | Snap
+  | Entry
+  | Need
+  | Op
+  | No
+  | Call
+  | Ack
+  | Answer
+  | Held
+  | Retract
+  | Status
+  | Look
+
+/** A message before the wire has numbered it: what `send` takes. */
+export type Unnumbered<M extends Message = Message> = M extends Numbered ? Omit<M, keyof Numbered> : M
+
+/** What `send` hands back for what it was given: the message as it went on the line. */
+export type Sent<U extends Unnumbered> = U extends { kind: OrderedKind } ? U & Numbered : U
+
+/** A message as a wire delivers it, with the server's stamp: who sent it, on which socket, and when by the server's clock. */
+export interface Arrival<M extends Message = Message> {
+  from: string
+  sock: string
+  at: number
+  body: M
+}
+
+/** Messages a sender numbered that did not come in time. The wire has gone on without them. */
+export interface Gap {
+  /** The sender, and its run. */
+  station: string
+  run: string
+  /** Whether they were sent to this station alone, or to all. */
+  direct: boolean
+  /** The first number missing, and the number delivered next: everything from `n` up to `next` is missing. */
+  n: number
+  next: number
+}
+
+export interface WireOptions {
+  /** The cable, or the line the tests keep in memory. */
+  line: Line
+  /** This page load's id, made new each time the page loads. */
+  run: string
+}
+
+const KINDS: ReadonlySet<string> = new Set(MESSAGE_KINDS)
+const ORDERED: ReadonlySet<string> = new Set(ORDERED_KINDS)
+
+/** `btoa` takes text with one character per byte. */
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  // In pieces: a whole piece is more arguments than one call takes.
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
+  return btoa(binary)
+}
+
+function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(text)
+  const bytes = new Uint8Array(binary.length)
+  for (let at = 0; at < binary.length; at += 1) bytes[at] = binary.charCodeAt(at)
+  return bytes
+}
+
+async function through(bytes: Uint8Array<ArrayBuffer>, stream: CompressionStream | DecompressionStream): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer())
+}
+
+/** Makes a value small for the line. A piece is mostly repeated words, and goes to a fraction of its size. */
+export async function pack(value: unknown): Promise<Packed> {
+  const json = JSON.stringify(value)
+  if (typeof CompressionStream === 'undefined') return { as: 'json', data: json }
+  return { as: 'gzip', data: toBase64(await through(new TextEncoder().encode(json), new CompressionStream('gzip'))) }
+}
+
+/**
+ * The value `pack` was given. Rejects when what it is handed is not what
+ * `pack` made, and in a browser that cannot decompress what another could
+ * compress.
+ */
+export async function unpack(packed: Packed): Promise<unknown> {
+  if (packed.as === 'json') return JSON.parse(packed.data)
+  return JSON.parse(new TextDecoder().decode(await through(fromBase64(packed.data), new DecompressionStream('gzip'))))
+}
+
+/** One row of a sender's numbered messages, on their way through. */
+interface Row {
+  /** The number delivered next. */
+  next: number
+  /** Whether any of the row has been delivered. Until one has, this station may have come to the line in mid-count. */
+  begun: boolean
+  /** What came ahead of its turn, by number. */
+  held: Map<number, Arrival>
+  /** Runs while something is held, for the one it is held behind. */
+  timer: ReturnType<typeof setTimeout> | null
+}
+
+/** What a wire keeps of one other station: its run, and that run's rows. */
+interface Sender {
+  run: string
+  /** The server's time on the first message heard of this run. */
+  since: number
+  /** What it sent to all, and what it sent to this station alone. */
+  rows: { all?: Row; direct?: Row }
+}
+
+/**
+ * One station's end of the talk between stations. It numbers what this
+ * station sends and puts what the others send back in order.
+ */
+export class Wire {
+  readonly line: Line
+  private readonly run: string
+  /** The last number given out, by the station sent to; what goes to all is under the empty name. */
+  private readonly counts = new Map<string, number>()
+  private readonly senders = new Map<string, Sender>()
+  private closed = false
+  private readonly messageListeners = new Set<(arrival: Arrival) => void>()
+  private readonly gapListeners = new Set<(gap: Gap) => void>()
+  private readonly stop: () => void
+
+  constructor(options: WireOptions) {
+    this.line = options.line
+    this.run = options.run
+    this.stop = this.line.onMessage((message) => this.read(message))
+  }
+
+  /**
+   * Sends a message to the station named, or to all. One of an ordered kind
+   * is numbered first, and comes back as it went.
+   */
+  send<U extends Unnumbered>(message: U, to?: string): Sent<U> {
+    let body: Record<string, unknown> = { ...message }
+    if (ORDERED.has(message.kind)) {
+      const n = (this.counts.get(to ?? '') ?? 0) + 1
+      this.counts.set(to ?? '', n)
+      body = { ...body, run: this.run, n }
+      if (to !== undefined) body.to = to
+    }
+    this.line.send(to === undefined ? { body } : { to, body })
+    return body as Sent<U>
+  }
+
+  /**
+   * Sends a numbered message once more, as it is, to where it went. A station
+   * that has it already drops it, so this is safe after a line that was down.
+   */
+  again(message: Message & Numbered): void {
+    const body = { ...message } as Record<string, unknown>
+    this.line.send(message.to === undefined ? { body } : { to: message.to, body })
+  }
+
+  onMessage(listener: (arrival: Arrival) => void): () => void {
+    this.messageListeners.add(listener)
+    return () => {
+      this.messageListeners.delete(listener)
+    }
+  }
+
+  /** Calls `listener` once for each run of numbers that did not come within `WIRE_GAP_MS`. */
+  onGap(listener: (gap: Gap) => void): () => void {
+    this.gapListeners.add(listener)
+    return () => {
+      this.gapListeners.delete(listener)
+    }
+  }
+
+  /** Lets go of the line. Nothing is delivered after this. */
+  close(): void {
+    this.closed = true
+    this.stop()
+    for (const sender of this.senders.values()) this.forget(sender)
+    this.senders.clear()
+  }
+
+  private read(message: Stamped): void {
+    const { kind, run, n, to } = message.body
+    // A kind this build does not know is a newer build's, and not for it.
+    if (typeof kind !== 'string' || !KINDS.has(kind)) return
+    const arrival = message as unknown as Arrival
+    const ordered = ORDERED.has(kind)
+    if (ordered && !(typeof run === 'string' && typeof n === 'number' && Number.isInteger(n) && n >= 1)) return
+    // The ordered kinds say which run they are of, and so do `hello` and `here`.
+    if (typeof run === 'string' && (ordered || kind === 'hello' || kind === 'here')) {
+      if (!this.follow(message.from, run, message.at)) return
+    }
+    if (!ordered) {
+      this.deliver(arrival)
+      return
+    }
+    const sender = this.senders.get(message.from)!
+    const direct = to !== undefined
+    const row = (sender.rows[direct ? 'direct' : 'all'] ??= { next: 1, begun: false, held: new Map(), timer: null })
+    // One that came before, or that the wire has stopped waiting for.
+    if ((n as number) < row.next || row.held.has(n as number)) return
+    row.held.set(n as number, arrival)
+    this.drain(message.from, sender, direct, row)
+  }
+
+  /**
+   * Whether a message of this run is to be heard. A station heard under a new
+   * run has reloaded: what was kept of its last run is dropped. A straggler
+   * of the run before, stamped earlier than the new one was first heard, is
+   * not heard.
+   */
+  private follow(station: string, run: string, at: number): boolean {
+    const sender = this.senders.get(station)
+    if (sender?.run === run) return true
+    if (sender) {
+      if (at < sender.since) return false
+      this.forget(sender)
+    }
+    this.senders.set(station, { run, since: at, rows: {} })
+    return true
+  }
+
+  private forget(sender: Sender): void {
+    for (const row of [sender.rows.all, sender.rows.direct]) {
+      if (row && row.timer !== null) clearTimeout(row.timer)
+    }
+    sender.rows = {}
+  }
+
+  /** Delivers what is next in the row for as long as it is there, and waits for what is not. */
+  private drain(station: string, sender: Sender, direct: boolean, row: Row): void {
+    const before = row.next
+    for (let arrival = row.held.get(row.next); arrival && !this.closed; arrival = row.held.get(row.next)) {
+      row.held.delete(row.next)
+      row.next += 1
+      row.begun = true
+      this.deliver(arrival)
+    }
+    // A listener may have closed the wire, or the sender may have been heard under a new run.
+    if (this.closed || sender.rows[direct ? 'direct' : 'all'] !== row) return
+    if (row.held.size > 0 && row.timer !== null && row.next === before) return
+    if (row.timer !== null) clearTimeout(row.timer)
+    row.timer = null
+    if (row.held.size === 0) return
+    row.timer = setTimeout(() => {
+      row.timer = null
+      const lowest = Math.min(...row.held.keys())
+      // Of a row not yet begun nothing is known to be missing: the ones before were sent before this station listened.
+      if (row.begun) {
+        const gap: Gap = { station, run: sender.run, direct, n: row.next, next: lowest }
+        for (const listener of [...this.gapListeners]) listener(gap)
+      }
+      row.next = lowest
+      this.drain(station, sender, direct, row)
+    }, WIRE_GAP_MS)
+  }
+
+  private deliver(arrival: Arrival): void {
+    for (const listener of [...this.messageListeners]) listener(arrival)
+  }
+}
