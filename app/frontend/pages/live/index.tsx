@@ -1874,7 +1874,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   // In focus mode the whole hand is about to be laid, not the brush alone: Scatter throws all of it at once, and Any takes its sounds in turn.
-  const handAhead = focus.on ? handState.ids.filter((id) => id !== null).join(' ') : ''
+  // Outside it the hand is out of sight and costs nothing until it is dealt or thrown from Find, by a key or by an agent.
+  const [handUsed, setHandUsed] = useState(false)
+  const handAhead = focus.on || handUsed ? handState.ids.filter((id) => id !== null).join(' ') : ''
   useEffect(() => {
     if (!started) return
     preparedVariantsRef.current.clear()
@@ -3278,6 +3280,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /** Deal: every slot that is not held gets the next sound of its kind. */
   function dealHand() {
     hand.deal()
+    setHandUsed(true)
     stopSample()
     lastThrowRef.current = null
     const names = hand.hand().flatMap((sound) => (sound ? [sound.name] : []))
@@ -3326,6 +3329,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       [...arrangement.strokes],
     )
     arrangement.commit(thrown, 'Scatter the hand')
+    setHandUsed(true)
     // What was made ready went to the throw: the next stroke of each sound thrown gets another, as after any stroke.
     for (const sampleId of new Set(laid.map((stroke) => stroke.sampleId))) prepareVariant(sampleId)
     const step = lastOf(arrangement.undoSteps)

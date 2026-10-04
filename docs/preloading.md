@@ -240,7 +240,10 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
   the one that was ready. A stroke laid before the next is ready takes a
   variant the piece already has, or the sound as it is listed. In focus mode
   the same is done for every sound of the hand, since Scatter lays all five
-  at once and Any takes them in turn: five made ready, not one.
+  at once and Any takes them in turn: five made ready, not one. Outside
+  focus mode the hand costs nothing until it is dealt or thrown (from Find,
+  by a key or by an agent); from then on it is made ready there too, so only
+  a first throw made outside focus mode lays its sounds as they are listed.
 - **A piece holds a pool, not one for every stroke.** Eight of one sound at
   one setting of Vary and 48 in all; past that a new stroke shares the
   variant fewest strokes play.
