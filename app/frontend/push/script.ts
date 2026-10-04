@@ -340,6 +340,10 @@ export class PushScript {
     if (next.page !== this.settingsValue.page && !BACK_PAGES.includes(this.settingsValue.page)) {
       this.pageBefore = this.settingsValue.page
     }
+    // Perform remembers the page it took over from, whoever brought it: Session, the panel or an agent.
+    if (next.page === 'perform' && this.settingsValue.page !== 'perform') {
+      this.pageBeforePerform = this.settingsValue.page
+    }
     this.settingsValue = next
     this.options.onSettingsChange?.(next)
   }
@@ -1129,7 +1133,6 @@ export class PushScript {
       press: () => {
         if (performs && settings.page !== 'perform') {
           // The pads are Perform and the display has gone elsewhere: it comes back to them.
-          this.pageBeforePerform = settings.page
           this.set({ page: 'perform' })
           return
         }
@@ -1141,7 +1144,6 @@ export class PushScript {
           this.set({ pads: 'field' })
           return
         }
-        if (settings.page !== 'perform') this.pageBeforePerform = settings.page
         this.set({ pads: 'perform', page: 'perform' })
         // The page's bottom bar follows, as it does for Device and Mix: the perform deck, opened where the bar was folded.
         page.setStripView('perform')

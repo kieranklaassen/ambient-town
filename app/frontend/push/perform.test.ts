@@ -162,6 +162,22 @@ describe('getting to Perform', () => {
     expect(script.settings).toMatchObject({ pads: 'notes', page: 'mix' })
   })
 
+  it('goes back to the page the display was on when the panel or an agent brought Perform, as when Session did', async () => {
+    const made = await createPushRig({ library: [RAIN, SEA] })
+    rigs.push(made)
+    const { push, script } = made
+    push.tap('mix')
+    // What the Perform button of the Push panel and set_push send: the pads and their page in one.
+    script.set({ pads: 'perform', page: 'perform' })
+    push.tap('session')
+    expect(script.settings).toMatchObject({ pads: 'field', page: 'mix' })
+    // Not the page of an earlier visit either.
+    push.tap('device')
+    script.set({ pads: 'perform', page: 'perform' })
+    push.tap('note')
+    expect(script.settings).toMatchObject({ pads: 'notes', page: 'device' })
+  })
+
   it('leaves the Piece page where it still is: Session display on a Push 3, and the Piece button of Setup', async () => {
     const three = await rig({ model: 3 })
     three.push.tap('sessionDisplay')
