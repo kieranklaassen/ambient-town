@@ -802,6 +802,33 @@
     white-space: nowrap;
   }
 
+  /* The playhead, on the ruler and down the field. It moves on every frame
+     while the transport plays: as a layer of its own, moved by a transform, it
+     is put in its new place without the field under it being painted again. */
+  .al-playhead {
+    will-change: transform;
+  }
+
+  /* Figures that count on many times a second (the playhead's seconds). The
+     cell takes its width from as many noughts as it has figures, and the
+     figures lie over it, laid out and painted by themselves: a new figure
+     lays out nothing around the cell. */
+  .al-ticking {
+    position: relative;
+  }
+
+  .al-ticking::before {
+    content: attr(data-figures);
+    visibility: hidden;
+  }
+
+  .al-ticking > span {
+    position: absolute;
+    inset: 0;
+    /* Not paint: the last figure's edge reaches a hair past the cell. */
+    contain: layout size;
+  }
+
   /* The pane the loop is seen through. Zoomed in it scrolls sideways, with a
      wheel, a trackpad or by following the playhead; a bar under the field
      would take a row from it, so the ruler's top edge shows the place instead. */
@@ -2360,21 +2387,26 @@
     color: var(--lm-bg);
   }
 
-  /* The swap cell among an effect's tools. While its list is open the effect keeps its tools in sight, and the cell is lit as a pressed one is. */
-  .workstation-shell .lm-plate:has(.al-swap[aria-expanded='true']) .lm-plate__tools {
+  /* The swap and save cells among an effect's tools. While the list or the name field of one is open the effect keeps its tools in sight, and the cell is lit as a pressed one is. */
+  .workstation-shell .lm-plate:has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools {
     display: flex;
   }
 
-  .workstation-shell .lm-plate__tools .al-swap {
+  .workstation-shell .lm-plate__tools :is(.al-swap, .al-save) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
   }
 
-  .workstation-shell .lm-plate__tools .al-swap[aria-expanded='true'],
-  .workstation-shell .lm-plate__tools .al-swap[aria-expanded='true']:hover {
+  .workstation-shell .lm-plate__tools :is(.al-swap, .al-save)[aria-expanded='true'],
+  .workstation-shell .lm-plate__tools :is(.al-swap, .al-save)[aria-expanded='true']:hover {
     background: var(--lm-accent);
     color: var(--lm-bg);
+  }
+
+  /* A preset the person saved, among the names of the ones an effect came with. */
+  .al-tag[data-yours] {
+    border-style: dashed;
   }
 
   /* The Instrument block: the instrument's name in the title row, its preset's under it. */
@@ -2900,8 +2932,9 @@
 }
 
 /*
-  The browser in four groups: where to look, what to make, what to show, and
-  the list. A list stands on its pane; only the search box is sunken.
+  The browser in groups: where to look, what to show, and the list. Samples
+  have what to make between the first two. A list stands on its pane; only
+  the search box is sunken.
 */
 .al-browser > div {
   background-color: var(--lm-panel);
@@ -2935,6 +2968,18 @@
 .al-browser > .al-browser__group-end {
   margin-block-end: 4px;
   border-block-end-width: 0;
+}
+
+/*
+  The row that makes a new preset or chain is of the list, not of what
+  narrows it: the gap is over the row, and the list follows it at once.
+*/
+.al-browser > .al-browser__list-head {
+  margin-block-start: 4px;
+}
+
+.al-browser > .al-browser__list-head + .al-list {
+  margin-block-start: 0;
 }
 
 /*

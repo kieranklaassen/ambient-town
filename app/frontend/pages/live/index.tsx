@@ -170,6 +170,7 @@ import { installNumberDrag } from './number-drag'
 import InfoPane from './info-pane'
 import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
+import { SavedEffectPresetsProvider, moveOffShippedNames } from './saved-effect-presets'
 import { railsSessionServer, type Account } from './saved-sessions'
 import { findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, {
@@ -425,7 +426,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const settings = useMemo(() => reverbSettingsFrom(controls), [controls])
   // What has been made in the app (by the agent's tools): sounds, presets and
   // chains, kept as recipes beside the arrangement and listed in the browser.
-  const [made] = useState(() => new MadeLibrary(browserStorage()))
+  const [made] = useState(() => {
+    const library = new MadeLibrary(browserStorage())
+    // A preset the person saved under a name its effect has taken since keeps its settings, under a free name.
+    moveOffShippedNames(library, describeFactoryDevice)
+    return library
+  })
   const madeLibrary = useSyncExternalStore(
     useCallback((listener: () => void) => made.onChange(listener), [made]),
     () => made.snapshot,
@@ -533,6 +539,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The browser's Make row: a few words, and the agent makes a sample, an instrument preset or an effect preset.
   const [madeInWords, setMadeInWords] = useState<MadeThing | null>(null)
   const make = useMake({ agent: agent.window, mode: browserView.mode, onMade: setMadeInWords })
+  // One row, at the head of whichever list shows: it makes what that list keeps.
+  const makeRow = <MakeRow make={make} />
   // Its list picks what was made once: on another list it is let go, so coming back picks nothing.
   useEffect(() => setMadeInWords(null), [browserView.mode])
   // Sketches: sounds drawn on the field before they exist. Held beside the
@@ -1800,11 +1808,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         const device = describeFactoryDevice(key.slice(0, at))
         if (at > 0 && device) factory.warmPreset(devicePresetPatch(device, key.slice(at + 1)), urgency)
       },
-      // An effect on one of its own presets, as its preset list has it: "<device>:<preset>".
+      // An effect on one of its presets, as its preset list has it: "<device>:<preset>". One the person saved goes by its knob values.
       'effect-preset': (key, urgency) => {
         const at = key.indexOf(':')
         const device = describeFactoryDevice(key.slice(0, at))
-        if (at > 0 && device) factory.warmChain(effectPresetPatch(device, key.slice(at + 1)), urgency)
+        if (at <= 0 || !device) return
+        const name = key.slice(at + 1)
+        factory.warmChain(effectPresetPatch(device, name, made.effectPreset(device.id, name)?.params), urgency)
       },
       device: (key) => warmDevice(key),
     },
@@ -4107,6 +4117,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // With the arbiter the kit's faders, mutes and effect chains write to the
     // arrangement's document too, so they are saved and undone with the strokes.
     <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null}>
+      {/* The presets saved from single effects, for every place that lists an effect's presets. */}
+      <SavedEffectPresetsProvider made={made}>
       <main
         ref={shellRef}
         className={`workstation-shell lm-dense sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
@@ -4352,7 +4364,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           factorySamples={factoryItems}
           madeSamples={madeSamples}
           generate={generate.controls}
-          make={<MakeRow make={make} />}
+          make={makeRow}
           makeReady={make.unavailable === null}
           madeInUse={madeInUse}
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
@@ -4379,6 +4391,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               made={madeLibrary.presets}
               onDelete={(preset) => made.removePatch(preset.id)}
               reveal={madeInWords?.kind === 'instrument' ? String(madeInWords.id) : null}
+              make={makeRow}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />
@@ -4398,6 +4411,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               made={madeLibrary.chains}
               onDelete={(chain) => made.removePatch(chain.id)}
               reveal={madeInWords?.kind === 'effect' ? String(madeInWords.id) : null}
+              make={makeRow}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />
@@ -4936,6 +4950,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         )}
         <Grit scheme={scheme} />
       </main>
+      </SavedEffectPresetsProvider>
     </LiveMixProvider>
   )
 }

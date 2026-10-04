@@ -277,9 +277,9 @@ describe('SampleBrowser Made tab', () => {
     // Make with the agent behind it, and the row of kinds: both.
     const both = hint({ make: MAKE, makeReady: true, generate: GENERATE })
     expect(both.text).toBe(
-      'Nothing made yet. Say what you want in Make, above, or press a kind for a new sound in the key of the piece.',
+      'Nothing made yet. Say what you want in New sound, above, or press a kind for a new sound in the key of the piece.',
     )
-    expect(both.info.text).toContain('Say what you want in Make, above, such as a slow glassy pad in D, or press a kind')
+    expect(both.info.text).toContain('Say what you want in New sound, above, such as a slow glassy pad in D, or press a kind')
 
     // Make is drawn but held (no agent here): the list does not point at what cannot be used.
     const held = hint({ make: MAKE, generate: GENERATE })
@@ -287,14 +287,14 @@ describe('SampleBrowser Made tab', () => {
     expect(held.info.text).toBe(
       'No sound has been made here yet. Press a kind in the row above for a new one in the key of the piece. It is listed here to paint with.',
     )
-    expect(`${held.text} ${held.info.text}`).not.toContain('Make')
+    expect(`${held.text} ${held.info.text}`).not.toMatch(/Make|New sound/)
     expect(hint({ make: MAKE, makeReady: false, generate: GENERATE }).text).toBe(held.text)
 
     // Ready without a row drawn is no Make either.
     expect(hint({ makeReady: true, generate: GENERATE }).text).toBe(held.text)
 
     const makeOnly = hint({ make: MAKE, makeReady: true })
-    expect(makeOnly.text).toBe('Nothing made yet. Say what you want in Make, above.')
+    expect(makeOnly.text).toBe('Nothing made yet. Say what you want in New sound, above.')
     expect(makeOnly.info.text).not.toContain('press a kind')
 
     const neither = hint({ make: MAKE })
@@ -302,7 +302,7 @@ describe('SampleBrowser Made tab', () => {
     expect(neither.info.text).toBe('No sound has been made here yet. What an agent makes is listed here to paint with.')
   })
 
-  it('heads the made sounds, the presets and the chains with Make, and no other list', () => {
+  it('heads the made sounds with Make, and leaves the presets and the chains to head their own lists with theirs', () => {
     const order = () =>
       [...screen.getByTestId('sample-browser').querySelectorAll('[data-testid]')]
         .map((item) => (item as HTMLElement).dataset.testid!)
@@ -319,11 +319,11 @@ describe('SampleBrowser Made tab', () => {
     fireEvent.click(tab('library'))
     expect(screen.queryByTestId('make-row')).toBeNull()
 
+    // Nothing stands between the tabs and a list's own search: its Make row is inside it, under the search.
     fireEvent.click(screen.getByTestId('browser-mode-presets'))
-    expect(order()).toEqual(['make-row', 'presets-panel'])
+    expect(order()).toEqual(['presets-panel'])
     fireEvent.click(screen.getByTestId('browser-mode-chains'))
-    expect(order()).toEqual(['make-row', 'chains-panel'])
-    expect(screen.getAllByTestId('make-row')).toHaveLength(1)
+    expect(order()).toEqual(['chains-panel'])
   })
 
   it('has no Make where the page hands it none', () => {

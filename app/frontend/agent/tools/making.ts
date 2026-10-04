@@ -282,7 +282,7 @@ export const makingTools: AgentTool[] = [
     name: 'get_device',
     title: 'Read a device',
     description:
-      'One instrument or effect in full: every parameter with its range, default, unit and (for a choice) its labels, and every preset with the values it sets. Read it before writing params for a device you have not used.',
+      'One instrument or effect in full: every parameter with its range, default, unit and (for a choice) its labels, and every preset with the values it sets. For an effect, savedPresets are the ones the person saved from it (save_effect_preset, or the save cell on the effect), listed first wherever its presets are. Read it before writing params for a device you have not used.',
     area: 'making',
     input: object({ deviceId: string('A device id from list_devices.') }, ['deviceId']),
     readOnly: true,
@@ -303,6 +303,13 @@ export const makingTools: AgentTool[] = [
           ...(spec.choices ? { choices: spec.choices } : {}),
         })),
         presets: device.presets ?? {},
+        ...(host.made.effectPresets(device.id).length > 0
+          ? {
+              savedPresets: Object.fromEntries(
+                host.made.effectPresets(device.id).map((preset) => [preset.name, preset.params]),
+              ),
+            }
+          : {}),
         ...(isPlugin(device) ? { plugin: true } : {}),
       }
     },
