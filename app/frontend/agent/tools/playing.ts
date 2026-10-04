@@ -59,6 +59,8 @@ function handsOn(router: NoteRouter): Hands {
     own = { down: new Map(), timers: new Set() }
     hands.set(router, own)
   }
+  // An instrument that was swapped let go of the keys that were down, the agent's too: those are held no longer.
+  for (const note of [...own.down.keys()]) if (!router.holds(AGENT_INPUT, note)) own.down.delete(note)
   return own
 }
 
@@ -160,7 +162,7 @@ export const playingTools: AgentTool[] = [
     name: 'note_on',
     title: 'Hold notes',
     description:
-      'Presses notes on the instrument and holds them until note_off: what keys held down do. With the scale lock on a note outside the scale plays its neighbour; with the latch on, notes keep sounding after note_off until the latch is turned off. Good for a drone under the timeline.',
+      'Presses notes on the instrument and holds them until note_off: what keys held down do. With the scale lock on a note outside the scale plays its neighbour; with the latch on, notes keep sounding after note_off until the latch is turned off. Good for a drone under the timeline. Swapping the instrument lets go of them, as it does of keys held down: "holding" in the answer is what is still down.',
     area: 'playing',
     input: object(
       {
