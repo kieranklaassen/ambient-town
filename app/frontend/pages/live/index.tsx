@@ -163,6 +163,7 @@ import FocusStrip, { FocusCell, type HandSlot } from './focus-strip'
 import HistoryControls from './history-controls'
 import { historyLine } from './history-line'
 import { keyLine } from './info-keys'
+import { installNumberDrag } from './number-drag'
 import InfoPane from './info-pane'
 import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
@@ -2458,6 +2459,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   const beginGesture = useCallback(() => arrangement.beginGesture(), [arrangement])
   const endGesture = useCallback(() => arrangement.endGesture(), [arrangement])
+
+  // Every number field is dragged up and down, and a drag is one undo step.
+  useEffect(
+    () => installNumberDrag(document, { begin: beginGesture, end: endGesture }),
+    [beginGesture, endGesture],
+  )
 
   /** The arrow keys, as in Live: the selected stroke moves a grid step, and with none selected the playhead does. */
   function nudge(direction: 1 | -1) {

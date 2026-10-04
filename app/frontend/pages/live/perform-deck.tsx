@@ -62,6 +62,7 @@ import {
   standingLine,
   type DeckSound,
 } from './perform-view'
+import { NUMBER_DRAG_INFO } from './number-drag'
 import { BarFoldCell } from './shell-cells'
 import { useValue } from './value-store'
 
@@ -1032,7 +1033,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
                 {...infoProps(
                   `${dial.name} in this scene`,
                   sets
-                    ? `Where this scene puts ${dial.name}, from 0 to 100. It turns there over the scene's morph.`
+                    ? `Where this scene puts ${dial.name}, from 0 to 100. It turns there over the scene's morph. ${NUMBER_DRAG_INFO}`
                     : `This scene leaves ${dial.name} where it is. Sets, beside it, has the scene put it somewhere.`,
                 )}
               />
@@ -1069,6 +1070,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
             min={1}
             max={256}
             step={1}
+            data-drag-px={6}
             disabled={!rule}
             value={rule ? followBars(rule) : followBars(DEFAULT_FOLLOW)}
             onChange={(event) => {
@@ -1081,7 +1083,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
             data-testid="perform-scene-after"
             {...infoProps(
               'After',
-              'How many bars this scene plays before its rule is drawn, counted from the line it came in on. With Follow rules off nothing is drawn.',
+              'How many bars this scene plays before its rule is drawn, counted from the line it came in on. With Follow rules off nothing is drawn. Drag it up or down, or type it.',
             )}
           />
           <span className="al-deck__unit">bars</span>
@@ -1129,7 +1131,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
             data-testid="perform-scene-chance"
             {...infoProps(
               'Chance',
-              'How often, in a hundred, the scene goes where Go to says. The rest of the time it goes where Or else says. The seed of the piece decides each draw.',
+              'How often, in a hundred, the scene goes where Go to says. The rest of the time it goes where Or else says. The seed of the piece decides each draw. Drag it up or down, or type it.',
             )}
           />
           <span className="al-deck__unit">%</span>

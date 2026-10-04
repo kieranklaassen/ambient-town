@@ -41,6 +41,7 @@ import {
 import HeaderPanel, { PanelNote } from './header-panel'
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
+import { NUMBER_DRAG_INFO } from './number-drag'
 
 /** Seventeen cells of the grid: a file's whole name fits beside its size and its cells. */
 const PANEL_WIDTH = 340
@@ -427,7 +428,7 @@ export default function ExportPanel({
               className="flex w-10 items-stretch border-r border-al-border"
               {...infoProps(
                 'Fade',
-                `How many seconds the fade takes, ${BOUNCE_FADE_MIN_SEC} to ${BOUNCE_FADE_MAX_SEC}. It starts where the last pass ends: the piece plays on under it, and the file ends in silence when it is done. It leaves and arrives gently, so a long one is heard as the piece going away.`,
+                `How many seconds the fade takes, ${BOUNCE_FADE_MIN_SEC} to ${BOUNCE_FADE_MAX_SEC}. It starts where the last pass ends: the piece plays on under it, and the file ends in silence when it is done. It leaves and arrives gently, so a long one is heard as the piece going away. ${NUMBER_DRAG_INFO}`,
               )}
             >
               <input
@@ -507,7 +508,7 @@ export default function ExportPanel({
             className="flex w-10 items-stretch border-r border-al-border"
             {...infoProps(
               'Seconds to come in',
-              `How many seconds the piece takes to come in, ${FADE_IN_MIN_SEC} to ${FADE_IN_MAX_SEC}: the length of the one fade, or by layer the time until the last layer is all there. It is never longer than the passes of the file, and it adds nothing to the file’s length.`,
+              `How many seconds the piece takes to come in, ${FADE_IN_MIN_SEC} to ${FADE_IN_MAX_SEC}: the length of the one fade, or by layer the time until the last layer is all there. It is never longer than the passes of the file, and it adds nothing to the file’s length. ${NUMBER_DRAG_INFO}`,
             )}
           >
             <input
@@ -569,7 +570,7 @@ export default function ExportPanel({
           className="flex w-10 items-stretch border-r border-al-border"
           {...infoProps(
             'Passes',
-            `How many times round the loop the file goes, 1 to ${mostPasses}, from the piece’s first pass. Strokes left to chance come and go and drifting chords move on as they do live, the same way in every export for one seed.${mostPasses < MAX_EXPORT_PASSES ? ` A piece this long has room for fewer than the usual ${MAX_EXPORT_PASSES}.` : ''}`,
+            `How many times round the loop the file goes, 1 to ${mostPasses}, from the piece’s first pass. Strokes left to chance come and go and drifting chords move on as they do live, the same way in every export for one seed.${mostPasses < MAX_EXPORT_PASSES ? ` A piece this long has room for fewer than the usual ${MAX_EXPORT_PASSES}.` : ''} ${NUMBER_DRAG_INFO}`,
           )}
         >
           <input

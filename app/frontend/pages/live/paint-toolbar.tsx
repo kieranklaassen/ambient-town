@@ -25,6 +25,7 @@ import {
 import { keyLine, keysLine } from "./info-keys";
 import LengthField from "./length-field";
 import { shortcutLabel } from "./keymap";
+import { NUMBER_DRAG_INFO } from "./number-drag";
 import { DEPTH_LEVEL_DB } from "./paint-depth";
 import {
   PAINT_TOOLS,
@@ -151,6 +152,8 @@ export function toolCellWidth(tool: PaintTool, compact: boolean): string {
 const SIZES = Array.from({ length: MAX_STROKE_ROWS }, (_, index) => index + 1);
 /** What one press of a fade field's arrows adds, in seconds. */
 const FADE_STEP_SEC = 0.5;
+/** What one step of a drag on a fade field adds, in seconds. */
+const FADE_DRAG_STEP_SEC = 0.1;
 
 interface FadeFieldProps {
   label: string;
@@ -179,7 +182,11 @@ function FadeField({
       title={`${label} length of the selected stroke, in seconds`}
       {...infoProps(
         label,
-        infoText(info, `The arrow keys step by ${FADE_STEP_SEC} s.`),
+        infoText(
+          info,
+          `The arrow keys step by ${FADE_STEP_SEC} s.`,
+          NUMBER_DRAG_INFO,
+        ),
       )}
     >
       <span className="pr-1 whitespace-nowrap">{label}</span>
@@ -188,6 +195,7 @@ function FadeField({
         min={0}
         max={fadeFieldValue(maxSec)}
         step={FADE_STEP_SEC}
+        data-drag-step={FADE_DRAG_STEP_SEC}
         value={draft ?? fadeFieldValue(valueSec)}
         onChange={(event) => {
           const sec = event.target.valueAsNumber;
@@ -211,6 +219,8 @@ function FadeField({
 
 /** What one press of the level field's arrows adds, in dB. */
 const LEVEL_STEP_DB = 1;
+/** What one step of a drag on the level field adds, in dB. */
+const LEVEL_DRAG_STEP_DB = 0.5;
 
 interface LevelFieldProps {
   gainDb: number;
@@ -230,6 +240,7 @@ function LevelField({ gainDb, onChange }: LevelFieldProps) {
         infoText(
           `The selected stroke's own level in dB, from ${STROKE_GAIN_MIN_DB} to +${STROKE_GAIN_MAX_DB}: the line across it. At 0 it plays as its size and its place on the field make it. The mixer sets the level of the whole sound.`,
           `The arrow keys step by ${LEVEL_STEP_DB} dB.`,
+          NUMBER_DRAG_INFO,
         ),
       )}
     >
@@ -239,6 +250,7 @@ function LevelField({ gainDb, onChange }: LevelFieldProps) {
         min={STROKE_GAIN_MIN_DB}
         max={STROKE_GAIN_MAX_DB}
         step={LEVEL_STEP_DB}
+        data-drag-step={LEVEL_DRAG_STEP_DB}
         value={draft ?? levelFieldValue(gainDb)}
         onChange={(event) => {
           const db = event.target.valueAsNumber;
@@ -317,6 +329,7 @@ function DepthField({ depth, onChange }: DepthFieldProps) {
         infoText(
           `How much a stroke's height on the field does to its sound, in percent. At 100 a stroke low on the field plays up to ${-DEPTH_LEVEL_DB} dB quieter, duller, off to a side and further into the room. At 0 every row sounds the same.`,
           `The arrow keys step by ${DEPTH_STEP}.`,
+          NUMBER_DRAG_INFO,
         ),
       )}
     >
@@ -326,6 +339,7 @@ function DepthField({ depth, onChange }: DepthFieldProps) {
         min={0}
         max={100}
         step={DEPTH_STEP}
+        data-drag-step={1}
         value={draft ?? String(Math.round(depth * 100))}
         onChange={(event) => {
           const percent = event.target.valueAsNumber;
@@ -417,6 +431,7 @@ function VibeField({ vibe, onChange }: VibeFieldProps) {
             : infoText(
                 `How much of ${picked.name} there is, in percent. 0 is the clean piece; 100 is all of its room, wear and noise. It fades in from nothing, and is one undo step however far it is stepped.`,
                 `The arrow keys step by ${VIBE_STEP}.`,
+                NUMBER_DRAG_INFO,
               ),
         )}
       >
@@ -426,6 +441,7 @@ function VibeField({ vibe, onChange }: VibeFieldProps) {
           min={0}
           max={100}
           step={VIBE_STEP}
+          data-drag-step={1}
           disabled={clean}
           aria-label="Vibe amount"
           value={draft ?? String(Math.round(vibe.amount * 100))}

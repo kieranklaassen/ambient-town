@@ -1802,6 +1802,23 @@
     outline-offset: -1px;
     box-shadow: none;
   }
+
+  /*
+    A number is dragged up and down, as a number box in Ableton Live is
+    (`number-drag.ts`): the cursor says so until the field is typed in, and a
+    finger on it is the drag's, not the page's scroll.
+  */
+  .al-field:is([type='number'], [data-number-drag]):not(:focus, :disabled) {
+    cursor: ns-resize;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* While it is dragged the number is the accent's, as a control being turned is. */
+  .al-field[data-dragging] {
+    color: var(--lm-accent);
+  }
 }
 
 /*
@@ -4526,3 +4543,11 @@
 }
 
 /* ---- end of the perform deck ---- */
+
+/* A number being dragged keeps its cursor wherever the pointer goes, and selects no text on the way. */
+html.al-number-dragging,
+html.al-number-dragging * {
+  cursor: ns-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}

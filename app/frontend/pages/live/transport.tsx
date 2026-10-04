@@ -15,6 +15,7 @@ import {
   loopLengthAt,
 } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
+import { NUMBER_DRAG_INFO } from './number-drag'
 import { usePlayheadSelector, type PlayheadStore } from './playhead-store'
 import RecordNote from './record-note'
 import { ZOOM_MIN, stepZoom, zoomLabel, zoomMax, type FollowState } from './timeline-view'
@@ -144,6 +145,9 @@ export function linkInfo(link: LinkCell): string {
   )
 }
 
+/** Pixels of a drag on the tempo for one beat a minute. */
+const TEMPO_DRAG_PX = 3
+
 interface TempoFieldProps {
   bpm: number
   bars: number
@@ -164,6 +168,7 @@ function TempoField({ bpm, bars, onChange }: TempoFieldProps) {
         infoText(
           `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The piece is ${barsLabel(bars)} at any tempo: ${formatSeconds(loopLengthAt(bpm, bars))} seconds at this one.`,
           'Strokes keep their bar and beat when it changes, and play at the speed and pitch they always had. Type a tempo, or step it with the arrow keys. In a Link session it is the session\'s tempo.',
+          NUMBER_DRAG_INFO,
         ),
       )}
     >
@@ -172,6 +177,7 @@ function TempoField({ bpm, bars, onChange }: TempoFieldProps) {
         min={MIN_BPM}
         max={MAX_BPM}
         step={1}
+        data-drag-px={TEMPO_DRAG_PX}
         value={shown}
         onChange={(event) => {
           const typed = event.target.valueAsNumber

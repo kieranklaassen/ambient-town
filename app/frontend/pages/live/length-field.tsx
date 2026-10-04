@@ -12,9 +12,12 @@ import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 import { LENGTH_SHIFT_STEP } from './use-length-drag'
 
+/** Pixels of a drag on the Bars field for one bar: slow enough to land on a length. */
+const BARS_DRAG_PX = 6
+
 /** What the Bars field says when hovered. */
 export function barsTitle(bars: number): string {
-  return `The piece is ${barsLabel(bars)} long, ${MIN_BARS} to ${MAX_BARS}. Type a length and press Return, or step it with the arrow keys. Shorter cuts the piece off at the new end; longer adds empty bars`
+  return `The piece is ${barsLabel(bars)} long, ${MIN_BARS} to ${MAX_BARS}. Type a length and press Return, drag it up or down, or step it with the arrow keys. Shorter cuts the piece off at the new end; longer adds empty bars`
 }
 
 /** What ×2 says when hovered, with why it is held when it is. */
@@ -62,6 +65,7 @@ export default function LengthField({ bars, onChange, onDuplicate }: LengthField
             `How long the piece is: ${barsLabel(bars)} now, ${MIN_BARS} to ${MAX_BARS}. The loop, the ruler and an export all run to that end, and the brace along the top of the ruler shows it.`,
             'Longer adds empty bars to paint in. Shorter takes away the strokes and markers that start past the new end and cuts a stroke that runs over it; one undo brings them back.',
             `Type a length and press Return, or step it with the arrow keys (Shift for ${LENGTH_SHIFT_STEP} bars).`,
+            'Drag it up or down and the piece takes the length where you let go: Shift makes the drag finer, and Esc puts the number back.',
           ),
         )}
       >
@@ -69,6 +73,11 @@ export default function LengthField({ bars, onChange, onDuplicate }: LengthField
         <input
           type="text"
           inputMode="numeric"
+          // Dragged as a number field is: the length is set where the drag ends, as a typed one is on Return.
+          data-number-drag=""
+          min={MIN_BARS}
+          max={MAX_BARS}
+          data-drag-px={BARS_DRAG_PX}
           value={shown}
           onChange={(event) => setDraft(event.target.value.replace(/[^0-9]/g, '').slice(0, 3))}
           onBlur={commit}

@@ -889,7 +889,7 @@ describe('PaintToolbar depth', () => {
     expect(undescribedControls(document.body)).toEqual([])
     expect(infoOf('depth-field')).toMatchObject({
       title: 'Depth',
-      text: expect.stringMatching(/up to 12 dB quieter.*At 0 every row sounds the same\.\nThe arrow keys step by 10\.$/),
+      text: expect.stringMatching(/up to 12 dB quieter.*At 0 every row sounds the same\.\nThe arrow keys step by 10\.\nDrag it up or down to change it: Shift makes the drag finer, and Esc puts the number back\. A click types a value\.$/),
     })
   })
 })
