@@ -177,6 +177,9 @@ describe('the Pack bar of the Factory tab', () => {
     const failed = show({ factorySamples: BANK, onFetchSoundPacks: fetch })
     const retry = await screen.findByTestId('sound-packs-retry')
     expect(retry.textContent).toBe('The packs did not arrive. Press to fetch them again.')
+    // The words say what a press does, so they are not cut to one row: in a narrow pane they take a second.
+    expect(retry.querySelector('.truncate')).toBeNull()
+    expect(retry.className).toContain('whitespace-normal')
     expect(undescribedControls(failed.container)).toEqual([])
     fireEvent.click(retry)
     expect(fetch).toHaveBeenCalledTimes(2)
