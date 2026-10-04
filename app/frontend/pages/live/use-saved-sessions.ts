@@ -290,7 +290,7 @@ export function useSavedSessions({
   // Counts the sessions that have taken the field: a new one, one opened. A save that was out
   // while another came is not the save of what is on the field now.
   const fieldRef = useRef(0)
-  // The save to the account that is out, if one is.
+  // The save that is out, to the account or to the session's file, if one is.
   const savingRef = useRef<Promise<unknown> | null>(null)
 
   /** The one place the link changes: state, the ref the callbacks read, and storage. */
@@ -653,7 +653,12 @@ export function useSavedSessions({
           }
         }
         // The account keeps the name it has for it: two machines may call their files differently.
-        const name = sessionsRef.current.find((entry) => entry.id === id)?.name ?? sessionName(fileName) ?? UNTITLED
+        // A list that was not read yet (the app opened while the account was away) is read for it now.
+        const nameThere = (listed: readonly SavedSummary[]) => listed.find((entry) => entry.id === id)?.name
+        const there =
+          nameThere(sessionsRef.current) ??
+          (id === null ? undefined : nameThere(await refresh().catch(() => sessionsRef.current)))
+        const name = there ?? sessionName(fileName) ?? UNTITLED
         const saved = await push(server, serialized, name, { id: id ?? undefined, revision, carried, field })
         const now = linkNow()
         // Edits made while the request was out stay marked.
@@ -678,9 +683,12 @@ export function useSavedSessions({
   const saveFile = useCallback(
     async ({ as = false, account: toAccount = false }: { as?: boolean; account?: boolean } = {}): Promise<SessionFile | null> => {
       const target = requireFiles()
+      // Asked for again while a save is out (an agent's, beside the person's): it starts from what
+      // that save leaves, or the account would take the first for a save from somewhere else.
+      while (savingRef.current) await savingRef.current.catch(() => {})
       const current = linkRef.current
       const field = fieldRef.current
-      return asking('saving', async () => {
+      const saving = asking('saving', async () => {
         await beforeSaveRef.current?.()
         // Another session took the field while that was waited for: it is not the one whose file this is.
         if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
@@ -714,6 +722,12 @@ export function useSavedSessions({
         if (!goes) return file
         return { ...file, ...(await pushAfterFile(serialized, written.name, { id, revision, carried })) }
       })
+      savingRef.current = saving
+      try {
+        return await saving
+      } finally {
+        if (savingRef.current === saving) savingRef.current = null
+      }
     },
     [arrangement, asking, carriedForFile, fileBytes, markSaved, pushAfterFile, readRecent, relink, requireFiles],
   )
@@ -828,11 +842,13 @@ export function useSavedSessions({
         // The file has a save the account could not be given then, and nothing has changed since: it goes now.
         if (!link.behind || link.edited) return null
         try {
+          // The session this save is of: another may take the field while its sounds are read.
+          const field = fieldRef.current
           const saved = await asking('saving', async () => {
             const serialized = arrangement.serialize()
             // On a launch the folder is not open: a sound that cannot be read keeps what its file has.
             const carried = await carriedForFile(serialized, link.file)
-            return push(server, serialized, theirs.name, { id: link.id ?? undefined, revision: link.revision, carried })
+            return push(server, serialized, theirs.name, { id: link.id ?? undefined, revision: link.revision, carried, field })
           })
           const now = linkRef.current
           if (now?.id === saved.id) relink({ ...now, revision: saved.revision, behind: false })

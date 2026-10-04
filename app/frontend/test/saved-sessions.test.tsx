@@ -3353,3 +3353,110 @@ describe('Save, pressed again before the first save has landed', () => {
     expect(page.sessions.current).toMatchObject({ id: 1, edited: false })
   })
 })
+
+describe('another session takes the field while the account is given a save it was owed', () => {
+  const PLACE = '/music/Rain study.ambient'
+
+  it('asks nothing of a new session started meanwhile, when that save meets a newer one', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const sounds = fakeSoundFiles()
+    const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true, soundFiles: sounds.host })
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile({ account: true })))
+    // A save the file has and the account could not be given.
+    account.state.down = true
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    await act(async () => void (await page.sessions.saveFile()))
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, behind: true })
+    account.state.down = false
+
+    // While its sounds are read for the account, the person starts a new session and another machine saves this one.
+    const fetch = sounds.host.fetch.bind(sounds.host)
+    vi.spyOn(sounds.host, 'fetch').mockImplementationOnce(async (url) => {
+      page.sessions.startNew()
+      const other = new Arrangement()
+      other.commit([stroke('a'), stroke('elsewhere')], 'Paint')
+      await account.server.save({ id: 1, revision: 0, name: 'Rain study', ...packSession(other.serialize(), new MadeLibrary()) })
+      return fetch(url)
+    })
+    await act(async () => void (await page.sessions.sync()))
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'elsewhere'])
+    // Which of the two stays is a question about a session that is not on the field.
+    expect(page.sessions.current).toBeNull()
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+  })
+})
+
+describe('Save to the file, asked for again before the first save has landed', () => {
+  const PLACE = '/music/Rain study.ambient'
+
+  it('gives the account the second save over the first, and asks nothing about a newer save', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true })
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile({ account: true })))
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, revision: 0 })
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    let second: Promise<unknown> = Promise.resolve()
+    const save = account.server.save.bind(account.server)
+    vi.spyOn(account.server, 'save').mockImplementationOnce(async (draft) => {
+      // An agent's save_session_file while the person's Save is giving the account its own.
+      second = page.sessions.saveFile()
+      // What the server answers with after the second save has had its turn.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return save(draft)
+    })
+    await act(async () => {
+      await page.sessions.saveFile()
+      await second
+    })
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'b'])
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, revision: 2, behind: false })
+  })
+})
+
+describe('a session the account has under one name and a file under another', () => {
+  it('keeps its name in the account when its file is saved before the list of sessions was read', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const storage = memoryStorage()
+    const first = setup({ server: account.server, files: disk.files, account: OWNER, storage, menu: true })
+    await settle()
+    act(() => first.arrangement.commit([stroke('a')], 'Paint'))
+    await act(async () => void (await first.sessions.save('Morning')))
+    disk.pick('/music/Dawn.ambient')
+    await act(async () => void (await first.sessions.saveFile()))
+    expect(first.sessions.current).toMatchObject({ id: 1, file: '/music/Dawn.ambient', name: 'Dawn' })
+    expect(account.kept.get(1)!.name).toBe('Morning')
+    first.unmount()
+    cleanup()
+
+    // The app is opened again while the account cannot be reached: the list of its sessions is not read.
+    account.state.down = true
+    const page = setup({
+      server: account.server,
+      files: disk.files,
+      account: OWNER,
+      storage,
+      arrangement: first.arrangement,
+      menu: true,
+    })
+    await settle()
+    account.state.down = false
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    await act(async () => void (await page.sessions.saveFile()))
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'b'])
+    // The account keeps the name it has for it.
+    expect(account.kept.get(1)!.name).toBe('Morning')
+  })
+})

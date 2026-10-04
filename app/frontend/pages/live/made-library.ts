@@ -237,6 +237,8 @@ export class MadeLibrary {
   // An id is never given twice, so a stroke that an undo brings back cannot
   // come to name a sound made after the one it was painted with was deleted.
   private nextId: number
+  /** Ids taken for sounds that are still being rendered: each is kept under its own when the render ends. */
+  private readonly claims = new Set<number>()
   private readonly listeners = new Set<() => void>()
   /** False once a write to storage failed: what is made then lasts for this visit only. */
   saved = true
@@ -323,7 +325,17 @@ export class MadeLibrary {
   claimSampleId(): number {
     const id = this.nextId
     this.nextId += 1
+    this.claims.add(id)
     return id
+  }
+
+  /**
+   * True while an id is taken for a sound that is still being rendered. A
+   * session opened meanwhile may bring a sound another browser saved under
+   * the same id: that one is not put there, or the render would replace it.
+   */
+  isClaimed(sampleId: number): boolean {
+    return this.claims.has(sampleId)
   }
 
   /**
@@ -332,11 +344,13 @@ export class MadeLibrary {
    * its id, this one stays out of use.
    */
   releaseSampleId(sampleId: number): void {
+    this.claims.delete(sampleId)
     if (this.nextId === sampleId + 1 && !this.sound(sampleId)) this.nextId = sampleId
   }
 
   /** Adds a sound, or replaces the one with the same sample id. */
   saveSound(sound: MadeSound): void {
+    this.claims.delete(sound.sampleId)
     const others = this.value.sounds.filter((entry) => entry.sampleId !== sound.sampleId)
     const at = this.value.sounds.findIndex((entry) => entry.sampleId === sound.sampleId)
     const sounds = at < 0 ? [...others, sound] : [...others.slice(0, at), sound, ...others.slice(at)]
