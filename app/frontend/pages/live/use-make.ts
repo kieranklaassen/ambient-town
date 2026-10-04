@@ -27,6 +27,8 @@ const KIND_OF_LIST: Record<BrowserMode, MakeKind> = {
   samples: 'sample',
   presets: 'instrument',
   chains: 'effect',
+  // The Effects list has no Make row: the kind is only what the row would start on.
+  effects: 'effect',
 }
 
 /** What the agent made for a Make, as the row says it and its list shows it. */

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-227 things a person can do: 218 an agent can do too, through 150 tools, and 9 only a person can.
+230 things a person can do: 221 an agent can do too, through 151 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -469,6 +469,9 @@ message.
 | Hear an effect's preset before loading it or adding the effect | An effect's preset list, a row's play cell; Add effect picker, the play cell beside Presets | `audition_effect_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Reorder effects | Effect panel ◂ ▸; drag its title bar | `move_effect` |  |
 | Remove an effect | Effect panel × | `remove_effect` |  |
+| Browse every effect with its own presets, and add one to a channel | Browser, Effects: effects under their kind, the cell in front of a name opens its presets; Return, a double-click or Add at the foot adds the picked row to the channel lit in Onto | `list_devices`, `get_device`, `add_effect`, `set_layout` | list_devices lists the effects and get_device an effect's presets; add_effect takes the preset by name. set_layout with browserMode "effects" shows the list. |
+| Drag an effect into a chain, between two of its effects | Browser, Effects: drag a row onto the chain in the bottom bar; a line marks the gap, and the Add effect cell takes it at the end | `add_effect` | add_effect takes index, the place in the chain. |
+| Swap an effect for another, in its place in the chain | The swap cell among an effect's tools (two arrows), or Q with the pointer on the effect; then a row of the list it opens, return or a double-click | `replace_effect` | The new effect starts as it comes, or on one of its presets. One undo brings the old one back as it was; Escape leaves it. |
 
 ### Plug-ins (desktop app)
 
@@ -714,6 +717,7 @@ message.
 | `update_effect` | Turn an effect's knobs | needs audio |
 | `move_effect` | Reorder an effect | needs audio |
 | `remove_effect` | Remove an effect | needs audio |
+| `replace_effect` | Swap an effect for another | needs audio |
 | `open_device_window` | Open a plug-in's own window | needs audio |
 | `get_plugins` | Read the plug-in host | reads only |
 | `scan_plugins` | Scan for plug-ins |  |

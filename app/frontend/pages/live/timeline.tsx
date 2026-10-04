@@ -72,6 +72,7 @@ import {
 import { usePlayheadSec, usePlayheadSelector, type PlayheadStore } from './playhead-store'
 import ProposedStroke from './proposed-stroke'
 import { proposalAt, proposalHint, proposalsUnderErase, type Proposal } from './proposals'
+import { carriesEffect } from './effect-drag'
 import { readSampleDragData, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import { DraggedStroke, FloatingStroke, useSampleDragGhost } from './sample-drag-ghost'
 import { SketchQuestion, SketchStroke, type SketchBlank } from './sketch-stroke'
@@ -2379,6 +2380,8 @@ export default function Timeline({
                   data-rows={ROOM_ROWS}
                   data-row-px={rowPx}
                   onDragOver={(event) => {
+                    // An effect on its way to a chain is not for the field: the pointer says so over it.
+                    if (carriesEffect(event)) return
                     event.preventDefault()
                     event.dataTransfer.dropEffect = 'copy'
                   }}

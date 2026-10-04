@@ -17,8 +17,8 @@ import { GENERATED_KINDS, GENERATED_KIND_LABELS, type GeneratedKind } from '@/au
 import type { SampleItem } from './sample-library'
 import type { SampleInfo } from './timeline'
 
-/** What the pane lists: sounds to paint with, instrument presets, or effect chains. */
-export type BrowserMode = 'samples' | 'presets' | 'chains'
+/** What the pane lists: sounds to paint with, instrument presets, effect chains, or the effects themselves. */
+export type BrowserMode = 'samples' | 'presets' | 'chains' | 'effects'
 /** Where the samples listed come from. */
 export type BrowserTab = 'factory' | 'made' | 'library' | 'local' | 'takes'
 
@@ -32,6 +32,7 @@ const BROWSER_MODES: { id: BrowserMode; label: string }[] = [
   { id: 'samples', label: 'Samples' },
   { id: 'presets', label: 'Presets' },
   { id: 'chains', label: 'Chains' },
+  { id: 'effects', label: 'Effects' },
 ]
 
 /** A factory sound in the list: it is rendered when first used, so its kind and length come from its recipe. */
@@ -55,7 +56,7 @@ export const EMPTY_LIST_HINTS: Record<BrowserTab, string> = {
   takes: 'Nothing recorded yet. Turn the live input on and press Record (F9): what you play lands on the field and is kept here.',
 }
 
-/** What the info view says of each of the three lists: on its tab, and on the pane's open space while it shows. */
+/** What the info view says of each of the four lists: on its tab, and on the pane's open space while it shows. */
 const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
   samples: {
     tab: 'Shows the sounds you paint onto the field: the factory bank, what was made here, your library, a local folder and your takes.',
@@ -68,6 +69,10 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
   chains: {
     tab: 'Shows the effect chains. A chain replaces the effects of one channel: Keys, Strokes, Mic or Master.',
     pane: 'Effect chains, by category. Pick a row to read what it is, hear it first, then load it onto the channel lit in Onto.',
+  },
+  effects: {
+    tab: 'Shows every effect, each with its own presets under it. An effect is added to one channel, after the effects it has: Keys, Strokes, Mic or Master.',
+    pane: 'Effects, by kind, each with its presets under it. Pick a row to read what it is, hear it first, then add it to the channel lit in Onto, or drag it onto the chain in the bottom bar.',
   },
 }
 
@@ -180,9 +185,10 @@ interface SampleBrowserProps extends PreviewModeProps {
   onSaveTake?: (take: SampleItem) => void
   /** False when the browser keeps takes only until the page closes. */
   takesPersistent?: boolean
-  /** The preset and chain lists, shown in place of the samples under their tabs. */
+  /** The preset, chain and effect lists, shown in place of the samples under their tabs. */
   presets?: ReactNode
   chains?: ReactNode
+  effects?: ReactNode
   localSamples: SampleItem[]
   localFolderName: string | null
   enabled: boolean
@@ -259,7 +265,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -496,16 +502,17 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
 
   return (
     <aside className={`workstation-region lm-pane al-browser flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser" {...infoProps('Browser', MODE_INFO[mode].pane)}>
-      {(presets || chains) && (
+      {(presets || chains || effects) && (
         <div className="al-bar flex h-5 shrink-0 border-b border-al-rule" role="tablist" aria-label="Browser">
-          {BROWSER_MODES.map(({ id, label }, index) => (
-            <button key={id} type="button" role="tab" aria-selected={mode === id} onClick={() => setMode(id)} className={`${tabClass(mode === id)} ${index === BROWSER_MODES.length - 1 ? 'border-r-0' : ''}`} data-testid={`browser-mode-${id}`} {...infoProps(label, MODE_INFO[id].tab)}>{label}</button>
+          {BROWSER_MODES.filter(({ id }) => id !== 'effects' || effects).map(({ id, label }, index, modes) => (
+            <button key={id} type="button" role="tab" aria-selected={mode === id} onClick={() => setMode(id)} className={`${tabClass(mode === id)} ${index === modes.length - 1 ? 'border-r-0' : ''}`} data-testid={`browser-mode-${id}`} {...infoProps(label, MODE_INFO[id].tab)}>{label}</button>
           ))}
         </div>
       )}
-      {mode !== 'samples' && make}
+      {(mode === 'presets' || mode === 'chains') && make}
       {mode === 'presets' && presets}
       {mode === 'chains' && chains}
+      {mode === 'effects' && effects}
       {mode === 'samples' && (<>
       <div className="al-bar al-browser__group-end flex h-5 shrink-0 border-b border-al-border" role="tablist" aria-label="Browser source">
         {factorySamples.length > 0 && (

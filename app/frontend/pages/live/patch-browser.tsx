@@ -43,6 +43,12 @@ export interface PatchRow<T extends Patch> {
   steps?: readonly string[]
   /** Where the row comes from, when the list holds rows from several places: the name of its pack. A search finds it by this, and the footer says it. */
   source?: string
+  /**
+   * The row this one stands under, by its patch id: an effect's own preset
+   * under the effect. At rest it is set in a step and shows once that row is
+   * unfolded; a search, Recent and Starred list it like any other row.
+   */
+  under?: string
 }
 
 export interface PatchGroup<T extends Patch> {
@@ -111,6 +117,14 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   noun: string
   /** What the search and the chips call one of them, where that is not the noun: "sound". */
   thing?: string
+  /** What they call them all, where that is not the thing with an s: "effects and presets". */
+  things?: string
+  /** For the info view, what one group of the list is; left out, a category of the factory bank. */
+  groupInfo?: string
+  /** Given, a row can be dragged out of the list: this writes what the drag carries. */
+  onDragRow?: (patch: T, dataTransfer: DataTransfer) => void
+  /** For the info view, where a row dragged out of the list can be let go. */
+  dragInfo?: string
   rows: readonly PatchRow<T>[]
   categories: readonly PatchCategory[]
   /** A row's key among the stars and recent picks, from its patch id. */
@@ -204,6 +218,8 @@ interface RowActs<T extends Patch> {
   load: (patch: T) => void
   toggleStar: (patch: T) => void
   pressDelete: (patch: T) => void
+  toggleFold: (patch: T) => void
+  drag: (patch: T, dataTransfer: DataTransfer) => void
 }
 
 interface ListRowProps<T extends Patch> {
@@ -228,6 +244,14 @@ interface ListRowProps<T extends Patch> {
   previewSec: number | null | undefined
   auditionInfo: string | undefined
   detailInfo: string | undefined
+  /** How many rows stand under this one where the list nests them; 0 for a row with none, or a list that is flat. */
+  rowsUnder: number
+  /** Those rows show. */
+  unfolded: boolean
+  /** It stands under another row that shows above it: set in a step. */
+  nested: boolean
+  draggable: boolean
+  dragInfo: string | undefined
   acts: RefObject<RowActs<T>>
 }
 
@@ -251,6 +275,11 @@ function ListRow<T extends Patch>({
   previewSec,
   auditionInfo,
   detailInfo,
+  rowsUnder,
+  unfolded,
+  nested,
+  draggable,
+  dragInfo,
   acts,
 }: ListRowProps<T>) {
   // A chain of two effects or more names them under its name, on a line of their own that runs on to another where the list is too narrow for them all.
@@ -267,7 +296,10 @@ function ListRow<T extends Patch>({
       data-patch-id={patch.id}
       data-row-key={patch.id}
       data-picked={isPicked || undefined}
+      data-nested={nested || undefined}
       data-warm={warmTarget(noun, patch.id)}
+      draggable={draggable || undefined}
+      onDragStart={draggable ? (event) => acts.current.drag(patch, event.dataTransfer) : undefined}
     >
       <PlayCell
         playing={playing}
@@ -292,6 +324,30 @@ function ListRow<T extends Patch>({
                   )
         }
       />
+      {rowsUnder > 0 && (
+        <button
+          type="button"
+          onClick={() => acts.current.toggleFold(patch)}
+          aria-expanded={unfolded}
+          aria-label={unfolded ? `Fold the presets of ${patch.name} away` : `Show the presets of ${patch.name}`}
+          title={unfolded ? 'Fold its presets away' : `Show its ${rowsUnder === 1 ? 'preset' : `${rowsUnder} presets`}`}
+          className="al-fold"
+          data-testid={`${noun}-fold`}
+          {...infoProps(
+            'Presets',
+            infoText(
+              unfolded
+                ? `Folds the ${rowsUnder === 1 ? 'preset' : `${rowsUnder} presets`} of ${patch.name} away under its row.`
+                : `Shows the ${rowsUnder === 1 ? 'preset' : `${rowsUnder} presets`} of ${patch.name} under its row, each a row to hear and to load like this one.`,
+              'With the keys on the list, Right opens the picked row and Left folds it. A search finds a preset whether its row is open or not.',
+            ),
+          )}
+        >
+          <svg viewBox="0 0 8 8" width="7" height="7" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2">
+            <path d={unfolded ? 'M1 2.5L4 5.5L7 2.5' : 'M2.5 1L5.5 4L2.5 7'} />
+          </svg>
+        </button>
+      )}
       <button
         type="button"
         onClick={() => acts.current.pick(patch)}
@@ -315,13 +371,14 @@ function ListRow<T extends Patch>({
               where &&
                 `Loaded on ${where} now: the bar at its left and "on ${where}" stay until what it put there is changed.`,
               loading ? 'It is loading now.' : (detail || steps) && detailInfo,
+              draggable && dragInfo,
             ]
               .filter(Boolean)
               .join(' '),
           ),
         )}
       >
-        <span className={`flex min-h-[19px] w-full flex-1 items-center gap-x-1 px-1.5 ${lone ? 'al-row__line--wraps' : ''}`}>
+        <span className={`flex min-h-[19px] w-full flex-1 items-center gap-x-1 pr-1.5 ${nested ? 'pl-8' : rowsUnder > 0 ? 'pl-0.5' : 'pl-1.5'} ${lone ? 'al-row__line--wraps' : ''}`}>
           {/* A name leaves room for the dim text beside it. A chain has none there, so its name has the line. */}
           <span className={`al-list__name truncate ${steps ? 'min-w-0' : 'max-w-[70%] shrink-0'}`}>
             <Matched text={patch.name} query={filter} />
@@ -398,6 +455,10 @@ const Row = memo(ListRow) as typeof ListRow
 export default function PatchBrowser<T extends Patch>({
   noun,
   thing = noun,
+  things,
+  groupInfo,
+  onDragRow,
+  dragInfo,
   rows,
   categories,
   pickKey,
@@ -426,7 +487,9 @@ export default function PatchBrowser<T extends Patch>({
   onPreviewModeChange,
   children,
 }: PatchBrowserProps<T>) {
-  const plural = `${thing}s`
+  const plural = things ?? `${thing}s`
+  // "a chain", "an effect".
+  const aNoun = `${/^[aeiou]/.test(noun) ? 'an' : 'a'} ${noun}`
   // What a row is called in the info view: "Preset", "Chain".
   const rowTitle = `${noun.charAt(0).toUpperCase()}${noun.slice(1)}`
   const [filter, setFilter] = useState('')
@@ -436,6 +499,8 @@ export default function PatchBrowser<T extends Patch>({
   const [chosen, setChosen] = useState<ListScope | null>(null)
   const [kind, setKind] = useState<string | null>(null)
   const { folded, toggle } = useFolds()
+  // The rows whose own rows show under them, by patch id: none to begin with.
+  const { folded: unfolded, toggle: toggleUnder } = useFolds()
   // How many rows are drawn, for the list as it stood when more were asked for: another search, chip, kind or set of rows starts from the first lot again.
   const [more, setMore] = useState<{ rows: readonly PatchRow<T>[]; filter: string; scope: ListScope; kind: string | null; count: number } | null>(null)
   const rest = useRef<HTMLButtonElement>(null)
@@ -501,6 +566,16 @@ export default function PatchBrowser<T extends Patch>({
       : 0
   // A search is one list, best match first, and so is Recent, newest first.
   const flat = searching || scope === 'recent'
+  // At rest a row that stands under another waits for that one to be unfolded. Starred lists every starred row, wherever it stands.
+  const nesting = !flat && scope !== 'starred'
+  // How many rows stand under each row, among what the chips and the kind leave.
+  const under = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const { row } of shown) {
+      if (row.under !== undefined) counts.set(row.under, (counts.get(row.under) ?? 0) + 1)
+    }
+    return counts
+  }, [shown])
   const total = rows.length + made.length
   const picked = useMemo(() => {
     for (const group of groups) {
@@ -553,11 +628,15 @@ export default function PatchBrowser<T extends Patch>({
     ? []
     : ordered.map((group) => {
         const inside = shown.filter((entry) => entry.group === group)
+        // What of it stands in the list: a row under a folded row does not.
+        const standing = nesting
+          ? inside.filter((entry) => entry.row.under === undefined || unfolded.has(entry.row.under))
+          : inside
         const open = !folded.has(groupKey(group))
         const reached = held === 0
-        const entries = open ? inside.slice(0, room) : []
+        const entries = open ? standing.slice(0, room) : []
         room -= entries.length
-        if (open || !reached) held += inside.length - entries.length
+        if (open || !reached) held += standing.length - entries.length
         return { group, inside, open, reached, entries }
       })
   // The rows as they stand on screen, for the arrow keys: a folded group's are passed over, and so is what is not drawn yet.
@@ -604,6 +683,24 @@ export default function PatchBrowser<T extends Patch>({
       setPickedId(patch.id)
       load(patch)
     },
+    // Right opens the picked row's own rows; Left folds them, and from one of them goes back to the row they stand under.
+    onSide: (entry, side) => {
+      if (!nesting || !entry) return false
+      const { patch, under: parent } = entry.row
+      const open = unfolded.has(patch.id)
+      if (side === 'right') {
+        if (open || !under.has(patch.id)) return false
+        toggleUnder(patch.id)
+        return true
+      }
+      if (open && under.has(patch.id)) {
+        toggleUnder(patch.id)
+        return true
+      }
+      if (parent === undefined) return false
+      setPickedId(parent)
+      return true
+    },
   })
   // From the search field into the list: the keys are the list's, on the picked row where the search left it in, else on the best match.
   function intoList() {
@@ -635,6 +732,12 @@ export default function PatchBrowser<T extends Patch>({
     pressDelete: (patch) => {
       if (onDelete) twoPresses.press(pickKey(patch.id), () => onDelete(patch))
     },
+    toggleFold: (patch) => toggleUnder(patch.id),
+    drag: (patch, dataTransfer) => {
+      // What is carried is what is picked: the footer says what it is while it is on its way.
+      setPickedId(patch.id)
+      onDragRow?.(patch, dataTransfer)
+    },
   }
 
   const renderRow = ({ row, group }: Entry<T>) => {
@@ -663,6 +766,11 @@ export default function PatchBrowser<T extends Patch>({
         previewSec={playing ? previewSec : undefined}
         auditionInfo={auditionInfo}
         detailInfo={detailInfo}
+        rowsUnder={nesting ? (under.get(id) ?? 0) : 0}
+        unfolded={unfolded.has(id)}
+        nested={nesting && row.under !== undefined}
+        draggable={onDragRow !== undefined}
+        dragInfo={dragInfo}
         acts={acts}
       />
     )
@@ -673,7 +781,7 @@ export default function PatchBrowser<T extends Patch>({
       <SearchRow
         value={filter}
         onChange={setFilter}
-        placeholder={`Search ${countOf(total, thing)}`}
+        placeholder={`Search ${countOf(total, thing, plural)}`}
         shown={shown.length}
         total={total}
         label={`Search ${plural}`}
@@ -710,7 +818,7 @@ export default function PatchBrowser<T extends Patch>({
         <p
           className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-danger"
           data-testid="patch-error"
-          {...infoProps('Error', `What went wrong with the last load or preview of a ${noun}. It clears on the next one.`)}
+          {...infoProps('Error', `What went wrong with the last load or preview of ${aNoun}. It clears on the next one.`)}
         >
           {error}
         </p>
@@ -777,7 +885,7 @@ export default function PatchBrowser<T extends Patch>({
                   info={
                     group.made
                       ? `The ${plural} made in the app: written by the agent, or saved from a channel as it was set.${onDelete ? ' Their rows can be deleted.' : ''}`
-                      : `One category of the factory ${plural}.`
+                      : (groupInfo ?? `One category of the factory ${plural}.`)
                   }
                 />
                 {open && <ul role="list">{entries.map(renderRow)}</ul>}
@@ -903,7 +1011,7 @@ export default function PatchBrowser<T extends Patch>({
           </>
         ) : (
           <p className="px-1.5 text-[10px] leading-5 text-al-dim" data-testid={`${noun}-footer-hint`}>
-            Pick a {noun} to load it, or double-click one.
+            Pick {aNoun} to load it, or double-click one.
           </p>
         )}
       </ListFooter>

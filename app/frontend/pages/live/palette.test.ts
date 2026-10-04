@@ -66,6 +66,7 @@ const EVERY_ACTION: Record<ShortcutAction, true> = {
   'nudge.left': true,
   'nudge.right': true,
   'mixer.solo': true,
+  'device.swap': true,
   'history.undo': true,
   'history.redo': true,
   'session.new': true,

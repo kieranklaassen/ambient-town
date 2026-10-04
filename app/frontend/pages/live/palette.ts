@@ -135,6 +135,7 @@ const SHORTCUT_COMMANDS: Record<CommandAction, CommandWords> = {
   'mixer.mute.7': { title: 'Mute strip 7', group: MIXER, words: 'unmute' },
   'mixer.mute.8': { title: 'Mute strip 8', group: MIXER, words: 'unmute' },
   'mixer.solo': { title: 'Solo the selected sound', group: MIXER },
+  'device.swap': { title: 'Swap an effect for another', group: MIXER, words: 'replace change hot-swap device chain' },
   'view.midiMap': { title: 'MIDI Map on or off', group: MIXER, words: 'controller knob pad' },
   'view.keyMap': { title: 'Key Map on or off', group: MIXER, words: 'keyboard' },
   'keyboard.toggle': { title: 'Computer keyboard on or off', group: PLAYING, words: 'notes letters' },

@@ -215,6 +215,9 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Hear an effect\'s preset before loading it or adding the effect', where: 'An effect\'s preset list, a row\'s play cell; Add effect picker, the play cell beside Presets', tools: ['audition_effect_preset', 'stop_audition'], note: 'The agent cannot hear; get_device says what a preset sets.' },
       { action: 'Reorder effects', where: 'Effect panel ◂ ▸; drag its title bar', tools: ['move_effect'] },
       { action: 'Remove an effect', where: 'Effect panel ×', tools: ['remove_effect'] },
+      { action: 'Browse every effect with its own presets, and add one to a channel', where: 'Browser, Effects: effects under their kind, the cell in front of a name opens its presets; Return, a double-click or Add at the foot adds the picked row to the channel lit in Onto', tools: ['list_devices', 'get_device', 'add_effect', 'set_layout'], note: 'list_devices lists the effects and get_device an effect\'s presets; add_effect takes the preset by name. set_layout with browserMode "effects" shows the list.' },
+      { action: 'Drag an effect into a chain, between two of its effects', where: 'Browser, Effects: drag a row onto the chain in the bottom bar; a line marks the gap, and the Add effect cell takes it at the end', tools: ['add_effect'], note: 'add_effect takes index, the place in the chain.' },
+      { action: 'Swap an effect for another, in its place in the chain', where: 'The swap cell among an effect\'s tools (two arrows), or Q with the pointer on the effect; then a row of the list it opens, return or a double-click', tools: ['replace_effect'], note: 'The new effect starts as it comes, or on one of its presets. One undo brings the old one back as it was; Escape leaves it.' },
     ],
   },
   {

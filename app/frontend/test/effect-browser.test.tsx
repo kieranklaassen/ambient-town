@@ -1,0 +1,296 @@
+// @vitest-environment jsdom
+//
+// The browser's Effects list: every effect under its kind, each with its own
+// presets on rows under it once its row is opened. A row is heard first, and
+// Return, a double-click or the cell at the foot adds it to the channel lit
+// in Onto; dragged, it carries what the chain in the bottom bar needs to
+// put it at a place.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { DeviceDescriptor, DeviceRegistry } from '@kieranklaassen/live-mix'
+import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
+
+import type { DeviceChannel } from '@/pages/live/device-strip'
+import EffectBrowser, { effectBrowserRows, effectRowId } from '@/pages/live/effect-browser'
+import {
+  EFFECT_DRAG_MIME,
+  parseEffectDrag,
+  readEffectDragData,
+  setEffectDragData,
+  type EffectDragPayload,
+} from '@/pages/live/effect-drag'
+import { effectRows } from '@/pages/live/effect-picker'
+import { effectPresetPreviewId } from '@/pages/live/effect-presets'
+import { STARRED_STORAGE_KEY, deviceKey, presetKey, resetPickPrefs } from '@/pages/live/pick-prefs'
+import type { FactoryPreview } from '@/pages/live/use-factory-preview'
+
+import { undescribedControls } from './info-coverage'
+
+vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
+vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
+vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
+
+afterEach(() => {
+  cleanup()
+  window.localStorage.clear()
+  resetPickPrefs()
+})
+
+const IDLE_PREVIEW: FactoryPreview = {
+  previewingId: null,
+  renderingId: null,
+  durationSec: null,
+  error: null,
+  play: async () => {},
+  stop: () => {},
+}
+
+const TAPE_ECHO = STOCK_WASM_DEVICES.find((device) => device.id === 'tape-echo')!
+const TAPE_ECHO_PRESETS = Object.keys(TAPE_ECHO.presets ?? {})
+const EFFECTS = STOCK_WASM_DEVICES.filter((device) => device.category !== 'instrument')
+
+function draw(props: Partial<Parameters<typeof EffectBrowser>[0]> = {}) {
+  const onAdd = vi.fn()
+  const onPreview = vi.fn()
+  const onChannelChange = vi.fn()
+  const view = render(
+    <EffectBrowser
+      enabled
+      registry={null}
+      channel={'instrument' as DeviceChannel}
+      onChannelChange={onChannelChange}
+      sound={null}
+      onChannel={[]}
+      preview={IDLE_PREVIEW}
+      error={null}
+      onAdd={onAdd}
+      onPreview={onPreview}
+      {...props}
+    />,
+  )
+  return { ...view, onAdd, onPreview, onChannelChange }
+}
+
+const rowOf = (id: string) =>
+  screen.getAllByTestId('effect-row').find((row) => row.getAttribute('data-patch-id') === id) ?? null
+const names = () => screen.getAllByTestId('effect-row').map((row) => within(row).getByTestId('effect-pick').textContent)
+const infoOf = (element: Element) => resolveInfo(element)
+
+describe('effectBrowserRows', () => {
+  it('lists each effect and then its own presets under it, keyed as the pickers key them', () => {
+    const { rows, keys } = effectBrowserRows(effectRows([TAPE_ECHO]))
+    expect(rows).toHaveLength(1 + TAPE_ECHO_PRESETS.length)
+    expect(rows[0]).toMatchObject({
+      patch: { id: effectRowId('tape-echo'), name: TAPE_ECHO.name, effects: [{ deviceId: 'tape-echo' }] },
+      detail: `${TAPE_ECHO_PRESETS.length} presets`,
+    })
+    expect(rows[0].under).toBeUndefined()
+    const first = TAPE_ECHO_PRESETS[0]
+    expect(rows[1]).toMatchObject({
+      patch: {
+        id: effectPresetPreviewId('tape-echo', first),
+        name: first,
+        effects: [{ deviceId: 'tape-echo', preset: first }],
+      },
+      under: effectRowId('tape-echo'),
+      detail: TAPE_ECHO.name,
+    })
+    // A star given here is the star the Add effect list and the preset cell show, and the other way round.
+    expect(keys.get(rows[0].patch.id)).toBe(deviceKey('tape-echo'))
+    expect(keys.get(rows[1].patch.id)).toBe(presetKey('tape-echo', first))
+  })
+})
+
+describe('EffectBrowser', () => {
+  it('lists every effect under its kind, with its presets folded away until its row is opened', () => {
+    const { container } = draw()
+    expect(screen.getAllByTestId('effect-row')).toHaveLength(EFFECTS.length)
+    const row = rowOf(effectRowId('tape-echo'))!
+    expect(within(row).getByTestId('effect-pick').textContent).toContain(TAPE_ECHO.name)
+    expect(within(row).getByTestId('effect-pick').textContent).toContain(`${TAPE_ECHO_PRESETS.length} presets`)
+    expect(rowOf(effectPresetPreviewId('tape-echo', TAPE_ECHO_PRESETS[0]))).toBeNull()
+
+    const fold = within(row).getByTestId('effect-fold')
+    expect(fold.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(fold)
+    expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-fold').getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getAllByTestId('effect-row')).toHaveLength(EFFECTS.length + TAPE_ECHO_PRESETS.length)
+    // Its presets stand right under it, in the order its panel steps through them, each set in a step.
+    const at = names().findIndex((name) => name?.startsWith(TAPE_ECHO.name))
+    expect(names().slice(at + 1, at + 1 + TAPE_ECHO_PRESETS.length).map((name) => name?.replace(TAPE_ECHO.name, ''))).toEqual(
+      TAPE_ECHO_PRESETS,
+    )
+    expect(rowOf(effectPresetPreviewId('tape-echo', TAPE_ECHO_PRESETS[0]))!.hasAttribute('data-nested')).toBe(true)
+
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-fold'))
+    expect(screen.getAllByTestId('effect-row')).toHaveLength(EFFECTS.length)
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('adds the picked effect as it starts on Return, a double-click and the cell at the foot', () => {
+    const { onAdd } = draw()
+    const row = rowOf(effectRowId('tape-echo'))!
+    fireEvent.click(within(row).getByTestId('effect-pick'))
+    expect(screen.getByTestId('effect-load').textContent).toBe('Add to Keys')
+    fireEvent.keyDown(screen.getByTestId('effect-list'), { key: 'Enter' })
+    expect(onAdd).toHaveBeenLastCalledWith({ deviceId: 'tape-echo' })
+    fireEvent.doubleClick(within(row).getByTestId('effect-pick'))
+    fireEvent.click(screen.getByTestId('effect-load'))
+    expect(onAdd).toHaveBeenCalledTimes(3)
+    expect(onAdd.mock.calls.every(([effect]) => effect.deviceId === 'tape-echo' && effect.preset === undefined)).toBe(true)
+  })
+
+  it('opens the picked effect with Right, walks into its presets, adds one on Return, and goes back up with Left', () => {
+    const { onAdd } = draw()
+    const list = screen.getByTestId('effect-list')
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick'))
+    fireEvent.keyDown(list, { key: 'ArrowRight' })
+    expect(screen.getAllByTestId('effect-row')).toHaveLength(EFFECTS.length + TAPE_ECHO_PRESETS.length)
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    const second = effectPresetPreviewId('tape-echo', TAPE_ECHO_PRESETS[1])
+    expect(rowOf(second)!.hasAttribute('data-picked')).toBe(true)
+    fireEvent.keyDown(list, { key: 'Enter' })
+    expect(onAdd).toHaveBeenLastCalledWith({ deviceId: 'tape-echo', preset: TAPE_ECHO_PRESETS[1] })
+
+    // Left from a preset is its effect; Left there folds the presets away.
+    fireEvent.keyDown(list, { key: 'ArrowLeft' })
+    expect(rowOf(effectRowId('tape-echo'))!.hasAttribute('data-picked')).toBe(true)
+    expect(screen.getAllByTestId('effect-row')).toHaveLength(EFFECTS.length + TAPE_ECHO_PRESETS.length)
+    fireEvent.keyDown(list, { key: 'ArrowLeft' })
+    expect(screen.getAllByTestId('effect-row')).toHaveLength(EFFECTS.length)
+  })
+
+  it('finds a preset by its name while its effect is folded, and says which effect it is of', () => {
+    draw()
+    const preset = TAPE_ECHO_PRESETS[0]
+    fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: preset } })
+    const found = rowOf(effectPresetPreviewId('tape-echo', preset))!
+    expect(within(found).getByTestId('effect-pick').textContent).toContain(TAPE_ECHO.name)
+    // A search is one flat list: nothing is set in a step and no row has a fold cell.
+    expect(found.hasAttribute('data-nested')).toBe(false)
+    expect(screen.queryByTestId('effect-fold')).toBeNull()
+  })
+
+  it('plays an effect of the app beside the session, and Return then adds what is heard', () => {
+    const { onPreview, onAdd } = draw()
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-play'))
+    expect(onPreview).toHaveBeenCalledTimes(1)
+    expect(onPreview.mock.calls[0][0]).toMatchObject({ id: effectRowId('tape-echo'), effects: [{ deviceId: 'tape-echo' }] })
+    // What is heard is what is picked.
+    expect(rowOf(effectRowId('tape-echo'))!.hasAttribute('data-picked')).toBe(true)
+    fireEvent.keyDown(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-play'), { key: 'Enter' })
+    expect(onAdd).toHaveBeenLastCalledWith({ deviceId: 'tape-echo' })
+  })
+
+  it('lists what the running engine has, a plug-in too, and says why a device a preview cannot render is not heard', () => {
+    const plugin = { id: 'vst3:far-room', name: 'Far Room', category: 'plugin', params: {} } as unknown as DeviceDescriptor
+    const registry = {
+      list: () => [TAPE_ECHO, plugin],
+      get: (id: string) => [TAPE_ECHO, plugin].find((device) => device.id === id),
+      onChange: () => () => {},
+    } as unknown as DeviceRegistry
+    const stop = vi.fn()
+    const { onPreview, onAdd } = draw({ registry, preview: { ...IDLE_PREVIEW, stop } })
+    expect(screen.getAllByTestId('effect-row')).toHaveLength(2)
+    const row = rowOf(effectRowId('vst3:far-room'))!
+    expect(within(row).queryByTestId('effect-fold')).toBeNull()
+    fireEvent.click(within(row).getByTestId('effect-play'))
+    expect(onPreview).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalled()
+    expect(screen.getByTestId('patch-error').textContent).toBe(
+      "Far Room cannot be previewed: a preview renders the app's own effects only. Add it and listen there.",
+    )
+    // It is added like any other, and the note goes.
+    fireEvent.doubleClick(within(row).getByTestId('effect-pick'))
+    expect(onAdd).toHaveBeenLastCalledWith({ deviceId: 'vst3:far-room' })
+    expect(screen.queryByTestId('patch-error')).toBeNull()
+  })
+
+  it('marks the effects that are on the channel now, and aims at the channel picked in Onto', () => {
+    const { onChannelChange } = draw({ channel: 'master', onChannel: ['tape-echo'] })
+    expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-where').textContent).toBe('on Master')
+    expect(screen.getByTestId('effect-target').getAttribute('data-channel')).toBe('master')
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick'))
+    expect(screen.getByTestId('effect-load').textContent).toBe('Add to Master')
+    fireEvent.click(screen.getByTestId('effect-target-input'))
+    expect(onChannelChange).toHaveBeenCalledWith('input')
+  })
+
+  it('holds the add while Strokes has no sound to put an effect on', () => {
+    const { onAdd } = draw({ channel: 'sound' })
+    expect(screen.getByTestId('effect-needs-sound')).toBeTruthy()
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick'))
+    fireEvent.keyDown(screen.getByTestId('effect-list'), { key: 'Enter' })
+    expect((screen.getByTestId('effect-load') as HTMLButtonElement).disabled).toBe(true)
+    expect(onAdd).not.toHaveBeenCalled()
+  })
+
+  it('carries the effect, and the preset whose row it is, when a row is dragged out of the list', () => {
+    draw()
+    const carried = new Map<string, string>()
+    const dataTransfer = { setData: (type: string, value: string) => carried.set(type, value), effectAllowed: '' }
+    fireEvent.dragStart(rowOf(effectRowId('tape-echo'))!, { dataTransfer })
+    expect(JSON.parse(carried.get(EFFECT_DRAG_MIME)!)).toEqual({ deviceId: 'tape-echo', name: TAPE_ECHO.name })
+    expect(dataTransfer.effectAllowed).toBe('copy')
+    // The row carried is the row picked: the foot of the list says what is on its way.
+    expect(rowOf(effectRowId('tape-echo'))!.hasAttribute('data-picked')).toBe(true)
+
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-fold'))
+    const preset = TAPE_ECHO_PRESETS[2]
+    fireEvent.dragStart(rowOf(effectPresetPreviewId('tape-echo', preset))!, { dataTransfer })
+    expect(JSON.parse(carried.get(EFFECT_DRAG_MIME)!)).toEqual({ deviceId: 'tape-echo', preset, name: preset })
+    expect(infoOf(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick'))?.text).toContain(
+      'Drag it onto the chain in the bottom bar',
+    )
+  })
+
+  it('keeps a star under the key the Add effect list knows the effect by', () => {
+    draw()
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-star'))
+    expect(JSON.parse(window.localStorage.getItem(STARRED_STORAGE_KEY)!)).toContain(deviceKey('tape-echo'))
+  })
+})
+
+describe('what a dragged effect carries', () => {
+  const data = () => {
+    const held = new Map<string, string>()
+    return {
+      setData: (type: string, value: string) => void held.set(type, value),
+      getData: (type: string) => held.get(type) ?? '',
+      effectAllowed: 'none',
+    } as unknown as DataTransfer
+  }
+
+  it('is read back as it was written, and only from its own type', () => {
+    const payload: EffectDragPayload = { deviceId: 'tape-echo', preset: 'Three heads', params: { mix: 0.4 }, name: 'Three heads' }
+    const dataTransfer = data()
+    setEffectDragData(dataTransfer, payload)
+    expect(readEffectDragData(dataTransfer)).toEqual(payload)
+    // Plain text is what any page can put on a drag: it is never read as an effect.
+    const forged = data()
+    forged.setData('text/plain', JSON.stringify(payload))
+    expect(readEffectDragData(forged)).toBeNull()
+  })
+
+  it('refuses what is not an effect', () => {
+    expect(parseEffectDrag(null)).toBeNull()
+    expect(parseEffectDrag('')).toBeNull()
+    expect(parseEffectDrag('not json')).toBeNull()
+    expect(parseEffectDrag(JSON.stringify({ name: 'No id' }))).toBeNull()
+    expect(parseEffectDrag(JSON.stringify({ deviceId: '', name: 'Empty' }))).toBeNull()
+    expect(parseEffectDrag(JSON.stringify({ deviceId: 'tape-echo', name: 'x', preset: 3 }))).toBeNull()
+    expect(parseEffectDrag(JSON.stringify({ deviceId: 'tape-echo', name: 'x', params: { mix: 'loud' } }))).toBeNull()
+    expect(parseEffectDrag(JSON.stringify({ deviceId: 'tape-echo', name: 'x', params: [1] }))).toBeNull()
+    expect(parseEffectDrag(JSON.stringify({ deviceId: 'tape-echo', name: 'Tape Echo', extra: true }))).toEqual({
+      deviceId: 'tape-echo',
+      name: 'Tape Echo',
+    })
+  })
+})

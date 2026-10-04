@@ -44,6 +44,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | ? | Show and hide the Info View | The same: the info view in the bottom left corner, which says what the control under the pointer does |
 | F1 to F8 | Track activators of tracks 1 to 8 | Mute or unmute strips 1 to 8 of the mixer, in the order it draws them: each painted sound, then the keys, then the mic |
 | S | Solo the selected tracks | Solo the selected sound |
+| Q | Hot-Swap Mode on and off | Swap an effect of the chain in the bottom bar: the list of effects opens aimed at the effect under the pointer (else the one the focus is in, else the last of the chain, in front of a master's limiter), and the effect picked there takes its place, as it starts or on a preset picked for it. One undo brings the old one back; Esc, or Q's cell again, leaves it. The swap cell among an effect's tools does the same |
 | Mod+M | MIDI Map Mode | MIDI Map mode: click a control or a marker, then move a knob or fader or hit a pad |
 | Mod+Shift+K (Mod+K in Live) | Key Map Mode | Key Map mode: click a control or a marker, then press the key it should have. Live has it on Mod+K, which is Find here (see the app's own keys) |
 | N (M in Live) | Computer MIDI Keyboard on and off | The same, one key to the left: M is the mixer here |
@@ -61,7 +62,7 @@ As in Live, the letters do one of two jobs, and **N** switches between them (Liv
 - **On** (the keyboard cell in the top bar, left of **Key**, is lit): the home row and the row above play the instrument, and Z and X shift the octave.
 - **Off**: those letters are shortcuts. That is where **A** (automate), **S** (solo) and **W** (whole loop) are, since each of them is a note while the keyboard is on.
 
-**B**, **M**, **N** and **R** are no note keys, so they work either way. So does **Shift+F**, full screen and focus mode: a bare **F** is a note while the keyboard is on (F3) and the same key as Shift+F while it is off. The switch is on when the app is first opened, because the keys have played the instrument since the app began; it is kept in the browser like the colour scheme. (Live opens with it off.)
+**B**, **M**, **N**, **Q** and **R** are no note keys, so they work either way. So does **Shift+F**, full screen and focus mode: a bare **F** is a note while the keyboard is on (F3) and the same key as Shift+F while it is off. The switch is on when the app is first opened, because the keys have played the instrument since the app began; it is kept in the browser like the colour scheme. (Live opens with it off.)
 
 ## The app's own keys
 

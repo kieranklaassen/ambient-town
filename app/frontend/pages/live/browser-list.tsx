@@ -539,6 +539,12 @@ interface ListKeysInput<T> {
    * Left out, Return does nothing.
    */
   onEnter?: (row: T | undefined, own: boolean) => void
+  /**
+   * Left or right on the picked row, for a list whose rows hold rows of their
+   * own: true when the key was used (a row opened or folded, or the pick moved
+   * to the row above). False, and left out, the key is not the list's.
+   */
+  onSide?: (row: T | undefined, side: 'left' | 'right') => boolean
 }
 
 /**
@@ -549,7 +555,7 @@ interface ListKeysInput<T> {
  * outside (the search field, a cell of the footer). The keys it takes stop
  * here: Space elsewhere is the transport's, and the arrows nudge a stroke.
  */
-export function useListKeys<T>({ container, rows, keyOf, current, onMove, onToggle, onEnter }: ListKeysInput<T>) {
+export function useListKeys<T>({ container, rows, keyOf, current, onMove, onToggle, onEnter, onSide }: ListKeysInput<T>) {
   // Only a move by key brings the row into view: a click is already on it.
   const moved = useRef(false)
   useEffect(() => {
@@ -583,6 +589,11 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onTogg
       if (next < 0 || next >= rows.length) return
       moved.current = true
       onMove(rows[next])
+    } else if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft') && onSide) {
+      // Only where the list has a use for it: otherwise the key is whoever's it was.
+      if (!onSide(rows[at], event.key === 'ArrowRight' ? 'right' : 'left')) return
+      take()
+      moved.current = true
     } else if (event.key === ' ' && onControl) {
       // The cell's own Space, and only that: it does not go on to start the transport.
       event.stopPropagation()
