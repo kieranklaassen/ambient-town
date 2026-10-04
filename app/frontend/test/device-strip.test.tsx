@@ -2343,8 +2343,8 @@ describe('The mix', () => {
       expect(live.effectIds('sound', 7)).toEqual(['ambient-eq'])
       // It is one of the sound's effects: the chain row counts it.
       expect(screen.getByTestId('mixer-strip-7-effects').textContent).toBe('1')
-      // A tool sits on the quiet plate, so the row has no colour to show for it.
-      expect(screen.queryByTestId('mixer-strip-7-plates')).toBeNull()
+      // A tool has a plate of its own, so the row shows its colour.
+      expect(screen.getByTestId('mixer-strip-7-plates').children).toHaveLength(1)
       // Set for a texture: its rumble comes off.
       expect(standIns.eq.at(-1)!.device.getParam('lowCut')).toBeGreaterThan(100)
       expect(part(7, 'eq').title).toBe(

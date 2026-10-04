@@ -11,8 +11,16 @@ describe('the plate colours a strip shows on its Chain row', () => {
     expect(platesOf([device('shimmer'), device('glitch')])).toEqual([DEVICE_SKINS.shimmer.plate, DEVICE_SKINS.glitch.plate])
   })
 
+  it('gives the mixer\'s own EQ, compressor and limiter their plates', () => {
+    expect(platesOf([device('ambient-eq'), device('ambient-comp'), device('ambient-limiter')])).toEqual([
+      DEVICE_SKINS['ambient-eq'].plate,
+      DEVICE_SKINS['ambient-comp'].plate,
+      DEVICE_SKINS['ambient-limiter'].plate,
+    ])
+  })
+
   it('gives none to an effect on the quiet plate, or to one drawn as a plain panel', () => {
-    expect(platesOf([device('ambient-eq'), device('shimmer', { notice: 'Not loaded' }), device('tape-echo')])).toEqual([
+    expect(platesOf([device('a-plug-in'), device('shimmer', { notice: 'Not loaded' }), device('tape-echo')])).toEqual([
       null,
       null,
       DEVICE_SKINS['tape-echo'].plate,
