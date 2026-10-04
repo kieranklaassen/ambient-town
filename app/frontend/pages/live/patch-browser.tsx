@@ -19,6 +19,7 @@ import {
   StarCell,
   countOf,
   scopeInUse,
+  useDoublePress,
   useListKeys,
   scopeRows,
   useFolds,
@@ -223,7 +224,8 @@ function StepChips({ steps }: { steps: readonly string[] }) {
 interface RowActs<T extends Patch> {
   preview: (patch: T) => void
   stopPreview: () => void
-  pick: (patch: T) => void
+  /** A press on the row's name, with the count the browser gives the click. */
+  press: (patch: T, count: number) => void
   load: (patch: T) => void
   toggleStar: (patch: T) => void
   pressDelete: (patch: T) => void
@@ -363,7 +365,7 @@ function ListRow<T extends Patch>({
       )}
       <button
         type="button"
-        onClick={() => acts.current.pick(patch)}
+        onClick={(event) => acts.current.press(patch, event.detail)}
         onDoubleClick={() => loadable && acts.current.load(patch)}
         aria-pressed={isPicked}
         title={patch.description}
@@ -624,6 +626,13 @@ export default function PatchBrowser<T extends Patch>({
     onLoad(patch)
   }
   const loadable = enabled && canLoad && loadingId === null
+  // The second press of a double press loads the row the first was on, wherever it lands by then.
+  const doublePress = useDoublePress<T>(
+    (patch) => patch.id,
+    (patch) => {
+      if (loadable) load(patch)
+    },
+  )
   const sounding = (id: string) => previewingId === id || renderingId === id
   /** What a play cell or Audition does now, for the info view; `idle` is what it says while nothing of the row sounds. */
   const auditionText = (id: string, idle: string) =>
@@ -744,7 +753,10 @@ export default function PatchBrowser<T extends Patch>({
       onPreview(patch)
     },
     stopPreview: onStopPreview,
-    pick,
+    press: (patch, count) => {
+      doublePress.began(patch, count)
+      pick(patch)
+    },
     load,
     toggleStar: (patch) => prefs.toggleStar(pickKey(patch.id)),
     pressDelete: (patch) => {
@@ -835,18 +847,14 @@ export default function PatchBrowser<T extends Patch>({
         />
       )}
       {head && <div className="al-browser__list-head shrink-0">{head}</div>}
-      {error && (
-        <p
-          className="shrink-0 px-1.5 text-[10px] leading-5 text-al-danger shadow-[inset_0_-1px_0_var(--color-al-border)]"
-          data-testid="patch-error"
-          {...infoProps('Error', `What went wrong with the last load or preview of ${aNoun}. It clears on the next one.`)}
-        >
-          {error}
-        </p>
-      )}
       <div
         ref={list}
         {...listKeys.props}
+        onClickCapture={(event) => {
+          listKeys.props.onClickCapture()
+          doublePress.props.onClickCapture(event)
+        }}
+        onDoubleClickCapture={doublePress.props.onDoubleClickCapture}
         aria-label={`The ${plural}: up and down pick, Space plays and stops, Return loads`}
         className="al-list relative min-h-0 flex-1 overflow-y-auto bg-al-sunken"
         data-testid={`${noun}-list`}
@@ -940,8 +948,20 @@ export default function PatchBrowser<T extends Patch>({
           />
         )}
       </div>
+      {/* Under the list, not above it: the line comes and goes with a press, and no row moves from under the pointer for it. */}
+      {error && (
+        <p
+          className="shrink-0 px-1.5 text-[10px] leading-5 text-al-danger shadow-[inset_0_1px_0_var(--color-al-border)]"
+          data-testid="patch-error"
+          {...doublePress.props}
+          {...infoProps('Error', `What went wrong with the last load or preview of ${aNoun}. It clears on the next one.`)}
+        >
+          {error}
+        </p>
+      )}
       <ListFooter
         testId={`${noun}-footer`}
+        press={doublePress.props}
         infoTitle={picked ? `Picked ${noun}` : `No ${noun} picked`}
         info={
           picked
