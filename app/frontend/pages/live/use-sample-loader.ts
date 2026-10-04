@@ -235,8 +235,19 @@ export function useSampleLoader({
     })
     return () => {
       gone = true
+      // The engine these renders were for is going and the page may stay (it was switched off): what was
+      // still waiting to be prepared for it is dropped, or the workers would go on rendering every factory
+      // sound for an engine that is not there. What a worker is on runs to its end and is kept. The next
+      // engine gets renders of its own, at its own rate.
+      if (rendersRef.current?.renders === renders) {
+        renders.warmer.dispose()
+        rendersRef.current = null
+      }
+      // What was loaded and waits to be shown is shown now: its wave is all the field has of it while there is no engine.
+      showLooks()
+      loader.engineGone()
     }
-  }, [started, rendersOf, loader, setSampleInfo])
+  }, [started, rendersOf, loader, setSampleInfo, showLooks])
 
   // The key of the piece moved: what was made ready for the old key is made ready again for the new.
   const shiftBefore = useRef(factoryShift)

@@ -526,6 +526,27 @@ export class LinkSync {
   }
 
   /**
+   * The audio engine is going and the page stays: what was made on its context
+   * goes with it. The channel that sent its master is closed, a channel being
+   * played into it is let go, and its transport is no longer watched. Whoever
+   * listens is told the channel is being opened: `engineStarted` opens it again
+   * on the next engine, and sends again if sending is on.
+   */
+  engineStopped(): void {
+    this.watched?.stop()
+    this.watched = null
+    this.clock = null
+    this.stopAudio()
+    // What would not open on that engine says nothing of the next.
+    this.receiverFailed = null
+    if (this.receiver || this.receiverOpening !== null) {
+      if (this.listening) this.tell({ status: 'opening' })
+      this.letReceiverGo()
+    }
+    this.announce()
+  }
+
+  /**
    * Compares the transport with the session and brings it back in step. Run
    * on a timer; a jump of the playhead runs it at once.
    */
@@ -716,8 +737,9 @@ export class LinkSync {
     }
     try {
       const sender = await this.createSender(engine.context, this.client, this.link)
-      // Switched off, or closed, while it was being made.
-      if (this.disposed || !this.preferences.audio || !this.link.state.enabled) {
+      // Switched off, or closed, or its engine gone, while it was being made.
+      const gone = this.field.engine()?.context !== engine.context
+      if (this.disposed || gone || !this.preferences.audio || !this.link.state.enabled) {
         sender.dispose()
         return
       }

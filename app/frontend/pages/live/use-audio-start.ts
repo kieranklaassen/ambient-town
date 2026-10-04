@@ -8,9 +8,10 @@ import { LiveEngine, type LiveEngineDeviceOptions } from '@/audio/live-engine'
 /**
  * Where the audio is on its way to sounding: `starting` while the engine is
  * built, `held` while the browser keeps the context suspended until the page
- * is used, `live` once it runs, `failed` when the engine could not be made.
+ * is used, `live` once it runs, `failed` when the engine could not be made,
+ * `remote` while the page is switched off and has no engine or context of its own.
  */
-export type AudioStatus = 'starting' | 'held' | 'live' | 'failed'
+export type AudioStatus = 'starting' | 'held' | 'live' | 'failed' | 'remote'
 
 /**
  * A context opens suspended and runs a moment later where the browser allows
@@ -25,6 +26,24 @@ export const HELD_AFTER_MS = 400
  */
 export const WAKE_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const
 
+/**
+ * How long the next start waits for the context of the engine that was switched off to close. It closes in
+ * well under a tenth of a second; one that never says so must not keep the sound from coming back.
+ */
+export const CLOSE_WAIT_MS = 2000
+
+/** Closes an engine and its context; resolves when that is done, or after `CLOSE_WAIT_MS`, and never rejects. */
+function closed(engine: LiveEngine): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, CLOSE_WAIT_MS)
+    const done = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    engine.close().then(done, done)
+  })
+}
+
 export interface AudioProgress {
   /** The engine exists. */
   built: boolean
@@ -33,9 +52,13 @@ export interface AudioProgress {
   failed: boolean
   /** The context has been open for `HELD_AFTER_MS`. */
   waited: boolean
+  /** The page is switched off: it is to have no engine, whatever is left of the last one. */
+  off?: boolean
 }
 
-export function audioStatus({ built, contextState, failed, waited }: AudioProgress): AudioStatus {
+export function audioStatus({ built, contextState, failed, waited, off = false }: AudioProgress): AudioStatus {
+  // Switched off, nothing is on its way to sounding and nothing failed: an engine still closing says nothing.
+  if (off) return 'remote'
   if (failed) return 'failed'
   if (contextState === 'running') return built ? 'live' : 'starting'
   // Suspended, or interrupted by the system: a gesture is what it waits for.
@@ -51,8 +74,20 @@ interface UseAudioStartOptions {
   devices?: () => Promise<LiveEngineDeviceOptions>
   /** The device to play to and the buffer to ask it for, read as the context is about to open. */
   output?: () => Promise<OutputOptions>
-  /** Called once with the engine, before `started` turns true. */
+  /** Called with each engine as it is built, before `started` turns true. */
   onEngine: (engine: LiveEngine) => void
+  /**
+   * The switch. On (the default), the engine is started as the page opens. Off, the engine is
+   * disposed and its context closed, with the page left up, and the status is `remote`; on again,
+   * a new engine is built on a new context.
+   */
+  on?: boolean
+  /**
+   * Called with the engine that is about to be closed because the switch went off, while it still
+   * stands: what the page keeps of it (where the transport is) is taken over here. `started` was
+   * false in the render before, so every effect that follows it has already let go.
+   */
+  onEngineGone?: (engine: LiveEngine) => void
 }
 
 /**
@@ -60,8 +95,18 @@ interface UseAudioStartOptions {
  * browser holds audio back the engine is built anyway, and the first press or
  * key anywhere on the page lets it sound.
  */
-export function useAudioStart({ engineRef, document, devices, output, onEngine }: UseAudioStartOptions) {
-  const [started, setStarted] = useState(false)
+export function useAudioStart({
+  engineRef,
+  document,
+  devices,
+  output,
+  onEngine,
+  on = true,
+  onEngineGone,
+}: UseAudioStartOptions) {
+  // The engine exists. `started` is this and the switch: off, it is false in the very render the
+  // switch is seen in, one commit before the engine is taken down.
+  const [built, setBuilt] = useState(false)
   const [contextState, setContextState] = useState<AudioContextState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [waited, setWaited] = useState(false)
@@ -71,19 +116,30 @@ export function useAudioStart({ engineRef, document, devices, output, onEngine }
   const mountedRef = useRef(false)
   const onEngineRef = useRef(onEngine)
   onEngineRef.current = onEngine
+  const onEngineGoneRef = useRef(onEngineGone)
+  onEngineGoneRef.current = onEngineGone
+  // The switch as the last commit had it: a start that is under way reads it when it gets somewhere.
+  const wantedRef = useRef(on)
+  // The last engine's context closing: the next one opens after it, so the page never holds two.
+  const closingRef = useRef<Promise<void>>(Promise.resolve())
   const devicesRef = useRef(devices)
   devicesRef.current = devices
   const outputRef = useRef(output)
   outputRef.current = output
 
   const start = useCallback(async () => {
-    if (engineRef.current || startingRef.current) return
+    // Switched off, nothing starts it: not Retry, not an agent's start_audio.
+    if (!wantedRef.current || engineRef.current || startingRef.current) return
     startingRef.current = true
     setError(null)
     setWaited(false)
     let context: AudioContext | null = null
     try {
+      // The engine that was switched off is gone, context and all, before another is opened.
+      await closingRef.current
       const [extra, where] = await Promise.all([devicesRef.current?.() ?? {}, outputRef.current?.()])
+      // Switched off, or the page gone, while it waited: no context is opened for nothing.
+      if (!mountedRef.current || !wantedRef.current) return
       const opened = LiveEngine.openContext(where)
       context = opened
       contextRef.current = opened
@@ -92,15 +148,16 @@ export function useAudioStart({ engineRef, document, devices, output, onEngine }
         if (contextRef.current === opened) setContextState(opened.state)
       })
       const engine = await LiveEngine.start(document, extra, opened)
-      if (!mountedRef.current) {
-        // The page went away while the engine was being built.
+      if (!mountedRef.current || !wantedRef.current) {
+        // The page went away, or was switched off, while the engine was being built.
         contextRef.current = null
-        void engine.close()
+        if (mountedRef.current) setContextState(null)
+        closingRef.current = closed(engine)
         return
       }
       engineRef.current = engine
       onEngineRef.current(engine)
-      setStarted(true)
+      setBuilt(true)
     } catch (failure) {
       if (contextRef.current === context) {
         contextRef.current = null
@@ -115,11 +172,34 @@ export function useAudioStart({ engineRef, document, devices, output, onEngine }
 
   useEffect(() => {
     mountedRef.current = true
-    void start()
     return () => {
       mountedRef.current = false
     }
-  }, [start])
+  }, [])
+
+  // The switch. On: the start the page has always made. Off: the engine goes, here and not in a
+  // cleanup, because every cleanup of the commit has run by now: what followed `started` (the rig,
+  // the meters, the transport's listener, the keep buffers) let go of an engine that still stood.
+  useEffect(() => {
+    wantedRef.current = on
+    if (on) {
+      void start()
+      return
+    }
+    setError(null)
+    setWaited(false)
+    const engine = engineRef.current
+    // None yet: a start that is under way closes what it built when it sees the switch.
+    if (!engine) return
+    onEngineGoneRef.current?.(engine)
+    engineRef.current = null
+    contextRef.current = null
+    setContextState(null)
+    setBuilt(false)
+    closingRef.current = closed(engine)
+  }, [on, start])
+
+  const started = built && on
 
   const suspended = contextState !== null && contextState !== 'running'
 
@@ -151,7 +231,7 @@ export function useAudioStart({ engineRef, document, devices, output, onEngine }
     }
   }, [suspended])
 
-  const status = audioStatus({ built: started, contextState, failed: error !== null, waited })
+  const status = audioStatus({ built: started, contextState, failed: error !== null, waited, off: !on })
 
   return { started, status, error, retry: start }
 }

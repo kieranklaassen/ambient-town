@@ -430,6 +430,23 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     else void start()
   }, [start, stop])
 
+  /**
+   * The engine is going and the page stays (it was switched off): the recorder goes down with it and
+   * never says it ended, so Record is let go of here. The layer in hand is lost with its recorder; one
+   * already landing fails where it stands and says so. An engine built later records with its own.
+   */
+  const engineGone = useCallback(() => {
+    looperRef.current = null
+    for (const [pass, stroke] of passesRef.current) {
+      if (stroke.landing) continue
+      passesRef.current.delete(pass)
+      // No layer came of it: its number goes back, as a dropped layer's does.
+      optionsRef.current.takeIds.current.delete(stroke.sampleId)
+    }
+    show()
+    if (stateRef.current !== 'idle') move('idle')
+  }, [move, show])
+
   // The recorder goes down with the engine; nothing here outlives the page.
   useEffect(
     () => () => {
@@ -439,7 +456,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     [],
   )
 
-  return { state, strokes, error, fault, toggle, start, stop, clearError, clearInputFault }
+  return { state, strokes, error, fault, toggle, start, stop, engineGone, clearError, clearInputFault }
 }
 
 export type LiveRecording = ReturnType<typeof useLiveRecording>

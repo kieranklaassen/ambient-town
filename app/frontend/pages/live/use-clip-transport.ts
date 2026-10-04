@@ -224,6 +224,37 @@ export function useClipTransport({
     [loopEnabled, playhead],
   )
 
+  /**
+   * The engine is going away with the page left up (`useAudioStart`, switched off): the other way round.
+   * The wall clock takes the timeline from where the engine's transport has it, so the playhead goes on
+   * from there, and an engine built later picks it up from the wall clock as the first one did. Call it
+   * while the engine still stands and after this hook's listener has let go of its transport: with
+   * `started` false in the render before, both hold.
+   */
+  const releaseEngine = useCallback(
+    (engine: LiveEngine) => {
+      const wall = wallTransportRef.current as Transport
+      const from = engine.engine.transport
+      const elapsedSec = from.elapsed()
+      const counted = from.pass()
+      const state = transportRef.current
+      const sec = playhead.get()
+      const passStart = playhead.passStart()
+      wall.setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
+      // The tape's speed is the engine's to hold; the wall clock runs at its own until a hand is on it again.
+      wall.setRate(1)
+      wall.seekElapsed(elapsedSec)
+      wall.setPass(counted)
+      if (state === 'playing') wall.start()
+      else if (state === 'paused') wall.pause()
+      drawnRef.current = null
+      transportRef.current = state
+      setTransport(state)
+      playhead.set(sec, passStart)
+    },
+    [loopEnabled, playhead],
+  )
+
   /** Drops every clip start still in the queue and re-derives it from the anchor. */
   const resetSchedule = useCallback(() => {
     engineRef.current?.engine.scheduler.refresh()
@@ -374,6 +405,7 @@ export function useClipTransport({
     setTapeSpeed,
     resetSchedule,
     adoptEngine,
+    releaseEngine,
     retime,
   }
 }

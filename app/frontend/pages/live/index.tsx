@@ -318,6 +318,7 @@ const AUDIO_STATUS_TITLES: Record<AudioStatus, string> = {
   held: 'Audio is waiting for a click or a key',
   live: 'Audio live',
   failed: 'Audio off',
+  remote: 'Silent here: the main station plays',
 }
 
 /** What the info view says about the status square, by where the audio stands. */
@@ -326,6 +327,7 @@ const AUDIO_STATUS_INFO: Record<AudioStatus, string> = {
   held: 'Waiting: the audio engine is built, but the browser holds sound back until the page is used. A click or a key anywhere starts it.',
   live: 'The square before the name is lit: the audio engine runs and the page can sound.',
   failed: 'The audio engine did not start, so nothing can sound. The reason is further along this bar, with Retry to start it again.',
+  remote: 'Control mode: this station has no audio engine of its own. What is pressed here is heard on the main station.',
 }
 
 /** How many brush colours the kit's themes carry; a seventh sample starts over at the first. */
@@ -591,6 +593,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     devices: pluginDevices,
     output: audioOutput.open,
     onEngine: adoptAudio,
+    onEngineGone: releaseAudio,
   })
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   // Find: the list of everything the app does, over the field.
@@ -1053,6 +1056,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setTapeSpeed,
     resetSchedule,
     adoptEngine,
+    releaseEngine,
     retime,
   } = useClipTransport({ engineRef, started, loopEnabled, bars, onPlay: stopAuditions, linkRef })
   changeTransportRef.current = changeTransport
@@ -1398,10 +1402,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const playingRef = useRef<unknown>(null)
   useEffect(() => {
     const engine = started ? engineRef.current : null
-    if (!engine) {
-      playingRef.current = null
-      return
-    }
+    // (While there is no engine the instrument that last played is still remembered: an engine built
+    // later brings another, and what the latch held starts again on that one.)
+    if (!engine) return
     const playing = engine.synth.device
     setInstrumentId(engine.instrumentId)
     if (playingRef.current !== null && playingRef.current !== playing) noteRouter.handOver()
@@ -1520,9 +1523,41 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       backUpArrangement(browserStorage(), engine.unplayable)
       setUnplayableNote('The saved arrangement could not be played here. A copy was kept.')
     }
+    // A sound whose load was dropped with the engine before this one (the page was switched off) is asked for again.
+    failedLoadsRef.current.clear()
     adoptEngine(engine)
+    // Chords that were playing when the engine before this one went play on.
+    if (chordsHeldRef.current) {
+      chordsHeldRef.current = false
+      chords.tools.onPlayingChange(true)
+    }
     // Link Audio that was waiting for an engine has one now.
     linkRef.current?.engineStarted()
+  }
+
+  // Chords were playing when the engine went with the page left up; they start again on the next one.
+  const chordsHeldRef = useRef(false)
+  /**
+   * The engine is about to be closed with the page left up (`useAudioStart`, switched off). Everything
+   * that follows `started` has let go already; what holds something of the engine without following
+   * `started` lets go here, while the engine still stands.
+   */
+  function releaseAudio(engine: LiveEngine) {
+    // What the browser was auditioning ends with the engine: its rows go back to Play.
+    stopAuditions()
+    // A take being recorded goes down with the engine's recorder: Record is free again.
+    recording.engineGone()
+    // The chords' clock ticks two hundred times a second for an instrument that is not there: it rests until one is.
+    if (chords.tools.playing) {
+      chordsHeldRef.current = true
+      chords.tools.onPlayingChange(false)
+    }
+    // The live input is the engine's: its device is let go, and the Input tab says it is off.
+    if (input.captureRef.current.enabled || input.captureRef.current.busy) input.disable()
+    // Link Audio sends this engine's master and plays into its context: both go with it.
+    linkRef.current?.engineStopped()
+    // The playhead goes on from where the engine had it, on the wall clock, as before audio had started.
+    releaseEngine(engine)
   }
 
   useEffect(
