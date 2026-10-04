@@ -2,12 +2,15 @@
 // button the model has is pressed in the middle of a session and has to do
 // something that can be seen: on the page, in the piece, on the display or in
 // its own light. Each also has to say what it does, and to light somewhere.
+// And once more with the performance on the pads and the display, where many
+// of them have another job.
 
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { addMarker } from '@/pages/live/markers'
+import { KEYS_TRACK, soundTrack } from '@/pages/live/perform'
 import { createSampleRegion } from '@/pages/live/timeline-model'
-import { pushButtons, type PushButton, type PushModel } from '@kieranklaassen/live-mix'
+import { emptyPerformSet, pushButtons, type PushButton, type PushModel } from '@kieranklaassen/live-mix'
 
 import { PUSH_BUTTON_NAMES } from './script'
 import { createPushRig, type PushRig } from './testing'
@@ -62,6 +65,34 @@ async function underWay(model: PushModel): Promise<PushRig> {
   return made
 }
 
+/**
+ * The same session being performed from the Push: two scenes and a cue in
+ * the set, the pads and the display on Perform, and the music in the first
+ * scene with a sound taken out by hand.
+ */
+async function performing(model: PushModel): Promise<PushRig> {
+  const made = await underWay(model)
+  const { host, push } = made
+  const rain = soundTrack(RAIN.id)
+  const sea = soundTrack(SEA.id)
+  host.arrangement.setPerform(
+    {
+      ...emptyPerformSet(),
+      scenes: [
+        { id: 'dawn', name: 'Dawn', rides: { [rain]: 1, [sea]: 0 }, dials: {} },
+        { id: 'night', name: 'Night', rides: { [rain]: 0, [sea]: 1, [KEYS_TRACK]: 0 }, dials: {} },
+      ],
+      cues: [{ id: 'sea', name: 'Sea', sample: String(SEA.id) }],
+    },
+    'Add scenes',
+  )
+  push.tap('session')
+  push.tap('session')
+  host.perform.go('dawn')
+  host.perform.ride(KEYS_TRACK, 0)
+  return made
+}
+
 /** Everything a press could have changed that a person or an agent could see. */
 function seen(made: PushRig, buttons: readonly PushButton[]): string {
   const { host, script, push, engine } = made
@@ -94,6 +125,12 @@ function seen(made: PushRig, buttons: readonly PushButton[]): string {
       playingSampleId: state.playingSampleId,
       link: state.link,
       session: state.session.current,
+      barOpen: state.barOpen,
+    },
+    performance: {
+      scene: host.perform.snapshot.scene,
+      rides: host.perform.snapshot.rides,
+      dials: host.perform.snapshot.dials,
     },
     lights: buttons.map((button) => push.button(button).color),
   })
@@ -177,6 +214,75 @@ describe.each([3, 2] as const)('every button of a Push %i', (model) => {
     const before = seen(made, buttons)
     if (button === 'shift') {
       // Shift does nothing by itself: its light says it is held.
+      push.press('shift')
+      expect(seen(made, buttons)).not.toBe(before)
+      push.release('shift')
+      expect(seen(made, buttons)).toBe(before)
+      return
+    }
+    push.tap(button)
+    await settle()
+    expect(seen(made, buttons), `${PUSH_BUTTON_NAMES[button]} changed nothing`).not.toBe(before)
+  })
+})
+
+describe.each([3, 2] as const)('every button of a Push %i with the performance on the pads', (model) => {
+  const buttons = [...pushButtons(model).keys()]
+  // The Perform page has six buttons over the display, and one under it for each sound: three in this piece.
+  const blank = (button: PushButton) => /^(upper[78]|lower[4-8])$/.test(button)
+
+  it('has a sentence for what it does there, and is dark where the page has nothing', async () => {
+    const made = await performing(model)
+    const { push, script } = made
+    expect(script.settings).toMatchObject({ pads: 'perform', page: 'perform' })
+    const read = script.describe()
+    expect(read.map((entry) => entry.button)).toEqual(buttons)
+    for (const entry of read) {
+      expect(entry.does.length, `${entry.button}: "${entry.does}"`).toBeGreaterThan(12)
+      expect(entry.does[0], entry.button).toBe(entry.does[0].toUpperCase())
+    }
+    script.render()
+    for (const button of buttons.filter(blank)) expect(push.button(button).color, button).toBe(0)
+    // The buttons beside the pads, and the ones of the display that have a job, are all lit.
+    for (const button of buttons.filter((name) => /^(scene[1-38]|upper[1-6]|lower[1-3])$/.test(name))) {
+      expect(push.button(button).color, button).not.toBe(0)
+    }
+  })
+
+  it('says it in Help, whatever the button, and a pad says what its row is', async () => {
+    const made = await performing(model)
+    const { push, host, script } = made
+    if (model === 3) push.tap('learn')
+    else {
+      push.press('shift')
+      push.tap('setup')
+      push.release('shift')
+    }
+    const piece = host.arrangement.serialize()
+    const performance = host.perform.snapshot
+    for (const button of buttons) {
+      if (button === 'learn' || button === 'shift') continue
+      push.tap(button)
+      expect(script.render()?.message, button).toMatch(new RegExp(`^${PUSH_BUTTON_NAMES[button]}: .{12,}`))
+    }
+    push.tapPad(0, 0)
+    expect(script.render()?.message).toMatch(/^A cue pad: /)
+    push.tapPad(7, 1)
+    expect(script.render()?.message).toMatch(/^A pad of a scene: /)
+    // Nothing was done to the piece or the performance by asking.
+    expect(host.arrangement.serialize()).toBe(piece)
+    expect(host.perform.snapshot).toBe(performance)
+    expect(script.settings).toMatchObject({ pads: 'perform', page: 'perform' })
+    expect(host.log).toEqual([])
+  })
+
+  it.each(buttons.filter((button) => !blank(button)))('%s does something that can be seen', async (button) => {
+    const made = await performing(model)
+    const { push } = made
+    // Dials is what the encoders are already: it has something to do once they are the sounds.
+    if (button === 'upper1') push.tap('upper2')
+    const before = seen(made, buttons)
+    if (button === 'shift') {
       push.press('shift')
       expect(seen(made, buttons)).not.toBe(before)
       push.release('shift')

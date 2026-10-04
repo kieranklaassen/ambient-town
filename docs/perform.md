@@ -115,6 +115,17 @@ row, so "the third scene" stays the third scene whatever is put there. Each
 dial takes a controller's knob or fader. The mappings work whatever the
 bottom bar shows.
 
+**On a Push.** An Ableton Push 2 or 3 has the performance laid out as a
+session: **Session** pressed twice puts the scenes down the pads and the
+sounds across, and shows this deck in the bottom bar. A pad is lit in its
+sound's colour where its scene brings the sound in and dim where it takes
+it out, and a press brings that one sound to where the scene has it. The
+buttons beside the rows go to the scenes, the near row of pads is the cues,
+the encoders are the three dials (or each sound's level), and the touch
+strip is Energy. Scenes and cues are kept, changed and deleted from there
+too, one undo step each. `docs/push.md` has the whole of it under Perform.
+None of it has run on a real Push.
+
 ## For an agent
 
 `get_perform` says where the performance stands and what the set holds.
@@ -146,10 +157,12 @@ shows.
 | `audio/tone-stage.ts` | The Tone dial's filter on the master, made the first time the dial leaves the middle |
 | `audio/live-engine.ts` | `setPerformSpace`: the Space dial on the plate's mix |
 | `agent/tools/perform.ts` | The agent's tools |
+| `push/perform.ts` | The performance on a Push: its pads, scene buttons, display and encoders |
 
 ## Not checked
 
 Everything here was measured in headless Chromium and never heard: that a
 morph is smooth, that a sound leaving on the bar leaves cleanly, how Tone
-sounds at its ends. No real controller has turned a dial. No real phone or
+sounds at its ends. No real controller has turned a dial, and Perform on a
+Push has run only against a stand-in device in the tests. No real phone or
 iPad has had a finger on the bar.

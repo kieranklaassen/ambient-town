@@ -7,15 +7,18 @@ import type { PushNoteLayout } from '@kieranklaassen/live-mix'
 
 /**
  * What the 64 pads are: notes of the key, the chord grid over four rows of
- * notes, or the paint field (the whole piece across, the room's rows down).
+ * notes, the paint field (the whole piece across, the room's rows down), or
+ * the performance (the scenes down, the sounds across, the cues along the
+ * near row).
  */
-export type PushPadMode = 'notes' | 'chords' | 'field'
+export type PushPadMode = 'notes' | 'chords' | 'field' | 'perform'
 
 /**
  * What the display and the eight encoders work on: a device of the channel in
  * view, the mixer, the selected stroke, the chord loop, the key, the piece
- * (tempo, length, markers), the browser, the live input and the device's own
- * settings, the saved sessions, or the export.
+ * (tempo, length, markers), the performance (its dials and the sounds that
+ * are in), the browser, the live input and the device's own settings, the
+ * saved sessions, or the export.
  */
 export type PushPage =
   | 'device'
@@ -24,12 +27,13 @@ export type PushPage =
   | 'chords'
   | 'scale'
   | 'piece'
+  | 'perform'
   | 'browse'
   | 'setup'
   | 'sets'
   | 'export'
 
-export const PUSH_PAD_MODES: readonly PushPadMode[] = ['notes', 'chords', 'field']
+export const PUSH_PAD_MODES: readonly PushPadMode[] = ['notes', 'chords', 'field', 'perform']
 export const PUSH_PAGES: readonly PushPage[] = [
   'device',
   'mix',
@@ -37,6 +41,7 @@ export const PUSH_PAGES: readonly PushPage[] = [
   'chords',
   'scale',
   'piece',
+  'perform',
   'browse',
   'setup',
   'sets',

@@ -21,6 +21,7 @@ import {
   QUANTIZE_CHOICES,
   cueIdFor,
   cueSampleId,
+  deckSounds,
   followBars,
   followTargetKey,
   followTargetOf,
@@ -103,6 +104,23 @@ describe('the words for a line and a morph', () => {
 })
 
 describe('the sounds of the piece as the deck lists them', () => {
+  it('lists every painted sound that has a stroke, in the order they were first used, then the keys', () => {
+    const painted = [
+      { sampleId: 7, name: 'Low hum', colour: 1, strokes: 2 },
+      { sampleId: 8, name: 'Bowl', colour: 2, strokes: 0 },
+      { sampleId: 9, name: 'Hill wind', colour: null, strokes: 1 },
+    ]
+    // The colour is the one the sound's strokes have on the field; the piece's own where the field has none.
+    const colours = new Map([[9, 4]])
+    expect(deckSounds(painted, colours, (sampleId) => (sampleId === 7 ? 'drone' : null))).toEqual([
+      { track: BED, sampleId: 7, name: 'Low hum', colour: 1, kind: 'drone' },
+      { track: WIND, sampleId: 9, name: 'Hill wind', colour: 4, kind: null },
+      KEYS_SOUND,
+    ])
+    // A piece with nothing painted still has the keys.
+    expect(deckSounds([], new Map())).toEqual([KEYS_SOUND])
+  })
+
   it('has every sound in, in the order it was given them, the keys last', () => {
     const cells = soundCells(standing(), SOUNDS)
     expect(cells.map((cell) => [cell.track, cell.stand, cell.word, cell.level])).toEqual([
@@ -279,6 +297,8 @@ describe('the line on where a performance stands', () => {
     expect(standingLine(waiting, 3)).toBe('Dawn · Night in 3 beats')
     expect(standingLine(waiting, 1)).toBe('Dawn · Night in 1 beat')
     expect(standingLine(standing({ queued: 'dawn' }), 2)).toBe('As composed · Dawn in 2 beats')
+    // Where the line has dots around it already, the two are told apart by what the caller gives.
+    expect(standingLine(waiting, 3, ' → ')).toBe('Dawn → Night in 3 beats')
   })
 
   it('says the line it waits for where there is no count', () => {

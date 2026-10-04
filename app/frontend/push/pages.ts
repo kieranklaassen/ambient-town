@@ -79,6 +79,7 @@ import {
   type PushScreenCell,
   type PushSettings,
 } from './model'
+import { PushPerform } from './perform'
 
 /** One of the sixteen buttons round the display: its label, its LED and what a press does. */
 export interface Soft {
@@ -153,6 +154,8 @@ export interface PagesOwner {
   say(text: string): void
   /** True on the second press of something that asks to be pressed twice; the first says `ask`. */
   confirm(key: string, ask: string): boolean
+  /** The time in milliseconds, as the script's clock has it. */
+  now(): number
   chords(): ChordTools | null
   hands(): PushHands | null
 }
@@ -296,8 +299,12 @@ export class PushPages {
   private kind: BrowseKind = 'sounds'
   /** Where the cursor is in the lists that have no place of their own in the app. */
   private readonly cursors = new Map<string, number>()
+  /** The performance: its page of the display, and what the pads and the scene buttons are while they are Perform. */
+  readonly perform: PushPerform
 
-  constructor(private readonly owner: PagesOwner) {}
+  constructor(private readonly owner: PagesOwner) {
+    this.perform = new PushPerform(owner)
+  }
 
   /** The page the settings name. */
   view(page: AgentHost): View {
@@ -314,6 +321,8 @@ export class PushPages {
         return this.scaleView(page)
       case 'piece':
         return this.pieceView(page)
+      case 'perform':
+        return this.perform.view(page)
       case 'browse':
         return this.browseView(page)
       case 'setup':
