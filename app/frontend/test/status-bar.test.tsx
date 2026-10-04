@@ -106,6 +106,13 @@ describe('StatusBar', () => {
     fireEvent.click(cell)
     expect(props.onFind).toHaveBeenCalledTimes(1)
   })
+
+  it('gives Find and Perform whole widths on the grid, so what stands beside them starts on a whole pixel', () => {
+    bar({ performing: true })
+    expect(screen.getByTestId('find-toggle').classList.contains('w-20')).toBe(true)
+    // With its dot or without it: the cells beside it do not move when something is performed.
+    expect(screen.getByTestId('perform-toggle').classList.contains('w-[60px]')).toBe(true)
+  })
 })
 
 describe('StatusBar hint', () => {

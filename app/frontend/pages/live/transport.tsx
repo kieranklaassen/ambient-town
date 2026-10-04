@@ -713,7 +713,8 @@ export function ZoomCells({
   // How far in the zoom goes: a sixteenth of the piece, and in a long one on to a single bar.
   const mostZoom = zoomMax(bars)
   return (
-    <>
+    // The three are one control: where a bar wraps they go onto the next row together.
+    <div className="flex shrink-0 items-stretch">
       <button
         type="button"
         onClick={() => onZoomChange(stepZoom(zoom, -1, mostZoom))}
@@ -774,7 +775,7 @@ export function ZoomCells({
       >
         +
       </button>
-    </>
+    </div>
   )
 }
 

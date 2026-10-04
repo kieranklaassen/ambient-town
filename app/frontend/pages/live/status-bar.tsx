@@ -92,7 +92,7 @@ export default function StatusBar({
           onClick={onFind}
           aria-haspopup="dialog"
           title={`Find anything the app does and do it (${shortcutLabel('overlay.palette')})`}
-          className="al-cell gap-1.5 px-1.5"
+          className="al-cell w-20 gap-1.5 px-1.5"
           data-testid="find-toggle"
           {...infoProps(
             'Find',
@@ -131,7 +131,7 @@ export default function StatusBar({
               : 'Perform the piece: scenes, the sounds that are in, dials and cues in the bottom bar'
           } (${shortcutLabel('view.perform')})`}
           onClick={() => onPerformShownChange(!performShown)}
-          className={`al-cell ${view ? '' : 'al-gap'} gap-1.5 px-2 ${performShown ? 'al-cell--on' : ''}`}
+          className={`al-cell ${view ? '' : 'al-gap'} w-[60px] gap-1.5 ${performShown ? 'al-cell--on' : ''}`}
           data-testid="perform-toggle"
           data-performing={performing ? '' : undefined}
           {...infoProps(
