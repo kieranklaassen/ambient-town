@@ -864,6 +864,17 @@ describe('A stroke that changes while it is held', () => {
     expect(one(arrangement, 'a')).toMatchObject({ startSec: 4, row: 3, muted: true })
   })
 
+  it('stays muted, and loses only the point, when a point of its line is taken back', () => {
+    const { arrangement } = field({ tool: 'automate' })
+    // The automate tool adds a point where it presses the stroke, and drags it.
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...BODY })
+    fireEvent.pointerMove(drawn('a'), { ...MOUSE, clientX: BODY.clientX + 40, clientY: BODY.clientY })
+    expect(one(arrangement, 'a').automation).toHaveLength(1)
+    mute(arrangement, 'a')
+    fireEvent.pointerCancel(drawn('a'), { ...MOUSE })
+    expect(one(arrangement, 'a')).toMatchObject({ automation: [], muted: true })
+  })
+
   it('stays muted where it stood when the drag then carries a copy, which is muted as it is', () => {
     const { arrangement } = field()
     press()

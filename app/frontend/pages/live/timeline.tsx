@@ -1035,8 +1035,11 @@ export default function Timeline({
       onGestureEnd()
       ;(onPaintTakeBack ?? onClipRemove)(gesture.id)
     } else if (gesture.kind === 'automate') {
-      // The point it added or moved: the stroke's line is as it was before the press.
-      if (regionsRef.current.some((region) => region.id === gesture.clipId)) onClipChange(gesture.before)
+      // The point it added or moved: the stroke's line is as it was before the
+      // press. The rest of the stroke is as it is now: a key can have muted it
+      // since, and that is not the gesture's to take back.
+      const clip = regionsRef.current.find((region) => region.id === gesture.clipId)
+      if (clip) onClipChange({ ...clip, automation: gesture.before.automation })
       onGestureEnd()
     } else if (gesture.kind === 'keep') {
       onGestureEnd()
