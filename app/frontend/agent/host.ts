@@ -81,6 +81,8 @@ export interface SoundEntry extends SampleItem {
   kind?: SoundKind
   durationSec?: number
   description?: string
+  /** The pack a factory sound is from, by its id; left out for the bank's own. */
+  pack?: string
 }
 
 /** Ableton Link as the page shows it: in the desktop app only, `absent` in a browser tab. */

@@ -1,4 +1,4 @@
-import { factorySoundFromUrl, isFactoryUrl } from '@/audio/factory-sounds'
+import { factorySoundFromUrl, isFactoryUrl, soundPacksArrived } from '@/audio/factory-sounds'
 import { isMadeUrl, madeSampleIdFromUrl } from '@/audio/made-sounds'
 import { isTakeUrl, takeSampleIdFromUrl } from '@/audio/takes'
 
@@ -16,14 +16,15 @@ export interface SampleDragPayload {
 
 /**
  * Same-origin http(s)/relative paths, blob: URLs, the factory sounds the
- * bank really has, made sounds and recorded takes — rejects cross-origin
+ * bank and its packs really have, made sounds and recorded takes — rejects cross-origin
  * drag forgery. A `factory:` or `made:` url is never fetched: it names a
  * sound that is rendered in the page. Nor is a `take:` url: it names a
  * recording kept in this browser.
  */
 export function isAllowedSampleUrl(url: string, origin: string = defaultOrigin()): boolean {
   if (url.startsWith('blob:')) return true
-  if (isFactoryUrl(url)) return factorySoundFromUrl(url) !== undefined
+  // Until the packs' sounds have arrived, a name nobody knows may be one of theirs: the loader waits to see, and loads nothing if it is not.
+  if (isFactoryUrl(url)) return factorySoundFromUrl(url) !== undefined || !soundPacksArrived()
   // A made sound is rendered from its recipe; a url that names none simply loads nothing.
   if (isMadeUrl(url)) return madeSampleIdFromUrl(url) !== null
   if (isTakeUrl(url)) return takeSampleIdFromUrl(url) !== null

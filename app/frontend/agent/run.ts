@@ -7,6 +7,7 @@
 import { validateSchema } from '@kieranklaassen/live-mix'
 
 import { loadPacks } from '@/audio/factory-packs'
+import { loadSoundPacks, soundPacksArrived } from '@/audio/factory-sounds'
 
 import type { AgentHost } from './host'
 import { ToolError, type AgentTool, type ToolCaller, type ToolContext, type ToolOutcome } from './tool'
@@ -88,7 +89,9 @@ async function attempt(
     return { ok: false, error: `Those arguments do not fit ${name}: ${detail}.` }
   }
   if (tool.needsAudio && !host.engine()) return { ok: false, error: AUDIO_OFF }
-  // A call may name a preset of a pack, and those are fetched after the page is up: they are here before a tool runs. Offline they are not, and the tools go by the factory presets alone.
+  // A call may name a preset or a sound of a pack, and those are fetched after the page is up: they are here before a tool runs. Offline they are not, and the tools go by the factory presets and the factory bank alone.
+  // Once the sounds are here only the presets are asked after, as before there were sounds in packs: nothing more is waited for.
+  if (!soundPacksArrived()) await loadSoundPacks().catch(() => undefined)
   await loadPacks().catch(() => undefined)
   try {
     return { ok: true, result: plain(await tool.run(input, host, context)) }

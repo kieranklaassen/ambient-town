@@ -22,7 +22,7 @@ import {
   performDialMacro,
   performMapTargets,
 } from '@/pages/live/map-targets'
-import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, packSamples } from '@/audio/factory-sounds'
 import {
   KEY_MAP_STORAGE_KEY,
   LIVE_CONTROLS,
@@ -101,6 +101,8 @@ export interface TestHostOptions {
   plugins?: PluginHost | null
   /** The hosted reverbs a start can land on; none, as in a browser tab, unless a test brings some. */
   startPlugins?: readonly StartPlugin[]
+  /** Lists the packs' sounds after the bank's once they have arrived, as the page does; the bank alone unless a test says. */
+  packSounds?: boolean
 }
 
 export interface TestHost extends AgentHost {
@@ -158,7 +160,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let savedMark = 0
 
   const sounds = (): SoundEntry[] => [
-    ...FACTORY_SAMPLES.map(({ id, name, url, sound }) => ({
+    ...[...FACTORY_SAMPLES, ...(options.packSounds ? packSamples() : [])].map(({ id, name, url, sound }) => ({
       id,
       name,
       url,
@@ -166,6 +168,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       kind: sound.kind,
       durationSec: sound.durationSec,
       description: sound.description,
+      ...(sound.pack === undefined ? {} : { pack: sound.pack }),
     })),
     ...made.snapshot.sounds.map((sound) => ({ ...madeSampleItem(sound), source: 'made' as const })),
     ...library.map((sample) => ({ ...sample, source: 'library' as const })),

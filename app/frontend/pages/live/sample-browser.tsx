@@ -1,17 +1,22 @@
 import { router, useForm } from '@inertiajs/react'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
 import { queryWords, searchRows } from './pick-search'
 import { hideDragImage, setSampleDragData } from './sample-drag'
+import { ALL_SOUND_PACKS, SoundPackBar, inSoundPack, keepSoundPack, storedSoundPack, type SoundPackChoice } from './sound-pack-bar'
+import { ROWS_AT_A_TIME } from './patch-browser'
+import { RestRow, useDrawAhead, useDrawnRows } from './staged-rows'
 import { usePickPrefs } from './use-pick-prefs'
 import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
 import { warmTarget } from './warm-intent'
 import type { SoundKind } from '@kieranklaassen/live-mix'
+import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
 import { SOUND_KIND_LABELS, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { SOUND_PACKS, loadSoundPacks } from '@/audio/factory-sounds'
 import { GENERATED_KINDS, GENERATED_KIND_LABELS, type GeneratedKind } from '@/audio/generated-sounds'
 
 import type { SampleItem } from './sample-library'
@@ -40,6 +45,8 @@ export interface FactorySampleItem extends SampleItem {
   kind: SoundKind
   durationSec: number
   description: string
+  /** The id of the pack it is from; left out for a sound of the bank itself and for a made sound. */
+  pack?: string
 }
 
 /** A recorded take in the list: its length is known from the moment it was recorded. */
@@ -78,7 +85,7 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
 
 /** What the info view says of each source of samples, on its tab. */
 const TAB_INFO: Record<BrowserTab, string> = {
-  factory: 'Lists the sounds that ship with the app, under their kind. Each is rendered in the page the first time it is used.',
+  factory: 'Lists the sounds that ship with the app, under their kind: the factory bank and, where there are packs, a hundred more to each pack. Each is rendered in the page the first time it is used.',
   made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with the row of kinds. They are painted with, played and deleted like any other.',
   library: 'Lists the samples uploaded to your library on the server. The row under the tabs uploads an audio file.',
   local: 'Lists audio files from a folder on this computer, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF. Open the folder again on a later visit to get them back.',
@@ -162,6 +169,10 @@ interface SampleBrowserProps extends PreviewModeProps {
   samples: SampleItem[]
   /** The sounds that ship with the app; none hides the Factory tab. */
   factorySamples?: readonly FactorySampleItem[]
+  /** The packs that have factory sounds, for the Factory tab's Pack bar: with none there is no bar. Left out, the ones the library has. */
+  soundPacks?: readonly FactoryPack[]
+  /** Fetches the packs' sounds, for a list that opens before they have arrived. Left out, the page's own fetch. */
+  onFetchSoundPacks?: () => Promise<unknown>
   /** The sounds made in the app (by the agent); leaving it out hides the Made tab. */
   madeSamples?: readonly FactorySampleItem[]
   /** Left out, nothing is generated from the pane. */
@@ -260,12 +271,26 @@ const NO_FACTORY_SAMPLES: readonly FactorySampleItem[] = []
 const NO_TAKES_IN_USE: ReadonlySet<number> = new Set()
 const NO_TAKES: readonly TakeSampleItem[] = []
 
+/**
+ * A row that is drawn again only when what it shows has changed: `shows`
+ * says all of that in one string. A list of thousands is then not drawn
+ * over for one row that started to play. What a row does when pressed
+ * reaches the pane as it is at that moment through a ref, not through what
+ * was there when the row was last drawn.
+ */
+const SteadyRow = memo(
+  function SteadyRow({ draw }: { shows: string; draw: () => ReactNode }) {
+    return draw()
+  },
+  (before, after) => before.shows === after.shows,
+)
+
 /** The tab the pane opens on: someone with no samples of their own starts on the ones that ship. */
 export function initialBrowserView(samples: readonly SampleItem[], factorySamples: readonly SampleItem[]): BrowserView {
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -286,7 +311,14 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   const [loadingLocal, setLoadingLocal] = useState(false)
   const folderMode = localFolderMode()
   const { data, setData, post, processing, errors, reset } = useForm<{ name: string; audio_file: File | null }>({ name: '', audio_file: null })
-  const activeList: readonly SampleItem[] = tab === 'factory' ? factorySamples : tab === 'made' ? (madeSamples ?? NO_FACTORY_SAMPLES) : tab === 'library' ? samples : tab === 'takes' ? (takes ?? NO_TAKES) : localSamples
+  // The Factory tab's Pack bar: every factory sound, the bank's own, or one pack's.
+  const [soundPack, setSoundPack] = useState<SoundPackChoice>(() => storedSoundPack(soundPacks))
+  const chooseSoundPack = (choice: SoundPackChoice) => { setSoundPack(choice); keepSoundPack(choice) }
+  const packNames = useMemo(() => new Map(soundPacks.map((pack) => [pack.id, pack.name])), [soundPacks])
+  const bankCount = useMemo(() => factorySamples.reduce((count, sample) => count + (sample.pack === undefined ? 1 : 0), 0), [factorySamples])
+  const packsWaiting = soundPacks.length > 0 && bankCount === factorySamples.length
+  const packed = useMemo(() => (soundPacks.length === 0 ? factorySamples : inSoundPack(factorySamples, soundPack, (sample) => sample.pack)), [factorySamples, soundPack, soundPacks])
+  const activeList: readonly SampleItem[] = tab === 'factory' ? packed : tab === 'made' ? (madeSamples ?? NO_FACTORY_SAMPLES) : tab === 'library' ? samples : tab === 'takes' ? (takes ?? NO_TAKES) : localSamples
   const takeById = useMemo(() => new Map((takes ?? NO_TAKES).map((take) => [take.id, take])), [takes])
   // Factory and made sounds are rendered when first used: until then their kind and length come from the recipe.
   const describedById = useMemo(() => new Map([...factorySamples, ...(madeSamples ?? [])].map((sample) => [sample.id, sample])), [factorySamples, madeSamples])
@@ -304,10 +336,10 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       const described = describedById.get(sample.id)
       // The kind its row and its group show: what it was made as, before what is heard in it once it is read.
       const sampleKind = described?.kind ?? sampleInfo.get(sample.id)?.analysis?.kind
-      return { sample, name: sample.name, more: [sampleKind ? SOUND_KIND_LABELS[sampleKind] : '', described?.description ?? ''] }
+      return { sample, name: sample.name, more: [sampleKind ? SOUND_KIND_LABELS[sampleKind] : '', described?.description ?? '', (described?.pack && packNames.get(described.pack)) ?? ''] }
     })
     return searchRows(entries, filter).map((entry) => entry.sample)
-  }, [activeList, describedById, sampleInfo, filter])
+  }, [activeList, describedById, sampleInfo, filter, packNames])
   const pieceApplies = useMemo(() => inPiece !== undefined && activeList.some((sample) => inPiece.has(sample.id)), [activeList, inPiece])
   const scope = scopeInUse(chosen, 'all', pieceApplies)
   const { counts, rows: scoped } = useMemo(
@@ -329,8 +361,28 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     { id: 'recent', label: 'Recent', count: counts.recent, title: 'The samples picked to paint with lately, newest first' },
     { id: 'starred', label: 'Starred', count: counts.starred, title: 'The samples you gave a star' },
   ]
-  // The rows as they stand on screen, for the arrow keys: a folded kind's are passed over.
-  const walkable = groups ? groups.flatMap((group) => (folded.has(group.kind) ? [] : group.rows)) : visible
+  // A list of thousands is searched and counted whole, but only what is being looked at is in the page: its first rows, and the rest as the view nears them.
+  const { drawn, drawMore } = useDrawnRows([activeList, filter, scope, narrowed])
+  let room = drawn
+  // What the kinds above hold back. A kind's header shows as soon as nothing before it waits, folded or open; one still out of reach keeps all it holds waiting.
+  let held = 0
+  const sections = groups?.map((group) => {
+    const open = !folded.has(group.kind)
+    const reached = held === 0
+    const rows = open ? group.rows.slice(0, room) : []
+    room -= rows.length
+    if (open || !reached) held += group.rows.length - rows.length
+    return { group, open, reached, rows }
+  })
+  // The rows as they stand on screen, for the arrow keys: a folded kind's are passed over, and so is what is not drawn yet.
+  const walkable = sections ? sections.flatMap((section) => section.rows) : visible.slice(0, drawn)
+  const waiting = sections ? held : visible.length - walkable.length
+  const rest = useRef<HTMLButtonElement>(null)
+  useDrawAhead(list, rest, waiting > 0, drawn, drawMore)
+  // Another pack is another list: it starts from its top.
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = 0
+  }, [soundPack])
   // The row whose play cell was pressed last, while the brush stays what it was: Return is for the sound being heard. Any pick of a brush lets it go.
   const [heardId, setHeardId] = useState<number | null>(null)
   useEffect(() => setHeardId(null), [brushSampleId, tab])
@@ -408,6 +460,10 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     if (localFileInput.current) localFileInput.current.value = ''
   }
 
+  // What a row's presses do, as the pane is now: a row that was not drawn again (SteadyRow) still acts on this.
+  const act = useRef({ onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, prefs })
+  act.current = { onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, prefs }
+
   /** What is known of a sample now: decoded, or for a factory or made sound from its recipe. */
   function describe(sample: SampleItem) {
     const info = sampleInfo.get(sample.id)
@@ -445,12 +501,12 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         key={`${tab}-${sample.id}`}
         draggable
         // A press on the row itself, not on one of its buttons, may become a drag.
-        onPointerDown={(event) => { if (event.button === 0 && !(event.target as HTMLElement).closest('button')) onGrab?.(sample) }}
-        onDragStart={(event) => onDragStart(event, sample)}
-        onDragEnd={() => onDragChange?.(null)}
-        onClick={() => { setHeardId(null); prefs.noteRecent(sampleKey(sample.id, sample.name)); onPickBrush(sample); if (previewMode && enabled) onPlay(sample) }}
+        onPointerDown={(event) => { if (event.button === 0 && !(event.target as HTMLElement).closest('button')) act.current.onGrab?.(sample) }}
+        onDragStart={(event) => act.current.onDragStart(event, sample)}
+        onDragEnd={() => act.current.onDragChange?.(null)}
+        onClick={() => { setHeardId(null); act.current.prefs.noteRecent(sampleKey(sample.id, sample.name)); act.current.onPickBrush(sample); if (previewMode && enabled) act.current.onPlay(sample) }}
         // On the row itself, not on one of its buttons: the click before it made the sound the brush.
-        onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) onOpenChain?.(sample) }}
+        onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) act.current.onOpenChain?.(sample) }}
         aria-current={isBrush ? 'true' : undefined}
         title={fault ?? (factory ? `${factory.description} Click to paint with it, or drag it onto the field.`.trim() : 'Click to paint with this sample, or drag it onto the field')}
         className={`group relative flex h-5 cursor-pointer items-stretch border-b border-al-line text-[11px] text-al-text ${isBrush ? LOADED_ROW : 'hover:bg-al-raised'}`}
@@ -462,7 +518,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
           : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onLayAcross ? ' Return lays it across the whole piece, on the first rows free the whole way; with none free it lays nothing.' : ''}${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}`, marks && `On the row: ${marks}.`)))}
       >
-        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else { setHeardId(sample.id); onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once without making it the brush. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece, and makes it the brush.' : ''}`} />
+        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) act.current.onStop(); else { setHeardId(sample.id); act.current.onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once without making it the brush. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece, and makes it the brush.' : ''}`} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
           {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
           <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`}><Matched text={sample.name} query={filter} /></span>
@@ -478,7 +534,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           />
         </span>
         <span className="al-bar flex h-full shrink-0">
-          <StarCell on={starred.has(sampleKey(sample.id, sample.name))} onToggle={() => prefs.toggleStar(sampleKey(sample.id, sample.name))} name={sample.name} testId="sample-star" />
+          <StarCell on={starred.has(sampleKey(sample.id, sample.name))} onToggle={() => act.current.prefs.toggleStar(sampleKey(sample.id, sample.name))} name={sample.name} testId="sample-star" />
           {tab === 'made' && generate?.generated.has(sample.id) && (
             <button type="button" disabled={generate.busy !== null} title="Another: a new sound of this kind on the same chord, in its place. Its strokes play the new one." onClick={(event) => { event.stopPropagation(); generate.onAnother(sample) }} aria-label={`Another in place of ${sample.name}`} className={`al-cell w-5 border-l border-r-0 ${generate.busy === sample.id ? 'al-cell--on' : 'al-on-hover'}`} data-testid="made-another" {...infoProps('Another', generate.busy !== null ? 'Held while a sound is being made.' : 'Makes another sound of the same kind on the same chord, from a new seed, and puts it in the place of this one. Strokes painted with this one play the new one.')}>↻</button>
           )}
@@ -498,6 +554,20 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         {playing && <ProgressLine durationSec={durationSec} />}
       </li>
     )
+  }
+
+  /**
+   * A row of the list. A factory row is drawn again only when what it shows
+   * has changed: there may be thousands, and one starting to play is not a
+   * reason to draw them all. Everything `row` reads for one is named here.
+   */
+  function listed(sample: SampleItem) {
+    if (tab !== 'factory') return row(sample)
+    const { described, kind, bpm, durationSec } = describe(sample)
+    const isBrush = brushSampleId === sample.id
+    const colour = isBrush || !inPiece || inPiece.has(sample.id) ? brushColours.get(sample.id) : undefined
+    const shows = [sample.name, sample.url, playingSampleId === sample.id, readingSampleId === sample.id, isBrush, colour, kind, bpm, durationSec, described?.description, sampleFaults.get(sample.id), enabled, previewMode, filter, starred.has(sampleKey(sample.id, sample.name)), onLayAcross !== undefined, onOpenChain !== undefined].join('\u0001')
+    return <SteadyRow key={sample.id} shows={shows} draw={() => row(sample)} />
   }
 
   const tabClass = (active: boolean) => `al-cell flex-1 ${active ? 'al-cell--on' : ''}`
@@ -581,33 +651,38 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         </div>
       )}
       <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of. Folded groups open while something is typed." onInto={intoList} previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
+      {tab === 'factory' && soundPacks.length > 0 && <SoundPackBar packs={soundPacks} value={soundPack} onChange={chooseSoundPack} bankCount={bankCount} waiting={packsWaiting} onFetch={onFetchSoundPacks} />}
       <ScopeChips chips={chips} value={scope} onChange={setChosen} label="Which samples show" testId="sample-scope" />
       {kinds && kinds.length > 1 && (
         <KindCells kinds={kinds.map((group) => ({ key: group.kind, label: group.label, count: scoped.filter((sample) => kindOf(sample) === group.kind).length }))} value={narrowed} onChange={(key) => setKind(key as SoundKind | null)} label="Kinds of samples" testId="sample-kinds" cellTestId={(key) => `sample-kind-${key}`} />
       )}
       <div ref={list} {...listKeys.props} aria-label={`The samples: up and down pick, Space plays and stops${onLayAcross ? ', Return lays the picked one across the piece' : ''}`} className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', `The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space plays and stops it${onLayAcross ? ', Return lays it across the whole piece on the first free rows, or nothing when none are free' : ''}.`)}>
         {visible.length === 0 ? (
-          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : EMPTY_LIST_INFO[tab]) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (tab === 'made' ? emptyMadeHint(madeWays) : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
+          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : tab === 'factory' && packsWaiting ? 'The sounds of this pack have not arrived yet: they are fetched once the page is up. The line under the Pack bar says how that stands.' : EMPTY_LIST_INFO[tab]) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (tab === 'made' ? emptyMadeHint(madeWays) : tab === 'factory' && packsWaiting ? 'Not here yet.' : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
         ) : (
           <div data-testid="sample-list">
-            {groups ? groups.map((group) => {
-              const open = !folded.has(group.kind)
+            {sections ? sections.map(({ group, open, reached, rows }) => {
+              // A kind the drawn rows have not reached yet waits with them.
+              if (!reached) return null
               return (
                 <section key={group.kind} aria-label={group.label} data-group={group.kind}>
                   <GroupHeader label={group.label} count={group.rows.length} open={open} onToggle={() => toggle(group.kind)} testId="sample-group" info={`The factory sounds of one kind: ${group.label}.`} />
-                  {open && <ul role="list">{group.rows.map(row)}</ul>}
+                  {open && <ul role="list">{rows.map(listed)}</ul>}
                 </section>
               )
-            }) : <ul role="list">{visible.map(row)}</ul>}
+            }) : <ul role="list">{walkable.map(listed)}</ul>}
           </div>
         )}
+        {waiting > 0 && <RestRow ref={rest} waiting={waiting} plural="samples" onDrawMore={() => drawMore(ROWS_AT_A_TIME)} testId="sample-rest" />}
         {hidden > 0 && <MoreRow count={hidden} where="not in this piece" onShowAll={() => setChosen('all')} testId="sample-more" />}
       </div>
       {brush && (() => {
         const { kind, durationSec, described } = describe(brush)
-        const meta = [kind && SOUND_KIND_LABELS[kind], durationSec != null && formatLength(durationSec)].filter(Boolean).join(' · ')
+        // Inside one pack every row is from it: the foot need not say so.
+        const from = soundPack === ALL_SOUND_PACKS && described?.pack ? packNames.get(described.pack) : undefined
+        const meta = [kind && SOUND_KIND_LABELS[kind], durationSec != null && formatLength(durationSec), from].filter(Boolean).join(' · ')
         return (
-          <ListFooter testId="sample-footer" infoTitle="Brush" info={`The sound you paint with: its name, its kind and its length. A factory or made sound adds a line on how it sounds, and one that cannot be read a line on why.${onLayAcross ? ' When Return finds no rows free across the whole piece it lays nothing, and the line says so until the field or the brush changes.' : ''}`}>
+          <ListFooter testId="sample-footer" infoTitle="Brush" info={`The sound you paint with: its name, its kind and its length, and for a sound of a pack which pack. A factory or made sound adds a line on how it sounds, and one that cannot be read a line on why.${onLayAcross ? ' When Return finds no rows free across the whole piece it lays nothing, and the line says so until the field or the brush changes.' : ''}`}>
             <FooterTitle name={brush.name} meta={meta} />
             {layNote ? <p className="shrink-0 border-b border-al-line px-1.5 py-0.5 text-[10px] leading-4 text-al-danger" role="status" title={layNote} data-testid="sample-lay-note"><span className="line-clamp-2">{layNote}</span></p> : sampleFaults.has(brush.id) ? <FooterNote>{sampleFaults.get(brush.id)!}</FooterNote> : described?.description && <FooterNote>{described.description}</FooterNote>}
           </ListFooter>

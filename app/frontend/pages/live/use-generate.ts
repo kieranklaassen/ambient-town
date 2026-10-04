@@ -17,15 +17,18 @@ import { factoryShift, pieceKey, type GeneratedKind } from '@/audio/generated-so
 import type { MadeSound } from '@/audio/made-sounds'
 import type { ScaleLock } from '@/audio/play-tools'
 
-import { factorySampleItems } from './factory-browser'
+import { factorySampleItems, factorySoundName, packSampleItems } from './factory-browser'
 import type { FactorySampleItem, GenerateControls } from './sample-browser'
 import type { SampleItem } from './sample-library'
+import { usePackSamples } from './use-pack-sounds'
 
 export interface Generate {
   /** What the browser's Generate row and its generated rows need. */
   controls: GenerateControls
-  /** The factory sounds as listed in the key of the piece. */
+  /** The factory sounds as listed in the key of the piece: the bank's, then the packs' once they have arrived. */
   factoryItems: readonly FactorySampleItem[]
+  /** The bank's own sounds among them: the ones that are made ready when the page starts. */
+  bankItems: readonly FactorySampleItem[]
   /** How far the factory sounds are moved now, for whoever renders one. */
   shift: () => number
   /** A factory sound was rendered at this shift: it is rendered again when the key moves on. */
@@ -101,6 +104,11 @@ export function useGenerate(
         for (const item of factorySampleItems(shiftRef.current)) {
           page.arrangement.soundRenamed(item.id, item.name)
         }
+        // Of the packs' thousands only the ones the piece uses have strokes to rename.
+        for (const { sampleId } of page.arrangement.snapshot.sounds) {
+          const sound = factorySample(sampleId)?.sound
+          if (sound?.pack) page.arrangement.soundRenamed(sampleId, factorySoundName(sound, shiftRef.current))
+        }
         // Renders for this key are no longer waited for once the key moves on: the next change in line asks for its own.
         const key = new AbortController()
         followed.current = key
@@ -166,9 +174,17 @@ export function useGenerate(
     }
   }, [root, scale.scale, busy, error, run, madeSounds])
 
+  const packs = usePackSamples()
+  const bankItems = useMemo(() => factorySampleItems(shift), [shift])
+  const factoryItems = useMemo(
+    () => (packs.length === 0 ? bankItems : [...bankItems, ...packSampleItems(packs, shift)]),
+    [bankItems, packs, shift],
+  )
+
   return {
     controls,
-    factoryItems: useMemo(() => factorySampleItems(shift), [shift]),
+    factoryItems,
+    bankItems,
     shift: useCallback(() => shiftRef.current, []),
     renderedShift: useCallback((sampleId: number) => factoryRenders.current.get(sampleId), []),
     noteFactoryRender: useCallback(

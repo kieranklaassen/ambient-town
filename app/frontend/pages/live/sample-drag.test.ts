@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, loadSoundPacks, packSamples } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 import { DEFAULT_BARS, setFieldBars } from '@/audio/tempo'
@@ -69,7 +69,10 @@ describe('serializeSampleDrag / parseSampleDrag', () => {
     expect(isAllowedSampleUrl('take:-1')).toBe(false)
   })
 
-  it('allows a factory sound the bank has, and no other factory url', () => {
+  it('allows a factory sound the bank or a pack has, and no other factory url', async () => {
+    // Until the packs' sounds are here a name may be one of theirs (sample-loader-packs.test.ts).
+    await loadSoundPacks()
+    for (const packed of packSamples().slice(0, 3)) expect(isAllowedSampleUrl(packed.url)).toBe(true)
     const [sample] = FACTORY_SAMPLES
     expect(isAllowedSampleUrl(sample.url)).toBe(true)
     const payload = { sampleId: sample.id, name: sample.name, url: sample.url }
