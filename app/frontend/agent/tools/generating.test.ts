@@ -163,6 +163,22 @@ describe('generate_sound', () => {
     expect(outcome.ok ? 'made' : outcome.error).toContain('was deleted while it rendered')
   })
 
+  it('gives two sounds made at the same time a number each, so both are kept', async () => {
+    const { host, engine } = await audioHost()
+    // The Generate row is pressed while another sound is still rendering (the hand's New, a sketch, an agent).
+    const [hit, pad] = await Promise.all([
+      ok(host, 'generate_sound', { kind: 'oneshot', seed: 3, chord: 1 }),
+      ok(host, 'generate_sound', { kind: 'pad', seed: 4, chord: 1 }),
+    ])
+    expect([hit.soundId, pad.soundId]).toEqual([FIRST, FIRST + 1])
+    expect(host.made.snapshot.sounds.map((sound) => sound.generated!.kind)).toEqual(['oneshot', 'pad'])
+    // Each has the audio of its own recipe.
+    expect(engine.sample(FIRST)?.durationSec).toBe(hit.durationSec)
+    expect(engine.sample(FIRST + 1)?.durationSec).toBe(pad.durationSec)
+    expect(hit.name).not.toBe(pad.name)
+    expect(host.made.nextSampleId()).toBe(FIRST + 2)
+  })
+
   it('refuses to put one in the place of a sound that was not generated', async () => {
     const host = createTestHost()
     await ok(host, 'create_sound', {
