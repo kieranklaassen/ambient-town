@@ -234,13 +234,15 @@ export function useTakes(named: readonly number[] = []) {
    */
   const adopt = useCallback(
     async (take: Omit<TakeSummary, 'id'> & { uid: string }, samples: PlanarAudio): Promise<number> => {
-      const here = await withUid(take.uid)
-      if (here !== null) return here
-      const id = await reserve()
+      await ready()
+      // Looked for and listed with no wait between the two: brought twice at the same moment
+      // (two sessions that name it, opened together), the second finds the first.
+      for (const summary of summariesRef.current.values()) if (summary.uid === take.uid) return summary.id
+      const id = nextTakeSampleId(idsRef.current)
       await add({ ...take, id }, samples)
       return id
     },
-    [add, reserve, withUid],
+    [add, ready],
   )
 
   return { takes, persistent, ready, ids: idsRef, audio, add, remove, identify, withUid, reserve, adopt }

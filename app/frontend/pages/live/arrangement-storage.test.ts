@@ -193,6 +193,30 @@ describe('useArrangement', () => {
     expect(result.current.saveState).toBe('failed')
   })
 
+  it('tries again at the next ask a save the browser refused, with nothing changed since', () => {
+    vi.useFakeTimers()
+    const { storage, items } = memoryStorage()
+    const room = { full: true }
+    const tight: StorageLike = {
+      ...storage,
+      setItem: (key, value) => {
+        if (room.full) throw new Error('quota')
+        storage.setItem(key, value)
+      },
+    }
+    const { result } = renderHook(() => useArrangement(tight))
+    act(() => result.current.arrangement.commit([rain()], 'Paint'))
+    act(() => void vi.advanceTimersByTime(SAVE_DELAY_MS))
+    expect(result.current.saveState).toBe('failed')
+    expect(items.has(ARRANGEMENT_STORAGE_KEY)).toBe(false)
+
+    // There is room again (something else was cleared), and the tab is put away.
+    room.full = false
+    act(() => void window.dispatchEvent(new Event('pagehide')))
+    expect(items.get(ARRANGEMENT_STORAGE_KEY) ?? '').toContain('"id":"a"')
+    expect(result.current.saveState).toBe('saved')
+  })
+
   it('follows undo and redo', () => {
     const { result } = renderHook(() => useArrangement(memoryStorage().storage))
     act(() => result.current.arrangement.commit([rain()], 'Paint'))

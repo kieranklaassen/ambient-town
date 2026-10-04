@@ -476,7 +476,8 @@ function sameSound(a: MadeSound, b: MadeSound): boolean {
  * Brings a saved session's made sounds into this browser's library and
  * returns the score to open. A recipe this browser already has is used where
  * it is; one it lacks is added under its id; and where that id is taken by a
- * different sound (made here, in another session) the recipe gets a fresh id.
+ * different sound (made here, in another session, or still being rendered
+ * here) the recipe gets a fresh id.
  * The score is renumbered to match whatever moved, the takes in `moved`
  * (see `fetchTakes`) among it: a recipe made from one of those follows it.
  */
@@ -511,8 +512,10 @@ export function adoptMadeSounds(
       ids.set(recipe.sampleId, kept.sampleId)
       continue
     }
-    const sampleId = here ? next++ : recipe.sampleId
-    if (!here) next = Math.max(next, sampleId + 1)
+    // Its id is taken here by a different sound: one that is kept, or one still being rendered.
+    const taken = here !== undefined || made.isClaimed(recipe.sampleId)
+    const sampleId = taken ? next++ : recipe.sampleId
+    if (!taken) next = Math.max(next, sampleId + 1)
     ids.set(recipe.sampleId, sampleId)
     adopted.push({ ...wanted, sampleId })
   }

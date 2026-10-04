@@ -109,6 +109,18 @@ describe('a take from another browser', () => {
     expect((await result.current.audio(first))?.channels[0][0]).toBeCloseTo(0.7)
   })
 
+  it('is taken in once when it is brought twice at the same moment', async () => {
+    const { result } = await recorded(1)
+
+    // Two sessions that name the same take, opened together.
+    let ids: number[] = []
+    await act(async () => {
+      ids = await Promise.all([result.current.adopt(take, tone(0.7)), result.current.adopt(take, tone(0.7))])
+    })
+    expect(ids).toEqual([takeSampleId(2), takeSampleId(2)])
+    expect(result.current.takes.map((item) => item.id)).toEqual([takeSampleId(1), takeSampleId(2)])
+  })
+
   it('never gets the id of a take that was here before, or one put aside', async () => {
     const { result } = await recorded(1, 2)
     await act(async () => void (await result.current.remove(takeSampleId(2))))

@@ -90,7 +90,7 @@ export function desktopSessionServer(shell: DesktopAccount): SessionServer {
     const answer = await shell.request(await shellRequest(String(input), init))
     if (!answer || answer.status === 0) throw new TypeError('The server could not be reached.')
     // A status that says there is no body takes none.
-    const empty = answer.status === 204 || answer.status === 304
+    const empty = answer.status === 204 || answer.status === 205 || answer.status === 304
     return new Response(empty ? null : (answer.body as Uint8Array<ArrayBuffer>), {
       status: answer.status,
       headers: answer.type ? { 'Content-Type': answer.type } : {},
