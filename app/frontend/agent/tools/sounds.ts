@@ -4,7 +4,7 @@
 import { encodeWav } from '@kieranklaassen/live-mix'
 
 import { planarFromSample } from '@/audio/factory'
-import { soundPackById } from '@/audio/factory-sounds'
+import { soundPackById, soundPacksArrived } from '@/audio/factory-sounds'
 import { measureLevel } from '@/audio/made-render'
 
 import type { AgentHost, SoundEntry } from '../host'
@@ -24,6 +24,9 @@ import { SOUND_ID, findSound, needEngine } from './shared'
 const SOUND_KINDS = ['texture', 'pad', 'drone', 'oneshot', 'melodic', 'beat'] as const
 /** In place of a pack's id: the factory sounds that belong to no pack, as list_patches has it for presets. */
 const FACTORY_BANK = 'factory'
+/** What list_sounds adds when the packs' sounds are not here to list. The runner asked for them before the tool ran (run.ts), so they could not be fetched. */
+const PACKS_NOT_FETCHED =
+  'The sounds of the packs could not be fetched (the page is offline, or has to be reloaded to fetch them), so none of them is listed. The factory bank\'s are, under pack "factory".'
 
 /** One sound as a list row: what the browser shows for it, and how much of it is on the timeline. */
 export function describeSound(host: AgentHost, sound: SoundEntry) {
@@ -62,7 +65,7 @@ export const soundTools: AgentTool[] = [
     name: 'list_sounds',
     title: 'List sounds',
     description:
-      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline; a factory sound of a pack names its pack. A sound that was tried and could not be read says why under unreadable: a file that is not audio the app decodes, or one that has gone. The factory bank alone is a hundred sounds and every pack that has sounds holds a hundred more (list_packs), so filter: total says how many match, and when that is more than came back, narrow by pack, kind or query, raise limit, or read on with offset.',
+      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline; a factory sound of a pack names its pack. A sound that was tried and could not be read says why under unreadable: a file that is not audio the app decodes, or one that has gone. The factory bank alone is a hundred sounds and every pack that has sounds holds a hundred more (list_packs), so filter: total says how many match, and when that is more than came back, narrow by pack, kind or query, raise limit, or read on with offset. When the packs\' sounds could not be fetched (the page is offline) a note says so, and of the factory sounds only the bank\'s are listed.',
     area: 'sounds',
     input: object({
       source: choice('Only sounds from here; take is what was recorded from the live input.', ['factory', 'made', 'library', 'local', 'take']),
@@ -106,7 +109,14 @@ export const soundTools: AgentTool[] = [
           return words.every((word) => text.includes(word))
         })
       const offset = args.offset ?? 0
-      return { total: rows.length, ...(offset > 0 ? { offset } : {}), sounds: rows.slice(offset, offset + (args.limit ?? 60)) }
+      // A pack's sounds were asked for, alone or among the rest, and are not here: said, where the list alone would say the pack holds none.
+      const lacking = !soundPacksArrived() && args.pack !== FACTORY_BANK && (!args.source || args.source === 'factory')
+      return {
+        total: rows.length,
+        ...(offset > 0 ? { offset } : {}),
+        sounds: rows.slice(offset, offset + (args.limit ?? 60)),
+        ...(lacking ? { note: PACKS_NOT_FETCHED } : {}),
+      }
     },
   },
   {
