@@ -201,14 +201,20 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
   const currentHost = useCallback(() => (pageRef.current ? host : null), [host])
 
   // A tool changes state and then reads it back: `settle` is the commit in between.
-  const waiting = useRef<(() => void)[]>([])
+  // A render's effects run a moment after it is on the page, and a change can land in that
+  // moment: only a render that began after `settle` was asked is one that shows the change.
+  const renders = useRef(0)
+  const render = (renders.current += 1)
+  const waiting = useRef<{ asked: number; done: () => void }[]>([])
   useEffect(() => {
-    for (const done of waiting.current.splice(0)) done()
+    const shown = waiting.current.filter((wait) => wait.asked < render)
+    waiting.current = waiting.current.filter((wait) => wait.asked >= render)
+    for (const wait of shown) wait.done()
   })
   const settle = useCallback(
     () =>
       new Promise<void>((resolve) => {
-        waiting.current.push(resolve)
+        waiting.current.push({ asked: renders.current, done: resolve })
         // Resolving twice is harmless; nothing may have changed, and then no render comes.
         setTimeout(resolve, SETTLE_FALLBACK_MS)
       }),
