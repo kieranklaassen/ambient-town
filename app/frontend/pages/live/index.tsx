@@ -1837,6 +1837,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   sampleLoadingRef.current = sampleLoading
   const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
 
+  // The ghosts that wait count as the strokes do wherever a variant is chosen: one of a factory sound came with
+  // its variant (agent/tools/proposals.ts), a stroke laid before it is kept should not be the same one while the
+  // piece has room, and one laid before its own is ready can share a ghost's, as it can a stroke's.
+  const offeredStrokes = () => proposals.snapshot.waiting.map((proposal) => proposal.stroke)
+
   // Every stroke of a factory sound plays a variant of it (stroke-variants.ts).
   // The next one of a sound is made ready ahead, since a stroke is heard as it
   // is laid: for the brush, in focus mode for every sound of the hand, since a
@@ -1844,10 +1849,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   function prepareVariant(sampleId: number) {
     const sample = isVariantSampleId(sampleId) ? undefined : factorySample(sampleId)
     if (!sample) return
-    // The ghosts count as the strokes do: one of a factory sound came with its variant (agent/tools/proposals.ts),
-    // and a stroke painted before it is kept should not be the same one.
-    const laid = [...arrangement.strokes, ...proposals.snapshot.waiting.map((proposal) => proposal.stroke)]
-    const next = nextVariant(laid, sample.sound, arrangement.snapshot.seed, varyRef.current)
+    const next = nextVariant([...arrangement.strokes, ...offeredStrokes()], sample.sound, arrangement.snapshot.seed, varyRef.current)
     const variant = next === null ? null : variantOf(next)
     if (next === null || !variant) {
       preparedVariantsRef.current.delete(sampleId)
@@ -1861,7 +1863,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   function takeVariant(sampleId: number, among: readonly SampleRegion[] = arrangement.strokes): number | undefined {
     if (!variesAtAll(varyRef.current) || !factorySample(sampleId)) return undefined
     return variantForStroke(
-      among,
+      [...among, ...offeredStrokes()],
       sampleId,
       preparedVariantsRef.current.get(sampleId),
       (variant) => engineRef.current?.sample(variant) !== undefined,
