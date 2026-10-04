@@ -22,7 +22,16 @@ import {
   performDialMacro,
 } from './map-targets'
 import { PERFORM_DIALS, type PerformDialId, type PerformRig } from './perform'
-import { followWords, lineWords, morphOf, morphWords, sceneDots, standingLine, type DeckSound } from './perform-view'
+import {
+  followWords,
+  lineWords,
+  morphOf,
+  morphWords,
+  resetHasWork,
+  sceneDots,
+  standingLine,
+  type DeckSound,
+} from './perform-view'
 import { useValue } from './value-store'
 
 // Focus mode's bar while the piece is performed: where the hand was, the
@@ -282,7 +291,7 @@ export default function PerformStrip({
         </div>
         <button
           type="button"
-          disabled={!state.performing && state.queued === null}
+          disabled={!resetHasWork(state)}
           onClick={() => rig.reset()}
           title="Reset: the piece as it was composed"
           className="al-cell al-hand__act al-hand__gap"
@@ -290,8 +299,8 @@ export default function PerformStrip({
           data-map-target={PERFORM_RESET_ACTION}
           {...infoProps(
             'Reset',
-            state.performing
-              ? 'Gives the piece back as it was composed: every sound in as the mix has it, the dials at rest and no scene in play. The scenes stay.'
+            resetHasWork(state)
+              ? 'Gives the piece back as it was composed: every sound in as the mix has it, the dials at rest and no scene in play, and calls off what waits for its line. The scenes stay.'
               : 'Nothing is being performed: the piece sounds as it was composed.',
           )}
         >

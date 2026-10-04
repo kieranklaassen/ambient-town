@@ -145,6 +145,14 @@ export function followWords(scene: PerformScene, set: PerformSet): string {
 }
 
 /**
+ * Reset has something to give back: a move that is heard, or one that still
+ * waits for its line (a scene, or a single sound), which Reset calls off.
+ */
+export function resetHasWork(state: Pick<PerformSnapshot, 'performing' | 'queued' | 'queuedRides'>): boolean {
+  return state.performing || state.queued !== null || Object.keys(state.queuedRides).length > 0
+}
+
+/**
  * One line on where the performance stands: the scene in play and what waits.
  * `between` is what stands between the two: the deck's dot, or an arrow where
  * the line has dots around it already.

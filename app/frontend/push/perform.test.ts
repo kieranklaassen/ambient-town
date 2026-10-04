@@ -492,6 +492,36 @@ describe('the scene buttons beside the pads', () => {
     script.render()
     expect(push.button('scene8').color).toBe(0)
   })
+
+  it('light Reset for a sound that still waits for its line, and a press calls it off', async () => {
+    const made = await rig()
+    const { push, host, script } = made
+    const { advance } = await playing(made)
+    push.tapPad(7, 1)
+    expect(host.perform.snapshot).toMatchObject({ performing: false, queuedRides: { [SEA_TRACK]: 0 } })
+    script.render()
+    expect(push.button('scene8').rgb).toEqual(PUSH_LED_COLORS.warm)
+    expect(script.render()?.top[5]?.on).toBe(true)
+    push.tap('scene8')
+    expect(said(made)).toBe('Called off: the piece stays as composed')
+    expect(host.perform.snapshot).toMatchObject({ performing: false, rides: {}, queuedRides: {} })
+    advance(1.5)
+    expect(host.perform.snapshot).toMatchObject({ performing: false, rides: {} })
+    script.render()
+    expect(push.button('scene8').color).toBe(0)
+  })
+
+  it('light Reset for a scene that waits for its line, and a press calls it off', async () => {
+    const made = await rig()
+    const { push, host, script } = made
+    await playing(made)
+    push.tap('scene2')
+    expect(host.perform.snapshot.queued).not.toBeNull()
+    script.render()
+    expect(push.button('scene8').rgb).toEqual(PUSH_LED_COLORS.warm)
+    push.tap('scene8')
+    expect(host.perform.snapshot).toMatchObject({ performing: false, queued: null, scene: null })
+  })
 })
 
 describe('the Perform page of the display', () => {

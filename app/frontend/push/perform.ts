@@ -35,6 +35,7 @@ import {
   freeName,
   lineWords,
   nextSceneName,
+  resetHasWork,
   sceneIdFor,
   soundCells,
   standingLine,
@@ -425,13 +426,14 @@ export class PushPerform {
 
   /** The piece as composed again: every sound as the mix has it, the dials at rest, no scene in play. */
   reset(page: AgentHost): void {
-    const { performing, queued } = page.perform.snapshot
-    if (!performing && queued === null) {
+    const state = page.perform.snapshot
+    if (!resetHasWork(state)) {
       this.owner.say('Nothing is being performed: the piece sounds as it was composed')
       return
     }
     page.perform.reset()
-    this.owner.say('As composed again')
+    // With nothing heard yet, all it did was call off what waited for its line.
+    this.owner.say(state.performing ? 'As composed again' : 'Called off: the piece stays as composed')
   }
 
   /** Scenes hand over by their own rules, or stay: the set's own switch, as the deck's Follow rules cell flips it. */
@@ -478,8 +480,8 @@ export class PushPerform {
       }
     }
     buttons.push({
-      does: 'Reset: gives the piece back as it was composed, with every sound as the mix has it, the dials at rest and no scene in play. Lit while something is not as composed',
-      light: state.performing ? { color: 'warm' } : DARK,
+      does: 'Reset: gives the piece back as it was composed, with every sound as the mix has it, the dials at rest and no scene in play, and calls off what waits for its line. Lit while something is not as composed or waits',
+      light: resetHasWork(state) ? { color: 'warm' } : DARK,
       press: () => this.reset(page),
     })
     return buttons
@@ -650,7 +652,7 @@ export class PushPerform {
     }
     top[5] = {
       label: 'Reset',
-      on: state.performing,
+      on: resetHasWork(state),
       led: 'warm',
       press: () => this.reset(page),
       does: 'Gives the piece back as it was composed: every sound as the mix has it, the dials at rest and no scene in play',

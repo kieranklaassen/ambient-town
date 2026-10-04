@@ -273,7 +273,8 @@ others are dim green. The first button after the last scene is dim white:
 it keeps what sounds now as a new scene, "Scene 3", and the music is in it
 from then. **Delete** held deletes a scene, **Duplicate** held makes a copy
 right after it. The eighth button, beside the cues, is **Reset**: amber
-while anything is not as composed, and a press gives the piece back.
+while anything is not as composed or still waits for its line, and a press
+gives the piece back and calls off what waits.
 
 **Arrows and pages.** **Up** and **Down** show the scenes before and after
 when there are more than seven: a row at a time, seven with **Shift**, and
@@ -296,7 +297,7 @@ buttons:
 | Follow | Follow rules on and off: whether scenes hand over by their own rules. Kept with the piece |
 | Capture | Keeps what sounds now as a new scene, at the end |
 | Update | The scene in play takes what sounds now; its name, its morph and its rule stay |
-| Reset | The piece as composed again. Amber while something is not |
+| Reset | The piece as composed again. Amber while something is not, or waits for its line |
 
 **The encoders.** With Dials: **Energy**, **Space** and **Tone**, which are
 this visit's and no undo step, then **Go on** (Now, Beat, Bar, 4 bars),
