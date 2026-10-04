@@ -9,6 +9,7 @@ import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { CHAINS, PRESETS } from '@/audio/factory'
 import { loadPacks, PACKS, packPresets } from '@/audio/factory-packs'
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { MADE_LIBRARY_KEY } from '@/pages/live/made-library'
 
@@ -316,12 +317,12 @@ describe('list_patches', () => {
 })
 
 describe('list_packs', () => {
-  it('lists every pack with what it is and how many presets it holds, and the factory presets beside them', async () => {
+  it('lists every pack with what it is and how many presets and sounds it holds, and the factory ones beside them', async () => {
     const listed = await ok(createTestHost(), 'list_packs')
     expect(listed.packs).toEqual(
-      PACKS.map((pack) => ({ pack: pack.id, name: pack.name, description: pack.description, presets: pack.count })),
+      PACKS.map((pack) => ({ pack: pack.id, name: pack.name, description: pack.description, presets: pack.count, sounds: pack.sounds })),
     )
-    expect(listed.factory).toEqual({ pack: 'factory', name: 'Factory', presets: PRESETS.length })
+    expect(listed.factory).toEqual({ pack: 'factory', name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length })
     expect(listed.packs.reduce((sum: number, pack: Result) => sum + pack.presets, 0)).toBe(packPresets().length)
   })
 

@@ -16,6 +16,7 @@ import {
   compactJob,
   renderJobKey,
   runRenderJob,
+  soundJob,
   stampOf,
   type RenderJob,
 } from './render-jobs'
@@ -77,6 +78,22 @@ describe('renderJobKey', () => {
     expect(renderJobKey({ kind: 'sound', soundId, transpose: -3 })).not.toBe(
       renderJobKey({ kind: 'sound', soundId, transpose: 3 }),
     )
+  })
+
+  it('names a sound of the bank by its id as it always did, and a pack\u2019s sound by the recipe its job brings', () => {
+    const [bank] = FACTORY_SOUNDS
+    // The bank's job is what it was before there were packs: nobody's kept renders go by another name.
+    expect(soundJob(bank, 2)).toEqual({ kind: 'sound', soundId: bank.id, transpose: 2 })
+    const packed = { ...bank, id: 'some-pack-test-1', number: 1001, pack: 'some-pack' }
+    const job = soundJob(packed, 2)
+    expect(job.sound).toBe(packed)
+    expect(renderJobKey(job)).toMatch(/^sound:some-pack-test-1:.+:2$/)
+    expect(renderJobKey(job)).not.toBe(renderJobKey(soundJob(bank, 2)))
+    expect(renderJobKey(soundJob(packed, 3))).not.toBe(renderJobKey(job))
+    // The recipe is what is named: another recipe under the same id is another render.
+    expect(renderJobKey(soundJob({ ...packed, durationSec: packed.durationSec + 1 }, 2))).not.toBe(renderJobKey(job))
+    // Without its recipe nothing here knows it: it has no name, and is not rendered.
+    expect(renderJobKey({ kind: 'sound', soundId: packed.id })).toBeNull()
   })
 
   it('names a preset by its patch and by what its sample instrument plays', () => {
@@ -184,6 +201,12 @@ describe('runRenderJob', () => {
     expect(dry.channels[0].length).toBe(TRIAL_SECONDS * 48000)
     expect(dry.channels[0][12345]).toBeCloseTo(fed[12345], 5)
     expect(dry.channels[0][48000 + 12345]).toBe(0)
+  })
+
+  it('renders a pack\u2019s sound from the recipe the job brings, where nothing knows the packs', async () => {
+    const packed = { ...shortest, id: 'some-pack-test-1', number: 1001, pack: 'some-pack' }
+    const [job, direct] = await Promise.all([runRenderJob(soundJob(packed, 0), context), renderSound(shortest, context)])
+    expect(job.channels[0]).toEqual(direct.channels[0])
   })
 
   it('fails for a sound the library does not have', async () => {

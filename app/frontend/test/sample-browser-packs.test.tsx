@@ -1,0 +1,284 @@
+// @vitest-environment jsdom
+//
+// The Factory tab of the browser's samples once there are packs of sounds:
+// the Pack bar that narrows the list to one pack, a list of thousands drawn a
+// part at a time, and rows that are not drawn over for nothing and still act
+// on the pane as it is.
+//
+// The packs and their sounds here are the test's own: what the library's
+// packs hold is the library's to change.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { SoundKind } from '@kieranklaassen/live-mix'
+import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
+import { findInfo } from '@kieranklaassen/live-mix/react'
+
+import { ROWS_AT_A_TIME } from '@/pages/live/patch-browser'
+import SampleBrowser, { type FactorySampleItem } from '@/pages/live/sample-browser'
+import { ALL_SOUND_PACKS, BANK_ONLY, SOUND_PACK_STORAGE_KEY, inSoundPack, storedSoundPack } from '@/pages/live/sound-pack-bar'
+
+import { undescribedControls } from './info-coverage'
+
+vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
+
+afterEach(cleanup)
+beforeEach(() => window.localStorage.clear())
+
+const KINDS: SoundKind[] = ['drone', 'pad', 'texture', 'oneshot', 'melodic']
+
+const HARBOUR: FactoryPack = { id: 'harbour', name: 'Harbour at Night', description: 'Horns far off, rope and slow water.', count: 100, sounds: 500 }
+const ATTIC: FactoryPack = { id: 'attic', name: 'Attic Tapes', description: 'Dust, hiss and a piano two rooms away.', count: 100, sounds: 4 }
+const PACKS = [HARBOUR, ATTIC]
+
+const sound = (number: number, name: string, kind: SoundKind, pack?: string): FactorySampleItem => ({
+  id: 1_000_000_000 + number,
+  name,
+  url: `factory:test-${number}`,
+  kind,
+  durationSec: 8 + (number % 5),
+  description: `${name}: as it sounds.`,
+  ...(pack === undefined ? {} : { pack }),
+})
+
+const BANK = Array.from({ length: 6 }, (_, n) => sound(101 + n, `Bank sound ${n + 1}`, KINDS[n % KINDS.length]))
+const OF_HARBOUR = Array.from({ length: HARBOUR.sounds }, (_, n) => sound(1001 + n, `Quay ${n + 1}`, n < 250 ? 'drone' : 'pad', HARBOUR.id))
+const OF_ATTIC = Array.from({ length: ATTIC.sounds }, (_, n) => sound(2001 + n, `Rafter ${n + 1}`, 'texture', ATTIC.id))
+const EVERY = [...BANK, ...OF_HARBOUR, ...OF_ATTIC]
+
+type Props = ComponentProps<typeof SampleBrowser>
+
+function propsOf(overrides: Partial<Props> = {}) {
+  return {
+    samples: [],
+    factorySamples: EVERY,
+    soundPacks: PACKS,
+    onFetchSoundPacks: vi.fn(() => Promise.resolve()),
+    localSamples: [],
+    localFolderName: null,
+    enabled: true,
+    playingSampleId: null,
+    onPlay: vi.fn<Props['onPlay']>(),
+    onStop: vi.fn<Props['onStop']>(),
+    onLocalSamplesChange: vi.fn<Props['onLocalSamplesChange']>(),
+    brushSampleId: null,
+    onPickBrush: vi.fn<Props['onPickBrush']>(),
+    brushColours: new Map<number, number>(),
+    sampleInfo: new Map(),
+    ...overrides,
+  } satisfies Props
+}
+
+function show(overrides: Partial<Props> = {}) {
+  const props = propsOf(overrides)
+  const view = render(<SampleBrowser {...props} />)
+  return { props, ...view }
+}
+
+const rows = () => screen.queryAllByTestId('sample-row')
+const names = () => rows().map((row) => row.querySelector('.truncate')!.textContent)
+const bar = () => screen.getByTestId('sound-pack') as HTMLSelectElement
+const choose = (pack: string) => fireEvent.change(bar(), { target: { value: pack } })
+const count = () => screen.getByTestId('sample-count').textContent
+
+describe('the Pack bar of the Factory tab', () => {
+  it('offers every pack, the bank alone and each pack that has sounds, with how many each holds', () => {
+    const { container } = show()
+    expect([...bar().options].map((option) => [option.value, option.textContent])).toEqual([
+      [ALL_SOUND_PACKS, `All packs · ${EVERY.length}`],
+      [BANK_ONLY, `Factory · ${BANK.length}`],
+      [HARBOUR.id, `${HARBOUR.name} · ${HARBOUR.sounds}`],
+      [ATTIC.id, `${ATTIC.name} · ${ATTIC.sounds}`],
+    ])
+    expect(bar().value).toBe(ALL_SOUND_PACKS)
+    expect(findInfo(bar(), document.body)?.entry.text).toContain(`${EVERY.length} in all`)
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('narrows the list to one pack and says what the pack is, or to the bank alone', () => {
+    const { container } = show()
+    choose(ATTIC.id)
+    expect(names()).toEqual(OF_ATTIC.map((item) => item.name))
+    expect(screen.getByTestId('sample-filter').getAttribute('placeholder')).toBe('Search 4 samples')
+    expect(screen.getByTestId('sound-pack-note').textContent).toBe(ATTIC.description)
+    expect(findInfo(bar(), document.body)?.entry.text).toContain(ATTIC.name)
+    expect(undescribedControls(container)).toEqual([])
+
+    choose(BANK_ONLY)
+    expect(names().sort()).toEqual(BANK.map((item) => item.name).sort())
+    expect(screen.queryByTestId('sound-pack-note')).toBeNull()
+
+    choose(ALL_SOUND_PACKS)
+    expect(screen.getByTestId('sample-filter').getAttribute('placeholder')).toBe(`Search ${EVERY.length} samples`)
+  })
+
+  it('remembers the pack for the next visit, and goes back to every pack when that one has no sounds any more', () => {
+    const first = show()
+    choose(ATTIC.id)
+    expect(window.localStorage.getItem(SOUND_PACK_STORAGE_KEY)).toBe(ATTIC.id)
+    first.unmount()
+
+    const second = show()
+    expect(bar().value).toBe(ATTIC.id)
+    expect(rows()).toHaveLength(ATTIC.sounds)
+    second.unmount()
+
+    expect(storedSoundPack([HARBOUR])).toBe(ALL_SOUND_PACKS)
+    window.localStorage.setItem(SOUND_PACK_STORAGE_KEY, BANK_ONLY)
+    expect(storedSoundPack(PACKS)).toBe(BANK_ONLY)
+    // All packs is what a list starts on: nothing is kept for it.
+    show()
+    choose(ALL_SOUND_PACKS)
+    expect(window.localStorage.getItem(SOUND_PACK_STORAGE_KEY)).toBeNull()
+  })
+
+  it('is not there where no pack has sounds: the tab is as it was', () => {
+    show({ soundPacks: [], factorySamples: BANK })
+    expect(screen.queryByTestId('sound-packs')).toBeNull()
+    expect(rows()).toHaveLength(BANK.length)
+    expect(storedSoundPack([])).toBe(ALL_SOUND_PACKS)
+  })
+
+  it('is on the Factory tab alone', () => {
+    show({ madeSamples: [] })
+    expect(screen.getByTestId('sound-packs')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('browser-tab-made'))
+    expect(screen.queryByTestId('sound-packs')).toBeNull()
+    fireEvent.click(screen.getByTestId('browser-tab-library'))
+    expect(screen.queryByTestId('sound-packs')).toBeNull()
+  })
+
+  it('says the packs are being fetched until their sounds are here, asks for them, and offers to ask again after a failure', async () => {
+    const waiting = show({ factorySamples: BANK })
+    expect(waiting.props.onFetchSoundPacks).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('sound-packs-waiting').textContent).toBe('Fetching the packs…')
+    // The bank is listed meanwhile; inside a pack there is nothing yet, and the list says so.
+    expect(rows()).toHaveLength(BANK.length)
+    choose(ATTIC.id)
+    expect(rows()).toHaveLength(0)
+    expect(screen.getByTestId('sample-keys').textContent).toContain('Not here yet.')
+    expect(undescribedControls(waiting.container)).toEqual([])
+    // With the bank alone nothing is waited for.
+    choose(BANK_ONLY)
+    expect(screen.queryByTestId('sound-packs-waiting')).toBeNull()
+    // They arrive: the page hands the list their sounds.
+    choose(ATTIC.id)
+    waiting.rerender(<SampleBrowser {...propsOf()} />)
+    expect(screen.queryByTestId('sound-packs-waiting')).toBeNull()
+    expect(rows()).toHaveLength(ATTIC.sounds)
+    waiting.unmount()
+
+    const fetch = vi.fn(() => Promise.reject(new Error('offline')))
+    const failed = show({ factorySamples: BANK, onFetchSoundPacks: fetch })
+    const retry = await screen.findByTestId('sound-packs-retry')
+    expect(retry.textContent).toBe('The packs did not arrive. Press to fetch them again.')
+    expect(undescribedControls(failed.container)).toEqual([])
+    fireEvent.click(retry)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not ask for the packs again once their sounds are listed', () => {
+    const { props } = show()
+    expect(props.onFetchSoundPacks).not.toHaveBeenCalled()
+  })
+})
+
+describe('a pack’s sounds in the list', () => {
+  it('are found by the name of their pack, and the foot says which pack the brush is from', () => {
+    const picked = OF_ATTIC[1]
+    show({ brushSampleId: picked.id })
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'attic' } })
+    expect(names()).toEqual(OF_ATTIC.map((item) => item.name))
+    const foot = screen.getByTestId('sample-footer')
+    expect(foot.textContent).toContain(picked.name)
+    expect(foot.textContent).toContain(ATTIC.name)
+    // Inside the pack every row is from it: the foot need not say so.
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: '' } })
+    choose(ATTIC.id)
+    expect(screen.getByTestId('sample-footer').textContent).not.toContain(ATTIC.name)
+  })
+
+  it('are counted whole and drawn a part at a time: the first rows, and more on a press', () => {
+    const { container } = show()
+    expect(screen.getByTestId('sample-filter').getAttribute('placeholder')).toBe(`Search ${EVERY.length} samples`)
+    expect(rows()).toHaveLength(ROWS_AT_A_TIME)
+    const rest = screen.getByTestId('sample-rest')
+    expect(rest.textContent).toContain(`${EVERY.length - ROWS_AT_A_TIME} more below`)
+    expect(undescribedControls(container)).toEqual([])
+    // The kinds the drawn rows have not reached wait with them: no header stands over nothing.
+    const groups = () => screen.getAllByTestId('sample-group').map((header) => header.closest('section')!.dataset.group)
+    expect(groups()).toEqual(['drone'])
+    fireEvent.click(rest)
+    expect(rows()).toHaveLength(ROWS_AT_A_TIME * 2)
+    expect(groups()).toEqual(['drone', 'pad'])
+    fireEvent.click(screen.getByTestId('sample-rest'))
+    expect(rows()).toHaveLength(EVERY.length)
+    expect(screen.queryByTestId('sample-rest')).toBeNull()
+    expect(groups()).toEqual(['drone', 'pad', 'texture', 'oneshot', 'melodic'])
+  })
+
+  it('start from the first rows again when the search or the pack changes', () => {
+    show()
+    fireEvent.click(screen.getByTestId('sample-rest'))
+    expect(rows()).toHaveLength(ROWS_AT_A_TIME * 2)
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'quay' } })
+    // A search is one list, best match first.
+    expect(count()).toBe(`${HARBOUR.sounds} of ${EVERY.length}`)
+    expect(rows()).toHaveLength(ROWS_AT_A_TIME)
+    expect(screen.getByTestId('sample-rest').textContent).toContain(`${HARBOUR.sounds - ROWS_AT_A_TIME} more below`)
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: '' } })
+    choose(HARBOUR.id)
+    expect(rows()).toHaveLength(ROWS_AT_A_TIME)
+  })
+
+  it('walk with the arrow keys over the rows that are drawn', () => {
+    const { props } = show({ brushSampleId: null })
+    choose(ATTIC.id)
+    fireEvent.keyDown(screen.getByTestId('sample-keys'), { key: 'ArrowDown' })
+    expect(props.onPickBrush).toHaveBeenLastCalledWith(OF_ATTIC[0])
+  })
+})
+
+describe('a factory row', () => {
+  it('is drawn again when what it shows changes: playing, the brush, its star', () => {
+    const view = show({ factorySamples: OF_ATTIC, soundPacks: [ATTIC] })
+    const row = () => rows()[0]
+    expect(within(row()).getByTestId('sample-play').getAttribute('aria-label')).toBe('Play')
+    view.rerender(<SampleBrowser {...propsOf({ factorySamples: OF_ATTIC, soundPacks: [ATTIC], playingSampleId: OF_ATTIC[0].id })} />)
+    expect(within(row()).getByTestId('sample-play').getAttribute('aria-label')).toBe('Stop')
+    view.rerender(<SampleBrowser {...propsOf({ factorySamples: OF_ATTIC, soundPacks: [ATTIC], brushSampleId: OF_ATTIC[0].id })} />)
+    expect(row().getAttribute('aria-current')).toBe('true')
+    expect(rows()[1].getAttribute('aria-current')).toBeNull()
+    fireEvent.click(within(rows()[1]).getByTestId('sample-star'))
+    expect(within(rows()[1]).getByTestId('sample-star').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('acts on the pane as it is now, though the row itself was not drawn again', () => {
+    const before = propsOf({ factorySamples: OF_ATTIC, soundPacks: [ATTIC] })
+    const view = render(<SampleBrowser {...before} />)
+    // The page hands the pane new functions with every draw of its own; nothing a row shows has changed.
+    const after = propsOf({ factorySamples: OF_ATTIC, soundPacks: [ATTIC] })
+    view.rerender(<SampleBrowser {...after} />)
+    fireEvent.click(within(rows()[2]).getByTestId('sample-play'))
+    expect(after.onPlay).toHaveBeenCalledWith(OF_ATTIC[2])
+    expect(before.onPlay).not.toHaveBeenCalled()
+    fireEvent.click(rows()[3])
+    expect(after.onPickBrush).toHaveBeenCalledWith(OF_ATTIC[3])
+    expect(before.onPickBrush).not.toHaveBeenCalled()
+  })
+})
+
+describe('inSoundPack', () => {
+  it('leaves every sound, the ones of no pack, or the ones of one pack', () => {
+    const packOf = (item: FactorySampleItem) => item.pack
+    expect(inSoundPack(EVERY, ALL_SOUND_PACKS, packOf)).toBe(EVERY)
+    expect(inSoundPack(EVERY, BANK_ONLY, packOf)).toEqual(BANK)
+    expect(inSoundPack(EVERY, ATTIC.id, packOf)).toEqual(OF_ATTIC)
+    expect(inSoundPack(EVERY, 'no-such-pack', packOf)).toEqual([])
+  })
+})

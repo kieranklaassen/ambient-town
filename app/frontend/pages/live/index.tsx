@@ -49,6 +49,8 @@ import {
 } from '@/audio/passes'
 import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
 import { loadPacks } from '@/audio/factory-packs'
+import { factorySample, loadSoundPacks } from '@/audio/factory-sounds'
+import { soundJob } from '@/audio/render-jobs'
 import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
@@ -558,9 +560,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // A factory sound that follows the key is rendered where every other is: off the page's thread, and kept.
     sampleLoadingRef.current
       ?.renders()
-      ?.audio({ kind: 'sound', soundId: sound.id, transpose: shift }, 'now', signal),
+      ?.audio(soundJob(sound, shift), 'now', signal),
   )
   const factoryItems = generate.factoryItems
+  const bankItems = generate.bankItems
   // An agent that is not in the app at all comes in over the local bridge.
   const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
   // Where the sound goes out and the buffer its device is asked for: this machine's, not the piece's.
@@ -630,11 +633,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   )
   const [brushRows, setBrushRows] = useState(DEFAULT_STROKE_ROWS)
   // The hand: five sounds to draw with in focus mode, dealt by lot from the
-  // sounds the page makes itself. Every other sound is listed with no kind:
-  // it is never dealt, and stays in a slot an agent put it in.
+  // sounds the page makes itself and has ready: the bank's and the made ones.
+  // Every other sound is listed with no kind: it is never dealt, and stays in
+  // a slot an agent put it in. The packs' sounds are among those, since one
+  // is rendered only when it is asked for and a deal should play at once.
   const handSounds: readonly HandSound[] = useMemo(
     () => [
-      ...[...factoryItems, ...madeSamples].map(({ id, name, url, kind, durationSec, description }) => ({
+      ...[...bankItems, ...madeSamples].map(({ id, name, url, kind, durationSec, description }) => ({
         id,
         name,
         url,
@@ -642,9 +647,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         durationSec,
         description,
       })),
-      ...[...samples, ...localSamples, ...takes.takes].map(({ id, name, url }) => ({ id, name, url, kind: null })),
+      ...[...factoryItems.slice(bankItems.length), ...samples, ...localSamples, ...takes.takes].map(
+        ({ id, name, url }) => ({ id, name, url, kind: null }),
+      ),
     ],
-    [factoryItems, madeSamples, samples, localSamples, takes.takes],
+    [bankItems, factoryItems, madeSamples, samples, localSamples, takes.takes],
   )
   const [hand] = useState(() => {
     const dealt = new Hand(browserStorage())
@@ -1773,10 +1780,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   sampleLoadingRef.current = sampleLoading
   const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
 
-  // The packs' presets are a script of their own (factory-packs.ts): fetched
-  // once the page is up, so the Presets list has them before it is opened.
+  // The packs' presets and their sounds are scripts of their own
+  // (factory-packs.ts, factory-sounds.ts): fetched once the page is up, so the
+  // Presets list and the Factory tab have them before they are opened.
   useEffect(() => {
-    const fetch = () => void loadPacks().catch(() => undefined)
+    const fetch = () => {
+      void loadPacks().catch(() => undefined)
+      void loadSoundPacks().catch(() => undefined)
+    }
     if (typeof requestIdleCallback === 'function') {
       const id = requestIdleCallback(fetch, { timeout: 2000 })
       return () => cancelIdleCallback(id)
@@ -1792,7 +1803,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     {
       sample: (key, urgency) => {
         const sample = library.get(Number(key))
-        if (sample) preloadSample(sample.id, sample.url, urgency)
+        // A pack's sound is made ready when the pointer or the arrow keys reach it, not for being on
+        // screen: there are thousands, and every one made ready is rendered and kept.
+        if (!sample || (urgency === 'idle' && factorySample(sample.id)?.sound.pack !== undefined)) return
+        preloadSample(sample.id, sample.url, urgency)
       },
       preset: (key, urgency) => {
         const preset = presetById(key) ?? madeLibrary.presets.find((made) => made.id === key)

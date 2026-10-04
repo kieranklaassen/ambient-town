@@ -31,8 +31,13 @@ export interface JobAudio {
 }
 
 export type RenderJob =
-  /** A factory sound in full, `transpose` semitones from the bank's own key (the key of the piece; 0 when left out). */
-  | { kind: 'sound'; soundId: string; transpose?: number }
+  /**
+   * A factory sound in full, `transpose` semitones from the bank's own key
+   * (the key of the piece; 0 when left out). A sound of the bank goes by its
+   * id alone. A pack's sound brings its recipe as `sound`: the packs are a
+   * script of their own that a render worker never fetches (see `soundJob`).
+   */
+  | { kind: 'sound'; soundId: string; transpose?: number; sound?: FactorySound }
   /** Eight seconds of a preset; `sample` is what a sample instrument plays. */
   | { kind: 'preset'; patch: PresetPatch; sample?: JobAudio }
   /** Eight seconds of a chain, on `input` or on the library's dry electric piano. */
@@ -47,6 +52,23 @@ export type RenderJob =
   | { kind: 'trial'; patch: Patch; feed?: JobAudio }
 
 const soundsById = new Map(FACTORY_SOUNDS.map((sound) => [sound.id, sound]))
+
+/** The sound a job renders: the recipe it brings, else the bank's sound of that id. */
+function soundOf(job: Extract<RenderJob, { kind: 'sound' }>): FactorySound | undefined {
+  return job.sound ?? soundsById.get(job.soundId)
+}
+
+/**
+ * The job that renders a factory sound `transpose` semitones from the bank's
+ * own key. A sound of a pack takes its recipe along, so the job can be keyed
+ * and run where the packs have not been fetched; a sound of the bank is found
+ * by its id wherever the job goes, and its key is what it always was.
+ */
+export function soundJob(sound: FactorySound, transpose: number): Extract<RenderJob, { kind: 'sound' }> {
+  return soundsById.has(sound.id)
+    ? { kind: 'sound', soundId: sound.id, transpose }
+    : { kind: 'sound', soundId: sound.id, transpose, sound }
+}
 
 /** A short stamp of anything that can be written as JSON: two values with the same stamp are taken to be the same. */
 export function stampOf(value: unknown): string {
@@ -90,7 +112,7 @@ function trialStamp(patch: Patch): string {
 export function renderJobKey(job: RenderJob): string | null {
   switch (job.kind) {
     case 'sound': {
-      const sound = soundsById.get(job.soundId)
+      const sound = soundOf(job)
       return sound ? `sound:${sound.id}:${soundStamp(sound)}:${job.transpose ?? 0}` : null
     }
     case 'preset':
@@ -112,7 +134,7 @@ export function renderJobKey(job: RenderJob): string | null {
 export function runRenderJob(job: RenderJob, context: FactoryRenderContext): Promise<PlanarAudio> {
   switch (job.kind) {
     case 'sound': {
-      const sound = soundsById.get(job.soundId)
+      const sound = soundOf(job)
       if (!sound) return Promise.reject(new Error(`There is no factory sound "${job.soundId}".`))
       return renderSound(sound, context, job.transpose ?? 0)
     }

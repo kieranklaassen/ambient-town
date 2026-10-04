@@ -4,6 +4,8 @@ import {
   FACTORY_CHAIN_CATEGORIES,
   FACTORY_PRESET_CATEGORIES,
   transposeFactorySound,
+  transposeWords,
+  type FactorySound,
 } from '@kieranklaassen/live-mix/dsp'
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
@@ -16,7 +18,7 @@ import {
   type PresetPatch,
 } from '@/audio/factory'
 import { PACKS, PACK_PRESET_COUNT, loadPacks, packById } from '@/audio/factory-packs'
-import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
 import type { PreviewModeProps } from './browser-list'
 import PatchBrowser, { type PatchContext, type PatchRow } from './patch-browser'
@@ -56,6 +58,29 @@ export function factorySampleItems(shift: number): readonly FactorySampleItem[] 
       description: moved.description,
     }
   })
+}
+
+/** What a factory sound is called `shift` semitones from the bank's own key. */
+export function factorySoundName(sound: FactorySound, shift: number): string {
+  return shift !== 0 && sound.words ? transposeWords(sound.words.name, shift) : sound.name
+}
+
+/**
+ * The packs' sounds as the Samples tab lists them when the piece is `shift`
+ * semitones from the bank's own key, each with the pack it is from. There are
+ * thousands, so only their words are moved here; the notes and devices of one
+ * move when it is rendered.
+ */
+export function packSampleItems(samples: readonly FactorySample[], shift: number): readonly FactorySampleItem[] {
+  return samples.map(({ id, url, sound }) => ({
+    id,
+    name: factorySoundName(sound, shift),
+    url,
+    kind: sound.kind,
+    durationSec: sound.durationSec,
+    description: shift !== 0 && sound.words ? transposeWords(sound.words.description, shift) : sound.description,
+    pack: sound.pack,
+  }))
 }
 
 const CATEGORY_LABELS = new Map(

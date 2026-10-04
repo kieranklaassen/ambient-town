@@ -1,0 +1,128 @@
+// The Pack bar of the Factory tab: which factory sounds the list holds.
+// Every pack that has sounds, the bank's own hundred, or one pack. It is the
+// Presets list's Pack bar (factory-browser.tsx) for sounds, and keeps its
+// own choice.
+
+import { useEffect, useState } from 'react'
+
+import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
+import { infoProps } from '@kieranklaassen/live-mix/react'
+
+/** Which factory sounds the list holds: every one, the bank's own, or one pack's by its id. */
+export type SoundPackChoice = string
+export const ALL_SOUND_PACKS: SoundPackChoice = 'all'
+export const BANK_ONLY: SoundPackChoice = 'factory'
+export const SOUND_PACK_STORAGE_KEY = 'ambient-live.sound-pack'
+
+/** The pack chosen on the last visit, if it is still one that has sounds. */
+export function storedSoundPack(packs: readonly FactoryPack[]): SoundPackChoice {
+  if (packs.length === 0) return ALL_SOUND_PACKS
+  try {
+    const stored = localStorage.getItem(SOUND_PACK_STORAGE_KEY)
+    if (stored === BANK_ONLY || (stored !== null && packs.some((pack) => pack.id === stored))) return stored
+  } catch {
+    // Storage blocked: the list starts on every pack.
+  }
+  return ALL_SOUND_PACKS
+}
+
+export function keepSoundPack(choice: SoundPackChoice): void {
+  try {
+    if (choice === ALL_SOUND_PACKS) localStorage.removeItem(SOUND_PACK_STORAGE_KEY)
+    else localStorage.setItem(SOUND_PACK_STORAGE_KEY, choice)
+  } catch {
+    // Storage blocked: the choice lasts as long as the page.
+  }
+}
+
+/** The sounds of a list that the choice leaves: `packOf` says which pack one is from, if any. */
+export function inSoundPack<T>(sounds: readonly T[], choice: SoundPackChoice, packOf: (sound: T) => string | undefined): readonly T[] {
+  if (choice === ALL_SOUND_PACKS) return sounds
+  return sounds.filter((sound) => (choice === BANK_ONLY ? packOf(sound) === undefined : packOf(sound) === choice))
+}
+
+interface SoundPackBarProps {
+  /** The packs that have sounds. */
+  packs: readonly FactoryPack[]
+  value: SoundPackChoice
+  onChange: (choice: SoundPackChoice) => void
+  /** How many sounds the bank itself has. */
+  bankCount: number
+  /** The packs' sounds are not here yet. */
+  waiting: boolean
+  /** Fetches the packs' sounds: asked when the bar shows before they have arrived, and again by a press after a fetch that failed. */
+  onFetch: () => Promise<unknown>
+}
+
+export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFetch }: SoundPackBarProps) {
+  const [failed, setFailed] = useState(false)
+  const fetch = () => {
+    setFailed(false)
+    onFetch().catch(() => setFailed(true))
+  }
+  // The packs are fetched when the page is up (index.tsx); a list that opens before that, or after a fetch that failed, asks again.
+  useEffect(() => {
+    if (waiting) fetch()
+  }, [])
+  const chosen = packs.find((pack) => pack.id === value)
+  const packCount = packs.reduce((sum, pack) => sum + pack.sounds, 0)
+  return (
+    <div className="shrink-0 border-b border-al-border" data-testid="sound-packs" data-pack={value}>
+      <div className="al-bar flex h-5 items-stretch text-[10px]" title="Which factory sounds the list holds: every pack, the factory bank, or one pack">
+        <span className="flex w-10 shrink-0 items-center border-r border-al-border px-1.5 text-al-muted">Pack</span>
+        <select
+          aria-label="Pack"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className="al-field min-w-0 flex-1"
+          data-testid="sound-pack"
+          {...infoProps(
+            'Pack',
+            chosen
+              ? `The list holds the ${chosen.sounds} sounds of ${chosen.name}: ${chosen.description} All packs shows every factory sound again.`
+              : value === BANK_ONLY
+                ? `The list holds the ${bankCount} sounds of the factory bank alone, which are made ready when the page starts. All packs adds the packs, a hundred sounds each.`
+                : `Which factory sounds the list holds. A pack is a hundred sounds played on its own presets, so they share one idea of sound; ${packs.length === 1 ? 'one pack has' : `${packs.length} packs have`} sounds. All packs shows them with the factory bank, ${bankCount + packCount} in all. A pack's sound is rendered the first time it is played or painted with, and kept.`,
+          )}
+        >
+          <option value={ALL_SOUND_PACKS}>All packs · {bankCount + packCount}</option>
+          <option value={BANK_ONLY}>Factory · {bankCount}</option>
+          {packs.map(({ id, name, sounds }) => (
+            <option key={id} value={id}>
+              {name} · {sounds}
+            </option>
+          ))}
+        </select>
+      </div>
+      {chosen && (
+        <p
+          className="border-t border-al-line px-1.5 py-0.5 text-[10px] leading-4 text-al-muted"
+          title={chosen.description}
+          data-testid="sound-pack-note"
+          {...infoProps(chosen.name, `What this pack is: ${chosen.description}`)}
+        >
+          <span className="line-clamp-3">{chosen.description}</span>
+        </p>
+      )}
+      {waiting && value !== BANK_ONLY && (
+        <p className="flex h-5 items-center border-t border-al-line text-[10px] text-al-dim" data-testid="sound-packs-waiting">
+          {failed ? (
+            <button
+              type="button"
+              onClick={fetch}
+              className="al-cell h-full min-w-0 flex-1 justify-start border-r-0 px-1.5 text-left"
+              data-testid="sound-packs-retry"
+              {...infoProps('Fetch the packs', 'The sounds of the packs did not arrive, as when the page is offline. A press fetches them again. The factory bank is here meanwhile.')}
+            >
+              <span className="truncate">The packs did not arrive. Press to fetch them again.</span>
+            </button>
+          ) : (
+            <span className="truncate px-1.5" {...infoProps('Fetching the packs', 'The sounds of the packs are fetched once the page is up, and kept from then on. The factory bank is here meanwhile.')}>
+              Fetching the packs…
+            </span>
+          )}
+        </p>
+      )}
+    </div>
+  )
+}

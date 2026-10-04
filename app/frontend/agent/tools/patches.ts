@@ -14,6 +14,7 @@ import {
 import { withCurrentPatchIds } from '@/audio/device-ids'
 import { PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
 import { PACKS, packById } from '@/audio/factory-packs'
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { checkPatch, playsSample } from '@/audio/made-render'
 import {
   DRY_CHAIN,
@@ -294,24 +295,25 @@ export const patchTools: AgentTool[] = [
   },
   {
     name: 'list_packs',
-    title: 'List the preset packs',
+    title: 'List the packs',
     description:
-      'The packs of instrument presets: each a hundred presets across every instrument that share one idea of sound, with its id, its name, a line on what it is and how many presets it holds. The Pack bar of the Presets list. list_patches with pack reads one pack\'s presets.',
+      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets. Each has its id, its name, a line on what it is and how many presets and sounds it holds. The Pack bars of the Presets list and of the Factory sounds. list_patches with pack reads one pack\'s presets, list_sounds with pack its sounds.',
     area: 'patches',
     input: object({}),
     readOnly: true,
     run: (_args: Record<string, never>, host) => {
       const loaded = new Set(allPatches(host).flatMap((entry) => (entry.type === 'preset' && entry.pack ? [entry.pack] : [])))
       return {
-        packs: PACKS.map(({ id, name, description, count }) => ({
+        packs: PACKS.map(({ id, name, description, count, sounds }) => ({
           pack: id,
           name,
           description,
           presets: count,
+          sounds,
           // False only when the packs could not be fetched (the page is offline): list_patches then has none of its presets.
           ...(loaded.has(id) ? {} : { fetched: false }),
         })),
-        factory: { pack: FACTORY_PACK, name: 'Factory', presets: PRESETS.length },
+        factory: { pack: FACTORY_PACK, name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length },
       }
     },
   },

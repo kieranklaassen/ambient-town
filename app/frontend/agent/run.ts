@@ -7,6 +7,7 @@
 import { validateSchema } from '@kieranklaassen/live-mix'
 
 import { loadPacks } from '@/audio/factory-packs'
+import { loadSoundPacks, soundPacksArrived } from '@/audio/factory-sounds'
 
 import type { AgentHost } from './host'
 import { ToolError, type AgentTool, type ToolCaller, type ToolContext, type ToolOutcome } from './tool'
@@ -88,8 +89,11 @@ async function attempt(
     return { ok: false, error: `Those arguments do not fit ${name}: ${detail}.` }
   }
   if (tool.needsAudio && !host.engine()) return { ok: false, error: AUDIO_OFF }
-  // A call may name a preset of a pack, and those are fetched after the page is up: they are here before a tool runs. Offline they are not, and the tools go by the factory presets alone.
-  await loadPacks().catch(() => undefined)
+  // A call may name a preset or a sound of a pack, and those are fetched after the page is up: they are here before a tool runs. Offline they are not, and the tools go by the factory presets and the factory bank alone.
+  const soundsLate = !soundPacksArrived()
+  await Promise.all([loadPacks().catch(() => undefined), loadSoundPacks().catch(() => undefined)])
+  // The page lists the packs' sounds once it has drawn with them: a call that had to fetch them gives it that moment.
+  if (soundsLate && soundPacksArrived()) await new Promise((resolve) => setTimeout(resolve, 0))
   try {
     return { ok: true, result: plain(await tool.run(input, host, context)) }
   } catch (error) {
