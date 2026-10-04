@@ -538,7 +538,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const sketchFill = useSketchFill({ sketches, agent: agent.window, host: agent.host, loopSec: LOOP_LENGTH_SEC })
   // Find's way to the agent: what is typed there and is no command's name goes to it, whether its
   // window shows or not, and the status bar says what came of it.
-  const findAsk = useFindAsk({ agent: agent.window, undoSteps: arrangement.undoSteps })
+  const findAsk = useFindAsk({ agent: agent.window, editMark: arrangement.editMark })
   // New sounds from the browser's Generate row, and the key of the piece as
   // the key its generated and factory sounds are in.
   // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
@@ -2274,6 +2274,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       'dropped',
       'person',
     )
+    // And what Find's line says, the agent said of the piece that is leaving.
+    findAsk.dismiss()
     // What was sketched was drawn on the piece that is leaving.
     sketchFill.drop(sketches.snapshot.open.map((sketch) => sketch.id))
     // And so was what was played and not kept: the ghosts go, and a Keep that waits keeps nothing.

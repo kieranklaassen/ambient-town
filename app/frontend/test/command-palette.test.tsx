@@ -398,6 +398,10 @@ describe('CommandPalette with a way to the agent', () => {
     expect(askRow()!.className).not.toContain('al-palette__row--open')
     press('End')
     expect(askRow()!.className).toContain('al-palette__row--open')
+    // A lit row is one Enter does: this one is marked as where the arrows are, and not lit.
+    expect(askRow()!.getAttribute('aria-selected')).toBe('true')
+    expect(askRow()!.className).toContain('al-palette__row--at')
+    expect(askRow()!.className).not.toContain('al-palette__row--on')
   })
 
   it('goes where something can be done about it when the agent is out of reach and there is such a place', () => {
@@ -410,6 +414,8 @@ describe('CommandPalette with a way to the agent', () => {
     })
     type('make everything darker')
     expect(askRow()!.getAttribute('aria-disabled')).toBeNull()
+    // Enter does something here, so the row is lit as any other.
+    expect(askRow()!.className).toContain('al-palette__row--on')
     expect(askRow()!.querySelector('.al-palette__w')?.textContent).toBe(
       'The agent has no API key yet. Agent key, in Settings, takes one.',
     )

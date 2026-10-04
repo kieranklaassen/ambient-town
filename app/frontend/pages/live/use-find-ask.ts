@@ -44,11 +44,11 @@ type Phase =
 
 interface UseFindAskOptions {
   agent: AgentWindowModel
-  /** The piece's undo history, as `Arrangement.undoSteps` has it: the line goes when the person changes the piece again. */
-  undoSteps: readonly number[]
+  /** The piece's edit mark, as `Arrangement.editMark` has it: the line goes when the person changes the piece again. */
+  editMark: number
 }
 
-export function useFindAsk({ agent, undoSteps }: UseFindAskOptions): FindAsk {
+export function useFindAsk({ agent, editMark }: UseFindAskOptions): FindAsk {
   const [phase, setPhase] = useState<Phase>({ state: 'idle' })
   // The calls the agent has made since Find handed it the words; null while Find asked for nothing.
   const run = useRef<ToolActivity[] | null>(null)
@@ -87,16 +87,15 @@ export function useFindAsk({ agent, undoSteps }: UseFindAskOptions): FindAsk {
   )
 
   // The line is about the piece as the agent left it: once the person changes the piece again, it goes.
-  const history = `${undoSteps.length}:${undoSteps[undoSteps.length - 1] ?? ''}`
-  const left = useRef<string | null>(null)
+  const left = useRef<number | null>(null)
   useEffect(() => {
     if (phase.state !== 'ended') {
       left.current = null
       return
     }
-    if (left.current === null) left.current = history
-    else if (left.current !== history) setPhase({ state: 'idle' })
-  }, [phase, history])
+    if (left.current === null) left.current = editMark
+    else if (left.current !== editMark) setPhase({ state: 'idle' })
+  }, [phase, editMark])
 
   const reach = phase.state === 'ended' && phase.first ? undoFor(phase.first) : null
   const changes = reach !== null && reach !== 'undone' ? reach.changes : null

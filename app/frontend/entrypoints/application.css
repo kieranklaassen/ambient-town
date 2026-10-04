@@ -3104,25 +3104,54 @@
   white-space: normal;
 }
 
+/* The foot is one row where the list is wide enough for it, and takes another where it is not (a phone). */
 .al-palette__foot {
-  display: flex;
   flex: none;
-  align-items: center;
-  block-size: 20px;
+  min-block-size: 20px;
   padding: 0 10px;
-  overflow: hidden;
   color: var(--lm-muted);
   font-size: 10px;
-  white-space: nowrap;
+  line-height: 20px;
 }
 
-/* The row that hands what is typed to the agent. Held, its name gives way to the reason. */
+/* The row that hands what is typed to the agent. Held, its name steps back and the reason is what is read. */
 .al-palette__row--held .al-palette__t {
-  opacity: 0.55;
+  color: var(--lm-muted);
 }
 
-.al-palette__row--held:not(.al-palette__row--on) .al-palette__w {
+/* On one line, the reason has most of the row; read whole, it has all of it. */
+.al-palette__row--held:not(.al-palette__row--open) .al-palette__w {
   max-inline-size: 70%;
+}
+
+/* Held with something Enter can do about it (the settings, for a key), it is lit as any row Enter does. */
+.al-palette__row--held.al-palette__row--on .al-palette__t {
+  color: inherit;
+  opacity: 0.75;
+}
+
+.al-palette__row--held.al-palette__row--on .al-palette__w {
+  opacity: 1;
+}
+
+/*
+  Held with nothing to do about it, it is never lit: a lit row is one Enter
+  does. Under the pointer it stays as it is, and with the arrows on it it has
+  the ground a row has under the pointer and a bar of the accent at its start,
+  with the reason in the text's own colour.
+*/
+.al-palette__row--none:hover {
+  background: transparent;
+}
+
+.al-palette__row--none.al-palette__row--at,
+.al-palette__row--none.al-palette__row--at:hover {
+  background: var(--lm-raised);
+  box-shadow: inset 2px 0 0 var(--lm-accent);
+}
+
+.al-palette__row--none.al-palette__row--at .al-palette__w {
+  color: var(--lm-text);
 }
 
 /* ---- end of Find ---- */
