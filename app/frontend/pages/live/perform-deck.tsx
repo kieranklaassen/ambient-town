@@ -828,7 +828,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
 
   return (
     <>
-      <div className="al-deck__block al-deck__form" data-testid="perform-scene-editor">
+      <div className="al-deck__block al-deck__form al-deck__scene" data-testid="perform-scene-editor">
         <h3 className="al-deck__label">Scene {number}</h3>
         <label className="al-deck__field">
           <span>Name</span>
