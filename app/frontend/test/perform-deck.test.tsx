@@ -903,7 +903,7 @@ describe('Edit', () => {
     press('edit')
     expect(pressed('edit')).toBe(true)
     expect(info('edit').text).toContain('A press on a scene picks it and does not go to it.')
-    expect(blocks()).toEqual(['Scenes', 'Scene 1', 'Sounds in this scene', 'Dials it sets', 'Then', 'Cues'])
+    expect(blocks()).toEqual(['Scenes', 'Scene 1', 'Sounds it sets', 'Dials it sets', 'Then', 'Cues'])
     expect(screen.getByText('Scenes').textContent).toBe('Scenespress to pick')
     for (const id of ['sound-11', 'pad', 'dial-energy']) expect(gone(id), id).toBe(true)
     expect(gone('cue-add')).toBe(false)
@@ -1380,7 +1380,7 @@ describe('folded', () => {
 })
 
 describe('in the shell', () => {
-  it('says when the shell is narrow, and has every cell it has in a wide one', () => {
+  it('says when the bar is narrow, and has every cell it has in a wide one', () => {
     deck({ set: { scenes: [DAWN], cues: [{ id: 'bowl', name: 'Bowl', sample: '21' }] }, narrow: true })
     expect(cell('deck').hasAttribute('data-narrow')).toBe(true)
     const cells = ['leave', 'go-bar', 'morph-2', 'follow', 'line', 'capture', 'edit', 'reset']
@@ -1391,6 +1391,37 @@ describe('in the shell', () => {
     cleanup()
     deck()
     expect(cell('deck').hasAttribute('data-narrow')).toBe(false)
+  })
+
+  it('has how moves land as a block of its own under the cues in a narrow bar, and the head is one row of cells', () => {
+    const { props } = deck({ set: { scenes: [DAWN, NIGHT] }, narrow: true })
+    expect(blocks()).toEqual(['Scenes', 'Sounds in', 'Dials', 'Cues', 'How moves land'])
+    // Out of the head, which keeps the way back, where the performance stands, Capture, Edit and Reset.
+    expect(cell('head').contains(cell('options'))).toBe(false)
+    for (const id of ['leave', 'line', 'capture', 'edit', 'reset']) expect(cell('head').contains(cell(id)), id).toBe(true)
+    expect(cell('options').querySelector('h3')?.textContent).toBe('How moves land')
+    expect(cell('options').previousElementSibling?.querySelector('h3')?.textContent).toContain('Cues')
+    for (const id of ['go-now', 'go-4-bars', 'morph-0', 'morph-8', 'follow']) {
+      expect(cell('options').contains(cell(id)), id).toBe(true)
+    }
+    // The same cells, named and working as in the head.
+    const go = within(screen.getByRole('radiogroup', { name: 'Go on' })).getAllByRole('radio')
+    expect(go.map((radio) => radio.textContent)).toEqual(['Now', 'Beat', 'Bar', '4 bars'])
+    const morph = within(screen.getByRole('radiogroup', { name: 'Morph over' })).getAllByRole('radio')
+    expect(morph.map((radio) => radio.textContent)).toEqual(['Cut', '1', '2', '4', '8'])
+    press('go-beat')
+    expect(props.onSetChange).toHaveBeenLastCalledWith(expect.objectContaining({ quantize: 'beat' }), 'Go on')
+    expect(checked('go-beat')).toBe(true)
+    press('morph-4')
+    expect(props.onSetChange).toHaveBeenLastCalledWith(expect.objectContaining({ morphBars: 4 }), 'Morph over')
+    press('follow')
+    expect(pressed('follow')).toBe(true)
+    // In Edit it stays the last block, after the scene's own and the cues.
+    press('edit')
+    expect(blocks()).toEqual(['Scenes', 'Scene 1', 'Sounds it sets', 'Dials it sets', 'Then', 'Cues', 'How moves land'])
+    // The scene's own morph and the set's are two groups, each with its name.
+    expect(screen.getAllByRole('radiogroup', { name: 'Morph over' })).toHaveLength(2)
+    expect(undescribedControls(document.body)).toEqual([])
   })
 
   it('stands on the foot of the page unless a bar is under it, and takes the place it is given', () => {

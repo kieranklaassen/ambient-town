@@ -3523,7 +3523,7 @@
   flex-direction: column;
   min-block-size: 0;
   overflow: hidden;
-  /* The head asks how wide the deck is, not the window: the info view and a narrow shell both take from it. */
+  /* The head and the blocks ask how wide the deck is, not the window: the info view and a narrow shell both take from it. */
   container: deck / inline-size;
 }
 
@@ -3555,9 +3555,9 @@
 
 /*
   Under 900px the head does not fit one row (with the info view beside the
-  bar, in a narrow window, on a phone): where the performance stands,
-  Capture, Edit and Reset keep the first row, and how moves land has a row
-  of its own under it, which scrolls sideways where even that is too narrow.
+  bar, in a small window): where the performance stands, Capture, Edit and
+  Reset keep the first row, and how moves land has a row of its own under
+  it, which scrolls sideways where even that is too narrow.
 */
 @container deck (max-width: 899px) {
   .al-deck__head {
@@ -3593,11 +3593,9 @@
   }
 }
 
-/* A narrow shell: the blocks keep a width a finger can work and the body scrolls sideways, a block at a time. */
-.al-deck[data-narrow] .al-deck__body {
-  overflow-x: auto;
-  scroll-snap-type: x proximity;
-  scrollbar-width: none;
+/* A bar under 36 cells wide: how moves land is a block of its own under the cues (`perform-deck.tsx`), so the head is its first row alone. */
+.al-deck[data-narrow] .al-deck__head {
+  block-size: 20px;
 }
 
 .al-deck .al-deck__back {
@@ -3706,9 +3704,10 @@
   flex: none;
 }
 
+/* No narrower than its label: "Cues" and the line a cue lands on. */
 .al-deck__cues {
   flex: 1 1 180px;
-  min-inline-size: 96px;
+  min-inline-size: 120px;
 }
 
 .al-deck__form {
@@ -3716,20 +3715,6 @@
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--lm-hairline) transparent;
-}
-
-/* The next block shows at the edge, so it is plain there is more to the side. */
-.al-deck[data-narrow] .al-deck__block {
-  flex-shrink: 0;
-  scroll-snap-align: start;
-}
-
-.al-deck[data-narrow] .al-deck__scenes {
-  flex-basis: min(300px, 76cqi);
-}
-
-.al-deck[data-narrow] .al-deck__sounds {
-  flex-basis: min(240px, 76cqi);
 }
 
 .al-deck__label {
@@ -4090,6 +4075,175 @@
   flex: 0 0 40px;
 }
 
+/*
+  Under a finger every cell of the deck is at least 40px tall and 40px wide.
+  The head's rows and the rows of a scene's form are two cells of the module
+  tall, and the hairline that closed a row lies over the last pixel of its
+  cells, so a cell is the whole 40.
+*/
+@media (pointer: coarse) {
+  .al-deck__head,
+  .al-deck__field,
+  .al-deck__acts {
+    position: relative;
+    block-size: 40px;
+    border-block-end: 0;
+  }
+
+  .al-deck__head::after,
+  .al-deck__field::after,
+  .al-deck__acts::after {
+    position: absolute;
+    inset: auto 0 0;
+    block-size: 1px;
+    background: var(--lm-border);
+    content: '';
+    pointer-events: none;
+  }
+
+  .al-deck__head > * {
+    block-size: 40px;
+  }
+
+  .al-deck__head > .al-cell,
+  .al-deck__row > .al-cell.al-deck__num,
+  .al-deck__field > .al-deck__row > .al-cell {
+    min-inline-size: 40px;
+  }
+
+  /* Where the performance stands has up to three lines in its two cells. */
+  .al-deck__line > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-height: 12px;
+    white-space: normal;
+  }
+
+  /*
+    With its cells 40px wide the head asks for 940px before the line has any:
+    under 1060px how moves land has its row under the first, as it has under
+    900px for a pointer.
+  */
+  @container deck (max-width: 1059px) {
+    .al-deck__head {
+      flex-wrap: wrap;
+      align-content: flex-start;
+      block-size: 80px;
+    }
+
+    .al-deck__head > .al-deck__options {
+      display: flex;
+      flex: 0 0 100%;
+      order: 1;
+      align-items: stretch;
+      block-size: 40px;
+      overflow-x: auto;
+      border-block-start: 0;
+      box-shadow: inset 0 1px 0 var(--lm-border);
+      scrollbar-width: none;
+    }
+
+    .al-deck__options > .al-deck__lab:first-child {
+      padding-inline-start: 8px;
+    }
+  }
+
+  .al-deck[data-narrow] .al-deck__head {
+    block-size: 40px;
+  }
+
+  /* A row of choices has its label over it: six cells of 40px ask for more than the row has beside a label. */
+  .al-deck__field--choice {
+    flex-wrap: wrap;
+    block-size: 60px;
+  }
+
+  .al-deck__field--choice > span:first-child {
+    flex-basis: 100%;
+    block-size: 20px;
+  }
+
+  .al-deck__field--choice > .al-deck__row {
+    flex: 0 0 100%;
+    block-size: 40px;
+  }
+
+  .al-deck__form {
+    flex-basis: 240px;
+  }
+
+  /* The cell that takes a cue away is as wide as a finger, and the cue keeps room for its name beside it. */
+  .al-deck .al-pad__x {
+    flex-basis: 40px;
+  }
+
+  .al-deck__cues .al-deck__grid {
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  }
+
+  /*
+    The three knobs stand in a row, each in a cell of 40px with the same
+    drawing in its middle, and the pad gives them the room. The kit sizes a
+    knob in its own style attribute.
+  */
+  .al-deck__xy {
+    flex-basis: 104px;
+  }
+
+  .al-deck__knobs {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .al-deck__knobs .lm-knob__control {
+    inline-size: 40px !important;
+    block-size: 40px !important;
+    padding: 6px;
+  }
+}
+
+/*
+  Under 720px the four blocks no longer fit side by side (180, 180, 224 and
+  120px, and their gaps): they stand one under another, each as tall as what
+  it holds, and the body scrolls up and down inside the bar's height. Nothing
+  of the deck is to the side there.
+*/
+@container deck (max-width: 719px) {
+  .al-deck__body {
+    flex-direction: column;
+    overflow: hidden auto;
+  }
+
+  .al-deck__block,
+  .al-deck__grid,
+  .al-deck__dialrow {
+    flex: none;
+  }
+
+  .al-deck__grid,
+  .al-deck__form {
+    overflow: visible;
+  }
+
+  /* The pad is as wide as the block has room for, and as tall as the three knobs beside it ask. */
+  .al-deck__dialrow {
+    block-size: 160px;
+  }
+
+  .al-deck__xy {
+    flex: 1 1 0;
+  }
+
+  /* Under a finger the knobs stand in a row, and the pad, which no finger scrolls from, leaves the body room to be dragged by. */
+  @media (pointer: coarse) {
+    .al-deck__dialrow {
+      block-size: 120px;
+    }
+  }
+}
+
 /* The status bar's Perform cell while something is being performed: a dot of the accent before its word. */
 .al-perform-dot {
   flex: none;
@@ -4210,6 +4364,44 @@
   line-height: 11px;
   white-space: normal;
   overflow-wrap: break-word;
+}
+
+/*
+  Under a finger on a narrow screen a cue is a cell of 40px at the least (it
+  was 24px on a phone). Five of them beside the dial, Reset and Leave ask for
+  444px: under 480px the cues have a row of their own over those, 40px tall,
+  and the bar is three rows.
+*/
+@media (pointer: coarse) {
+  .al-stage[data-compact] .al-stage__cues {
+    flex-basis: 200px;
+  }
+
+  .al-stage[data-compact] .al-stage__cues > .al-cell {
+    min-inline-size: 40px;
+  }
+
+  @container hand (width < 480px) {
+    .al-stage[data-compact] > .al-hand__acts {
+      flex-wrap: wrap;
+      row-gap: 4px;
+      block-size: auto;
+    }
+
+    .al-stage[data-compact] .al-stage__cues {
+      flex: 0 0 100%;
+      block-size: 40px;
+      margin-inline-start: 0;
+    }
+
+    .al-stage[data-compact] > .al-hand__acts > :not(.al-stage__cues) {
+      block-size: calc(36px + var(--al-foot-spare-half, 0px));
+    }
+
+    .al-stage[data-compact] .al-stage__dials {
+      margin-inline-start: 0;
+    }
+  }
 }
 
 /* A cue that was just asked for. */

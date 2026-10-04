@@ -29,6 +29,7 @@ import {
   MIN_AGENT_COLS,
   WORKSTATION_CELL,
   agentPaneFits,
+  barIsNarrow,
   isAgentPane,
   isStripView,
   layoutWorkstation,
@@ -465,6 +466,23 @@ describe('a small screen', () => {
     const tall = layoutWorkstation(phone, { browserCols: 12, deviceRows: 400 })
     expect(tall.contentRows).toBeGreaterThanOrEqual(6)
     expect(tall.headerRows + tall.contentRows + tall.deviceRows).toBe(tall.rowCount)
+  })
+
+  it('says the bottom bar is narrow by the bar\'s own width: the info view beside it takes from it', () => {
+    const panes = { browserCols: 12, deviceRows: 10 }
+    // A narrow shell: the bar is as wide as the shell, and the info view is a strip over it.
+    expect(barIsNarrow(layoutWorkstation(phone, panes))).toBe(true)
+    expect(barIsNarrow(layoutWorkstation(phone, { ...panes, infoView: true }))).toBe(true)
+    expect(barIsNarrow(layoutWorkstation(ipadShared, panes))).toBe(true)
+    // An upright iPad has the desktop shell: 41 cells for the bar alone, 29 beside the info view.
+    expect(barIsNarrow(layoutWorkstation(ipad, panes))).toBe(false)
+    expect(barIsNarrow(layoutWorkstation(ipad, { ...panes, infoView: true }))).toBe(true)
+    // On its side, and on a desktop, the bar has its 36 cells either way.
+    expect(barIsNarrow(layoutWorkstation(ipadOnItsSide, { ...panes, infoView: true }))).toBe(false)
+    expect(barIsNarrow(layoutWorkstation({ widthPx: 1280, heightPx: 800, cellPx: 20 }, { ...panes, infoView: true }))).toBe(false)
+    // The line itself: 36 cells are not narrow, 35 are.
+    expect(barIsNarrow({ colCount: NARROW_COLS + 12, infoCols: 12 })).toBe(false)
+    expect(barIsNarrow({ colCount: NARROW_COLS + 11, infoCols: 12 })).toBe(true)
   })
 
   it('falls back with the browser put away when the shell has not been measured', () => {

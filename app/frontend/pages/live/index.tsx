@@ -270,7 +270,7 @@ import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
 import { useFocusMode } from './use-focus-mode'
 import { useWorkstationPanes } from './use-workstation-panes'
-import { paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
+import { barIsNarrow, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
 
 interface LiveProps {
   samples: SampleItem[]
@@ -4567,7 +4567,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             fillsFoot={layout.statusRows === 0}
             open={barOpen}
             onOpenChange={setBarOpen}
-            narrow={layout.narrow}
+            // By the bar's own width, not the shell's: the info view beside it takes from it.
+            narrow={barIsNarrow(layout)}
             rig={perform.rig}
             sounds={perform.sounds}
             onSetChange={perform.change}

@@ -23,6 +23,15 @@ A sound that is **out** is ridden down after its fader. The mix view still
 shows the mix that was composed, its strokes on the field go faint, and
 nothing about the strokes changes.
 
+The ride is an approach and not a ramp (live-mix, `MORPH_TIME_CONSTANTS`):
+from the line the move waited for, a sound going out falls 35 dB in the
+length of the morph and goes on falling at that rate. With Morph over at 2
+bars and 120 bpm that is 35 dB down four seconds after the bar line and 69
+dB down after eight; at 60 bpm, half as fast. So a meter read just after
+"every sound out" still shows the sounds on their way out, and the reverb's
+tail after them. Morph over at Cut takes a sound out in a few hundredths of a
+second.
+
 ## In the whole app: the deck
 
 **Shift+P**, the **Perform** cell in the status bar (in the Menu on a small
@@ -62,7 +71,8 @@ Under it, four blocks:
 With **Edit** on, a press on a pad picks the scene without going to it, and
 its settings take the place of the sounds and the dials. The cues stay beside
 them, each with an **×** that takes it away. On a bar too narrow for all of
-it, the rest is a scroll to the side away.
+it, the rest is a scroll to the side away (in a narrow bar, a scroll down:
+see below).
 
 - its name, and the bars it takes to come in (its own, or the set's);
 - each sound: in, out, or left alone (a press goes round the three);
@@ -75,6 +85,28 @@ it, the rest is a scroll to the side away.
   The draws come from the piece's seed, so the same piece hands over the
   same way every time it is played from the start.
 
+### In a narrow bar, and under a finger
+
+A bar under 36 cells wide (a phone upright, an upright iPad with the info
+view beside the bar, a small window) has no room for the blocks side by
+side. They stand one under another and the deck scrolls up and down inside
+the bar's height; nothing of it is to the side. Go on, Morph over and Follow
+rules leave the first row there and are a block of their own under the cues,
+**How moves land**, so the first row is Mix, the fold, the line, Capture,
+Edit and Reset.
+
+On a touch screen every cell of the deck is at least 40px tall and wide: the
+first row and the rows of a scene's settings are two cells tall, a row of
+choices has its label over it, and the three knobs stand in a row beside the
+pad. Under 1060px of bar, Go on, Morph over and Follow rules have a row of
+their own under the first.
+
+On a phone the open bar is eleven rows (220px, 235px at the 125% a phone
+opens at). The deck's first row takes 40px of that and stays put; the 180 to
+190px under it show the scenes and about two rows of the sounds, and the
+rest (the dials, the cues, how moves land: 660px in all, about 1000px in
+Edit) is a drag away.
+
 ## In focus mode: the perform bar
 
 Focus mode (`docs/focus.md`) has two bars for its foot, and a small tab over
@@ -86,7 +118,9 @@ The perform bar, from the left: Play; the scenes as pads, and **+** to
 capture one; the hand's five sounds as cues (a press plays the sound once on
 the next beat, over the piece); the three dials as sliders; Reset; Leave.
 On a phone the bar is two rows and has one slider, with a cell beside it
-that turns to the next dial.
+that turns to the next dial. Under a finger on a phone it is three: the five
+cues have the middle row to themselves, each 40px tall and a fifth of the
+row wide (62px on a phone at 125%; they were 24px beside the slider).
 
 With the perform bar up, **a press on a stroke takes its sound out**, and a
 press on it again brings it back. Nothing is selected, moved or erased while
