@@ -115,24 +115,24 @@ export function gestures(app, { sounds, seconds, asOpened }) {
         await sleep(16)
       }),
     },
-    // A number dragged up and down: the tempo, there and back.
+    // A number dragged up and down: Length, which shows the number moving and
+    // takes it only where the hand lets go. Esc puts it back before it does.
     number_drag: {
       before: async () => {
-        const tempo = await box('tempo')
-        const at = { x: tempo.x + tempo.width / 2, y: tempo.y + tempo.height / 2 }
-        const bpm = (await call('get_state')).transport.bpm
+        const field = await box('length-field')
+        const at = { x: field.x + field.width / 2, y: field.y + field.height / 2 }
         await page.mouse.move(at.x, at.y)
         await page.mouse.down()
-        return { at, bpm }
+        return { at }
       },
       during: until(async (step, { at }) => {
         await page.mouse.move(at.x, at.y - 30 * Math.sin((step / 60) * Math.PI))
         await sleep(16)
       }),
-      after: async ({ at, bpm }) => {
+      after: async ({ at }) => {
+        await page.keyboard.press('Escape')
         await page.mouse.move(at.x, at.y)
         await page.mouse.up()
-        await call('set_tempo', { bpm })
       },
     },
     // Ctrl and the wheel, zooming the field in and out around the pointer: a step a frame.

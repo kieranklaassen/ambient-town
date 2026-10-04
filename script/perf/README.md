@@ -40,6 +40,7 @@ The first four are run. The others are what those are made of, and read nothing 
 | `PERF_ONLY` | `modes.mjs` | The layouts and gestures to watch, by name, with commas between: `PERF_ONLY=mix,zoom_wheel,pinch`. Without it, all of them. |
 | `PERF_BARS` | `modes.mjs`, `profile.mjs` | A long piece: the same strokes at the start of this many bars, to 256. Without it, 16. |
 | `PERF_REST` | `modes.mjs`, `profile.mjs` | `1` stops the piece first: everything loaded and nothing playing. |
+| `PERF_SCALE` | `modes.mjs`, `profile.mjs` | Device pixels to a CSS pixel. `2` is a high-density screen, where the browser layers the page differently. Without it, 1. |
 | `PERF_SHOTS` | `modes.mjs` | A folder that is there already, for a picture of each layout as it was watched. |
 | `PERF_LOADS` | `load.mjs` (5) | How many times the page is opened from nothing. |
 | `PERF_PLAY_SECONDS` | `load.mjs` (120) | How long the piece plays between the two readings of memory that the growth is taken from. |
@@ -119,7 +120,7 @@ One page with the piece playing (or stopped, with `PERF_REST=1`), each layout an
 | `paint` | Paints strokes of a sound across the field, one under the other, and undoes them after. `strokes_painted` is how many it made. |
 | `sketch` | The same drags with the Sketch tool. |
 | `hover` | Moves the pointer over the field and the mixer. |
-| `number_drag` | Drags the tempo up and down, and sets it back. |
+| `number_drag` | Drags Length up and down: the number moves under the hand, and Esc puts it back before the hand lets go. |
 | `zoom_wheel` | Ctrl and the wheel over the field: 45 steps in, then 45 out, a step a frame. In the piece of 16 bars the zoom is at its limit after about 19 of them, and the rest do nothing. |
 | `pinch` | Two fingers on the open field, spread and closed without lifting: in to 16 and back out every second and a half. See below. |
 | `zoom_cells` | Presses + four times and − four times, a press every 400 ms. |

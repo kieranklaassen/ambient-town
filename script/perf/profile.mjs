@@ -19,7 +19,7 @@ const TOP = Number(process.env.PERF_TOP ?? 45)
 const LAYOUT = process.env.PERF_LAYOUT ? JSON.parse(process.env.PERF_LAYOUT) : null
 
 // A gesture made with fingers has a page opened for touch.
-const app = await open({ touch: TOUCH_GESTURES.has(process.env.PERF_GESTURE) })
+const app = await open({ touch: TOUCH_GESTURES.has(process.env.PERF_GESTURE), scale: Number(process.env.PERF_SCALE ?? 1) })
 const { page, call } = app
 await app.start()
 const sounds = await playPiece(call)

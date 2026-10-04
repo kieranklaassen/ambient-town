@@ -3,7 +3,8 @@
 //
 //   node script/perf/modes.mjs               every layout and every gesture
 //   PERF_ONLY=mix,paint node script/perf/modes.mjs
-//   PERF_BARS=256 a long piece; PERF_REST=1 the piece stopped
+//   PERF_BARS=256 a long piece; PERF_REST=1 the piece stopped;
+//   PERF_SCALE=2 a high-density screen
 //
 // One page, the piece of piece.mjs, each part watched for PERF_SECONDS (8).
 // The gestures made with fingers (`pinch`) have a second page of their own,
@@ -18,6 +19,8 @@ import { COUNT_COMMITS, soundsReady, watch } from './watch.mjs'
 const SECONDS = Number(process.env.PERF_SECONDS ?? 8)
 // A folder for a picture of each layout as it was watched.
 const SHOTS = process.env.PERF_SHOTS
+// Device pixels to a CSS pixel: 2 is a high-density screen, which the browser layers differently.
+const SCALE = Number(process.env.PERF_SCALE ?? 1)
 const ONLY = process.env.PERF_ONLY ? new Set(process.env.PERF_ONLY.split(',')) : null
 const wanted = (name) => !ONLY || ONLY.has(name)
 
@@ -66,7 +69,7 @@ const out = {}
  * page says of itself once they are done.
  */
 async function visit({ touch }) {
-  const app = await open({ init: COUNT_COMMITS, touch })
+  const app = await open({ init: COUNT_COMMITS, touch, scale: SCALE })
   const { page, call } = app
   await app.start()
   const sounds = await playPiece(call)
