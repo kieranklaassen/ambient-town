@@ -15,6 +15,9 @@ const PINCH_GAP_PX = 48
 const PINCH_MOST = 16
 /** From the fingers together to the fingers apart, and as long back. */
 const PINCH_MS = 750
+// What one step of the wheel turns while zooming: 45 of them take a piece of
+// sixteen bars from 1 to about its limit of 16.
+const WHEEL_ZOOM_STEP = 13
 
 export function gestures(app, { sounds, seconds, asOpened }) {
   const { page, call } = app
@@ -51,6 +54,28 @@ export function gestures(app, { sounds, seconds, asOpened }) {
   const overTheField = async () => {
     const field = await box('timeline-view')
     await page.mouse.move(field.x + field.width / 2, field.y + field.height / 2)
+  }
+  /**
+   * The wheel turned over the middle of the field, a step every sixtieth of a
+   * second by the clock for the watched time. A step is not waited for: a
+   * page that is slow hears of several at its next frame, and two builds are
+   * given the same turns in the same time.
+   */
+  async function wheelByTheClock(deltaOf, { ctrl = false } = {}) {
+    const field = await box('timeline-view')
+    const at = { x: Math.round(field.x + field.width / 2), y: Math.round(field.y + field.height / 2) }
+    const session = await page.context().newCDPSession(page)
+    const from = Date.now()
+    const sent = []
+    let failed = null
+    await until(async (step) => {
+      const turn = session.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: 0, deltaY: deltaOf(step), modifiers: ctrl ? 2 : 0 })
+      sent.push(turn.catch((error) => (failed ??= error)))
+      await sleep(Math.max(1, from + ((step + 1) * 1000) / 60 - Date.now()))
+    })()
+    await Promise.all(sent)
+    await session.detach()
+    if (failed) throw failed
   }
   const zoomBack = async () => {
     await call('set_timeline_view', { zoom: 1 })
@@ -135,20 +160,13 @@ export function gestures(app, { sounds, seconds, asOpened }) {
         await page.mouse.up()
       },
     },
-    // Ctrl and the wheel, zooming the field in and out around the pointer: a step a frame.
+    // Ctrl and the wheel, zooming the field in and out around the pointer:
+    // sixty steps a second by the clock, in for 45 and out for 45, as a
+    // wheel turns whether or not the page has answered.
     zoom_wheel: {
-      before: async () => {
-        await overTheField()
-        await page.keyboard.down('Control')
-      },
-      during: until(async (step) => {
-        await page.mouse.wheel(0, Math.floor(step / 45) % 2 === 0 ? -30 : 30)
-        await sleep(16)
-      }),
-      after: async () => {
-        await page.keyboard.up('Control')
-        await zoomBack()
-      },
+      before: overTheField,
+      during: () => wheelByTheClock((step) => (Math.floor(step / 45) % 2 === 0 ? -WHEEL_ZOOM_STEP : WHEEL_ZOOM_STEP), { ctrl: true }),
+      after: zoomBack,
     },
     // Two fingers on the open field, spread and closed again without lifting:
     // in to 16 and back out every second and a half, at an even rate of zoom.
@@ -203,16 +221,13 @@ export function gestures(app, { sounds, seconds, asOpened }) {
       }),
       after: zoomBack,
     },
-    // Zoomed in to 8, the wheel alone moves along the loop: there and back.
+    // Zoomed in to 8, the wheel alone moves along the loop: there and back, sixty steps a second by the clock.
     scroll: {
       before: async () => {
         await call('set_timeline_view', { zoom: 8, follow: false })
         await overTheField()
       },
-      during: until(async (step) => {
-        await page.mouse.wheel(0, Math.floor(step / 90) % 2 === 0 ? 60 : -60)
-        await sleep(16)
-      }),
+      during: () => wheelByTheClock((step) => (Math.floor(step / 90) % 2 === 0 ? 60 : -60)),
       after: async () => {
         await call('set_timeline_view', { zoom: 1, follow: true })
       },

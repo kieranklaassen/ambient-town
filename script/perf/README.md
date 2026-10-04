@@ -38,6 +38,7 @@ The first four are run. The others are what those are made of, and read nothing 
 | `PERF_BUFFER` | `bench.mjs` | The buffer the app asks its output for: `min`, which the app starts with, `256`, `512`, `1024` or `2048` (Settings, Audio). |
 | `--nodes` | `bench.mjs` | An argument, not a variable: one more watch with an event for every node of every block, for `play_audio_by_node_type`. |
 | `PERF_ONLY` | `modes.mjs` | The layouts and gestures to watch, by name, with commas between: `PERF_ONLY=mix,zoom_wheel,pinch`. Without it, all of them. |
+| `PERF_DISPLAYS` | `modes.mjs` | The effects the `displays` part adds, by device id with commas between. Without it, `ambient-comp,parametric-eq,tremolo`. |
 | `PERF_BARS` | `modes.mjs`, `profile.mjs` | A long piece: the same strokes at the start of this many bars, to 256. Without it, 16. |
 | `PERF_REST` | `modes.mjs`, `profile.mjs` | `1` stops the piece first: everything loaded and nothing playing. |
 | `PERF_SCALE` | `modes.mjs`, `profile.mjs` | Device pixels to a CSS pixel. `2` is a high-density screen, where the browser layers the page differently. Without it, 1. |
@@ -114,6 +115,7 @@ One page with the piece playing (or stopped, with `PERF_REST=1`), each layout an
 | `perform` | The bottom bar on the perform deck (`stripView: 'perform'`). |
 | `focus_hand`, `focus_perform` | Focus mode with the hand as its bar, and with the perform bar. |
 | `focus_mixer` | Focus mode with the hand as its bar and the mixer shown. |
+| `displays` | The device chain again, with the effects of `PERF_DISPLAYS` added to the instrument and the bar scrolled along to them: each has a display that draws on every frame while the piece plays. Read it against `chain`. `displays_in_sight` is how many displays are in the window; the effects are taken off again after. |
 
 | Gesture | What the hand does |
 | --- | --- |
@@ -121,14 +123,14 @@ One page with the piece playing (or stopped, with `PERF_REST=1`), each layout an
 | `sketch` | The same drags with the Sketch tool. |
 | `hover` | Moves the pointer over the field and the mixer. |
 | `number_drag` | Drags Length up and down: the number moves under the hand, and Esc puts it back before the hand lets go. |
-| `zoom_wheel` | Ctrl and the wheel over the field: 45 steps in, then 45 out, a step a frame. In the piece of 16 bars the zoom is at its limit after about 19 of them, and the rest do nothing. |
+| `zoom_wheel` | Ctrl and the wheel over the field: 45 steps in, then 45 out, sixty a second by the clock. In the piece of 16 bars that is from 1 to about its limit of 16 and back, every second and a half. |
 | `pinch` | Two fingers on the open field, spread and closed without lifting: in to 16 and back out every second and a half. See below. |
 | `zoom_cells` | Presses + four times and − four times, a press every 400 ms. |
 | `scroll` | Zoomed in to 8 with Follow off, the wheel moves along the loop and back. |
 | `follow` | Zoomed in to 8 with Follow on, nothing is touched: the loop runs past under the playhead. |
 | `mixer_key` | Presses M about twice a second: the mixer shown and put away. |
 
-Each step of the wheel waits for the page to have heard the one before (`zoom_wheel`, `scroll`): a page that is slow gets fewer steps in the watched time, and so does less zooming or scrolling in it than one that is fast. The work of a frame says how each kept up; the figures by the second are then of unlike amounts of work.
+The wheel (`zoom_wheel`, `scroll`) and the fingers (`pinch`) move by the clock, sixty steps a second, whether or not the page has answered the step before: two builds are given the same turns in the same time, and a page that is slow hears of several at its next frame.
 
 ### The pinch
 
@@ -167,6 +169,14 @@ Two lists of the main thread's functions over `PERF_SECONDS`, each in millisecon
 ```sh
 npx vite build -c vite.standalone.config.ts --minify false --outDir /tmp/dist-named
 PERF_DIST=/tmp/dist-named PERF_GESTURE=zoom_wheel node script/perf/profile.mjs
+```
+
+## bare-frames.mjs
+
+Not a figure but a check on what the speed work leaves out: zoomed in, only the strokes and the ruler marks near the pane are made. It jumps to markers while playing, sets the scroll far away and lets the loop come round, reads the page on every frame just before it is painted, and ends with an error if a frame had no mark on the ruler in the pane or a stroke standing there undrawn.
+
+```sh
+PERF_DIST=<build> node script/perf/bare-frames.mjs
 ```
 
 ## What it is not

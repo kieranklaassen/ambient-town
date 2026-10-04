@@ -1,4 +1,4 @@
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
@@ -139,7 +139,8 @@ export function MarkerLane({
   return (
     <div
       ref={laneRef}
-      className="relative h-5 shrink-0 border-b border-al-border bg-al-panel"
+      // A marker by the end of the loop is cut at the end: its name never makes the pane scroll past the loop.
+      className="relative h-5 shrink-0 overflow-x-clip border-b border-al-border bg-al-panel"
       onPointerDown={(event) => {
         // A press on the open lane lets go of the marker that was selected.
         if (event.target === event.currentTarget) onSelect(null)
@@ -186,7 +187,7 @@ export function MarkerLane({
             // A marker's own keys are the field's: it is selected, not focused.
             tabIndex={-1}
             className={`al-marker ${selected ? 'al-marker--selected' : ''}`}
-            style={{ left }}
+            style={{ left, '--al-marker-at': left } as CSSProperties}
             onPointerDown={(event) => press(event, marker)}
             onPointerMove={drag}
             onPointerUp={(event) => release(event, marker)}
@@ -258,7 +259,7 @@ function MarkerNameField({ marker, number, left, onDone }: MarkerNameFieldProps)
       maxLength={MARKER_NAME_MAX}
       placeholder={String(number)}
       className="al-marker-name"
-      style={{ left }}
+      style={{ '--al-marker-at': left } as CSSProperties}
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
           event.preventDefault()
