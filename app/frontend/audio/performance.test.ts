@@ -202,6 +202,22 @@ describe('PerformanceMonitor', () => {
     expect(monitor.read().audio.load).toBeCloseTo(0.1)
   })
 
+  it('measures the load for a meter that starts watching after a reading nobody watched', () => {
+    const { engine, report, listeners } = fakeEngine(MEASURED)
+    const monitor = new PerformanceMonitor({ engine: () => ({ ...engine }) })
+    // The agent's tool reads while the meter is not on screen: the engine is not asked to measure for it.
+    expect(monitor.read().audio.load).toBeNull()
+    expect(listeners.size).toBe(0)
+    // The meter comes on screen, on the same engine.
+    const stop = monitor.subscribe(() => {})
+    expect(listeners.size).toBe(1)
+    report({ averageLoad: 0.3, peakLoad: 0.3 })
+    vi.advanceTimersByTime(1000)
+    expect(monitor.snapshot.audio.load).toBeCloseTo(0.3)
+    stop()
+    expect(listeners.size).toBe(0)
+  })
+
   it('shows the computer’s pressure while it is watched, and stops watching', async () => {
     let tell: ((pressure: CpuPressure) => void) | undefined
     const stopWatching = vi.fn()

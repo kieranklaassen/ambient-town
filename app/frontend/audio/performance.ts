@@ -233,16 +233,16 @@ export class PerformanceMonitor {
   private follow(): PerformanceEngine | null {
     const engine = this.sources.engine()
     // The source may hand out a fresh object each time; its stats are the engine's own.
-    if (engine?.stats === this.engine?.stats) {
-      this.engine = engine
-      return engine
+    if (engine?.stats !== this.engine?.stats) {
+      this.unsubscribeStats?.()
+      this.unsubscribeStats = null
+      this.loads = []
+      this.deviceLoads = []
     }
-    this.unsubscribeStats?.()
-    this.unsubscribeStats = null
     this.engine = engine
-    this.loads = []
-    this.deviceLoads = []
-    if (engine && this.listeners.size > 0) {
+    // An engine first met by a reading nobody watched (`read`) is not being
+    // measured yet when somebody starts to watch: it is asked to here.
+    if (engine && this.listeners.size > 0 && !this.unsubscribeStats) {
       // The engine measures only while it is watched; each of its readings is one second's load.
       this.unsubscribeStats = engine.stats.subscribe((snapshot) => {
         if (!snapshot.supported) return
