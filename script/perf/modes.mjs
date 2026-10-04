@@ -96,8 +96,18 @@ async function visit({ touch }) {
   if (!touch && wanted('displays')) {
     for (const deviceId of DISPLAYS) await call('add_effect', { channel: 'instrument', deviceId })
     await call('set_layout', LAYOUTS.chain)
-    await sleep(1500)
-    out.displays = { ...figures(await watch(app, SECONDS)), canvases_on_the_page: await page.locator('canvas').count() }
+    await sleep(500)
+    // The chain is longer than the bar is wide: along to its end, where the added effects stand. A display only draws in sight.
+    const inSight = await page.evaluate(() => {
+      const displays = [...document.querySelectorAll('canvas')]
+      displays.at(-1)?.scrollIntoView({ inline: 'end', block: 'nearest' })
+      return displays.filter((display) => {
+        const box = display.getBoundingClientRect()
+        return box.width > 0 && box.right > 0 && box.left < window.innerWidth && box.bottom > 0 && box.top < window.innerHeight
+      }).length
+    })
+    await sleep(1000)
+    out.displays = { ...figures(await watch(app, SECONDS)), displays_in_sight: inSight }
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/displays.png` })
     const { effects } = await call('get_channel', { channel: 'instrument' })
     for (let index = effects.length - 1; index >= effects.length - DISPLAYS.length; index -= 1) {

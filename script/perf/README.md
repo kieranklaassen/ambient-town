@@ -38,6 +38,7 @@ The first four are run. The others are what those are made of, and read nothing 
 | `PERF_BUFFER` | `bench.mjs` | The buffer the app asks its output for: `min`, which the app starts with, `256`, `512`, `1024` or `2048` (Settings, Audio). |
 | `--nodes` | `bench.mjs` | An argument, not a variable: one more watch with an event for every node of every block, for `play_audio_by_node_type`. |
 | `PERF_ONLY` | `modes.mjs` | The layouts and gestures to watch, by name, with commas between: `PERF_ONLY=mix,zoom_wheel,pinch`. Without it, all of them. |
+| `PERF_DISPLAYS` | `modes.mjs` | The effects the `displays` part adds, by device id with commas between. Without it, `ambient-comp,parametric-eq,tremolo`. |
 | `PERF_BARS` | `modes.mjs`, `profile.mjs` | A long piece: the same strokes at the start of this many bars, to 256. Without it, 16. |
 | `PERF_REST` | `modes.mjs`, `profile.mjs` | `1` stops the piece first: everything loaded and nothing playing. |
 | `PERF_SCALE` | `modes.mjs`, `profile.mjs` | Device pixels to a CSS pixel. `2` is a high-density screen, where the browser layers the page differently. Without it, 1. |
@@ -114,6 +115,7 @@ One page with the piece playing (or stopped, with `PERF_REST=1`), each layout an
 | `perform` | The bottom bar on the perform deck (`stripView: 'perform'`). |
 | `focus_hand`, `focus_perform` | Focus mode with the hand as its bar, and with the perform bar. |
 | `focus_mixer` | Focus mode with the hand as its bar and the mixer shown. |
+| `displays` | The device chain again, with the effects of `PERF_DISPLAYS` added to the instrument and the bar scrolled along to them: each has a display that draws on every frame while the piece plays. Read it against `chain`. `displays_in_sight` is how many displays are in the window; the effects are taken off again after. |
 
 | Gesture | What the hand does |
 | --- | --- |
