@@ -740,12 +740,54 @@ export default function Timeline({
   // The scroll this component last set, so a scroll event can tell a hand from its own.
   const ownScrollRef = useRef(0)
   const viewZoomRef = useRef(zoom)
+  // The zoom a wheel or two fingers asked for in this frame, until the frame draws it.
+  const askedZoomRef = useRef<number | null>(null)
+  const askedZoomFrameRef = useRef(0)
   const zoomRef = useRef(zoom)
-  zoomRef.current = zoom
+  // A render that comes before that frame is still of the zoom before: the next move builds on the one asked for.
+  zoomRef.current = askedZoomRef.current ?? zoom
   // What a wheel zoom keeps under the pointer, until the new zoom is laid out.
   const anchorRef = useRef<ZoomAnchor | null>(null)
   const onZoomChangeRef = useRef(onZoomChange)
   onZoomChangeRef.current = onZoomChange
+  /**
+   * The zoom a wheel or two fingers ask for, drawn in the frame that hears of
+   * it. Told to React as it comes, it is rendered in a task of its own once
+   * that frame is painted, and the loop runs a frame or two behind the hand
+   * with frames between that show no step. The browser hands the moves of a
+   * frame over as the frame begins: they make one step, rendered before its
+   * paint. Only refs are touched, so any render's copy of this does.
+   */
+  function zoomInThisFrame(next: number) {
+    zoomRef.current = next
+    askedZoomRef.current = next
+    if (askedZoomFrameRef.current !== 0) return
+    askedZoomFrameRef.current = requestAnimationFrame(() => {
+      askedZoomFrameRef.current = 0
+      const asked = askedZoomRef.current
+      askedZoomRef.current = null
+      if (asked === null) return
+      if (asked !== viewZoomRef.current) {
+        flushSync(() => onZoomChangeRef.current(asked))
+        return
+      }
+      // Back at the zoom that is laid out, as two fingers that move along
+      // together are once both have moved: no step, and the place they hold goes with them.
+      const anchor = anchorRef.current
+      anchorRef.current = null
+      const view = viewRef.current
+      const contentPx = roomRef.current?.clientWidth ?? 0
+      if (!anchor || !view || contentPx <= 0) return
+      scrollViewTo(scrollForAnchor(anchor, contentPx / LOOP_LENGTH_SEC, view.clientWidth, contentPx))
+    })
+  }
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(askedZoomFrameRef.current)
+      askedZoomFrameRef.current = 0
+    },
+    [],
+  )
   const onFollowHoldRef = useRef(onFollowHold)
   onFollowHoldRef.current = onFollowHold
   // The playhead is being held in the middle: a zoom keeps it there.
@@ -1071,8 +1113,7 @@ export default function Timeline({
     const anchor = centringRef.current && !pinch.held ? null : { sec: pinch.anchorSec, viewPx: midPx }
     if (next !== zoomRef.current) {
       anchorRef.current = anchor
-      zoomRef.current = next
-      onZoomChange(next)
+      zoomInThisFrame(next)
       return
     }
     if (!anchor) return
@@ -1090,12 +1131,16 @@ export default function Timeline({
     const pinch = pinchRef.current
     pinchRef.current = null
     if (!pinch?.begun) return
-    if (zoomRef.current === pinch.startZoom) {
+    // A step the fingers asked for and no frame has drawn yet is not taken after this.
+    askedZoomRef.current = null
+    zoomRef.current = pinch.startZoom
+    if (viewZoomRef.current === pinch.startZoom) {
+      // Only moved along, as far as anything is laid out: no place is kept for a step that will not come.
+      anchorRef.current = null
       scrollViewTo(pinch.startScroll)
       return
     }
     anchorRef.current = { sec: pinch.anchorSec, viewPx: pinch.startMidPx }
-    zoomRef.current = pinch.startZoom
     // Laid out before the pen is asked where it is: its stroke begins on the loop as it will be drawn.
     flushSync(() => onZoomChange(pinch.startZoom))
   }
@@ -1379,9 +1424,8 @@ export default function Timeline({
         // point at: the zoom keeps the playhead where it is instead.
         anchorRef.current =
           pxPerSec > 0 && !centringRef.current ? { sec: (view.scrollLeft + viewPx) / pxPerSec, viewPx } : null
-        // Several wheel steps can land before the next render: each builds on the last.
-        zoomRef.current = next
-        onZoomChangeRef.current(next)
+        // Several wheel steps can land before the frame: each builds on the last.
+        zoomInThisFrame(next)
         return
       }
       if (zoomRef.current <= 1 || event.shiftKey || event.deltaX !== 0 || event.deltaY === 0) return
