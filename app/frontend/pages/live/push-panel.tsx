@@ -12,11 +12,12 @@ interface PushPanelProps {
   status: PushStatus
 }
 
-const PAD_LABELS: Record<PushPadMode, string> = { notes: 'Notes', chords: 'Chords', field: 'Field' }
+const PAD_LABELS: Record<PushPadMode, string> = { notes: 'Notes', chords: 'Chords', field: 'Field', perform: 'Perform' }
 const PAD_TITLES: Record<PushPadMode, string> = {
   notes: 'The pads play notes in the key of the arrangement',
   chords: 'The upper pads swap and pick the four chords; the lower ones play notes',
   field: 'The pads show the field: a press selects a stroke, paints the brush or keeps what was played',
+  perform: 'The pads are the performance: the scenes down, the sounds across, the cues along the near row',
 }
 /** What the info view says each choice makes of the pads. */
 const PAD_INFO: Record<PushPadMode, string> = {
@@ -26,6 +27,8 @@ const PAD_INFO: Record<PushPadMode, string> = {
     'The upper four rows become the chord grid: a row for each of the four chords, a pad for each chord of the key, as in the Chords block. The lower four rows stay notes, and the Push display turns to its Chords page.',
   field:
     'The 64 pads become the field: the whole piece across the eight columns, the room from front (top) to back down the eight rows. A stroke lights its pads in its sound\'s colour, and the playhead runs across. A press selects the stroke under a pad, paints the brush where the pad is empty, or keeps what was played and waits there. The Session button on the Push does the same.',
+  perform:
+    'The pads become the performance: the sounds across the eight columns, the scenes down the far seven rows with their buttons beside them, the cues along the near row. A pad is lit in its sound\'s colour where its scene brings that sound in, and dim where it takes it out; a press brings that one sound to where the scene has it. The Push display turns to its Perform page, with the dials on the encoders. The Session button on the Push, pressed twice, does the same and shows the perform deck here too.',
 }
 
 /** The panel's copy of the display is drawn at half size: sharp at the width it has here. */
@@ -155,7 +158,13 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
             type="button"
             aria-pressed={status.settings.pads === mode}
             title={PAD_TITLES[mode]}
-            onClick={() => connection.set({ pads: mode, page: mode === 'chords' ? 'chords' : status.settings.page })}
+            onClick={() =>
+              // The chord grid and the performance each bring their page of the display with them.
+              connection.set({
+                pads: mode,
+                page: mode === 'chords' || mode === 'perform' ? mode : status.settings.page,
+              })
+            }
             className={`al-cell flex-1 last:border-r-0 ${status.settings.pads === mode ? 'al-cell--on' : ''}`}
             data-testid={`push-pads-${mode}`}
             {...infoProps(`Pads: ${PAD_LABELS[mode]}`, PAD_INFO[mode])}

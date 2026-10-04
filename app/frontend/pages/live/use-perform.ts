@@ -12,9 +12,9 @@ import type { LiveEngine } from '@/audio/live-engine'
 
 import type { Arrangement, ArrangementSound } from './arrangement'
 import { performDialMacro } from './map-targets'
-import { DialMacro, PERFORM_DIALS, PerformRig, followPiece, ladderOf, soundTrack, storableSet } from './perform'
+import { DialMacro, PERFORM_DIALS, PerformRig, followPiece, ladderOf, storableSet } from './perform'
 import { rigEngineOf } from './perform-engine'
-import { KEYS_SOUND, nextSceneName, sceneIdFor, silentTracks, type DeckSound } from './perform-view'
+import { deckSounds, nextSceneName, sceneIdFor, silentTracks, type DeckSound } from './perform-view'
 
 // The page's performance: one rig for the page's life, fed the piece's set
 // as the arrangement changes and handed the engine once there is one.
@@ -92,21 +92,7 @@ export function usePerform({
 
   const performing = useSyncExternalStore(rig.subscribe, () => rig.snapshot.performing)
   const silent = useSyncExternalStore(rig.subscribe, () => silentTracks(rig.snapshot))
-  const deck: readonly DeckSound[] = useMemo(
-    () => [
-      ...sounds
-        .filter((sound) => sound.strokes > 0)
-        .map((sound) => ({
-          track: soundTrack(sound.sampleId),
-          sampleId: sound.sampleId,
-          name: sound.name,
-          colour: colours.get(sound.sampleId) ?? null,
-          kind: kindOf(sound.sampleId),
-        })),
-      KEYS_SOUND,
-    ],
-    [sounds, colours, kindOf],
-  )
+  const deck: readonly DeckSound[] = useMemo(() => deckSounds(sounds, colours, kindOf), [sounds, colours, kindOf])
   const change = useCallback(
     (next: PerformSet, label: string) => arrangement.setPerform(storableSet(next), label),
     [arrangement],

@@ -381,14 +381,25 @@ describe('the field on the pads', () => {
     expect(host.arrangement.strokes.find((entry) => entry.id === loop.id)).toMatchObject({ startSec: 16, durationSec: 5.5 })
   })
 
-  it('shows the piece on the display with a second press of Session', async () => {
+  it('gives way to Perform with a second press of Session, and comes back with a third', async () => {
     const { push, script } = await rig()
     push.tap('session')
-    expect(script.settings.page).toBe('piece')
-    expect(script.render()?.title).toBe('Piece · 120 bpm · 16 bars · 0 markers · 1/2')
+    expect(script.settings).toMatchObject({ pads: 'perform', page: 'perform' })
     push.tap('session')
+    expect(script.settings).toMatchObject({ pads: 'field', page: 'device' })
+  })
+
+  it('shows the piece on the display with Session display on a Push 3, and from Setup on either', async () => {
+    const { push, script } = await rig({ model: 3 })
+    push.tap('sessionDisplay')
+    expect(script.settings).toMatchObject({ pads: 'field', page: 'piece' })
+    expect(script.render()?.title).toBe('Piece · 120 bpm · 16 bars · 0 markers · 1/2')
+    push.tap('sessionDisplay')
     expect(script.settings.page).toBe('device')
-    expect(script.settings.pads).toBe('field')
+    const two = await rig({ model: 2 })
+    two.push.tap('setup')
+    two.push.tap('lower3')
+    expect(two.script.settings).toMatchObject({ pads: 'field', page: 'piece' })
   })
 })
 

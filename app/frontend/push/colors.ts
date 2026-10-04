@@ -25,6 +25,8 @@ export const PUSH_LED_COLORS = {
   /** A button that does something here. */
   ready: { r: 48, g: 48, b: 48 },
   play: { r: 0, g: 255, b: 60 },
+  /** A scene of the performance that is not the one in play: Play's green, dim. */
+  scene: { r: 0, g: 56, b: 13 },
   record: { r: 255, g: 16, b: 16 },
   /** Record, while nothing is being recorded. */
   recordReady: { r: 56, g: 0, b: 0 },

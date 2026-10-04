@@ -15,7 +15,7 @@ import {
   type SoundKind,
 } from '@kieranklaassen/live-mix'
 
-import { ENERGY_DIAL, KEYS_TRACK, energyOf, isIn, type PerformSnapshot } from './perform'
+import { ENERGY_DIAL, KEYS_TRACK, energyOf, isIn, soundTrack, type PerformSnapshot } from './perform'
 
 /** A sound of the piece as the deck lists it: a painted sound, or the keys. */
 export interface DeckSound {
@@ -31,6 +31,30 @@ export interface DeckSound {
 
 /** The keys' channel, last among the sounds a scene brings in and out. */
 export const KEYS_SOUND: DeckSound = { track: KEYS_TRACK, sampleId: null, name: 'Keys', colour: null, kind: null }
+
+/**
+ * The sounds a scene brings in and out, as the deck lists them: every painted
+ * sound with a stroke on the field, in the order they were first used, then
+ * the keys. `colours` is the colour each sound's strokes have on the field.
+ */
+export function deckSounds(
+  sounds: readonly { sampleId: number; name: string; colour: number | null; strokes: number }[],
+  colours: ReadonlyMap<number, number>,
+  kindOf: (sampleId: number) => SoundKind | null = () => null,
+): DeckSound[] {
+  return [
+    ...sounds
+      .filter((sound) => sound.strokes > 0)
+      .map((sound) => ({
+        track: soundTrack(sound.sampleId),
+        sampleId: sound.sampleId,
+        name: sound.name,
+        colour: colours.get(sound.sampleId) ?? sound.colour,
+        kind: kindOf(sound.sampleId),
+      })),
+    KEYS_SOUND,
+  ]
+}
 
 /** Where a sound stands in a performance, as one word says it. */
 export type SoundStand = 'in' | 'out' | 'coming' | 'going' | 'low'
@@ -120,8 +144,20 @@ export function followWords(scene: PerformScene, set: PerformSet): string {
   return scene.follow ? describePerformFollow(scene.follow, set.scenes) : ''
 }
 
-/** One line on where the performance stands: the scene in play and what waits. */
-export function standingLine(state: PerformSnapshot, queuedInBeats: number | null): string {
+/**
+ * Reset has something to give back: a move that is heard, or one that still
+ * waits for its line (a scene, or a single sound), which Reset calls off.
+ */
+export function resetHasWork(state: Pick<PerformSnapshot, 'performing' | 'queued' | 'queuedRides'>): boolean {
+  return state.performing || state.queued !== null || Object.keys(state.queuedRides).length > 0
+}
+
+/**
+ * One line on where the performance stands: the scene in play and what waits.
+ * `between` is what stands between the two: the deck's dot, or an arrow where
+ * the line has dots around it already.
+ */
+export function standingLine(state: PerformSnapshot, queuedInBeats: number | null, between = ' · '): string {
   const name = (id: string | null) => state.set.scenes.find((scene) => scene.id === id)?.name ?? null
   const playing = name(state.scene)
   const queued = name(state.queued)
@@ -133,7 +169,7 @@ export function standingLine(state: PerformSnapshot, queuedInBeats: number | nul
         : `${queued} in ${queuedInBeats} ${queuedInBeats === 1 ? 'beat' : 'beats'}`,
     )
   }
-  return parts.join(' · ')
+  return parts.join(between)
 }
 
 // Editing the set ---------------------------------------------------------------

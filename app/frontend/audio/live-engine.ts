@@ -68,6 +68,7 @@
 import {
   Arbiter,
   AudioTrack,
+  MORPH_TIME_CONSTANTS,
   ScoreDocument,
   createEngine,
   MASTER_OWNER,
@@ -216,7 +217,18 @@ export const MASTER_PINNED_INSERTS = 3
 export const PERFORM_SPACE_WET = 0.9
 /** Where the Space dial rests: the reverb as the arrangement has it. */
 export const PERFORM_SPACE_REST = 0.5
-
+/**
+ * How often the mix is written while the Space dial travels over a morph, in
+ * ms. The plate's mix is no `AudioParam` to ramp: the travel is stepped from
+ * the main thread, and these steps are far finer than the ear hears a room
+ * come in over bars.
+ */
+const PERFORM_SPACE_STEP_MS = 25
+/**
+ * A glide this short is written at once: a hand on the dial and the piece
+ * being given back are not worth stepping, and nothing is heard of it.
+ */
+const PERFORM_SPACE_GLIDE_MIN_SEC = 0.1
 /**
  * The master reverb's mix with the Space dial of a performance at `space`
  * (0 … 1): at rest it is `mix`, the arrangement's; down from there it dries
@@ -511,6 +523,9 @@ export class LiveEngine {
   private plateValues: ReverbValues
   // Where the Space dial of a performance stands: the reverb's mix follows the arrangement through it.
   private performSpaceValue = PERFORM_SPACE_REST
+  // Where the graph has it, which is behind the dial while a morph takes it there, and that travel.
+  private spaceOnGraph = PERFORM_SPACE_REST
+  private spaceTravel: ReturnType<typeof setInterval> | null = null
 
   private constructor(
     context: AudioContext,
@@ -1245,7 +1260,7 @@ export class LiveEngine {
     for (const param of REVERB_PARAMS) {
       if (last[param] === next[param]) continue
       // The mix goes through the Space dial of a performance, which is 1:1 at rest.
-      this.plate.setParam(param, param === 'mix' ? performedMix(next.mix, this.performSpaceValue) : next[param])
+      this.plate.setParam(param, param === 'mix' ? performedMix(next.mix, this.spaceOnGraph) : next[param])
     }
     this.plateValues = next
   }
@@ -1266,12 +1281,47 @@ export class LiveEngine {
    * The Space dial of a performance: the master reverb's mix on the graph
    * alone, drier below the middle and wetter above it. The arrangement keeps
    * its own mix, and the knob in the Reverb panel goes on showing that.
+   *
+   * A scene hands it the morph it comes in over (`at` on the audio clock,
+   * over `seconds`): the mix then travels there as the scene's rides and Tone
+   * do, so the room comes in with the scene instead of cutting to it.
    */
-  setPerformSpace(space: number): void {
+  setPerformSpace(space: number, glide: { at?: number; seconds?: number } = {}): void {
     const value = Math.min(1, Math.max(0, Number.isFinite(space) ? space : PERFORM_SPACE_REST))
     if (value === this.performSpaceValue) return
     this.performSpaceValue = value
-    this.plate.setParam('mix', performedMix(this.plateValues.mix, value))
+    // The mix goes on from where it has got to, and the travel it was on is over.
+    const from = this.spaceOnGraph
+    this.dropSpaceTravel()
+    const seconds = Math.max(0, glide.seconds ?? 0)
+    if (seconds < PERFORM_SPACE_GLIDE_MIN_SEC) {
+      this.writeSpace(value)
+      return
+    }
+    const at = Math.max(this.currentTime, glide.at ?? this.currentTime)
+    this.spaceTravel = setInterval(() => {
+      const through = (this.currentTime - at) / seconds
+      // Before the line the mix stays where it was; at the end of the morph it is exactly there.
+      if (through <= 0) return
+      if (through >= 1) {
+        this.dropSpaceTravel()
+        this.writeSpace(value)
+        return
+      }
+      this.writeSpace(value + (from - value) * Math.exp(-through * MORPH_TIME_CONSTANTS))
+    }, PERFORM_SPACE_STEP_MS)
+  }
+
+  /** The mix the plate is given for a Space of `space`, over the one the arrangement has. */
+  private writeSpace(space: number): void {
+    this.spaceOnGraph = space
+    this.plate.setParam('mix', performedMix(this.plateValues.mix, space))
+  }
+
+  /** A travel in flight is let go of: the mix stays where it has got to. */
+  private dropSpaceTravel(): void {
+    if (this.spaceTravel !== null) clearInterval(this.spaceTravel)
+    this.spaceTravel = null
   }
 
   // The vibe -------------------------------------------------------------------
@@ -2001,6 +2051,7 @@ export class LiveEngine {
     for (const { timer } of this.syncs.values()) clearTimeout(timer)
     this.syncs.clear()
     this.stopFollowing()
+    this.dropSpaceTravel()
     this.dropVibeRoomTimer()
     this.stopFollowingPlugins()
     this.stopFollowingTransport()

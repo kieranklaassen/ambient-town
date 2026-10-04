@@ -264,7 +264,12 @@ export class PerformRig {
     if (!sameTracks) this.tracks = [...tracks]
     this.playable = playableSet(stored, this.tracks)
     if (this.performer) {
+      // `load` arms the rules again when the scene in play has a new one, and
+      // takes the set's switch with it: a hand's choice stands unless the
+      // switch itself moved, as it does with no engine.
+      const chosen = this.performer.state.following
       this.performer.load(this.playable)
+      this.performer.follow(stored.follow === followWas ? chosen : stored.follow)
     } else {
       if (this.idleScene && !this.playable.scenes.some((scene) => scene.id === this.idleScene)) {
         this.idleScene = null

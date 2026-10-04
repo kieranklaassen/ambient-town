@@ -4,7 +4,8 @@
 // encoders on the device in view, the two rows of buttons round the display
 // as tabs, Capture for what was just played), and gives the rest to what
 // this app has instead: the paint field on the pads, the chord grid, the
-// painted sounds, markers on the scene buttons.
+// painted sounds, markers on the scene buttons, and the performance laid out
+// as a session is (the sounds across the pads, the scenes down them).
 //
 // Every button of the device has a job (`jobs`): what it does as the app
 // stands, what its light shows, and the sentence Help says for it. No button
@@ -85,6 +86,7 @@ import {
   type PushSettings,
 } from './model'
 import { PushPages, placeText, tempoText, type PushHands, type Soft, type View } from './pages'
+import type { PerformLight } from './perform'
 
 export type { PushHands } from './pages'
 
@@ -279,6 +281,8 @@ export class PushScript {
   private pedalDown = false
   /** The page a press of the same button goes back to. */
   private pageBefore: PushPage = 'device'
+  /** The page the display showed when Session made the pads and the display Perform: leaving Perform shows it again. */
+  private pageBeforePerform: PushPage = 'device'
   private channelBeforeMaster: DeviceChannel = 'instrument'
   private help = false
   private message: { text: string | (() => string); until: number } | null = null
@@ -313,6 +317,7 @@ export class PushScript {
       set: (patch) => this.set(patch),
       say: (text) => this.say(text),
       confirm: (key, ask) => this.confirm(key, ask),
+      now: () => this.now(),
       chords: () => this.host.chords(),
       hands: () => this.host.hands?.() ?? null,
     })
@@ -342,6 +347,7 @@ export class PushScript {
   /** Lets go of every note and parameter the device holds, and stops listening. */
   dispose(): void {
     this.unsubscribe()
+    this.pages.perform.dispose()
     const page = this.host.page()
     if (page) for (const index of [...this.heldPads.keys()]) this.releasePad(page, index)
     this.heldPads.clear()
@@ -404,6 +410,11 @@ export class PushScript {
         this.touch(page, event.control, event.touched)
         return
       case 'strip': {
+        if (this.settingsValue.pads === 'perform') {
+          // With the performance on the pads the strip is its Energy dial: how much of the piece is in.
+          this.pages.perform.setEnergy(page, event.value)
+          return
+        }
         // The strip is the plate's mix: a hand's width from dry to all reverb.
         const spec = liveControl('reverb.mix')
         page.setControl('reverb.mix', spec.min + event.value * (spec.max - spec.min))
@@ -448,14 +459,21 @@ export class PushScript {
       this.say(
         pads === 'field'
           ? 'A pad of the field: selects the stroke under it, paints the brush where it is empty, keeps what waits there. With Shift, the playhead goes there'
-          : pads === 'chords' && row >= 4
-            ? 'A pad of the chord grid: puts that chord in that place of the loop. The eighth pad of a row picks the place'
-            : 'A pad plays its note on the instrument, in the key of the piece. How hard it is hit is how loud',
+          : pads === 'perform'
+            ? this.pages.perform.padHelp(row)
+            : pads === 'chords' && row >= 4
+              ? 'A pad of the chord grid: puts that chord in that place of the loop. The eighth pad of a row picks the place'
+              : 'A pad plays its note on the instrument, in the key of the piece. How hard it is hit is how loud',
       )
       return
     }
     if (pads === 'field') {
       this.fieldPad(page, row, column)
+      return
+    }
+    if (pads === 'perform') {
+      const held = this.using('delete') ? 'delete' : this.using('duplicate') ? 'duplicate' : null
+      this.pages.perform.pad(page, row, column, { shift: this.shift, held })
       return
     }
     if (pads === 'chords' && row >= 4) {
@@ -652,6 +670,22 @@ export class PushScript {
     return this.held.has('fixedLength') ? this.pages.lengthView(page, view) : view
   }
 
+  /** The page the display shows once the pads stop being Perform: the one from before, where it still shows Perform. */
+  private pageLeaving(settings: PushSettings): PushPage {
+    return settings.pads === 'perform' && settings.page === 'perform' ? this.pageBeforePerform : settings.page
+  }
+
+  /** A light of the performance as the device takes it: a pulse for what is in play, a blink for what waits. */
+  private light(light: PerformLight): Light {
+    if (!light.motion) return light.color
+    const index = (color: PushLedColor | 0) => (color === 0 ? 0 : this.device.color(color))
+    return {
+      color: index(light.color),
+      to: index(light.to ?? 0),
+      animation: light.motion === 'pulse' ? 'pulseQuarter' : 'blinkQuarter',
+    }
+  }
+
   /** Goes to a page, or back from it when it is the one that shows. */
   private toggle(to: PushPage): void {
     if (this.settingsValue.page === to) this.set({ page: this.pageBefore === to ? 'device' : this.pageBefore })
@@ -729,6 +763,7 @@ export class PushScript {
     const recording = state.recording.state
     const chords = settings.pads === 'chords' ? this.host.chords() : null
     const field = settings.pads === 'field'
+    const performs = settings.pads === 'perform'
 
     // The sixteen round the display are the page's own.
     const soft = (item: Soft | null, fallback: string): Job => ({
@@ -747,8 +782,24 @@ export class PushScript {
       jobs.set(button, soft(view.bottom[i], 'Does what the display writes over it. Nothing on this page')),
     )
 
-    // The eight beside the pads: the chord loop beside the chord grid, the markers otherwise.
+    // The eight beside the pads: the scenes of the performance beside their rows, the chord loop
+    // beside the chord grid, the markers otherwise.
+    const scenes = performs ? pages.perform.sceneButtons(page) : null
     PUSH_SCENE_BUTTONS.forEach((button, i) => {
+      if (scenes) {
+        const scene = scenes[i]
+        jobs.set(button, {
+          does: scene.does,
+          led: this.light(scene.light),
+          press: () => {
+            const held = this.using('delete') ? 'delete' : this.using('duplicate') ? 'duplicate' : null
+            if (held === 'delete') scene.remove?.()
+            else if (held === 'duplicate') scene.copy?.()
+            else scene.press()
+          },
+        })
+        return
+      }
       if (chords && i < 4) {
         jobs.set(button, {
           does: `Sends chord edits to place ${i + 1} of the loop, the row of the grid beside it`,
@@ -833,11 +884,20 @@ export class PushScript {
             : { color: this.device.color('recordReady'), to: this.device.color('record'), animation: 'blink8th' },
       press: () => (shift ? this.keep(page) : this.record(page)),
     })
-    jobs.set('capture', {
-      does: 'Keeps what was just played, though nothing was recording: it becomes strokes on the field',
-      led: state.keep.state === 'keeping' ? 'on' : state.keep.heldSec > 0 ? 'on' : 'ready',
-      press: () => this.keep(page),
-    })
+    jobs.set(
+      'capture',
+      performs
+        ? {
+            does: 'Keeps what sounds now as a new scene, at the end of the row, and the music is in it from then',
+            led: 'ready',
+            press: () => pages.perform.capture(page),
+          }
+        : {
+            does: 'Keeps what was just played, though nothing was recording: it becomes strokes on the field',
+            led: state.keep.state === 'keeping' ? 'on' : state.keep.heldSec > 0 ? 'on' : 'ready',
+            press: () => this.keep(page),
+          },
+    )
     jobs.set('tapTempo', {
       does: 'Tap it in time and the piece takes that tempo',
       led: this.beatLight(page),
@@ -878,20 +938,36 @@ export class PushScript {
         else this.say('The piece is as long as it can be')
       },
     })
+    // With the performance on the pads, the scene that waits for its line is the first thing Stop Clip stops.
+    const performance = performs ? page.perform.snapshot : null
+    const waits = performance?.set.scenes.find((scene) => scene.id === performance.queued) ?? null
     jobs.set('stopClip', {
-      does: 'Stops the chords, lets go of latched notes and stops whatever is being listened to in the browser',
+      does: performs
+        ? 'Calls off the scene that waits for its line. With none waiting, stops the chords, lets go of latched notes and stops whatever is being listened to in the browser'
+        : 'Stops the chords, lets go of latched notes and stops whatever is being listened to in the browser',
       led:
-        state.chordsPlaying || state.latched.length > 0 || state.playingSampleId !== null || state.previewingId !== null
+        waits || state.chordsPlaying || state.latched.length > 0 || state.playingSampleId !== null || state.previewingId !== null
           ? 'warm'
           : 0,
       press: () => {
+        if (waits) {
+          page.perform.cancel()
+          this.say(`${waits.name} called off`)
+          return
+        }
         const sounding =
           state.chordsPlaying || state.latched.length > 0 || state.playingSampleId !== null || state.previewingId !== null
         page.setChordsPlaying(false)
         page.noteRouter.releaseLatched()
         page.stopSample()
         page.stopPreview()
-        if (!sounding) this.say('No chords, held notes or listening to stop. Play stops the piece')
+        if (!sounding) {
+          this.say(
+            performs
+              ? 'No scene waits for its line, and there are no chords, held notes or listening to stop'
+              : 'No chords, held notes or listening to stop. Play stops the piece',
+          )
+        }
       },
     })
 
@@ -907,10 +983,21 @@ export class PushScript {
       },
     })
     jobs.set('delete', {
-      does: 'Deletes the selected stroke or marker. Held: a pad of the field deletes its stroke, a scene button its marker, a device button its effect',
-      led: this.held.has('delete') ? 'on' : selected || marker || field || snapshot.markers.length > 0 ? 'ready' : 0,
+      does: performs
+        ? 'Held: a scene button deletes its scene, a cue pad takes its cue away, a device button its effect. By itself it does nothing while the pads perform: no stroke is deleted by a slip of the hand'
+        : 'Deletes the selected stroke or marker. Held: a pad of the field deletes its stroke, a scene button its marker, a device button its effect',
+      led: this.held.has('delete')
+        ? 'on'
+        : selected || marker || field || performs || snapshot.markers.length > 0
+          ? 'ready'
+          : 0,
       hold: true,
       press: () => {
+        if (performs) {
+          // Performing leaves the piece as composed: a hand that lets go of Delete too soon must too.
+          this.say('Hold Delete and press a scene button to delete its scene, or a cue pad to take its cue away')
+          return
+        }
         if (marker) {
           arrangement.setMarkers(removeMarker(snapshot.markers, marker.id), 'Remove marker')
           page.selectMarker(null)
@@ -928,10 +1015,16 @@ export class PushScript {
       },
     })
     jobs.set('duplicate', {
-      does: 'Duplicates the selected stroke, right after itself. Held: a pad of the field duplicates its stroke',
-      led: this.held.has('duplicate') ? 'on' : selected || field ? 'ready' : 0,
+      does: performs
+        ? 'Held: a scene button makes a copy of its scene, after it. By itself it does nothing while the pads perform'
+        : 'Duplicates the selected stroke, right after itself. Held: a pad of the field duplicates its stroke',
+      led: this.held.has('duplicate') ? 'on' : selected || field || performs ? 'ready' : 0,
       hold: true,
       press: () => {
+        if (performs) {
+          this.say('Hold Duplicate and press a scene button to make a copy of its scene')
+          return
+        }
         if (!selected) {
           this.say('Select a stroke to duplicate. Double Loop doubles the whole piece')
           return
@@ -1017,18 +1110,35 @@ export class PushScript {
     // The pads -----------------------------------------------------------------------
     jobs.set('note', {
       does: 'The pads play notes in the key. Pressed again, the chord grid takes the top four rows',
-      led: lit(settings.pads !== 'field'),
+      led: lit(settings.pads === 'notes' || settings.pads === 'chords'),
       press: () => {
         if (settings.pads === 'notes') this.set({ pads: 'chords', page: 'chords' })
-        else this.set({ pads: 'notes', page: settings.page === 'chords' ? 'device' : settings.page })
+        else this.set({ pads: 'notes', page: settings.page === 'chords' ? 'device' : this.pageLeaving(settings) })
       },
     })
     jobs.set('session', {
-      does: 'The pads become the field: the whole piece across, the room from front (top) to back. Pressed again, the display shows the piece',
-      led: lit(field),
+      does: 'The pads become the field: the whole piece across, the room from front (top) to back. Pressed again, Perform: the scenes down the pads, the sounds across, the dials on the encoders. Again, the field',
+      led: lit(field || performs),
       press: () => {
-        if (!field) this.set({ pads: 'field' })
-        else this.toggle('piece')
+        if (performs && settings.page !== 'perform') {
+          // The pads are Perform and the display has gone elsewhere: it comes back to them.
+          this.pageBeforePerform = settings.page
+          this.set({ page: 'perform' })
+          return
+        }
+        if (performs) {
+          this.set({ pads: 'field', page: this.pageLeaving(settings) })
+          return
+        }
+        if (!field) {
+          this.set({ pads: 'field' })
+          return
+        }
+        if (settings.page !== 'perform') this.pageBeforePerform = settings.page
+        this.set({ pads: 'perform', page: 'perform' })
+        // The page's bottom bar follows, as it does for Device and Mix: the perform deck, opened where the bar was folded.
+        page.setStripView('perform')
+        page.setBarOpen(true)
       },
     })
     jobs.set('scale', {
@@ -1065,25 +1175,37 @@ export class PushScript {
       this.set({ octave: to })
       this.say(`Pads from ${NOTE_NAMES[state.scale.root]}${to}`)
     }
+    // With the performance on the pads no pad is a note: the two have nothing to move.
+    const noNotes = () => this.say('No pad plays a note while the pads perform. Up and Down move the scenes')
     jobs.set('octaveUp', {
       does: field
         ? 'Moves the selected stroke a row nearer the front of the room'
-        : 'Moves the note pads an octave up',
-      led: field ? (selected && selected.row > 0 ? 'ready' : 0) : settings.octave < PUSH_OCTAVE_MAX ? 'ready' : 0,
-      press: field ? nudgeRow(-1) : () => octave(1),
+        : performs
+          ? 'Nothing while the pads perform: it moves the note pads an octave up when they play notes'
+          : 'Moves the note pads an octave up',
+      led: field
+        ? selected && selected.row > 0
+          ? 'ready'
+          : 0
+        : !performs && settings.octave < PUSH_OCTAVE_MAX
+          ? 'ready'
+          : 0,
+      press: field ? nudgeRow(-1) : performs ? noNotes : () => octave(1),
     })
     jobs.set('octaveDown', {
       does: field
         ? 'Moves the selected stroke a row further back in the room'
-        : 'Moves the note pads an octave down',
+        : performs
+          ? 'Nothing while the pads perform: it moves the note pads an octave down when they play notes'
+          : 'Moves the note pads an octave down',
       led: field
         ? selected && selected.row < rowLimit(selected.rows)
           ? 'ready'
           : 0
-        : settings.octave > PUSH_OCTAVE_MIN
+        : !performs && settings.octave > PUSH_OCTAVE_MIN
           ? 'ready'
           : 0,
-      press: field ? nudgeRow(1) : () => octave(-1),
+      press: field ? nudgeRow(1) : performs ? noNotes : () => octave(-1),
     })
     jobs.set('repeat', {
       does: 'Latch: a note that is played goes on sounding until it is played again',
@@ -1231,17 +1353,22 @@ export class PushScript {
       led: lit(this.help),
       press: () => this.toggleHelp(),
     })
+    const sounds = settings.page === 'perform'
     jobs.set('pageLeft', {
       does: listed
         ? 'The eight rows before. With Shift, the group before: the pack, the kind'
-        : 'The eight parameters before; after the first eight, the device before in the chain',
+        : sounds
+          ? 'The eight sounds before: the columns of the pads, and the buttons under the display'
+          : 'The eight parameters before; after the first eight, the device before in the chain',
       led: (listed ? listed.cursor > 0 : view.bank > 0 || view.neighbour?.(-1)) ? 'ready' : 0,
       press: () => this.turnPage(view, -1),
     })
     jobs.set('pageRight', {
       does: listed
         ? 'The next eight rows. With Shift, the next group: the pack, the kind'
-        : 'The next eight parameters; after the last eight, the next device in the chain',
+        : sounds
+          ? 'The next eight sounds: the columns of the pads, and the buttons under the display'
+          : 'The next eight parameters; after the last eight, the next device in the chain',
       led: (listed ? listed.cursor < listed.count - 1 : view.bank < view.banks - 1 || view.neighbour?.(1)) ? 'ready' : 0,
       press: () => this.turnPage(view, 1),
     })
@@ -1269,15 +1396,24 @@ export class PushScript {
             led: 'ready',
             press: () => listed.move(this.rowFrom(listed, by * PUSH_SCREEN_COLUMNS)),
           }
-        : {
-            does: by < 0 ? 'Selects the stroke before on the field' : 'Selects the next stroke on the field',
-            led: arrangement.strokes.length > 0 ? 'ready' : 0,
-            press: () => {
-              const next = strokeStep(arrangement.strokes, state.selectedId, by, state.playheadSec)
-              if (next) this.pick(page, next)
-              else this.say('Nothing is painted yet')
-            },
-          }
+        : performs
+          ? {
+              does:
+                by < 0
+                  ? 'Shows the scenes before on the pads, a row at a time. With Shift, seven'
+                  : 'Shows the scenes after on the pads, a row at a time. With Shift, seven',
+              led: pages.perform.moreScenes(page, by) ? 'ready' : 0,
+              press: () => pages.perform.scrollScenes(page, by),
+            }
+          : {
+              does: by < 0 ? 'Selects the stroke before on the field' : 'Selects the next stroke on the field',
+              led: arrangement.strokes.length > 0 ? 'ready' : 0,
+              press: () => {
+                const next = strokeStep(arrangement.strokes, state.selectedId, by, state.playheadSec)
+                if (next) this.pick(page, next)
+                else this.say('Nothing is painted yet')
+              },
+            }
     jobs.set('up', upDown(-1))
     jobs.set('down', upDown(1))
     const underPlayhead = () => strokesAtPlayhead(arrangement.strokes, state.playheadSec)
@@ -1323,20 +1459,26 @@ export class PushScript {
     jobs.set('jogPress', {
       does: listed
         ? 'Does what the list is for with the picked row: lay it, load it, add it, open it'
-        : 'Sets a marker where the playhead is, or takes away the one it stands on',
+        : performs
+          ? 'Goes to the scene the wheel stands on: a turn of the wheel walks the scenes, and the display says which'
+          : 'Sets a marker where the playhead is, or takes away the one it stands on',
       led: 'ready',
-      press: () => (listed ? listed.enter() : pages.toggleMarker(page)),
+      press: () => (listed ? listed.enter() : performs ? pages.perform.enter(page) : pages.toggleMarker(page)),
     })
     const jog = (by: 1 | -1): Job => ({
       does: listed
         ? by < 0
           ? 'The list before: the tab, the kind'
           : 'The next list: the tab, the kind'
-        : by < 0
-          ? 'Sends the playhead to the marker before it, or the start'
-          : 'Sends the playhead to the next marker',
+        : performs
+          ? by < 0
+            ? 'Goes to the scene before the one in play'
+            : 'Goes to the scene after the one in play'
+          : by < 0
+            ? 'Sends the playhead to the marker before it, or the start'
+            : 'Sends the playhead to the next marker',
       led: 'ready',
-      press: () => (listed ? listed.tab(by) : pages.stepMarker(page, by)),
+      press: () => (listed ? listed.tab(by) : performs ? pages.perform.step(page, by) : pages.stepMarker(page, by)),
     })
     jobs.set('jogLeft', jog(-1))
     jobs.set('jogRight', jog(1))
@@ -1436,6 +1578,8 @@ export class PushScript {
       case 'jog': {
         const list = this.view(page).list
         if (list) this.walk(list, 'jog', steps, 1)
+        // With the performance on the pads the wheel walks its scenes.
+        else if (this.settingsValue.pads === 'perform') this.pages.perform.walk(page, steps)
         else this.movePlayhead(page, steps * (this.shift ? BEAT_SEC / 4 : BEAT_SEC))
         return
       }
@@ -1537,8 +1681,13 @@ export class PushScript {
     for (const button of pushButtons(this.device.model).keys()) {
       this.device.setButton(button, jobs.get(button)?.led ?? 0)
     }
-    const mix = liveControl('reverb.mix')
-    this.device.setTouchStripValue((state.controls['reverb.mix'] - mix.min) / (mix.max - mix.min))
+    if (this.settingsValue.pads === 'perform') {
+      // The strip is the Energy dial there: its lights are a bar from the foot to where the dial stands.
+      this.device.setTouchStripValue(this.pages.perform.energy(page))
+    } else {
+      const mix = liveControl('reverb.mix')
+      this.device.setTouchStripValue((state.controls['reverb.mix'] - mix.min) / (mix.max - mix.min))
+    }
     const { ledBrightness, displayBrightness } = this.settingsValue
     if (ledBrightness !== this.sentBrightness.led) {
       // The device counts its lights from 0 to 127 and its display from 0 to 255; the setting is a share of that.
@@ -1606,6 +1755,10 @@ export class PushScript {
       this.renderField(page)
       return
     }
+    if (this.settingsValue.pads === 'perform') {
+      this.renderPerform(page)
+      return
+    }
     const state = page.state()
     const layout = this.layout(page)
     const sounding = new Set<number>([...this.heldPads.values(), ...state.latched])
@@ -1670,6 +1823,16 @@ export class PushScript {
           led = 'ghost'
         } else if (shown && column === at) led = recording ? 'cursorRecord' : 'cursor'
         this.device.setPad(row, column, led)
+      }
+    }
+  }
+
+  /** The performance on the pads: what each scene does with each sound, and the cues along the near row. */
+  private renderPerform(page: AgentHost): void {
+    const lights = this.pages.perform.pads(page)
+    for (let row = 0; row < 8; row += 1) {
+      for (let column = 0; column < 8; column += 1) {
+        this.device.setPad(row, column, this.light(lights[row * 8 + column]))
       }
     }
   }

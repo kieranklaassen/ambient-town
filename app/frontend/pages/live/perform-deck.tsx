@@ -55,6 +55,7 @@ import {
   lineWords,
   morphOf,
   morphWords,
+  resetHasWork,
   sceneDots,
   sceneIdFor,
   soundCells,
@@ -388,15 +389,15 @@ export default function PerformDeck({
         </button>
         <button
           type="button"
-          disabled={!state.performing && state.queued === null}
+          disabled={!resetHasWork(state)}
           onClick={() => rig.reset()}
           className="al-cell border-r-0"
           data-testid="perform-reset"
           data-map-target={PERFORM_RESET_ACTION}
           {...infoProps(
             'Reset',
-            state.performing
-              ? 'Gives the piece back as it was composed: every sound as the mix has it, the three dials at rest and no scene in play. The scenes and cues stay.'
+            resetHasWork(state)
+              ? 'Gives the piece back as it was composed: every sound as the mix has it, the three dials at rest and no scene in play, and calls off what waits for its line. The scenes and cues stay.'
               : 'Nothing is being performed: the piece sounds as it was composed.',
           )}
         >

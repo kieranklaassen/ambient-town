@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { createSampleRegion } from '@/pages/live/timeline-model'
 import { PUSH_LED_COLORS } from '@/push/colors'
 import { NO_PUSH_FOUND } from '@/push/connection'
 import { createConnectionRig, type ConnectionRig } from '@/push/testing'
@@ -126,7 +127,7 @@ describe('set_push', () => {
     expect(push.button('session').color).toBe(127)
     // The field is empty and the playhead at the start: no pad is lit.
     expect(push.pad(0, 0).color).toBe(0)
-    for (const page of ['stroke', 'browse', 'setup', 'sets', 'export'] as const) {
+    for (const page of ['stroke', 'perform', 'browse', 'setup', 'sets', 'export'] as const) {
       const shown = await ok(host, 'set_push', { page })
       expect(shown.page).toBe(page)
       expect(shown.display.title.length).toBeGreaterThan(0)
@@ -135,6 +136,36 @@ describe('set_push', () => {
     const browse = await ok(host, 'set_push', { page: 'browse' })
     expect(browse.display.title).toMatch(/^Sounds · Factory/)
     expect(browse.display.encoders[0].value.length).toBeGreaterThan(0)
+  })
+
+  it('lays the performance out on the pads and the display, and shows there what an agent performs', async () => {
+    const { host, push } = await rig()
+    const rain = createSampleRegion({ sampleId: 7, name: 'Rain', url: '/rain.wav', startSec: 0, durationSec: 8, row: 0, rows: 2 })
+    host.ensureSound(rain.sampleId, rain.name, rain.url)
+    host.arrangement.commit([rain], 'Paint stroke')
+    await ok(host, 'capture_scene', { name: 'Dawn' })
+    await ok(host, 'reset_performance')
+    const set = await ok(host, 'set_push', { connected: true, pads: 'perform', page: 'perform' })
+    expect(set).toMatchObject({ pads: 'perform', page: 'perform' })
+    expect(set.display.title).toBe('Perform · As composed')
+    expect(set.display.upperButtons.slice(0, 6)).toEqual(['Dials', 'Sounds', 'Follow', 'Capture', 'Update', 'Reset'])
+    expect(set.display.lowerButtons.slice(0, 3)).toEqual(['Rain', 'Keys', ''])
+    expect(set.display.encoders.slice(0, 3)).toEqual([
+      { name: 'Energy', value: '100 %' },
+      { name: 'Space', value: '50 %' },
+      { name: 'Tone', value: '50 %' },
+    ])
+    // The scene is on the far row with the rain in, and Session is lit.
+    expect(push.pad(7, 0).rgb).toEqual(PUSH_LED_COLORS.brush1)
+    expect(push.button('session').color).toBe(127)
+    expect(set.buttons.find((button: Result) => button.name === 'Scene 1').does).toMatch(/^Goes to scene 1, Dawn, on the next bar/)
+    expect(set.buttons.find((button: Result) => button.name === 'Scene 8')).toMatchObject({ lit: false })
+    // What the agent performs with its own tools is what the device shows.
+    await ok(host, 'go_to_scene', { scene: 'Dawn' })
+    const { display, buttons } = await ok(host, 'get_push')
+    expect(display.title).toBe('Perform · Dawn')
+    expect(buttons.find((button: Result) => button.name === 'Scene 8')).toMatchObject({ lit: true })
+    expect(push.button('scene1').rgb).toEqual(PUSH_LED_COLORS.play)
   })
 
   it('dims the lights of the device', async () => {

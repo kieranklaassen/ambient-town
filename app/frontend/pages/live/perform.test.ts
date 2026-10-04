@@ -1123,6 +1123,22 @@ describe('the piece under a rig', () => {
     expect(approach(BELL)?.[0]).toBe(0.25)
   })
 
+  it('follows the set’s switch while the sound is on, and keeps a hand’s choice otherwise', () => {
+    const set = twoScenes()
+    const { rig } = liveRig(set, [BED, BELL])
+    rig.go('dawn')
+    rig.follow(true)
+    // A rule written on the scene in play is the hand's to go on following.
+    const rule = { a: 'next', b: 'stay', chance: 1, after: { unit: 'bars', value: 2 } } as const
+    const ruled = { ...set, scenes: [{ ...set.scenes[0], follow: rule }, set.scenes[1]] }
+    rig.setPiece(ruled, [BED, BELL])
+    expect(rig.snapshot.following).toBe(true)
+    rig.setPiece({ ...ruled, follow: true }, [BED, BELL])
+    expect(rig.snapshot.following).toBe(true)
+    rig.setPiece({ ...ruled, follow: false }, [BED, BELL])
+    expect(rig.snapshot.following).toBe(false)
+  })
+
   it('holds a sound the piece has just been given down with the others, and lets go of one it lost', () => {
     const set = twoScenes()
     const { rig, engine, approach } = liveRig(set, [BED, BELL])

@@ -29,13 +29,14 @@ import {
   type PerformSet,
 } from '@kieranklaassen/live-mix'
 
-import { PERFORM_DIALS, isIn, soundTrack, storableSet, type PerformDialId } from '@/pages/live/perform'
+import { PERFORM_DIALS, isIn, storableSet, type PerformDialId } from '@/pages/live/perform'
 import {
   DEFAULT_FOLLOW,
   FOLLOW_TARGETS,
   KEYS_SOUND,
   cueIdFor,
   cueSampleId,
+  deckSounds,
   followBars,
   followWords,
   freeName,
@@ -92,19 +93,7 @@ function gridWord(grid: LaunchQuantize): string {
 
 /** The sounds a scene brings in and out, as the deck lists them: every painted sound with a stroke, then the keys. */
 function pieceSounds(host: AgentHost): DeckSound[] {
-  const colours = host.state().brushColours
-  return [
-    ...host.arrangement.snapshot.sounds
-      .filter((sound) => sound.strokes > 0)
-      .map((sound) => ({
-        track: soundTrack(sound.sampleId),
-        sampleId: sound.sampleId,
-        name: sound.name,
-        colour: colours.get(sound.sampleId) ?? sound.colour,
-        kind: null,
-      })),
-    KEYS_SOUND,
-  ]
+  return deckSounds(host.arrangement.snapshot.sounds, host.state().brushColours)
 }
 
 /** A sound as a tool names it: its soundId, or `keys` for the keys' channel. */

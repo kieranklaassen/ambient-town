@@ -88,6 +88,14 @@ describe('the Push block', () => {
     await click('push-pads-notes')
     act(() => push.tap('session'))
     expect(screen.getByTestId('push-pads-field').getAttribute('aria-pressed')).toBe('true')
+
+    // The performance on the pads, from Session pressed again and from the block: the display turns to its page.
+    act(() => push.tap('session'))
+    expect(screen.getByTestId('push-pads-perform').getAttribute('aria-pressed')).toBe('true')
+    await click('push-pads-field')
+    await click('push-pads-perform')
+    expect(connection.status().settings).toMatchObject({ pads: 'perform', page: 'perform' })
+    expect(screen.getByTestId('push-pads-perform').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('says why there is no Push to connect', async () => {
@@ -127,7 +135,7 @@ describe('the Push block', () => {
     rerender(<Panel connection={connection} />)
     expect(undescribedControls(container)).toEqual([])
 
-    // Connected: Disconnect, the copy of the display, the two pad choices and Connect screen.
+    // Connected: Disconnect, the copy of the display, the pad choices and Connect screen.
     await click('push-connect')
     await waitFor(() => expect(screen.getByTestId('push-connect-screen')).toBeTruthy())
     expect(undescribedControls(container)).toEqual([])
@@ -136,6 +144,9 @@ describe('the Push block', () => {
     }
     await click('push-pads-chords')
     expect(undescribedControls(container)).toEqual([])
+    await click('push-pads-perform')
+    expect(undescribedControls(container)).toEqual([])
+    expect(screen.getByTestId('push-pads-perform').getAttribute('data-lm-info')).toMatch(/performance/)
 
     await click('push-connect-screen')
     await waitFor(() => expect(screen.queryByTestId('push-connect-screen')).toBeNull())
