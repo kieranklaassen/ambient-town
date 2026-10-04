@@ -2297,14 +2297,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * Proposed strokes become strokes: what painting over the ghosts does, and
    * Keep all. However many are kept at once, they are one undo step. A ghost
    * of a factory sound has had its variant since it was proposed, and its
-   * audio with it: it is laid as it is.
+   * audio with it: it is laid as it is. One proposed while Vary was at 0 has
+   * none, and takes what is ready now, as a painted stroke does.
    */
   const keepProposals = useCallback(
     (ids: readonly string[], by: ProposalAnswerer = 'person') => {
       const kept = proposals.answer(ids, 'kept', by)
       if (kept.length === 0) return
       for (const { stroke } of kept) ensureSound(stroke.sampleId, stroke.name, stroke.url)
-      // Keeping a ghost lays its stroke: it takes a variant as any stroke laid here does, with the ones kept before it counted.
+      // The ones kept before it in the same answer count, so two of one sound do not both take the one that was ready.
       const laid = kept.reduce<SampleRegion[]>(
         (strokes, proposal) => [...strokes, varied(proposal.stroke, strokes)],
         [...arrangement.strokes],
@@ -2324,7 +2325,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /**
    * A sketch is filled: it goes, and the stroke of its new sound stands where
    * it was drawn, selected. One undo step; the sketch itself was none. Whoever
-   * fills it says which variant of a factory sound it plays (`fillSketchWith`).
+   * fills it says which variant of a factory sound it plays (`fillSketchWith`);
+   * a stroke that comes without one takes what is ready, as a painted one does.
    */
   const fillSketch = useCallback(
     (sketchId: string, stroke: SampleRegion) => {

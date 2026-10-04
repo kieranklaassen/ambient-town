@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { emptyPerformSet, parseScore, type PerformCue, type PlanarAudio } from '@kieranklaassen/live-mix'
 
+import { FACTORY_SAMPLES, variantSampleId } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, isMadeSampleId, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 import { isTakeSampleId, takeSampleId, takeUrl } from '@/audio/takes'
 import { memoryTakeShelf, tone } from '@/test/take-shelf'
@@ -301,6 +302,39 @@ describe('a piece drawn by chance, through a session file', () => {
         (sound) => sound.source !== null && isTakeSampleId(sound.source) && !browser.shelf.audio.has(sound.source),
       )
       if (!fromALostTake) expect(browser.made.snapshot.sounds.length, `seed ${seed}`).toBe(recipes)
+    }
+  })
+
+  it('carries the variant a stroke of a factory sound plays, beside the sounds that move', async () => {
+    for (const seed of [1, 2, 3]) {
+      // A piece with files, takes and made sounds in it, and three strokes of one factory sound: as listed, and two variants.
+      const { browser, arrangement } = drawn(seed)
+      const drawnStrokes = arrangement.strokes.length
+      const sample = FACTORY_SAMPLES[seed]
+      const variants = [undefined, variantSampleId(sample.sound, 3, { touch: 25 }), variantSampleId(sample.sound, 7, { chords: 40, speed: 10 })]
+      arrangement.commit(
+        [
+          ...arrangement.strokes,
+          ...variants.map((variant, n) => ({
+            ...createSampleRegion({ sampleId: sample.id, name: sample.name, url: sample.url, startSec: 12 + n * 4, sourceDurationSec: 4 }),
+            id: `factory-${n}`,
+            ...(variant === undefined ? {} : { variant }),
+          })),
+        ],
+        'Paint',
+      )
+      const played = (from: Arrangement) =>
+        from.strokes.filter((stroke) => stroke.id.startsWith('factory-')).map((stroke) => [stroke.id, stroke.sampleId, stroke.variant])
+      const before = played(arrangement)
+      expect(before.map(([, , variant]) => variant)).toEqual(variants)
+
+      // In the browser that saved it and in one that never had it: a factory sound and its variants are the same everywhere.
+      for (const there of [browser, another(seed)]) {
+        const opened = await openFromFile(await saveToFile(arrangement, browser), there)
+        expect(played(opened.arrangement), `seed ${seed}`).toEqual(before)
+        expect(opened.arrangement.strokes, `seed ${seed}`).toHaveLength(drawnStrokes + 3)
+        expect(opened.unread, `seed ${seed}`).toEqual([])
+      }
     }
   })
 })
