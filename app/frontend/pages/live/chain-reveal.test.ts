@@ -234,6 +234,23 @@ describe('useRevealAdded', () => {
     expect(bar.scrollLeft).toBe(-1048)
   })
 
+  it('stays where it is when another channel comes up after a swap that changed nothing in the bar', async () => {
+    const { bar, chain, block, settle, edit } = setup()
+    const old = [block(-800, -510), block(-500, -210), block(300, 590)]
+    chain.append(...old)
+    await settle()
+    // A swap on a chain that is not the one in the bar: the agent's, or an undo.
+    edit('device.replace')
+    bar.dataset.chain = 'master'
+    await settle()
+    // The other channel's blocks, as many as went.
+    old.forEach((item) => item.remove())
+    await settle()
+    chain.append(block(-800, -510), block(-500, -210), block(300, 590))
+    await settle()
+    expect(bar.scrollLeft).toBe(0)
+  })
+
   it('stays where it is for a swap that is in sight', async () => {
     const { bar, chain, block, settle, edit } = setup()
     const old = block(300, 590)

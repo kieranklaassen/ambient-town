@@ -198,6 +198,8 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
         putAway = null
         back = false
         waiting = []
+        // A swap made on the chain that showed is not one on this chain.
+        swappedAt = Number.NEGATIVE_INFINITY
         return
       }
       if (bar.hidden) {

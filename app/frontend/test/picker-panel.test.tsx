@@ -354,6 +354,18 @@ describe('PickerPanel, the row the cursor is on', () => {
     expect(fireEvent.keyDown(screen.getByTestId('search'), { key: 'End' })).toBe(true)
     expect(onMove).toHaveBeenCalledTimes(3)
   })
+
+  it('moves one row a page in a list too short for two rows, not the ten of a list that cannot be measured', () => {
+    const onMove = vi.fn()
+    openPicker({ onMove })
+    // A list 30 high with rows of 20 shows one row whole.
+    Object.defineProperty(screen.getByTestId('list'), 'clientHeight', { value: 30 })
+    Object.defineProperty(screen.getByTestId('row-Coil'), 'offsetHeight', { value: 20 })
+    fireEvent.keyDown(screen.getByTestId('search'), { key: 'PageDown' })
+    expect(onMove).toHaveBeenLastCalledWith(1)
+    fireEvent.keyDown(screen.getByTestId('search'), { key: 'PageUp' })
+    expect(onMove).toHaveBeenLastCalledWith(-1)
+  })
 })
 
 describe('PickGroup, the head that stays at the top of its list', () => {

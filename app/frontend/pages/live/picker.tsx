@@ -101,14 +101,15 @@ function rowIntoView(id: string | null | undefined) {
 
 /**
  * How many rows Page Up and Page Down move the cursor: what its list shows at
- * once, less the one a pinned group head lies over. Ten where that cannot be
- * measured: no cursor yet, or nothing laid out.
+ * once, less the one a pinned group head lies over, and one row at least in a
+ * list too short for two. Ten where that cannot be measured: no cursor yet,
+ * or nothing laid out.
  */
 function pageRows(search: HTMLElement | null): number {
   const row = document.getElementById(search?.getAttribute('aria-activedescendant') ?? '')
   const list = row?.closest<HTMLElement>('[role="listbox"]')
-  const rows = row && list && row.offsetHeight > 0 ? Math.floor(list.clientHeight / row.offsetHeight) - 1 : 0
-  return rows > 0 ? rows : 10
+  const fit = row && list && row.offsetHeight > 0 ? Math.floor(list.clientHeight / row.offsetHeight) : 0
+  return fit > 0 ? Math.max(fit - 1, 1) : 10
 }
 
 /** A tooltip as a paragraph of the info view: with its full stop. */
