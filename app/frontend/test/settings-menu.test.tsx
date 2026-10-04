@@ -9,7 +9,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -783,8 +783,11 @@ describe('SettingsMenu, the key the account keeps', () => {
     expect(line.className).toContain('text-al-danger')
     const field = screen.getByTestId('account-key') as HTMLInputElement
     fireEvent.change(field, { target: { value: 'not-a-key' } })
-    fireEvent.submit(field.closest('form')!)
-    await vi.waitFor(() => expect(own.keep).toHaveBeenCalledTimes(1))
+    // Until the server's answer is in and the page has drawn again: only then could the field have been emptied.
+    await act(async () => {
+      fireEvent.submit(field.closest('form')!)
+    })
+    expect(own.keep).toHaveBeenCalledTimes(1)
     expect(field.value).toBe('not-a-key')
   })
 

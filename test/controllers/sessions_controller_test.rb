@@ -53,6 +53,27 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # A page's form sends text. A request that is not the page's can send anything.
+  test "create with a password or an email address that is not text is a wrong sign-in, not an error of the server's" do
+    [
+      { email_address: @user.email_address, password: 5 },
+      { email_address: @user.email_address, password: true },
+      { email_address: "nobody@example.com", password: 5 },
+      { email_address: 5, password: "password" },
+      { email_address: @user.email_address, password: "password\u0000" },
+      { email_address: "#{@user.email_address}\u0000", password: "pass\u0000word" }
+    ].each do |given|
+      post session_path, params: given, as: :json
+
+      assert_response :unauthorized, "expected #{given} to be a wrong sign-in"
+      assert_equal "Try another email address or password.", response.parsed_body["error"]
+      assert_not cookies[:session_id].present?
+    end
+
+    post session_path, params: { email_address: @user.email_address, password: fixture_file_upload("not_audio.txt", "text/plain") }
+    assert_redirected_to new_session_path
+  end
+
   test "destroy terminates the session and what needs one is gated again" do
     sign_in_as(@user)
 
