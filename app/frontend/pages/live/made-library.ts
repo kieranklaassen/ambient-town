@@ -51,7 +51,7 @@ export interface MadeLibrarySnapshot {
 
 const EMPTY: MadeLibrarySnapshot = { sounds: [], presets: [], chains: [], effects: [] }
 
-/** The longest name a saved effect preset takes: what a plate's preset cell can show most of. */
+/** The longest name a saved effect preset takes: a list shows it whole, a plate's preset cell cuts it short. */
 export const EFFECT_PRESET_NAME_MAX = 32
 
 const SOUND_KINDS = new Set(['texture', 'pad', 'drone', 'oneshot', 'melodic', 'beat'])
