@@ -2809,6 +2809,23 @@ describe('LiveEngine chains', () => {
     await live.close()
   })
 
+  it('answers false, and fails nothing, for an effect undone while it was being made', async () => {
+    const { ctx, live } = await build()
+    registerRecorded(live, ctx, 'hall', 'reverb')
+    const adding = live.addEffect('instrument', { deviceId: 'hall' })
+    live.document.undo()
+    await expect(adding).resolves.toBe(false)
+    expect(live.effectIds('instrument')).toEqual([])
+    expect(instrumentInserts(live)).toEqual([])
+    // One that would not load stays written in the piece, and is still said.
+    registerRecorded(live, ctx, 'echo', 'delay', true)
+    await expect(live.addEffect('instrument', { deviceId: 'echo' })).rejects.toThrow(
+      'echo could not be loaded here, so it makes no sound. Undo takes it out of the piece.',
+    )
+    expect(instrumentInserts(live).map((device) => device.id)).toEqual(['echo-1'])
+    await live.close()
+  })
+
   it('loads a chain onto the instrument as one edit of the arrangement, saved with it', async () => {
     const { ctx, live } = await build()
     const halls = registerRecorded(live, ctx, 'hall', 'reverb')
