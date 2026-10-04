@@ -2048,6 +2048,35 @@ describe('The instrument and preset picker', () => {
     expect(onPick).toHaveBeenCalledWith('bell')
   })
 
+  it('loads nothing on return when a search finds nothing under a chip that leaves out what plays', async () => {
+    const { live } = await withInstruments()
+    const onPick = vi.fn()
+    render(<Keys live={live} onPick={onPick} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    // Bell alone is starred: under Starred the list has no row for Pad, which plays.
+    fireEvent.click(screen.getByTestId('instrument-star-bell'))
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    type(soundSearch(), 'zzzz')
+    await press(soundSearch(), 'Enter')
+    expect(onPick).not.toHaveBeenCalled()
+    expect(live.instrumentId).toBe('pad')
+    // Nothing answers, and what plays is not listed to go back to: the cursor is on no row, not on the first one under No match.
+    expect(screen.getByTestId('instrument-bell').getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Nothing to load')
+    expect((screen.getByTestId('sound-action') as HTMLButtonElement).disabled).toBe(true)
+    // The same search typed first and the chip pressed after it.
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    expect(screen.getByTestId('instrument-pad').getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    await press(soundSearch(), 'Enter')
+    expect(onPick).not.toHaveBeenCalled()
+    // Down puts the cursor on the first row under No match, and Return then loads it.
+    await press(soundSearch(), 'ArrowDown')
+    expect(screen.getByTestId('instrument-bell').getAttribute('aria-selected')).toBe('true')
+    await press(soundSearch(), 'Enter')
+    expect(onPick).toHaveBeenCalledWith('bell')
+  })
+
   it('finds a preset in another instrument, and one return swaps the instrument and puts the preset on', async () => {
     const { live } = await withInstruments()
     const onPick = vi.fn()

@@ -104,7 +104,7 @@ interface SoundResultsInput {
   instruments: readonly PickInstrument[]
   query: string
   filter: SoundFilter
-  /** The instrument whose presets the right column shows; null takes the first of the left column. */
+  /** The instrument whose presets the right column shows; null, or one not listed, takes the first of the left column, and none when a search found nothing. */
   shownId: string | null
   /** The instrument that is playing: among equals it comes first. */
   loadedId?: string | null
@@ -200,8 +200,10 @@ export function soundResults({
         ? left.find((row) => row.byName && namedAsTyped(row.instrument.name, query))
         : left.find((row) => row.found > 0 && foundIn(row.instrument).some((preset) => namedAsTyped(preset, query)))
       : undefined
-  const shown =
-    left.find((row) => row.instrument.id === shownId)?.instrument ?? (start ?? left[0])?.instrument ?? null
+  // A search that found nothing has no row to start on. The cursor stays on the instrument it was put on
+  // while the chip leaves that one listed, and is on none otherwise: not on the first row under No match.
+  const first = searching && !left[0]?.match ? undefined : (start ?? left[0])
+  const shown = left.find((row) => row.instrument.id === shownId)?.instrument ?? first?.instrument ?? null
   const own: PresetRow[] = shown
     ? presetsOf(shown).map((preset) => ({
         instrument: shown,
@@ -531,7 +533,8 @@ function LoadedBlock({
   )
   const { left, shown, own, others } = results
   const right = [...own, ...others]
-  const leftAt = Math.max(0, left.findIndex((row) => row.instrument === shown))
+  // -1 while no instrument is shown: Down then goes to the first row and Up to the last.
+  const leftAt = left.findIndex((row) => row.instrument === shown)
   // The cursor starts on the preset named as typed, else on the first the search found.
   const rightAt = Math.max(
     0,
@@ -1111,7 +1114,9 @@ function LoadedBlock({
                       ? `Loads ${shown.name} onto ${channelLabel} as it is, with no preset, and closes the panel.`
                       : shown
                         ? `${shown.name} plays on ${channelLabel} already, so there is nothing to load. Move the cursor to another instrument, or to a preset at the right.`
-                        : 'Nothing is listed, so there is nothing to load.',
+                        : left.length > 0
+                          ? 'The search found nothing, and what plays is not in this list, so there is nothing to load. Up or Down puts the cursor on a row under No match.'
+                          : 'Nothing is listed, so there is nothing to load.',
                 !loading &&
                   (target || (shown && shown.id !== device.id)) &&
                   `${keysLine('Enter')} With Shift held the panel stays open.`,
