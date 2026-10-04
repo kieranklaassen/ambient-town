@@ -14,7 +14,7 @@
 // and are not.
 import { playPiece, restPiece } from './piece.mjs'
 import { open, sleep } from './rig.mjs'
-import { TOUCH_GESTURES, gestures } from './gestures.mjs'
+import { TOUCH_GESTURES, ZOOM_GESTURES, gestures } from './gestures.mjs'
 import { COUNT_COMMITS, soundsReady, watch } from './watch.mjs'
 
 const SECONDS = Number(process.env.PERF_SECONDS ?? 8)
@@ -62,6 +62,9 @@ const KEPT = [
   'frame_gap_p95_ms',
   'frame_gap_worst_ms',
   'frames_over_33ms',
+  'zoom_steps_per_s',
+  'zoom_step_gap_p50_ms',
+  'zoom_step_gap_p95_ms',
   'audio_percent',
   'audio_block_p99_us',
   'strokes_painted',
@@ -119,7 +122,7 @@ async function visit({ touch }) {
   for (const [name, gesture] of Object.entries(gestures(app, { sounds, seconds: SECONDS, asOpened: AS_OPENED }))) {
     if (!wanted(name) || TOUCH_GESTURES.has(name) !== touch) continue
     const given = await gesture.before?.()
-    const seen = await watch(app, SECONDS, { during: () => gesture.during(given) })
+    const seen = await watch(app, SECONDS, { during: () => gesture.during(given), zoom: ZOOM_GESTURES.has(name) })
     const after = (await gesture.after?.(given)) ?? {}
     out[name] = figures({ ...seen, figures: { ...seen.figures, ...after } })
     await sleep(1000)

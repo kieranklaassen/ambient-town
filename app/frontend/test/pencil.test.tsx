@@ -41,6 +41,20 @@ let clock = 0
 let onField: readonly SampleRegion[] = []
 /** How far in the field is zoomed: the loop is that many panes wide. */
 let zoomNow = 1
+/** Every zoom the field has been drawn at, in order. */
+let zoomsDrawn: number[] = []
+
+/** What has been asked of the next frame: the zoom two fingers ask for is drawn in it. */
+let asked: (FrameRequestCallback | null)[] = []
+
+/** A frame comes, as one does before anything a move changed is seen. */
+function frame() {
+  const due = asked
+  asked = []
+  act(() => {
+    for (const run of due) run?.(clock)
+  })
+}
 
 /** How far along the loop the pane has been moved, in px. */
 function scrolled(): number {
@@ -51,8 +65,15 @@ beforeEach(() => {
   clock = 10_000
   onField = []
   zoomNow = 1
+  zoomsDrawn = []
   penWatch.reset()
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
+  // Frames come when a test says so (`frame`), not by jsdom's own clock.
+  asked = []
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => asked.push(run))
+  vi.stubGlobal('cancelAnimationFrame', (handle: number) => {
+    if (handle > 0) asked[handle - 1] = null
+  })
   // jsdom holds no pointers: nothing is ever captured.
   Object.assign(HTMLElement.prototype, {
     setPointerCapture: () => {},
@@ -86,6 +107,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -163,6 +185,7 @@ function Field({
   const [playedNow] = useState(() => createValueStore(played))
   onField = regions
   zoomNow = zoom
+  if (zoomsDrawn.at(-1) !== zoom) zoomsDrawn.push(zoom)
   return (
     <>
       <Timeline
@@ -725,11 +748,12 @@ describe('Two fingers', () => {
     fireEvent.pointerDown(surface, { ...PALM, clientX: b, clientY: y })
   }
 
-  /** Both moved, one after the other as a tablet reports them. */
+  /** Both moved, one after the other as a tablet reports them, and the frame that shows it. */
   function spread(surface: HTMLElement, a: number, b: number, y = 100) {
     clock += 16
     fireEvent.pointerMove(surface, { ...FINGER, clientX: a, clientY: y })
     fireEvent.pointerMove(surface, { ...PALM, clientX: b, clientY: y })
+    frame()
   }
 
   function lift(surface: HTMLElement, a: number, b: number, y = 100) {
@@ -752,6 +776,27 @@ describe('Two fingers', () => {
     expect(spies.onSeek).not.toHaveBeenCalled()
     expect(spies.onSelect).not.toHaveBeenCalled()
     expect(spies.onGestureStart).not.toHaveBeenCalled()
+  })
+
+  it('are drawn once for a frame, at the place the last of its moves left them', () => {
+    const { surface } = field({ pencil: false })
+    land(surface, 300, 500)
+    clock += 8
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 250, clientY: 100 })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: 550, clientY: 100 })
+    // Heard, and nothing drawn of it: the frame has not come.
+    expect(zoomed()).toBe(1)
+    clock += 8
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 200, clientY: 100 })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: 600, clientY: 100 })
+    expect(zoomed()).toBe(1)
+    frame()
+    // One step, from where the loop was to where the fingers are now, and none on the way.
+    expect(zoomsDrawn).toEqual([1, 2])
+    expect(scrolled()).toBe(400)
+    // A frame with nothing new from them draws nothing again.
+    frame()
+    expect(zoomsDrawn).toEqual([1, 2])
   })
 
   it('keep the place between them when the pinch leaves the playhead at the very edge of the pane', () => {
@@ -821,6 +866,7 @@ describe('Two fingers', () => {
     // The stroke stays where it is while the two of them move.
     fireEvent.pointerMove(drawn(clip.id), { ...FINGER, clientX: 130, clientY: 90 })
     fireEvent.pointerMove(surface, { ...PALM, clientX: 530, clientY: 300 })
+    frame()
     expect(onField[0]).toEqual(clip)
     expect(zoomed()).toBeGreaterThan(1)
   })
@@ -907,6 +953,25 @@ describe('Two fingers', () => {
     // And the hand, still down, moves nothing.
     spread(surface, 300, 900, 400)
     expect(zoomed()).toBe(1)
+  })
+
+  it('give the view back to a pen that comes down before the frame of their last move: that step is never drawn', () => {
+    const { surface } = field({ tool: 'select' })
+    act(penSeen)
+    land(surface, 500, 700, 400)
+    spread(surface, 400, 800, 400)
+    expect(zoomed()).toBe(2)
+    // Further apart, and the pen is down before a frame has shown it.
+    clock += 8
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 300, clientY: 400 })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: 900, clientY: 400 })
+    draw(surface, [100, 150, 200], 50)
+    expect(zoomed()).toBe(1)
+    expect(scrolled()).toBe(0)
+    frame()
+    expect(zoomsDrawn).toEqual([1, 2, 1])
+    expect(scrolled()).toBe(0)
+    expect(onField[0]).toMatchObject({ startSec: 4, durationSec: 4 })
   })
 
   it('are still the palm once the pen has lifted: the one left down makes no pinch with the next finger', () => {
@@ -1055,6 +1120,7 @@ describe('Fingers tapped together', () => {
     clock += 16
     fireEvent.pointerMove(surface, { ...FINGER, clientX: 200, clientY: 100 })
     fireEvent.pointerMove(surface, { ...PALM, clientX: 600, clientY: 100 })
+    frame()
     lift(surface, 200, 600)
     expect(Number(view().dataset.zoom)).toBe(2)
     // Down the field together, which moves nothing: no tap either.
