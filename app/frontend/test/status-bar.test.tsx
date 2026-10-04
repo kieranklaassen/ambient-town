@@ -130,6 +130,22 @@ describe('StatusBar hint', () => {
   })
 })
 
+describe('StatusBar with a line from the agent', () => {
+  it('shows the line where the hint was, between Find and what it is handed', () => {
+    bar({ agentLine: <div data-testid="agent-line" /> })
+    const row = screen.getByTestId('status-bar').firstElementChild!
+    expect([...row.children].map((cell) => (cell as HTMLElement).dataset.testid)).toEqual([
+      'info-toggle',
+      'find-toggle',
+      'agent-line',
+      'readouts',
+      'perform-toggle',
+      'mixer-toggle',
+    ])
+    expect(screen.queryByTestId('tool-hint')).toBeNull()
+  })
+})
+
 describe('StatusBar Mix cell', () => {
   it('asks for the mix in the bottom bar, names its key, and is not lit while the mix is not on screen', () => {
     const props = bar()

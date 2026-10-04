@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-227 things a person can do: 218 an agent can do too, through 150 tools, and 9 only a person can.
+228 things a person can do: 219 an agent can do too, through 150 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -90,6 +90,39 @@ with the app, and there is still nothing a person can do that it cannot.
 An agent from outside is handed every tool as before: over the bridge, WebMCP
 and `window.ambientLive` the list is whole, and `find_tools` is in it for an
 agent that would rather search than read.
+
+## Asking from Find
+
+Find (Mod+K) is the list of everything the app does by name. What is typed
+there and is no command's name goes to the agent, without its window:
+
+- With anything typed, the list has a row **Ask the agent**. When no command
+  has that name it is the first row, and lit, so Enter sends the words; the
+  rows that only say where a thing is done follow it, since a sentence
+  nearly always shares its words with one of them. When a command has that
+  name the row is the last, and Enter does the command as before. Mod+Enter
+  sends the words from any row.
+- The list closes and the agent pane stays as it is: shut, it stays shut.
+  The words are a message of the same conversation, with a brief saying
+  where they came from (`pages/live/find-ask.ts`): do it rather than propose
+  it, do not ask back, leave alone what no undo brings back, and end with
+  one short sentence.
+- The status bar says the rest, where its hint is
+  (`pages/live/agent-line.tsx`): the step the agent is on, with **Stop**,
+  then its last sentence. If it changed the piece the line lights once and
+  has **Undo**, which takes back all it changed in one press (and, the
+  history being one line, anything changed after). A press on the line opens
+  the pane, where every step is. The line goes with its close cell, or by
+  itself when the piece is next changed. On a small screen and in focus
+  mode, which have no status bar, it is one of the top bar's notes.
+- **Stop the agent** is a command of Find too, for a hand on the keys.
+- While the agent is at work on something else the row says so and waits.
+  Where it has no model (the static build, signed out, no key) the row says
+  why, and keeps to the end of the list; where a key is what is missing,
+  Enter on it opens the settings.
+
+No model has answered Find but a scripted stand-in
+(`app/frontend/test/find-ask.test.tsx`).
 
 ## Where it runs
 
@@ -307,6 +340,7 @@ message.
 | Go full screen, and back to the window | Shift+F; F with the computer keyboard off; Find | `set_layout` | With fullScreen. A browser gives the whole screen only on a press of the person's own: where it refuses, the answer says so and the person presses Shift+F. |
 | Enter focus mode, the field alone with a hand of five sounds under it, and leave it | Shift+F twice; the Focus cell in the status bar (the tool row on a small screen); Find; in focus mode, Leave or Esc. A phone and an iPad start in it | `set_layout` | With focus. The panes come back as they were. |
 | Find anything the app can do by its name, and do it or read where it is done | Mod+K; status bar, Find | `find_tools` | find_tools is the agent's way to the same list: it searches these rows by the words for a thing and answers with the tool that does it. |
+| Say in words what no command of Find does and have the agent do it, without its window opening | Find (Mod+K): type what you want. With anything typed there is a row Ask the agent, first and lit when no command has that name and last when one has: Enter on it, or Mod+Enter from any row. The status bar says the step the agent is on, with Stop, and then what it did, with Undo (among the top bar's notes on a small screen and in focus mode); Stop the agent is in Find too | `find_tools`, `undo` | An agent is the one asked: find_tools finds the tool for the words and use_tool runs it, and undo takes its steps back. The line in the status bar is the person's view, and a press on it opens the agent pane. Needs the agent's model, so in the static build, signed out or without a key the row says why it cannot be asked. |
 | Open the keyboard-shortcut sheet | Mod+/ key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
 | Start a new session: clear the field, the instrument and the effects | Header, File, New session (the New cell with an account), which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |

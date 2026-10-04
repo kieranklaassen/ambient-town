@@ -3116,7 +3116,114 @@
   white-space: nowrap;
 }
 
+/* The row that hands what is typed to the agent. Held, its name gives way to the reason. */
+.al-palette__row--held .al-palette__t {
+  opacity: 0.55;
+}
+
+.al-palette__row--held:not(.al-palette__row--on) .al-palette__w {
+  max-inline-size: 70%;
+}
+
 /* ---- end of Find ---- */
+
+/*
+  What the agent is doing with words Find handed it (`agent-line.tsx`): a
+  line where the status bar has its hint, with Stop while it works and Undo
+  after. Where there is no status bar it is one of the top bar's notes.
+*/
+.al-agent-line {
+  display: flex;
+  flex: 1 1 0;
+  align-items: stretch;
+  min-inline-size: 0;
+}
+
+.al-agent-line > .al-cell {
+  align-self: stretch;
+}
+
+.al-agent-line > .al-agent-line__say {
+  flex: 1 1 0;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 6px;
+  color: var(--lm-text);
+  font-size: 10px;
+}
+
+.al-agent-line__dot {
+  flex: none;
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: var(--lm-muted);
+}
+
+.al-agent-line__who {
+  flex: none;
+  color: var(--lm-muted);
+}
+
+.al-agent-line__text {
+  min-inline-size: 0;
+  overflow: hidden;
+  /* The cell's line is as tall as its letters, which would cut the tails off them here. */
+  line-height: 20px;
+  text-overflow: ellipsis;
+}
+
+.al-agent-line[data-state='working'] .al-agent-line__dot,
+.al-agent-line[data-state='done'] .al-agent-line__dot {
+  background: var(--lm-accent);
+}
+
+.al-agent-line[data-state='failed'] .al-agent-line__dot {
+  background: var(--lm-danger);
+}
+
+.al-agent-line[data-state='working'] .al-agent-line__dot {
+  animation: al-agent-working 1s ease-in-out infinite;
+}
+
+/* Done, the line lights once as it lands: something in the piece has changed. */
+.al-agent-line[data-state='done'] > .al-agent-line__say {
+  animation: al-agent-landed 1.6s ease-out 1;
+}
+
+@keyframes al-agent-working {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes al-agent-landed {
+  from {
+    background-color: color-mix(in srgb, var(--lm-accent) 55%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .al-agent-line[data-state='working'] .al-agent-line__dot,
+  .al-agent-line[data-state='done'] > .al-agent-line__say {
+    animation: none;
+  }
+}
+
+/* Among the notes it is as wide as its words, up to the room there is, and takes presses as a note with cells does. */
+.al-agent-line--note {
+  flex: 0 1 auto;
+  max-inline-size: 100%;
+  pointer-events: auto;
+}
+
+.al-agent-line--note > .al-agent-line__say {
+  flex: 0 1 auto;
+}
+
+.al-hand__notes > .al-agent-line--note {
+  padding: 0;
+}
 
 /*
   Focus mode's one bar, under the field: the hand (`focus-strip.tsx`). It is

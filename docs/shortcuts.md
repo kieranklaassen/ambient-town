@@ -80,6 +80,7 @@ Live has no key for these, and leaves the keys free, bar Mod+K and M:
 | Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |
 | Mod+/ | The shortcut sheet |
 | Mod+K | Find: a list of everything the app does opens over the field. A few letters narrow it, the arrow keys move the lit row, Enter does it, and Esc or Mod+K again closes the list. A row that cannot be done with one press says where in the app it is done. This is the one key taken from Live, where Mod+K is Key Map Mode: Key Map is on Mod+Shift+K here |
+| Enter on Ask the agent, in Find; Mod+Enter from any row | Hands what is typed to the agent. With anything typed the list has a row **Ask the agent**: the first, and lit, when no command has that name (rows that only say where a thing is done follow it), and the last when one has. The list closes and the agent's window stays as it is: the status bar says the step the agent is on, with Stop, and then what it did, with Undo (docs/agent-native.md, "Asking from Find"). Where the agent has no model the row says why instead |
 | Shift+M | Set a marker where the playhead is, or remove the one it stands on. (Live has a Set button for its locators and no key.) |
 | , and . | The playhead to the marker before it, and to the next one. (In Live these two are only reached by mapping them.) |
 
