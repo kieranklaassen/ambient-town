@@ -30,6 +30,8 @@ interface PerformanceMeterProps {
   onOpenChange: (open: boolean) => void
   /** What a kind of device is called; the engine knows it by its id. */
   deviceName?: (deviceId: string) => string
+  /** The load alone, as a cell two cells wide: the top bar's, where Ableton Live has its CPU load meter. */
+  bare?: boolean
 }
 
 /** The panel's width: thirteen cells. */
@@ -227,18 +229,20 @@ function PerformancePanel({
 }
 
 /**
- * The header's CPU and memory cell, and the panel it opens. The cell shows
- * the audio engine's load where the page can measure it and the computer's
- * pressure where it cannot, with a bar under it, and beside it the memory the
- * app holds; it turns red for a moment when the output ran dry. The panel
- * says where each figure comes from. Like the settings panel it is rendered
- * into the shell, since the header clips what hangs out of it.
+ * The CPU and memory cell, and the panel it opens. The cell shows the audio
+ * engine's load where the page can measure it and the computer's pressure
+ * where it cannot, with a bar under it, and beside it the memory the app
+ * holds; it turns red for a moment when the output ran dry. At the right end
+ * of the top bar it is the load alone (`bare`), and the memory is in the
+ * panel. The panel says where each figure comes from. Like the settings panel
+ * it is rendered into the shell, since the header clips what hangs out of it.
  */
 export default function PerformanceMeter({
   monitor,
   open,
   onOpenChange,
   deviceName = sameName,
+  bare = false,
 }: PerformanceMeterProps) {
   const reading = useSyncExternalStore(
     useCallback((listener: () => void) => monitor.subscribe(listener), [monitor]),
@@ -309,13 +313,23 @@ export default function PerformanceMeter({
 
   const cpu = cpuCell(reading)
   const tone = dropped ? 'over' : cpu.tone
+  const ram = reading.system ? 'what the system holds for the app' : 'what the page can count of itself'
+  const cellInfo = infoProps(
+    bare ? 'CPU' : 'CPU and memory',
+    infoText(
+      reading.audio.load !== null
+        ? 'CPU is the load of the audio engine, as in Live: the share of real time it needs to make the sound. At 100% the sound drops out, and the cell turns red for a moment when it does.'
+        : reading.pressure
+          ? 'CPU is how busy the whole computer is, in four steps: this page cannot time its own audio. The cell turns red for a moment when the sound drops out.'
+          : 'CPU cannot be read on this page. The cell still turns red for a moment when the sound drops out, where the browser counts that.',
+      bare
+        ? `A press ${open ? 'shuts' : 'opens'} the figures behind it, and the memory: ${ram}.`
+        : `RAM is ${ram}. A press ${open ? 'shuts' : 'opens'} the figures behind both.`,
+    ),
+  )
   return (
     <>
-      {/*
-        The one cell of the bar that gives way: its place shrinks when the bar's other cells need the room, whatever
-        they are, and the cell fits itself to what is left. The memory half goes first, then the cell.
-      */}
-      <span className="@container flex min-w-0 shrink grow-0 basis-[140px] justify-end overflow-hidden [contain-intrinsic-inline-size:140px]">
+      {bare ? (
         <button
           ref={buttonRef}
           type="button"
@@ -324,46 +338,72 @@ export default function PerformanceMeter({
           aria-expanded={open}
           aria-controls="performance-panel"
           title={meterTitle(reading)}
-          className={`al-cell hidden w-[60px] border-l border-r-0 p-0 @min-[60px]:inline-flex @min-[140px]:w-[140px] ${open ? 'bg-al-raised' : ''}`}
+          className={`al-cell al-gap relative w-10 shrink-0 border-l border-r-0 px-0 ${open ? 'al-cell--on' : ''}`}
           data-testid="performance-meter"
           data-tone={tone}
-          {...infoProps(
-            'CPU and memory',
-            infoText(
-              reading.audio.load !== null
-                ? 'CPU is the load of the audio engine, as in Live: the share of real time it needs to make the sound. At 100% the sound drops out, and the cell turns red for a moment when it does.'
-                : reading.pressure
-                  ? 'CPU is how busy the whole computer is, in four steps: this page cannot time its own audio. The cell turns red for a moment when the sound drops out.'
-                  : 'CPU cannot be read on this page. The cell still turns red for a moment when the sound drops out, where the browser counts that.',
-              `RAM is ${reading.system ? 'what the system holds for the app' : 'what the page can count of itself'}. A press ${open ? 'shuts' : 'opens'} the figures behind both.`,
-            ),
-          )}
+          {...cellInfo}
         >
-          <span className="relative flex h-full w-[60px] items-center justify-between px-1.5">
-            <span className="text-al-dim">CPU</span>
-            <span
-              className={`font-mono text-[10px] tabular-nums ${TONE_TEXT[tone]}`}
-              data-testid="performance-cpu"
-            >
-              {cpu.text}
-            </span>
-            <span
-              aria-hidden="true"
-              className={`absolute bottom-0 left-0 h-0.5 ${TONE_BAR[tone]}`}
-              style={{ width: `${cpu.level * 100}%` }}
-            />
+          <span className="sr-only">CPU</span>
+          <span
+            className={`font-mono text-[10px] tabular-nums ${TONE_TEXT[tone]}`}
+            data-testid="performance-cpu"
+          >
+            {cpu.text}
           </span>
-          <span className="hidden h-full w-20 items-center justify-between border-l border-al-border px-1.5 @min-[140px]:flex">
-            <span className="text-al-dim">RAM</span>
-            <span
-              className="font-mono text-[10px] tabular-nums text-al-text"
-              data-testid="performance-ram"
-            >
-              {formatBytes(shownMemoryBytes(reading), true)}
-            </span>
-          </span>
+          {/* The bar's ground covers two pixels at the foot of its row: the load is drawn over them. */}
+          <span
+            aria-hidden="true"
+            className={`absolute bottom-0.5 left-1 h-0.5 ${TONE_BAR[tone]}`}
+            style={{ width: `calc((100% - 4px) * ${cpu.level})` }}
+          />
         </button>
-      </span>
+      ) : (
+        <>
+          {/*
+            The one cell of the bar that gives way: its place shrinks when the bar's other cells need the room, whatever
+            they are, and the cell fits itself to what is left. The memory half goes first, then the cell.
+          */}
+          <span className="@container flex min-w-0 shrink grow-0 basis-[140px] justify-end overflow-hidden [contain-intrinsic-inline-size:140px]">
+            <button
+              ref={buttonRef}
+              type="button"
+              onClick={() => onOpenChange(!open)}
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              aria-controls="performance-panel"
+              title={meterTitle(reading)}
+              className={`al-cell hidden w-[60px] border-l border-r-0 p-0 @min-[60px]:inline-flex @min-[140px]:w-[140px] ${open ? 'bg-al-raised' : ''}`}
+              data-testid="performance-meter"
+              data-tone={tone}
+              {...cellInfo}
+            >
+              <span className="relative flex h-full w-[60px] items-center justify-between px-1.5">
+                <span className="text-al-dim">CPU</span>
+                <span
+                  className={`font-mono text-[10px] tabular-nums ${TONE_TEXT[tone]}`}
+                  data-testid="performance-cpu"
+                >
+                  {cpu.text}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`absolute bottom-0 left-0 h-0.5 ${TONE_BAR[tone]}`}
+                  style={{ width: `${cpu.level * 100}%` }}
+                />
+              </span>
+              <span className="hidden h-full w-20 items-center justify-between border-l border-al-border px-1.5 @min-[140px]:flex">
+                <span className="text-al-dim">RAM</span>
+                <span
+                  className="font-mono text-[10px] tabular-nums text-al-text"
+                  data-testid="performance-ram"
+                >
+                  {formatBytes(shownMemoryBytes(reading), true)}
+                </span>
+              </span>
+            </button>
+          </span>
+        </>
+      )}
       {anchor &&
         createPortal(
           <div

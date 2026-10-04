@@ -1,6 +1,6 @@
 # CPU and memory
 
-The header has a **CPU** and **RAM** cell at its right, where Ableton Live has its CPU load meter. A click opens a panel with the figures behind it. What the cell can show depends on where the app runs, because a browser tells a page very little about the machine. Every figure is either measured or shown as missing; none is estimated.
+The top bar ends in a **CPU** cell, where Ableton Live has its CPU load meter, right of the **Key** and **MIDI** map switches: the load as a figure, with a bar under it. A click opens a panel with the figures behind it and the memory. In the menu of a small screen the cell is wider and shows the memory too, as **RAM**. What the cell can show depends on where the app runs, because a browser tells a page very little about the machine. Every figure is either measured or shown as missing; none is estimated.
 
 ## What "CPU" means here
 
@@ -34,7 +34,7 @@ Why:
 
 - The cell's bar is the load; it turns amber from 50 % and red from 80 %. Removing or bypassing the devices at the top of the panel's list is what brings it down.
 - Load counts devices that run, whether or not they are heard. A removed effect stops costing time once it is gone.
-- It is the one cell of the header that gives way: where the header's other cells need the room, the RAM half goes first, then the cell. (With the cells a signed-out page has today that is under 1112 px and under 1032 px.)
+- In the top bar it is two cells wide and does not give way. In the menu of a small screen, where it shows CPU and RAM, the RAM half goes first where the row is too narrow, then the cell.
 
 ## For an agent
 

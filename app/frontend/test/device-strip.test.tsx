@@ -16,7 +16,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
 import { STOCK_WASM_DEVICES, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
-import { findInfo, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
+import { findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
 import {
   FAKE_REVERB,
   FAKE_SYNTH,
@@ -316,6 +316,14 @@ function Strip({
   })
   return (
     <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null} frame={frames}>
+      {/* The switch is the top bar's: this one stands in for it. */}
+      <button
+        type="button"
+        aria-pressed={computerKeys}
+        onClick={() => setComputerKeys(!computerKeys)}
+        data-testid="computer-keys-toggle"
+        {...infoProps('Computer keys', 'Whether the letters play notes.')}
+      />
       <DeviceStrip
         midiMap={midiMap}
         enabled={enabled}
@@ -350,7 +358,6 @@ function Strip({
           onScaleChange: setScale,
           latched,
           computerKeys,
-          onComputerKeysChange: setComputerKeys,
         }}
         chords={chords.tools}
         surface={surface}

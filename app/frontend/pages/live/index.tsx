@@ -3764,8 +3764,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         pencil: pencil && penSeen,
       })
 
-  // Cells with two places: in the status bar at the foot and, with the piece's seed,
-  // in the row over the field; on a small screen, which has neither, in the top bar's menu.
+  // A cell with two places: with the piece's seed in the row over the field and,
+  // on a small screen, in the top bar's menu.
   const seedCell = (
     <SeedControl
       seed={seed}
@@ -3773,16 +3773,49 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       onNewSeed={() => arrangement.setSeed(anotherSeed(seed))}
     />
   )
+  // The right end of the top bar, in the order of Ableton Live's control bar: the computer
+  // keyboard's switch, Key and MIDI map, then the load. On a small screen they wait in the menu.
   const perfCell = (
     <PerformanceMeter
       monitor={performanceMonitor}
       open={performanceOpen}
       onOpenChange={setPerformanceOpen}
       deviceName={deviceName}
+      bare={!layout.menuBar}
     />
   )
   const mapCells = (
-    <div className="flex items-stretch border-l border-al-border" role="group" aria-label="Mapping" {...{ [MAP_SKIP]: '' }}>
+    // The rule that starts the group is the first cell's own, so the group is four cells wide to the pixel.
+    <div className="flex items-stretch" role="group" aria-label="Computer keyboard and mapping">
+      <button
+        type="button"
+        onClick={() => changeComputerKeys(!computerKeys)}
+        aria-pressed={computerKeys}
+        aria-label="Computer keys"
+        title={
+          computerKeys
+            ? `The computer keyboard plays notes: A to L and the row above, Z and X for the octave (${shortcutLabel('keyboard.toggle')}). Off, those letters are shortcuts.`
+            : `The computer keyboard is off: A is the automate tool, S solos the picked sound, W shows the whole loop (${shortcutLabel('keyboard.toggle')}). On, the letters play notes.`
+        }
+        className={`al-cell al-gap w-5 border-l px-0 pl-1 in-data-menu:w-[30px] in-data-menu:pl-0 ${computerKeys ? 'al-cell--on' : ''}`}
+        data-testid="computer-keys-toggle"
+        {...infoProps(
+          'Computer keys',
+          infoText(
+            computerKeys
+              ? 'On: the letters A to L and the row above them play the instrument, and Z and X move the octave. Turn it off and those letters are shortcuts: A the automate tool, S solo, W the whole loop.'
+              : 'Off: the letters are shortcuts (A the automate tool, S solo, W the whole loop) and play no notes. Turn it on to play the instrument from the computer keyboard, as in Ableton Live.',
+            keyLine('keyboard.toggle'),
+          ),
+        )}
+      >
+        {/* A few keys of a piano, as on the same switch in Ableton Live. */}
+        <svg viewBox="0 0 13 10" className="h-2.5 w-[13px]" aria-hidden="true" fill="none" stroke="currentColor">
+          <path d="M0.5 0.5 H12.5 V9.5 H0.5 Z M4.5 5.5 V9.5 M8.5 5.5 V9.5" />
+          <path d="M3 1 H6 V5.5 H3 Z M7 1 H10 V5.5 H7 Z" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
+      <div className="flex items-stretch" role="group" aria-label="Mapping" {...{ [MAP_SKIP]: '' }}>
       <button
         type="button"
         onClick={() => mapping.toggle('key')}
@@ -3823,7 +3856,28 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       >
         MIDI
       </button>
+      </div>
     </div>
+  )
+  // Undo and redo, and Upload: in the status bar at the foot, where the top bar's right end
+  // took their room; on a small screen, which has no status bar, in the top bar and its menu.
+  const historyCells = (
+    <HistoryControls
+      canUndo={canUndo}
+      canRedo={canRedo}
+      onUndo={() => arrangement.undo()}
+      onRedo={() => arrangement.redo()}
+    />
+  )
+  const uploadCell = (
+    <SoundcloudPanel
+      soundcloud={soundcloud}
+      sessions={saved}
+      open={uploadOpen}
+      onOpenChange={setUploadOpen}
+      soundOn={started}
+      renders={uploadRenders}
+    />
   )
   const infoCell = (
     <button
@@ -3994,8 +4048,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {...infoProps(
             'Top bar',
             layout.menuBar
-              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, the tempo, the key, the seed, export, upload, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row.'
-              : 'From the left: the browser switch, the session and its file, undo and redo, then playing and recording, where the playhead is, the tempo and the key. On the right: the output level, export, upload and the agent. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.',
+              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, the tempo, the key, the seed, export, upload, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row.'
+              : 'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, the tempo and the key. On the right: the output level, export and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.',
           )}
         >
          {/* Under a one-row bar the notes have no cell to stand in: they show below it, over the field's edge. */}
@@ -4040,12 +4094,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             serverName={desktopAccount.serverName}
             onSaveToAccount={saveSessionToAccount}
           />
-          <HistoryControls
-            canUndo={canUndo}
-            canRedo={canRedo}
-            onUndo={() => arrangement.undo()}
-            onRedo={() => arrangement.redo()}
-          />
+          {layout.statusRows === 0 && historyCells}
           <Transport
             transport={transport}
             playhead={playhead}
@@ -4133,14 +4182,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 : undefined
             }
           />
-          <SoundcloudPanel
-            soundcloud={soundcloud}
-            sessions={saved}
-            open={uploadOpen}
-            onOpenChange={setUploadOpen}
-            soundOn={started}
-            renders={uploadRenders}
-          />
+          {layout.statusRows === 0 && uploadCell}
           {layout.menuBar && perfCell}
           {layout.menuBar && mapCells}
           {layout.menuBar && infoCell}
@@ -4164,6 +4206,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {/* The Rails app's own cell: the desktop app signs in under File, since its top bar has no room for one. */}
           {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
           {layout.menuBar && settingsCell}
+          {/* As at the right end of Ableton Live's control bar: the computer keyboard, Key, MIDI, then the load. */}
+          {!layout.menuBar && mapCells}
+          {!layout.menuBar && perfCell}
           </div>
          </div>
         </header>
@@ -4684,7 +4729,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onScaleChange: (next) => arrangement.setKey(next),
             latched,
             computerKeys,
-            onComputerKeysChange: changeComputerKeys,
           }}
           chords={chords.tools}
           surface={surface}
@@ -4746,8 +4790,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPerformShownChange={togglePerform}
             view={<FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
           >
-            {perfCell}
-            {mapCells}
+            {historyCells}
+            {uploadCell}
             {settingsCell}
           </StatusBar>
         )}

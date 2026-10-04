@@ -2545,8 +2545,8 @@
 
 /*
   The status bar at the foot: one row of cells that never wraps. Its hint
-  gives way first, then the load readout. It stands on the foot of the screen:
-  what is left after the last whole cell lies over it, in the bar's ground.
+  gives way to them. It stands on the foot of the screen: what is left after
+  the last whole cell lies over it, in the bar's ground.
 */
 .al-foot.workstation-region {
   display: flex;

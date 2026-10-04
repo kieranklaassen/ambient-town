@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 //
-// The header's CPU and RAM cell and the panel it opens: which figure it
-// shows where, and that it says so.
+// The CPU and RAM cell and the panel it opens: which figure it shows where,
+// and that it says so.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -86,7 +87,7 @@ const UNMEASURED: PerformanceReading = {
   audio: { ...MEASURED.audio, load: null, peak: null, source: null, dropouts: null, dropoutSec: null },
 }
 
-function setup(first: PerformanceReading, initiallyOpen = false) {
+function setup(first: PerformanceReading, initiallyOpen = false, bare = false) {
   const fake = fakeMonitor(first)
   function Shell() {
     const [open, setOpen] = useState(initiallyOpen)
@@ -96,7 +97,7 @@ function setup(first: PerformanceReading, initiallyOpen = false) {
           <button type="button" data-testid="elsewhere">
             Elsewhere
           </button>
-          <PerformanceMeter monitor={fake.monitor} open={open} onOpenChange={setOpen} />
+          <PerformanceMeter monitor={fake.monitor} open={open} onOpenChange={setOpen} bare={bare} />
         </header>
       </main>
     )
@@ -131,6 +132,27 @@ describe('PerformanceMeter', () => {
     show(UNMEASURED)
     expect(screen.getByTestId('performance-cpu').textContent).toBe('n/a')
     expect(meter.title).toMatch(/CPU: not available on this page/)
+  })
+
+  it('is the load alone at the right end of the top bar, with the memory in its panel', () => {
+    const { meter, show } = setup(MEASURED, false, true)
+    // Two cells wide, as the CPU load meter of Ableton Live: a figure and the bar under it.
+    expect(meter.className).toContain('w-10')
+    expect(meter.textContent).toBe('CPU12%')
+    expect(screen.queryByTestId('performance-ram')).toBeNull()
+    expect(meter.title).toMatch(/share of real time the audio engine takes/)
+    expect(resolveInfo(meter, document.body)).toMatchObject({
+      title: 'CPU',
+      text: expect.stringMatching(/load of the audio engine.*opens the figures behind it, and the memory/s),
+    })
+
+    show({ ...MEASURED, audio: { ...MEASURED.audio, load: 0.86 } })
+    expect(screen.getByTestId('performance-cpu').textContent).toBe('86%')
+    expect(meter.dataset.tone).toBe('over')
+
+    fireEvent.click(meter)
+    expect(meter.getAttribute('aria-expanded')).toBe('true')
+    expect(rowText('performance-sounds')).toBe('Sounds (3)40 MB')
   })
 
   it('shows the system’s memory in the desktop app', () => {

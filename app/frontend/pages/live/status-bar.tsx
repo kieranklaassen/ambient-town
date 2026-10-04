@@ -27,16 +27,15 @@ interface StatusBarProps {
   onPerformShownChange: (shown: boolean) => void
   /** What else switches what shows round the field (the way into focus mode): it starts the group Perform and Mix close. */
   view?: ReactNode
-  /** The readouts and the cells that open a mode or a panel, between the hint and that group. */
+  /** The cells that act on the piece as a whole or open a panel, between the hint and that group. */
   children: ReactNode
 }
 
 /**
  * The row at the foot of the shell, as in Ableton Live: what the page has to
- * say (the hint for the tool in hand), its readouts, and the switches for
- * what shows around the field. Nothing in it sets the piece, so the bars over
- * the field keep to playing and to what is in hand. Its panels open upward
- * (`data-panels="up"`).
+ * say (the hint for the tool in hand), undo and redo, and the switches for
+ * what shows around the field. The bars over the field keep to playing and
+ * to what is in hand. Its panels open upward (`data-panels="up"`).
  */
 export default function StatusBar({
   className = '',
@@ -63,7 +62,7 @@ export default function StatusBar({
       data-fill-block-end=""
       {...infoProps(
         'Status bar',
-        'At the left, the info view and Find. Then a line on what the tool in hand does. At the right: the load on the computer, the mapping modes, the settings, focus mode, and the Perform and Mix switches.',
+        'At the left, the info view and Find. Then a line on what the tool in hand does. At the right: undo and redo, upload, the settings, focus mode, and the Perform and Mix switches.',
       )}
     >
       <div className="al-bar al-statusbar">
