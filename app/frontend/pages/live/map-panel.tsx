@@ -193,7 +193,7 @@ export default function MapPanel({ model, kind, className = '', style, children 
             data-testid="map-digits-to-markers"
             {...infoProps(
               '1–9 to markers',
-              'Gives the keys 1 to 9 to markers 1 to 9, counted from the left: each then sends the playhead to its marker. 1 to 4 stop being the tool keys; the tools keep their buttons.',
+              'Gives the keys 1 to 9 to markers 1 to 9, counted from the left: each then sends the playhead to its marker. 1 to 5 stop being the tool keys; the tools keep their buttons.',
             )}
           >
             <span className="truncate">1–9 to markers</span>

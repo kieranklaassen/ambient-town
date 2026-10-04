@@ -892,7 +892,9 @@ export class Arrangement {
   /**
    * The piece as it was when the open gesture first changed its length. Every
    * length the gesture tries is cut from this, so a handle dragged in and back
-   * out again loses nothing.
+   * out again loses nothing. An edit of the strokes or the markers made under
+   * the gesture by anything else ends it: the next length is cut from the
+   * piece as that edit left it, or it would take the edit back.
    */
   private lengthBase: { bpm: number; strokes: readonly SampleRegion[]; markers: readonly Marker[] } | null =
     null
@@ -1022,6 +1024,7 @@ export class Arrangement {
    * undo step; inside one, every commit until `endGesture` is the same step.
    */
   commit(next: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
+    this.lengthBase = null
     this.touch(this.strokes, next)
     this.prepare(next)
     // `also` rides in the same step: what an edit changes besides the strokes.
@@ -1265,7 +1268,10 @@ export class Arrangement {
       also.push({ type: 'score.setMeta', patch: { [MARKERS_META]: { ...wanted, bpm } } })
     }
     also.push(...laneOps(score, realignOf(score), endSec))
+    // Its own commit is no edit made under the drag: what it cuts from stays.
+    const held = this.lengthBase
     this.commit(strokes, 'Change length', also)
+    this.lengthBase = held
     return next
   }
 
@@ -1279,6 +1285,7 @@ export class Arrangement {
     // A step of its own, whatever was being done before it. Ended first: a
     // pass that came round while the pointer was down ages the strokes as
     // the gesture closes, and it is those strokes that are painted again.
+    const held = this.gesture !== null
     this.endGesture()
     const score = this.document.score
     const from = barsOf(score)
@@ -1291,6 +1298,8 @@ export class Arrangement {
       ...laneOps(score, realignOf(score), loopLengthAt(bpm, next)),
     ]
     this.commit(doubled, 'Duplicate loop', also)
+    // What was being done goes on, as one step of its own after this one.
+    if (held) this.beginGesture()
     return true
   }
 
@@ -1331,6 +1340,7 @@ export class Arrangement {
     const score = this.document.score
     const next = markersToJson(markers)
     if (sameJson(markersToJson(this.markersEntry.of(score)), next)) return
+    this.lengthBase = null
     // With the tempo their seconds are at: a change of tempo keeps them on their beats.
     this.setMeta(MARKERS_META, { ...next, bpm: tempoOf(score) }, label)
   }
@@ -1477,6 +1487,7 @@ export class Arrangement {
   }
 
   undo(): boolean {
+    const held = this.gesture !== null
     this.endGesture()
     this.controlTurn = null
     const before = this.strokes
@@ -1484,6 +1495,8 @@ export class Arrangement {
     if (undone) this.settle()
     // What an undo puts back was just handled: it sits the next pass of age out.
     if (undone) this.touch(before, this.strokes)
+    // The pointer is still down: what it goes on to do is one step again, not one for each move.
+    if (held) this.beginGesture()
     return undone
   }
 
@@ -1495,12 +1508,14 @@ export class Arrangement {
 
   redo(): boolean {
     if (!this.canRedo) return false
+    const held = this.gesture !== null
     this.endGesture()
     this.controlTurn = null
     const before = this.strokes
     const redone = this.document.redo() !== null
     if (redone) this.settle()
     if (redone) this.touch(before, this.strokes)
+    if (held) this.beginGesture()
     return redone
   }
 
@@ -1554,11 +1569,14 @@ export class Arrangement {
     this.takenBack = null
     this.tempoEdits = 0
     this.lengthBase = null
-    this.document.load(withCurrentIds(score))
+    const next = withCurrentIds(score)
     // The field is read at the new document's tempo and length from here on.
-    setFieldBars(barsOf(this.document.score))
-    const bpm = tempoOf(this.document.score)
+    // Before the document says it changed: whoever hears that reads the field
+    // at once, and a marker past the end of the piece before is not one past this end.
+    setFieldBars(barsOf(next))
+    const bpm = tempoOf(next)
     setFieldTempo(bpm)
+    this.document.load(next)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
     // A piece from before the document kept the mix gets its strips now, before anything is turned.
     this.amend(mixUpgradeOps(this.document.score), 'Mix')

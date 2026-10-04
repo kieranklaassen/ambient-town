@@ -746,6 +746,58 @@ describe('Arrangement', () => {
     expect(track(arrangement.score, 7).clips.map((clip) => clip.fadeOutSec)).toEqual([1, 0])
   })
 
+  it('keeps the rest of a drag one step when undo is pressed with the pointer still down', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ startSec: 0 })], 'Paint')
+    const move = (startSec: number) =>
+      arrangement.commit(
+        arrangement.strokes.map((item) => ({ ...item, startSec })),
+        'Move stroke',
+      )
+    arrangement.beginGesture()
+    move(4)
+    move(8)
+    // Undo, mid-drag: the stroke is back where the drag found it.
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0].startSec).toBe(0)
+    // The pointer is still down and goes on.
+    for (const startSec of [12, 16, 20]) move(startSec)
+    arrangement.endGesture()
+    // The paint and what the drag did after the undo: not a step for each move.
+    expect(arrangement.undoSteps).toHaveLength(2)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0].startSec).toBe(0)
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.strokes[0].startSec).toBe(20)
+
+    // And the gesture is over with the pointer up: the next two edits are two steps.
+    move(24)
+    move(28)
+    expect(arrangement.undoSteps).toHaveLength(4)
+  })
+
+  it('keeps the rest of a drag one step when redo is pressed with the pointer still down', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ startSec: 0 })], 'Paint')
+    const move = (startSec: number) =>
+      arrangement.commit(
+        arrangement.strokes.map((item) => ({ ...item, startSec })),
+        'Move stroke',
+      )
+    move(4)
+    arrangement.undo()
+    // A press that has not moved yet, and redo.
+    arrangement.beginGesture()
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.strokes[0].startSec).toBe(4)
+    for (const startSec of [8, 12, 16]) move(startSec)
+    arrangement.endGesture()
+    // The paint, the move that came back, the drag.
+    expect(arrangement.undoSteps).toHaveLength(3)
+    arrangement.undo()
+    expect(arrangement.strokes[0].startSec).toBe(4)
+  })
+
   it('a painted stroke is one step: laid down, stretched and let go', () => {
     const arrangement = new Arrangement()
     arrangement.beginGesture()
@@ -2452,6 +2504,23 @@ describe('tempo', () => {
     expect(arrangement.strokes[0].startSec).toBe(3)
   })
 
+  it('shows the markers of a slower piece where they were saved, to whoever reads it as it opens', () => {
+    const saved = new Arrangement()
+    saved.setTempo(60)
+    // 50 s into the 64 s the piece is long at 60: past the end of one at 120.
+    saved.setMarkers([{ id: 'm1', sec: 50, name: 'Late' }], 'Set marker')
+    const score = parseScore(saved.serialize())
+
+    const arrangement = new Arrangement()
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    // The page reads the snapshot the moment the document says it changed.
+    const seen: number[][] = []
+    arrangement.onChange(() => seen.push(arrangement.snapshot.markers.map((marker) => marker.sec)))
+    arrangement.replace(score)
+    expect(seen[0]).toEqual([50])
+    expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 50, name: 'Late' }])
+  })
+
   it('is an edit, though not one undo takes back', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke()], 'Paint')
@@ -2723,6 +2792,38 @@ describe('the length of the piece', () => {
     expect(spans(arrangement)).toEqual([[3, 4]])
   })
 
+  it('keeps what was edited while the end was held: the next length is cut from the piece as that left it', () => {
+    const arrangement = painted(3, 14, 20)
+    const steps = arrangement.undoSteps.length
+    arrangement.beginGesture()
+    arrangement.setBars(8)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [14, 2],
+    ])
+    // With the end still held, a stroke is deleted from the keys, another is laid and a marker is set.
+    arrangement.commit(
+      [...arrangement.strokes.filter((kept) => kept.id !== 's0'), stroke({ id: 'laid', startSec: 8 })],
+      'Edit strokes',
+    )
+    arrangement.setMarkers([{ id: 'm1', sec: 2, name: '' }], 'Set marker')
+    arrangement.setBars(12)
+    arrangement.endGesture()
+    // The deleted stroke stays deleted, and the one laid (on top) and the marker stay.
+    expect(arrangement.strokes.map((kept) => kept.id)).toEqual(['s1', 'laid'])
+    expect(arrangement.snapshot.markers.map((marker) => marker.sec)).toEqual([2])
+    // Still the one step, which undo takes back whole.
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    arrangement.undo()
+    expect(arrangement.bars).toBe(16)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [14, 4],
+      [20, 4],
+    ])
+    expect(arrangement.snapshot.markers).toEqual([])
+  })
+
   it('keeps what a drag cut off through a tempo change under it, on its beats', () => {
     const arrangement = painted(3, 14, 20)
     arrangement.setMarkers([{ id: 'm', sec: 24, name: '' }], 'Set marker')
@@ -2759,6 +2860,26 @@ describe('the length of the piece', () => {
     // The duplicate is still a step of its own: one undo leaves the stroke aged and alone.
     expect(arrangement.undo()).toBe(true)
     expect(arrangement.strokes.map((kept) => [kept.startSec, kept.row])).toEqual([[4, 2]])
+  })
+
+  it('leaves a drag that was open when the loop was duplicated one step for what it does after', () => {
+    const arrangement = painted(3)
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: '' }], 'Set marker')
+    const steps = arrangement.undoSteps.length
+    const move = (sec: number) => arrangement.setMarkers([{ id: 'm1', sec, name: '' }], 'Move marker')
+    // A marker is held, nothing is selected, and the loop is duplicated from the keys.
+    arrangement.beginGesture()
+    move(5)
+    expect(arrangement.duplicateBars()).toBe(true)
+    for (const sec of [6, 7, 8]) move(sec)
+    arrangement.endGesture()
+    // The move before it, the duplicate, the move after it.
+    expect(arrangement.undoSteps).toHaveLength(steps + 3)
+    arrangement.undo()
+    expect(arrangement.snapshot.markers[0].sec).toBe(5)
+    expect(arrangement.bars).toBe(32)
+    arrangement.undo()
+    expect(arrangement.bars).toBe(16)
   })
 
   it('duplicates the loop: twice the bars, with every stroke painted again in the second half', () => {

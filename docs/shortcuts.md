@@ -87,7 +87,7 @@ Live has no key for these, and leaves the keys free, bar Mod+K and M:
 
 ## Keys you map yourself
 
-In Key Map mode (**Mod+Shift+K**, or **Key** in the top bar) any button, marker, or mixer or device knob can be given a key, as in Live: click the control, press the key. From then on that key does that and nothing else. It is no longer its shortcut and no longer a note, whether the computer keyboard is on or off, until the mapping is removed. **1–9 to markers** in the Key Map list gives the digits to markers 1 to 9 in one go, which takes 1 to 4 from the tools.
+In Key Map mode (**Mod+Shift+K**, or **Key** in the top bar) any button, marker, or mixer or device knob can be given a key, as in Live: click the control, press the key. From then on that key does that and nothing else. It is no longer its shortcut and no longer a note, whether the computer keyboard is on or off, until the mapping is removed. **1–9 to markers** in the Key Map list gives the digits to markers 1 to 9 in one go, which takes 1 to 5 from the tools.
 
 Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a shortcut, and Esc, Enter, Tab and Delete stay the app's. See `docs/markers-and-mapping.md`.
 
