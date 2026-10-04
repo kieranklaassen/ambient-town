@@ -770,7 +770,7 @@ export default function SoundcloudPanel({
       onOpenChange={onOpenChange}
       label="Upload"
       title="Upload the piece to SoundCloud, with a cover and text made from it"
-      cellClassName="w-10 border-l border-r-0 px-0"
+      cellClassName="w-10 border-l border-r-0 px-0 in-[.al-statusbar]:border-l-0"
       name="Upload to SoundCloud"
       width={PANEL_WIDTH}
       align="right"

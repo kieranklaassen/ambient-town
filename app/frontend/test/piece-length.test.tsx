@@ -465,6 +465,16 @@ describe('The zoom buttons in a piece of another length', () => {
     cleanup()
     expect(bar(4, 8).zoomIn.disabled).toBe(false)
   })
+
+  it('stand in one group of their own, so a bar that wraps takes the three to its next row together', () => {
+    const group = bar(16, 2).zoomIn.parentElement as HTMLElement
+    expect([...group.children].map((cell) => (cell as HTMLElement).dataset.testid)).toEqual([
+      'zoom-out',
+      'zoom-readout',
+      'zoom-in',
+    ])
+    expect(group.className).toContain('shrink-0')
+  })
 })
 
 describe('Dragging the end of the brace', () => {

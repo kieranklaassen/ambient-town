@@ -619,7 +619,8 @@
     justify-content: center;
     min-inline-size: 0;
     padding: 0 4px;
-    border: 0;
+    /* A rule a cell is given with no colour said (`border-l`) is a hairline as its own is, not the cell's ink. */
+    border: 0 solid var(--lm-border);
     border-inline-end: 1px solid var(--lm-border);
     border-radius: 0;
     background: transparent;
@@ -2659,10 +2660,78 @@
     inset 0 -3px 0 var(--lm-shade-in);
 }
 
-/* The stroke in hand has a bar of its own under the tools. */
+/*
+  A block's ground and bevel are unlayered, so they decide over what a cell
+  says of itself in the components layer. A cell that is a block, or that
+  starts one inside a group, says here again what it shows by its ground or
+  its shades: the pointer over it, on with no more said (Play while it plays,
+  Keep while it keeps), and Record while a take runs. They are flat, as any
+  other cell inside a group is. The three ways to be on come after and write
+  their own.
+*/
+:is(.al-top .al-topbar, .al-top .al-topbar__cells, .al-top .al-topbar__end, .al-statusbar, .al-toolbar)
+  > .al-cell:hover:not(:disabled, .al-cell--on, .al-record--on),
+:is(.al-top, .al-statusbar, .al-toolbar) .al-cell.al-gap:hover:not(:disabled, .al-cell--on, .al-record--on) {
+  background-color: var(--lm-raised);
+  box-shadow: inset var(--al-gap-cut) 0 0 var(--lm-bar);
+}
+
+:is(.al-top .al-topbar, .al-top .al-topbar__cells, .al-top .al-topbar__end, .al-statusbar, .al-toolbar)
+  > .al-cell--on {
+  background-color: var(--lm-accent);
+  box-shadow: inset var(--al-gap-cut) 0 0 var(--lm-bar);
+}
+
+:is(.al-top .al-topbar, .al-top .al-topbar__cells, .al-top .al-topbar__end, .al-statusbar, .al-toolbar)
+  > .al-record--on {
+  background-color: var(--lm-danger);
+  box-shadow: inset var(--al-gap-cut) 0 0 var(--lm-bar);
+}
+
+/*
+  The ring of a cell with something waiting: inside the row's gaps, which
+  cover two pixels at the top and the foot of every cell in a bar, and after
+  the cut.
+*/
+:is(.al-top, .al-statusbar, .al-toolbar) .al-cell--target:not(.al-cell--on),
+:is(.al-top, .al-statusbar, .al-toolbar) .al-cell--target:not(.al-cell--on):hover:not(:disabled) {
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset calc(var(--al-gap-cut) + 1px) 0 0 var(--lm-accent),
+    inset -1px 0 0 var(--lm-accent),
+    inset 0 3px 0 var(--lm-accent),
+    inset 0 -3px 0 var(--lm-accent);
+}
+
+/* The same gaps would cover the ring of the cell the keyboard is on, and the bar cuts off what is outside it: the ring goes inside them. */
+.al-top .al-topbar :focus-visible,
+.al-statusbar :focus-visible,
+.al-toolbar :focus-visible,
+.al-top .al-topbar .al-field:focus,
+.al-toolbar .al-field:focus {
+  outline-offset: -3px;
+}
+
+/*
+  The stroke in hand has a bar of its own under the tools. It scrolls
+  sideways, so the two pixels of gap at its top and its foot are its own
+  edges, not laid over it, and its blocks are bevelled inside them.
+*/
 .al-strokebar {
-  border-block-start: 4px solid var(--lm-bar);
-  box-shadow: inset 0 1px 0 var(--lm-light);
+  border-block: 2px solid var(--lm-bar);
+  background: var(--lm-bar);
+}
+
+.al-strokebar > * {
+  background-color: var(--lm-panel);
+  box-shadow:
+    inset 0 1px 0 var(--lm-light),
+    inset 0 -1px 0 var(--lm-shade-in);
+}
+
+/* Its cells show whole, so a ring at their own edge is inside what the bar cuts off. */
+.al-strokebar :focus-visible {
+  outline-offset: -1px;
 }
 
 /*
@@ -2697,7 +2766,9 @@
 
 /* In a bar the blocks have a ground of their own, and its row gaps cover two pixels at the foot. */
 .al-top [role='radio'].al-cell--on:not(.al-cell--here),
-.al-toolbar [role='radio'].al-cell--on:not(.al-cell--here) {
+.al-top [role='radio'].al-cell--on:not(.al-cell--here):hover:not(:disabled),
+.al-toolbar [role='radio'].al-cell--on:not(.al-cell--here),
+.al-toolbar [role='radio'].al-cell--on:not(.al-cell--here):hover:not(:disabled) {
   background: var(--lm-panel);
   box-shadow:
     inset var(--al-gap-cut) 0 0 var(--lm-bar),
@@ -2705,8 +2776,11 @@
 }
 
 .al-top [aria-pressed='true'].al-cell--on,
+.al-top [aria-pressed='true'].al-cell--on:hover:not(:disabled),
 .al-statusbar [aria-pressed='true'].al-cell--on,
+.al-statusbar [aria-pressed='true'].al-cell--on:hover:not(:disabled),
 .al-toolbar [aria-pressed='true'].al-cell--on,
+.al-toolbar [aria-pressed='true'].al-cell--on:hover:not(:disabled),
 .al-top [aria-expanded='true'].al-cell--on,
 .al-statusbar [aria-expanded='true'].al-cell--on,
 .al-toolbar [aria-expanded='true'].al-cell--on {
@@ -2726,6 +2800,16 @@
   box-shadow:
     inset var(--al-gap-cut) 0 0 var(--lm-bar),
     inset 0 1px 2px var(--lm-shade-in);
+}
+
+/*
+  The kit gives every button the shell's face, unlayered, so it decides over
+  the `font-mono` a cell is written with. A cell that asks for the figures'
+  face has it back.
+*/
+.workstation-shell button.font-mono,
+.workstation-shell button.al-marker {
+  font-family: var(--font-mono);
 }
 
 /* The head of a pane: its first row, a ground of its own and small capitals. */
