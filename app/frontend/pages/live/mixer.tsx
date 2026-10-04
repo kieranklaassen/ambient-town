@@ -3,7 +3,6 @@ import {
   useCallback,
   useContext,
   useMemo,
-  useRef,
   useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
@@ -30,7 +29,6 @@ import {
   deviceSkin,
   faderDbToLevel,
   formatControlValue,
-  heldPeak,
   infoProps,
   infoText,
   levelToFaderDb,
@@ -46,7 +44,7 @@ import {
 
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from './device-strip'
-import { SILENT_READING } from './signal-flow'
+import { SILENT_READING, useHeldReading } from './signal-flow'
 import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
 
 /** One brush in the mix: the sample, its colour, and the track its strokes play through. */
@@ -676,10 +674,8 @@ function PeakNumber({ db, testId }: { db: number; testId: string }) {
 /** The number follows the meter at a rate that can be read, and holds the highest peak as the meter's mark does. */
 function PeakHold({ source, testId }: { source: MeterSource; testId: string }) {
   const reading = useMeter(source, { fps: 8 })
-  const held = useRef({ db: -Infinity, at: 0 })
-  // Kept in a ref, not state: it is derived from readings over time, like the meter's own mark.
-  held.current = heldPeak(held.current, reading.peakDb, performance.now(), PEAK_HOLD_MS)
-  return <PeakNumber db={held.current.db} testId={testId} />
+  const held = useHeldReading(reading.peakDb, PEAK_HOLD_MS)
+  return <PeakNumber db={held} testId={testId} />
 }
 
 /** The two numbers the master's meter draws as bars, at a rate that can be read. */

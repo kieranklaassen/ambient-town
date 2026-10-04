@@ -2491,6 +2491,55 @@ describe('The mix', () => {
       expect(meter.querySelector('i')).toBeNull()
       expect(number.textContent).toBe('GR off')
     })
+
+    it('let go of the number a tool took off two seconds after it has come to rest', async () => {
+      const { live, channels } = await mixWithTools()
+      // As above: the cell makes a limiter that reports what it takes off.
+      live.document.apply({ type: 'device.remove', id: 'ambient-limiter-1' }, { history: false })
+      await live.whenRendered()
+      let reduction = 0
+      const report = {
+        meters: { reduction: { id: 0, name: 'Gain reduction', unit: 'dB' } },
+        meter: () => reduction,
+        watchMeters: () => () => {},
+      }
+      const descriptor = live.engine.devices.describe('ambient-limiter')
+      live.engine.devices.register(
+        {
+          ...descriptor,
+          create: async (context, options) => Object.assign(await descriptor.create(context, options), report),
+        },
+        { replace: true },
+      )
+      const frames = new ManualFrames()
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} frames={frames} />)
+      fireEvent.click(part('master', 'limit'))
+      await waitFor(() => expect(state('master', 'limit')).toBe('on'))
+      const number = screen.getByTestId('mixer-master-limit')
+      // The number's clock, and the frames the tool is read on, are the test's from here.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      try {
+        reduction = -3
+        act(() => frames.flush(1000))
+        expect(number.textContent).toBe('GR −3.0')
+        // The swell is over: the number holds the most that was taken off.
+        reduction = 0
+        act(() => {
+          vi.advanceTimersByTime(500)
+          frames.flush(1500)
+        })
+        expect(number.textContent).toBe('GR −3.0')
+        // A tool at rest reads the same on every frame from here on: the number lets go by its own clock.
+        act(() => {
+          vi.advanceTimersByTime(2000)
+          frames.flush(3500)
+        })
+        expect(number.textContent).toBe('GR 0.0')
+        expect(number.hasAttribute('data-working')).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 
   it('picks a sound by its strip’s name and marks the strip of the one picked', async () => {
@@ -2800,6 +2849,38 @@ describe('A strip of the Mix as a channel of a console', () => {
     expect(peak.hasAttribute('data-hot')).toBe(false)
     // The Master has its Peak and RMS rows already.
     expect(screen.queryByTestId('mixer-strip-master-peak')).toBeNull()
+  })
+
+  it('lets the held peak go two seconds after the channel has gone quiet', async () => {
+    const { live } = await buildEngine()
+    const frames = new ManualFrames()
+    render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} frames={frames} />)
+    const output = live.synth.strip.output as unknown as MockAudioNode
+    await waitFor(() => expect([...output.outputs].some((next) => next.kind === 'analyser')).toBe(true))
+    const keys = [...output.outputs].find((next) => next.kind === 'analyser') as MockAnalyserNode
+    const peak = screen.getByTestId('mixer-strip-keys-peak')
+    // The number's clock, and the frames the meter is read on, are the test's from here.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      keys.level = 0.5
+      act(() => frames.flush(1000))
+      expect(peak.textContent).toBe('−6.0')
+      // The note ends: the number holds what it reached.
+      keys.level = 0
+      act(() => {
+        vi.advanceTimersByTime(500)
+        frames.flush(1500)
+      })
+      expect(peak.textContent).toBe('−6.0')
+      // A silent channel reads the same on every frame from here on: the number lets go by its own clock.
+      act(() => {
+        vi.advanceTimersByTime(2000)
+        frames.flush(3500)
+      })
+      expect(peak.textContent).toBe('−∞')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('gives the Master a meter and a number for what its limiter takes off', () => {
