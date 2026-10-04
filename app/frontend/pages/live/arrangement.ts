@@ -72,7 +72,9 @@
 // wherever they are pressed. And what nobody pressed for (age, a decoded
 // length, the derived parts brought back in line, the clips of aged-away
 // strokes taken out) is written by the main station only: two stations
-// working the same thing out would both write it.
+// working the same thing out would both write it. The clips of aged-away
+// strokes go with the next stroke edit wherever it was made: the main
+// station takes them out after a remote's too, in the same undo step.
 
 import {
   CLIP_PLACEMENT_KEYS,
@@ -774,6 +776,8 @@ export interface StationEdit {
   label: string | null
   /** What it did to the beats, or null when it left them alone. */
   beats: BeatsDelta | null
+  /** Whether a person or an agent made it: who the edit was applied as where it was made. */
+  by: 'person' | 'agent'
 }
 
 /** How the main station is to take an edit in: as it was made, and against which piece. */
@@ -995,6 +999,30 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
           ([t, value], index) => t === b.automation[index][0] && value === b.automation[index][1],
         )))
   )
+}
+
+/**
+ * True when the two lists hold the same strokes as far as a length cut from
+ * one of them goes: stroke for stroke by id, with nothing a person can change
+ * and nothing the piece has learned about them (a decoded length, a name)
+ * different. The order is left out: a stroke keeps its place in the stack by
+ * its id.
+ */
+function sameStrokes(a: readonly SampleRegion[], b: readonly SampleRegion[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  const was = new Map(a.map((stroke) => [stroke.id, stroke]))
+  return b.every((stroke) => {
+    const earlier = was.get(stroke.id)
+    return (
+      earlier !== undefined &&
+      sameStroke(earlier, stroke) &&
+      earlier.sourceDurationSec === stroke.sourceDurationSec &&
+      earlier.fixedLength === stroke.fixedLength &&
+      earlier.name === stroke.name &&
+      earlier.url === stroke.url
+    )
+  })
 }
 
 /**
@@ -1233,6 +1261,11 @@ export class Arrangement {
     this.owed = []
     if (owed.length > 0) this.land(owed, this.held)
     this.held.clear()
+  }
+
+  /** Whether a gesture is open: a pointer is down, and what it commits is one undo step. */
+  get gestureOpen(): boolean {
+    return this.gesture !== null
   }
 
   /**
@@ -1860,6 +1893,14 @@ export class Arrangement {
    * a step that came with no gesture gets one of its own. Either way it is
    * tagged, so it neither folds into a step of this station's nor ends a
    * gesture open here. The strokes it changed sit the next pass of age out.
+   * It is applied as a person's or an agent's, as it was made.
+   *
+   * A step that changed strokes also clears out the clips of the strokes that
+   * have aged away, as `commit` does for a step made here: the remote left
+   * them in, and with only remotes painting nobody else would take them out.
+   * That is an entry of its own in the same step, after the edit and whatever
+   * put it right, so the edit is still what the remote sent and one undo
+   * takes both back.
    *
    * An edit made on a piece that was `behind` this one is put right in three
    * ways. The remote's whole map of beats would drop what landed here
@@ -1878,19 +1919,28 @@ export class Arrangement {
     const before = this.strokes
     const markers = this.markersEntry.of(score)
     const last = this.document.log.lastSeq
+    const author: Author = { id: `station:${station}`, kind: how.by === 'agent' ? 'agent' : 'human' }
+    const label = how.label ?? undefined
     let entry: LogEntry | null = null
+    // The step the edit is, by the name the history knows it by; null for an edit that is none.
+    let step: string | null = null
     if (fitted) {
-      const author: Author = { id: `station:${station}`, kind: 'human' }
-      const label = how.label ?? undefined
       if (how.history) {
         if (how.gesture === null) this.unnamedSteps += 1
-        const step = how.gesture === null ? `/${this.unnamedSteps}` : `:${how.gesture}`
-        entry = this.arrive(fitted, { author, gesture: `${author.id}${step}`, label })
+        step = `${author.id}${how.gesture === null ? `/${this.unnamedSteps}` : `:${how.gesture}`}`
+        entry = this.arrive(fitted, { author, gesture: step, label })
       } else {
         entry = this.arrive(fitted, { author, history: false, label })
       }
     }
     if (how.behind) this.settle()
+    if (entry && step !== null && this.strokes !== before) {
+      const sweep = sweepOps(this.document.score)
+      if (sweep.length > 0) {
+        const op: Operation = sweep.length === 1 ? sweep[0] : { type: 'batch', ops: sweep, label: 'Clear aged strokes' }
+        this.arrive(op, { author, gesture: step, label })
+      }
+    }
     const strokes = this.strokes
     this.touch(before, strokes, false)
     // An edit under a held end of the piece: the next length is cut from the piece as this leaves it.
@@ -1930,14 +1980,27 @@ export class Arrangement {
   /**
    * Applies an operation another station made. It is not an edit made here:
    * it is not handed to a main station, and where it changes the tempo the
-   * field takes the tempo before anyone else hears of the change.
+   * field takes the tempo before anyone else hears of the change. Where it
+   * changes the strokes or the markers under a held end of the piece, the
+   * next length is cut from the piece as it leaves it: cut from the piece the
+   * gesture found, it would take what arrived out again.
    */
   private arrive(op: Operation, options: ApplyOptions): LogEntry {
+    const held = this.lengthBase
+    const strokes = held ? this.strokes : null
+    const markers = held ? this.markersEntry.of(this.document.score) : null
     this.arriving = true
     try {
       return this.document.apply(op, options)
     } finally {
       this.arriving = false
+      if (
+        held &&
+        this.lengthBase === held &&
+        !(sameStrokes(strokes!, this.strokes) && this.markersEntry.of(this.document.score) === markers)
+      ) {
+        this.lengthBase = null
+      }
     }
   }
 
@@ -1946,7 +2009,7 @@ export class Arrangement {
    * Whether it was an undo step is read off the history, and so is which
    * step: the main station is told the step by a name, so that what folded
    * into one step here (a gesture, a fader's turn) is one step there, and
-   * what was two is two.
+   * what was two is two. Who made it is read off the entry.
    */
   private handOver(change: ScoreChange): void {
     const { entry } = change
@@ -1962,6 +2025,8 @@ export class Arrangement {
       gesture: history ? `step-${this.handedSteps}` : null,
       label: entry.label ?? null,
       beats: beatsDelta(change.previous, change.score),
+      // The agent's edits go into the document in its own name; every other edit made here is a person's.
+      by: entry.author.kind === 'agent' ? 'agent' : 'person',
     })
   }
 

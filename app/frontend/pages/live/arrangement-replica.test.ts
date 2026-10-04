@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  AGENT_AUTHOR,
   ScoreOperationError,
   parseScore,
   serializeScore,
@@ -181,6 +182,20 @@ describe('an arrangement that follows the main station', () => {
     remote.setAge(2)
     expect(sent[1]).toMatchObject({ label: 'Change age', history: true, beats: null })
     expect(sent[1].op).toEqual({ type: 'score.setMeta', patch: { age: { rows: 2 } } })
+  })
+
+  it('says whether a person or an agent made each edit, as the edit was applied here', () => {
+    const main = new Arrangement()
+    main.commit([stroke()], 'Paint')
+    const { remote, sent } = remoteOf(main)
+
+    remote.setAge(2)
+    // The agent's edits of the mix go into the document in its own name.
+    remote.document.apply(
+      { type: 'score.setMeta', patch: { age: { rows: 4 } } },
+      { author: AGENT_AUTHOR, label: 'Change age' },
+    )
+    expect(sent.map((edit) => edit.by)).toEqual(['person', 'agent'])
   })
 
   it('names the step each edit belongs to, and no two steps alike', () => {
@@ -395,6 +410,57 @@ describe('an arrangement that follows the main station', () => {
     expect(ids(remote.strokes).sort()).toEqual(['b', 'p'])
   })
 
+  it('cuts the next length of a held end from the piece as the main station’s edit left it, and hands no erasing over', () => {
+    const main = new Arrangement()
+    main.commit([stroke(), stroke({ id: 'far', startSec: 28 })], 'Paint')
+    const { remote, sent } = remoteOf(main)
+    const ops: Operation[] = []
+    main.document.onChange((change) => {
+      if (change.entry) ops.push(wire(change.entry.op))
+    })
+
+    remote.beginGesture()
+    remote.setBars(8)
+    expect(ids(remote.strokes)).toEqual(['a'])
+    // A stroke painted where the piece plays arrives with the end still in hand.
+    main.commit([...main.strokes, stroke({ id: 'b', startSec: 12 })], 'Paint')
+    for (const op of ops) remote.applyForeign(op)
+    expect(ids(remote.strokes)).toContain('b')
+
+    sent.length = 0
+    remote.setBars(12)
+    expect(ids(remote.strokes)).toContain('b')
+    expect(sent.flatMap((edit) => flat(edit.op)).filter((op) => op.type === 'clip.remove')).toEqual([])
+
+    // And one that came in a piece made again: the main station's, which is still its full length.
+    main.commit([...main.strokes, stroke({ id: 'c', startSec: 14 })], 'Paint')
+    remote.rebuild(parseScore(serializeScore(main.score)), [])
+    sent.length = 0
+    remote.setBars(10)
+    remote.endGesture()
+    expect(ids(remote.strokes).sort()).toEqual(['a', 'b', 'c'])
+    // Only the stroke past the new end goes.
+    expect(
+      sent.flatMap((edit) => flat(edit.op)).flatMap((op) => (op.type === 'clip.remove' ? [op.id] : [])),
+    ).toEqual(['far'])
+  })
+
+  it('goes on cutting from the piece as the gesture found it when what arrived changed no stroke and no marker', () => {
+    const main = new Arrangement()
+    main.commit([stroke(), stroke({ id: 'far', startSec: 28 })], 'Paint')
+    const { remote } = remoteOf(main)
+
+    remote.beginGesture()
+    remote.setBars(8)
+    expect(ids(remote.strokes)).toEqual(['a'])
+    // The age is set where the piece plays: no stroke of the piece is another for it.
+    remote.applyForeign({ type: 'score.setMeta', patch: { age: { rows: 2 } } })
+    remote.setBars(16)
+    remote.endGesture()
+    // Dragged back out, the stroke the drag had cut off is there again.
+    expect(ids(remote.strokes)).toEqual(['a', 'far'])
+  })
+
   it('keeps its own history again once it follows nobody', () => {
     const main = new Arrangement()
     const { remote, station, sent } = remoteOf(main)
@@ -473,6 +539,21 @@ describe('the main station taking a remote’s edits', () => {
     expect(main.snapshot.canUndo).toBe(false)
   })
 
+  it('applies an agent’s edit as an agent’s, under the remote’s station', () => {
+    const main = new Arrangement()
+    const how = { history: true, gesture: 'step-1', label: 'Change age', beats: null, behind: false }
+    main.applyFrom('r1', { type: 'score.setMeta', patch: { age: { rows: 1 } } }, { ...how, by: 'agent' })
+    main.applyFrom(
+      'r1',
+      { type: 'score.setMeta', patch: { realign: { every: 'off' } } },
+      { ...how, gesture: 'step-2', by: 'person' },
+    )
+    expect(main.document.history.undoStack.map((step) => step.author)).toEqual([
+      { id: 'station:r1', kind: 'agent' },
+      { id: 'station:r1', kind: 'human' },
+    ])
+  })
+
   it('keeps two steps a remote made two, and a gesture of its one', () => {
     const main = new Arrangement()
     main.commit([stroke()], 'Paint')
@@ -509,7 +590,7 @@ describe('the main station taking a remote’s edits', () => {
 
   it('gives a step that came with no gesture one of its own', () => {
     const main = new Arrangement()
-    const how = { history: true, gesture: null, label: 'Change age', beats: null, behind: false }
+    const how = { history: true, gesture: null, label: 'Change age', beats: null, by: 'person' as const, behind: false }
     main.applyFrom('r1', { type: 'score.setMeta', patch: { age: { rows: 1 } } }, how)
     main.applyFrom('r1', { type: 'score.setMeta', patch: { age: { rows: 2 } } }, how)
     expect(main.undoSteps).toHaveLength(2)
@@ -567,6 +648,79 @@ describe('the main station taking a remote’s edits', () => {
       ['c', 12],
       ['b', 6],
     ])
+  })
+
+  describe('with the clips of strokes that aged away still in the piece', () => {
+    const paint = (arrangement: Arrangement, id = 'c', startSec = 20) =>
+      arrangement.commit([...arrangement.strokes, stroke({ id, startSec })], 'Paint')
+
+    it('takes them out after a remote’s stroke, as its own entry of the same step', () => {
+      const main = new Arrangement()
+      main.adopt(agedAwayPiece())
+      const { remote, sent } = remoteOf(main)
+      paint(remote)
+
+      const [result] = land(main, 'r1', sent)
+      expect(ids(track(main.score, 7).clips)).toEqual(['b', 'c'])
+      expect(main.score.meta?.beats).toEqual({ b: 24, c: 40 })
+      // The remote hears its own edit back as it sent it, and the clearing out as the main station’s.
+      expect(wire(result.entry!.op)).toEqual(sent[0].op)
+      expect(result.settled.flatMap((entry) => flat(entry.op))).toEqual([
+        { type: 'clip.remove', track: 'brush-7', id: 'a' },
+        { type: 'score.setMeta', patch: { beats: { b: 24, c: 40 } } },
+      ])
+      for (const entry of result.settled) remote.applyForeign(wire(entry.op))
+      expect(serializeScore(remote.score)).toBe(serializeScore(main.score))
+
+      // One step, and one undo takes the stroke back and puts the clips back.
+      expect(main.undoSteps).toHaveLength(1)
+      expect(main.undoLabel).toBe('Paint')
+      expect(main.undo()).toBe(true)
+      expect(ids(track(main.score, 7).clips)).toEqual(['a', 'b'])
+      expect(ids(main.strokes)).toEqual(['b'])
+      expect(main.snapshot.canUndo).toBe(false)
+      expect(main.redo()).toBe(true)
+      expect(ids(track(main.score, 7).clips)).toEqual(['b', 'c'])
+    })
+
+    it('takes them out once when two remotes each paint a stroke', () => {
+      const main = new Arrangement()
+      main.adopt(agedAwayPiece())
+      const one = remoteOf(main)
+      const two = remoteOf(main)
+      paint(one.remote, 'p', 8)
+      paint(two.remote, 'q', 20)
+
+      const [first] = land(main, 'one', one.sent)
+      const [second] = land(main, 'two', two.sent, true)
+      expect(ids(track(main.score, 7).clips)).toEqual(['p', 'b', 'q'])
+      expect(main.score.meta?.beats).toEqual({ b: 24, p: 16, q: 40 })
+      const removals = [first, second].flatMap((result) =>
+        [...(result.entry ? [result.entry] : []), ...result.settled]
+          .flatMap((entry) => flat(entry.op))
+          .filter((op) => op.type === 'clip.remove'),
+      )
+      expect(removals).toEqual([{ type: 'clip.remove', track: 'brush-7', id: 'a' }])
+    })
+
+    it('leaves them for an edit that changed no stroke, and for one that is no step', () => {
+      const main = new Arrangement()
+      main.adopt(agedAwayPiece())
+      const { remote, sent } = remoteOf(main)
+      remote.setAge(2)
+      const [result] = land(main, 'r1', sent.splice(0))
+      expect(result.settled).toEqual([])
+      expect(ids(track(main.score, 7).clips)).toEqual(['a', 'b'])
+
+      paint(remote)
+      const [unstepped] = land(
+        main,
+        'r1',
+        sent.map((edit) => ({ ...edit, history: false, gesture: null })),
+      )
+      expect(unstepped.settled).toEqual([])
+      expect(ids(track(main.score, 7).clips)).toEqual(['a', 'b', 'c'])
+    })
   })
 
   it('cuts the next length of a held end from the piece as a remote’s edit left it', () => {
@@ -692,7 +846,7 @@ describe('the main station taking a remote’s edits', () => {
       const result = main.applyFrom(
         'r1',
         { type: 'clip.remove', track: 'brush-7', id: 'x' },
-        { history: true, gesture: 'step-1', label: 'Erase', beats: null, behind: true },
+        { history: true, gesture: 'step-1', label: 'Erase', beats: null, by: 'person', behind: true },
       )
       expect(result.entry).toBeNull()
       expect(main.undoSteps).toHaveLength(1)
