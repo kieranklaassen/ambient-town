@@ -420,6 +420,76 @@ describe('Ctrl and the wheel', () => {
     act(() => asked.splice(0).forEach((run) => run(0)))
     expect(onZoomChange).not.toHaveBeenCalled()
   })
+
+  it('keeps the place under the pointer there through a run of turns, with the scroll on whole pixels', () => {
+    const asked: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => asked.push(run))
+    const onZoomChange = vi.fn()
+    const { again } = timeline({ onZoomChange })
+    const view = screen.getByTestId('timeline-view')
+    // As a browser has it: the pane is somewhere on the page, and it scrolls by whole pixels.
+    vi.spyOn(view, 'getBoundingClientRect').mockReturnValue({ left: 40, width: PANE_PX } as DOMRect)
+    let scrolled = 0
+    Object.defineProperty(view, 'scrollLeft', { configurable: true, get: () => scrolled, set: (px: number) => (scrolled = Math.round(px)) })
+    // 317 px into the pane at a zoom of 1: 12.68 s into the loop.
+    const pointedPx = 317
+    const pointedSec = pointedPx / 25
+    let most = 0
+    for (let turn = 0; turn < 40; turn += 1) {
+      fireEvent.wheel(view, { ctrlKey: true, deltaY: -13, clientX: 40 + pointedPx })
+      act(() => asked.splice(0).forEach((run) => run(0)))
+      zoomed = onZoomChange.mock.lastCall?.[0]
+      again({ zoom: zoomed, onZoomChange })
+      most = Math.max(most, Math.abs(pointedSec * 25 * zoomed - scrolled - pointedPx))
+    }
+    expect(onZoomChange).toHaveBeenCalledTimes(40)
+    expect(zoomed).toBeGreaterThan(13)
+    // Never more than the half pixel the scroll is rounded by: no turn adds its own to the last.
+    expect(most).toBeLessThanOrEqual(0.5)
+
+    // The pointer goes elsewhere: the place under it there is counted on from the one kept, and stays as well.
+    const movedPx = 600
+    const movedSec = pointedSec + (movedPx - pointedPx) / (25 * zoomed)
+    let mostMoved = 0
+    for (let turn = 0; turn < 20; turn += 1) {
+      fireEvent.wheel(view, { ctrlKey: true, deltaY: 13, clientX: 40 + movedPx })
+      act(() => asked.splice(0).forEach((run) => run(0)))
+      zoomed = onZoomChange.mock.lastCall?.[0]
+      again({ zoom: zoomed, onZoomChange })
+      mostMoved = Math.max(mostMoved, Math.abs(movedSec * 25 * zoomed - scrolled - movedPx))
+    }
+    expect(mostMoved).toBeLessThanOrEqual(0.5)
+  })
+
+  it('reads the place off the pane again once the loop has been scrolled by hand', () => {
+    const asked: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => asked.push(run))
+    const onZoomChange = vi.fn()
+    const { again } = timeline({ zoom: 4, onZoomChange })
+    const view = screen.getByTestId('timeline-view')
+    vi.spyOn(view, 'getBoundingClientRect').mockReturnValue({ left: 0, width: PANE_PX } as DOMRect)
+    const turn = () => {
+      fireEvent.wheel(view, { ctrlKey: true, deltaY: -100, clientX: 400 })
+      act(() => asked.splice(0).forEach((run) => run(0)))
+      zoomed = onZoomChange.mock.lastCall?.[0]
+      again({ zoom: zoomed, onZoomChange })
+    }
+    act(() => {
+      view.scrollLeft = 1000
+      fireEvent.scroll(view)
+    })
+    // 1400 px along a loop of 3200: 14 s, kept in the middle of the pane.
+    turn()
+    expect(view.scrollLeft).toBeCloseTo(14 * 25 * zoomed - 400, 6)
+    act(() => {
+      view.scrollLeft = 200
+      fireEvent.scroll(view)
+    })
+    // Scrolled since: what is under the pointer now is 600 px along at this zoom, not the place kept.
+    const sec = 600 / (25 * zoomed)
+    turn()
+    expect(view.scrollLeft).toBeCloseTo(sec * 25 * zoomed - 400, 6)
+  })
 })
 
 describe('The readouts that count with the playhead', () => {
