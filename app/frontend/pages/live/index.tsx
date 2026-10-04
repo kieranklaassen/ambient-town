@@ -1839,7 +1839,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // Every stroke of a factory sound plays a variant of it (stroke-variants.ts).
   // The next one of a sound is made ready ahead, since a stroke is heard as it
-  // is laid: for the brush, for a sound being dragged, and after each stroke.
+  // is laid: for the brush, for every sound of the hand, since a throw lays
+  // strokes of any of them, for a sound being dragged, and after each stroke.
   function prepareVariant(sampleId: number) {
     const sample = isVariantSampleId(sampleId) ? undefined : factorySample(sampleId)
     if (!sample) return
@@ -1872,12 +1873,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     return variant === undefined ? stroke : { ...stroke, variant }
   }
 
+  // A deal, or a slot filled another way, changes which sounds a throw may lay.
+  const handSoundIds = handState.ids.join(' ')
   useEffect(() => {
     if (!started) return
     preparedVariantsRef.current.clear()
     if (brushSample) prepareVariant(brushSample.id)
+    for (const id of handState.ids) if (id !== null) prepareVariant(id)
     // The seed and the amounts decide which variant is next; the strokes are read when it is asked for.
-  }, [started, brushSample?.id, vary, seed])
+  }, [started, brushSample?.id, vary, seed, handSoundIds])
 
   // The variants a piece's strokes play are loaded as its sounds are: a saved piece, an undo, a paste.
   const pieceVariantIds = [...pieceVariants.keys()].join(' ')
@@ -3321,10 +3325,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       [...arrangement.strokes],
     )
     arrangement.commit(thrown, 'Scatter the hand')
-    // What was made ready went to the throw: the next stroke of those sounds gets another.
-    for (const sampleId of new Set(laid.map((stroke) => stroke.sampleId))) {
-      if (preparedVariantsRef.current.has(sampleId)) prepareVariant(sampleId)
-    }
+    // What was made ready went to the throw: the next stroke of those sounds gets another, as after a painted stroke.
+    for (const sampleId of new Set(laid.map((stroke) => stroke.sampleId))) prepareVariant(sampleId)
     const step = lastOf(arrangement.undoSteps)
     lastThrowRef.current = step === undefined || before.includes(step) ? null : { step, before, nth: throwNumber }
     saidThrowRef.current = lastThrowRef.current?.step ?? null
