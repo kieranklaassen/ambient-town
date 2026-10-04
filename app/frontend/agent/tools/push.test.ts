@@ -98,6 +98,27 @@ describe('set_push', () => {
     expect(push.pad(0, 0).color).toBe(0)
   })
 
+  it('waits for a connection that is already under way, and answers with how it ended', async () => {
+    const { host, connection } = await rig()
+    // The person presses Connect, or the page takes the Push up again as it opens, and an agent asks in the same moment.
+    const connecting = connection.connect()
+    expect(connection.status().midi).toBe('connecting')
+    expect(await ok(host, 'set_push', { connected: true })).toMatchObject({ connected: true, model: 'Push 3' })
+    await connecting
+  })
+
+  it('waits for a screen that is already being taken', async () => {
+    const { host, connection } = await rig()
+    await ok(host, 'set_push', { connected: true })
+    // The person's click, once; then the display is let go of and taken again.
+    await connection.connectScreen(true)
+    await connection.disconnectScreen()
+    const taking = connection.connectScreen(false)
+    expect(connection.status().screen).toBe('connecting')
+    expect((await ok(host, 'set_push', { screen: true })).screen).toBe(true)
+    await taking
+  })
+
   it('says so when no Push is plugged in', async () => {
     const { host } = await rig({ plugged: false })
     expect(await refused(host, 'set_push', { connected: true })).toBe(NO_PUSH_FOUND)

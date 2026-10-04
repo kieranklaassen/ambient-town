@@ -183,6 +183,9 @@ export class PushConnection implements PushControl {
   private attempt = 0
   /** The same for the display: one switched off while it was still being taken stays off. */
   private screenAttempt = 0
+  /** The connection that is under way, and the display's: asked for again meanwhile, each is what is waited for. */
+  private connecting: Promise<void> | null = null
+  private takingScreen: Promise<void> | null = null
   private readonly onStateChange = (event: unknown): void => this.portsChanged(event)
 
   constructor(options: PushConnectionOptions) {
@@ -267,7 +270,19 @@ export class PushConnection implements PushControl {
       this.update({ error: 'This browser has no Web MIDI. Chrome or Edge has, and so has the desktop app.' })
       return
     }
+    // Asked for again while it is being connected: how that ends is the answer, not "not connected".
+    if (this.current.midi === 'connecting' && this.connecting) return this.connecting
     if (this.current.midi !== 'off') return
+    const connecting = this.takeUp()
+    this.connecting = connecting
+    try {
+      await connecting
+    } finally {
+      if (this.connecting === connecting) this.connecting = null
+    }
+  }
+
+  private async takeUp(): Promise<void> {
     const attempt = (this.attempt += 1)
     this.wanted = true
     this.store()
@@ -375,7 +390,20 @@ export class PushConnection implements PushControl {
   // The display -------------------------------------------------------------------------
 
   async connectScreen(ask: boolean): Promise<void> {
+    // Asked for again while it is being taken: how that ends is the answer.
+    if (this.current.screen === 'connecting' && this.takingScreen) return this.takingScreen
     if (!this.usb || this.current.midi !== 'on' || this.current.screen !== 'off') return
+    const taking = this.takeScreen(ask)
+    this.takingScreen = taking
+    try {
+      await taking
+    } finally {
+      if (this.takingScreen === taking) this.takingScreen = null
+    }
+  }
+
+  private async takeScreen(ask: boolean): Promise<void> {
+    if (!this.usb) return
     const attempt = (this.screenAttempt += 1)
     this.update({ screen: 'connecting', screenError: null })
     const options = {
