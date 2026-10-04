@@ -82,9 +82,10 @@ describe('useRevealAdded', () => {
   const rect = (left: number, right: number) => ({ left, right, top: 0, bottom: 100, width: right - left, height: 100, x: left, y: 0, toJSON: () => ({}) })
 
   /** A bar from 240 to 1280 on a channel, with a chain in it, and a piece that can be edited. */
-  function setup() {
+  function setup(away = false) {
     const bar = document.createElement('div')
     bar.dataset.chain = 'instrument'
+    bar.hidden = away
     const chain = document.createElement('div')
     bar.append(chain)
     document.body.append(bar)
@@ -206,6 +207,33 @@ describe('useRevealAdded', () => {
     edit()
     bar.hidden = false
     chain.append(block(300, 550), block(560, 810), block(1900, 2150))
+    await settle()
+    expect(bar.scrollLeft).toBe(878)
+  })
+
+  it('shows an effect added while the page was still on the mix it opens with', async () => {
+    // The chain was never drawn: the whole of it comes up with the new effect.
+    const { bar, chain, block, settle, edit } = setup(true)
+    edit()
+    bar.hidden = false
+    chain.append(block(300, 550), block(1900, 2150))
+    await settle()
+    expect(bar.scrollLeft).toBe(878)
+  })
+
+  it('shows an effect added to a channel that came up under the mix', async () => {
+    const { bar, chain, block, settle, edit } = setup()
+    chain.append(block(300, 550))
+    await settle()
+    bar.hidden = true
+    chain.replaceChildren()
+    await settle()
+    // Another channel is picked while the mix shows: none of its blocks are drawn.
+    bar.dataset.chain = 'master'
+    await settle()
+    edit()
+    bar.hidden = false
+    chain.append(block(300, 550), block(1900, 2150))
     await settle()
     expect(bar.scrollLeft).toBe(878)
   })

@@ -720,6 +720,21 @@ describe('two tabs of the app', () => {
     expect(here.lastEffectSaved).toBeNull()
   })
 
+  it('forgets the one saved last when it is deleted after the other tab wrote the list', () => {
+    const { storage } = memoryStorage()
+    const here = new MadeLibrary(storage)
+    here.saveEffectPreset(kept('Slow tape'))
+    const there = new MadeLibrary(storage)
+    const events = otherTabs()
+    followOtherTabs(here, events)
+    // The other tab saves one of its own: this tab reads the whole list back, its own preset among it.
+    there.saveEffectPreset(kept('From there', 'plate-reverb', { mix: 0.5 }))
+    events.tell(MADE_LIBRARY_KEY)
+    expect(here.lastEffectSaved?.name).toBe('Slow tape')
+    here.removeEffectPreset('tape-echo', 'Slow tape')
+    expect(here.lastEffectSaved).toBeNull()
+  })
+
   it('hears only of its own key, and of everything being cleared', () => {
     const { storage, items } = memoryStorage()
     const here = new MadeLibrary(storage)

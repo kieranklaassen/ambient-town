@@ -107,6 +107,9 @@ function inHand(block: HTMLElement): boolean {
  * drawn anew when it is back. An effect added meanwhile (from the browser,
  * which turns the bar to the chain to show it) is then told by the count: one
  * more than were put away, after an edit, is that effect, at the chain's end.
+ * A chain that was never drawn has no count to go by — the mix is what the
+ * page opens on, and another channel may come up under it — and there an edit
+ * just before its blocks come is taken for that effect.
  */
 export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: Edits | null): void {
   useEffect(() => {
@@ -115,7 +118,10 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
     const blocks = () => [...bar.querySelectorAll<HTMLElement>(BLOCK)]
     let chain = bar.dataset.chain
     let before = blocks()
-    // How many blocks the chain had when the bar was put away under the mix; null while it shows.
+    // Whether the bar is away under the mix, and how many blocks the chain had
+    // when it went: none for a chain that was never drawn, away before the bar
+    // was watched or when its channel came up under the mix.
+    let away = bar.hidden
     let putAway: number | null = null
     let waiting: HTMLElement[] = []
     let editedAt = Number.NEGATIVE_INFINITY
@@ -145,15 +151,19 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
       if (bar.dataset.chain !== chain) {
         chain = bar.dataset.chain
         before = now
+        away = bar.hidden
         putAway = null
         waiting = []
         return
       }
-      if (bar.hidden && putAway === null) putAway = before.length
+      if (bar.hidden && !away) {
+        away = true
+        putAway = before.length
+      }
       if (!addsBlock(records)) {
         // Taken out for good, unless it is on its way back: what is here is the chain once nothing follows.
         // Under the mix nothing is here, and nothing was taken out.
-        if (putAway === null) {
+        if (!away) {
           settling = setTimeout(() => {
             before = blocks()
           }, REBUILD_MS)
@@ -162,9 +172,10 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
       }
       const edited = performance.now() - editedAt <= EDIT_SHOWS_MS
       let shown: HTMLElement[] = []
-      if (putAway !== null) {
-        const added = now.length === putAway + 1 ? lastAdded(now) : undefined
+      if (away) {
+        const added = putAway === null || now.length === putAway + 1 ? lastAdded(now) : undefined
         if (edited && added) shown = [added]
+        away = false
         putAway = null
       } else if (edited) {
         shown = blocksToReveal(before, now, inHand)
@@ -172,7 +183,7 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
       before = now
       if (shown.length > 0) reveal(shown)
     })
-    changes.observe(bar, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] })
+    changes.observe(bar, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-chain'] })
     const sizes =
       typeof ResizeObserver === 'undefined'
         ? null
