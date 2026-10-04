@@ -101,6 +101,7 @@ import {
   type SoundSpec,
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
+import { variantOf, variantSoundSampleId, variantUrl } from '@/audio/factory-sounds'
 import { withCurrentIds } from '@/audio/device-ids'
 import {
   LIVE_CONTROLS,
@@ -291,7 +292,15 @@ function strokeOf(
     chance: clampChance(clip.chance ?? 1),
     automation: paint.automation,
     fixedLength: paint.fixedLength,
+    ...variantOfClip(clip, sampleId),
   }
+}
+
+/** The variant a clip plays: its source, where that is a variant of its sound and not the sound's own. */
+function variantOfClip(clip: Clip, sampleId: number): Pick<SampleRegion, 'variant'> {
+  if (clip.sourceId === sampleSourceId(sampleId)) return {}
+  const variant = Number(clip.sourceId)
+  return variantSoundSampleId(variant) === sampleId ? { variant } : {}
 }
 
 // A stroke is rebuilt only when its clip or its sound changed, so React keeps
@@ -514,6 +523,8 @@ function clipPatch(current: Clip, wanted: Clip): ClipPatch | null {
   for (const field of PLAYED_FIELDS) {
     if (current[field] !== wanted[field]) patch[field] = wanted[field]
   }
+  // Another variant of its sound, or the sound as it is listed.
+  if (current.sourceId !== wanted.sourceId) patch.sourceId = wanted.sourceId
   // A stroke's place: a part of it the stroke no longer has is taken off the clip.
   for (const field of CLIP_PLACEMENT_KEYS) {
     if (current[field] !== wanted[field]) patch[field] = wanted[field] ?? null
@@ -838,6 +849,7 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
   if (a === b) return true
   return (
     a.sampleId === b.sampleId &&
+    a.variant === b.variant &&
     a.startSec === b.startSec &&
     a.durationSec === b.durationSec &&
     a.offsetSec === b.offsetSec &&
@@ -1641,6 +1653,36 @@ export class Arrangement {
       }
       this.addSound(ops)
     }
+    this.prepareVariants(next)
+  }
+
+  /**
+   * The variants strokes play, each given a source the first time one names
+   * it: the clip says which audio, the source where it comes from again. Not
+   * an undo step, and never taken away: a stroke brought back by an undo
+   * finds its variant still there.
+   */
+  private prepareVariants(next: readonly SampleRegion[]): void {
+    const ops: Operation[] = []
+    const seen = new Set<number>()
+    for (const stroke of next) {
+      const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
+      if (stroke.variant === undefined || !variant || seen.has(stroke.variant)) continue
+      seen.add(stroke.variant)
+      const score = this.document.score
+      if (sourceOf(score, stroke.variant)) continue
+      const durationSec = stroke.sourceDurationSec ?? sourceOf(score, stroke.sampleId)?.durationSec
+      ops.push({
+        type: 'source.add',
+        source: {
+          id: sampleSourceId(stroke.variant),
+          url: variantUrl(stroke.url, variant),
+          ...(durationSec != null ? { durationSec } : {}),
+          meta: { of: stroke.sampleId },
+        },
+      })
+    }
+    if (ops.length > 0) this.amend(ops, 'Add variant')
   }
 
   /** Writes what a sound needs, and gives a sound that is new its lane length. */

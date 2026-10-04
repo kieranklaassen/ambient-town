@@ -2571,7 +2571,12 @@ export default function Timeline({
                           clip={region}
                           fades={clipFades.get(region.id) ?? region}
                           crossfade={crossfaded.fadeIn.has(region.id) || crossfaded.fadeOut.has(region.id)}
-                          peaks={sampleInfo.get(region.sampleId)?.peaks ?? null}
+                          // A stroke that plays a variant of its sound shows the variant's wave once it is read.
+                          peaks={
+                            (region.variant === undefined ? undefined : sampleInfo.get(region.variant)?.peaks) ??
+                            sampleInfo.get(region.sampleId)?.peaks ??
+                            null
+                          }
                           analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
                           brush={brushColours.get(region.sampleId) ?? 1}
                           pxPerSec={pxPerSec}

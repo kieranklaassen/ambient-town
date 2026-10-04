@@ -75,6 +75,14 @@ interface PaintToolbarProps {
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number;
   onDepthChange: (depth: number) => void;
+  /**
+   * How far each new stroke of a factory sound is from the sound as listed,
+   * in whole percent; left out, the bar has no Vary.
+   */
+  vary?: {
+    amount: number;
+    onChange: (amount: number) => void;
+  };
   /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
   age: AgeRows;
   onAgeChange: (rows: AgeRows) => void;
@@ -362,6 +370,65 @@ function DepthField({ depth, onChange }: DepthFieldProps) {
   );
 }
 
+/** What one press of the Vary field's arrows adds, in percent. */
+const VARY_STEP = 5;
+
+interface VaryFieldProps {
+  amount: number;
+  onChange: (amount: number) => void;
+  /** Which side its line is on: the right beside the brush, the left among the cells folded under Piece. */
+  line: "left" | "right";
+}
+
+/** How far each new stroke of a factory sound is from the sound as listed, in percent: at 0 it is the sound itself. */
+function VaryField({ amount, onChange, line }: VaryFieldProps) {
+  // What is being typed, so clearing the field to type a new number is not rewritten under the caret.
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <label
+      className={`flex shrink-0 items-center ${line === "left" ? "border-l" : "border-r"} border-al-border pl-1 text-al-muted`}
+      title="How far each new stroke is from its sound, in percent. A stroke of a factory sound plays the sound once more, a little differently, and keeps that. 0 lays the sound as it is listed."
+      {...infoProps(
+        "Vary",
+        infoText(
+          amount === 0
+            ? "How far each new stroke is from its sound, in percent. At 0 every stroke plays its sound exactly as it is listed."
+            : "How far each new stroke is from its sound, in percent. A stroke laid with a factory sound plays the sound once more, a little differently: the touch and the timing of its notes, two notes of a phrase changing places, a held chord taken up at another moment. The stroke keeps what it was given, so the piece plays back the same every time. At 0 every stroke plays its sound exactly as it is listed.",
+          "Strokes already on the field stay as they are, and so do the list and its preview. Sounds made here, files and recordings play as they are.",
+          `The arrow keys step by ${VARY_STEP}.`,
+          NUMBER_DRAG_INFO,
+        ),
+      )}
+    >
+      <span className="pr-1 whitespace-nowrap">Vary</span>
+      <input
+        type="number"
+        min={0}
+        max={100}
+        step={VARY_STEP}
+        data-drag-step={1}
+        value={draft ?? String(amount)}
+        onChange={(event) => {
+          const percent = event.target.valueAsNumber;
+          const kept = Number.isFinite(percent)
+            ? Math.min(Math.max(Math.round(percent), 0), 100)
+            : percent;
+          setDraft(
+            kept === percent || !Number.isFinite(percent)
+              ? event.target.value
+              : null,
+          );
+          if (Number.isFinite(kept)) onChange(kept);
+        }}
+        onBlur={() => setDraft(null)}
+        className="al-field w-9 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
+        aria-label="How far each new stroke varies from its sound, in percent"
+        data-testid="vary-field"
+      />
+    </label>
+  );
+}
+
 /** What a brush size does, for the info view: how tall it paints and how loud a stroke that tall plays. */
 function brushSizeInfo(rows: number, resizes: boolean): string {
   const gain = gainTag(rows);
@@ -539,7 +606,7 @@ const IN_HAND_INFO: Record<InHand, string> = {
   piece:
     "The piece is in hand: its length, when its sounds realign, its vibe, the depth of the field, how strokes age and its seed.",
   brush:
-    "The brush is in hand: the sample the Paint tool lays down and how tall it paints.",
+    "The brush is in hand: the sample the Paint tool lays down, how tall it paints, and how far each stroke it lays varies from its sound.",
   stroke:
     "The picked stroke is in hand: its size, its fades and level, how often it sounds, mute, reverse, duplicate and delete. The Automate tool draws its level.",
 };
@@ -571,6 +638,7 @@ export default function PaintToolbar({
   onAutomateSelected,
   depth,
   onDepthChange,
+  vary,
   age,
   onAgeChange,
   realign,
@@ -748,6 +816,17 @@ export default function PaintToolbar({
         </button>
       ))}
     </div>
+  );
+
+  // The brush's own: beside its size, since it is about what the brush lays
+  // next. A small screen has no room for it in the tools' one row: there it
+  // folds out under Piece with the rest.
+  const varyCell = vary && (
+    <VaryField
+      amount={vary.amount}
+      onChange={vary.onChange}
+      line={compact ? "left" : "right"}
+    />
   );
 
   // Only while an agent's proposals wait on the field as ghosts.
@@ -1038,6 +1117,7 @@ export default function PaintToolbar({
             <>
               {brushReadout}
               {sizeCells}
+              {varyCell}
             </>
           )}
           {inHand === "stroke" && strokeCells}
@@ -1084,7 +1164,7 @@ export default function PaintToolbar({
             "Piece",
             pieceOpen
               ? "Folds away what belongs to the whole piece, and the field takes the rows again."
-              : "Opens what belongs to the whole piece, under the tools: its length, its vibe, the depth of the field, how strokes age and when the sounds realign.",
+              : `Opens what belongs to the whole piece, under the tools: its length, its vibe, the depth of the field, how strokes age and when the sounds realign.${vary ? " Vary, how far each new stroke is from its sound, is there too." : ""}`,
           )}
         >
           Piece
@@ -1096,6 +1176,7 @@ export default function PaintToolbar({
             {/* Folded out under the tools, the piece's settings start a row of their own. */}
             <span className="al-wrapbar__break" aria-hidden="true" />
             {pieceCells}
+            {varyCell}
           </>
         )}
       </div>

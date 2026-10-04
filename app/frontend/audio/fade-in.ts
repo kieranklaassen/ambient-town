@@ -211,10 +211,12 @@ export function inLayers(
     for (const layer of moved) {
       fresh += 1
       const sourceId = sampleSourceId(fresh)
+      const own = sampleSourceId(brush.sampleId)
       out.push({
         ...brush,
         sampleId: fresh,
-        clips: (fading.get(layer) ?? []).map((clip) => ({ ...clip, sourceId })),
+        // A stroke that plays a variant of the sound keeps its variant's audio; the track's own is the sound's.
+        clips: (fading.get(layer) ?? []).map((clip) => (clip.sourceId === own ? { ...clip, sourceId } : clip)),
         fadeIn: windows[layer],
       })
     }

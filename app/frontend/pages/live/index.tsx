@@ -49,7 +49,14 @@ import {
 } from '@/audio/passes'
 import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
 import { loadPacks } from '@/audio/factory-packs'
-import { factorySample, loadSoundPacks } from '@/audio/factory-sounds'
+import {
+  clampVaryAmount,
+  factorySample,
+  isVariantSampleId,
+  loadSoundPacks,
+  variantOf,
+  variantUrl,
+} from '@/audio/factory-sounds'
 import { soundJob } from '@/audio/render-jobs'
 import {
   KEY_MAP_STORAGE_KEY,
@@ -277,6 +284,7 @@ import { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
+import { keepVary, nextVariant, storedVary, variantForStroke } from './stroke-variants'
 import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
 import { useFocusMode } from './use-focus-mode'
@@ -715,6 +723,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The pencil: on, a pen paints whatever tool is picked and a finger selects, once a pen has been seen.
   const [pencil, setPencil] = useState(() => readStoredPencil(browserStorage()))
   const penSeen = usePenSeen()
+  // How far each new stroke of a factory sound is from the sound, in per cent (stroke-variants.ts).
+  const [vary, setVary] = useState(() => storedVary(browserStorage()))
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
@@ -937,6 +947,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const localSamplesRef = useRef(localSamples)
   localSamplesRef.current = localSamples
 
+  // The variants the piece's strokes play (stroke-variants.ts), each with where its audio comes from.
+  const pieceVariants = useMemo(() => {
+    const urls = new Map<number, string>()
+    for (const stroke of regions) {
+      const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
+      if (stroke.variant !== undefined && variant) urls.set(stroke.variant, variantUrl(stroke.url, variant))
+    }
+    return urls
+  }, [regions])
+  const pieceVariantsRef = useRef(pieceVariants)
+  pieceVariantsRef.current = pieceVariants
+  // The variant made ready for the next stroke of a sound, by the sound's sample id.
+  const preparedVariantsRef = useRef(new Map<number, number>())
+  const varyRef = useRef(vary)
+  varyRef.current = vary
+
   // Where a sound's audio comes from now: the library as it is today, else
   // where it was first fetched from. A local file has no address until its
   // folder is opened again.
@@ -944,6 +970,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     (sampleId: number): string | null =>
       library.get(sampleId)?.url ||
       sounds.find((sound) => sound.sampleId === sampleId)?.url ||
+      // A variant a stroke plays is in no list: its id says which sound it is a variant of.
+      (isVariantSampleId(sampleId) ? factorySample(sampleId)?.url : undefined) ||
       null,
     [library, sounds],
   )
@@ -1459,6 +1487,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     storePencil(browserStorage(), on)
   }
 
+  function changeVary(amount: number) {
+    const next = clampVaryAmount(amount)
+    setVary(next)
+    keepVary(browserStorage(), next)
+  }
+
   function changePreviewMode(on: boolean) {
     setPreviewMode(on)
     storePreviewMode(browserStorage(), on)
@@ -1761,7 +1795,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const changeClip = useCallback(
     (clip: SampleRegion) => {
       arrangement.commit(
-        arrangement.strokes.map((item) => (item.id === clip.id ? clip : item)),
+        // The field may hand back the stroke as it laid it, before it heard which variant it plays: that stays.
+        arrangement.strokes.map((item) =>
+          item.id !== clip.id
+            ? item
+            : clip.variant === undefined && item.variant !== undefined && item.sampleId === clip.sampleId
+              ? { ...clip, variant: item.variant }
+              : clip,
+        ),
         paintingRef.current === clip.id ? 'Paint stroke' : 'Edit stroke',
       )
     },
@@ -1776,7 +1817,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     sampleUrl,
     takeAudio: (sampleId) => takes.audio(sampleId),
     inUse: (sampleId) =>
-      brushSample?.id === sampleId || sounds.some((sound) => sound.sampleId === sampleId),
+      brushSample?.id === sampleId ||
+      sounds.some((sound) => sound.sampleId === sampleId) ||
+      pieceVariantsRef.current.has(sampleId),
     setSampleInfo,
     setSampleFaults,
     // Strokes of a sound were skipped while it had no audio; queue them now.
@@ -1788,6 +1831,62 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   })
   sampleLoadingRef.current = sampleLoading
   const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
+
+  // Every stroke of a factory sound plays a variant of it (stroke-variants.ts).
+  // The next one of a sound is made ready ahead, since a stroke is heard as it
+  // is laid: for the brush, for a sound being dragged, and after each stroke.
+  function prepareVariant(sampleId: number) {
+    const sample = isVariantSampleId(sampleId) ? undefined : factorySample(sampleId)
+    if (!sample) return
+    const next = nextVariant(arrangement.strokes, sample.sound, arrangement.snapshot.seed, varyRef.current)
+    const variant = next === null ? null : variantOf(next)
+    if (next === null || !variant) {
+      preparedVariantsRef.current.delete(sampleId)
+      return
+    }
+    preparedVariantsRef.current.set(sampleId, next)
+    preloadSample(next, variantUrl(sample.url, variant), 'near')
+  }
+
+  /** The variant a stroke of this sound laid now plays: one whose audio is here, or none. Nothing waits. */
+  function takeVariant(sampleId: number, among: readonly SampleRegion[] = arrangement.strokes): number | undefined {
+    if (varyRef.current === 0 || !factorySample(sampleId)) return undefined
+    return variantForStroke(
+      among,
+      sampleId,
+      preparedVariantsRef.current.get(sampleId),
+      (variant) => engineRef.current?.sample(variant) !== undefined,
+      varyRef.current,
+    )
+  }
+
+  /** A new stroke as it is laid: with its variant, unless it came with one. */
+  function varied(stroke: SampleRegion, among: readonly SampleRegion[] = arrangement.strokes): SampleRegion {
+    if (stroke.variant !== undefined) return stroke
+    const variant = takeVariant(stroke.sampleId, among)
+    return variant === undefined ? stroke : { ...stroke, variant }
+  }
+
+  useEffect(() => {
+    if (!started) return
+    preparedVariantsRef.current.clear()
+    if (brushSample) prepareVariant(brushSample.id)
+    // The seed and the amount decide which variant is next; the strokes are read when it is asked for.
+  }, [started, brushSample?.id, vary, seed])
+
+  // The variants a piece's strokes play are loaded as its sounds are: a saved piece, an undo, a paste.
+  const pieceVariantIds = [...pieceVariants.keys()].join(' ')
+  useEffect(() => {
+    if (!started) return
+    for (const [variant, url] of pieceVariantsRef.current) {
+      const attempt = `${variant} ${url}`
+      if (failedLoadsRef.current.has(attempt) || engineRef.current?.sample(variant)) continue
+      void ensureSampleLoaded(variant, url).catch(() => {
+        // Its strokes stay silent, as a sound's do that cannot be reached.
+        failedLoadsRef.current.add(attempt)
+      })
+    }
+  }, [started, pieceVariantIds])
 
   // The packs' presets and their sounds are scripts of their own
   // (factory-packs.ts, factory-sounds.ts): fetched once the page is up, so the
@@ -2112,7 +2211,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     lastPaintRef.current = { clipId: clip.id, before: arrangement.undoSteps }
     paintingRef.current = clip.id
     ensureSound(clip.sampleId, clip.name, clip.url)
-    arrangement.commit([...arrangement.strokes, clip], 'Paint stroke')
+    arrangement.commit([...arrangement.strokes, varied(clip)], 'Paint stroke')
+    prepareVariant(clip.sampleId)
   }
 
   /**
@@ -2927,6 +3027,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // A sample being dragged out of the browser: the field draws it as the stroke it will be.
   const [sampleDrag, setSampleDrag] = useState<DraggedSample | null>(null)
+  // A drag takes a moment: long enough to have a variant of its sound ready for where it lands.
+  const draggedSampleId = sampleDrag?.sampleId ?? null
+  useEffect(() => {
+    if (started && draggedSampleId !== null) prepareVariant(draggedSampleId)
+  }, [started, draggedSampleId])
   // A drawer steps aside while a sample is carried out of it, and is shut once the sample has landed.
   const drawerDrag = useRef(false)
   useEffect(() => {
@@ -3002,7 +3107,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       },
     )
     ensureSound(sample.sampleId, sample.name, sample.url)
-    arrangement.commit([...arrangement.strokes, region], 'Drop sample')
+    arrangement.commit([...arrangement.strokes, varied(region)], 'Drop sample')
     setSelectedId(region.id)
     setSampleDrag(null)
   }
@@ -3034,7 +3139,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     stopAuditions()
     if (brushSample?.id !== sample.id) pickBrush(sample)
     ensureSound(sample.id, sample.name, sample.url)
-    arrangement.commit([...arrangement.strokes, region], 'Lay across the piece')
+    arrangement.commit([...arrangement.strokes, varied(region)], 'Lay across the piece')
+    prepareVariant(sample.id)
     setSelectedId(region.id)
   }
 
@@ -3203,7 +3309,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
     stopAuditions()
     for (const stroke of laid) ensureSound(stroke.sampleId, stroke.name, stroke.url)
-    arrangement.commit([...arrangement.strokes, ...laid], 'Scatter the hand')
+    // Each takes a variant with the ones before it counted, so two of one sound do not take the same one.
+    const thrown = laid.reduce<SampleRegion[]>(
+      (strokes, stroke) => [...strokes, varied(stroke, strokes)],
+      [...arrangement.strokes],
+    )
+    arrangement.commit(thrown, 'Scatter the hand')
     const step = lastOf(arrangement.undoSteps)
     lastThrowRef.current = step === undefined || before.includes(step) ? null : { step, before, nth: throwNumber }
     saidThrowRef.current = lastThrowRef.current?.step ?? null
@@ -3467,6 +3578,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     pencil: { on: pencil, penSeen },
     brush: brushSample,
     brushRows,
+    vary,
     // (The stroke that is selected and on the field: an id whose stroke is gone names nothing.)
     selectedId: selected?.id ?? null,
     selectedMarkerId: selectedMarker?.id ?? null,
@@ -3655,6 +3767,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     deleteLibrarySample,
     pickBrush,
     setBrushRows: (rows) => setBrushRows(clampRows(rows)),
+    setVary: changeVary,
     setTool,
     select: setSelectedId,
     selectMarker,
@@ -4730,6 +4843,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
+              vary={{ amount: vary, onChange: changeVary }}
               age={age}
               onAgeChange={(rows) => arrangement.setAge(rows)}
               realign={{

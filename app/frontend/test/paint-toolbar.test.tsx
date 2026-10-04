@@ -1408,3 +1408,54 @@ describe('PaintToolbar Realign', () => {
     expect(screen.queryByTestId('realign')).toBeNull()
   })
 })
+
+describe('the Vary field', () => {
+  it('shows how far a new stroke is from its sound and sends a new amount, kept within 0 to 100', () => {
+    const onChange = vi.fn()
+    toolbar({ tool: 'paint', vary: { amount: 25, onChange } })
+    const field = screen.getByTestId('vary-field') as HTMLInputElement
+    expect(field.value).toBe('25')
+    fireEvent.change(field, { target: { value: '60' } })
+    expect(onChange).toHaveBeenLastCalledWith(60)
+    fireEvent.change(field, { target: { value: '140' } })
+    expect(onChange).toHaveBeenLastCalledWith(100)
+    fireEvent.change(field, { target: { value: '' } })
+    expect(onChange).toHaveBeenCalledTimes(2)
+  })
+
+  it('says what it does in the info view, and at 0 that every stroke is the sound as listed', () => {
+    toolbar({ tool: 'paint', vary: { amount: 25, onChange: vi.fn() } })
+    expect(infoOf('vary-field')?.text).toContain('plays the sound once more, a little differently')
+    expect(infoOf('vary-field')?.text).toContain('Strokes already on the field stay as they are')
+    cleanup()
+    toolbar({ tool: 'paint', vary: { amount: 0, onChange: vi.fn() } })
+    expect(infoOf('vary-field')?.text).toMatch(
+      /^How far each new stroke is from its sound, in percent\. At 0 every stroke plays its sound exactly as it is listed\./,
+    )
+  })
+
+  it('is not there where the page has none', () => {
+    toolbar({ tool: 'paint' })
+    expect(screen.queryByTestId('vary-field')).toBeNull()
+  })
+
+  it('is the brush\u2019s: in the row with the brush in hand, away with a stroke or the piece in hand', () => {
+    const vary = { amount: 25, onChange: vi.fn() }
+    toolbar({ tool: 'paint', vary })
+    expect(screen.getByTestId('vary-field')).toBeTruthy()
+    cleanup()
+    toolbar({ tool: 'select', selected: stroke(), vary })
+    expect(screen.queryByTestId('vary-field')).toBeNull()
+    cleanup()
+    toolbar({ tool: 'select', vary })
+    expect(screen.queryByTestId('vary-field')).toBeNull()
+  })
+
+  it('folds out under Piece in a narrow shell, where the tools keep their one row', () => {
+    toolbar({ compact: true, tool: 'paint', vary: { amount: 25, onChange: vi.fn() } })
+    expect(screen.queryByTestId('vary-field')).toBeNull()
+    expect(infoOf('piece-toggle')?.text).toContain('Vary, how far each new stroke is from its sound, is there too.')
+    fireEvent.click(screen.getByTestId('piece-toggle'))
+    expect(screen.getByTestId('vary-field')).toBeTruthy()
+  })
+})

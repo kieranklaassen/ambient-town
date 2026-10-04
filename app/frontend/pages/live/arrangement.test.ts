@@ -23,6 +23,7 @@ import {
   setFieldTempo,
 } from '@/audio/tempo'
 import { DEFAULT_CHORDS, withChord } from '@/audio/chords'
+import { FACTORY_SAMPLES, variantSampleId } from '@/audio/factory-sounds'
 import { defaultLiveControls, liveControlsOf } from '@/audio/live-controls'
 import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
 import { realignHorizonSec, realignPlan } from '@/audio/realign'
@@ -3334,5 +3335,82 @@ describe('the set a piece is performed with', () => {
     expect(arrangement.snapshot.canUndo).toBe(false)
     arrangement.replace()
     expect(arrangement.snapshot.perform).toEqual(emptyPerformSet())
+  })
+})
+
+describe('a stroke that plays a variant of its sound', () => {
+  const bank = FACTORY_SAMPLES[0]
+  const variant = variantSampleId(bank.sound, 4711, 25)
+  const sound = { sampleId: bank.id, name: bank.name, url: bank.url }
+  const varied = (overrides: Partial<SampleRegion> = {}) =>
+    stroke({ ...sound, sourceDurationSec: bank.sound.durationSec, offsetSec: 0, durationSec: 4, ...overrides })
+
+  function painted(strokes: SampleRegion[]): Arrangement {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    arrangement.commit(strokes, 'Paint')
+    return arrangement
+  }
+
+  it('stays on its sound\u2019s track and names the variant as the audio it plays', () => {
+    const arrangement = painted([varied({ id: 'plain' }), varied({ id: 'varied', startSec: 8, variant })])
+    const clips = track(arrangement.score, bank.id).clips
+    expect(clips.map((clip) => [clip.id, clip.sourceId])).toEqual([
+      ['plain', String(bank.id)],
+      ['varied', String(variant)],
+    ])
+    // One track, one sound on the mixer: a variant is not a sound of its own.
+    expect(arrangement.snapshot.sounds.map((each) => each.sampleId)).toEqual([bank.id])
+    expect(arrangement.snapshot.sounds[0].strokes).toBe(2)
+    expect(arrangement.strokes.map((each) => each.variant)).toEqual([undefined, variant])
+  })
+
+  it('has a source that says where its audio comes from again, written once and without an undo step', () => {
+    const arrangement = painted([varied({ id: 'a', variant }), varied({ id: 'b', startSec: 8, variant })])
+    const sources = arrangement.score.sources.filter((source) => source.id === String(variant))
+    expect(sources).toEqual([
+      {
+        id: String(variant),
+        url: `${bank.url}~4711~25`,
+        durationSec: bank.sound.durationSec,
+        meta: { of: bank.id },
+      },
+    ])
+    // Painting was the one step: undone, the strokes go and the source stays for a redo to find.
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes).toEqual([])
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    expect(arrangement.score.sources.some((source) => source.id === String(variant))).toBe(true)
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.strokes.map((each) => each.variant)).toEqual([variant, variant])
+  })
+
+  it('comes back through a save exactly as it was, and plays the same variant', () => {
+    const strokes = [varied({ id: 'a', variant }), varied({ id: 'b', startSec: 8 }), varied({ id: 'c', startSec: 16, variant: variantSampleId(bank.sound, 9, 60) })]
+    const arrangement = painted(strokes)
+    expect(arrangement.strokes).toEqual(strokes)
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes).toEqual(strokes)
+    expect(restored.serialize()).toBe(arrangement.serialize())
+  })
+
+  it('can be given another variant, or the sound as it is listed, by an edit', () => {
+    const arrangement = painted([varied({ id: 'a', variant })])
+    const other = variantSampleId(bank.sound, 9, 60)
+    arrangement.commit([varied({ id: 'a', variant: other })], 'Edit')
+    expect(track(arrangement.score, bank.id).clips[0].sourceId).toBe(String(other))
+    expect(arrangement.score.sources.map((source) => source.id)).toContain(String(other))
+    arrangement.commit([varied({ id: 'a' })], 'Edit')
+    expect(track(arrangement.score, bank.id).clips[0].sourceId).toBe(String(bank.id))
+    expect(arrangement.strokes[0].variant).toBeUndefined()
+  })
+
+  it('leaves a piece with none exactly as it was saved before there were variants', () => {
+    const arrangement = painted([varied({ id: 'a' }), varied({ id: 'b', startSec: 8 })])
+    expect(arrangement.score.sources.map((source) => source.id)).toEqual([String(bank.id)])
+    expect(arrangement.strokes.every((each) => !('variant' in each))).toBe(true)
+    const saved = arrangement.serialize()
+    expect(saved).not.toContain('variant')
+    expect(new Arrangement(parseScore(saved)).serialize()).toBe(saved)
   })
 })

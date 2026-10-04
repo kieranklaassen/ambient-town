@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { FACTORY_SAMPLE_ID_BASE } from './factory-sounds'
+import { FACTORY_SAMPLES, FACTORY_SAMPLE_ID_BASE, variantSampleId } from './factory-sounds'
 import {
   TAKE_SAMPLE_ID_BASE,
+  TAKE_SAMPLE_ID_END,
   isTakeSampleId,
   isTakeUrl,
   nextTakeSampleId,
@@ -23,6 +24,14 @@ describe('take sample ids', () => {
   it('tell a take from any other sample', () => {
     expect(isTakeSampleId(takeSampleId(3))).toBe(true)
     for (const other of [1, 42, -1, FACTORY_SAMPLE_ID_BASE + 5, TAKE_SAMPLE_ID_BASE]) {
+      expect(isTakeSampleId(other)).toBe(false)
+      expect(takeNumber(other)).toBeNull()
+    }
+  })
+
+  it('end where the takes end: a variant of a factory sound, far above, is not one', () => {
+    expect(isTakeSampleId(TAKE_SAMPLE_ID_END - 1)).toBe(true)
+    for (const other of [TAKE_SAMPLE_ID_END, variantSampleId(FACTORY_SAMPLES[0].sound, 1, 25)]) {
       expect(isTakeSampleId(other)).toBe(false)
       expect(takeNumber(other)).toBeNull()
     }

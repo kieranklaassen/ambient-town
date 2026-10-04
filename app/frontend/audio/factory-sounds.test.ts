@@ -112,3 +112,81 @@ describe('the factory sounds as samples', () => {
     expect(library.asked).toBe(0)
   })
 })
+
+describe('a variant of a factory sound', () => {
+  it('has a sample id that says which sound, which seed and how much, and reads back', async () => {
+    const { sounds } = await opened()
+    const [sample] = sounds.FACTORY_SAMPLES
+    const id = sounds.variantSampleId(sample.sound, 4711, 25)
+    expect(sounds.variantOf(id)).toEqual({ number: sample.sound.number, seed: 4711, amount: 25 })
+    expect(sounds.isVariantSampleId(id)).toBe(true)
+    expect(sounds.variantSoundSampleId(id)).toBe(sample.id)
+    expect(Number.isSafeInteger(id)).toBe(true)
+    // Every seed and amount of the highest-numbered sound is still a number that holds exactly, and its own.
+    const last = { ...sample.sound, number: 25_100 }
+    const ids = [1, sounds.VARIANT_SEEDS].flatMap((seed) => [1, 100].map((amount) => sounds.variantSampleId(last, seed, amount)))
+    expect(new Set(ids).size).toBe(4)
+    for (const each of ids) expect(Number.isSafeInteger(each)).toBe(true)
+  })
+
+  it('is the sound itself at an amount of 0', async () => {
+    const { sounds } = await opened()
+    const [sample] = sounds.FACTORY_SAMPLES
+    expect(sounds.variantSampleId(sample.sound, 9, 0)).toBe(sample.id)
+    expect(sounds.variantSampleId(sample.sound, 9, Number.NaN)).toBe(sample.id)
+    expect(sounds.variantOf(sample.id)).toBeNull()
+    expect(sounds.isVariantSampleId(sample.id)).toBe(false)
+    expect(sounds.variantSoundSampleId(sample.id)).toBeNull()
+  })
+
+  it('keeps its seed and amount within what an id holds', async () => {
+    const { sounds } = await opened()
+    expect(sounds.clampVaryAmount(140)).toBe(100)
+    expect(sounds.clampVaryAmount(-2)).toBe(0)
+    expect(sounds.clampVaryAmount(24.6)).toBe(25)
+    expect(sounds.clampVariantSeed(0)).toBe(sounds.VARIANT_SEEDS)
+    expect(sounds.clampVariantSeed(sounds.VARIANT_SEEDS + 1)).toBe(1)
+    expect(sounds.clampVariantSeed(Number.NaN)).toBe(1)
+  })
+
+  it('is a sample of its own: the sound by name, another recipe under another id and url', async () => {
+    const { sounds } = await opened()
+    const sample = sounds.FACTORY_SAMPLES.find((each) => each.sound.phrase.notes.length > 2) ?? sounds.FACTORY_SAMPLES[0]
+    const id = sounds.variantSampleId(sample.sound, 12, 100)
+    const variant = sounds.factorySample(id)
+    expect(variant).toBeDefined()
+    expect(variant?.id).toBe(id)
+    expect(variant?.name).toBe(sample.name)
+    expect(variant?.url).toBe(`${sample.url}~12~100`)
+    expect(variant?.sound.id).toBe(`${sample.sound.id}~12~100`)
+    expect(variant?.sound.number).toBe(sample.sound.number)
+    expect(variant?.sound.durationSec).toBe(sample.sound.durationSec)
+    expect(variant?.sound.phrase.notes).not.toEqual(sample.sound.phrase.notes)
+    // Asked for again it is the same one, and its url names it too.
+    expect(sounds.factorySample(id)).toBe(variant)
+    expect(sounds.factorySoundFromUrl(variant?.url ?? '')).toBe(variant?.sound)
+    // The sound's own url still names the sound.
+    expect(sounds.factorySoundFromUrl(sample.url)).toBe(sample.sound)
+  })
+
+  it('is not named by a url that is not one', async () => {
+    const { sounds } = await opened()
+    const [sample] = sounds.FACTORY_SAMPLES
+    for (const tail of ['~', '~0~25', '~12', '~12~0', '~12~101', '~12~25~3', '~1e2~25', '~-4~25', `~${sounds.VARIANT_SEEDS + 1}~25`]) {
+      expect(sounds.factorySoundFromUrl(`${sample.url}${tail}`), tail).toBeUndefined()
+    }
+    expect(sounds.factorySoundFromUrl('factory:no-such-sound~12~25')).toBeUndefined()
+  })
+
+  it('of a pack\u2019s sound is there once the packs have arrived, and waited for until then', async () => {
+    const { sounds, fake } = await opened()
+    const sound = fake[0]
+    const id = sounds.variantSampleId(sound, 7, 40)
+    const url = sounds.variantUrl(sounds.factorySoundUrl(sound), { seed: 7, amount: 40 })
+    expect(sounds.factorySample(id)).toBeUndefined()
+    expect(sounds.factorySoundFromUrl(url)).toBeUndefined()
+    const known = await sounds.factorySoundKnown(url)
+    expect(known?.id).toBe(`${sound.id}~7~40`)
+    expect(sounds.factorySample(id)?.sound).toBe(known)
+  })
+})

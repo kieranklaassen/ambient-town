@@ -18,7 +18,7 @@ import {
   type PresetPatch,
 } from '@/audio/factory'
 import { packPresets } from '@/audio/factory-packs'
-import { factorySample } from '@/audio/factory-sounds'
+import { factorySample, isVariantSampleId } from '@/audio/factory-sounds'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
 import { describeStart, keyName, sizeWord, startSpace, type PieceStart } from '@/audio/piece-start'
@@ -94,7 +94,8 @@ export function findSound(host: AgentHost, soundId: number): SoundEntry {
   const listed = host.state().sounds.find((sound) => sound.id === soundId)
   if (listed) return listed
   // A pack's sound that arrived this moment, before the page has listed it: it is a factory sound all the same, whether or not the piece already names it.
-  const packed = factorySample(soundId)
+  // (A variant a stroke plays is not a sound of its own: it is laid by add_strokes, never asked for by id.)
+  const packed = isVariantSampleId(soundId) ? undefined : factorySample(soundId)
   if (packed) {
     const { name, url, sound } = packed
     return { id: soundId, name, url, source: 'factory', kind: sound.kind, durationSec: sound.durationSec, description: sound.description, pack: sound.pack }

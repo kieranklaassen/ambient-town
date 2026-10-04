@@ -40,7 +40,8 @@ export function regionToClip(region: SampleRegion, fades: ClipFades = region, de
   const place = depth > 0 ? strokePlace(region, depth) : null
   const clip: Clip = {
     id: region.id,
-    sourceId: sampleSourceId(region.sampleId),
+    // A stroke that plays a variant of its sound names the variant's audio; it stays on the sound's track.
+    sourceId: sampleSourceId(region.variant ?? region.sampleId),
     startSec: region.startSec,
     // The clip names the part of the source it plays; a reversed stroke
     // counts its offset from the other end (`passSourceStartSec`).

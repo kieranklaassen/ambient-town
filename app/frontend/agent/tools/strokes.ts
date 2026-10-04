@@ -2,6 +2,7 @@
 // commit to the arrangement, one undo step per call, exactly as a drag or a
 // key press is.
 
+import { variantOf, variantUrl } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clampChance, soundPasses, soundingPasses, strokeSounds } from '@/audio/passes'
 import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
@@ -15,6 +16,7 @@ import {
 } from '@/pages/live/paint-depth'
 import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, passesLeft } from '@/pages/live/stroke-age'
+import { variantToLay } from '@/pages/live/stroke-variants'
 import {
   MIN_CLIP_SEC,
   clipEndSec,
@@ -144,7 +146,14 @@ export function describeStroke(stroke: SampleRegion) {
       : {}),
     ...(isClipLooping(stroke) ? { repeats: true } : {}),
     ...(stroke.sourceDurationSec == null ? { soundNotDecodedYet: true } : {}),
+    ...describeVariant(stroke),
   }
+}
+
+/** Which variant of its sound a stroke plays: the seed it was drawn with and how far it is from the sound, in per cent. */
+function describeVariant(stroke: SampleRegion) {
+  const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
+  return variant ? { variant: { seed: variant.seed, percent: variant.amount } } : {}
 }
 
 /**
@@ -308,7 +317,7 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'add_strokes',
     title: 'Paint strokes',
-    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of bars (sixteen unless set_length changed it), loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke.`,
+    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of bars (sixteen unless set_length changed it), loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke. A stroke of a factory sound plays a variant of it, as far from the sound as Vary says (set_brush, vary; 0 lays the sound itself): the result names the variant, which stays with the stroke.`,
     area: 'strokes',
     input: object(
       {
@@ -329,6 +338,8 @@ export const strokeTools: AgentTool[] = [
       const snap = args.snap !== false
       const painted: SampleRegion[] = []
       const sounds = new Map<number, SoundEntry>()
+      const { vary } = host.state()
+      const { seed } = host.arrangement.snapshot
       for (const fields of args.strokes) {
         const sound = findSound(host, fields.soundId)
         const base = createSampleRegion({
@@ -350,11 +361,23 @@ export const strokeTools: AgentTool[] = [
             rowLimit(stroke.rows),
           )
         stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
+        // Each stroke plays a variant of its sound, as one laid by hand does (stroke-variants.ts).
+        const variant = variantToLay([...host.arrangement.strokes, ...painted], sound.id, seed, vary)
         sounds.set(sound.id, sound)
-        painted.push(stroke)
+        painted.push(variant === undefined ? stroke : { ...stroke, variant })
       }
       // Only once every stroke is good: a call that is refused leaves no mixer strip behind.
       for (const sound of sounds.values()) host.ensureSound(sound.id, sound.name, sound.url)
+      // The variants are rendered before the strokes are there, so none is laid silent into a loop that is playing.
+      if (host.engine()) {
+        const wanted = new Map(painted.flatMap((stroke) => (stroke.variant === undefined ? [] : [[stroke.variant, stroke]] as const)))
+        await Promise.all(
+          [...wanted].map(([variant, stroke]) => {
+            const which = variantOf(variant)
+            return which ? host.loadSample(variant, variantUrl(stroke.url, which)).catch(() => null) : null
+          }),
+        )
+      }
       host.arrangement.commit([...host.arrangement.strokes, ...painted], painted.length === 1 ? 'Paint stroke' : 'Paint strokes')
       if (args.select) host.select(painted[painted.length - 1].id)
       await host.settle()
@@ -616,21 +639,26 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'set_brush',
     title: 'Pick the brush',
-    description: `Makes a sound the brush, as a click on its row in the browser does: the person's next stroke paints it, the paint tool is picked, and a sample instrument (granular synth, sampler) plays it. rows sets the brush size, 1 to ${MAX_STROKE_ROWS}.`,
+    description: `Makes a sound the brush, as a click on its row in the browser does: the person's next stroke paints it, the paint tool is picked, and a sample instrument (granular synth, sampler) plays it. rows sets the brush size, 1 to ${MAX_STROKE_ROWS}. vary sets how far each new stroke of a factory sound is from the sound as listed (the toolbar's Vary): every such stroke, the person's or add_strokes', plays the sound once more a little differently (touch, timing, two notes changing places, a held chord taken up at another moment) and keeps that; 0 lays the sound itself. Strokes already there do not change.`,
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,
       rows: integer('Brush size in rows; thicker is louder.', { minimum: 1, maximum: MAX_STROKE_ROWS }),
+      vary: integer('How far a new stroke is from its sound, in per cent; 0 lays the sound as listed.', { minimum: 0, maximum: 100 }),
     }),
-    run: async (args: { soundId?: number; rows?: number }, host) => {
-      if (args.soundId === undefined && args.rows === undefined) fail('Give a soundId, rows, or both.')
+    run: async (args: { soundId?: number; rows?: number; vary?: number }, host) => {
+      if (args.soundId === undefined && args.rows === undefined && args.vary === undefined) {
+        fail('Give a soundId, rows, vary, or any of them together.')
+      }
       if (args.soundId !== undefined) host.pickBrush(findSound(host, args.soundId))
       if (args.rows !== undefined) host.setBrushRows(args.rows)
+      if (args.vary !== undefined) host.setVary(args.vary)
       await host.settle()
       const state = host.state()
       return {
         brush: state.brush ? { soundId: state.brush.id, name: state.brush.name } : null,
         brushRows: state.brushRows,
+        vary: state.vary,
         tool: state.tool,
       }
     },

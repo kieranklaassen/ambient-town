@@ -22,7 +22,7 @@ import {
   performDialMacro,
   performMapTargets,
 } from '@/pages/live/map-targets'
-import { FACTORY_SAMPLES, packSamples } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, clampVaryAmount, packSamples } from '@/audio/factory-sounds'
 import {
   KEY_MAP_STORAGE_KEY,
   LIVE_CONTROLS,
@@ -250,6 +250,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     pencil: { on: false, penSeen: false },
     brush: null,
     brushRows: DEFAULT_STROKE_ROWS,
+    // Scripts lay the sounds as they are listed unless they turn Vary up.
+    vary: 0,
     selectedId: null,
     selectedMarkerId: null,
     map: { mode: null, picked: null, waiting: false },
@@ -936,6 +938,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setBrushRows: (rows) => {
       page.brushRows = rows
+    },
+    setVary: (amount) => {
+      page.vary = clampVaryAmount(amount)
     },
     setTool: (tool) => {
       page.tool = tool

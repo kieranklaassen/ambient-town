@@ -339,3 +339,38 @@ describe('a render laid out to come in by layer', () => {
     expect(laid.first).toEqual({ fromSec: 0, toSec: 30 })
   })
 })
+
+describe('a stroke that plays a variant of its sound, in a render that comes in by layer', () => {
+  it('keeps the variant\u2019s audio on the track its layer is moved to, where the others take the track\u2019s own', () => {
+    const variant = 1_000_000_000_000_123
+    const audio = {} as AudioBuffer
+    // One sound at two heights: its lower strokes are moved to a track of their own.
+    const laid = inLayers(
+      [
+        brush(7, [clip('top', 7), clip('low', 7), clip('low-varied', 7, 0, { sourceId: String(variant) })], {
+          variants: [{ sampleId: variant, buffer: audio }],
+        }),
+      ],
+      new Map([
+        ['top', 0],
+        ['low', 10],
+        ['low-varied', 10],
+      ]),
+      FADE_IN_SEC,
+    )
+    const moved = laid.brushes.find((each) => each.sampleId !== 7)
+    expect(moved).toBeDefined()
+    const bySource = Object.fromEntries((moved?.clips ?? []).map((played) => [played.id, played.sourceId]))
+    const stayed = laid.brushes.find((each) => each.sampleId === 7)?.clips ?? []
+    const all = { ...bySource, ...Object.fromEntries(stayed.map((played) => [played.id, played.sourceId])) }
+    // Whichever track each landed on, the varied stroke names its variant and the others their track.
+    expect(all['low-varied']).toBe(String(variant))
+    for (const each of laid.brushes) {
+      for (const played of each.clips) {
+        if (played.id !== 'low-varied') expect(played.sourceId).toBe(String(each.sampleId))
+      }
+      // Every track of the sound still has the variant's audio to hand.
+      expect(each.variants).toEqual([{ sampleId: variant, buffer: audio }])
+    }
+  })
+})

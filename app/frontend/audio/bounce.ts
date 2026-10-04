@@ -110,6 +110,7 @@ import {
   brushTrackName,
   createArrangementScore,
   instrumentOf,
+  sampleSourceId,
   soundOps,
 } from './arrangement-score'
 import { REVERB_PARAMS } from './live-controls'
@@ -163,6 +164,37 @@ export interface StripState {
   solo: boolean
 }
 
+/** A variant of a sound as a render plays it: the sample id its clips name, and its audio. */
+export interface BrushVariant {
+  sampleId: number
+  buffer: AudioBuffer
+}
+
+/**
+ * A sound's strokes as a render plays them, with the audio of the variants
+ * they name. A stroke whose variant has no audio here (it is still being
+ * rendered, or could not be) plays the sound as it is listed: a file has no
+ * stroke that is silent for that.
+ */
+export function playedVariants(
+  sampleId: number,
+  clips: readonly Clip[],
+  audio: (sampleId: number) => AudioBuffer | null,
+): { clips: Clip[]; variants: BrushVariant[] } {
+  const own = sampleSourceId(sampleId)
+  const variants = new Map<string, BrushVariant | null>()
+  const played = clips.map((clip) => {
+    if (clip.sourceId === own) return { ...clip }
+    if (!variants.has(clip.sourceId)) {
+      const variant = Number(clip.sourceId)
+      const buffer = Number.isSafeInteger(variant) ? audio(variant) : null
+      variants.set(clip.sourceId, buffer ? { sampleId: variant, buffer } : null)
+    }
+    return variants.get(clip.sourceId) ? { ...clip } : { ...clip, sourceId: own }
+  })
+  return { clips: played, variants: [...variants.values()].filter((variant) => variant !== null) }
+}
+
 /** One sound's part of the mix: its strokes, its level lane, its mixer row and its effects. */
 export interface BrushState {
   sampleId: number
@@ -170,6 +202,12 @@ export interface BrushState {
   laneSec?: number
   buffer: AudioBuffer | null
   clips: Clip[]
+  /**
+   * The variants of the sound its strokes play (`pages/live/stroke-variants.ts`),
+   * each with its audio: a clip names the one it plays as its source. Absent
+   * when every stroke plays the sound as it is listed.
+   */
+  variants?: BrushVariant[]
   automation: Breakpoint[]
   strip: StripState
   effects: DeviceState[]
@@ -315,15 +353,23 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
       strip: stripState(live.clips.strip),
       effects: effectsOf(live.clips.strip.inserts, 0, states),
     },
-    brushes: live.brushTracks().map(({ sampleId, track, automation }) => ({
-      sampleId,
-      ...(track.loopLengthSec != null ? { laneSec: track.loopLengthSec } : {}),
-      buffer: live.sample(sampleId)?.buffer ?? null,
-      clips: track.clips.all().map((clip) => ({ ...clip })),
-      automation: automation.breakpoints.map((point) => ({ ...point })),
-      strip: stripState(track.strip),
-      effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states),
-    })),
+    brushes: live.brushTracks().map(({ sampleId, track, automation }) => {
+      const { clips, variants } = playedVariants(
+        sampleId,
+        track.clips.all(),
+        (variant) => live.sample(variant)?.buffer ?? null,
+      )
+      return {
+        sampleId,
+        ...(track.loopLengthSec != null ? { laneSec: track.loopLengthSec } : {}),
+        buffer: live.sample(sampleId)?.buffer ?? null,
+        clips,
+        ...(variants.length > 0 ? { variants } : {}),
+        automation: automation.breakpoints.map((point) => ({ ...point })),
+        strip: stripState(track.strip),
+        effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states),
+      }
+    }),
     instrument: instrumentState(live, states),
     seed: seedOf(live.document.score),
   }
@@ -687,6 +733,8 @@ async function arrange(
 ): Promise<void> {
   const ops: Operation[] = []
   if (instrumentFadeIn) ops.push(...fadeInOps(SYNTH_TRACK, instrumentFadeIn))
+  // A sound that comes in by layer is here more than once, with the same variants each time.
+  const variants = new Set<number>()
   for (const brush of brushes) {
     // Each sound's ops are worked out against a document the ones before it
     // have not reached yet; they only ever name their own sound, so that holds.
@@ -696,6 +744,12 @@ async function arrange(
         name: brushTrackName(brush.sampleId),
       }),
     )
+    // The variants its strokes name: a source each, before the clips that play them.
+    for (const variant of brush.variants ?? []) {
+      if (variants.has(variant.sampleId)) continue
+      variants.add(variant.sampleId)
+      ops.push({ type: 'source.add', source: { id: sampleSourceId(variant.sampleId) } })
+    }
     for (const clip of brush.clips) {
       ops.push({ type: 'clip.add', track: brushTrackName(brush.sampleId), clip })
     }
@@ -790,6 +844,10 @@ export async function applyMix(
     const { track } = brushOf(offline, brush.sampleId)
     for (const device of await make(brush.effects)) track.strip.addInsert(device)
     if (brush.buffer) await engine.samples.load(String(brush.sampleId), brush.buffer)
+    for (const variant of brush.variants ?? []) {
+      if (engine.samples.get(String(variant.sampleId))) continue
+      await engine.samples.load(String(variant.sampleId), variant.buffer)
+    }
   }
   if (withInstrument) await applyInstrument(offline, mix.instrument, made)
   // Mixer settings last: a strip that joins after a solo is gated with the
