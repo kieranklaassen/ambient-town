@@ -138,6 +138,17 @@ describe('the account, asked through the shell', () => {
     expect(await server.soundFiles()).toBeNull()
   })
 
+  it('takes an answer whose status says there is no body, whichever of them it is', async () => {
+    const { account } = shell(
+      { status: 204, type: '', body: new Uint8Array() },
+      { status: 205, type: '', body: new Uint8Array() },
+    )
+    const server = desktopSessionServer(account)
+    await server.remove(4)
+    // 205 takes no body either: with one, the answer cannot be built, and that read as "could not be reached".
+    await server.remove(4)
+  })
+
   it('says what the server said when it refuses, and that it could not be reached when the shell got no answer', async () => {
     const theirs = { ...summary, revision: 5 }
     const { account } = shell(
