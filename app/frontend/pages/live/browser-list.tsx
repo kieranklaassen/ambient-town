@@ -412,7 +412,7 @@ export function KindCells({ kinds, value, onChange, label, testId, cellTestId }:
               )}
             >
               <span className="truncate">{name}</span>
-              <span className="font-mono text-[9px] opacity-70" data-testid="kind-count">{count}</span>
+              <span className="al-kind__count font-mono text-[9px] opacity-70" data-testid="kind-count">{count}</span>
             </button>
           )
         })}
