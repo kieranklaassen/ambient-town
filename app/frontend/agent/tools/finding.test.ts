@@ -36,6 +36,10 @@ describe('searchWords', () => {
     expect(searchWords('How do I change the color of the page?')).toEqual(['chang', 'colour', 'pag'])
     expect(searchWords('set_vibe')).toEqual(['set', 'vib'])
   })
+
+  it('reads a word that every object has a property of as the word it is', () => {
+    expect(searchWords('the constructor of a sound')).toEqual(['constructor', 'sound'])
+  })
 })
 
 describe('searchTools', () => {

@@ -177,6 +177,18 @@ describe('the marker lane', () => {
     expect(again.calls.onRename).toHaveBeenCalledWith('a', null)
   })
 
+  it('goes on taking the name while a word of it is being composed: Enter and Esc are the input method\'s then', () => {
+    const { calls } = lane({ renamingId: 'b' })
+    const field = screen.getByTestId('marker-name-field') as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'こーだ' } })
+    // Esc calls off the word, Enter takes it: neither is the end of the name.
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    expect(calls.onRename).not.toHaveBeenCalled()
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(calls.onRename).toHaveBeenCalledExactlyOnceWith('b', 'こーだ')
+  })
+
   it('keeps what was typed when the field is clicked away from', () => {
     const { calls } = lane({ renamingId: 'a' })
     const field = screen.getByTestId('marker-name-field') as HTMLInputElement
@@ -263,6 +275,22 @@ describe('a marker whose button goes while it is held', () => {
       expect(calls.onJump).not.toHaveBeenCalled()
       view.unmount()
     }
+  })
+
+  it('ends the move when the lane itself is taken away, as focus mode takes it, and none for a marker only pressed', () => {
+    const { calls, view } = lane()
+    const marker = screen.getByTestId('marker-1')
+    fireEvent.pointerDown(marker, { pointerId: 1, button: 0, clientX: x(4) })
+    fireEvent.pointerMove(marker, { pointerId: 1, clientX: x(9) })
+    expect(calls.onMoveStart).toHaveBeenCalledTimes(1)
+    view.unmount()
+    expect(calls.onMoveEnd).toHaveBeenCalledTimes(1)
+    expect(calls.onJump).not.toHaveBeenCalled()
+
+    const pressed = lane()
+    fireEvent.pointerDown(screen.getByTestId('marker-1'), { pointerId: 1, button: 0, clientX: x(4) })
+    pressed.view.unmount()
+    expect(pressed.calls.onMoveEnd).not.toHaveBeenCalled()
   })
 
   it('ends no move for a marker that was only pressed, nor while the held marker is still there', () => {

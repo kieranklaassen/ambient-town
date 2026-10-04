@@ -207,4 +207,20 @@ describe('Warmer', () => {
     await expect(dropped).rejects.toThrow('Closed')
     expect(waiting.run).not.toHaveBeenCalled()
   })
+
+  it('says nothing is left when it is closed with only waiting work', async () => {
+    // A busy machine: background work waits, and nothing is running.
+    const warmer = new Warmer({ lanes: 4, calm: () => false })
+    const waiting = work()
+    const dropped = warmer.ask('waiting', 'idle', waiting.run)
+    let settled = false
+    void warmer.settled().then(() => {
+      settled = true
+    })
+    warmer.dispose()
+    await expect(dropped).rejects.toThrow('Closed')
+    await tick()
+    expect(warmer.size).toBe(0)
+    expect(settled).toBe(true)
+  })
 })

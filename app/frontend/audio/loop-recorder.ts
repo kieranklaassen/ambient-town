@@ -39,6 +39,7 @@
 import type { PlanarAudio, VoicePlace, WaveformPeaks } from '@kieranklaassen/live-mix'
 
 import type { TakeChunk, TakeRecorder } from './take-recorder'
+import { compactTake } from './take-store'
 import {
   firstTakeFrame,
   passEndFrame,
@@ -552,7 +553,8 @@ export class LoopRecorder {
       session.cutFrame + Math.round(BRIDGE_MAX_SEC * this.sampleRate),
     )
     if (to <= session.cutFrame) return null
-    const head = { sampleRate: this.sampleRate, channels: recorder.slice(session.cutFrame, to) }
+    // The head is set as its take will be held: on one channel when both sides are the same.
+    const head = compactTake({ sampleRate: this.sampleRate, channels: recorder.slice(session.cutFrame, to) })
     return new TakeBridge(context, bridgeOutput(this.told(session.pass), startSec), head, startsAt)
   }
 
@@ -683,10 +685,10 @@ export class LoopRecorder {
       clock.contextTime + (layer.pass + 1) * clock.loop.lengthSec + layer.startSec - clock.positionSec
     if (nextStart - context.currentTime >= BRIDGE_NEEDED_SEC) return null
     const to = Math.min(layer.toFrame, layer.fromFrame + Math.round(BRIDGE_MAX_SEC * this.sampleRate))
-    const head = {
+    const head = compactTake({
       sampleRate: this.sampleRate,
       channels: this.options.recorder.slice(layer.fromFrame, to),
-    }
+    })
     return new TakeBridge(context, bridgeOutput(this.told(layer.pass), layer.startSec), head, nextStart)
   }
 

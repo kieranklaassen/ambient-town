@@ -69,7 +69,9 @@ export function stem(word: string): string {
 /** The words of a text that could tell one tool from another, each without its ending. */
 export function searchWords(text: string): string[] {
   const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? []
-  return words.filter((word) => !NOISE.has(word)).map((word) => stem(SAME_AS[word] ?? word))
+  // Only a word the list itself has: "constructor" is a property of every object, and not another word for anything.
+  const own = (word: string) => (Object.prototype.hasOwnProperty.call(SAME_AS, word) ? SAME_AS[word] : word)
+  return words.filter((word) => !NOISE.has(word)).map((word) => stem(own(word)))
 }
 
 /** Where a word of the query was found, heaviest first: a tool's name says most about it. */

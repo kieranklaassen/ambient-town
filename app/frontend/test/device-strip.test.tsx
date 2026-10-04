@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useEffect, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, type DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
 import { STOCK_WASM_DEVICES, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
@@ -2491,6 +2491,55 @@ describe('The mix', () => {
       expect(meter.querySelector('i')).toBeNull()
       expect(number.textContent).toBe('GR off')
     })
+
+    it('let go of the number a tool took off two seconds after it has come to rest', async () => {
+      const { live, channels } = await mixWithTools()
+      // As above: the cell makes a limiter that reports what it takes off.
+      live.document.apply({ type: 'device.remove', id: 'ambient-limiter-1' }, { history: false })
+      await live.whenRendered()
+      let reduction = 0
+      const report = {
+        meters: { reduction: { id: 0, name: 'Gain reduction', unit: 'dB' } },
+        meter: () => reduction,
+        watchMeters: () => () => {},
+      }
+      const descriptor = live.engine.devices.describe('ambient-limiter')
+      live.engine.devices.register(
+        {
+          ...descriptor,
+          create: async (context, options) => Object.assign(await descriptor.create(context, options), report),
+        },
+        { replace: true },
+      )
+      const frames = new ManualFrames()
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} frames={frames} />)
+      fireEvent.click(part('master', 'limit'))
+      await waitFor(() => expect(state('master', 'limit')).toBe('on'))
+      const number = screen.getByTestId('mixer-master-limit')
+      // The number's clock, and the frames the tool is read on, are the test's from here.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      try {
+        reduction = -3
+        act(() => frames.flush(1000))
+        expect(number.textContent).toBe('GR −3.0')
+        // The swell is over: the number holds the most that was taken off.
+        reduction = 0
+        act(() => {
+          vi.advanceTimersByTime(500)
+          frames.flush(1500)
+        })
+        expect(number.textContent).toBe('GR −3.0')
+        // A tool at rest reads the same on every frame from here on: the number lets go by its own clock.
+        act(() => {
+          vi.advanceTimersByTime(2000)
+          frames.flush(3500)
+        })
+        expect(number.textContent).toBe('GR 0.0')
+        expect(number.hasAttribute('data-working')).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 
   it('picks a sound by its strip’s name and marks the strip of the one picked', async () => {
@@ -2572,6 +2621,24 @@ describe('The mix', () => {
     expect(live.synth.strip.solo).toBe(true)
   })
 
+  it('counts and clears the solo of a sound whose strokes are gone, which silences the rest with no strip to show it', async () => {
+    const { live, channels } = await mixOf(RAIN, CHOIR)
+    // The rain was soloed and then its last stroke removed: its track stays, its strip leaves the mix.
+    live.arbiter.apply({ type: 'strip.solo', owner: 'brush-7', solo: true })
+    await live.whenRendered()
+    render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: channels.slice(1) }} />)
+    expect(screen.queryByTestId('mixer-strip-7')).toBeNull()
+    // The choir and the keys are silenced by it.
+    expect(strip(9).getAttribute('data-quiet')).toBe('true')
+    expect(strip('keys').getAttribute('data-quiet')).toBe('true')
+
+    expect(screen.getByTestId('mix-soloed').textContent).toBe('1')
+    fireEvent.click(screen.getByTestId('mix-clear-solo'))
+    await waitFor(() => expect(live.brushTrack(7)!.track.strip.solo).toBe(false))
+    await waitFor(() => expect(strip(9).getAttribute('data-quiet')).toBeNull())
+    expect(screen.getByTestId('mix-soloed').textContent).toBe('none')
+  })
+
   it('moves a sound’s fader and pan on its track; a double-click is 0 dB', async () => {
     const { live, channels } = await mixOf(RAIN)
     render(<Strip live={live} view="mix" mix={{ channels }} />)
@@ -2596,6 +2663,31 @@ describe('The mix', () => {
 
     fireEvent.keyDown(fader(7, 'pan'), { key: 'ArrowLeft' })
     await waitFor(() => expect(track.pan).toBeCloseTo(-0.01, 5))
+  })
+
+  it('lets go of a fader that leaves the page in the middle of a move, so nothing holds it for good', async () => {
+    const { live, channels } = await mixOf(RAIN)
+    const { rerender } = render(<Strip live={live} view="mix" mix={{ channels }} />)
+    const inHand = () =>
+      live.arbiter
+        .holds()
+        .filter((hold) => hold.touching)
+        .map((hold) => hold.target)
+
+    // A key nudges the fader and the pan: each is in hand until a moment after its last press.
+    fireEvent.keyDown(fader(7), { key: 'ArrowDown' })
+    fireEvent.keyDown(fader(7, 'pan'), { key: 'ArrowLeft' })
+    expect(inHand()).toEqual(['strip:brush-7:level', 'strip:brush-7:pan'])
+    // Before that moment is over the chain opens (a strip's door, the mixer's key, an agent), and the strip is gone.
+    rerender(<Strip live={live} view="chain" mix={{ channels }} />)
+    expect(screen.queryByTestId('mixer-strip-7')).toBeNull()
+    expect(inHand()).toEqual([])
+    // So once the hold has run out an agent's edit of the fader is made.
+    const edit = live.arbiter.apply(
+      { type: 'strip.set', owner: 'brush-7', param: 'level', value: 0.5 },
+      { author: AGENT_AUTHOR, atMs: Date.now() + 10_000 },
+    )
+    expect(edit.outcome).toBe('applied')
   })
 
   it('hands the keys’, the mic’s and the Master’s level and pan to the page, which keeps them', async () => {
@@ -2800,6 +2892,38 @@ describe('A strip of the Mix as a channel of a console', () => {
     expect(peak.hasAttribute('data-hot')).toBe(false)
     // The Master has its Peak and RMS rows already.
     expect(screen.queryByTestId('mixer-strip-master-peak')).toBeNull()
+  })
+
+  it('lets the held peak go two seconds after the channel has gone quiet', async () => {
+    const { live } = await buildEngine()
+    const frames = new ManualFrames()
+    render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} frames={frames} />)
+    const output = live.synth.strip.output as unknown as MockAudioNode
+    await waitFor(() => expect([...output.outputs].some((next) => next.kind === 'analyser')).toBe(true))
+    const keys = [...output.outputs].find((next) => next.kind === 'analyser') as MockAnalyserNode
+    const peak = screen.getByTestId('mixer-strip-keys-peak')
+    // The number's clock, and the frames the meter is read on, are the test's from here.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      keys.level = 0.5
+      act(() => frames.flush(1000))
+      expect(peak.textContent).toBe('−6.0')
+      // The note ends: the number holds what it reached.
+      keys.level = 0
+      act(() => {
+        vi.advanceTimersByTime(500)
+        frames.flush(1500)
+      })
+      expect(peak.textContent).toBe('−6.0')
+      // A silent channel reads the same on every frame from here on: the number lets go by its own clock.
+      act(() => {
+        vi.advanceTimersByTime(2000)
+        frames.flush(3500)
+      })
+      expect(peak.textContent).toBe('−∞')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('gives the Master a meter and a number for what its limiter takes off', () => {

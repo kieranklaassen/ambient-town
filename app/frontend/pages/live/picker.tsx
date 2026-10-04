@@ -215,6 +215,8 @@ export function PickerPanel({
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     // The page's own keys (space, delete, the note keys) are not for a panel that is open.
     event.stopPropagation()
+    // Nor is a key the panel's while an input method puts a word together in the search: Return takes the word, Escape calls it off.
+    if (event.nativeEvent.isComposing) return
     const target = event.target as HTMLElement
     const button = target.closest('button') !== null
     // A play cell is a button whose Return is the picker's: Space plays and stops, Return loads what is heard.

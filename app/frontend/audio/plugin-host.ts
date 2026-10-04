@@ -326,6 +326,8 @@ export class PluginHost {
       const unfinished = known.plugins.length === 0 || client.info.scanUnfinished === true
       if (unfinished && !this.current.stopped) void this.startScan({ rescan: false })
     } catch (error) {
+      // The host went away while its list was read: the close handler has said so already.
+      if (this.state.status === 'lost') return
       this.set({
         status: 'failed',
         error: `The plug-in host did not answer: ${error instanceof Error ? error.message : String(error)}`,

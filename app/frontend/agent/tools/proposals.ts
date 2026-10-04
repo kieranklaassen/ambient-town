@@ -11,7 +11,7 @@ import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-mod
 
 import type { AgentHost, SoundEntry } from '../host'
 import { agentName, boolean, choice, fail, integer, list, object, string, type AgentTool } from '../tool'
-import { SOUND_ID, findSound } from './shared'
+import { SOUND_ID, findSound, stillThere } from './shared'
 import {
   STROKE_FIELDS,
   describeIn,
@@ -105,8 +105,10 @@ export const proposalTools: AgentTool[] = [
       }
       const snap = args.snap !== false
       const proposed: { stroke: SampleRegion; note: string | null }[] = []
+      const sounds = new Map<number, SoundEntry>()
       for (const { note, ...fields } of args.strokes) {
         const sound: SoundEntry = findSound(host, fields.soundId)
+        sounds.set(sound.id, sound)
         const base = createSampleRegion({
           sampleId: sound.id,
           name: sound.name,
@@ -127,6 +129,7 @@ export const proposalTools: AgentTool[] = [
         stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
         proposed.push({ stroke, note: (note ?? args.note)?.trim() || null })
       }
+      for (const sound of sounds.values()) stillThere(host, sound, 'nothing was proposed')
       const added = host.proposals.propose(proposed, agentName(context))
       await host.settle()
       return {

@@ -845,6 +845,21 @@ describe('set_recording', () => {
     expect(host.page.transport).toBe('stopped')
   })
 
+  it('says what is in the way when the take before is still being cut, or a start is under way', async () => {
+    const host = createTestHost({ engine })
+    host.page.input = { ...host.page.input, enabled: true }
+    // The record button does nothing in either state, as on the page.
+    host.startRecording = async () => {}
+    host.page.recording = { state: 'finishing', error: null }
+    expect(await refusal(host, 'set_recording', { recording: true })).toBe(
+      'Recording did not start: the take before it is still being put on the timeline. Ask again in a moment.',
+    )
+    host.page.recording = { state: 'arming', error: null }
+    expect(await refusal(host, 'set_recording', { recording: true })).toBe(
+      'Recording did not start: it is already being started. Ask again in a moment.',
+    )
+  })
+
   it('says when this browser keeps takes only until the page closes', async () => {
     const host = createTestHost({ engine })
     host.page.takesPersistent = false

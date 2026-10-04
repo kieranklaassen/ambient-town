@@ -153,18 +153,19 @@ export const penWatch = new PenWatch()
 
 const PEN_EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'] as const
 let watchers = 0
+// One listener for every watcher: the last to stop takes off the one the first put on.
+const notePen = (event: Event) => penWatch.note(event as PointerEvent)
 
 /**
  * Tells the pen watch of every pen event on the page, before anything the
  * event lands on hears of it. Returns what stops it.
  */
 export function watchPens(target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window): () => void {
-  const note = (event: Event) => penWatch.note(event as PointerEvent)
   watchers += 1
-  if (watchers === 1) for (const type of PEN_EVENTS) target.addEventListener(type, note, true)
+  if (watchers === 1) for (const type of PEN_EVENTS) target.addEventListener(type, notePen, true)
   return () => {
     watchers -= 1
-    if (watchers === 0) for (const type of PEN_EVENTS) target.removeEventListener(type, note, true)
+    if (watchers === 0) for (const type of PEN_EVENTS) target.removeEventListener(type, notePen, true)
   }
 }
 

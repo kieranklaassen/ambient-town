@@ -557,7 +557,11 @@ export function useKeep(options: UseKeepOptions) {
         takeIds.current.add(sampleId)
         const name = `${KEEP_SOURCE_LABELS[channel]} ${takeNumber(sampleId) ?? ''}`.trim()
         const url = takeUrl(sampleId)
-        const loaded = await engine.adoptSample(sampleId, phrase.audio).catch((failure: unknown) => {
+        // The engine holds the take as it is stored. A stroke off the middle is panned by one law
+        // for one channel and another for two: held as it was heard, it would sound here unlike
+        // it does once the page has read it back.
+        const stored = compactTake(phrase.audio)
+        const loaded = await engine.adoptSample(sampleId, stored).catch((failure: unknown) => {
           // Nothing was made of it: its number goes back, as a recorded layer's does.
           takeIds.current.delete(sampleId)
           throw failure
@@ -568,7 +572,6 @@ export function useKeep(options: UseKeepOptions) {
           takeIds.current.delete(sampleId)
           return swapped
         }
-        const stored = compactTake(phrase.audio)
         onTake(
           {
             id: sampleId,

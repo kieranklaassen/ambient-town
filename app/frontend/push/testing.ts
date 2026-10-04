@@ -120,6 +120,8 @@ export async function createConnectionRig(
     storage?: ReturnType<typeof memoryStorage>
     /** The browser refuses MIDI with sysex, as a page without that permission gets. */
     refuseSysex?: boolean
+    /** How long the device waits for an answer while it is opened: short, for a test in which none comes. */
+    replyTimeoutMs?: number
   } = {},
 ): Promise<ConnectionRig> {
   const audio = await createAudioTestHost()
@@ -150,6 +152,7 @@ export async function createConnectionRig(
     }),
     setInterval: (handler) => ticks.push(handler),
     clearInterval: (handle) => void (ticks[(handle as number) - 1] = () => undefined),
+    replyTimeoutMs: options.replyTimeoutMs,
   })
   audio.host.push = connection
   return {

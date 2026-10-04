@@ -965,6 +965,20 @@ describe('Edit', () => {
     expect(name.maxLength).toBe(40)
   })
 
+  it('goes on taking the name while a word of it is being composed: Enter and Esc are the input method\'s then', () => {
+    const { props } = deck({ set: { scenes: [DAWN, NIGHT] } })
+    press('edit')
+    const name = field('scene-name')
+    name.focus()
+    type('scene-name', 'あさ')
+    // Esc calls off the word, Enter takes it: neither is the end of the name.
+    fireEvent.keyDown(name, { key: 'Escape', isComposing: true })
+    fireEvent.keyDown(name, { key: 'Enter', isComposing: true })
+    expect(name.value).toBe('あさ')
+    expect(document.activeElement).toBe(name)
+    expect(props.onSetChange).not.toHaveBeenCalled()
+  })
+
   it('leaves the name as it was on Esc, when it is emptied, and when nothing was typed', () => {
     const { props, kept } = deck({ set: { scenes: [DAWN, NIGHT] } })
     press('edit')

@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react'
+import { useEffect, useReducer, useRef, type ReactNode } from 'react'
 
 import type { ChannelStrip } from '@kieranklaassen/live-mix'
 import {
   DeviceFrame,
   Meter,
+  heldPeak,
   infoProps,
   useStripMeter,
   type MeterSnapshot,
@@ -98,6 +99,27 @@ export function FlowLegend({ inline = false }: { inline?: boolean }) {
 export function useStripLevel(strip: ChannelStrip | null): MeterSource | null {
   // With `enabled` false the hook never touches the strip it was given.
   return useStripMeter(strip as ChannelStrip, strip !== null)
+}
+
+/**
+ * The highest a reading has been in the last `holdMs`, as a meter's mark holds
+ * its peak; `rest` is what it is before anything was read. A reading that has
+ * gone still (a channel fallen silent, a tool at rest) brings no render of its
+ * own, so a clock lets go of what is held once its time is up.
+ */
+export function useHeldReading(db: number, holdMs: number, rest = -Infinity): number {
+  const held = useRef({ db: rest, at: 0 })
+  const [lapses, lapse] = useReducer((count: number) => count + 1, 0)
+  // Kept in a ref, not state: it is derived from readings over time, like the meter's own mark.
+  held.current = heldPeak(held.current, db, performance.now(), holdMs)
+  const { db: heldDb, at } = held.current
+  // `lapses` is among what it goes by, so a clock that rang a moment early is set again.
+  useEffect(() => {
+    if (!(heldDb > db)) return
+    const timer = setTimeout(lapse, Math.max(0, at + holdMs - performance.now()) + 1)
+    return () => clearTimeout(timer)
+  }, [heldDb, at, db, holdMs, lapses])
+  return heldDb
 }
 
 /** One peak bar for a source; an empty bar while there is none. */

@@ -284,7 +284,12 @@ export function liveControlsOf(score: Score): LiveControlValues {
  */
 export function liveControlOps(score: Score, id: LiveControlId, value: number): Operation[] {
   const spec = liveControl(id)
-  const next = clampLiveControl(spec, value)
+  // A switch has two places, and a value between them is the nearer one: asked
+  // for as it came, it never equals where the switch is, and an edit that
+  // changes nothing would be written and kept as a step to undo.
+  const next = isBooleanTarget(spec.target)
+    ? liveControlFromUnit(spec, unitFromLiveControl(spec, value))
+    : clampLiveControl(spec, value)
   if (liveControlOf(score, spec) === next) return []
   const { target } = spec
   switch (target.kind) {

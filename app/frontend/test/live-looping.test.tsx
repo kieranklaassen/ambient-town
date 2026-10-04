@@ -843,6 +843,19 @@ describe('useLiveRecording', () => {
     expect(arrangement.strokes.map((stroke) => stroke.name)).toEqual(['Take 1'])
   })
 
+  it('hands the engine a layer as it is stored, so its stroke sounds in this session as it will after a reload', async () => {
+    const { hook, engine, onTake, layer, land } = setup()
+    await act(() => hook.result.current.start())
+    // An input heard the same on both sides is stored as one channel, and a stroke off the
+    // middle is panned by another law for one channel than for two.
+    const recorded = layer(0, 4, 28)
+    recorded.audio.channels.push(Float32Array.from(recorded.audio.channels[0]))
+    await land(recorded)
+    const held = engine.adoptSample.mock.calls[0][1]
+    expect(held.channels).toHaveLength(1)
+    expect(held).toBe(onTake.mock.calls[0][1])
+  })
+
   it('keeps the number of a take that was made and could not be laid down', async () => {
     const { hook, arrangement, engine, onTake, takeIds, layer, land } = setup()
     await act(() => hook.result.current.start())

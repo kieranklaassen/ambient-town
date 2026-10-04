@@ -128,7 +128,12 @@ async function probeOnce(run: ProbeRun): Promise<RoundTripPass> {
     }
   } finally {
     capture.port.onmessage = null
-    input.disconnect(capture)
+    try {
+      input.disconnect(capture)
+    } catch {
+      // The input was taken off while the pass ran, and its owner has unwired
+      // it already. The capture and the probe still have to be let go of.
+    }
     capture.disconnect()
     source.disconnect()
   }

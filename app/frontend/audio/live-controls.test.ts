@@ -422,6 +422,25 @@ describe('where the arrangement keeps the controls', () => {
     ])
   })
 
+  it('writes nothing for a value between the monitor’s two places that is nearer the one it is at', () => {
+    const document = new ScoreDocument(createArrangementScore())
+    // On, and asked to be nearer on than off: there already.
+    expect(liveControlOps(document.score, 'input.monitor', 0.7)).toEqual([])
+    expect(liveControlOps(document.score, 'input.monitor', 0.51)).toEqual([])
+    // The middle is off, as the strip's own switch reads it.
+    expect(liveControlOps(document.score, 'input.monitor', 0.5)).toEqual([
+      { type: 'strip.mute', owner: 'input', mute: true },
+    ])
+    document.apply({ type: 'strip.mute', owner: 'input', mute: true })
+    // Off, and asked to be nearer off than on: there already, so no step for undo to take.
+    for (const value of [0.5, 0.3, 0.01]) {
+      expect(liveControlOps(document.score, 'input.monitor', value), String(value)).toEqual([])
+    }
+    expect(liveControlOps(document.score, 'input.monitor', 0.51)).toEqual([
+      { type: 'strip.mute', owner: 'input', mute: false },
+    ])
+  })
+
   it('keeps the reverb’s knobs in one entry of the meta: a turn of one leaves the others where they are', () => {
     const document = new ScoreDocument(createArrangementScore())
     const [mix] = reverbOps(document.score, 'mix', 0.6)

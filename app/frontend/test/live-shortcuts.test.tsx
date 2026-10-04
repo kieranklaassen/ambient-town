@@ -120,6 +120,17 @@ describe('undo and redo on the keys', () => {
     expect(document.activeElement).toBe(text)
   })
 
+  it('leaves a key to the words being composed in a field: Escape there calls off the composing and nothing else', () => {
+    const actions = listen()
+    const text = add('input', (input) => (input.type = 'text'))
+    text.focus()
+    // What a browser sends while an input method is putting a word together.
+    expect(press(text, { key: 'Escape', isComposing: true })).toBe(false)
+    expect(actions).toEqual([])
+    press(text, { key: 'Escape' })
+    expect(actions).toEqual(['overlay.dismiss'])
+  })
+
   it('waits while an overlay is open', () => {
     const actions = listen({ overlayOpen: true })
     expect(press(document.body, UNDO)).toBe(false)

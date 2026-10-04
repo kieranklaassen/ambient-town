@@ -368,3 +368,38 @@ describe('the number of a take that Keep could not make', () => {
     expect([...takeIds.current]).toEqual([takeSampleId(1)])
   })
 })
+
+describe('what the engine holds of a kept take', () => {
+  /** A phrase heard on two channels, as the keys are. */
+  const heard = (left: Float32Array, right: Float32Array) => ({
+    audio: { sampleRate: 48000, channels: [left, right] },
+    durationSec: 2,
+    notes: [],
+    layers: [{ startSec: 4, durationSec: 2, offsetSec: 0, fadeInSec: 0, fadeOutSec: 0 }],
+  })
+
+  it('is the take as it is stored, so its strokes sound in this session as they will after a reload', async () => {
+    const { hook, engine, buffer, onTake } = await keeping()
+    // Both sides the same sample for sample: such a take is stored as one channel, and a stroke
+    // off the middle is panned by another law for one channel than for two.
+    const side = new Float32Array(4800).fill(0.5)
+    buffer.keepAll.mockResolvedValueOnce([heard(side, Float32Array.from(side))] as never)
+    await act(async () => {
+      await hook.result.current.keep()
+    })
+    const held = engine.adoptSample.mock.calls[0][1] as { channels: Float32Array[] }
+    expect(held.channels).toHaveLength(1)
+    expect(held).toBe(onTake.mock.calls[0][1])
+  })
+
+  it('is both channels of a take whose sides differ', async () => {
+    const { hook, engine, buffer, onTake } = await keeping()
+    buffer.keepAll.mockResolvedValueOnce([heard(new Float32Array(4800).fill(0.5), new Float32Array(4800).fill(0.25))] as never)
+    await act(async () => {
+      await hook.result.current.keep()
+    })
+    const held = engine.adoptSample.mock.calls[0][1] as { channels: Float32Array[] }
+    expect(held.channels).toHaveLength(2)
+    expect(held).toBe(onTake.mock.calls[0][1])
+  })
+})

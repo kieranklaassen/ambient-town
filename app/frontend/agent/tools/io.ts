@@ -349,7 +349,15 @@ export const ioTools: AgentTool[] = [
       await host.settle()
       const state = host.state()
       if (args.recording && state.recording.state !== 'recording') {
-        fail(`Recording did not start: ${state.recording.error ?? state.input.error ?? 'the live input is not on'}`)
+        // The record button does nothing while the take before is still landing, or while a start is under way:
+        // an error the page still shows then is an older one.
+        const waiting =
+          state.recording.state === 'finishing'
+            ? 'the take before it is still being put on the timeline. Ask again in a moment.'
+            : state.recording.state === 'arming'
+              ? 'it is already being started. Ask again in a moment.'
+              : null
+        fail(`Recording did not start: ${waiting ?? state.recording.error ?? state.input.error ?? 'the live input is not on'}`)
       }
       return describeRecording(host)
     },

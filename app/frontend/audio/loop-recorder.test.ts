@@ -299,6 +299,24 @@ describe('LoopRecorder', () => {
     expect(bridged).toEqual([0, 1])
   })
 
+  it('sets a head whose two sides are the same on one channel, as its take will be held', async () => {
+    const { ctx, looper, runTo } = await build()
+    looper.start()
+    await runTo(STARTED_AT + LOOP - BRIDGE_LEAD_SEC + 0.05)
+    // The capture here hears the same on both sides. Such a take is kept as one channel, and a
+    // place off the middle pans one channel by another law than two: the head goes by the take's.
+    expect(ctx.sources[0]!.buffer!.numberOfChannels).toBe(1)
+    expect(ctx.sources[0]!.buffer!.getChannelData(0)[0]).toBe(frameOf(STARTED_AT))
+  })
+
+  it('sets the head of a last layer the same way', async () => {
+    const { ctx, looper, runTo } = await build()
+    looper.start()
+    await runTo(STARTED_AT + LOOP - 0.7)
+    await looper.stop()
+    expect(ctx.sources[0]!.buffer!.numberOfChannels).toBe(1)
+  })
+
   it('plays no more of a long layer than the stroke needs to take over', async () => {
     const lengthSec = BRIDGE_MAX_SEC + 4
     const { ctx, looper, runTo } = await build({ loop: { enabled: true, lengthSec } })

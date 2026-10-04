@@ -15,6 +15,7 @@ import {
   clipHandles,
   clipShape,
   fingerHand,
+  heldStroke,
   levelLineY,
   resolveClipDragTarget,
   secondsPerPixel,
@@ -633,6 +634,54 @@ describe('the keys held with a drag', () => {
       expect(clipDragSnapSec(target, { ...none, altKey: true }, true), target).toBe(0)
       expect(clipDragSnapSec(target, { ...none, metaKey: true }, false), target).toBe(0)
       expect(clipDragSnapSec(target, none, true), target).toBe(SNAP_SEC)
+    }
+  })
+})
+
+describe('heldStroke', () => {
+  const origin: SampleRegion = {
+    ...createSampleRegion({ sampleId: 1, name: 'pad', url: '/u', startSec: 4, row: 3 }),
+    durationSec: 6,
+    sourceDurationSec: 6,
+  }
+  // The stroke some way into a drag, and then everything of it changed from outside the drag.
+  const now: SampleRegion = {
+    ...origin,
+    name: 'pad 2',
+    startSec: 9,
+    durationSec: 2,
+    offsetSec: 1,
+    sourceDurationSec: 12,
+    fadeInSec: 0.5,
+    fadeOutSec: 0.25,
+    row: 7,
+    gainDb: -3,
+    muted: true,
+    reversed: true,
+    chance: 0.5,
+    automation: [[0.5, 0.4]],
+  }
+  /** What the drag still has of the stroke as it was pressed, by name. */
+  const held = (target: ClipDragTarget) => {
+    const stroke = heldStroke(now, origin, target)
+    return (Object.keys(origin) as (keyof SampleRegion)[]).filter((key) => stroke[key] !== now[key]).sort()
+  }
+
+  it('is the stroke as it is now, but for the part the drag has hold of', () => {
+    expect(held('move')).toEqual(['row', 'startSec'])
+    expect(held('trim-end')).toEqual(['durationSec', 'fadeInSec', 'fadeOutSec'])
+    expect(held('fade-in')).toEqual(['fadeInSec'])
+    expect(held('fade-out')).toEqual(['fadeOutSec'])
+    expect(held('gain')).toEqual(['gainDb'])
+  })
+
+  it('holds the way round with the start of a stroke: where it enters its sound is counted that way round', () => {
+    expect(held('trim-start')).toEqual(['durationSec', 'fadeInSec', 'fadeOutSec', 'offsetSec', 'reversed', 'startSec'])
+  })
+
+  it('is the stroke as it is when nothing has changed under the drag', () => {
+    for (const target of ['move', 'trim-start', 'trim-end', 'fade-in', 'fade-out', 'gain'] as const) {
+      expect(heldStroke(origin, origin, target), target).toEqual(origin)
     }
   })
 })

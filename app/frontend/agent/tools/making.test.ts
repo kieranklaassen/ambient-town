@@ -999,3 +999,68 @@ describe('delete_sound', () => {
     )
   })
 })
+
+describe('a made sound deleted while a tool reads its length', () => {
+  /** A made sound with no stroke yet, and a host whose reading of it is held until `release`. */
+  async function heldReading() {
+    const { host, engine } = await audioHost()
+    await ok(host, 'create_sound', TWO_SINES)
+    let reading!: () => void
+    const reached = new Promise<void>((resolve) => (reading = resolve))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const load = host.loadSample
+    host.loadSample = async (sampleId, url) => {
+      reading()
+      await held
+      return load(sampleId, url)
+    }
+    /** Deleted in the wait: nothing holds it yet, so it can go. */
+    const deleteMeanwhile = async () => {
+      await reached
+      await ok(host, 'delete_sound', { soundId: FIRST })
+      engine.forgetSample(FIRST)
+      release()
+    }
+    return { host, deleteMeanwhile }
+  }
+
+  it('paints no stroke of it', async () => {
+    const { host, deleteMeanwhile } = await heldReading()
+    const painting = runTool(host, 'add_strokes', { strokes: [{ soundId: FIRST, startSec: 0 }] }, 'script')
+    await deleteMeanwhile()
+
+    const outcome = await painting
+    expect(host.arrangement.strokes).toEqual([])
+    expect(host.arrangement.snapshot.sounds).toEqual([])
+    expect(outcome.ok ? 'painted' : outcome.error).toBe(
+      '"Two sines" was deleted or closed while it was read, so nothing was painted.',
+    )
+  })
+
+  it('proposes no stroke of it', async () => {
+    const { host, deleteMeanwhile } = await heldReading()
+    const proposing = runTool(host, 'propose_strokes', { strokes: [{ soundId: FIRST, startSec: 0 }] }, 'script')
+    await deleteMeanwhile()
+
+    const outcome = await proposing
+    expect(host.proposals.snapshot.waiting).toEqual([])
+    expect(outcome.ok ? 'proposed' : outcome.error).toBe(
+      '"Two sines" was deleted or closed while it was read, so nothing was proposed.',
+    )
+  })
+
+  it('fills no sketch with it, and the sketch stays', async () => {
+    const { host, deleteMeanwhile } = await heldReading()
+    const drawn = host.sketches.add({ startSec: 2, durationSec: 1, row: 4, rows: 2, levels: [] })!
+    const filling = runTool(host, 'fill_sketch', { sketchId: drawn.id, soundId: FIRST }, 'script')
+    await deleteMeanwhile()
+
+    const outcome = await filling
+    expect(host.arrangement.strokes).toEqual([])
+    expect(host.sketches.snapshot.open.map((sketch) => sketch.id)).toEqual([drawn.id])
+    expect(outcome.ok ? 'filled' : outcome.error).toBe(
+      '"Two sines" was deleted or closed while it was read, so nothing was put on the field.',
+    )
+  })
+})

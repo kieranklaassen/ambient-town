@@ -1,8 +1,7 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 
 import type { Device, SoundKind } from '@kieranklaassen/live-mix'
 import {
-  heldPeak,
   infoProps,
   infoText,
   shallowEqual,
@@ -21,6 +20,7 @@ import {
   type StripTool,
   type StripToolId,
 } from '@/audio/strip-tools'
+import { useHeldReading } from './signal-flow'
 
 /** The reading that fills a cell's bar: this many dB taken off, and anything past it. */
 export const TOOL_BAR_DB = 12
@@ -307,10 +307,8 @@ export function ToolReductionReadout({
 
 function ReductionRow({ tool, testId, state, db }: Reduction & { tool: StripToolId; testId: string }) {
   const { name } = stripTool(tool)
-  const held = useRef({ db: 0, at: 0 })
-  // Kept in a ref, not state: it is derived from readings over time, like a meter's held peak.
-  held.current = heldPeak(held.current, db, performance.now(), REDUCTION_HOLD_MS)
-  const working = state === 'on' && held.current.db >= TOOL_AT_REST_DB
+  const held = useHeldReading(db, REDUCTION_HOLD_MS, 0)
+  const working = state === 'on' && held >= TOOL_AT_REST_DB
   return (
     <output
       className="al-strip__peak al-strip__reduction"
@@ -322,7 +320,7 @@ function ReductionRow({ tool, testId, state, db }: Reduction & { tool: StripTool
         `GR, gain reduction: how many dB the ${name} is taking off the mix, held for two seconds so it can be read. At 0.0 it is leaving the mix alone; a number that stays up means the mix is pushing into it.`,
       )}
     >
-      {`GR ${state === 'on' ? (working ? `−${held.current.db.toFixed(1)}` : '0.0') : 'off'}`}
+      {`GR ${state === 'on' ? (working ? `−${held.toFixed(1)}` : '0.0') : 'off'}`}
     </output>
   )
 }

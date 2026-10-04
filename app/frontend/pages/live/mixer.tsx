@@ -2,8 +2,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
-  useRef,
+  useState,
   useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
@@ -30,12 +31,12 @@ import {
   deviceSkin,
   faderDbToLevel,
   formatControlValue,
-  heldPeak,
   infoProps,
   infoText,
   levelToFaderDb,
   normalizeValue,
   useInserts,
+  useMaybeArbiter,
   useMeter,
   useStrip,
   useStripMeter,
@@ -46,7 +47,7 @@ import {
 
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from './device-strip'
-import { SILENT_READING } from './signal-flow'
+import { SILENT_READING, useHeldReading } from './signal-flow'
 import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
 
 /** One brush in the mix: the sample, its colour, and the track its strokes play through. */
@@ -574,6 +575,29 @@ function OfStrip({
   return <>{children(useStrip(strip))}</>
 }
 
+/**
+ * Which of a strip's faders are in hand. A fader that leaves the page in the
+ * middle of a move (its chain opened by a key or by an agent, another channel
+ * picked beside a chain) never says it was let go, and the arrangement would
+ * hold it against an agent's edits from then on: what is still in hand is let
+ * go as the strip goes.
+ */
+function useInHand(owner: string): Set<'level' | 'pan'> {
+  const arbiter = useMaybeArbiter()
+  const [inHand] = useState(() => new Set<'level' | 'pan'>())
+  useEffect(
+    () => () => {
+      if (!arbiter || inHand.size === 0) return
+      for (const param of inHand) arbiter.release({ kind: 'strip', owner, param })
+      inHand.clear()
+      // As a fader's own release does: the next edit is its own undo step.
+      arbiter.endGesture()
+    },
+    [arbiter, owner, inHand],
+  )
+  return inHand
+}
+
 /** Everything one brush laid down: its strokes' level, pan, mute and solo, saved and undone with them. */
 function SoundStrip({
   live,
@@ -589,6 +613,7 @@ function SoundStrip({
   onOpenChain: () => void
 }) {
   const s = useStrip(channel.track.strip)
+  const inHand = useInHand(s.name)
   const meter = useStripMeter(channel.track.strip)
   return (
     <Strip
@@ -610,8 +635,14 @@ function SoundStrip({
       pan={{
         value: s.pan,
         onChange: (pan) => s.setPan(pan),
-        onStart: () => s.touch('pan'),
-        onEnd: () => s.release('pan'),
+        onStart: () => {
+          inHand.add('pan')
+          s.touch('pan')
+        },
+        onEnd: () => {
+          inHand.delete('pan')
+          s.release('pan')
+        },
       }}
       mute={{ on: s.mute, onChange: (mute) => s.setMute(mute) }}
       solo={{ on: s.solo, onChange: (solo) => s.setSolo(solo) }}
@@ -628,8 +659,14 @@ function SoundStrip({
       }
       level={s.level}
       onLevelChange={(level) => s.setLevel(level)}
-      onLevelStart={() => s.touch('level')}
-      onLevelEnd={() => s.release('level')}
+      onLevelStart={() => {
+        inHand.add('level')
+        s.touch('level')
+      }}
+      onLevelEnd={() => {
+        inHand.delete('level')
+        s.release('level')
+      }}
       meter={meter}
       // The first insert is the strokes' own level trim, not an effect.
       effects={s.inserts.length - BRUSH_PINNED_INSERTS}
@@ -676,10 +713,8 @@ function PeakNumber({ db, testId }: { db: number; testId: string }) {
 /** The number follows the meter at a rate that can be read, and holds the highest peak as the meter's mark does. */
 function PeakHold({ source, testId }: { source: MeterSource; testId: string }) {
   const reading = useMeter(source, { fps: 8 })
-  const held = useRef({ db: -Infinity, at: 0 })
-  // Kept in a ref, not state: it is derived from readings over time, like the meter's own mark.
-  held.current = heldPeak(held.current, reading.peakDb, performance.now(), PEAK_HOLD_MS)
-  return <PeakNumber db={held.current.db} testId={testId} />
+  const held = useHeldReading(reading.peakDb, PEAK_HOLD_MS)
+  return <PeakNumber db={held} testId={testId} />
 }
 
 /** The two numbers the master's meter draws as bars, at a rate that can be read. */
@@ -1041,7 +1076,13 @@ export function MixSide({
 }) {
   const strips = useMemo(
     () => [
-      ...channels.map((channel) => channel.track.strip),
+      // Every sound's track, not only the ones with a strip here: a sound soloed and then left with no strokes
+      // keeps its track and its solo, which silences the rest with no strip to show it or to take it off.
+      // `channels` is a new list whenever the graph has changed, which is when a track can have come.
+      ...new Set([
+        ...channels.map((channel) => channel.track.strip),
+        ...(live ? live.brushTracks().map((brush) => brush.track.strip) : []),
+      ]),
       ...(live ? [live.synth.strip, live.input.strip] : []),
     ],
     [channels, live],
