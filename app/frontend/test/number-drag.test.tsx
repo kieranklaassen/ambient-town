@@ -70,6 +70,21 @@ describe('what a drag comes to', () => {
     expect(dragValue(-3.2, -pxPerStep(level), level)).toBe(-3.5)
   })
 
+  it('writes a step that is no round number with the decimals it is asked for', () => {
+    // A bar at 98 bpm is 2.449 s: a length dragged by it reads to a tenth, as the field shows it.
+    const bar = 240 / 98
+    const length = { min: bar, max: 256 * bar, step: bar, px: 6, decimals: 1 }
+    // Twenty bars show as 49: the drag starts from the bar that is, not from the rounded figure.
+    expect(dragValue(49, 0, length)).toBe(49)
+    expect(dragValue(49, 6, length)).toBe(51.4)
+    expect(dragValue(49, -12, length)).toBe(44.1)
+    expect(dragValue(49, -1000, length)).toBe(2.4)
+    expect(dragValue(49, 100000, length)).toBe(626.9)
+    // Left out, a value has the decimals of its step, as it always had.
+    expect(dragValue(49, 6, { ...length, decimals: undefined })).toBeCloseTo(21 * bar, 10)
+    expect(dragValue(0.1, 8, { min: 0, max: 8, step: 0.1, px: 4, decimals: 0 })).toBe(0)
+  })
+
   it('knows the travel a value stands for, so an end of the range is left at once', () => {
     const percent = { min: 0, max: 100, step: 1 }
     expect(travelFor(50, 100, percent)).toBe(100)
@@ -294,36 +309,143 @@ describe('a number field, dragged', () => {
   })
 })
 
-describe('Bars, dragged', () => {
-  it('shows the length moving and sets it once, where the drag ends', async () => {
-    const onChange = vi.fn()
-    render(<LengthField bars={16} onChange={onChange} onDuplicate={() => {}} />)
+/** A text field that asks to be dragged, with the decimals its values are written with. */
+function Seconds({ onInput, decimals }: { onInput: (value: string) => void; decimals?: number }) {
+  const [value, setValue] = useState('49')
+  return (
+    <input
+      type="text"
+      data-number-drag=""
+      min={240 / 98}
+      max={(256 * 240) / 98}
+      data-drag-step={240 / 98}
+      data-drag-px={6}
+      data-drag-decimals={decimals}
+      value={value}
+      onChange={(event) => {
+        setValue(event.target.value)
+        onInput(event.target.value)
+      }}
+      data-testid="seconds"
+    />
+  )
+}
+
+describe('data-drag-decimals', () => {
+  function seconds(decimals?: number) {
+    const onInput = vi.fn()
+    render(<Seconds onInput={onInput} decimals={decimals} />)
     uninstall = installNumberDrag(document)
-    const input = screen.getByTestId('length-bars') as HTMLInputElement
+    return { onInput, input: screen.getByTestId('seconds') as HTMLInputElement }
+  }
+
+  it('writes the dragged value with that many decimals', async () => {
+    const { input, onInput } = seconds(1)
     pointer('pointerdown', input, 100)
     pointer('pointermove', input, 96)
+    pointer('pointermove', input, 90)
+    await frame()
+    // One step of 2.449 up from twenty of them: 51.43, to a tenth.
+    expect(input.value).toBe('51.4')
+    expect(onInput).toHaveBeenLastCalledWith('51.4')
+    pointer('pointermove', input, 84)
+    await frame()
+    expect(input.value).toBe('53.9')
+    pointer('pointerup', input, 84)
+  })
+
+  it('answers at once when a drag held at an end of the range turns back', async () => {
+    const { input } = seconds(1)
+    pointer('pointerdown', input, 100)
+    pointer('pointermove', input, 104)
+    // Far past the least value, which is written 2.4.
+    pointer('pointermove', input, 5000)
+    await frame()
+    expect(input.value).toBe('2.4')
+    // One step back up is one step, not the whole way it was pulled past the end.
+    pointer('pointermove', input, 5000 - 6)
+    await frame()
+    expect(input.value).toBe('4.9')
+    pointer('pointerup', input, 5000 - 6)
+  })
+
+  it('writes every decimal of the step where it is left out, as before', async () => {
+    const { input } = seconds()
+    pointer('pointerdown', input, 100)
+    pointer('pointermove', input, 96)
+    pointer('pointermove', input, 90)
+    await frame()
+    expect(Number(input.value)).toBeCloseTo(21 * (240 / 98), 10)
+    expect(input.value.length).toBeGreaterThan(8)
+    pointer('pointerup', input, 90)
+  })
+})
+
+describe('Length, dragged', () => {
+  it('shows the seconds moving, a bar\'s worth for every 6 px, and sets the length once, where the drag ends', async () => {
+    const onChange = vi.fn()
+    render(<LengthField bars={16} bpm={120} onChange={onChange} onDuplicate={() => {}} />)
+    uninstall = installNumberDrag(document)
+    const input = screen.getByTestId('length-field') as HTMLInputElement
+    expect(input.value).toBe('32')
+    pointer('pointerdown', input, 100)
+    pointer('pointermove', input, 96)
+    expect(input.dataset.dragging).toBe('')
     pointer('pointermove', input, 96 - 6 * 4)
     await frame()
-    expect(input.value).toBe('20')
-    // "17" on the way to "20" set nothing: a shorter length would cut strokes off.
+    // Four bars of two seconds more.
+    expect(input.value).toBe('40')
+    // "34" on the way to "40" set nothing: a shorter length would cut strokes off.
     expect(onChange).not.toHaveBeenCalled()
     pointer('pointerup', input, 72)
+    expect(input.dataset.dragging).toBeUndefined()
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(onChange).toHaveBeenCalledWith(20)
   })
 
+  it('moves by a bar at a tempo where a bar is no round number of seconds', async () => {
+    const onChange = vi.fn()
+    render(<LengthField bars={20} bpm={98} onChange={onChange} onDuplicate={() => {}} />)
+    uninstall = installNumberDrag(document)
+    const input = screen.getByTestId('length-field') as HTMLInputElement
+    // 48.98 s, to a tenth.
+    expect(input.value).toBe('49')
+    pointer('pointerdown', input, 100)
+    pointer('pointermove', input, 96)
+    pointer('pointermove', input, 96 - 6 * 3)
+    await frame()
+    expect(input.value).toBe('56.3')
+    pointer('pointerup', input, 78)
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledWith(23)
+  })
+
+  it('stops at one bar and at the longest piece', async () => {
+    const onChange = vi.fn()
+    render(<LengthField bars={3} bpm={120} onChange={onChange} onDuplicate={() => {}} />)
+    uninstall = installNumberDrag(document)
+    const input = screen.getByTestId('length-field') as HTMLInputElement
+    pointer('pointerdown', input, 100)
+    pointer('pointermove', input, 104)
+    pointer('pointermove', input, 900)
+    await frame()
+    expect(input.value).toBe('2')
+    pointer('pointerup', input, 900)
+    expect(onChange).toHaveBeenLastCalledWith(1)
+  })
+
   it('sets nothing when Esc puts the number back', async () => {
     const onChange = vi.fn()
-    render(<LengthField bars={16} onChange={onChange} onDuplicate={() => {}} />)
+    render(<LengthField bars={16} bpm={120} onChange={onChange} onDuplicate={() => {}} />)
     uninstall = installNumberDrag(document)
-    const input = screen.getByTestId('length-bars') as HTMLInputElement
+    const input = screen.getByTestId('length-field') as HTMLInputElement
     pointer('pointerdown', input, 100)
     pointer('pointermove', input, 96)
     pointer('pointermove', input, 36)
     await frame()
-    expect(input.value).toBe('26')
+    expect(input.value).toBe('52')
     fireEvent.keyDown(input, { key: 'Escape' })
-    expect(input.value).toBe('16')
+    expect(input.value).toBe('32')
     expect(onChange).not.toHaveBeenCalled()
   })
 })

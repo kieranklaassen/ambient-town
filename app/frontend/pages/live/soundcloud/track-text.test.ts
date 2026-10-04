@@ -99,7 +99,7 @@ describe('the text written from the facts', () => {
       'Warm Pad',
       'Rain on glass (3 strokes)',
       'Tape hiss (1 stroke)',
-      'Length: 4 passes of 16 bars at 120 bpm, 0:32 each',
+      'Length: 4 passes of 0:32 each, at 120 bpm',
       '1234',
       '2 October 2026',
       'Ambient Town',
@@ -120,20 +120,20 @@ describe('the text written from the facts', () => {
     expect(text.description).not.toContain('preset')
     expect(text.description).not.toContain('null')
     expect(text.description).toContain('Instrument: Glass Keys')
-    expect(text.description).toContain('Length: 1 pass of 16 bars at 120 bpm, 0:32\n')
+    expect(text.description).toContain('Length: 1 pass of 0:32, at 120 bpm\n')
   })
 
-  it('says the length in bars and in minutes at a tempo that does not divide evenly', () => {
+  it('says the length in minutes and seconds at a tempo that does not divide evenly', () => {
     // Sixteen bars at 72 bpm are 53.333333333333336 seconds.
     const facts = pieceFacts(piece({ bpm: 72 }))
     expect(facts).toMatchObject({ bars: 16, bpm: 72, loopSec: 53.33 })
     const text = textFromFacts(facts)
-    expect(text.description).toContain('Length: 4 passes of 16 bars at 72 bpm, 0:53 each\n')
+    expect(text.description).toContain('Length: 4 passes of 0:53 each, at 72 bpm\n')
 
     // A tempo taken from a Link session, and a piece of one bar.
     const linked = pieceFacts(piece({ bpm: 98.5371, bars: 1, passes: 1 }))
     expect(linked).toMatchObject({ bars: 1, bpm: 98.54, loopSec: 2.44 })
-    expect(textFromFacts(linked).description).toContain('Length: 1 pass of 1 bar at 98.54 bpm, 0:02\n')
+    expect(textFromFacts(linked).description).toContain('Length: 1 pass of 0:02, at 98.54 bpm\n')
   })
 
   it('never prints a number further than two places, in the title, the description or the tags', () => {

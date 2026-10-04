@@ -45,9 +45,10 @@ function keySizeClass(black: boolean, compact: boolean, lit: boolean): string {
       ? 'h-12 w-6 pointer-coarse:-mx-2.5 pointer-coarse:h-11 pointer-coarse:w-5'
       : 'h-20 w-8 pointer-coarse:-mx-4'
     const piano = 'pointer-coarse:z-10 pointer-coarse:shrink-0'
+    // A black key is dark in every theme, so its letter is the white key's colour, held back: the dim ink is made for the panel and sinks into the key on a light theme. Pointed at, the key takes the panel's ground and the dim ink with it.
     return lit
       ? `${size} ${piano} bg-al-accent text-al-chrome`
-      : `${size} ${piano} bg-al-key-black text-al-dim hover:bg-al-chrome active:bg-al-accent active:text-al-chrome`
+      : `${size} ${piano} bg-al-key-black text-al-key-white/70 hover:bg-al-chrome hover:text-al-dim active:bg-al-accent active:text-al-chrome`
   }
   const size = `${compact ? 'h-18 w-8' : 'h-28 w-10'} pointer-coarse:shrink-0`
   return lit

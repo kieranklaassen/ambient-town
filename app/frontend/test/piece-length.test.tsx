@@ -2,12 +2,23 @@
 
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
-import type { ComponentProps } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { MAX_BARS } from '@/audio/tempo'
-import LengthField, { barsTitle, doubleTitle } from '@/pages/live/length-field'
+import LengthField, { doubleTitle, lengthFigure, lengthTitle } from '@/pages/live/length-field'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
+import {
+  barSecAt,
+  barsForSeconds,
+  clockText,
+  pieceSec,
+  pieceSecRange,
+  secondsFigure,
+  secondsShort,
+  secondsWords,
+  typedSeconds,
+} from '@/pages/live/time-text'
 import Timeline from '@/pages/live/timeline'
 import Transport from '@/pages/live/transport'
 import { LENGTH_SHIFT_STEP, useLengthDrag } from '@/pages/live/use-length-drag'
@@ -23,44 +34,115 @@ function infoOf(testId: string) {
   return resolveInfo(screen.getByTestId(testId), document.body)
 }
 
-describe('Bars, above the ruler', () => {
-  function field(bars = 16) {
+describe('Length, above the ruler', () => {
+  function field(bars = 16, bpm = 120) {
     const onChange = vi.fn()
     const onDuplicate = vi.fn()
-    const view = render(<LengthField bars={bars} onChange={onChange} onDuplicate={onDuplicate} />)
-    return { onChange, onDuplicate, view, input: screen.getByTestId('length-bars') as HTMLInputElement }
+    const view = render(<LengthField bars={bars} bpm={bpm} onChange={onChange} onDuplicate={onDuplicate} />)
+    return { onChange, onDuplicate, view, input: screen.getByTestId('length-field') as HTMLInputElement }
   }
 
-  it('shows the length and says what it is', () => {
+  it('shows the length in seconds and says what it is', () => {
     const { input, view } = field()
-    expect(input.value).toBe('16')
-    expect(input.closest('label')?.getAttribute('title')).toBe(barsTitle(16))
-    expect(infoOf('length-bars')).toMatchObject({ title: 'Bars', text: expect.stringContaining('16 bars now, 1 to 256') })
+    expect(input.value).toBe('32')
+    // The unit stands after the number.
+    expect(input.closest('label')?.textContent).toBe('Lengths')
+    expect(input.closest('label')?.getAttribute('title')).toBe(lengthTitle(16, 120))
+    expect(lengthTitle(16, 120)).toContain('32 seconds long, 2 to 512')
+    expect(infoOf('length-field')).toMatchObject({ title: 'Length', text: expect.stringContaining('32 seconds now, 2 to 512') })
+    expect(infoOf('length-field')?.text).not.toMatch(/\bbars?\b|\bbeats?\b/)
+    expect(lengthTitle(16, 120)).not.toMatch(/\bbars?\b|\bbeats?\b/)
     expect(undescribedControls(view.container)).toEqual([])
+  })
+
+  it('reads whole seconds when they are whole, and to a tenth when they are not', () => {
+    // Twenty bars at 98 bpm are 48.98 s.
+    expect(field(20, 98).input.value).toBe('49')
+    cleanup()
+    // Twenty one are 51.43 s.
+    expect(field(21, 98).input.value).toBe('51.4')
+    cleanup()
+    // Fifty are 122.45 s: from a hundred seconds up the field says whole ones, and the drag writes them so.
+    const long = field(50, 98).input
+    expect(long.value).toBe('122')
+    expect(long.getAttribute('data-drag-decimals')).toBe('0')
+    expect([99.9, 100, 122.45, 1228.8].map(lengthFigure)).toEqual(['99.9', '100', '122', '1229'])
+    cleanup()
+    // The field is as wide as its figures, and makes room for no more than five: the row has none to give.
+    const typing = field(16, 120).input
+    expect(typing.style.width).toBe('calc(2ch + 8px)')
+    fireEvent.change(typing, { target: { value: '25:36.5' } })
+    expect(typing.style.width).toBe('calc(5ch + 8px)')
+    cleanup()
+    expect(field(1, 98).input.value).toBe('2.4')
+    cleanup()
+    expect(field(16, 60).input.value).toBe('64')
+    cleanup()
+    // The longest piece at the slowest tempo still fits its field.
+    const longest = field(MAX_BARS, 40)
+    expect(longest.input.value).toBe('1536')
+    expect(longest.input.style.width).toBe('calc(4ch + 8px)')
   })
 
   it('sets a length only when it is finished: on Return, or when the field is left', () => {
     const { input, onChange } = field()
-    fireEvent.change(input, { target: { value: '3' } })
-    fireEvent.change(input, { target: { value: '32' } })
-    // "3" on the way to "32" cut nothing off.
+    fireEvent.change(input, { target: { value: '6' } })
+    fireEvent.change(input, { target: { value: '64' } })
+    // "6" on the way to "64" cut nothing off.
     expect(onChange).not.toHaveBeenCalled()
-    expect(input.value).toBe('32')
+    expect(input.value).toBe('64')
     input.focus()
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(onChange).toHaveBeenCalledWith(32)
 
-    fireEvent.change(input, { target: { value: '8' } })
+    fireEvent.change(input, { target: { value: '16' } })
     fireEvent.blur(input)
     expect(onChange).toHaveBeenLastCalledWith(8)
   })
 
-  it('takes figures only, keeps a length inside 1 to 256, and leaves the piece alone when nothing changed', () => {
+  it('takes the nearest length the piece can have, and then shows that one', () => {
+    function Piece() {
+      const [bars, setBars] = useState(16)
+      return <LengthField bars={bars} bpm={120} onChange={setBars} onDuplicate={() => {}} />
+    }
+    render(<Piece />)
+    const input = screen.getByTestId('length-field') as HTMLInputElement
+    // 45 seconds is between 22 bars and 23: the piece takes 23, and says 46.
+    fireEvent.change(input, { target: { value: '45' } })
+    fireEvent.blur(input)
+    expect(input.dataset.bars).toBe('23')
+    expect(input.value).toBe('46')
+    // 44.9 is nearer 22.
+    fireEvent.change(input, { target: { value: '44.9' } })
+    fireEvent.blur(input)
+    expect(input.value).toBe('44')
+    // A clock is a length too.
+    fireEvent.change(input, { target: { value: '1:30' } })
+    fireEvent.blur(input)
+    expect(input.dataset.bars).toBe('45')
+    expect(input.value).toBe('90')
+  })
+
+  it('takes the nearest whole bars at a tempo where a bar is no round number of seconds', () => {
+    const { input, onChange } = field(20, 98)
+    fireEvent.change(input, { target: { value: '60' } })
+    fireEvent.blur(input)
+    // 60 s / 2.449 s is 24.5 bars: 25 of them, 61.2 s.
+    expect(onChange).toHaveBeenLastCalledWith(25)
+    expect(barsForSeconds(60, 98)).toBe(25)
+    onChange.mockClear()
+    // What the field shows, typed back, is the length it is: nothing changes.
+    fireEvent.change(input, { target: { value: '49' } })
+    fireEvent.blur(input)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('takes figures, a point and a colon only, keeps a length inside one bar to 256, and leaves the piece alone when nothing changed', () => {
     const { input, onChange } = field()
-    fireEvent.change(input, { target: { value: '9x9bars' } })
+    fireEvent.change(input, { target: { value: '9x9 seconds' } })
     expect(input.value).toBe('99')
-    fireEvent.change(input, { target: { value: '999' } })
+    fireEvent.change(input, { target: { value: '9999' } })
     fireEvent.blur(input)
     expect(onChange).toHaveBeenLastCalledWith(MAX_BARS)
     fireEvent.change(input, { target: { value: '0' } })
@@ -70,12 +152,17 @@ describe('Bars, above the ruler', () => {
     onChange.mockClear()
     fireEvent.change(input, { target: { value: '' } })
     fireEvent.blur(input)
-    fireEvent.change(input, { target: { value: '16' } })
+    fireEvent.change(input, { target: { value: '32' } })
+    fireEvent.blur(input)
+    // Nothing that reads as a length sets none.
+    fireEvent.change(input, { target: { value: '1:2:3' } })
+    fireEvent.blur(input)
+    fireEvent.change(input, { target: { value: '..' } })
     fireEvent.blur(input)
     fireEvent.focus(input)
     fireEvent.blur(input)
     expect(onChange).not.toHaveBeenCalled()
-    expect(input.value).toBe('16')
+    expect(input.value).toBe('32')
   })
 
   it('drops what was typed on Escape', async () => {
@@ -84,42 +171,86 @@ describe('Bars, above the ruler', () => {
     fireEvent.change(input, { target: { value: '4' } })
     fireEvent.keyDown(input, { key: 'Escape' })
     await act(async () => {})
-    expect(input.value).toBe('16')
+    expect(input.value).toBe('32')
     expect(document.activeElement).not.toBe(input)
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('steps with the arrow keys, at once: a bar, or four with Shift', () => {
+  it('steps with the arrow keys, at once: a bar\'s worth of seconds, or four with Shift', () => {
     const { input, onChange } = field()
     fireEvent.keyDown(input, { key: 'ArrowUp' })
     expect(onChange).toHaveBeenLastCalledWith(17)
     fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true })
     expect(onChange).toHaveBeenLastCalledWith(16 - LENGTH_SHIFT_STEP)
+    expect(infoOf('length-field')?.text).toContain('The arrow keys step it by 2 s (Shift for 8 s)')
     cleanup()
     const top = field(MAX_BARS)
     fireEvent.keyDown(top.input, { key: 'ArrowUp' })
     expect(top.onChange).not.toHaveBeenCalled()
   })
 
+  it('asks to be dragged by a bar\'s worth of seconds, written to a tenth', () => {
+    const { input } = field(20, 98)
+    expect(input.hasAttribute('data-number-drag')).toBe(true)
+    expect(Number(input.getAttribute('data-drag-step'))).toBeCloseTo(240 / 98, 10)
+    expect(Number(input.getAttribute('min'))).toBeCloseTo(240 / 98, 10)
+    expect(Number(input.getAttribute('max'))).toBeCloseTo((MAX_BARS * 240) / 98, 8)
+    expect(input.getAttribute('data-drag-decimals')).toBe('1')
+    expect(input.getAttribute('data-drag-px')).toBe('6')
+  })
+
   it('duplicates the loop on ×2, and holds it where twice the length is past the longest piece', () => {
     const { onDuplicate } = field(16)
     const double = screen.getByTestId('length-double') as HTMLButtonElement
-    expect(double.title).toBe(doubleTitle(16))
-    expect(double.title).toContain('32 bars')
+    expect(double.title).toBe(doubleTitle(16, 120))
+    expect(double.title).toContain('64 seconds')
+    expect(double.title).not.toMatch(/\bbars?\b/)
     fireEvent.click(double)
     expect(onDuplicate).toHaveBeenCalledTimes(1)
-    expect(infoOf('length-double')).toMatchObject({ title: 'Duplicate the loop', text: expect.stringContaining('32 bars') })
+    expect(infoOf('length-double')).toMatchObject({ title: 'Duplicate the loop', text: expect.stringContaining('64 seconds') })
     cleanup()
 
     const long = field(129)
     const held = screen.getByTestId('length-double') as HTMLButtonElement
     expect(held.disabled).toBe(true)
-    expect(held.title).toContain('past the 256')
-    expect(infoOf('length-double')?.text).toContain('Held now')
+    expect(held.title).toContain('twice 258 seconds is past the 512')
+    expect(infoOf('length-double')?.text).toContain('Held now: a piece can be 512 seconds at most')
     expect(undescribedControls(long.view.container)).toEqual([])
     cleanup()
     field(128)
     expect((screen.getByTestId('length-double') as HTMLButtonElement).disabled).toBe(false)
+  })
+})
+
+describe('How a length reads', () => {
+  it('is seconds: a figure, with its unit, in words and as a clock', () => {
+    expect([32, 48.98, 51.43, 2.449, 0.5].map(secondsFigure)).toEqual(['32', '49', '51.4', '2.4', '0.5'])
+    expect(secondsShort(8.5)).toBe('8.5 s')
+    expect([32, 1, 8.5].map(secondsWords)).toEqual(['32 seconds', '1 second', '8.5 seconds'])
+    expect([0, 4, 32, 60, 125, 1536].map((sec) => clockText(sec))).toEqual(['0:00', '0:04', '0:32', '1:00', '2:05', '25:36'])
+    expect([2.5, 0.1, 61.2].map((sec) => clockText(sec, 1))).toEqual(['0:02.5', '0:00.1', '1:01.2'])
+    expect(clockText(0.05, 2)).toBe('0:00.05')
+    // A second that rounds up to the next minute carries.
+    expect(clockText(59.96, 1)).toBe('1:00.0')
+  })
+
+  it('reads a typed length as seconds or as a clock, and nothing else', () => {
+    expect(typedSeconds('45')).toBe(45)
+    expect(typedSeconds(' 48.9 ')).toBe(48.9)
+    expect(typedSeconds('.5')).toBe(0.5)
+    expect(typedSeconds('1:30')).toBe(90)
+    expect(typedSeconds('0:02.5')).toBe(2.5)
+    for (const text of ['', '.', ':', '1:2:3', '1:', 'x', '4..5']) expect(typedSeconds(text)).toBeNaN()
+  })
+
+  it('works a piece out from its bars and the tempo it is handed', () => {
+    expect(pieceSec(16, 120)).toBe(32)
+    expect(pieceSec(20, 98)).toBeCloseTo(48.98, 2)
+    expect(barSecAt(120)).toBe(2)
+    expect(pieceSecRange(120)).toEqual({ min: 2, max: 512 })
+    expect(barsForSeconds(45, 120)).toBe(23)
+    expect(barsForSeconds(0, 120)).toBe(1)
+    expect(barsForSeconds(1e6, 120)).toBe(MAX_BARS)
   })
 })
 
@@ -168,11 +299,28 @@ describe('The loop brace on the ruler', () => {
     expect(screen.getByTestId('loop-brace').className).not.toContain('border-al-accent')
   })
 
-  it('counts the ruler to the last bar of a piece that is not sixteen', () => {
+  it('counts the ruler in time, at round seconds, to the end of a piece that is not sixteen bars', () => {
     timeline({ bars: 8 })
-    const marks = [...screen.getByTestId('timeline-loop').querySelectorAll('[data-beat]')]
-    expect(Math.max(...marks.map((mark) => Number((mark as HTMLElement).dataset.beat)))).toBeLessThan(8 * 4)
-    expect(marks.length).toBeGreaterThan(0)
+    const ruler = screen.getByTestId('timeline-ruler')
+    const marks = [...ruler.querySelectorAll<HTMLElement>('[data-sec]')]
+    // Eight bars at 120 bpm are sixteen seconds: a label on every second there is room for, and none on the end.
+    expect(marks.map((mark) => mark.textContent)).toEqual(
+      ['0:00', '0:01', '0:02', '0:03', '0:04', '0:05', '0:06', '0:07', '0:08', '0:09', '0:10', '0:11', '0:12', '0:13', '0:14', '0:15'],
+    )
+    expect(marks[4].style.left).toBe('25%')
+    expect(ruler.textContent).not.toMatch(/\b1\.3\b/)
+    expect(infoOf('timeline-ruler')?.text).toContain('from 0:00 to its end at 0:16')
+  })
+
+  it('draws one faint line down the field under each label of the ruler, and none between', () => {
+    timeline({ bars: 16 })
+    const labels = [...screen.getByTestId('timeline-ruler').querySelectorAll<HTMLElement>('[data-sec]')]
+    const lines = [...screen.getByTestId('field-time-lines').querySelectorAll<HTMLElement>('[data-sec]')]
+    expect(labels.map((mark) => mark.textContent).slice(0, 4)).toEqual(['0:00', '0:02', '0:04', '0:06'])
+    expect(lines.map((line) => line.dataset.sec)).toEqual(labels.map((mark) => mark.dataset.sec))
+    expect(lines.map((line) => line.style.left)).toEqual(labels.map((mark) => mark.style.left))
+    // The field draws no columns of its own: no beat lines and no bar lines.
+    expect(screen.getByTestId('timeline-surface').className).not.toContain('lm-field--major-cols')
   })
 
   it('has an end that says its length and steps with the arrow keys', () => {
@@ -180,8 +328,11 @@ describe('The loop brace on the ruler', () => {
     const end = screen.getByTestId('loop-brace-end')
     expect(end.getAttribute('role')).toBe('slider')
     expect(end.getAttribute('aria-valuenow')).toBe('16')
-    expect(end.getAttribute('aria-valuetext')).toBe('16 bars')
-    expect(infoOf('loop-brace-end')).toMatchObject({ title: 'Loop brace', text: expect.stringContaining('16 bars') })
+    expect(end.getAttribute('aria-valuetext')).toBe('32 seconds')
+    expect(end.getAttribute('title')).toBe('The piece is 32 seconds long: drag to make it longer or shorter')
+    expect(infoOf('loop-brace-end')).toMatchObject({ title: 'Loop brace', text: expect.stringContaining('the whole piece, 32 seconds') })
+    expect(infoOf('loop-brace-end')?.text).toContain('the arrow keys step it by 2 s, Shift by 8 s')
+    expect(infoOf('loop-brace-end')?.text).not.toMatch(/\bbars?\b|\bbeats?\b/)
     fireEvent.keyDown(end, { key: 'ArrowRight' })
     expect(props.onBarsChange).toHaveBeenLastCalledWith(17)
     fireEvent.keyDown(end, { key: 'ArrowLeft', shiftKey: true })
@@ -313,6 +464,16 @@ describe('The zoom buttons in a piece of another length', () => {
     expect(bar(4, 16).zoomIn.disabled).toBe(true)
     cleanup()
     expect(bar(4, 8).zoomIn.disabled).toBe(false)
+  })
+
+  it('stand in one group of their own, so a bar that wraps takes the three to its next row together', () => {
+    const group = bar(16, 2).zoomIn.parentElement as HTMLElement
+    expect([...group.children].map((cell) => (cell as HTMLElement).dataset.testid)).toEqual([
+      'zoom-out',
+      'zoom-readout',
+      'zoom-in',
+    ])
+    expect(group.className).toContain('shrink-0')
   })
 })
 

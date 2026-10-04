@@ -14,7 +14,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | F9 | Record | Record the live input onto the field, and stop |
 | Mod+Shift+C | Capture MIDI | Keep what was just played: every section drawn on the field becomes a stroke (`docs/keep.md`) |
 | Mod+L | Loop selection | Loop on and off. The brace along the top of the ruler is the loop: lit while it is on, as long as the piece, and its end drags |
-| ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker a beat; with none selected, the playhead. Held, it walks on along the grid |
+| ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker one step of the snap; with none selected, the playhead. Held, it walks on, step by step |
 | 0 | Activate or deactivate the selection | Mute or unmute the selected stroke |
 | R | Reverse the selected audio clip | Play the selected stroke backwards, or forwards again |
 | Mod+C | Copy | Copy the selected stroke |
@@ -50,7 +50,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | A S D F G H J K L, W E T Y U O P | Notes, while the computer keyboard is on | The same: A is C3 |
 | Z and X | Octave down and up, while the computer keyboard is on | The same |
 | Alt+drag (Cmd+drag on a Mac) | Drag without snapping | The same for a stroke dragged by its body, a trim and the eraser. On a Mac, Alt also lets go of the grid for a trim, a painted stroke and the eraser; on a stroke dragged by its body Alt is the copy, below. With the Paint tool, and with Select on the open field, Cmd+drag on a Mac is the sketch (under the app's own keys): there Alt is the key that leaves the grid |
-| Ctrl+drag (Alt+drag on a Mac) | Drag a copy of a clip | Drag a copy of a stroke: the stroke stays where it stood and the copy lands on the beat, or off it with the key above held as well. The key is read as the drag goes and once more on letting go, as in Live, so letting go of it before the mouse button makes the drag a move |
+| Ctrl+drag (Alt+drag on a Mac) | Drag a copy of a clip | Drag a copy of a stroke: the stroke stays where it stood and the copy lands on the snap, or off it with the key above held as well. The key is read as the drag goes and once more on letting go, as in Live, so letting go of it before the mouse button makes the drag a move |
 | Double-click a clip | Show the clip in the detail view | Show the effects of the stroke's sound in the bottom bar, which opens if it was folded. On a fade knob or the level grip a double-click still resets that. With the paint tool it lays nothing; a sample row of the browser and the name of a mixer strip do the same |
 | Esc | Close a dialog | Close the sheet or the settings, leave a map mode, or leave a field |
 
@@ -108,19 +108,19 @@ Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a
 Undo and redo are one history of the piece, shared with the agent. A press takes back one edit, whoever made it:
 
 - **Strokes**: painted, moved, resized, trimmed, faded, muted, reversed, left to chance, their level and their automation; duplicated, cut, pasted, deleted, erased; the field cleared; a proposal kept; what was played kept.
-- **The piece**: its length in bars and Duplicate, the loop switch, the seed, depth, age, the vibe and its amount, realign, the key and the chords, markers set, moved, named and removed.
+- **The piece**: its length and Duplicate, the loop switch, the seed, depth, age, the vibe and its amount, realign, the key and the chords, markers set, moved, named and removed.
 - **The mix**: level, pan, mute, solo and the EQ, Comp and Limit cells of every strip (each painted sound, Keys, the Mic, all painted sound together, the Master), and the master reverb's mix, decay, damping and predelay. A fader or a knob turned is one step for the whole turn, however far it went.
 - **Instrument and effects**: the instrument chosen, its knobs and its preset; on every channel, the Mic's too, an effect added, turned, bypassed, moved or removed, and a chain loaded.
 
 Not on the history, so undo leaves them where they are:
 
-- **The tempo.** It can come from an Ableton Link session, where it is everyone's, so a change of tempo is never undone: undo steps over it and puts what it brings back on its beat at the tempo there is now (`docs/link.md`).
+- **The tempo.** It is set in Find or by the agent, and can come from an Ableton Link session, where it is everyone's, so a change of tempo is never undone: undo steps over it and puts what it brings back on its beat at the tempo there is now (`docs/link.md`).
 - **Switches of the instrument you play**: scale lock on or off, latch, and the computer keyboard. They are how the keys are played, not part of the piece.
 - **Key and MIDI mappings**, which input device is picked and its format, the colour scheme, the zoom, Follow, the panes: they belong to the browser, not the piece.
 - **What cannot be brought back**: a new session, a session opened over this one, and a sound, a take, a made preset or a saved session deleted. Each of those asks first.
 - **Age.** A stroke that sank or faded away as the loop came round is not an edit: undo does not bring it back, though setting the age is a step.
 
-Inside a field of text (the tempo, Bars, the seed, a marker's name, a search) Mod+Z is the field's own and takes back what was typed there. Return or Esc leaves a number field, and the next Mod+Z is the piece's again: type a seed, press Return, and Mod+Z takes the seed back. Everywhere else, a list included, it is the piece's.
+Inside a field of text (Length, the seed, a marker's name, a search) Mod+Z is the field's own and takes back what was typed there. Return or Esc leaves a number field, and the next Mod+Z is the piece's again: type a seed, press Return, and Mod+Z takes the seed back. Everywhere else, a list included, it is the piece's.
 
 The app can be shown inside another page. There a press on the paint field used to leave the keyboard with the page around it, so no key reached the app until something else in it was clicked. The app now takes the keyboard at every press.
 

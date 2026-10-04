@@ -15,8 +15,9 @@ line you drew as its level.
   **Ctrl** elsewhere. It works with Paint anywhere on the field, with or
   without a brush, and with Select on the open field. (On a stroke, Select's
   keys stay the stroke's own: move free, or carry a copy.)
-- A click, with no drag, sketches one bar from that point.
-- The ends snap to the beat grid. **Alt** leaves it.
+- A click, with no drag, sketches a short one from that point: 2 seconds at
+  120 bpm (one bar, underneath).
+- The ends snap, as a stroke's do. **Alt** lets go of the snap.
 - Touch and pen use the Sketch tool. With the pencil on, the pen sketches
   while Sketch is picked and a finger selects.
 
@@ -56,7 +57,7 @@ upper one where the field has no room under it
 (`pages/live/sketch-stroke.tsx`):
 
 - a field for the words. **Enter** makes the sound, **Esc** lets the sketch go;
-- how long it is, read back: `2 bars`. How its level moves (`swells and
+- how long it is, read back in seconds: `4 s`. How its level moves (`swells and
   fades`) is the line on the sketch, and in the info view;
 - **Make**, and a close cell.
 

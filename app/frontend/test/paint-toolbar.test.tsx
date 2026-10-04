@@ -1164,7 +1164,7 @@ describe('The field in the info view', () => {
     expect(infoOf('paint-timeline')?.title).toBe('Paint field')
     expect(infoOf('timeline-ruler')).toMatchObject({
       title: 'Time ruler',
-      text: expect.stringMatching(/^The bars of the loop, 1 to 16\. A click puts the playhead there/),
+      text: expect.stringMatching(/^The time along the loop, from 0:00 to its end at 0:32\. A click puts the playhead there/),
     })
     expect(infoOf('timeline-ruler')?.text).not.toMatch(/triangle/)
     expect(infoOf('playhead')?.title).toBe('Playhead')

@@ -347,7 +347,11 @@ export function sketchShape(levels: readonly AutomationPoint[]): string {
   return falls ? 'fades' : 'wavers'
 }
 
-/** A length in bars and beats, as the question reads it back: "2 bars", "1 bar 2 beats", "3 beats", "half a beat". */
+/**
+ * A length in bars and beats, as the agent is told it: "2 bars", "1 bar 2
+ * beats", "3 beats", "half a beat". A person reads the same length in
+ * seconds (`secondsShort`).
+ */
 export function sketchLength(durationSec: number, bpm: number): string {
   const beats = Math.round((durationSec / beatSecAt(bpm)) * 100) / 100
   if (beats < 1) return beats === 0.5 ? 'half a beat' : `${beats} of a beat`
@@ -359,7 +363,7 @@ export function sketchLength(durationSec: number, bpm: number): string {
   return [barWords, beatWords].filter(Boolean).join(' ')
 }
 
-/** Where a time on the loop is, as the ruler counts: "bar 3", "bar 3 beat 2". */
+/** Where a time on the loop is, in bars and beats, as the agent is told it: "bar 3", "bar 3 beat 2". */
 export function sketchPlace(startSec: number, bpm: number): string {
   const beat = Math.round((startSec / beatSecAt(bpm)) * 100) / 100
   const bar = Math.floor(beat / BEATS_PER_BAR) + 1

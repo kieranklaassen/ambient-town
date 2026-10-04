@@ -94,11 +94,12 @@ interface PaintToolbarProps {
     lanes: readonly RealignLane[];
   };
   /**
-   * How long the piece is, in bars, and the button that doubles it; left out,
-   * the bar has neither.
+   * How long the piece is, typed in seconds, and the button that doubles it;
+   * left out, the bar has neither. The piece keeps whole bars at its tempo.
    */
   length?: {
     bars: number;
+    bpm: number;
     onChange: (bars: number) => void;
     onDuplicate: () => void;
   };
@@ -798,6 +799,7 @@ export default function PaintToolbar({
       {length && (
         <LengthField
           bars={length.bars}
+          bpm={length.bpm}
           onChange={length.onChange}
           onDuplicate={length.onDuplicate}
         />
@@ -1025,7 +1027,7 @@ export default function PaintToolbar({
                 ? "The piece's settings are in this row"
                 : "Show the piece's settings in this row: length, realign, vibe, depth, age and seed"
             }
-            className={`al-cell al-gap w-10 ${inHand === "piece" ? "al-cell--on" : ""}`}
+            className={`al-cell al-gap w-10 ${inHand === "piece" ? "al-cell--on border-r-0" : ""}`}
             data-testid="piece-toggle"
             {...infoProps("Piece", pieceInfo)}
           >
@@ -1099,7 +1101,7 @@ export default function PaintToolbar({
       </div>
       {selected && (
         <div
-          className="al-bar al-scrollbar al-strokebar flex h-5 items-stretch overflow-x-auto border-b border-al-border bg-al-panel"
+          className="al-bar al-scrollbar al-strokebar flex h-5 items-stretch overflow-x-auto"
           data-testid="stroke-bar"
           {...infoProps(
             "Selected stroke",
