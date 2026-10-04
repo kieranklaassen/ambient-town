@@ -74,6 +74,13 @@ export interface SampleRegion {
   automation: readonly AutomationPoint[]
   /** Painted to a length: decoding the sample later keeps it instead of taking the whole source. */
   fixedLength: boolean
+  /**
+   * The variant of its sound the stroke plays, by the variant's own sample id
+   * (`audio/factory-sounds.ts`): the same recipe played a little differently,
+   * decided when the stroke was laid and kept with it. Absent on a stroke
+   * that plays the sound as it is listed.
+   */
+  variant?: number
 }
 
 export function clampTime(sec: number, loopLengthSec: number): number {

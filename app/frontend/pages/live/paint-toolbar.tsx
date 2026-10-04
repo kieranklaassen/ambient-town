@@ -6,6 +6,7 @@ import {
 } from "react";
 
 import type { SoundKind } from "@kieranklaassen/live-mix";
+import type { VariationKind } from "@kieranklaassen/live-mix/dsp";
 import {
   SOUND_KIND_LABELS,
   SoundIcon,
@@ -13,6 +14,12 @@ import {
   infoText,
 } from "@kieranklaassen/live-mix/react";
 
+import {
+  VARY_KINDS,
+  VARY_STEP,
+  clampVaryAmount,
+  type VaryAmounts,
+} from "@/audio/factory-sounds";
 import { CHANCE_CHOICES, chanceChoice } from "@/audio/passes";
 import type { Realign } from "@/audio/realign";
 import {
@@ -75,6 +82,14 @@ interface PaintToolbarProps {
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number;
   onDepthChange: (depth: number) => void;
+  /**
+   * How far each new stroke of a factory sound is from the sound as listed,
+   * kind by kind in whole percent; left out, the bar has no Vary.
+   */
+  vary?: {
+    amounts: VaryAmounts;
+    onChange: (amounts: Partial<VaryAmounts>) => void;
+  };
   /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
   age: AgeRows;
   onAgeChange: (rows: AgeRows) => void;
@@ -319,7 +334,8 @@ interface DepthFieldProps {
 
 /** How much the field's depth does, in percent: 100 is all of it, 0 a flat field. */
 function DepthField({ depth, onChange }: DepthFieldProps) {
-  // What is being typed, so clearing the field to type a new number is not rewritten under the caret.
+  // What is being typed, so neither clearing the field to type a new number nor a figure between two steps is
+  // rewritten under the caret.
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <label
@@ -362,6 +378,128 @@ function DepthField({ depth, onChange }: DepthFieldProps) {
   );
 }
 
+/** The kinds of difference a new stroke may have from its sound, as the row names them, with what the info view says of each. */
+const VARY_FIELDS: Record<VariationKind, { label: string; says: string }> = {
+  chords: {
+    label: "Chords",
+    says: "How often a new stroke plays its sound on another chord of the key, and how far away: a third at the low end, a fourth or a fifth above a third of the way, a step above two thirds. At 100, three strokes in four are on another chord. Now and then a note is played an octave away. Every chord is of the piece's key.",
+  },
+  speed: {
+    label: "Speed",
+    says: "How far a new stroke's speed is from its sound's. At 100 a phrase that ends is played anywhere from half to twice as fast, and one stroke in two of a phrase that comes round plays it at double or at half time. The stroke is as long as ever. A held chord has no speed to vary.",
+  },
+  pattern: {
+    label: "Pattern",
+    says: "How much of its phrase a new stroke leaves out or moves: rests, spread evenly through the phrase, up to two notes in five at 100, and neighbouring notes changing places. The first note and the lowest always sound. A held chord may sound without one of its upper notes.",
+  },
+  touch: {
+    label: "Touch",
+    says: "How far the hand on a new stroke is from the sound's: each note a little harder or softer, early or late, a few cents off, and a held chord taken up at another moment.",
+  },
+};
+
+interface VaryFieldProps {
+  kind: VariationKind;
+  amount: number;
+  onChange: (amount: number) => void;
+}
+
+/** How much of one kind of difference a new stroke has from its sound, in percent. */
+function VaryField({ kind, amount, onChange }: VaryFieldProps) {
+  // What is being typed, so neither clearing the field to type a new number nor a figure between two steps is
+  // rewritten under the caret.
+  const [draft, setDraft] = useState<string | null>(null);
+  // Shown only while it is what gives the amount: one set from elsewhere meanwhile (an agent's) is shown at once.
+  const typed = draft === null || draft.trim() === "" ? NaN : Number(draft);
+  const shown =
+    draft !== null && (!Number.isFinite(typed) || clampVaryAmount(typed) === amount)
+      ? draft
+      : String(amount);
+  const { label, says } = VARY_FIELDS[kind];
+  return (
+    <label
+      className="flex shrink-0 items-center pl-1 text-al-muted"
+      title={`Vary ${label.toLowerCase()}, in percent: how far each new stroke of a factory sound is from the sound as listed`}
+      {...infoProps(
+        `Vary: ${label}`,
+        infoText(
+          `In percent. ${says}`,
+          "A stroke keeps what it was given, so the piece plays back the same every time. With all four at 0 every stroke plays its sound exactly as it is listed.",
+          "Strokes already on the field stay as they are, and so do the list and its preview. Sounds made here, files and recordings play as they are.",
+          `The arrow keys step by ${VARY_STEP}.`,
+          NUMBER_DRAG_INFO,
+        ),
+      )}
+    >
+      <span className="pr-1 whitespace-nowrap">{label}</span>
+      <input
+        type="number"
+        min={0}
+        max={100}
+        step={VARY_STEP}
+        data-drag-step={VARY_STEP}
+        value={shown}
+        onChange={(event) => {
+          const percent = event.target.valueAsNumber;
+          // A figure within range stays as it is typed: 25 is a 2 first, and the amount is the nearest step
+          // meanwhile. The field shows the amount again when it is left. Only a figure out of range is rewritten.
+          setDraft(
+            !Number.isFinite(percent) || (percent >= 0 && percent <= 100)
+              ? event.target.value
+              : null,
+          );
+          if (Number.isFinite(percent)) onChange(clampVaryAmount(percent));
+        }}
+        onBlur={() => setDraft(null)}
+        className="al-field w-8 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
+        aria-label={`How far each new stroke varies from its sound in its ${label.toLowerCase()}, in percent`}
+        data-testid={`vary-${kind}`}
+      />
+    </label>
+  );
+}
+
+interface VaryFieldsProps {
+  amounts: VaryAmounts;
+  onChange: (amounts: Partial<VaryAmounts>) => void;
+  /** Which side their line is on: the right beside the brush, the left among the cells folded under Piece. */
+  line: "left" | "right";
+}
+
+/** How far each new stroke of a factory sound is from the sound as listed, kind by kind: at 0 in all it is the sound itself. */
+function VaryFields({ amounts, onChange, line }: VaryFieldsProps) {
+  return (
+    <div
+      role="group"
+      aria-label="Vary: how far each new stroke is from its sound"
+      className={`flex shrink-0 items-center ${line === "left" ? "border-l" : "border-r"} border-al-border pl-1 text-al-muted`}
+      data-testid="vary-field"
+    >
+      <span
+        className="whitespace-nowrap text-al-dim"
+        data-testid="vary-label"
+        {...infoProps(
+          "Vary",
+          infoText(
+            "How far each new stroke of a factory sound is from the sound as listed: its chords, its speed, its pattern and its touch, each in percent. The stroke plays the sound once more, that much differently, and keeps what it was given, so the piece plays back the same every time.",
+            "With all four at 0 every stroke plays its sound exactly as it is listed. Strokes already on the field stay as they are, and so do the list and its preview.",
+          ),
+        )}
+      >
+        Vary
+      </span>
+      {VARY_KINDS.map((kind) => (
+        <VaryField
+          key={kind}
+          kind={kind}
+          amount={amounts[kind]}
+          onChange={(amount) => onChange({ [kind]: amount })}
+        />
+      ))}
+    </div>
+  );
+}
+
 /** What a brush size does, for the info view: how tall it paints and how loud a stroke that tall plays. */
 function brushSizeInfo(rows: number, resizes: boolean): string {
   const gain = gainTag(rows);
@@ -388,7 +526,8 @@ export function vibeInfo(vibe: Vibe): string {
 
 /** The vibe of the piece: which one, and how much of it in percent. */
 function VibeField({ vibe, onChange }: VibeFieldProps) {
-  // What is being typed, so clearing the field to type a new number is not rewritten under the caret.
+  // What is being typed, so neither clearing the field to type a new number nor a figure between two steps is
+  // rewritten under the caret.
   const [draft, setDraft] = useState<string | null>(null);
   const picked = vibeOf(vibe.id);
   const clean = picked.id === CLEAN_VIBE;
@@ -539,7 +678,7 @@ const IN_HAND_INFO: Record<InHand, string> = {
   piece:
     "The piece is in hand: its length, when its sounds realign, its vibe, the depth of the field, how strokes age and its seed.",
   brush:
-    "The brush is in hand: the sample the Paint tool lays down and how tall it paints.",
+    "The brush is in hand: the sample the Paint tool lays down, how tall it paints, and how far each stroke it lays varies from its sound, in its chords, speed, pattern and touch.",
   stroke:
     "The picked stroke is in hand: its size, its fades and level, how often it sounds, mute, reverse, duplicate and delete. The Automate tool draws its level.",
 };
@@ -571,6 +710,7 @@ export default function PaintToolbar({
   onAutomateSelected,
   depth,
   onDepthChange,
+  vary,
   age,
   onAgeChange,
   realign,
@@ -760,6 +900,17 @@ export default function PaintToolbar({
         </button>
       ))}
     </div>
+  );
+
+  // The brush's own: beside its size, since it is about what the brush lays
+  // next. A small screen has no room for it in the tools' one row: there it
+  // folds out under Piece with the rest.
+  const varyCell = vary && (
+    <VaryFields
+      amounts={vary.amounts}
+      onChange={vary.onChange}
+      line={compact ? "left" : "right"}
+    />
   );
 
   // Only while an agent's proposals wait on the field as ghosts.
@@ -1050,6 +1201,7 @@ export default function PaintToolbar({
             <>
               {brushReadout}
               {sizeCells}
+              {varyCell}
             </>
           )}
           {inHand === "stroke" && strokeCells}
@@ -1096,7 +1248,7 @@ export default function PaintToolbar({
             "Piece",
             pieceOpen
               ? "Folds away what belongs to the whole piece, and the field takes the rows again."
-              : "Opens what belongs to the whole piece, under the tools: its length, its vibe, the depth of the field, how strokes age and when the sounds realign.",
+              : `Opens what belongs to the whole piece, under the tools: its length, its vibe, the depth of the field, how strokes age and when the sounds realign.${vary ? " Vary, how far each new stroke is from its sound in its chords, speed, pattern and touch, is there too." : ""}`,
           )}
         >
           Piece
@@ -1108,6 +1260,7 @@ export default function PaintToolbar({
             {/* Folded out under the tools, the piece's settings start a row of their own. */}
             <span className="al-wrapbar__break" aria-hidden="true" />
             {pieceCells}
+            {varyCell}
           </>
         )}
       </div>

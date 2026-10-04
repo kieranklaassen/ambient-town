@@ -17,6 +17,7 @@ import {
   sketchStroke,
   type Sketch,
 } from '@/pages/live/sketches'
+import { variantToLay } from '@/pages/live/stroke-variants'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
   LOOP_LENGTH_SEC,
@@ -30,7 +31,7 @@ import {
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, agentName, boolean, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
 import { SOUND_ID, findSound, stillThere, withinLoop } from './shared'
-import { describeIn, freeRow, rowLimit, sourceDuration } from './strokes'
+import { describeIn, freeRow, laidAndOffered, rowLimit, sourceDuration, variantsRendered } from './strokes'
 
 const SKETCH_ID = string('A sketch id from list_sketches or sketch_sound.')
 
@@ -88,6 +89,10 @@ export async function fillSketchWith(host: AgentHost, sketchId: string, soundId:
   findSketch(host, sketchId)
   const sound = findSound(host, soundId)
   const durationSec = await sourceDuration(host, sound)
+  // A stroke of a factory sound plays a variant of it, as one painted does (stroke-variants.ts). Its audio is
+  // waited for, as the sound's was: in focus mode the hand's next one was made ready ahead.
+  const variant = variantToLay(laidAndOffered(host), sound.id, host.arrangement.snapshot.seed, host.state().vary)
+  await variantsRendered(host, [{ variant, url: sound.url }])
   // Called off while the sound was measured (Stop on the sketch's question): nothing is put on the field.
   if (stopped?.()) return null
   stillThere(host, sound, 'nothing was put on the field')
@@ -104,7 +109,8 @@ export async function fillSketchWith(host: AgentHost, sketchId: string, soundId:
     fail(
       `Sketch "${sketchId}" starts at ${round(drawn.startSec, 2)} s, past the end of the piece, which is ${round(LOOP_LENGTH_SEC, 2)} s long now: nothing was put on the field. Make the piece longer (set_length) and fill it again, or let it go (drop_sketches).`,
     )
-  const stroke = sketchStroke(sketch, { id: sound.id, name: sound.name, url: sound.url, durationSec, ends })
+  const drawnStroke = sketchStroke(sketch, { id: sound.id, name: sound.name, url: sound.url, durationSec, ends })
+  const stroke = variant === undefined ? drawnStroke : { ...drawnStroke, variant }
   host.fillSketch(sketch.id, stroke)
   await host.settle()
   const filled = host.arrangement.strokes.find((entry) => entry.id === sketch.id) ?? stroke
@@ -224,7 +230,7 @@ export const sketchTools: AgentTool[] = [
     name: 'fill_sketch',
     title: 'Fill a sketch with a sound',
     description:
-      'Puts a sound in a sketch: the sketch goes and a stroke of that sound stands where it was drawn, on its rows, as long as it was drawn, with the drawn line as the stroke\'s level. One undo step, and the stroke has the id the sketch had. This is what the sketch\'s own Make does once its sound is made. Make the sound first with create_sound (or generate_sound), as long as the sketch (its durationSec) or as a loop, and at one level: the line is laid over it here, so do not build the swell or the fade into the sound. A sound that ends before the sketch does is not played twice: the stroke ends with it, and the result says so.',
+      'Puts a sound in a sketch: the sketch goes and a stroke of that sound stands where it was drawn, on its rows, as long as it was drawn, with the drawn line as the stroke\'s level. One undo step, and the stroke has the id the sketch had. Filled with a factory sound it plays a variant of it, as a painted stroke does (set_brush, vary). This is what the sketch\'s own Make does once its sound is made. Make the sound first with create_sound (or generate_sound), as long as the sketch (its durationSec) or as a loop, and at one level: the line is laid over it here, so do not build the swell or the fade into the sound. A sound that ends before the sketch does is not played twice: the stroke ends with it, and the result says so.',
     area: 'strokes',
     input: object({ sketchId: SKETCH_ID, soundId: SOUND_ID }, ['sketchId', 'soundId']),
     run: (args: { sketchId: string; soundId: number }, host) => fillSketchWith(host, args.sketchId, args.soundId),

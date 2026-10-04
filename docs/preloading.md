@@ -226,6 +226,65 @@ otherwise draw 2,600.
 Focus mode's hand deals from the bank and the made sounds only, since a deal
 should play at once; a pack's sound can be put in a slot by the agent.
 
+## Variants of a factory sound
+
+With Vary above 0 in any kind, a stroke of a factory sound plays a variant of
+it (`pages/live/stroke-variants.ts`): the sound's recipe played once more on
+another chord, at another speed, with another pattern or another touch
+(live-mix, `docs/factory.md`). A variant is a sound like any other to the
+loader and the store: a sample id of its own, a `factory:<sound>~<seed>~<amounts>`
+url, a `sound` render job that brings its recipe, a key made from that recipe.
+
+- **A stroke never waits for one.** The next variant of the brush's sound is
+  rendered ahead, when the brush is picked and again each time a stroke takes
+  the one that was ready. A stroke laid before the next is ready takes a
+  variant the piece already has, or the sound as it is listed. In focus mode
+  the same is done for every sound of the hand, since Scatter lays all five
+  at once and Any takes them in turn: five made ready, not one. Outside
+  focus mode the hand costs nothing until it is dealt or thrown (from Find,
+  by a key or by an agent); from then on it is made ready there too, so only
+  a first throw made outside focus mode lays its sounds as they are listed.
+- **What is made ready follows the piece.** Which variant is next comes
+  from the ones the strokes play. When those change by an undo, strokes
+  removed or another piece opened, what was made ready is looked at again,
+  so the next stroke takes what the piece as it stands would.
+- **A ghost and a filled sketch have theirs too.** A stroke an agent
+  proposes is given its variant when it is proposed and its audio is
+  rendered then, so the ghost that is kept is the stroke that was offered
+  and is heard at once; the ghosts count with the strokes when the next
+  variant is chosen. A sketch filled with a factory sound (the hand's, in
+  focus mode, or an agent's `fill_sketch`) waits for its variant as it
+  waits for the sound to be read.
+- **A piece holds a pool, not one for every stroke.** Eight of one sound at
+  one setting of Vary and 48 in all; past that a new stroke shares the
+  variant fewest strokes play.
+- **Nothing is rendered for a variant no stroke took** beyond the one made
+  ready ahead for the brush (and for each sound of the hand in focus mode)
+  and the ones of ghosts that wait, and none at all with every kind at 0.
+- **A key change renders each variant in use once more**, as it does the
+  sounds of the piece.
+- **A saved piece names no variant as a sound.** While a piece is open a
+  stroke's clip names its variant as the audio it plays, and the variant has
+  a source. Saved, the clip names its sound, as every stroke of that sound
+  does, and says which variant in its paint (`variant`, the variant's sample
+  id in digits); the variant has no source, and is given one again when the
+  piece is opened (`pages/live/saved-variants.ts`). So a build from before
+  there were variants reads a piece it can play, export and save: it ignores
+  the word, plays the sound as it is listed, and a stroke it rewrites comes
+  back as one of the sound as listed. A variant's own source would be a
+  recording to such a build (any sample id from the first take's on), one it
+  cannot find. A piece with no variant is written as it always was.
+
+Measured in the built page on a four-core cloud machine (`vary-strokes.mjs`
+beside the shared notes): thirty strokes of three sounds drawn by hand, Vary
+as it comes (chords 10, speed 10, pattern 10, touch 25), gave 24 variants,
+81 MB in the render store (3.4 MB each for sounds of 6 to 16 s) and 32 MB
+more held by the engine. From the press to the stroke standing on the field
+took 12 to 21 ms at the median, as with Vary at 0. Twelve strokes laid by
+`add_strokes` came back after 2.9 s, their audio rendered first. Opened
+again, the piece had every stroke on the variant it had and rendered none
+twice.
+
 ## Memory
 
 A sound loaded on a prediction alone is held on trial: predictions together

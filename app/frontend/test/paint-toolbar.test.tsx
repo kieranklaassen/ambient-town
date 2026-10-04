@@ -8,8 +8,8 @@
 // a page, and `entrypoints/` files are Vite entries.
 
 import { findInfo, resolveInfo } from '@kieranklaassen/live-mix/react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import type { ComponentProps } from 'react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { NO_VIBE, VIBES } from '@/audio/vibes'
@@ -26,7 +26,7 @@ import StrokeHandles, {
   LEVEL_POINT_INFO,
 } from '@/pages/live/stroke-handles'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
-import Timeline, { fieldInfo, proposalInfo, strokeInfo } from '@/pages/live/timeline'
+import Timeline, { fieldInfo, proposalInfo, strokeInfo, strokePeaks, type SampleInfo } from '@/pages/live/timeline'
 import { strokeNotes } from '@/pages/live/timeline-clip'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import {
@@ -1406,5 +1406,129 @@ describe('PaintToolbar Realign', () => {
   it('is left out where nothing sets it', () => {
     toolbar()
     expect(screen.queryByTestId('realign')).toBeNull()
+  })
+})
+
+describe('the Vary fields', () => {
+  const amounts = { chords: 10, speed: 0, pattern: 15, touch: 25 }
+  const field = (kind: string) => screen.getByTestId(`vary-${kind}`) as HTMLInputElement
+
+  it('show how far a new stroke is from its sound, kind by kind, and send the one that changed, kept within 0 to 100', () => {
+    const onChange = vi.fn()
+    toolbar({ tool: 'paint', vary: { amounts, onChange } })
+    expect(['chords', 'speed', 'pattern', 'touch'].map((kind) => field(kind).value)).toEqual(['10', '0', '15', '25'])
+    fireEvent.change(field('touch'), { target: { value: '60' } })
+    expect(onChange).toHaveBeenLastCalledWith({ touch: 60 })
+    fireEvent.change(field('chords'), { target: { value: '140' } })
+    expect(onChange).toHaveBeenLastCalledWith({ chords: 100 })
+    // An amount is a step of five.
+    fireEvent.change(field('speed'), { target: { value: '12' } })
+    expect(onChange).toHaveBeenLastCalledWith({ speed: 10 })
+    fireEvent.change(field('pattern'), { target: { value: '' } })
+    expect(onChange).toHaveBeenCalledTimes(3)
+  })
+
+  it('leave a figure as it is typed: 25 is a 2 first, and the field shows the amount kept when it is left', () => {
+    let setFromElsewhere: (next: typeof amounts) => void = () => {}
+    function Held() {
+      const [held, setHeld] = useState(amounts)
+      setFromElsewhere = setHeld
+      return <PaintToolbar {...BARE} tool="paint" vary={{ amounts: held, onChange: (changed) => setHeld((now) => ({ ...now, ...changed })) }} />
+    }
+    render(<Held />)
+    // The 2 is not rewritten to the step it is nearest (0), so the 5 comes after it.
+    fireEvent.change(field('touch'), { target: { value: '2' } })
+    expect(field('touch').value).toBe('2')
+    fireEvent.change(field('touch'), { target: { value: '25' } })
+    expect(field('touch').value).toBe('25')
+    fireEvent.blur(field('touch'))
+    expect(field('touch').value).toBe('25')
+    // A figure between two steps stays while it is typed and is the step once the field is left.
+    fireEvent.change(field('speed'), { target: { value: '12' } })
+    expect(field('speed').value).toBe('12')
+    fireEvent.blur(field('speed'))
+    expect(field('speed').value).toBe('10')
+    // One out of range is the limit at once.
+    fireEvent.change(field('chords'), { target: { value: '140' } })
+    expect(field('chords').value).toBe('100')
+    // An amount set from elsewhere while a figure stands typed is shown, not the figure.
+    fireEvent.change(field('pattern'), { target: { value: '12' } })
+    act(() => setFromElsewhere({ ...amounts, pattern: 50 }))
+    expect(field('pattern').value).toBe('50')
+  })
+
+  it('are one group under one name, in the order chords, speed, pattern, touch', () => {
+    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    const group = screen.getByTestId('vary-field')
+    expect(group.getAttribute('role')).toBe('group')
+    expect([...group.querySelectorAll('input')].map((input) => input.dataset.testid)).toEqual([
+      'vary-chords',
+      'vary-speed',
+      'vary-pattern',
+      'vary-touch',
+    ])
+    expect(group.textContent).toBe('VaryChordsSpeedPatternTouch')
+  })
+
+  it('say what each does in the info view, and that at 0 in all every stroke is the sound as listed', () => {
+    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    expect(infoOf('vary-label')?.title).toBe('Vary')
+    expect(infoOf('vary-label')?.text).toContain('plays the sound once more, that much differently')
+    expect(infoOf('vary-label')?.text).toContain('With all four at 0 every stroke plays its sound exactly as it is listed.')
+    expect(infoOf('vary-label')?.text).toContain('Strokes already on the field stay as they are')
+    expect(infoOf('vary-chords')?.title).toBe('Vary: Chords')
+    expect(infoOf('vary-chords')?.text).toContain('another chord of the key')
+    expect(infoOf('vary-speed')?.text).toContain('from half to twice as fast')
+    expect(infoOf('vary-pattern')?.text).toContain('rests, spread evenly through the phrase')
+    expect(infoOf('vary-touch')?.text).toContain('each note a little harder or softer, early or late, a few cents off')
+    for (const kind of ['chords', 'speed', 'pattern', 'touch']) {
+      expect(infoOf(`vary-${kind}`)?.text).toMatch(/^In percent\. /)
+      expect(infoOf(`vary-${kind}`)?.text).toContain('With all four at 0 every stroke plays its sound exactly as it is listed.')
+    }
+  })
+
+  it('are not there where the page has none', () => {
+    toolbar({ tool: 'paint' })
+    expect(screen.queryByTestId('vary-field')).toBeNull()
+  })
+
+  it('are the brush’s: in the row with the brush in hand, away with a stroke or the piece in hand', () => {
+    const vary = { amounts, onChange: vi.fn() }
+    toolbar({ tool: 'paint', vary })
+    expect(screen.getByTestId('vary-field')).toBeTruthy()
+    cleanup()
+    toolbar({ tool: 'select', selected: stroke(), vary })
+    expect(screen.queryByTestId('vary-field')).toBeNull()
+    cleanup()
+    toolbar({ tool: 'select', vary })
+    expect(screen.queryByTestId('vary-field')).toBeNull()
+  })
+
+  it('fold out under Piece in a narrow shell, where the tools keep their one row', () => {
+    toolbar({ compact: true, tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    expect(screen.queryByTestId('vary-field')).toBeNull()
+    expect(infoOf('piece-toggle')?.text).toContain('Vary, how far each new stroke is from its sound in its chords, speed, pattern and touch, is there too.')
+    fireEvent.click(screen.getByTestId('piece-toggle'))
+    expect(screen.getByTestId('vary-field')).toBeTruthy()
+    expect(field('touch').value).toBe('25')
+  })
+})
+
+describe('the wave a stroke shows', () => {
+  const peaks = (level: number) => ({ min: new Float32Array([-level]), max: new Float32Array([level]) }) as NonNullable<SampleInfo['peaks']>
+  const read = (wave: SampleInfo['peaks']): SampleInfo => ({ peaks: wave, analysis: null, durationSec: 8 })
+  const listed = peaks(0.5)
+  const varied = peaks(0.25)
+
+  it('is its variant\u2019s once that is read, for a stroke and for a ghost that waits alike', () => {
+    const info = new Map([[7, read(listed)], [1_000_000_000_000_123, read(varied)]])
+    expect(strokePeaks(info, { sampleId: 7 })).toBe(listed)
+    expect(strokePeaks(info, { sampleId: 7, variant: 1_000_000_000_000_123 })).toBe(varied)
+  })
+
+  it('is its sound\u2019s until then, and none while neither is read', () => {
+    expect(strokePeaks(new Map([[7, read(listed)]]), { sampleId: 7, variant: 1_000_000_000_000_123 })).toBe(listed)
+    expect(strokePeaks(new Map([[7, read(listed)], [1_000_000_000_000_123, read(null)]]), { sampleId: 7, variant: 1_000_000_000_000_123 })).toBe(listed)
+    expect(strokePeaks(new Map(), { sampleId: 7, variant: 1_000_000_000_000_123 })).toBeNull()
   })
 })
