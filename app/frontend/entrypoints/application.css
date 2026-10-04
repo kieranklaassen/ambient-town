@@ -1906,8 +1906,10 @@
     display: flex;
   }
 
+  /* What the field suggests ends in an ellipsis where the pane is too narrow for it, not in half a letter. */
   .al-search__field {
     padding-inline-start: 2px;
+    text-overflow: ellipsis;
   }
 
   .al-search__preview {
@@ -2051,6 +2053,24 @@
     line-height: 19px;
   }
 
+  /* The row of what is loaded says which channel it is on, between its name
+     and the dim text at its right. Where the three do not fit, that text
+     gives way whole, as it does in a narrow list: "16 p…" says nothing. The
+     line runs on to a second one, which is not shown. */
+  .al-row__line--yields {
+    flex-wrap: wrap;
+    overflow: hidden;
+  }
+
+  .al-row__line--yields > * {
+    block-size: 19px;
+    line-height: 19px;
+  }
+
+  .al-row__line--yields > .al-list__aside {
+    flex-shrink: 0;
+  }
+
   /* One effect of a chain, named on its row; the arrow between two is the
      chain's own, drawn narrower than in the bottom bar. */
   .al-step {
@@ -2071,9 +2091,12 @@
   the instrument whose presets show, what is loaded) the dim ink is too near
   its ground in the dark themes: what stands beside the name is in the muted
   ink there. Unlayered, so it holds over the `text-al-dim` utility on the same
-  element.
+  element. A row of the browser's lists is raised the same way under the
+  pointer and when it is picked, and what stands beside its name is read the
+  same way.
 */
-.al-pick__row:is(:hover, .al-pick__row--cursor, .al-pick__row--shown, .bg-al-accent-soft) .text-al-dim {
+.al-pick__row:is(:hover, .al-pick__row--cursor, .al-pick__row--shown, .bg-al-accent-soft) .text-al-dim,
+.al-list li:is(:hover, [data-picked]) .al-list__aside.text-al-dim {
   color: var(--lm-muted);
 }
 

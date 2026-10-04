@@ -386,7 +386,7 @@ function ListRow<T extends Patch>({
           ),
         )}
       >
-        <span className={`flex min-h-[19px] w-full flex-1 items-center gap-x-1 pr-1.5 ${nested ? 'pl-8' : rowsUnder > 0 ? 'pl-0.5' : 'pl-1.5'} ${lone ? 'al-row__line--wraps' : ''}`}>
+        <span className={`flex min-h-[19px] w-full flex-1 items-center gap-x-1 pr-1.5 ${nested ? 'pl-8' : rowsUnder > 0 ? 'pl-0.5' : 'pl-1.5'} ${lone ? 'al-row__line--wraps' : where && detail && !steps ? 'al-row__line--yields' : ''}`}>
           {/* A name leaves room for the dim text beside it. A chain has none there, so its name has the line. */}
           <span className={`al-list__name truncate ${steps ? 'min-w-0' : 'max-w-[70%] shrink-0'}`}>
             <Matched text={patch.name} query={filter} />
@@ -405,6 +405,7 @@ function ListRow<T extends Patch>({
             </span>
           ) : (
             // On the loaded row's tint the dim ink is too faint to read: there it is the muted one, as a sample's length is.
+            // The channel it is on stands in front of it there, and where both do not fit it gives way whole (`al-row__line--yields`).
             detail && !steps && <span className={`al-list__aside min-w-0 truncate text-[9px] ${where ? 'text-al-muted' : 'text-al-dim'}`}>{detail}</span>
           )}
         </span>
