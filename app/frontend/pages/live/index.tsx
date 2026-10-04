@@ -2224,7 +2224,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /**
    * How long the piece is, in bars: the end of the brace on the ruler, and
-   * Bars above it. The selection is left alone: a stroke a nearer end cuts off
+   * Length above it, which is typed in seconds. The selection is left alone: a stroke a nearer end cuts off
    * is not on the field, so nothing is selected while it is gone, and a drag
    * back out, or an undo, brings it back selected as it was.
    */
@@ -2877,6 +2877,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onDeal: dealHand,
     onScatter: () => void scatterTheHand(),
     onNewInHand: () => void newHandSound(),
+    bpm,
+    onTempo: (next) => void changeTempo(next, 'here'),
     loopEnabled,
     strokeSelected: selected !== null,
     agentBusy: agent.window.busy,
@@ -4132,8 +4134,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {...infoProps(
             'Top bar',
             layout.menuBar
-              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, the tempo, the key, the seed, export, upload, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row.'
-              : 'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, the tempo and the key. On the right: the output level, export and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.',
+              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, the key, the seed, export, upload, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
+              : 'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.',
           )}
         >
          {/* Under a one-row bar the notes have no cell to stand in: they show below it, over the field's edge. */}
@@ -4211,7 +4213,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             }}
             bpm={bpm}
             bars={bars}
-            onBpmChange={changeTempo}
             link={linkState}
             onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
           />
@@ -4660,7 +4661,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 meetsEverySec,
                 lanes: ownLanes,
               }}
-              length={{ bars, onChange: changeBars, onDuplicate: duplicateLoop }}
+              length={{ bars, bpm, onChange: changeBars, onDuplicate: duplicateLoop }}
               vibe={vibe}
               onVibeChange={(change) => arrangement.setVibe(change)}
               proposed={proposed.length}

@@ -297,7 +297,7 @@ export function MarkerCorner({ atPlayhead, onToggleAtPlayhead }: MarkerCornerPro
         infoText(
           remove
             ? 'The playhead stands on a marker: this takes it away. The markers after it each count one lower.'
-            : 'Sets a marker where the playhead is: a place to send the playhead back to. While it plays the marker lands on the nearest beat.',
+            : 'Sets a marker where the playhead is: a place to send the playhead back to. While it plays the marker lands on the nearest step of the snap, since a press never lands on the moment that was meant.',
           keyLine('marker.set'),
         ),
       )}

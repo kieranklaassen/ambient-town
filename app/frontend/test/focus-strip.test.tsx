@@ -484,7 +484,6 @@ function question(blank: SketchBlank | null) {
       rowPx={20}
       loopPx={800}
       fieldPx={480}
-      bpm={120}
       held="No model here."
       blank={blank}
       onAsk={onAsk}

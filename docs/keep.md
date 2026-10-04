@@ -69,8 +69,8 @@ runs.
 This is Capture for audio: play into the interface with nothing recording,
 and the last pass of the loop is there to keep.
 
-- **How far back it reaches.** One pass of the loop, as for the keys: 16 bars
-  unless the piece is longer or shorter. A phrase is taken away as the
+- **How far back it reaches.** One pass of the loop, as for the keys: 32
+  seconds unless the piece is longer or shorter, or its tempo is another. A phrase is taken away as the
   playhead comes round to where it was played.
 - **When it listens.** Whenever the live input is on and Keep is set to Played
   or Input. The monitor switch does not matter. With the input off there is

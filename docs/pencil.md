@@ -17,7 +17,7 @@ Once a pen has been seen, with the **Pencil** cell lit:
 |---|---|---|
 | The pen | Drag across the field | Paints the brush, whichever of Select and Paint is picked. Press harder and the stroke plays louder there: the pressure is drawn as the stroke's level line, the same line the Automate tool draws |
 | The pen | Tap | Lays the whole sound from that point |
-| The pen | Scratch back and forth | Rubs out the paint under the scratch: every stroke on the rows it covered, over the time it covered, out to the beat on both sides. Nothing is painted. Three turns within half a second make a scratch |
+| The pen | Scratch back and forth | Rubs out the paint under the scratch: every stroke on the rows it covered, over the time it covered, out to the snap on both sides. Nothing is painted. Three turns within half a second make a scratch |
 | The pen | Draw with Erase or Automate picked | Does what that tool does |
 | A finger | Tap a stroke | Selects it. Its handles show under any tool |
 | A finger | Drag a stroke | Moves it, wherever on it the finger lands |

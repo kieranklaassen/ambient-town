@@ -21,7 +21,13 @@ import {
   type PalettePlace,
 } from '@/pages/live/palette'
 import { useLiveShortcuts } from '@/pages/live/use-live-shortcuts'
-import { usePaletteCommands, type PaletteActions } from '@/pages/live/use-palette-commands'
+import {
+  TEMPO_TYPED,
+  tempoAnswer,
+  typedTempo,
+  usePaletteCommands,
+  type PaletteActions,
+} from '@/pages/live/use-palette-commands'
 
 import { undescribedControls } from './info-coverage'
 
@@ -199,6 +205,41 @@ describe('CommandPalette', () => {
     expect(run).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
     expect(resolveInfo(rows()[0], document.body)?.text).toContain('nothing for this to work on')
+  })
+
+  it('writes the name of a command that wants a number in the field, and stays open for the number', () => {
+    const run = vi.fn()
+    const set = vi.fn()
+    const level: PaletteCommand = {
+      id: 'level',
+      title: 'Level: 5',
+      group: 'Mixer',
+      fill: 'level ',
+      typed: (query) => {
+        const found = /^level (\d+)$/.exec(query.trim())
+        return found ? { title: `Set the level to ${found[1]}`, run: () => set(Number(found[1])) } : null
+      },
+      run,
+    }
+    const { onClose, container } = open([...commands(), level])
+    type('lev')
+    expect(lit().map(titleOf)).toEqual(['Level: 5'])
+    expect(screen.getByTestId('command-palette-foot').textContent).toBe(
+      '1 of 8 shown. Enter writes the lit one in the field, for its number.',
+    )
+    expect(resolveInfo(lit()[0], document.body)?.text).toContain('Enter or a press writes its name in the field')
+    press('Enter')
+    // Nothing was done and the list is still there, with the name typed.
+    expect(run).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(field().value).toBe('level ')
+    type('level 7')
+    expect(lit().map(titleOf)).toEqual(['Set the level to 7'])
+    expect(screen.getByTestId('command-palette-foot').textContent).toBe('1 of 8 shown. Enter does the lit one.')
+    expect(undescribedControls(container)).toEqual([])
+    press('Enter')
+    expect(set).toHaveBeenCalledWith(7)
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('says where a place is done, whole once it is lit, and Enter does nothing to it', () => {
@@ -451,6 +492,8 @@ describe('usePaletteCommands', () => {
       onScatter: vi.fn(),
       onNewInHand: vi.fn(),
       onStripView: vi.fn(),
+      bpm: 120,
+      onTempo: vi.fn(),
       loopEnabled: true,
       strokeSelected: true,
       agentBusy: true,
@@ -475,6 +518,7 @@ describe('usePaletteCommands', () => {
       'Theme: groovebox',
       'Theme: chalk',
       'Theme: mist',
+      'Tempo: 120 bpm',
       'Vibe: clean',
       'Vibe: tape',
       'Vibe: cassette',
@@ -585,5 +629,146 @@ describe('usePaletteCommands', () => {
     ])
     rerender(actions({ agentBusy: false }))
     expect(off(result.current)).toEqual(['Stop the agent'])
+  })
+})
+
+describe('the tempo, set in Find', () => {
+  function actions(over: Partial<PaletteActions> = {}): PaletteActions {
+    const nothing = vi.fn()
+    return {
+      onShortcut: nothing,
+      onScheme: nothing,
+      onVibe: nothing,
+      onAge: nothing,
+      onRealign: nothing,
+      onBrushRows: nothing,
+      onReseed: nothing,
+      onExportPanel: nothing,
+      onUploadPanel: nothing,
+      onAgent: nothing,
+      onFocus: nothing,
+      onDeal: nothing,
+      onScatter: nothing,
+      onNewInHand: nothing,
+      onStripView: nothing,
+      bpm: 120,
+      onTempo: vi.fn(),
+      loopEnabled: true,
+      strokeSelected: false,
+      ...over,
+    }
+  }
+
+  /** Find as the page has it: every command and every row of the matrix. */
+  function find(page: PaletteActions = actions()) {
+    const onClose = vi.fn()
+    function Page() {
+      return <CommandPalette open onClose={onClose} commands={usePaletteCommands(page)} places={palettePlaces()} />
+    }
+    const view = render(<Page />)
+    return { ...view, onClose, page }
+  }
+
+  it('reads a tempo typed in any of the ways one says it', () => {
+    expect(typedTempo('tempo 96')).toBe(96)
+    expect(typedTempo('96 bpm')).toBe(96)
+    expect(typedTempo('bpm 96')).toBe(96)
+    expect(typedTempo('  Tempo   98.5 ')).toBe(98.5)
+    expect(typedTempo('96bpm')).toBe(96)
+    expect(typedTempo('tempo 96 bpm')).toBe(96)
+    expect(typedTempo('tempo to 72')).toBe(72)
+    expect(typedTempo('tempo=72')).toBe(72)
+    expect(typedTempo('tempo')).toBe('bare')
+    expect(typedTempo('BPM ')).toBe('bare')
+    // A number alone is not a tempo, and neither is a word that starts like one.
+    for (const text of ['96', 'temp', 'tempo x', 'tempo 9 6', 'brush 3', 'tempo -4', '']) {
+      expect(typedTempo(text), text).toBeNull()
+    }
+  })
+
+  it('answers a tempo in range with a row that sets it, to a hundredth, and one out of range with the range', () => {
+    const set = vi.fn()
+    const answer = tempoAnswer('tempo 96', 120, set)!
+    expect(answer).toMatchObject({ title: 'Set the tempo to 96 bpm' })
+    expect(answer.disabled).toBeUndefined()
+    answer.run()
+    expect(set).toHaveBeenCalledWith(96)
+    tempoAnswer('98.537 bpm', 120, set)!.run()
+    expect(set).toHaveBeenLastCalledWith(98.54)
+    // The two ends are tempos.
+    expect(tempoAnswer('tempo 40', 120, set)?.title).toBe('Set the tempo to 40 bpm')
+    expect(tempoAnswer('tempo 240', 120, set)?.title).toBe('Set the tempo to 240 bpm')
+    for (const [text, said] of [
+      ['tempo 500', 'The tempo goes from 40 to 240 bpm: 500 is over it'],
+      ['tempo 9', 'The tempo goes from 40 to 240 bpm: 9 is under it'],
+      ['240.5 bpm', 'The tempo goes from 40 to 240 bpm: 240.5 is over it'],
+    ]) {
+      const past = tempoAnswer(text, 120, set)!
+      expect(past).toMatchObject({ title: said, disabled: true })
+      past.run()
+    }
+    expect(set).toHaveBeenCalledTimes(2)
+    expect(tempoAnswer('tempo', 98.5, set)).toMatchObject({
+      title: 'Tempo: 98.5 bpm. Type a number after it, 40 to 240, to set it',
+      fill: TEMPO_TYPED,
+    })
+    expect(tempoAnswer('loop', 120, set)).toBeNull()
+  })
+
+  it('has a row that says the tempo now, and says it again when the tempo changes', () => {
+    const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), {
+      initialProps: actions(),
+    })
+    const titlesOf = (list: readonly PaletteCommand[]) => list.map((entry) => entry.title)
+    expect(titlesOf(result.current)).toContain('Tempo: 120 bpm')
+    rerender(actions({ bpm: 98.5 }))
+    expect(titlesOf(result.current)).toContain('Tempo: 98.5 bpm')
+    expect(titlesOf(result.current)).not.toContain('Tempo: 120 bpm')
+  })
+
+  it('shows the tempo and how to set it for "tempo", lit, and the place that says where it is set under it', () => {
+    const { onClose, page, container } = find()
+    type('tempo')
+    expect(lit().map(titleOf)).toEqual(['Tempo: 120 bpm. Type a number after it, 40 to 240, to set it'])
+    const place = rows().find((row) => row.dataset.kind === 'place' && titleOf(row) === 'Set the tempo')!
+    expect(place.querySelector('.al-palette__w')?.textContent).toContain('Find (Mod+K), typed as "tempo 96"; or ask the agent')
+    expect(undescribedControls(container)).toEqual([])
+    press('Enter')
+    expect(field().value).toBe(TEMPO_TYPED)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(page.onTempo).not.toHaveBeenCalled()
+  })
+
+  it.each(['tempo 96', '96 bpm', 'bpm 96'])('sets the tempo on Enter for "%s"', (typed) => {
+    const { onClose, page } = find()
+    type(typed)
+    expect(lit().map(titleOf)).toEqual(['Set the tempo to 96 bpm'])
+    expect(lit()[0].getAttribute('aria-disabled')).toBeNull()
+    expect(screen.getByTestId('command-palette-foot').textContent).toContain('Enter does the lit one.')
+    press('Enter')
+    expect(page.onTempo).toHaveBeenCalledTimes(1)
+    expect(page.onTempo).toHaveBeenCalledWith(96)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('says the range for a tempo out of it, and Enter leaves the tempo alone', () => {
+    const { onClose, page } = find()
+    type('tempo 500')
+    expect(lit().map(titleOf)).toEqual(['The tempo goes from 40 to 240 bpm: 500 is over it'])
+    expect(lit()[0].getAttribute('aria-disabled')).toBe('true')
+    press('Enter')
+    expect(page.onTempo).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('is found by the other words for it, and its row then writes its name in the field', () => {
+    find()
+    type('speed')
+    expect(lit().map(titleOf)).toEqual(['Tempo: 120 bpm'])
+    press('Enter')
+    expect(field().value).toBe(TEMPO_TYPED)
+    // Typed on from there, it is the row that sets it.
+    type(`${TEMPO_TYPED}72`)
+    expect(lit().map(titleOf)).toEqual(['Set the tempo to 72 bpm'])
   })
 })
