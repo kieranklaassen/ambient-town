@@ -1658,6 +1658,21 @@
     appearance: none;
   }
 
+  /*
+    In hand the row is ringed in its own ink, a pixel in from its edge: the
+    accent would not show on the accent, and the forms plug-in's blue ring is
+    no theme's colour.
+  */
+  .al-here > select:focus {
+    outline: 0;
+    box-shadow: none;
+  }
+
+  .al-here:has(> select:focus-visible) {
+    outline: 1px solid var(--lm-bg);
+    outline-offset: -2px;
+  }
+
   /* The list's mark: a small caret at the row's right edge. */
   .al-here:has(> select)::after {
     content: '';
@@ -2523,13 +2538,25 @@
   background: var(--color-al-chrome);
 }
 
+/*
+  The gap over the bottom bar is the foot of the panes above it, not the head
+  of the bar: the bar and the info view beside it keep every pixel of their
+  rows, so a chain's seven rows are the 140px its plates and columns are built
+  for. The shell's own ground shows in it. In a narrow shell the info view is
+  a strip over the bar, and its gap is at its foot like theirs.
+*/
+.workstation-shell:has(> .al-bottom:not(.hidden)) > .workstation-region:not(.al-top, .al-foot, .al-bottom, .al-info-pane),
+.workstation-shell > .al-info-pane.sg-span-edge {
+  margin-block-end: 4px;
+}
+
 .al-info-pane.workstation-region {
-  border-block-start-width: 4px;
+  border-block-start-width: 0;
   border-inline-end-width: 4px;
 }
 
 .al-bottom.workstation-region {
-  border-block-start-width: 4px;
+  border-block-start-width: 0;
   background: var(--lm-bar);
 }
 
@@ -2873,6 +2900,16 @@
 }
 
 /*
+  A ring a pixel outside its cell is cut wherever the cell fills its row, and
+  in the bottom bar nearly every cell does: a strip's name kept only the foot
+  of its ring. Here the ring is drawn on the cell's own edge, whole. The
+  perform deck, the plates and their preset cells draw their own.
+*/
+.al-bottom:not(.al-deck) :focus-visible:not(.lm-plate *, .al-fxp__name, .al-fxp__step) {
+  outline-offset: -1px;
+}
+
+/*
   The Mix: its side column and every channel are blocks on the bar's ground,
   a gap between them and an edge all round, so no two faders share a line.
   The head of a strip wears the colour of its sound; the channel in hand has
@@ -2882,6 +2919,29 @@
 .al-bottom .al-mix__strips,
 .al-bottom .al-mix__gap {
   background: var(--lm-bar);
+}
+
+/*
+  The line in the gap before the first sound is painted. It is in the muted
+  ink, which reads on the bar's ground in the light themes where the dim one
+  sinks, and it shows whole or not at all: the gap measures itself, and under
+  the 158px the sentence needs (on a phone it has 12) it says nothing rather
+  than the sentence's first letter.
+*/
+.al-bottom .al-mix__gap {
+  color: var(--lm-muted);
+  container-type: inline-size;
+}
+
+@container (max-width: 157px) {
+  .al-mix__gap > span {
+    display: none;
+  }
+}
+
+/* The grip a block of the chain is carried by, in the muted ink for the same reason. */
+.al-chain .lm-chain__handle {
+  color: var(--lm-muted);
 }
 
 .al-mix-side {
@@ -2932,6 +2992,28 @@
   gap: 0;
   margin: 4px;
   padding: 10px 4px 8px 2px;
+}
+
+/*
+  A Mix dragged down to eight rows or seven has no room for a fader, and the
+  well's own edges would push the dB number and the Chain row off the foot.
+  The Mix measures itself: at eight rows the well keeps its outline and gives
+  up the room inside it, and at seven it steps out with the fader.
+*/
+.al-mix {
+  container: mix / size;
+}
+
+@container mix (max-height: 179px) {
+  .al-mix .al-strip__level {
+    padding-block: 0;
+  }
+}
+
+@container mix (max-height: 159px) {
+  .al-mix .al-strip__level {
+    display: none;
+  }
 }
 
 /* Scale, fader and meter each have a column: 26, 24 and what is left, which is the meter's own width and more. */
@@ -3063,9 +3145,13 @@
   background: repeating-linear-gradient(to bottom, var(--lm-meter-warm) 0 2px, transparent 2px 3px);
 }
 
+/*
+  The number while the limiter works: the warm colour brought toward the text
+  ink, so it reads on a light theme's panel too, in the weight of every other
+  number.
+*/
 .al-strip__reduction[data-working] {
-  color: var(--lm-meter-warm);
-  font-weight: 700;
+  color: color-mix(in srgb, var(--lm-meter-warm) 55%, var(--lm-text));
 }
 
 /* ---- Find (`command-palette.tsx`): the list of everything the app does, over the field ---- */
@@ -5049,6 +5135,24 @@
   Outside the layers, so a field that names its own ink (the tempo, Bars) lights as the others do.
 */
 .al-field[data-dragging] {
+  color: var(--lm-accent);
+}
+
+/*
+  A knob or a fader in hand lights its number the same way, in the weight it
+  has at rest: the kit would make it bold in the text ink. A strip's fader has
+  its number at the foot of the strip (beside the meter, on its side), so
+  that one lights. The kit says when a control is in hand; nothing here is
+  set as the value moves. A plate's numbers stay in the plate's own ink.
+*/
+.workstation-shell .lm-knob--active:not(.lm-plate *) .lm-knob__value,
+.workstation-shell .lm-fader--active:not(.lm-plate *) .lm-fader__value {
+  color: var(--lm-accent);
+  font-weight: 400;
+}
+
+.al-strip:has(.al-strip__fader > .lm-fader--active) .al-strip__db,
+.al-strip__pan:has(> .lm-fader--active) + .al-strip__side-meter > .al-strip__value {
   color: var(--lm-accent);
 }
 
