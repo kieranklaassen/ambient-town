@@ -716,9 +716,26 @@
     opacity: 1;
   }
 
+  /*
+    One that is held waits for the pointer as the others of its row do, and
+    under it is as dim as a held cell is anywhere: it neither shows alone at
+    rest nor reads as one that can be pressed.
+  */
+  .al-cell.al-on-hover:disabled {
+    opacity: 0;
+  }
+
+  .group:hover .al-cell.al-on-hover:disabled {
+    opacity: 0.45;
+  }
+
   @media (hover: none) {
     .al-on-hover {
       opacity: 1;
+    }
+
+    .al-cell.al-on-hover:disabled {
+      opacity: 0.45;
     }
   }
 
@@ -2098,6 +2115,14 @@
     flex-shrink: 0;
   }
 
+  /* The channel is not carried off with that text: a wrap takes whatever does
+     not fit, and on a narrow line the name's seven tenths and the channel
+     together are wider than the line. The name is held to what leaves room
+     for "on Strokes", the longest of the channels, and the two gaps. */
+  .al-row__line--yields > .al-list__name {
+    max-inline-size: min(70%, 100% - 56px);
+  }
+
   /* One effect of a chain, named on its row; the arrow between two is the
      chain's own, drawn narrower than in the bottom bar. */
   .al-step {
@@ -2120,10 +2145,12 @@
   ink there. Unlayered, so it holds over the `text-al-dim` utility on the same
   element. A row of the browser's lists is raised the same way under the
   pointer and when it is picked, and what stands beside its name is read the
-  same way.
+  same way. So is the name of a sound that cannot be read, which is dim to say
+  so, under the pointer and as the brush.
 */
 .al-pick__row:is(:hover, .al-pick__row--cursor, .al-pick__row--shown, .bg-al-accent-soft) .text-al-dim,
-.al-list li:is(:hover, [data-picked]) .al-list__aside.text-al-dim {
+.al-list li:is(:hover, [data-picked]) .al-list__aside.text-al-dim,
+.al-list li[data-unreadable]:is(:hover, [aria-current='true']) .text-al-dim {
   color: var(--lm-muted);
 }
 
@@ -2900,6 +2927,11 @@
 .al-toolbar :focus-visible,
 .al-top .al-topbar .al-field:focus,
 .al-toolbar .al-field:focus {
+  outline-offset: -3px;
+}
+
+/* The ring round Record's dot after a press that could not record is an outline too: the gaps left only its sides, so it stands inside them like the others. */
+.al-top .al-topbar .al-record--refused {
   outline-offset: -3px;
 }
 
