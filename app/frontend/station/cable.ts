@@ -26,7 +26,12 @@ export const CABLE_STALE_MS = 7000
 /** How long the server has to confirm the subscription before the page takes it that there are no stations there. */
 export const CABLE_CONFIRM_MS = 5000
 
-/** The wait before the first socket after a close; it doubles for each one the server did not confirm. */
+/**
+ * The wait before the first socket after a close; it doubles for each one the
+ * server did not confirm. Each wait is taken at random between half of this
+ * and half as much again: a deploy closes every station's socket in the same
+ * millisecond, with no word of why, and they are not to come back in one too.
+ */
 export const CABLE_REOPEN_MS = 500
 
 export const CABLE_REOPEN_MAX_MS = 8000
@@ -271,7 +276,7 @@ export class StationCable implements Line {
   private lost(): void {
     this.letGo()
     this.set('connecting')
-    const wait = Math.min(CABLE_REOPEN_MS * 2 ** this.unconfirmed, CABLE_REOPEN_MAX_MS)
+    const wait = Math.min(CABLE_REOPEN_MS * 2 ** this.unconfirmed, CABLE_REOPEN_MAX_MS) * (0.5 + Math.random())
     this.unconfirmed += 1
     this.reopen = setTimeout(() => {
       this.reopen = null

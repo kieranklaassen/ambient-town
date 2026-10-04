@@ -97,10 +97,13 @@ function confirmed() {
 
 beforeEach(() => {
   vi.useFakeTimers()
+  // The middle of the spread a wait is drawn from: the wait as it is named.
+  vi.spyOn(Math, 'random').mockReturnValue(0.5)
 })
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 describe('StationCable', () => {
@@ -205,6 +208,26 @@ describe('StationCable', () => {
     expect(cable.sock).not.toBe(first)
     expect(JSON.parse(sockets[1].identifier).sock).toBe(cable.sock)
     expect(changes).toEqual(['connecting', 'on', 'connecting', 'on'])
+  })
+
+  it('spreads the wait, so that stations a deploy dropped together do not come back together', () => {
+    const early = setup()
+    vi.mocked(Math.random).mockReturnValue(0)
+    early.cable.open()
+    early.sockets[0].drop()
+    vi.advanceTimersByTime(CABLE_REOPEN_MS / 2 - 1)
+    expect(early.sockets).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(early.sockets).toHaveLength(2)
+
+    const late = setup()
+    vi.mocked(Math.random).mockReturnValue(0.99)
+    late.cable.open()
+    late.sockets[0].drop()
+    vi.advanceTimersByTime(CABLE_REOPEN_MS)
+    expect(late.sockets).toHaveLength(1)
+    vi.advanceTimersByTime(CABLE_REOPEN_MS / 2)
+    expect(late.sockets).toHaveLength(2)
   })
 
   it('waits longer before each socket that follows one the server never confirmed', () => {
