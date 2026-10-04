@@ -1342,10 +1342,10 @@ describe('PresetBrowser and ChainBrowser', () => {
         make={<p data-testid="make-row">New preset</p>}
       />,
     )
-    // Search, what narrows the list, then the row that adds to it, then the list.
-    expect(
-      order(presets.container, ['patch-filter', 'preset-scope', 'preset-jump', 'make-row', 'patch-error', 'preset-list']),
-    ).toEqual(['patch-filter', 'preset-scope', 'preset-jump', 'make-row', 'patch-error', 'preset-list'])
+    // Search, what narrows the list, then the row that adds to it, then the list. What went wrong stands
+    // under the list, over its foot: it comes and goes with a press, and no row moves from under the pointer for it.
+    const parts = ['patch-filter', 'preset-scope', 'preset-jump', 'make-row', 'preset-list', 'patch-error', 'preset-footer']
+    expect(order(presets.container, parts)).toEqual(parts)
     presets.unmount()
 
     const chains = render(

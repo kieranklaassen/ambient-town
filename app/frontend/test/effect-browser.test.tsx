@@ -325,6 +325,78 @@ describe('EffectBrowser', () => {
     expect(screen.queryByTestId('patch-error')).toBeNull()
   })
 
+  it('takes a double press as the row its first press was on, wherever the second lands', () => {
+    // With Preview on, as the page starts: a press on a row is heard too.
+    const { onAdd, onPreview } = draw({ previewMode: true, onPreviewModeChange: vi.fn() })
+    const echo = within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick')
+    const other = within(rowOf(effectRowId('phaser'))!).getByTestId('effect-pick')
+    // On another row, as when the rows moved under the pointer after the first press.
+    fireEvent.click(echo, { detail: 1 })
+    fireEvent.click(other, { detail: 2 })
+    fireEvent.doubleClick(other, { detail: 2 })
+    expect(onAdd).toHaveBeenCalledTimes(1)
+    expect(onAdd).toHaveBeenLastCalledWith({ deviceId: 'tape-echo' })
+    // The other row was not pressed: it is neither picked nor heard.
+    expect(rowOf(effectRowId('phaser'))!.hasAttribute('data-picked')).toBe(false)
+    expect(rowOf(effectRowId('tape-echo'))!.hasAttribute('data-picked')).toBe(true)
+    expect(onPreview).toHaveBeenCalledTimes(1)
+
+    // On the foot, which the first press opens over the last rows in sight: its cell is not pressed either.
+    fireEvent.click(echo, { detail: 1 })
+    const audition = screen.getByTestId('effect-audition')
+    fireEvent.click(audition, { detail: 2 })
+    fireEvent.doubleClick(audition, { detail: 2 })
+    expect(onAdd).toHaveBeenCalledTimes(2)
+    expect(onAdd).toHaveBeenLastCalledWith({ deviceId: 'tape-echo' })
+    expect(onPreview).toHaveBeenCalledTimes(2)
+
+    // On the row itself, as ever: added once.
+    fireEvent.click(other, { detail: 1 })
+    fireEvent.click(other, { detail: 2 })
+    fireEvent.doubleClick(other, { detail: 2 })
+    expect(onAdd).toHaveBeenCalledTimes(3)
+    expect(onAdd).toHaveBeenLastCalledWith({ deviceId: 'phaser' })
+  })
+
+  it('takes two presses with a press of something else between them as no double press of a row', () => {
+    const { onAdd } = draw()
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick'), { detail: 1 })
+    // The foot's own cell, pressed twice: it starts and stops what is heard.
+    const audition = screen.getByTestId('effect-audition')
+    fireEvent.click(audition, { detail: 1 })
+    fireEvent.click(audition, { detail: 2 })
+    fireEvent.doubleClick(audition, { detail: 2 })
+    expect(onAdd).not.toHaveBeenCalled()
+    // A click with no count (a key on the row's name, a script) starts none: the double click is the row's it is on.
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick'))
+    fireEvent.doubleClick(within(rowOf(effectRowId('phaser'))!).getByTestId('effect-pick'))
+    expect(onAdd).toHaveBeenCalledTimes(1)
+    expect(onAdd).toHaveBeenLastCalledWith({ deviceId: 'phaser' })
+  })
+
+  it('says what cannot be previewed under the list, where no row moves for it, and still adds on the double press', () => {
+    const plugin = { id: 'vst3:far-room', name: 'Far Room', category: 'plugin', params: {} } as unknown as DeviceDescriptor
+    const registry = {
+      list: () => [TAPE_ECHO, plugin],
+      get: (id: string) => [TAPE_ECHO, plugin].find((device) => device.id === id),
+      onChange: () => () => {},
+    } as unknown as DeviceRegistry
+    const { onAdd } = draw({ registry, previewMode: true, onPreviewModeChange: vi.fn() })
+    const pick = within(rowOf(effectRowId('vst3:far-room'))!).getByTestId('effect-pick')
+    // With Preview on, the first press of the two asks to hear it, and the line comes up.
+    fireEvent.click(pick, { detail: 1 })
+    const line = screen.getByTestId('patch-error')
+    const list = screen.getByTestId('effect-list')
+    expect(list.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(line.compareDocumentPosition(screen.getByTestId('effect-footer')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The second press lands on the line, over a row at the list's end: the effect is added all the same.
+    fireEvent.click(line, { detail: 2 })
+    fireEvent.doubleClick(line, { detail: 2 })
+    expect(onAdd).toHaveBeenCalledTimes(1)
+    expect(onAdd).toHaveBeenLastCalledWith({ deviceId: 'vst3:far-room' })
+    expect(screen.queryByTestId('patch-error')).toBeNull()
+  })
+
   it('marks the effects that are on the channel now, and aims at the channel picked in Onto', () => {
     const { onChannelChange } = draw({ channel: 'master', onChannel: ['tape-echo'] })
     expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-where').textContent).toBe('on Master')

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
 
 import { matchRanges } from './pick-search'
 
@@ -490,10 +490,22 @@ export function MoreRow({ count, where, onShowAll, testId }: MoreRowProps) {
   )
 }
 
-/** The foot of a list: what the picked row is, under a rule, with its action last. */
-export function ListFooter({ children, testId, infoTitle, info }: { children: ReactNode; testId?: string; infoTitle: string; info: string }) {
+/** The foot of a list: what the picked row is, under a rule, with its action last. `press` is the list's `useDoublePress`, where it has one. */
+export function ListFooter({
+  children,
+  testId,
+  infoTitle,
+  info,
+  press,
+}: {
+  children: ReactNode
+  testId?: string
+  infoTitle: string
+  info: string
+  press?: DoublePressProps
+}) {
   return (
-    <div className="flex shrink-0 flex-col border-t border-al-rule bg-al-panel" data-testid={testId} {...infoProps(infoTitle, info)}>
+    <div className="flex shrink-0 flex-col border-t border-al-rule bg-al-panel" data-testid={testId} {...press} {...infoProps(infoTitle, info)}>
       {children}
     </div>
   )
@@ -516,6 +528,58 @@ export function FooterNote({ children }: { children: string }) {
       <span className="line-clamp-2">{children}</span>
     </p>
   )
+}
+
+/** What goes on everything the second press of a double press can land on: the list, and what stands around it. */
+export interface DoublePressProps {
+  onClickCapture: (event: MouseEvent<HTMLElement>) => void
+  onDoubleClickCapture: (event: MouseEvent<HTMLElement>) => void
+}
+
+/**
+ * A double press is the row's its first press was on. That press can change
+ * what stands under the pointer (the foot opens over the last rows, a line
+ * comes up above the list), so the second lands on another row or on no row
+ * at all: it is not a press of what it lands on, and what it uses is the row
+ * the two began on. A row's name reports its presses with `began`, with the
+ * count the browser gives a click (1 for a first press, 2 for the second of a
+ * double press); `props` go on the list and on what stands around it. A double
+ * click that no counted press came before (a script's) is left to the row.
+ */
+export function useDoublePress<T>(keyOf: (row: T) => string, onDouble: (row: T) => void) {
+  const first = useRef<T | null>(null)
+  const act = useRef(onDouble)
+  act.current = onDouble
+  const props: DoublePressProps = {
+    onClickCapture: (event) => {
+      const began = first.current
+      if (began === null) return
+      const name = (event.target as Element).closest('[data-row-name]')
+      if (event.detail === 2) {
+        // On the row it began on, the press is the row's own. Anywhere else it presses nothing.
+        if (name?.closest<HTMLElement>('[data-row-key]')?.dataset.rowKey === keyOf(began)) return
+        event.preventDefault()
+        event.stopPropagation()
+      } else if (name === null) {
+        // A press of something else: no double press of a row is under way.
+        first.current = null
+      }
+    },
+    onDoubleClickCapture: (event) => {
+      const began = first.current
+      if (began === null) return
+      first.current = null
+      event.stopPropagation()
+      act.current(began)
+    },
+  }
+  return {
+    /** A press on a row's name. */
+    began: (row: T, count: number) => {
+      if (count <= 1) first.current = count === 1 ? row : null
+    },
+    props,
+  }
 }
 
 interface ListKeysInput<T> {
