@@ -57,6 +57,7 @@ In Chain, effects are added and instruments chosen from two pickers that open up
 
 A piece is a whole number of bars long, sixteen to begin with and from 1 to 256 (`meta.length` in the score; `FIELD_BARS` and `LOOP_LENGTH_SEC` in `app/frontend/audio/tempo.ts` are what everything reads, where it is used). The loop, the ruler, a recording and an export all run to that end, and it is saved with the arrangement.
 
+- **A number is dragged**, as a number box in Ableton Live is: press on a fade, the level, Depth, the vibe's amount, the seed, the tempo, Bars, the export's passes and fades or a scene's dials and move up for more, down for less. Shift makes the drag finer and Esc puts the number back; a click types a value. A drag is one undo step, and Bars takes its length where the drag ends (`pages/live/number-drag.ts`; a new `<input type="number">` is dragged without asking).
 - **Bars**, among the piece's settings in the row over the field, is where the length is typed (Return sets it; the arrow keys step it, Shift by four bars). **×2** beside it duplicates the loop.
 - The **brace** along the top of the ruler is the loop: as long as the piece and lit while the loop is on (**Mod+L**). Its end drags to the bar, and held at the edge of the pane the drag scrolls on, so a piece can be made longer than what is in view. Every length a drag passes through is one undo step.
 - **Mod+Shift+D** (Duplicate Time in Live), and **Mod+D** while no stroke is selected, make the piece twice as long and paint every stroke again in the second half. Markers stay where they are.

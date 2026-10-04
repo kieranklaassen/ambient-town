@@ -4,6 +4,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { SEED_MAX, SEED_MIN, clampSeed } from '@/audio/passes'
 import { keyLine } from './info-keys'
+import { NUMBER_DRAG_INFO } from './number-drag'
 
 interface SeedControlProps {
   /** The piece's seed: what every chance in it is drawn from. */
@@ -50,7 +51,7 @@ export function SeedControl({ seed, onSeedChange, onNewSeed }: SeedControlProps)
           data-testid="seed-field"
           {...infoProps(
             'Seed',
-            `The number everything left to chance is drawn from: which passes a stroke sounds on, and how the chords drift. One seed always plays the same way; another is another take of the same piece. ${SEED_MIN} to ${SEED_MAX}, saved with the piece.`,
+            `The number everything left to chance is drawn from: which passes a stroke sounds on, and how the chords drift. One seed always plays the same way; another is another take of the same piece. ${SEED_MIN} to ${SEED_MAX}, saved with the piece. ${NUMBER_DRAG_INFO}`,
           )}
         />
       </label>

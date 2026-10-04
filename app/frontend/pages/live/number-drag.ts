@@ -18,9 +18,12 @@
  * A field tunes it with `data-drag-step` (what one step adds; the `step`
  * attribute, which the arrow keys use, where it is left out) and
  * `data-drag-px` (pixels of travel for a step). A field that is not a number
- * input asks for it with `data-number-drag` and `min`, `max`; one whose
- * typing is only set on Return takes the value from a `numberdrag` event
- * instead (`data-number-drag="event"`).
+ * input asks for it with `data-number-drag` and `min`, `max`.
+ *
+ * A field that was dragged was never entered, so when the drag ends it is
+ * told it was left (`focusout`, which React hears as a blur). A field that
+ * keeps what is typed until it is left, as Bars does, so shows the number
+ * moving and takes it where the hand lets go.
  */
 
 /** How far a press may move and still be a press, not a drag. */
@@ -36,10 +39,7 @@ const OPEN_PX_PER_STEP = 4
 
 /** The line a dragged number adds to what the info view says of it. */
 export const NUMBER_DRAG_INFO =
-  'Drag it up or down to change it, with Shift for finer travel; Esc while dragging puts it back. A click types a value.'
-
-/** The event a `data-number-drag="event"` field is told a dragged value by. */
-export const NUMBER_DRAG_EVENT = 'numberdrag'
+  'Drag it up or down to change it: Shift makes the drag finer, and Esc puts the number back. A click types a value.'
 
 export interface NumberRange {
   min: number
@@ -113,10 +113,6 @@ const setValue = typeof HTMLInputElement === 'undefined' ? undefined : Object.ge
 
 /** Tells the field its new value the way typing would, so its own handler takes it. */
 function hand(field: HTMLInputElement, value: number): void {
-  if (field.dataset.numberDrag === 'event') {
-    field.dispatchEvent(new CustomEvent<number>(NUMBER_DRAG_EVENT, { detail: value }))
-    return
-  }
   setValue?.call(field, String(value))
   field.dispatchEvent(new Event('input', { bubbles: true }))
 }
@@ -181,8 +177,7 @@ export function installNumberDrag(root: Document | HTMLElement, gestures?: Numbe
       tell(state)
       delete field.dataset.dragging
       page.documentElement.classList.remove('al-number-dragging')
-      // A field keeps what was last put into it as typed text until it is left. It was never
-      // entered, so it is told it was left: it shows its value again, not what the drag wrote.
+      // It was never entered, so it is told it was left: what it kept as typed text is let go or taken.
       if (page.activeElement !== field) field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
       gestures?.end()
     }
@@ -233,7 +228,8 @@ export function installNumberDrag(root: Document | HTMLElement, gestures?: Numbe
   }
 
   function onLost(event: PointerEvent) {
-    if (drag?.pointerId === event.pointerId && drag.dragging) finish()
+    // Without the pointer its lift would never be heard, and the next press would find this one open.
+    if (drag?.pointerId === event.pointerId) finish()
   }
 
   function onKey(event: KeyboardEvent) {
@@ -247,7 +243,9 @@ export function installNumberDrag(root: Document | HTMLElement, gestures?: Numbe
   function onDown(event: Event) {
     const press = event as PointerEvent
     const field = fieldOf(press.target)
-    if (!field || drag) return
+    if (!field) return
+    // A press whose lift was never heard is over now.
+    finish()
     if (press.pointerType === 'mouse' && press.button !== 0) return
     // Being typed in: a press places the caret and a drag selects, as in any field.
     if (page.activeElement === field) return
