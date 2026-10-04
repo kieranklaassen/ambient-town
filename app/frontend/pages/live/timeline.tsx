@@ -2628,11 +2628,14 @@ export default function Timeline({
                   )}
                   {pxPerSec > 0 &&
                     regions.map((region) => {
-                      // (The stroke in hand and the one under the pointer are always drawn: their handles measure them.)
+                      // (The stroke in hand and the one under the pointer are always drawn: their handles measure them.
+                      // So is the one that holds the pointer, which is not the selected one while a copy is carried
+                      // from it: put away, it would never hear the button come up, and the drag would never end.)
                       const leftPx = region.startSec * pxPerSec
                       const drawn =
                         region.id === selectedId ||
                         region.id === hover?.clipId ||
+                        region.id === clipDrag.strokeId() ||
                         leftPx < startToPx ||
                         (leftPx < drawnToPx && leftPx + strokeSize(region, pxPerSec, rowPx).width > drawnFromPx)
                       if (!drawn) return <StrokePlace key={region.id} clip={region} pxPerSec={pxPerSec} rowPx={rowPx} />

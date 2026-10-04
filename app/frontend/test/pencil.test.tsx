@@ -227,6 +227,7 @@ function Field({
           spies.onClipRemove(id)
           setRegions((list) => list.filter((item) => item.id !== id))
         }}
+        onClipCopy={(copy) => setRegions((list) => [...list, copy])}
         onErase={(id, fromSec, toSec) => {
           spies.onErase(id, fromSec, toSec)
           setRegions((list) => list.flatMap((item) => (item.id === id ? eraseSpan(item, fromSec, toSec) : [item])))
@@ -1351,6 +1352,43 @@ describe('A stroke held while the loop moves under it', () => {
     expect(secondAt(172)).toBeCloseTo(8.9, 1)
     expect(onField[0]).toMatchObject({ startSec: 4, durationSec: 5 })
     fireEvent.pointerUp(drawn(clip.id), { ...MOUSE, buttons: 0, clientX: 172, clientY: 90 })
+  })
+})
+
+describe('A stroke a copy is carried from, far out of the pane', () => {
+  const MOUSE = { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1 }
+  const CTRL = { ctrlKey: true }
+  const view = () => screen.getByTestId('timeline-view')
+  /** The pane is moved to `px` along the loop, and the field hears of it. */
+  function scrollTo(px: number) {
+    act(() => {
+      view().scrollLeft = px
+      fireEvent.scroll(view())
+    })
+  }
+
+  it('is still drawn, since it holds the pointer: the button coming up ends the drag', () => {
+    // Eight times in, the pane is 4 s of the loop, and a stroke two panes behind it is only a place on the field.
+    const clip = stroke({ startSec: 16, durationSec: 2, sourceDurationSec: 2 })
+    const { spies } = field({ pencil: false, initial: [clip], zoom: 8 })
+    scrollTo(3200)
+    const held = drawn(clip.id)
+    expect(held.dataset.outOfView).toBeUndefined()
+    // Taken hold of 1 s in, with the copy key: the copy is the stroke selected from here.
+    fireEvent.pointerDown(held, { ...MOUSE, ...CTRL, clientX: 200, clientY: 90 })
+    fireEvent.pointerMove(held, { ...MOUSE, ...CTRL, clientX: 300, clientY: 90 })
+    expect(onField).toHaveLength(2)
+    expect(screen.getByTestId('selected').textContent).toBe(onField[1].id)
+    // The loop is carried three panes along under the drag, and the copy with it.
+    scrollTo(5600)
+    fireEvent.pointerMove(held, { ...MOUSE, ...CTRL, clientX: 301, clientY: 90 })
+    expect(drawn(clip.id)).toBe(held)
+    expect(held.dataset.outOfView).toBeUndefined()
+    fireEvent.pointerUp(held, { ...MOUSE, ...CTRL, buttons: 0, clientX: 301, clientY: 90 })
+    expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
+    // The copy is under the pointer, 1 s of it before it, and the stroke where it stood.
+    expect(onField[0]).toMatchObject({ id: clip.id, startSec: 16 })
+    expect(onField[1]).toMatchObject({ startSec: 28.5, durationSec: 2 })
   })
 })
 
