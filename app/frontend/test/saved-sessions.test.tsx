@@ -2251,6 +2251,26 @@ describe('a session in a file and in the account, in the desktop app', () => {
     expect(page.sessions.newer).toBeNull()
   })
 
+  it('asks, and opens nothing, when the session here is changed while the newer save is on its way', async () => {
+    const { account, disk, page } = await kept()
+    await savedElsewhere(account)
+    // The person paints while the account's copy is being fetched.
+    const open = account.server.open.bind(account.server)
+    vi.spyOn(account.server, 'open').mockImplementationOnce(async (id) => {
+      page.arrangement.commit([stroke('a'), stroke('mine')], 'Paint')
+      return open(id)
+    })
+
+    let did: unknown
+    await act(async () => void (did = await page.sessions.sync({ pull: true })))
+    // What was painted meanwhile is still there, and which of the two stays is the person's to say.
+    expect(strokeIds(page.arrangement)).toEqual(['a', 'mine'])
+    expect(did).toBe('newer')
+    expect(page.sessions.newer).toMatchObject({ mine: true, theirs: { id: 1, revision: 1 } })
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: true, revision: 0 })
+    expect(await inFile(disk)).toEqual(['a'])
+  })
+
   it('leaves a new session started while the newer save is on its way, and asks nothing of it', async () => {
     const { account, page } = await kept()
     await savedElsewhere(account)

@@ -104,6 +104,8 @@ export interface NewerSave {
 const UNTITLED = 'Untitled'
 /** What a save says when the session it was asked of has left the field before it could be read. */
 const LEFT_BEFORE_SAVING = 'The session was not saved: another took its place on the field first.'
+/** What a newer save that was coming by itself is refused with, when the session here has been changed meanwhile. */
+const CHANGED_BEFORE_OPENING = 'The session here was changed before the newer save could take its place.'
 /** What an open says when another session has taken the field since it was asked for. */
 const LEFT_BEFORE_OPENING = 'The session was not opened: another took its place on the field first.'
 /** No sound is silent: one list, so that saying so again changes nothing. */
@@ -518,7 +520,8 @@ export function useSavedSessions({
   )
 
   const open = useCallback(
-    async (id: number) => {
+    // `lost` is asked just before the field is taken, by an open nobody pressed for: true leaves the field alone.
+    async (id: number, lost?: () => boolean) => {
       const target = requireServer()
       const field = fieldRef.current
       return asking('opening', async () => {
@@ -544,6 +547,7 @@ export function useSavedSessions({
         const score = unpackSession({ ...saved, ...brought }, made, brought.moved)
         // Another session took the field while this one was fetched: the later one stays, with what was done on it.
         if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_OPENING)
+        if (lost?.()) throw new Error(CHANGED_BEFORE_OPENING)
         swapRef.current(score)
         fieldRef.current += 1
         setNewer(null)
@@ -767,10 +771,10 @@ export function useSavedSessions({
    * came, so the two are in step again.
    */
   const pull = useCallback(
-    async (id: number, onto: SessionLink | null = null) => {
+    async (id: number, onto: SessionLink | null = null, lost?: () => boolean) => {
       const before = linkRef.current
       const kept = onto ?? (before?.id === id ? before : null)
-      const opened = await open(id)
+      const opened = await open(id, lost)
       if (!kept || kept.file === null || !files) return
       const { file } = kept
       // Still on its file, which has yet to be given what was opened: should
@@ -841,7 +845,8 @@ export function useSavedSessions({
         return 'newer'
       }
       try {
-        await pull(theirs.id)
+        // Nothing here would be lost as this is decided. A change made while the save is on its way would be.
+        await pull(theirs.id, null, () => linkRef.current?.edited === true)
         return 'pulled'
       } catch {
         const now = linkRef.current
@@ -849,8 +854,8 @@ export function useSavedSessions({
         if (!now || now.id !== theirs.id) return null
         // It is on the field and its file could not be written: the session shows as changed, and Save writes it.
         if (now.revision !== null && now.revision >= theirs.revision) return 'pulled'
-        // It could not take the field's place right now: the person is asked instead.
-        setNewer({ theirs, mine })
+        // It could not take the field's place right now, or the session here has changed since: the person is asked instead.
+        setNewer({ theirs, mine: now.edited || now.behind })
         return 'newer'
       }
     },
