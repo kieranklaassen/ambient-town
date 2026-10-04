@@ -96,11 +96,19 @@ interface GroupHeaderProps {
   info?: string
 }
 
-/** A group's header: its name, how many rows it holds, and a click to fold it. */
+/**
+ * A group's header: its name, how many rows it holds, and a click to fold it.
+ * It stays at the top of the list while its rows scroll under it, and says so
+ * (`data-pinned-head`): a list that holds one brings a row into view the
+ * header's height short of its top (`.al-list` in the stylesheet), so a row
+ * the arrow keys land on going up shows below the header, not under it, and
+ * the first row of a group shows with its header.
+ */
 export function GroupHeader({ label, count, open, onToggle, testId, info }: GroupHeaderProps) {
   return (
     <div
       className="sticky top-0 z-10 flex h-5 items-stretch border-b border-al-border bg-al-panel text-[10px] text-al-muted"
+      data-pinned-head=""
       {...infoProps(
         'Group',
         infoText(
@@ -602,8 +610,13 @@ interface ListKeysInput<T> {
   keyOf: (row: T) => string
   /** The key of the row the arrows start from: the picked one. */
   current: string | null
-  /** Up or down landed on a row: pick it, as a click on it does. */
+  /** Up or down landed on a row, or a page key did: pick it, as a click on it does. */
   onMove: (row: T) => void
+  /**
+   * End, in a list that draws its rows a part at a time: has the rest drawn,
+   * and gives the last row there is. Left out, End lands on the last of `rows`.
+   */
+  onEnd?: () => T | undefined
   /** Space: stop what sounds, or start the row's preview. No row when the list is empty: there is still something to stop. */
   onToggle: (row: T | undefined) => void
   /**
@@ -617,30 +630,44 @@ interface ListKeysInput<T> {
   /**
    * Left or right on the picked row, for a list whose rows hold rows of their
    * own: true when the key was used (a row opened or folded, or the pick moved
-   * to the row above). False, and left out, the key is not the list's.
+   * to the row above). Given, the two keys are the list's whenever it has the
+   * keys: a press with nothing to open or fold does nothing, and goes no
+   * further. Left out, they are not the list's.
    */
   onSide?: (row: T | undefined, side: 'left' | 'right') => boolean
 }
 
+/** How many rows a page key moves where the list cannot be measured: it is not laid out. */
+const ROWS_A_PAGE = 10
+
 /**
  * A list's own keys while it has the focus: up and down walk the rows, each
- * picked as it is landed on (so with Preview on it is heard), Space starts and
- * stops the picked row's preview, Return puts the picked row to use. A
- * click anywhere in the list gives it the focus, and `focus` gives it from
- * outside (the search field, a cell of the footer). The keys it takes stop
- * here: Space elsewhere is the transport's, and the arrows nudge a stroke.
+ * picked as it is landed on (so with Preview on it is heard), Page Up and
+ * Page Down do the same a page of rows at a time, Home and End go to the
+ * first row and the last, Space starts and stops the picked row's preview,
+ * Return puts the picked row to use. A click anywhere in the list gives it
+ * the focus, and `focus` gives it from outside (the search field, a cell of
+ * the footer). The keys it takes stop here: Space elsewhere is the
+ * transport's, the arrows nudge a stroke, and Home is the playhead's.
  */
-export function useListKeys<T>({ container, rows, keyOf, current, onMove, onToggle, onEnter, onSide }: ListKeysInput<T>) {
+export function useListKeys<T>({ container, rows, keyOf, current, onMove, onEnd, onToggle, onEnter, onSide }: ListKeysInput<T>) {
+  const rowElement = (key: string) =>
+    [...(container.current?.querySelectorAll<HTMLElement>('[data-row-key]') ?? [])].find((element) => element.dataset.rowKey === key)
   // Only a move by key brings the row into view: a click is already on it.
   const moved = useRef(false)
   useEffect(() => {
     if (!moved.current || current === null) return
     moved.current = false
-    const row = [...(container.current?.querySelectorAll<HTMLElement>('[data-row-key]') ?? [])].find(
-      (element) => element.dataset.rowKey === current,
-    )
-    row?.scrollIntoView?.({ block: 'nearest' })
+    rowElement(current)?.scrollIntoView?.({ block: 'nearest' })
   }, [container, current])
+
+  /** A page of rows: as many as fit in the list's height, less one, so a page on still shows the row it began on. */
+  function rowsAPage(): number {
+    const list = container.current
+    const row = (current === null ? undefined : rowElement(current)) ?? list?.querySelector<HTMLElement>('[data-row-key]')
+    const fit = list && row ? Math.floor(list.clientHeight / row.offsetHeight) : NaN
+    return Number.isFinite(fit) && fit > 0 ? Math.max(fit - 1, 1) : ROWS_A_PAGE
+  }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     // With a modifier the key is someone else's: Shift+Space is still the transport's.
@@ -664,11 +691,29 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onTogg
       if (next < 0 || next >= rows.length) return
       moved.current = true
       onMove(rows[next])
-    } else if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft') && onSide) {
-      // Only where the list has a use for it: otherwise the key is whoever's it was.
-      if (!onSide(rows[at], event.key === 'ArrowRight' ? 'right' : 'left')) return
+    } else if (event.key === 'PageDown' || event.key === 'PageUp' || event.key === 'Home' || event.key === 'End') {
+      // Left alone, Page Up, Page Down and End scroll the list away from the picked row without moving it, and Home goes on to the page and puts the playhead at the start.
       take()
+      const last = event.key === 'End' ? onEnd?.() : undefined
+      if (rows.length === 0) return
+      const down = event.key === 'PageDown'
+      const to =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? rows.length - 1
+            : at < 0
+              ? (down ? 0 : rows.length - 1)
+              : Math.min(Math.max(at + (down ? rowsAPage() : -rowsAPage()), 0), rows.length - 1)
+      const row = last ?? rows[to]
+      // On that row already, at the top or the end: nothing is picked again.
+      if (keyOf(row) === current) return
       moved.current = true
+      onMove(row)
+    } else if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft') && onSide) {
+      // A list that opens and folds rows with these two keeps them: a press too many, on a row with nothing to open, nudges no stroke behind it.
+      take()
+      if (onSide(rows[at], event.key === 'ArrowRight' ? 'right' : 'left')) moved.current = true
     } else if (event.key === ' ' && onControl) {
       // The cell's own Space, and only that: it does not go on to start the transport.
       event.stopPropagation()
@@ -697,5 +742,16 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onTogg
     },
     /** Hands the list the keys from outside it. */
     focus,
+    /**
+     * Hands the list the keys from the search field over it, with the row they
+     * start from in sight: the picked row where the search left it on show,
+     * else the row the list picks next, its best match.
+     */
+    into: () => {
+      focus()
+      const row = current === null ? undefined : rowElement(current)
+      if (row) row.scrollIntoView?.({ block: 'nearest' })
+      else moved.current = true
+    },
   }
 }

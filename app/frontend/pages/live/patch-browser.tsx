@@ -599,6 +599,8 @@ export default function PatchBrowser<T extends Patch>({
     }
     return counts
   }, [shown])
+  // The list is one whose rows hold rows of their own, whatever of them shows now.
+  const nests = useMemo(() => groups.some((group) => group.rows.some((row) => row.under !== undefined)), [groups])
   const total = rows.length + made.length
   const picked = useMemo(() => {
     for (const group of groups) {
@@ -667,7 +669,7 @@ export default function PatchBrowser<T extends Patch>({
         const entries = open ? standing.slice(0, room) : []
         room -= entries.length
         if (open || !reached) held += standing.length - entries.length
-        return { group, inside, open, reached, entries }
+        return { group, inside, standing, open, reached, entries }
       })
   // The rows as they stand on screen, for the arrow keys: a folded group's are passed over, and so is what is not drawn yet.
   const walkable = flat ? shown.slice(0, drawn) : sections.flatMap((section) => section.entries)
@@ -698,6 +700,12 @@ export default function PatchBrowser<T extends Patch>({
     keyOf: (entry: Entry<T>) => entry.row.patch.id,
     current: pickedId,
     onMove: (entry) => pick(entry.row.patch),
+    // End is the last row there is, drawn yet or not: what waits is drawn first, so the row is there to be shown.
+    onEnd: () => {
+      if (waiting > 0) drawMore(shown.length)
+      const all = flat ? shown : sections.flatMap((section) => (section.open ? section.standing : []))
+      return all[all.length - 1]
+    },
     onToggle: (entry) => {
       if (!enabled) return
       // Whatever sounds is stopped, the picked row or one started from its play cell; in silence the picked row plays.
@@ -714,7 +722,8 @@ export default function PatchBrowser<T extends Patch>({
       load(patch)
     },
     // Right opens the picked row's own rows; Left folds them, and from one of them goes back to the row they stand under.
-    onSide: (entry, side) => {
+    // A list none of whose rows holds rows has no use for the two keys: there they nudge a stroke, as anywhere.
+    onSide: !nests ? undefined : (entry, side) => {
       if (!nesting || !entry) return false
       const { patch, under: parent } = entry.row
       const open = unfolded.has(patch.id)
@@ -734,7 +743,7 @@ export default function PatchBrowser<T extends Patch>({
   })
   // From the search field into the list: the keys are the list's, on the picked row where the search left it in, else on the best match.
   function intoList() {
-    listKeys.focus()
+    listKeys.into()
     if (walkable.length > 0 && !walkable.some((entry) => entry.row.patch.id === pickedId)) pick(walkable[0].row.patch)
   }
 
@@ -767,9 +776,11 @@ export default function PatchBrowser<T extends Patch>({
     },
     toggleFold: (patch) => toggleUnder(patch.id),
     drag: (patch, dataTransfer) => {
-      // What is carried is what is picked: the footer says what it is while it is on its way.
-      setPickedId(patch.id)
       onDragRow?.(patch, dataTransfer)
+      // What is carried is what is picked: the footer says what it is while it is on its way. Picked once
+      // the carry is under way, not as it begins: with nothing picked yet the foot opens over the last rows
+      // in sight, and a browser calls off a carry whose row is no longer under the pointer as it starts.
+      setTimeout(() => setPickedId(patch.id), 0)
     },
   }
 

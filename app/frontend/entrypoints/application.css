@@ -2067,6 +2067,14 @@
     container-type: inline-size;
   }
 
+  /* A group's head stays at the top of its list and is one row high: where a
+     list holds one, a row brought into view stops that far short of the top,
+     below the head and not under it. A list with no head leaves no gap. */
+  .al-list:has([data-pinned-head]),
+  .al-pick__list:has([data-pinned-head]) {
+    scroll-padding-block-start: 20px;
+  }
+
   /* The list has the keys: up and down pick, Space plays. An accent line
      along its top says so, after a click as much as after Tab. */
   .al-list:focus {

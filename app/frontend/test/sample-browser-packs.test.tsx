@@ -12,7 +12,7 @@
 // a page, and `entrypoints/` files are Vite entries.
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import type { ComponentProps } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { SoundKind } from '@kieranklaassen/live-mix'
@@ -244,6 +244,167 @@ describe('a pack’s sounds in the list', () => {
     choose(ATTIC.id)
     fireEvent.keyDown(screen.getByTestId('sample-keys'), { key: 'ArrowDown' })
     expect(props.onPickBrush).toHaveBeenLastCalledWith(OF_ATTIC[0])
+  })
+})
+
+/** The pane with the brush kept as the page keeps it: a pick makes the row the brush. */
+function Painting(props: Props) {
+  const [brush, setBrush] = useState(props.brushSampleId)
+  return <SampleBrowser {...props} brushSampleId={brush} onPickBrush={(sample) => { props.onPickBrush(sample); setBrush(sample.id) }} />
+}
+
+/** Draws that pane and notes each row the list asks the browser to bring into view. */
+function painting(overrides: Partial<Props> = {}) {
+  const shown: (string | undefined)[] = []
+  const before = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = function (this: HTMLElement) {
+    shown.push(this.dataset.rowKey)
+  }
+  const props = propsOf(overrides)
+  render(<Painting {...props} />)
+  return { props, shown, restore: () => { Element.prototype.scrollIntoView = before } }
+}
+
+describe('a list that was scrolled', () => {
+  it('goes back to its top when the search, the kind or the chip changes what it shows', () => {
+    show()
+    const list = screen.getByTestId('sample-keys')
+    const scrolled = () => {
+      list.scrollTop = 4575
+      expect(list.scrollTop).toBe(4575)
+    }
+    scrolled()
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'quay' } })
+    expect(list.scrollTop).toBe(0)
+    scrolled()
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: '' } })
+    expect(list.scrollTop).toBe(0)
+    scrolled()
+    fireEvent.click(screen.getByTestId('sample-kind-pad'))
+    expect(list.scrollTop).toBe(0)
+    fireEvent.click(screen.getByTestId('sample-kind-pad'))
+    // A star alone changes no list: it stays where it was scrolled to.
+    scrolled()
+    fireEvent.click(within(rows()[0]).getByTestId('sample-star'))
+    expect(list.scrollTop).toBe(4575)
+    fireEvent.click(screen.getByTestId('sample-scope-starred'))
+    expect(list.scrollTop).toBe(0)
+  })
+
+  it('shows the best match when Return in the search makes it the brush', () => {
+    // The brush is a match too, but far down among them, where no row is drawn yet.
+    const { props, shown, restore } = painting({ brushSampleId: OF_HARBOUR[300].id })
+    try {
+      const search = screen.getByTestId('sample-filter')
+      fireEvent.change(search, { target: { value: 'quay' } })
+      expect(rows()).toHaveLength(ROWS_AT_A_TIME)
+      fireEvent.keyDown(search, { key: 'Enter' })
+      expect(document.activeElement).toBe(screen.getByTestId('sample-keys'))
+      expect(props.onPickBrush).toHaveBeenCalledExactlyOnceWith(OF_HARBOUR[0])
+      expect(shown).toEqual([String(OF_HARBOUR[0].id)])
+    } finally {
+      restore()
+    }
+  })
+
+  it('shows the brush when Return in the search finds it among the matches and picks nothing', () => {
+    const { props, shown, restore } = painting({ brushSampleId: OF_HARBOUR[150].id })
+    try {
+      const search = screen.getByTestId('sample-filter')
+      fireEvent.change(search, { target: { value: 'quay' } })
+      fireEvent.keyDown(search, { key: 'Enter' })
+      expect(props.onPickBrush).not.toHaveBeenCalled()
+      expect(shown).toEqual([String(OF_HARBOUR[150].id)])
+    } finally {
+      restore()
+    }
+  })
+})
+
+describe('the page keys in a list drawn a part at a time', () => {
+  it('End draws the rows that waited and makes the last one there is the brush, in sight', () => {
+    const { props, shown, restore } = painting()
+    try {
+      const list = screen.getByTestId('sample-keys')
+      expect(rows()).toHaveLength(ROWS_AT_A_TIME)
+      expect(fireEvent.keyDown(list, { key: 'End' })).toBe(false)
+      expect(rows()).toHaveLength(EVERY.length)
+      expect(screen.queryByTestId('sample-rest')).toBeNull()
+      // The kinds stand in the order the list first names them: the last row is the bank's one melodic sound.
+      const last = BANK[4]
+      expect(rows()[EVERY.length - 1].getAttribute('aria-current')).toBe('true')
+      expect(props.onPickBrush).toHaveBeenCalledExactlyOnceWith(last)
+      expect(shown).toEqual([String(last.id)])
+    } finally {
+      restore()
+    }
+  })
+
+  it('End passes over a folded kind, and in a search goes to the last match', () => {
+    const { props, restore } = painting({ factorySamples: [...BANK, ...OF_ATTIC], soundPacks: [ATTIC] })
+    try {
+      const list = screen.getByTestId('sample-keys')
+      const heads = screen.getAllByTestId('sample-group')
+      fireEvent.click(heads[heads.length - 1])
+      fireEvent.keyDown(list, { key: 'End' })
+      expect(props.onPickBrush).toHaveBeenLastCalledWith(BANK[3])
+    } finally {
+      restore()
+      cleanup()
+    }
+    const found = painting()
+    try {
+      fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'quay' } })
+      fireEvent.keyDown(screen.getByTestId('sample-keys'), { key: 'End' })
+      expect(rows()).toHaveLength(HARBOUR.sounds)
+      expect(found.props.onPickBrush).toHaveBeenLastCalledWith(OF_HARBOUR[HARBOUR.sounds - 1])
+    } finally {
+      found.restore()
+    }
+  })
+
+  it('Page Down, Page Up and Home make the row they land on the brush, heard while Preview is on, and stay off the page', () => {
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    const { props, restore } = painting({ previewMode: true })
+    try {
+      const list = screen.getByTestId('sample-keys')
+      const drones = EVERY.filter((sample) => sample.kind === 'drone')
+      fireEvent.keyDown(list, { key: 'ArrowDown' })
+      fireEvent.keyDown(list, { key: 'PageDown' })
+      fireEvent.keyDown(list, { key: 'PageDown' })
+      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[20])
+      expect(props.onPlay).toHaveBeenLastCalledWith(drones[20])
+      fireEvent.keyDown(list, { key: 'PageUp' })
+      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[10])
+      expect(fireEvent.keyDown(list, { key: 'Home' })).toBe(false)
+      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[0])
+      expect(props.onPlay).toHaveBeenCalledTimes(5)
+      expect(page).not.toHaveBeenCalled()
+    } finally {
+      restore()
+      window.removeEventListener('keydown', page)
+    }
+  })
+
+  it('Page Down stops on the last row that is drawn where a page would pass it', () => {
+    const { props, restore } = painting()
+    try {
+      const list = screen.getByTestId('sample-keys')
+      const drones = EVERY.filter((sample) => sample.kind === 'drone')
+      // With no brush, Up starts at the foot of what is drawn.
+      fireEvent.keyDown(list, { key: 'ArrowUp' })
+      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[ROWS_AT_A_TIME - 1])
+      fireEvent.keyDown(list, { key: 'PageUp' })
+      for (let step = 0; step < 3; step++) fireEvent.keyDown(list, { key: 'ArrowDown' })
+      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[ROWS_AT_A_TIME - 8])
+      // Seven rows are left of a page of ten. The rest row is then next to the brush, in the view, and draws the next lot.
+      fireEvent.keyDown(list, { key: 'PageDown' })
+      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[ROWS_AT_A_TIME - 1])
+      expect(rows()).toHaveLength(ROWS_AT_A_TIME)
+    } finally {
+      restore()
+    }
   })
 })
 

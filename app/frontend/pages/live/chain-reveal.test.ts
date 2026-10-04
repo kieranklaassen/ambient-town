@@ -3,7 +3,7 @@
 import { renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { blocksToReveal, revealScroll, useRevealAdded, type Edit } from './chain-reveal'
+import { blockSwappedIn, blocksToReveal, revealScroll, useRevealAdded, type Edit } from './chain-reveal'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -32,6 +32,15 @@ describe('revealScroll', () => {
   it('puts a block wider than the bar at the bar’s left edge', () => {
     expect(revealScroll(240, 640, 700, 1400)).toBe(452)
     expect(revealScroll(240, 640, 100, 800)).toBe(-148)
+  })
+
+  it('puts a block wider than the bar at the bar’s right edge when it is shown by its end', () => {
+    // A phone's bar from 0 to 288 and a plate of 290: its last 272 px show, the tools among them.
+    expect(revealScroll(0, 288, 300, 590, true)).toBe(310)
+    expect(revealScroll(0, 288, -400, -110, true)).toBe(-390)
+    // A block that fits is shown the same either way.
+    expect(revealScroll(240, 1280, 1200, 1450, true)).toBe(178)
+    expect(revealScroll(240, 1280, 100, 350, true)).toBe(-148)
   })
 
   it('is nothing for a bar with no width: folded, or under the mix', () => {
@@ -75,6 +84,21 @@ describe('blocksToReveal', () => {
 
   it('is nothing for an order that more than one block changed', () => {
     expect(blocksToReveal(['a', 'b', 'c', 'd'], ['d', 'c', 'b', 'a'])).toEqual([])
+  })
+})
+
+describe('blockSwappedIn', () => {
+  it('is the block that took another\'s place, the ones after it drawn anew with it', () => {
+    expect(blockSwappedIn(['a', 'b', 'c'], ['a', 'x', 'c 2'])).toBe('x')
+    expect(blockSwappedIn(['a'], ['x'])).toBe('x')
+    expect(blockSwappedIn(['a', 'b', 'c'], ['x', 'b 2', 'c 2'])).toBe('x')
+  })
+
+  it('is none where more came than went, or fewer, or nothing came', () => {
+    expect(blockSwappedIn(['a', 'b'], ['a', 'b', 'c'])).toBeUndefined()
+    expect(blockSwappedIn(['a', 'b', 'c'], ['a', 'x'])).toBeUndefined()
+    expect(blockSwappedIn(['a', 'b'], ['b', 'a'])).toBeUndefined()
+    expect(blockSwappedIn(['a', 'b'], ['a', 'b'])).toBeUndefined()
   })
 })
 
@@ -193,6 +217,69 @@ describe('useRevealAdded', () => {
     await settle()
     // The new one, not the limiter after it.
     expect(bar.scrollLeft).toBe(278)
+  })
+
+  it('shows the effect a swap put in, or its undo put back, when it is out of sight', async () => {
+    // A swap takes the effect and all after it down, and puts them up again a moment later.
+    const { bar, chain, block, settle, edit } = setup()
+    const old = [block(-800, -510), block(-500, -210), block(300, 590)]
+    chain.append(...old)
+    await settle()
+    edit('device.replace')
+    old.forEach((item) => item.remove())
+    await settle()
+    chain.append(block(-800, -510), block(-500, -210), block(300, 590))
+    await settle()
+    // The first of them, where the swap was.
+    expect(bar.scrollLeft).toBe(-1048)
+  })
+
+  it('stays where it is for a swap that is in sight', async () => {
+    const { bar, chain, block, settle, edit } = setup()
+    const old = block(300, 590)
+    chain.append(old)
+    await settle()
+    bar.scrollLeft = 40
+    edit('device.replace')
+    old.remove()
+    await settle()
+    chain.append(block(300, 590))
+    await settle()
+    expect(bar.scrollLeft).toBe(40)
+  })
+
+  it('stays where it is when as many blocks come as went after an edit that is no swap', async () => {
+    // A chain loaded whole over one as long.
+    const { bar, chain, block, settle, edit } = setup()
+    const old = [block(-800, -510), block(300, 590)]
+    chain.append(...old)
+    await settle()
+    edit('chain.load')
+    old.forEach((item) => item.remove())
+    await settle()
+    chain.append(block(-800, -510), block(300, 590))
+    await settle()
+    expect(bar.scrollLeft).toBe(0)
+  })
+
+  it('shows a swap once: blocks that change places with nothing new after it are not the swap', async () => {
+    const { bar, chain, block, settle, edit } = setup()
+    const old = block(300, 590)
+    chain.append(old)
+    await settle()
+    edit('device.replace')
+    old.remove()
+    await settle()
+    const put = block(300, 590)
+    chain.append(put)
+    await settle()
+    // Another edit right after: a chain loaded whole over the one effect.
+    edit('chain.load')
+    put.remove()
+    await settle()
+    chain.append(block(-800, -510))
+    await settle()
+    expect(bar.scrollLeft).toBe(0)
   })
 
   it('shows an effect added while the chain was under the mix, when the chain is drawn again', async () => {
@@ -404,6 +491,37 @@ describe('useRevealAdded', () => {
     await settle()
     // The one a finger pressed, whole: 1590 to the bar's 1272.
     expect(bar.scrollLeft).toBe(318)
+  })
+
+  it('shows a moved plate that is in hand and wider than the bar by its end, where its tools are', async () => {
+    const { bar, chain, block, settle, resize, edit } = setup()
+    // A phone: the bar is 288 wide, a plate 290.
+    resize(0, 288)
+    const moved = block(0, 290)
+    const plate = document.createElement('div')
+    plate.className = 'lm-plate lm-plate--held'
+    moved.append(plate)
+    const other = block(300, 590)
+    chain.append(moved, other)
+    await settle()
+    edit()
+    // Moved later: it stands where the other one stood.
+    moved.getBoundingClientRect = () => rect(300, 590)
+    chain.append(moved)
+    await settle()
+    // Its right edge 8 px inside the bar's: 590 to 280.
+    expect(bar.scrollLeft).toBe(310)
+  })
+
+  it('shows an added block that is wider than the bar from its start', async () => {
+    const { bar, chain, block, settle, resize, edit } = setup()
+    resize(0, 288)
+    chain.append(block(0, 290))
+    await settle()
+    edit()
+    chain.append(block(300, 590))
+    await settle()
+    expect(bar.scrollLeft).toBe(292)
   })
 
   it('shows a block added while the bar had no width once the bar has one', async () => {

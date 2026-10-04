@@ -383,10 +383,10 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   const waiting = sections ? held : visible.length - walkable.length
   const rest = useRef<HTMLButtonElement>(null)
   useDrawAhead(list, rest, waiting > 0, drawn, drawMore)
-  // Another pack is another list: it starts from its top.
+  // Another pack, search, chip or kind is another list: it starts from its top.
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0
-  }, [soundPack])
+  }, [soundPack, filter, scope, narrowed])
   // The row whose play cell was pressed last, while the brush stays what it was: Return is for the sound being heard. Any pick of a brush lets it go.
   const [heardId, setHeardId] = useState<number | null>(null)
   useEffect(() => setHeardId(null), [brushSampleId, tab])
@@ -397,6 +397,8 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     current: brushSampleId === null ? null : String(brushSampleId),
     // Walking the list is not picking each one to paint with: Recent is left alone.
     onMove: (sample) => { onPickBrush(sample); if (previewMode && enabled) onPlay(sample) },
+    // End is the last row there is, drawn yet or not: what waits is drawn first, so the row is there to be shown.
+    onEnd: () => { if (waiting > 0) drawMore(visible.length); const all = sections ? sections.flatMap(({ group, open }) => (open ? group.rows : [])) : visible; return all[all.length - 1] },
     onToggle: (sample) => {
       if (!enabled) return
       // Whatever sounds is stopped, the brush or one started from its play cell; in silence the brush plays.
@@ -415,7 +417,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   })
   // From the search field into the list: the keys are the list's, on the brush where the search left it in, else on the best match.
   function intoList() {
-    listKeys.focus()
+    listKeys.into()
     const first = walkable[0]
     if (first && !walkable.some((sample) => sample.id === brushSampleId)) { onPickBrush(first); if (previewMode && enabled) onPlay(first) }
   }

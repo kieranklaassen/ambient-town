@@ -172,10 +172,10 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
   const position = `${onAt >= 0 ? onAt + 1 : '–'} of ${names.length}`
   const canPreview = preview !== null && effectCanPreview(device.id)
 
-  const at = Math.max(
-    0,
-    cursor === null ? rows.findIndex((row) => row.match) : rows.findIndex((row) => row.preset === cursor),
-  )
+  // The row Return acts on: the one the cursor was put on, else the first the search found. A search that
+  // found nothing leaves none: the presets stay listed, dimmed, and Up or Down puts the cursor on one.
+  const cursorAt = cursor === null ? -1 : rows.findIndex((row) => row.preset === cursor)
+  const at = cursorAt >= 0 ? cursorAt : rows.findIndex((row) => row.match)
   const target = rows[at] ?? null
   const rowId = (index: number) => `${panelId}-preset-${index}`
   const activeId = target ? rowId(at) : undefined
@@ -399,6 +399,8 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
           aria-label={`Presets of ${name}`}
           className="al-pick__list min-h-0 flex-1"
           data-testid={`${testId}-list`}
+          // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
+          tabIndex={-1}
           data-warm-list=""
           {...infoProps(
             'Presets',
@@ -557,7 +559,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
             className="flex min-w-0 items-center px-1.5 text-[9px] text-al-dim"
             {...infoProps(
               'Keys of the list',
-              'Up and Down move the cursor. Return loads the preset it is on and closes the list; with Shift held the list stays open, to try one after another. A letter typed anywhere goes to the search, Tab goes round the controls of the list, and Escape closes the list.',
+              'Up and Down move the cursor a row, Page Up and Page Down a page. Return loads the preset it is on and closes the list; with Shift held the list stays open, to try one after another. A letter typed anywhere goes to the search, Tab goes round the controls of the list, and Escape closes the list.',
             )}
           >
             <span className="truncate">Up and down move, return loads.</span>
@@ -581,7 +583,9 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                   ? target.preset === on?.name
                     ? `${name} is on ${target.preset} already, so there is nothing to load. Move the cursor to another preset.`
                     : `Puts the preset ${target.preset} on ${name}, every knob in one step, and closes the list.`
-                  : 'Nothing is listed, so there is nothing to load.',
+                  : rows.length > 0
+                    ? `The search found no preset of ${name}, so there is nothing to load. Up or Down puts the cursor on one of the dimmed rows.`
+                    : 'Nothing is listed, so there is nothing to load.',
                 target && target.preset !== on?.name && `${keysLine('Enter')} With Shift held the list stays open.`,
               ),
             )}

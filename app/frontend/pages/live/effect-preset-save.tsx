@@ -19,7 +19,8 @@ import { usePickPrefs } from './use-pick-prefs'
 
 // The save cell among a loaded effect's tools: the knobs as they stand, kept
 // under a name with the effect's own presets. It asks for the name in a small
-// panel above the bar and keeps the preset on Return.
+// panel above the bar and keeps the preset on Return. Where the browser does
+// not keep what was saved, the panel stays open to say so.
 
 const PANEL = { width: 300, height: 120 } as const
 
@@ -55,11 +56,18 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
   const fieldRef = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
+  // The name Return just saved under, until it is known whether the browser kept the preset.
+  const [justSaved, setJustSaved] = useState<string | null>(null)
 
   const effect = d.descriptor?.name ?? device.id
   const mine = useMemo(() => savedPresetsOf(saved.all, device.id), [saved.all, device.id])
 
   if (!saved.canSave) return null
+
+  // A preset the browser kept closes the panel. One it did not keep is there for
+  // this visit only: the panel stays to say so, until Return or Escape closes it.
+  if (justSaved !== null && saved.kept) close()
+  const unkept = justSaved !== null && !saved.kept ? justSaved : null
 
   const wanted = effectPresetName(name)
   const fault = effectPresetNameFault(d.descriptor, wanted)
@@ -67,6 +75,7 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
 
   function close() {
     setOpen(false)
+    setJustSaved(null)
   }
 
   function toggle() {
@@ -81,6 +90,11 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
   }
 
   function save() {
+    // The panel stayed open to say the preset is not kept: Return has only to close it.
+    if (unkept !== null) {
+      close()
+      return
+    }
     if (fault !== null) return
     // Every knob as it stands, so the preset is the same whatever the effect was on before.
     const captured = d.capturePreset(replaces?.name ?? wanted)
@@ -91,15 +105,20 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
       params: captured.params,
     })
     prefs.noteRecent(presetKey(device.id, captured.name))
-    close()
-    anchorRef.current?.focus()
+    // The note said already that this browser keeps nothing: there is no news to stay open for.
+    if (saved.kept) setJustSaved(captured.name)
+    else close()
   }
 
   const note =
-    fault ??
-    (replaces
-      ? `Puts these settings in the place of your preset ${replaces.name}.`
-      : `Keeps ${effect} as it is set now, with its presets: on its plate, in Add effect and in the browser's Effects.`)
+    unkept !== null
+      ? `${unkept} is saved, but this browser is not keeping what is made: it lasts until the page closes.`
+      : (fault ??
+        (replaces
+          ? `Puts these settings in the place of your preset ${replaces.name}.`
+          : `Keeps ${effect} as it is set now, with its presets: on its plate, in Add effect and in the browser's Effects.`))
+  // A name that is refused and a preset that is not kept are both said aloud, in the colour of a fault.
+  const alarming = unkept !== null || (fault !== null && wanted !== '')
 
   return (
     <>
@@ -111,14 +130,22 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        title={open ? 'Close without saving' : `Save ${effect} as it is set now, as a preset of your own`}
+        title={
+          unkept !== null
+            ? 'Close'
+            : open
+              ? 'Close without saving'
+              : `Save ${effect} as it is set now, as a preset of your own`
+        }
         onClick={toggle}
         data-testid={testId}
         {...infoProps(
           'Save preset',
-          open
-            ? `Closes the name field and saves nothing: ${effect} stays as it is.`
-            : `Keeps ${effect} as it is set now as a preset of your own: every knob where it stands, under a name you give it. It is listed with the presets ${effect} came with, on its plate, in the Add effect list and in the browser's Effects, and can be deleted there. It is kept in this browser, and a piece that uses it carries the knob values themselves, so the piece opens the same anywhere.`,
+          unkept !== null
+            ? `Closes the name field. ${unkept} is saved for this visit, and nothing more is saved.`
+            : open
+              ? `Closes the name field and saves nothing: ${effect} stays as it is.`
+              : `Keeps ${effect} as it is set now as a preset of your own: every knob where it stands, under a name you give it. It is listed with the presets ${effect} came with, on its plate, in the Add effect list and in the browser's Effects, and can be deleted there. It is kept in this browser, and a piece that uses it carries the knob values themselves, so the piece opens the same anywhere.`,
         )}
       >
         <SaveGlyph />
@@ -133,13 +160,18 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
         height={PANEL.height}
         align="end"
         searchRef={fieldRef}
-        onType={(char) => setName((current) => (current + char).slice(0, EFFECT_PRESET_NAME_MAX))}
+        onType={(char) => {
+          setName((current) => (current + char).slice(0, EFFECT_PRESET_NAME_MAX))
+          setJustSaved(null)
+        }}
         onMove={() => {}}
         onEnter={save}
         testId={`${testId}-panel`}
         info={infoProps(
           'Save preset',
-          `Names the preset ${effect} on ${channelLabel} is saved as. Return saves it, Escape or a press outside closes this and saves nothing.`,
+          unkept !== null
+            ? `${effect} on ${channelLabel} is saved as the preset ${unkept}, for this visit only: this browser is not keeping what is made. Return, Escape or a press outside closes this.`
+            : `Names the preset ${effect} on ${channelLabel} is saved as. Return saves it, Escape or a press outside closes this and saves nothing.`,
         )}
       >
         <div className="flex h-5 shrink-0 items-stretch border-b border-al-border bg-al-sunken">
@@ -151,7 +183,11 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
             type="text"
             value={name}
             maxLength={EFFECT_PRESET_NAME_MAX}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value)
+              // A name typed after a save is a name to save under again.
+              setJustSaved(null)
+            }}
             onFocus={(event) => event.target.select()}
             placeholder="Name of the preset"
             aria-label={`Name of the preset of ${effect}`}
@@ -169,45 +205,54 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
         </div>
         <p
           id={`${panelId}-note`}
-          role={fault !== null && wanted !== '' ? 'alert' : undefined}
-          className={`min-h-0 flex-1 overflow-hidden p-1.5 text-[10px] leading-4 ${fault !== null && wanted !== '' ? 'text-al-danger' : 'text-al-dim'}`}
+          role={alarming ? 'alert' : undefined}
+          className={`min-h-0 flex-1 overflow-hidden p-1.5 text-[10px] leading-4 ${alarming ? 'text-al-danger' : 'text-al-dim'}`}
           data-testid={`${testId}-note`}
           {...infoProps(
-            fault !== null ? 'Not saved yet' : 'What is saved',
-            fault !== null
-              ? `Why the preset cannot be saved under this name. ${fault}`
-              : `What Save does with the name in the field. ${note}${saved.kept ? '' : ' This browser is not keeping what is made, so the preset lasts until the page is closed.'}`,
+            unkept !== null ? 'Saved, not kept' : fault !== null ? 'Not saved yet' : 'What is saved',
+            unkept !== null
+              ? `${unkept} is saved and listed with the presets of ${effect}, but this browser is not keeping what is made, so the preset lasts until the page is closed. Return or Escape closes this.`
+              : fault !== null
+                ? `Why the preset cannot be saved under this name. ${fault}`
+                : `What Save does with the name in the field. ${note}${saved.kept ? '' : ' This browser is not keeping what is made, so the preset lasts until the page is closed.'}`,
           )}
         >
           {note}
-          {!saved.kept && fault === null && ' This browser is not keeping what is made: it lasts until the page closes.'}
+          {unkept === null &&
+            !saved.kept &&
+            fault === null &&
+            ' This browser is not keeping what is made: it lasts until the page closes.'}
         </p>
         <div className="al-pick__foot flex h-5 shrink-0 items-stretch justify-end border-t border-al-rule bg-al-panel">
           <ActionCell
             onClick={save}
-            disabled={fault !== null}
+            disabled={unkept === null && fault !== null}
             title={
-              fault !== null
-                ? fault
-                : replaces
-                  ? `Put these settings in the place of ${replaces.name} and close this`
-                  : `Save ${effect} as ${wanted} and close this`
+              unkept !== null
+                ? 'Close this'
+                : fault !== null
+                  ? fault
+                  : replaces
+                    ? `Put these settings in the place of ${replaces.name} and close this`
+                    : `Save ${effect} as ${wanted} and close this`
             }
             testId={`${testId}-action`}
             className="max-w-full"
             info={infoProps(
-              replaces ? 'Replace' : 'Save',
+              unkept !== null ? 'Close' : replaces ? 'Replace' : 'Save',
               infoText(
-                fault !== null
-                  ? `Held: ${fault}`
-                  : replaces
-                    ? `Puts ${effect} as it is set now in the place of your preset ${replaces.name}, and closes this.`
-                    : `Saves ${effect} as it is set now as the preset ${wanted}, and closes this.`,
-                fault === null && keysLine('Enter'),
+                unkept !== null
+                  ? `Closes this. ${unkept} is saved for this visit: the browser did not keep it.`
+                  : fault !== null
+                    ? `Held: ${fault}`
+                    : replaces
+                      ? `Puts ${effect} as it is set now in the place of your preset ${replaces.name}, and closes this.`
+                      : `Saves ${effect} as it is set now as the preset ${wanted}, and closes this.`,
+                (unkept !== null || fault === null) && keysLine('Enter'),
               ),
             )}
           >
-            {fault !== null ? 'Not saved' : replaces ? `Replace ${replaces.name}` : `Save ${wanted}`}
+            {unkept !== null ? 'Close' : fault !== null ? 'Not saved' : replaces ? `Replace ${replaces.name}` : `Save ${wanted}`}
           </ActionCell>
         </div>
       </PickerPanel>

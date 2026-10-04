@@ -437,6 +437,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
           'In a browser list: the row above or below, heard while Preview is on. There Space plays or stops it, and Enter loads a preset or a chain and lays a sample across the whole piece',
         own: true,
       },
+      {
+        keys: 'Page Up / Page Down / Home / End',
+        description:
+          'In a browser list: a page of rows up or down, the first row or the last, picked as ↑ and ↓ pick. Home there leaves the playhead where it is',
+      },
       { keys: 'Mod+,', description: 'Open the settings' },
       { keys: '?', description: 'Show or hide the info view: what the control under the pointer does' },
       { keys: 'Mod+/', description: 'Show keyboard shortcuts', own: true },
