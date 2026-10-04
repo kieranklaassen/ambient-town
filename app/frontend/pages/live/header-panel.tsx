@@ -10,6 +10,8 @@ import { createPortal } from 'react-dom'
 
 import type { InfoProps } from '@kieranklaassen/live-mix/react'
 
+import { panelBlock, panelLift } from './settings-menu'
+
 interface HeaderPanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -40,6 +42,8 @@ interface Anchor {
   host: HTMLElement
   top: number
   left: number
+  /** For a cell of the status bar: how far from the foot of the screen the panel starts. It hangs over the bar. */
+  lift: number | null
 }
 
 /** The panel's left edge under a cell, kept on screen. */
@@ -54,10 +58,11 @@ export function panelLeft(
 }
 
 /**
- * A cell of the header and the panel that hangs under it. The header clips
- * what hangs out of it, so the panel is rendered into the themed shell beside
- * it, where the scheme's colours still reach. A press anywhere else, or
- * Escape, closes it, and the focus goes back to the cell.
+ * A cell of the header and the panel that hangs under it; from a cell of the
+ * status bar at the foot the panel opens upward. A bar clips what hangs out
+ * of it, so the panel is rendered into the themed shell beside it, where the
+ * scheme's colours still reach. A press anywhere else, or Escape, closes it,
+ * and the focus goes back to the cell.
  */
 export default function HeaderPanel({
   open,
@@ -100,6 +105,7 @@ export default function HeaderPanel({
           document.documentElement.clientWidth,
           align,
         ),
+        lift: panelLift(bar, document.documentElement.clientHeight),
       })
     }
     place()
@@ -169,15 +175,8 @@ export default function HeaderPanel({
             role="dialog"
             aria-label={name}
             className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
-            // No taller than the screen under the bar, no wider than the screen: what does not fit scrolls inside it.
-            style={{
-              top: anchor.top,
-              left: anchor.left,
-              width,
-              maxWidth: '100vw',
-              maxHeight: `calc(100dvh - ${anchor.top}px)`,
-              overflowY: 'auto',
-            }}
+            // No taller than the screen under the bar (or over it), no wider than the screen: what does not fit scrolls inside it.
+            style={{ left: anchor.left, width, ...panelBlock(anchor) }}
             onKeyDown={handleKeyDown}
             data-testid={`${testId}-panel`}
           >

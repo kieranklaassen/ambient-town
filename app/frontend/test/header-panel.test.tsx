@@ -1,0 +1,70 @@
+// @vitest-environment jsdom
+//
+// A cell of a bar and the panel it opens: under the top bar, and over the
+// status bar at the foot, which has no room under it.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import HeaderPanel from '@/pages/live/header-panel'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+/** A window 1280 by 800, with the bar's one row at `top`. */
+function windowWithBarAt(top: number) {
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1280)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(800)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const cell = this.tagName === 'BUTTON'
+    return new DOMRect(cell ? 1040 : 0, top, cell ? 40 : 1280, 20)
+  })
+}
+
+function Bar({ panels }: { panels?: 'up' }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <main data-lm-theme="graphite" data-testid="shell">
+      <div data-panels={panels}>
+        <div className="al-bar">
+          <HeaderPanel open={open} onOpenChange={setOpen} label="Cell" name="Panel" width={300} align="right" testId="cell">
+            <button type="button">In the panel</button>
+          </HeaderPanel>
+        </div>
+      </div>
+    </main>
+  )
+}
+
+describe('HeaderPanel', () => {
+  it('hangs its panel under a cell of the top bar, right edges together', () => {
+    windowWithBarAt(0)
+    render(<Bar />)
+    fireEvent.click(screen.getByTestId('cell'))
+    const panel = screen.getByTestId('cell-panel')
+    // In the shell, not in the bar, which clips what hangs out of it.
+    expect(panel.parentElement).toBe(screen.getByTestId('shell'))
+    expect(panel.style.top).toBe('20px')
+    expect(panel.style.bottom).toBe('')
+    expect(panel.style.left).toBe('780px')
+    expect(panel.style.maxHeight).toBe('calc(100dvh - 20px)')
+  })
+
+  it('opens upward from a cell of the status bar at the foot', () => {
+    windowWithBarAt(780)
+    render(<Bar panels="up" />)
+    fireEvent.click(screen.getByTestId('cell'))
+    const panel = screen.getByTestId('cell-panel')
+    // Its foot is on the bar's top, and it is no taller than the screen over the bar.
+    expect(panel.style.bottom).toBe('20px')
+    expect(panel.style.top).toBe('')
+    expect(panel.style.left).toBe('780px')
+    expect(panel.style.maxHeight).toBe('calc(100dvh - 20px)')
+  })
+})

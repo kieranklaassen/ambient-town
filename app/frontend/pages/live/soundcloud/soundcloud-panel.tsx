@@ -794,7 +794,7 @@ export default function SoundcloudPanel({
   )
 }
 
-/** What the header says of a stage while the panel is shut. */
+/** What the top bar says of a stage while the panel is shut. */
 function noteOf(stage: UploadStage): { text: string; info: string; error?: boolean } | null {
   switch (stage.kind) {
     case 'idle':
@@ -805,29 +805,29 @@ function noteOf(stage: UploadStage): { text: string; info: string; error?: boole
       const words = stageWords(stage)
       return {
         text: `Upload: ${words.charAt(0).toLowerCase()}${words.slice(1)}`,
-        info: 'Where the upload to SoundCloud is. It carries on with the panel shut; Upload in this bar opens it.',
+        info: 'Where the upload to SoundCloud is. It carries on with the panel shut; Upload, in the status bar or in the menu on a small screen, opens it.',
       }
     }
     case 'clipped':
       return {
         text: `Clips by ${clipsBy(stage.overDb)}: open Upload to send it anyway`,
-        info: 'The file for the upload is over full scale, so nothing was sent. Upload in this bar opens the panel, to send it as it is; or lower the master and upload again.',
+        info: 'The file for the upload is over full scale, so nothing was sent. Upload, in the status bar or in the menu on a small screen, opens the panel, to send it as it is; or lower the master and upload again.',
       }
     case 'done':
       return {
         text: 'Uploaded: open Upload for the link',
-        info: 'The piece is on SoundCloud. Upload in this bar opens the panel, with the link to the track.',
+        info: 'The piece is on SoundCloud. Upload, in the status bar or in the menu on a small screen, opens the panel, with the link to the track.',
       }
     case 'failed':
       return {
         text: stage.error,
-        info: 'Why the upload to SoundCloud stopped. Upload in this bar opens the panel, to try again.',
+        info: 'Why the upload to SoundCloud stopped. Upload, in the status bar or in the menu on a small screen, opens the panel, to try again.',
         error: true,
       }
     case 'interrupted':
       return {
         text: 'Cut off: check SoundCloud before sending again',
-        info: 'The upload was cut off after the audio had left for SoundCloud, so the track may or may not be there. Look on SoundCloud first; Upload in this bar opens the panel, to send it again.',
+        info: 'The upload was cut off after the audio had left for SoundCloud, so the track may or may not be there. Look on SoundCloud first; Upload, in the status bar or in the menu on a small screen, opens the panel, to send it again.',
       }
   }
 }

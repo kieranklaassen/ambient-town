@@ -756,7 +756,7 @@ describe('SoundCloud in the parity matrix', () => {
   it('has a row for what each control of the Upload panel does', () => {
     const wheres = rows.map((row) => row.where).join('\n')
     for (const control of [
-      'Header, Upload',
+      'Status bar, Upload',
       'Another',
       'Download cover',
       'Title, Description and Tags',

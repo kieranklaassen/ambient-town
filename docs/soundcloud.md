@@ -1,6 +1,6 @@
 # Upload to SoundCloud
 
-**Upload** in the header, beside Export, puts the piece on the field onto your own SoundCloud account: it sends a file you exported, or renders the piece as the Export panel is set, with a cover and text made from the piece, and gives the track's link back. The track is private unless you switch the panel to Public for that upload, and it is never offered for download.
+**Upload** in the status bar (in the top bar's menu on a small screen) puts the piece on the field onto your own SoundCloud account: it sends a file you exported, or renders the piece as the Export panel is set, with a cover and text made from the piece, and gives the track's link back. The track is private unless you switch the panel to Public for that upload, and it is never offered for download.
 
 Nothing in this work was ever sent to the real SoundCloud. It was built from SoundCloud's published API description and tested against a stand-in (`test/support/fake_soundcloud.rb`). What to look at on the first real upload is at the end.
 

@@ -1,4 +1,4 @@
-// What the header's CPU and memory meter reads, and where each figure comes
+// What the top bar's CPU and memory meter reads, and where each figure comes
 // from. A page is told little about the machine it runs on, and what it is
 // told differs by where it runs, so every figure here is either measured or
 // null; nothing is guessed.

@@ -517,7 +517,6 @@ describe('Ambient Town desktop', { skip }, () => {
       { timeout: 20000 },
     )
     const meter = page.getByTestId('performance-meter')
-    assert.match(await page.getByTestId('performance-ram').textContent(), /^\d+(\.\d)?[MG]$/)
 
     const megabyte = 1024 * 1024
     const metrics = await page.evaluate(() => globalThis.ambientLiveDesktop.metrics())
@@ -529,6 +528,11 @@ describe('Ambient Town desktop', { skip }, () => {
     await meter.click()
     const panel = page.getByTestId('performance-panel')
     assert.match(await panel.getByTestId('performance-load').textContent(), /^Load\d/)
+    // The top bar's cell is the load alone: what the app holds is in the panel.
+    assert.match(
+      await panel.getByTestId('performance-app-memory').textContent(),
+      /^App, as the system sees it\d+(\.\d)? [MG]B$/,
+    )
     // Electron's Chromium counts the moments the output ran dry.
     assert.match(await panel.getByTestId('performance-dropouts').textContent(), /^Dropouts\d/)
     // The plug-in is listed by its name, with the engine's own devices: from

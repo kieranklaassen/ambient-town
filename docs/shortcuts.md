@@ -58,7 +58,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 
 As in Live, the letters do one of two jobs, and **M** switches between them:
 
-- **On** (the Computer keys cell in the Keys chain is lit): the home row and the row above play the instrument, and Z and X shift the octave.
+- **On** (the keyboard cell in the top bar, left of **Key**, is lit): the home row and the row above play the instrument, and Z and X shift the octave.
 - **Off**: those letters are shortcuts. That is where **A** (automate), **S** (solo) and **W** (whole loop) are, since each of them is a note while the keyboard is on.
 
 **B**, **M** and **R** are no note keys, so they work either way. So does **Shift+F**, full screen and focus mode: a bare **F** is a note while the keyboard is on (F3) and the same key as Shift+F while it is off. The switch is on when the app is first opened, because the keys have played the instrument since the app began; it is kept in the browser like the colour scheme. (Live opens with it off.)
