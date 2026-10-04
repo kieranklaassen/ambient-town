@@ -275,13 +275,16 @@ export function soundsWithoutFile(
  * What an earlier save of the session says of sounds that cannot be read
  * now: `before` is that save's `files`. A sound is known again by its number
  * and its name together, since another machine's save may have given the
- * number to a sound of its own.
+ * number to a sound of its own; one the score has no name for (a cue's sound,
+ * on no stroke) by its number alone.
  */
 export function savedBefore(missing: readonly SoundToCarry[], before: readonly unknown[]): SavedSoundFile[] {
   return missing.flatMap((sound) => {
     const entry = before.find(
       (saved): saved is SavedSoundFile =>
-        isSavedSoundFile(saved) && saved.sampleId === sound.sampleId && saved.name === sound.name,
+        isSavedSoundFile(saved) &&
+        saved.sampleId === sound.sampleId &&
+        (sound.name === null || saved.name === sound.name),
     )
     return entry ? [entry] : []
   })
