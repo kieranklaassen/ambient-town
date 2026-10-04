@@ -328,6 +328,9 @@ describe('EffectBrowser', () => {
   it('marks the effects that are on the channel now, and aims at the channel picked in Onto', () => {
     const { onChannelChange } = draw({ channel: 'master', onChannel: ['tape-echo'] })
     expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-where').textContent).toBe('on Master')
+    // Beside the channel, the count of its presets gives way whole where both do not fit; a row that is on no channel has no such line.
+    expect(rowOf(effectRowId('tape-echo'))!.querySelector('.al-row__line--yields')).not.toBeNull()
+    expect(screen.getAllByTestId('effect-row').filter((row) => row.querySelector('.al-row__line--yields'))).toHaveLength(1)
     expect(screen.getByTestId('effect-target').getAttribute('data-channel')).toBe('master')
     fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick'))
     expect(screen.getByTestId('effect-load').textContent).toBe('Add to Master')
