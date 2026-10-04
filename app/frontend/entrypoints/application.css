@@ -1839,7 +1839,7 @@
     line-height: 20px;
     resize: none;
     scrollbar-width: thin;
-    scrollbar-color: var(--lm-hairline) transparent;
+    scrollbar-color: var(--lm-dim) transparent;
   }
 
   /* How much of an upload the server has: a thin bar in the accent, on the sunken ground. */
@@ -1946,10 +1946,18 @@
     margin: 0 -1px -1px 0;
   }
 
+  /* A kind's name is never cut short: a cell is as wide as its words, and
+     the cells of a row share out what is left of it. The last row shares it
+     with the space after it, so one cell left over is not the whole row. */
   .al-kinds {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     margin: 0 -1px -1px 0;
+  }
+
+  .al-kinds::after {
+    flex: 1 0 0;
+    content: '';
   }
 
   .al-chip,
@@ -1968,8 +1976,18 @@
   }
 
   .al-kind {
+    flex: 1 0 auto;
     justify-content: space-between;
+    min-inline-size: 44px;
+    max-inline-size: calc(100% + 1px);
     padding: 0 5px;
+  }
+
+  /* Room for three figures whatever the count, so a search that thins the
+     kinds out does not move the cells about while it is typed. */
+  .al-kind__count {
+    min-inline-size: 3ch;
+    text-align: end;
   }
 
   /* A star not yet given is dim; given, it is the accent. */
@@ -2044,6 +2062,17 @@
   }
 }
 
+/*
+  On a row that is raised or tinted (the one under the pointer, the cursor's,
+  the instrument whose presets show, what is loaded) the dim ink is too near
+  its ground in the dark themes: what stands beside the name is in the muted
+  ink there. Unlayered, so it holds over the `text-al-dim` utility on the same
+  element.
+*/
+.al-pick__row:is(:hover, .al-pick__row--cursor, .al-pick__row--shown, .bg-al-accent-soft) .text-al-dim {
+  color: var(--lm-muted);
+}
+
 /* Unlayered, so it holds over a `flex` utility on the same element. */
 @container (max-width: 179px) {
   .al-list__aside {
@@ -2108,7 +2137,8 @@
     overflow-x: hidden;
     overflow-y: auto;
     scrollbar-width: thin;
-    scrollbar-color: var(--lm-hairline) transparent;
+    /* The dim ink, as every list of the shell: a hairline is made to be nearly the ground. */
+    scrollbar-color: var(--lm-dim) transparent;
   }
 
   .al-pick__row {
@@ -2123,14 +2153,20 @@
   }
 
   .al-pick__row:hover {
-    background: color-mix(in srgb, var(--lm-raised) 50%, transparent);
+    background: var(--lm-raised);
   }
 
-  /* The row return acts on. */
+  /*
+    The row return acts on. It wears the ring the focus has everywhere else
+    in the shell: a raised ground alone is next to the panel's in the light
+    themes, and a line down its side is what a loaded row has. An outline,
+    so that a row that is loaded as well keeps its own line.
+  */
   .al-pick__row--cursor,
   .al-pick__row--cursor:hover {
+    outline: 1px solid var(--lm-accent);
+    outline-offset: -1px;
     background: var(--lm-raised);
-    box-shadow: inset 2px 0 0 var(--lm-accent);
   }
 
   /* The instrument whose presets show while the cursor is among them. */
@@ -2223,14 +2259,16 @@
     font-size: 9px;
   }
 
+  /* Switched on, as a toggle is anywhere in the shell: a tint of the accent and the text ink. */
   .al-pick-chip--on,
   .al-pick-chip--on:hover:not(:disabled) {
-    background: var(--lm-accent);
-    color: var(--lm-bg);
+    background: color-mix(in srgb, var(--lm-accent) 26%, transparent);
+    color: var(--lm-text);
+    box-shadow: inset 0 1px 2px var(--lm-shade-in);
   }
 
   .al-pick-chip--on .al-pick-chip__count {
-    color: inherit;
+    color: var(--lm-muted);
   }
 
   /* The star that leads a row: an outline until the row is starred. */
@@ -4165,7 +4203,7 @@
   /* A scene's settings keep their width: what does not fit beside them is a scroll to the side away. */
   overflow-x: auto;
   scrollbar-width: thin;
-  scrollbar-color: var(--lm-hairline) transparent;
+  scrollbar-color: var(--lm-dim) transparent;
   background: var(--lm-bar);
 }
 
@@ -4201,7 +4239,7 @@
   flex: 1 0 220px;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: var(--lm-hairline) transparent;
+  scrollbar-color: var(--lm-dim) transparent;
 }
 
 .al-deck__label {
@@ -4240,7 +4278,7 @@
   min-block-size: 0;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: var(--lm-hairline) transparent;
+  scrollbar-color: var(--lm-dim) transparent;
 }
 
 .al-deck__grid--two {

@@ -40,13 +40,17 @@ interface PickerPlaceInput {
   align: 'start' | 'end'
 }
 
+/** A window narrower than this is a phone's: a panel fills its width, and the panel's own columns give way under the same width. */
+export const PICKER_PHONE_WIDTH = 480
+
 /**
  * The panel's place above the bar: lined up with its cell and kept whole
  * inside the window. Where the bar leaves less room above it than the panel
  * is tall, the panel starts at the window's top and covers part of the bar.
  */
 export function pickerPlace({ anchor, barTop, size, viewport, align }: PickerPlaceInput): PickerPlace {
-  const width = Math.min(size.width, viewport.width)
+  // On a phone every panel is as wide as the window, the narrow ones too: none hangs off its cell with a strip of the page beside it.
+  const width = viewport.width < PICKER_PHONE_WIDTH ? viewport.width : Math.min(size.width, viewport.width)
   const height = Math.min(size.height, viewport.height)
   const wanted = align === 'end' ? anchor.right - width : anchor.left
   return {

@@ -2,7 +2,7 @@
 // drag carries, and where in the chain it would land. The chain itself draws
 // the marker in the gap (the kit's, the one a carry inside the chain shows).
 
-import type { DragEvent as ReactDragEvent } from 'react'
+import { useEffect, type DragEvent as ReactDragEvent, type RefObject } from 'react'
 
 export const EFFECT_DRAG_MIME = 'application/x-ambient-effect'
 
@@ -62,4 +62,72 @@ export function readEffectDragData(dataTransfer: DataTransfer): EffectDragPayloa
 export function carriesEffect(event: DragEvent | ReactDragEvent): boolean {
   const types = event.dataTransfer?.types
   return types !== undefined && Array.from(types).includes(EFFECT_DRAG_MIME)
+}
+
+/** How near an edge of the bar a carried effect starts the chain scrolling, and how far it goes in a frame at the edge itself. */
+const EDGE_REACH = 56
+const EDGE_FASTEST = 16
+
+/**
+ * How far a chain scrolls in a frame with a carried effect at `x`, between
+ * the `left` and `right` edge of the bar that shows it: nothing in the
+ * middle, more the nearer an edge, and to the left as a negative.
+ */
+export function edgeScrollStep(x: number, left: number, right: number): number {
+  // A bar too narrow for two reaches and a middle keeps a third of itself as the middle.
+  const reach = Math.min(EDGE_REACH, (right - left) / 3)
+  if (!(reach > 0)) return 0
+  if (x > right - reach) return Math.ceil(EDGE_FASTEST * Math.min(1, (x - (right - reach)) / reach))
+  if (x < left + reach) return -Math.ceil(EDGE_FASTEST * Math.min(1, (left + reach - x) / reach))
+  return 0
+}
+
+/** A drag that stops sending `dragover` for this long has left the window or ended without a word. */
+const EDGE_QUIET_MS = 300
+
+/**
+ * A chain wider than the bar scrolls under an effect carried to the bar's
+ * edge, so a place that is out of sight can be dropped on. The scrolling is
+ * a frame loop on the element itself, not state: nothing renders for it.
+ */
+export function useEdgeScroll(scroller: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const bar = scroller.current
+    if (!bar) return
+    let step = 0
+    let frame = 0
+    let heard = 0
+    const tick = () => {
+      frame = 0
+      if (step === 0 || performance.now() - heard > EDGE_QUIET_MS) return
+      bar.scrollLeft += step
+      frame = requestAnimationFrame(tick)
+    }
+    const over = (event: DragEvent) => {
+      if (!carriesEffect(event)) return
+      const box = bar.getBoundingClientRect()
+      step = edgeScrollStep(event.clientX, box.left, box.right)
+      heard = performance.now()
+      if (step !== 0 && frame === 0) frame = requestAnimationFrame(tick)
+    }
+    const leave = (event: DragEvent) => {
+      // Leaving one block of the chain for the next is not leaving the bar.
+      if (event.relatedTarget instanceof Node && bar.contains(event.relatedTarget)) return
+      step = 0
+    }
+    const stop = () => {
+      step = 0
+    }
+    bar.addEventListener('dragover', over)
+    bar.addEventListener('dragleave', leave)
+    bar.addEventListener('drop', stop)
+    window.addEventListener('dragend', stop, true)
+    return () => {
+      bar.removeEventListener('dragover', over)
+      bar.removeEventListener('dragleave', leave)
+      bar.removeEventListener('drop', stop)
+      window.removeEventListener('dragend', stop, true)
+      if (frame !== 0) cancelAnimationFrame(frame)
+    }
+  }, [scroller])
 }
