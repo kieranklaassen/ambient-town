@@ -3314,7 +3314,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
     stopAuditions()
     for (const stroke of laid) ensureSound(stroke.sampleId, stroke.name, stroke.url)
-    // Each takes a variant with the ones before it counted, so two of one sound do not take the same one.
+    // Each takes a variant with the ones before it counted: the one made ready goes to one stroke, and two of one sound share what the piece has.
     const thrown = laid.reduce<SampleRegion[]>(
       (strokes, stroke) => [...strokes, varied(stroke, strokes)],
       [...arrangement.strokes],

@@ -190,6 +190,20 @@ describe('the variant a stroke laid now plays', () => {
     expect(variantForStroke(laid, pad.id, prepared, here(), AT(25))).toBeUndefined()
   })
 
+  it('gives the one made ready to the first of several strokes laid at once, and shares the others out', () => {
+    // A throw of the hand: each stroke is asked for with the ones before it, and nothing new is made ready in between.
+    const [a, b] = [1, 2].map((seed) => variantSampleId(pad.sound, seed, AT(25)))
+    const laid = [stroke(pad, a), stroke(pad, b), stroke(pad, b)]
+    const thrown = [...laid]
+    for (let n = 0; n < 4; n += 1) {
+      thrown.push(stroke(pad, variantForStroke(thrown, pad.id, prepared, here(prepared, a, b), AT(25))))
+    }
+    expect(thrown.slice(laid.length).map((each) => each.variant)).toEqual([prepared, a, prepared, a])
+    // With nothing else of the sound in the piece the one made ready is all there is: it is shared, not waited for.
+    const alone = [stroke(pad, variantForStroke([], pad.id, prepared, here(prepared), AT(25)))]
+    expect(variantForStroke(alone, pad.id, prepared, here(prepared), AT(25))).toBe(prepared)
+  })
+
   it('takes one at the setting Vary is at now before one at another', () => {
     const near = variantSampleId(pad.sound, 1, AT(25))
     const far = variantSampleId(pad.sound, 2, AT(80))
