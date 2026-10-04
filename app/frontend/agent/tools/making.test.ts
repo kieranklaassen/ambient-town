@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
-import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, isVariantSampleId } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
 import { renderJobKey } from '@/audio/render-jobs'
@@ -1088,6 +1088,43 @@ describe('a made sound deleted while a tool reads its length', () => {
     expect(host.sketches.snapshot.open.map((sketch) => sketch.id)).toEqual([drawn.id])
     expect(outcome.ok ? 'filled' : outcome.error).toBe(
       '"Two sines" was deleted or closed while it was read, so nothing was put on the field.',
+    )
+  })
+
+  it('paints no stroke of it either when it goes while the variant of another stroke of the call is rendered', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'create_sound', TWO_SINES)
+    await ok(host, 'set_brush', { vary: { touch: 30 } })
+    // The call paints the made sound and a factory sound, whose stroke plays a variant that is rendered first.
+    const factory = FACTORY_SAMPLES[0]
+    let rendering!: () => void
+    const reached = new Promise<void>((resolve) => (rendering = resolve))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const load = host.loadSample
+    host.loadSample = async (sampleId, url) => {
+      if (isVariantSampleId(sampleId)) {
+        rendering()
+        await held
+      }
+      return load(sampleId, url)
+    }
+    const painting = runTool(
+      host,
+      'add_strokes',
+      { strokes: [{ soundId: FIRST, startSec: 0 }, { soundId: factory.id, startSec: 8 }] },
+      'script',
+    )
+    await reached
+    await ok(host, 'delete_sound', { soundId: FIRST })
+    engine.forgetSample(FIRST)
+    release()
+
+    const outcome = await painting
+    expect(host.arrangement.strokes).toEqual([])
+    expect(host.arrangement.snapshot.sounds).toEqual([])
+    expect(outcome.ok ? 'painted' : outcome.error).toBe(
+      '"Two sines" was deleted or closed while it was read, so nothing was painted.',
     )
   })
 })
