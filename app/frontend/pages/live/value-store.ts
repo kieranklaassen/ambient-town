@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef } from 'react'
+import { useCallback, useLayoutEffect, useReducer, useRef, useSyncExternalStore } from 'react'
 
 // A value kept outside React, for what changes many times a second and is
 // shown in one small place: how far the timeline's pane is scrolled, what the
@@ -67,6 +67,22 @@ export function useValueSelector<T, S>(store: ReadableValue<T>, select: (value: 
     return store.subscribe(changed)
   }, [store])
   return value
+}
+
+/**
+ * As `useValueSelector`, for what must be on the page in the frame the value
+ * changed in: what is made only for the part of the loop the pane shows. A
+ * change told as a state change is rendered when React next gets a turn, and
+ * from a frame of the playhead or a scroll that is after the page was
+ * painted: a far jump showed one frame of a pane with nothing made for it.
+ * `useSyncExternalStore` renders it before the paint wherever the change came
+ * from. The price is the one named above: this render does not wait for what
+ * else changed in the same turn. Take it only where a frame late is seen.
+ */
+export function useValueSelectorAtOnce<T, S>(store: ReadableValue<T>, select: (value: T) => S): S {
+  const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store])
+  const selected = () => select(store.get())
+  return useSyncExternalStore(subscribe, selected, selected)
 }
 
 const whole = <T>(value: T) => value

@@ -4,7 +4,7 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { useLayoutEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createValueStore, useValue, useValueSelector } from './value-store'
+import { createValueStore, useValue, useValueSelector, useValueSelectorAtOnce } from './value-store'
 
 afterEach(cleanup)
 
@@ -125,5 +125,70 @@ describe('reading a value store in a component', () => {
     expect(hook.result.current).toBe(2)
     act(() => two.set(20))
     expect(hook.result.current).toBe(20)
+  })
+})
+
+describe('what must be on the page in the frame of the change', () => {
+  // A frame of the playhead and a scroll change the store with no React turn around them.
+  const outsideReact = async (change: () => void) => {
+    const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    react.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      change()
+      // The rest of the turn: what a frame runs before it paints.
+      await Promise.resolve()
+    } finally {
+      react.IS_REACT_ACT_ENVIRONMENT = true
+    }
+  }
+  const pageOf = (scrollPx: number) => Math.floor(scrollPx / 100)
+
+  it('is rendered before the turn is over, where the plain selector waits for React to get one', async () => {
+    const scroll = createValueStore(0)
+    const atOnce = renderHook(() => useValueSelectorAtOnce(scroll, pageOf))
+    const later = renderHook(() => useValueSelector(scroll, pageOf))
+
+    await outsideReact(() => scroll.set(4250))
+    expect(atOnce.result.current).toBe(42)
+    expect(later.result.current).toBe(0)
+
+    await act(async () => {})
+    expect(later.result.current).toBe(42)
+  })
+
+  it('renders again only when what was worked out changes, and by the way it is worked out now', () => {
+    const scroll = createValueStore(0)
+    let renders = 0
+    const hook = renderHook(
+      ({ pagePx }) => {
+        renders += 1
+        return useValueSelectorAtOnce(scroll, (scrollPx) => Math.floor(scrollPx / pagePx))
+      },
+      { initialProps: { pagePx: 100 } },
+    )
+    act(() => scroll.set(99))
+    expect(renders).toBe(1)
+    act(() => scroll.set(100))
+    expect(hook.result.current).toBe(1)
+    expect(renders).toBe(2)
+
+    hook.rerender({ pagePx: 50 })
+    expect(hook.result.current).toBe(2)
+    act(() => scroll.set(149))
+    expect(hook.result.current).toBe(2)
+    act(() => scroll.set(150))
+    expect(hook.result.current).toBe(3)
+  })
+
+  it('stops listening when the component goes', () => {
+    const scroll = createValueStore(0)
+    let renders = 0
+    const hook = renderHook(() => {
+      renders += 1
+      return useValueSelectorAtOnce(scroll, pageOf)
+    })
+    hook.unmount()
+    scroll.set(900)
+    expect(renders).toBe(1)
   })
 })
