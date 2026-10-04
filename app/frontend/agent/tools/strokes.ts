@@ -332,7 +332,7 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'add_strokes',
     title: 'Paint strokes',
-    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of bars (sixteen unless set_length changed it), loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke. A stroke of a factory sound plays a variant of it, as far from the sound as Vary says (set_brush, vary; 0 lays the sound itself): the result names the variant, which stays with the stroke.`,
+    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of bars (sixteen unless set_length changed it), loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke. A stroke of a factory sound plays a variant of it, as far from the sound in each kind as Vary says (set_brush, vary; all at 0 lays the sound itself): the result names the variant by its seed and amounts and says what it plays (plays: chordSteps along the scale, speed against the sound's, rests), and it stays with the stroke.`,
     area: 'strokes',
     input: object(
       {
