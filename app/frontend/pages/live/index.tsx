@@ -1877,17 +1877,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Outside it the hand is out of sight and costs nothing until it is dealt or thrown from Find, by a key or by an agent.
   const [handUsed, setHandUsed] = useState(false)
   const handAhead = focus.on || handUsed ? handState.ids.filter((id) => id !== null).join(' ') : ''
+  const aheadNow = () => soundsAhead(brushSample?.id ?? null, handAhead === '' ? [] : handAhead.split(' ').map(Number))
   useEffect(() => {
     if (!started) return
     preparedVariantsRef.current.clear()
-    for (const sampleId of soundsAhead(brushSample?.id ?? null, handAhead === '' ? [] : handAhead.split(' ').map(Number))) {
-      prepareVariant(sampleId)
-    }
+    for (const sampleId of aheadNow()) prepareVariant(sampleId)
     // The seed and the amounts decide which variant is next; the strokes are read when it is asked for.
   }, [started, brushSample?.id, vary, seed, handAhead])
 
   // The variants a piece's strokes play are loaded as its sounds are: a saved piece, an undo, a paste.
   const pieceVariantIds = [...pieceVariants.keys()].join(' ')
+  // Which variant is next follows from the ones the strokes play. When those change by another way than a stroke
+  // laid here (an undo, strokes removed, another piece opened), what was made ready is looked at again, so the
+  // next stroke takes what the piece as it stands would, and a piece that is full takes none.
+  useEffect(() => {
+    if (!started) return
+    // The brush and the hand too: a piece that was full made nothing ready, and may have room again.
+    for (const sampleId of new Set([...aheadNow(), ...preparedVariantsRef.current.keys()])) prepareVariant(sampleId)
+  }, [started, pieceVariantIds])
   useEffect(() => {
     if (!started) return
     for (const [variant, url] of pieceVariantsRef.current) {

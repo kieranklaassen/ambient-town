@@ -244,6 +244,10 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
   focus mode the hand costs nothing until it is dealt or thrown (from Find,
   by a key or by an agent); from then on it is made ready there too, so only
   a first throw made outside focus mode lays its sounds as they are listed.
+- **What is made ready follows the piece.** Which variant is next comes
+  from the ones the strokes play. When those change by an undo, strokes
+  removed or another piece opened, what was made ready is looked at again,
+  so the next stroke takes what the piece as it stands would.
 - **A piece holds a pool, not one for every stroke.** Eight of one sound at
   one setting of Vary and 48 in all; past that a new stroke shares the
   variant fewest strokes play.
