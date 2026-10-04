@@ -3804,7 +3804,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           data-testid="audio-error"
           {...infoProps(
             'Audio error',
-            'Why the audio engine did not start. Retry, to the right of this note, tries again.',
+            layout.menuBar
+              ? 'Why the audio engine did not start. Retry, in the Menu, tries again.'
+              : 'Why the audio engine did not start. Retry, to the right of this note, tries again.',
           )}
         >
           Audio did not start: {startError}
