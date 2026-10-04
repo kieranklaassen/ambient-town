@@ -187,6 +187,12 @@ describe('the cover as a scene', () => {
 
     expect(coverScene(piece(), look({ title: '  ' })).title.lines).toEqual([])
   })
+
+  it('does not cut a line of the title through the middle of an emoji', () => {
+    // A line is cut at 45 units: the emoji that begins there is left off whole, not drawn as half of one.
+    const title = `${'a'.repeat(44)}\u{1F327}\u{1F327}\u{1F327}`
+    expect(coverScene(piece(), look({ title })).title.lines).toEqual([`${'a'.repeat(44)}…`])
+  })
 })
 
 // The painter ----------------------------------------------------------------------
