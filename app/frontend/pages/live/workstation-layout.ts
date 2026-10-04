@@ -9,6 +9,8 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 export const WORKSTATION_CELL = 20
 
 export const MIN_BROWSER_COLS = 6
+/** As a pane beside the field the browser is no narrower than this: under it the words of its tabs lie over each other. */
+export const MIN_BROWSER_PANE_COLS = 11
 export const MIN_TIMELINE_COLS = 12
 export const MIN_AGENT_COLS = 12
 export const MIN_DEVICE_ROWS = 2
@@ -472,7 +474,7 @@ export function layoutWorkstation(
   const maxBrowserCols = narrow
     ? Math.max(MIN_BROWSER_COLS, Math.min(MAX_DRAWER_COLS, colCount - DRAWER_MARGIN_COLS))
     : colCount - MIN_TIMELINE_COLS - (docked ? MIN_AGENT_COLS : 0)
-  const browserCols = clamp(intent.browserCols, MIN_BROWSER_COLS, maxBrowserCols)
+  const browserCols = clamp(intent.browserCols, narrow ? MIN_BROWSER_COLS : MIN_BROWSER_PANE_COLS, maxBrowserCols)
   const paneCols = pane ? browserCols : 0
   const agentCols = docked
     ? clamp(intent.agentCols ?? 0, MIN_AGENT_COLS, colCount - MIN_TIMELINE_COLS - paneCols)

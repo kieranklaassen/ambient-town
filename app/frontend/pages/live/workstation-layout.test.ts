@@ -28,6 +28,8 @@ import {
   statusRowsFor,
   STRIP_VIEW_STORAGE_KEY,
   MIN_AGENT_COLS,
+  MIN_BROWSER_COLS,
+  MIN_BROWSER_PANE_COLS,
   WORKSTATION_CELL,
   agentPaneFits,
   barIsNarrow,
@@ -276,8 +278,8 @@ describe('layoutWorkstation', () => {
     expect({ ...shown, infoCols: 0 }).toEqual(layoutWorkstation(size, { browserCols: 12, deviceRows: 6 }))
     expect(layoutWorkstation(size, { browserCols: 30, deviceRows: 6, infoView: true }).infoCols).toBe(MAX_INFO_COLS)
     // A narrower browser takes the info view with it.
-    const slim = layoutWorkstation({ widthPx: 720, heightPx: 800, cellPx: 20 }, { browserCols: 8, deviceRows: 6, infoView: true })
-    expect(slim.infoCols).toBe(8)
+    const slim = layoutWorkstation({ widthPx: 720, heightPx: 800, cellPx: 20 }, { browserCols: 11, deviceRows: 6, infoView: true })
+    expect(slim.infoCols).toBe(11)
     // With the browser put away the corner keeps the browser's usual width,
     expect(layoutWorkstation(size, { browserCols: 30, deviceRows: 6, infoView: true, browser: false }).infoCols).toBe(
       DEFAULT_BROWSER_COLS,
@@ -294,6 +296,18 @@ describe('layoutWorkstation', () => {
     expect(layout.colCount).toBe(40)
     expect(layout.browserCols).toBe(28)
     expect(layout.timelineCol).toBe(29)
+  })
+
+  it('keeps the browser as a pane wide enough for the words of its tabs', () => {
+    const size = { widthPx: 1280, heightPx: 800, cellPx: 20 }
+    expect(layoutWorkstation(size, { browserCols: 1, deviceRows: 6 }).browserCols).toBe(MIN_BROWSER_PANE_COLS)
+    // A width asked for under the least (dragged, or from the agent) comes up to it, and the field has the rest.
+    const least = layoutWorkstation(size, { browserCols: 6, deviceRows: 6 })
+    expect(least).toMatchObject({ browserCols: 11, timelineCol: 12, timelineCols: 53 })
+    // A drawer lies over the field and keeps its own least.
+    expect(layoutWorkstation({ widthPx: 390, heightPx: 844, cellPx: 20 }, { browserCols: 1, deviceRows: 6 }).browserCols).toBe(
+      MIN_BROWSER_COLS,
+    )
   })
 
   it('clamps the device strip so the timeline keeps a minimum height', () => {

@@ -387,9 +387,15 @@
     z-index: 1;
   }
 
+  /* The ring lies inside the control's own edge: outside it, a pane or the window that clips there took a side of it. */
   .workstation-shell :focus-visible {
     outline: 1px solid var(--color-al-accent);
-    outline-offset: 1px;
+    outline-offset: -2px;
+  }
+
+  /* On a control that is lit the accent's ring would be lost in the fill: there it is the ink the control's words have. */
+  .workstation-shell :is(.al-cell--on, .al-chord--on, .al-pick-chip--on, .al-add[data-open] .al-add__cell, .al-strip--selected > .al-strip__name):focus-visible {
+    outline-color: currentColor;
   }
 
   .workstation-region {
@@ -404,7 +410,8 @@
   .workstation-region,
   .workstation-region * {
     scrollbar-width: thin;
-    scrollbar-color: var(--color-al-hairline) transparent;
+    /* The dim ink, not a hairline: a hairline is made to be nearly the ground, and a thumb has to be found on it. */
+    scrollbar-color: var(--color-al-dim) transparent;
   }
 }
 
@@ -2848,6 +2855,18 @@
   background-color: var(--lm-panel);
 }
 
+/*
+  The accent line of a list that has the keys, said again here: the block's
+  own shadow above is outside the layers and took it. It lies on the list's
+  top edge from outside, in the gap over it, where the head of the first
+  group, which stays at the top, cannot cover it.
+*/
+.al-browser > .al-list:focus {
+  box-shadow:
+    0 -1px 0 var(--lm-accent),
+    0 1px 2px var(--lm-shade);
+}
+
 .al-browser > .al-browser__group-end {
   margin-block-end: 4px;
   border-block-end-width: 0;
@@ -3366,7 +3385,8 @@
 */
 .al-hand {
   position: relative;
-  z-index: 1;
+  /* Over the field's playhead (10), so that does not cross what the bar says on its top edge. */
+  z-index: 11;
   display: flex;
   flex: none;
   flex-wrap: wrap;
@@ -3579,7 +3599,7 @@
     block-size: calc(40px + var(--al-foot-spare, 0px) - var(--al-foot-spare-half, 0px));
   }
 
-  .al-hand__acts > .al-cell:first-child {
+  .al-hand__acts > :first-child {
     margin-inline-start: 0;
   }
 
@@ -3748,9 +3768,10 @@
   color: var(--lm-text);
 }
 
+/* The notes and the tab keep their width: a long line gives way to them, so the tab is never pushed off a phone. */
 .al-hand__notes {
   display: flex;
-  flex: 0 1 auto;
+  flex: none;
   flex-direction: column;
   align-items: flex-end;
   min-inline-size: 0;
@@ -4832,7 +4853,7 @@
   margin: 0;
   padding: 0 8px;
   overflow: hidden;
-  color: var(--lm-dim);
+  color: var(--lm-muted);
   font-size: 10px;
   line-height: 11px;
 }
