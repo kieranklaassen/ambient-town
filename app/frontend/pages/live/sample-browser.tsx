@@ -302,7 +302,8 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   const found = useMemo(() => {
     const entries = activeList.map((sample) => {
       const described = describedById.get(sample.id)
-      const sampleKind = sampleInfo.get(sample.id)?.analysis?.kind ?? described?.kind
+      // The kind its row and its group show: what it was made as, before what is heard in it once it is read.
+      const sampleKind = described?.kind ?? sampleInfo.get(sample.id)?.analysis?.kind
       return { sample, name: sample.name, more: [sampleKind ? SOUND_KIND_LABELS[sampleKind] : '', described?.description ?? ''] }
     })
     return searchRows(entries, filter).map((entry) => entry.sample)
@@ -550,7 +551,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         )
       ) : tab === 'takes' ? (
         takesPersistent ? null : (
-          <p className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-danger" data-testid="takes-not-kept" {...infoProps('Takes not kept', 'The browser has refused the page its storage, or it is full, so takes are gone once the page closes. Save the ones you want as WAV files with the arrow on their rows.')}>This browser is not keeping takes: they last until the page closes.</p>
+          <p className="shrink-0 px-1.5 text-[10px] leading-5 text-al-danger shadow-[inset_0_-1px_0_var(--color-al-border)]" data-testid="takes-not-kept" {...infoProps('Takes not kept', 'The browser has refused the page its storage, or it is full, so takes are gone once the page closes. Save the ones you want as WAV files with the arrow on their rows.')}>This browser is not keeping takes: they last until the page closes.</p>
         )
       ) : tab === 'library' ? (
         <form onSubmit={upload} className="shrink-0 border-b border-al-border" data-testid="sample-upload-form" {...infoProps('Upload', 'Adds an audio file from this computer to your library: name it, choose the file, then press Upload. A red line under the row says why an upload was refused.')}>

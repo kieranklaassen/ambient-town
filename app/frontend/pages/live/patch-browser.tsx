@@ -409,7 +409,8 @@ function ListRow<T extends Patch>({
               <StepChips steps={steps} />
             </span>
           ) : (
-            detail && !steps && <span className="al-list__aside min-w-0 truncate text-[9px] text-al-dim">{detail}</span>
+            // On the loaded row's tint the dim ink is too faint to read: there it is the muted one, as a sample's length is.
+            detail && !steps && <span className={`al-list__aside min-w-0 truncate text-[9px] ${where ? 'text-al-muted' : 'text-al-dim'}`}>{detail}</span>
           )}
         </span>
         {/* The line of effects runs on under the star, which sits in the name's line. */}
@@ -835,7 +836,7 @@ export default function PatchBrowser<T extends Patch>({
       {head && <div className="al-browser__list-head shrink-0">{head}</div>}
       {error && (
         <p
-          className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-danger"
+          className="shrink-0 px-1.5 text-[10px] leading-5 text-al-danger shadow-[inset_0_-1px_0_var(--color-al-border)]"
           data-testid="patch-error"
           {...infoProps('Error', `What went wrong with the last load or preview of ${aNoun}. It clears on the next one.`)}
         >

@@ -564,7 +564,7 @@ function SilentPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: 
         {silent.map((sound, index) => (
           <li
             key={index}
-            className="border-b border-al-border px-1.5 text-[10px] leading-5 text-al-muted [overflow-wrap:anywhere]"
+            className="px-1.5 text-[10px] leading-5 text-al-muted shadow-[inset_0_-1px_0_var(--color-al-border)] [overflow-wrap:anywhere]"
           >
             <span className="text-al-danger">“{sound.name}”</span> {sound.why.replace(/\.$/, '')}.
           </li>

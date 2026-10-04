@@ -119,6 +119,7 @@ import {
   pinchZoom,
   rulerLabelPx,
   rulerMarks,
+  rulerMarksAround,
   rulerScale,
   scrollForAnchor,
   wheelZoom,
@@ -2923,12 +2924,13 @@ interface TimeMarksProps {
  * The times marked for the part of the loop in and beside the pane. A long
  * piece zoomed far in has thousands of marks: only those of the page the pane
  * is on and the one on either side are made, and they are made again when the
- * scroll crosses onto another page, not as it moves.
+ * scroll crosses onto another page, not as it moves. On the last pages the
+ * start of the loop is made too: that is where following lands next.
  */
 function useTimeMarks({ scroll, scale, loopSec, pxPerSec, panePx }: TimeMarksProps): number[] {
   const page = useValueSelector(scroll, (scrollPx) => (panePx > 0 ? Math.floor(scrollPx / panePx) : 0))
   if (!(panePx > 0) || !(pxPerSec > 0)) return rulerMarks(scale, loopSec)
-  return rulerMarks(scale, loopSec, ((page - 1) * panePx) / pxPerSec, ((page + 2) * panePx) / pxPerSec)
+  return rulerMarksAround(scale, loopSec, page, panePx / pxPerSec)
 }
 
 /**

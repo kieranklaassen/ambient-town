@@ -17,6 +17,7 @@ import {
   readStoredZoom,
   rulerLabelPx,
   rulerMarks,
+  rulerMarksAround,
   rulerScale,
   scrollForAnchor,
   stepZoom,
@@ -156,6 +157,26 @@ describe('zoom', () => {
     expect(rulerMarks(scale, 1536, -50, 11)).toEqual([0, 5, 10])
     expect(rulerMarks(scale, 1536, 1520, 5000)).toEqual([1520, 1525, 1530, 1535])
     expect(rulerMarks(scale, 1536, 2000, 3000)).toEqual([])
+  })
+
+  it('marks the page in view and the one on either side, and near the end of the loop its start too', () => {
+    // Four seconds, sixteen pages wide: a quarter of a second a page, a mark every twentieth.
+    const scale = { stepSec: 0.05, minorSec: 0.01, decimals: 2 }
+    const tenths = (from: number, count: number) => Array.from({ length: count }, (_, index) => Math.round((from + index * 0.05) * 1000) / 1000)
+    expect(rulerMarksAround(scale, 4, 0, 0.25)).toEqual(tenths(0, 10))
+    expect(rulerMarksAround(scale, 4, 6, 0.25)).toEqual(tenths(1.25, 15))
+    // A page short of where the stretch reaches the end: the start is not made yet.
+    expect(rulerMarksAround(scale, 4, 13, 0.25)).toEqual(tenths(3, 15))
+    // On the last two pages the loop is about to come round: the first two pages are there to land on.
+    expect(rulerMarksAround(scale, 4, 14, 0.25)).toEqual([...tenths(0, 10), ...tenths(3.25, 15)])
+    expect(rulerMarksAround(scale, 4, 15, 0.25)).toEqual([...tenths(0, 10), ...tenths(3.5, 10)])
+    // A piece three pages wide has all its marks from its last page, and none twice.
+    const three = rulerMarksAround(scale, 0.75, 2, 0.25)
+    expect(three).toEqual(tenths(0, 15))
+    expect(new Set(three).size).toBe(three.length)
+    // Two pages wide, or one: every mark, as before.
+    expect(rulerMarksAround(scale, 0.5, 1, 0.25)).toEqual(tenths(0, 10))
+    expect(rulerMarksAround(scale, 0.25, 0, 0.25)).toEqual(tenths(0, 5))
   })
 })
 
