@@ -48,7 +48,8 @@ export default function PaneSplitter({
         vertical
           ? // It is grabbed on six pixels and lit on the four against the gap, so the light is clear of the pane's last cells.
             `absolute top-0 ${edge === 'left' ? 'left-0 hover:shadow-[inset_4px_0_0_var(--color-al-accent)]' : 'right-0 hover:shadow-[inset_-4px_0_0_var(--color-al-accent)]'} z-20 h-full w-1.5 cursor-col-resize touch-none border-0 bg-transparent p-0`
-          : 'absolute top-0 right-0 left-0 z-20 h-1.5 w-full cursor-row-resize touch-none border-0 bg-transparent p-0 hover:bg-al-accent'
+          : // Grabbed on six pixels too, and lit on the two at the bar's top edge: the row it lies on keeps its words.
+            'absolute top-0 right-0 left-0 z-20 h-1.5 w-full cursor-row-resize touch-none border-0 bg-transparent p-0 hover:shadow-[inset_0_2px_0_var(--color-al-accent)]'
       }
     />
   )

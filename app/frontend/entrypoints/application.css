@@ -1888,7 +1888,8 @@
 /*
   The browser's lists (r9): the search row that heads one, the chips and kind
   cells under it, the star that ends a row and the chips a chain's row names
-  its effects with. The pane can be as narrow as six cells, so the chips and
+  its effects with. As a drawer the pane can be as narrow as six cells (beside
+  the field its least is eleven), so the chips and
   kind cells wrap, the search row gives up its magnifier and its count before
   it gives up the field, and a row gives up everything but its name.
 */
