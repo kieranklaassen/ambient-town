@@ -50,12 +50,14 @@ import {
 import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
 import { loadPacks } from '@/audio/factory-packs'
 import {
-  clampVaryAmount,
+  clampVaryAmounts,
   factorySample,
   isVariantSampleId,
   loadSoundPacks,
   variantOf,
   variantUrl,
+  variesAtAll,
+  type VaryAmounts,
 } from '@/audio/factory-sounds'
 import { soundJob } from '@/audio/render-jobs'
 import {
@@ -1487,8 +1489,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     storePencil(browserStorage(), on)
   }
 
-  function changeVary(amount: number) {
-    const next = clampVaryAmount(amount)
+  /** Sets how far a new stroke is from its sound: the kinds that are given, the others as they are. */
+  function changeVary(amounts: Partial<VaryAmounts>) {
+    const next = clampVaryAmounts({ ...varyRef.current, ...amounts })
     setVary(next)
     keepVary(browserStorage(), next)
   }
@@ -1850,7 +1853,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /** The variant a stroke of this sound laid now plays: one whose audio is here, or none. Nothing waits. */
   function takeVariant(sampleId: number, among: readonly SampleRegion[] = arrangement.strokes): number | undefined {
-    if (varyRef.current === 0 || !factorySample(sampleId)) return undefined
+    if (!variesAtAll(varyRef.current) || !factorySample(sampleId)) return undefined
     return variantForStroke(
       among,
       sampleId,
@@ -1871,7 +1874,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (!started) return
     preparedVariantsRef.current.clear()
     if (brushSample) prepareVariant(brushSample.id)
-    // The seed and the amount decide which variant is next; the strokes are read when it is asked for.
+    // The seed and the amounts decide which variant is next; the strokes are read when it is asked for.
   }, [started, brushSample?.id, vary, seed])
 
   // The variants a piece's strokes play are loaded as its sounds are: a saved piece, an undo, a paste.
@@ -4843,7 +4846,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
-              vary={{ amount: vary, onChange: changeVary }}
+              vary={{ amounts: vary, onChange: changeVary }}
               age={age}
               onAgeChange={(rows) => arrangement.setAge(rows)}
               realign={{

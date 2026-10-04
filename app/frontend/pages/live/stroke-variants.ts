@@ -1,14 +1,16 @@
 // Which variant of its sound a new stroke plays. A factory sound is a recipe,
-// so it can be played again a little differently (audio/factory-sounds.ts);
-// with Vary above 0 every stroke laid with one gets a variant of its own,
-// kept with the stroke so the piece plays back the same.
+// so it can be played again differently (audio/factory-sounds.ts): on another
+// chord of the key, at another speed, with another pattern of notes, with
+// another touch. Vary says how much of each, and with any of them above 0
+// every stroke laid with a factory sound gets a variant of its own, kept with
+// the stroke so the piece plays back the same.
 //
 // A variant is rendered audio, as long as the sound, held in memory while a
 // stroke plays it. So a piece has a pool of them and not one for every
 // stroke without end: up to `MAX_VARIANTS_PER_SOUND` of one sound at one
-// amount and `MAX_VARIANTS_PER_PIECE` in all, after which a new stroke takes
-// the variant of its sound that the fewest strokes play, one at the amount
-// Vary is at now where there is one.
+// setting of Vary and `MAX_VARIANTS_PER_PIECE` in all, after which a new
+// stroke takes the variant of its sound that the fewest strokes play, one at
+// the setting Vary is at now where there is one.
 //
 // Rendering one takes a moment, and a stroke is heard as it is laid. So the
 // next variant of the brush's sound is made ready ahead (`nextVariant`), and
@@ -21,47 +23,75 @@
 import type { FactorySound } from '@kieranklaassen/live-mix/dsp'
 
 import {
+  NO_VARY,
   VARIANT_SEEDS,
-  clampVaryAmount,
+  VARY_KINDS,
+  clampVaryAmounts,
   factorySample,
   factorySampleId,
   isVariantSampleId,
+  sameVary,
   variantOf,
   variantSampleId,
+  variesAtAll,
+  type VaryAmounts,
 } from '@/audio/factory-sounds'
 
 import type { SampleRegion } from './timeline-model'
 
-/** Where the Vary amount is kept from one visit to the next: whole per cent, 0 to 100. */
+/** Where Vary is kept from one visit to the next: an amount for each kind, whole per cent. */
 export const VARY_STORAGE_KEY = 'ambient-live.vary'
-/** How far a new stroke is from its sound until somebody says otherwise, per cent. */
-export const DEFAULT_VARY = 25
-/** How many variants of one sound, at one amount, a piece holds before new strokes share them. */
+/**
+ * How far a new stroke is from its sound until somebody says otherwise: its
+ * touch a quarter of the way, so no two strokes are quite the same, and a
+ * little of each other kind, so now and then one comes on another chord, a
+ * shade faster or slower, or with a note resting.
+ */
+export const DEFAULT_VARY: VaryAmounts = { chords: 10, speed: 10, pattern: 10, touch: 25 }
+/** How many variants of one sound, at one setting of Vary, a piece holds before new strokes share them. */
 export const MAX_VARIANTS_PER_SOUND = 8
 /** How many variants a piece holds in all. */
 export const MAX_VARIANTS_PER_PIECE = 48
 
 type StoredVary = Pick<Storage, 'getItem' | 'setItem'>
 
-/** The Vary amount as it was left, or the default where none was kept or it cannot be read. */
-export function storedVary(storage: StoredVary | null): number {
+/**
+ * Vary as it was left, or the default where none was kept or it cannot be
+ * read. A single number, as "0" turns it all off, is that much of every kind.
+ */
+export function storedVary(storage: StoredVary | null): VaryAmounts {
   try {
     const kept = storage?.getItem(VARY_STORAGE_KEY)
     if (kept === null || kept === undefined || kept.trim() === '') return DEFAULT_VARY
-    const amount = Number(kept)
-    return Number.isFinite(amount) ? clampVaryAmount(amount) : DEFAULT_VARY
+    const read: unknown = JSON.parse(kept)
+    if (typeof read === 'number' && Number.isFinite(read)) {
+      return clampVaryAmounts(Object.fromEntries(VARY_KINDS.map((kind) => [kind, read])))
+    }
+    if (typeof read !== 'object' || read === null || Array.isArray(read)) return DEFAULT_VARY
+    const amounts = read as Record<string, unknown>
+    // A kind the note does not have (it was kept before the kind was there) is at its default.
+    return clampVaryAmounts(
+      Object.fromEntries(
+        VARY_KINDS.map((kind) => {
+          const amount = amounts[kind]
+          return [kind, typeof amount === 'number' && Number.isFinite(amount) ? amount : DEFAULT_VARY[kind]]
+        }),
+      ),
+    )
   } catch {
     return DEFAULT_VARY
   }
 }
 
-export function keepVary(storage: StoredVary | null, amount: number): void {
+export function keepVary(storage: StoredVary | null, amounts: VaryAmounts): void {
   try {
-    storage?.setItem(VARY_STORAGE_KEY, String(clampVaryAmount(amount)))
+    storage?.setItem(VARY_STORAGE_KEY, JSON.stringify(clampVaryAmounts(amounts)))
   } catch {
-    // A browser that keeps nothing: the amount holds until the page is left.
+    // A browser that keeps nothing: the amounts hold until the page is left.
   }
 }
+
+export { NO_VARY }
 
 /**
  * The seed of the `n`th variant of a sound in a piece, from 0: drawn from the
@@ -92,26 +122,27 @@ export function variantsInUse(strokes: readonly SampleRegion[], sampleId?: numbe
 
 /**
  * The variant to make ready for the next stroke of `sound`: one the piece
- * does not have yet, at this amount. Null at an amount of 0, and when the
- * piece holds as many variants as it may (of this sound at this amount, or
- * in all): the next stroke then takes one it has.
+ * does not have yet, at these amounts. Null with every kind at 0, and when
+ * the piece holds as many variants as it may (of this sound at these amounts,
+ * or in all): the next stroke then takes one it has.
  */
 export function nextVariant(
   strokes: readonly SampleRegion[],
   sound: FactorySound,
   pieceSeed: number,
-  amount: number,
+  amounts: VaryAmounts,
 ): number | null {
-  const percent = clampVaryAmount(amount)
-  if (percent === 0) return null
-  const used = variantsInUse(strokes, factorySampleId(sound)).filter(
-    (variant) => variantOf(variant)?.amount === percent,
-  )
+  const kept = clampVaryAmounts(amounts)
+  if (!variesAtAll(kept)) return null
+  const used = variantsInUse(strokes, factorySampleId(sound)).filter((variant) => {
+    const of = variantOf(variant)
+    return of !== null && sameVary(of.amounts, kept)
+  })
   if (used.length >= MAX_VARIANTS_PER_SOUND) return null
   if (variantsInUse(strokes).length >= MAX_VARIANTS_PER_PIECE) return null
   // A seed the sound already has a variant of (a stroke was taken off and the count fell back) is passed over.
   for (let n = used.length; n < used.length + VARIANT_SEEDS; n += 1) {
-    const id = variantSampleId(sound, variantSeed(pieceSeed, sound.number, n), percent)
+    const id = variantSampleId(sound, variantSeed(pieceSeed, sound.number, n), kept)
     if (!used.includes(id)) return id
   }
   return null
@@ -119,10 +150,10 @@ export function nextVariant(
 
 /**
  * The variant a stroke of `sampleId` laid now plays, or undefined for the
- * sound as it is listed (always, at an amount of 0). `prepared` is the
+ * sound as it is listed (always, with every kind at 0). `prepared` is the
  * variant that was made ready for it, taken when its audio is there
  * (`ready`). Otherwise one the piece already has of that sound and whose
- * audio is there: one at this amount before any other, the one the fewest
+ * audio is there: one at these amounts before any other, the one the fewest
  * strokes play, the earliest of those.
  */
 export function variantForStroke(
@@ -130,26 +161,23 @@ export function variantForStroke(
   sampleId: number,
   prepared: number | undefined,
   ready: (variant: number) => boolean,
-  amount: number,
+  amounts: VaryAmounts,
 ): number | undefined {
-  const percent = clampVaryAmount(amount)
-  if (percent === 0) return undefined
+  const kept = clampVaryAmounts(amounts)
+  if (!variesAtAll(kept)) return undefined
   if (prepared !== undefined && ready(prepared)) return prepared
   const plays = new Map<number, number>()
   for (const stroke of strokes) {
     if (stroke.sampleId !== sampleId || stroke.variant === undefined) continue
     plays.set(stroke.variant, (plays.get(stroke.variant) ?? 0) + 1)
   }
-  let least: { variant: number; count: number; atAmount: boolean } | undefined
+  let least: { variant: number; count: number; asSet: boolean } | undefined
   for (const [variant, count] of plays) {
     if (!ready(variant)) continue
-    const atAmount = variantOf(variant)?.amount === percent
-    if (
-      least === undefined ||
-      (atAmount && !least.atAmount) ||
-      (atAmount === least.atAmount && count < least.count)
-    ) {
-      least = { variant, count, atAmount }
+    const of = variantOf(variant)
+    const asSet = of !== null && sameVary(of.amounts, kept)
+    if (least === undefined || (asSet && !least.asSet) || (asSet === least.asSet && count < least.count)) {
+      least = { variant, count, asSet }
     }
   }
   return least?.variant
@@ -159,20 +187,17 @@ export function variantForStroke(
  * The variant a stroke plays that is laid with no hand on it (an agent's):
  * the next one of its sound while the piece may hold more, then one it has.
  * Its audio may still have to be rendered; whoever lays the stroke can wait
- * for that. Undefined at an amount of 0 and for a sound that is not a
+ * for that. Undefined with every kind at 0 and for a sound that is not a
  * factory sound.
  */
 export function variantToLay(
   strokes: readonly SampleRegion[],
   sampleId: number,
   pieceSeed: number,
-  amount: number,
+  amounts: VaryAmounts,
 ): number | undefined {
-  if (clampVaryAmount(amount) === 0 || isVariantSampleId(sampleId)) return undefined
+  if (!variesAtAll(clampVaryAmounts(amounts)) || isVariantSampleId(sampleId)) return undefined
   const sound = factorySample(sampleId)?.sound
   if (!sound) return undefined
-  return (
-    nextVariant(strokes, sound, pieceSeed, amount) ??
-    variantForStroke(strokes, sampleId, undefined, () => true, amount)
-  )
+  return nextVariant(strokes, sound, pieceSeed, amounts) ?? variantForStroke(strokes, sampleId, undefined, () => true, amounts)
 }

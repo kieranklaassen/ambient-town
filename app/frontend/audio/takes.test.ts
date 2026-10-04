@@ -31,7 +31,7 @@ describe('take sample ids', () => {
 
   it('end where the takes end: a variant of a factory sound, far above, is not one', () => {
     expect(isTakeSampleId(TAKE_SAMPLE_ID_END - 1)).toBe(true)
-    for (const other of [TAKE_SAMPLE_ID_END, variantSampleId(FACTORY_SAMPLES[0].sound, 1, 25)]) {
+    for (const other of [TAKE_SAMPLE_ID_END, variantSampleId(FACTORY_SAMPLES[0].sound, 1, { touch: 25 })]) {
       expect(isTakeSampleId(other)).toBe(false)
       expect(takeNumber(other)).toBeNull()
     }

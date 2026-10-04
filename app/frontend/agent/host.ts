@@ -208,8 +208,8 @@ export interface AgentPageState {
   pencil: { on: boolean; penSeen: boolean }
   brush: SampleItem | null
   brushRows: number
-  /** How far a new stroke of a factory sound is from the sound as listed, in whole per cent; at 0 it is the sound itself (`pages/live/stroke-variants.ts`). */
-  vary: number
+  /** How far a new stroke of a factory sound is from the sound as listed, kind by kind in whole per cent; at 0 in all it is the sound itself (`pages/live/stroke-variants.ts`). */
+  vary: VaryAmounts
   selectedId: string | null
   /** The marker picked in its lane, by id; picking a stroke lets go of it. */
   selectedMarkerId: string | null
@@ -558,8 +558,8 @@ export interface AgentHost {
   // Painting ----------------------------------------------------------------------
   pickBrush(sample: SampleItem): void
   setBrushRows(rows: number): void
-  /** Sets how far a new stroke varies from its sound, 0 to 100; kept in the browser, not in the piece. */
-  setVary(amount: number): void
+  /** Sets how far a new stroke varies from its sound, 0 to 100 for each kind given, the others as they are; kept in the browser, not in the piece. */
+  setVary(amounts: Partial<VaryAmounts>): void
   setTool(tool: PaintTool): void
   select(strokeId: string | null): void
   /** Picks a marker in its lane, or none. */

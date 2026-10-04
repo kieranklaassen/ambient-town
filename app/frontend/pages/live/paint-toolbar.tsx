@@ -6,6 +6,7 @@ import {
 } from "react";
 
 import type { SoundKind } from "@kieranklaassen/live-mix";
+import type { VariationKind } from "@kieranklaassen/live-mix/dsp";
 import {
   SOUND_KIND_LABELS,
   SoundIcon,
@@ -13,6 +14,12 @@ import {
   infoText,
 } from "@kieranklaassen/live-mix/react";
 
+import {
+  VARY_KINDS,
+  VARY_STEP,
+  clampVaryAmount,
+  type VaryAmounts,
+} from "@/audio/factory-sounds";
 import { CHANCE_CHOICES, chanceChoice } from "@/audio/passes";
 import type { Realign } from "@/audio/realign";
 import {
@@ -77,11 +84,11 @@ interface PaintToolbarProps {
   onDepthChange: (depth: number) => void;
   /**
    * How far each new stroke of a factory sound is from the sound as listed,
-   * in whole percent; left out, the bar has no Vary.
+   * kind by kind in whole percent; left out, the bar has no Vary.
    */
   vary?: {
-    amount: number;
-    onChange: (amount: number) => void;
+    amounts: VaryAmounts;
+    onChange: (amounts: Partial<VaryAmounts>) => void;
   };
   /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
   age: AgeRows;
@@ -370,49 +377,63 @@ function DepthField({ depth, onChange }: DepthFieldProps) {
   );
 }
 
-/** What one press of the Vary field's arrows adds, in percent. */
-const VARY_STEP = 5;
+/** The kinds of difference a new stroke may have from its sound, as the row names them, with what the info view says of each. */
+const VARY_FIELDS: Record<VariationKind, { label: string; says: string }> = {
+  chords: {
+    label: "Chords",
+    says: "How often a new stroke plays its sound on another chord of the key, and how far away: a third at the low end, a fourth or a fifth above a third of the way, a step above two thirds. At 100, three strokes in four are on another chord. Now and then a note is played an octave away. Every chord is of the piece's key.",
+  },
+  speed: {
+    label: "Speed",
+    says: "How far a new stroke's speed is from its sound's. At 100 a phrase that ends is played anywhere from half to twice as fast, and one stroke in two of a phrase that comes round plays it at double or at half time. The stroke is as long as ever. A held chord has no speed to vary.",
+  },
+  pattern: {
+    label: "Pattern",
+    says: "How much of its phrase a new stroke leaves out or moves: rests, spread evenly through the phrase, up to two notes in five at 100, and neighbouring notes changing places. The first note and the lowest always sound. A held chord may sound without one of its upper notes.",
+  },
+  touch: {
+    label: "Touch",
+    says: "How far the hand on a new stroke is from the sound's: each note a little harder or softer, early or late, a few cents off, and a held chord taken up at another moment.",
+  },
+};
 
 interface VaryFieldProps {
+  kind: VariationKind;
   amount: number;
   onChange: (amount: number) => void;
-  /** Which side its line is on: the right beside the brush, the left among the cells folded under Piece. */
-  line: "left" | "right";
 }
 
-/** How far each new stroke of a factory sound is from the sound as listed, in percent: at 0 it is the sound itself. */
-function VaryField({ amount, onChange, line }: VaryFieldProps) {
+/** How much of one kind of difference a new stroke has from its sound, in percent. */
+function VaryField({ kind, amount, onChange }: VaryFieldProps) {
   // What is being typed, so clearing the field to type a new number is not rewritten under the caret.
   const [draft, setDraft] = useState<string | null>(null);
+  const { label, says } = VARY_FIELDS[kind];
   return (
     <label
-      className={`flex shrink-0 items-center ${line === "left" ? "border-l" : "border-r"} border-al-border pl-1 text-al-muted`}
-      title="How far each new stroke is from its sound, in percent. A stroke of a factory sound plays the sound once more, a little differently, and keeps that. 0 lays the sound as it is listed."
+      className="flex shrink-0 items-center pl-1 text-al-muted"
+      title={`Vary ${label.toLowerCase()}, in percent: how far each new stroke of a factory sound is from the sound as listed`}
       {...infoProps(
-        "Vary",
+        `Vary: ${label}`,
         infoText(
-          amount === 0
-            ? "How far each new stroke is from its sound, in percent. At 0 every stroke plays its sound exactly as it is listed."
-            : "How far each new stroke is from its sound, in percent. A stroke laid with a factory sound plays the sound once more, a little differently: the touch and the timing of its notes, two notes of a phrase changing places, a held chord taken up at another moment. The stroke keeps what it was given, so the piece plays back the same every time. At 0 every stroke plays its sound exactly as it is listed.",
+          `In percent. ${says}`,
+          "A stroke keeps what it was given, so the piece plays back the same every time. With all four at 0 every stroke plays its sound exactly as it is listed.",
           "Strokes already on the field stay as they are, and so do the list and its preview. Sounds made here, files and recordings play as they are.",
           `The arrow keys step by ${VARY_STEP}.`,
           NUMBER_DRAG_INFO,
         ),
       )}
     >
-      <span className="pr-1 whitespace-nowrap">Vary</span>
+      <span className="pr-1 whitespace-nowrap">{label}</span>
       <input
         type="number"
         min={0}
         max={100}
         step={VARY_STEP}
-        data-drag-step={1}
+        data-drag-step={VARY_STEP}
         value={draft ?? String(amount)}
         onChange={(event) => {
           const percent = event.target.valueAsNumber;
-          const kept = Number.isFinite(percent)
-            ? Math.min(Math.max(Math.round(percent), 0), 100)
-            : percent;
+          const kept = Number.isFinite(percent) ? clampVaryAmount(percent) : percent;
           setDraft(
             kept === percent || !Number.isFinite(percent)
               ? event.target.value
@@ -421,11 +442,52 @@ function VaryField({ amount, onChange, line }: VaryFieldProps) {
           if (Number.isFinite(kept)) onChange(kept);
         }}
         onBlur={() => setDraft(null)}
-        className="al-field w-9 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
-        aria-label="How far each new stroke varies from its sound, in percent"
-        data-testid="vary-field"
+        className="al-field w-8 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
+        aria-label={`How far each new stroke varies from its sound in its ${label.toLowerCase()}, in percent`}
+        data-testid={`vary-${kind}`}
       />
     </label>
+  );
+}
+
+interface VaryFieldsProps {
+  amounts: VaryAmounts;
+  onChange: (amounts: Partial<VaryAmounts>) => void;
+  /** Which side their line is on: the right beside the brush, the left among the cells folded under Piece. */
+  line: "left" | "right";
+}
+
+/** How far each new stroke of a factory sound is from the sound as listed, kind by kind: at 0 in all it is the sound itself. */
+function VaryFields({ amounts, onChange, line }: VaryFieldsProps) {
+  return (
+    <div
+      role="group"
+      aria-label="Vary: how far each new stroke is from its sound"
+      className={`flex shrink-0 items-center ${line === "left" ? "border-l" : "border-r"} border-al-border pl-1 text-al-muted`}
+      data-testid="vary-field"
+    >
+      <span
+        className="whitespace-nowrap text-al-dim"
+        data-testid="vary-label"
+        {...infoProps(
+          "Vary",
+          infoText(
+            "How far each new stroke of a factory sound is from the sound as listed: its chords, its speed, its pattern and its touch, each in percent. The stroke plays the sound once more, that much differently, and keeps what it was given, so the piece plays back the same every time.",
+            "With all four at 0 every stroke plays its sound exactly as it is listed. Strokes already on the field stay as they are, and so do the list and its preview.",
+          ),
+        )}
+      >
+        Vary
+      </span>
+      {VARY_KINDS.map((kind) => (
+        <VaryField
+          key={kind}
+          kind={kind}
+          amount={amounts[kind]}
+          onChange={(amount) => onChange({ [kind]: amount })}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -606,7 +668,7 @@ const IN_HAND_INFO: Record<InHand, string> = {
   piece:
     "The piece is in hand: its length, when its sounds realign, its vibe, the depth of the field, how strokes age and its seed.",
   brush:
-    "The brush is in hand: the sample the Paint tool lays down, how tall it paints, and how far each stroke it lays varies from its sound.",
+    "The brush is in hand: the sample the Paint tool lays down, how tall it paints, and how far each stroke it lays varies from its sound, in its chords, speed, pattern and touch.",
   stroke:
     "The picked stroke is in hand: its size, its fades and level, how often it sounds, mute, reverse, duplicate and delete. The Automate tool draws its level.",
 };
@@ -822,8 +884,8 @@ export default function PaintToolbar({
   // next. A small screen has no room for it in the tools' one row: there it
   // folds out under Piece with the rest.
   const varyCell = vary && (
-    <VaryField
-      amount={vary.amount}
+    <VaryFields
+      amounts={vary.amounts}
       onChange={vary.onChange}
       line={compact ? "left" : "right"}
     />
@@ -1164,7 +1226,7 @@ export default function PaintToolbar({
             "Piece",
             pieceOpen
               ? "Folds away what belongs to the whole piece, and the field takes the rows again."
-              : `Opens what belongs to the whole piece, under the tools: its length, its vibe, the depth of the field, how strokes age and when the sounds realign.${vary ? " Vary, how far each new stroke is from its sound, is there too." : ""}`,
+              : `Opens what belongs to the whole piece, under the tools: its length, its vibe, the depth of the field, how strokes age and when the sounds realign.${vary ? " Vary, how far each new stroke is from its sound in its chords, speed, pattern and touch, is there too." : ""}`,
           )}
         >
           Piece

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { NO_VARY } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { soundingPasses } from '@/audio/passes'
 import { DEFAULT_BPM, MAX_LOOP_LENGTH_SEC, setFieldTempo } from '@/audio/tempo'
@@ -1504,7 +1505,7 @@ describe('set_brush', () => {
     expect(await call(host, 'set_brush', { soundId: long.soundId })).toEqual({
       brush: { soundId: long.soundId, name: long.name },
       brushRows: DEFAULT_STROKE_ROWS,
-      vary: 0,
+      vary: NO_VARY,
       tool: 'paint',
     })
     expect(host.page.brush).toMatchObject({ id: long.soundId, name: long.name })
@@ -1513,7 +1514,7 @@ describe('set_brush', () => {
 
   it('sets the brush size alone and leaves the brush and the tool', async () => {
     const { host } = await setup()
-    expect(await call(host, 'set_brush', { rows: 4 })).toEqual({ brush: null, brushRows: 4, vary: 0, tool: 'select' })
+    expect(await call(host, 'set_brush', { rows: 4 })).toEqual({ brush: null, brushRows: 4, vary: NO_VARY, tool: 'select' })
     expect(host.page.brushRows).toBe(4)
   })
 
@@ -1522,7 +1523,7 @@ describe('set_brush', () => {
     expect(await call(host, 'set_brush', { soundId: other.soundId, rows: 1 })).toEqual({
       brush: { soundId: other.soundId, name: other.name },
       brushRows: 1,
-      vary: 0,
+      vary: NO_VARY,
       tool: 'paint',
     })
   })
@@ -1564,36 +1565,43 @@ describe('set_brush', () => {
 })
 
 describe('strokes that vary from their sound', () => {
-  it('lays every sound as it is listed while Vary is at 0', async () => {
+  it('lays every sound as it is listed while every kind of Vary is at 0', async () => {
     const { host, long } = await setup()
-    expect(host.state().vary).toBe(0)
+    expect(host.state().vary).toEqual(NO_VARY)
     const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0, durationSec: 4 }])
     expect(stroke.variant).toBeUndefined()
     expect(stored(host, stroke.strokeId).variant).toBeUndefined()
   })
 
-  it('set_brush sets how far a new stroke is from its sound, alone or with the brush', async () => {
+  it('set_brush sets how far a new stroke is from its sound kind by kind, alone or with the brush', async () => {
     const { host, long } = await setup()
-    expect((await call(host, 'set_brush', { vary: 40 })).vary).toBe(40)
-    expect(host.state().vary).toBe(40)
+    expect((await call(host, 'set_brush', { vary: { touch: 40 } })).vary).toEqual({ ...NO_VARY, touch: 40 })
+    // A kind left out stays where it is.
+    expect((await call(host, 'set_brush', { vary: { chords: 30, speed: 5 } })).vary).toEqual({ chords: 30, speed: 5, pattern: 0, touch: 40 })
+    expect(host.state().vary).toEqual({ chords: 30, speed: 5, pattern: 0, touch: 40 })
     expect(host.state().brush).toBeNull()
-    const picked = await call(host, 'set_brush', { soundId: long.soundId, vary: 0 })
-    expect(picked.vary).toBe(0)
+    // An amount is a step of five.
+    expect((await call(host, 'set_brush', { vary: { pattern: 12 } })).vary.pattern).toBe(10)
+    const picked = await call(host, 'set_brush', { soundId: long.soundId, vary: { chords: 0, speed: 0, pattern: 0, touch: 0 } })
+    expect(picked.vary).toEqual(NO_VARY)
     expect(picked.brush.soundId).toBe(long.soundId)
     expect(await refusal(host, 'set_brush', {})).toContain('Give a soundId, rows, vary')
-    expect(await refusal(host, 'set_brush', { vary: 101 })).toContain('vary')
+    expect(await refusal(host, 'set_brush', { vary: {} })).toContain('Give a soundId, rows, vary')
+    expect(await refusal(host, 'set_brush', { vary: { touch: 101 } })).toContain('touch')
+    expect(await refusal(host, 'set_brush', { vary: { loudness: 10 } })).toContain('loudness')
+    expect(await refusal(host, 'set_brush', { vary: 40 })).toContain('vary')
   })
 
-  it('gives each stroke of a factory sound a variant of its own, named by seed and per cent, and keeps it', async () => {
+  it('gives each stroke of a factory sound a variant of its own, named by seed and per cent of each kind, and keeps it', async () => {
     const { host, long, other } = await setup()
-    await call(host, 'set_brush', { vary: 30 })
+    await call(host, 'set_brush', { vary: { chords: 20, touch: 30 } })
     const painted = await paint(host, [
       { soundId: long.soundId, startSec: 0, durationSec: 4 },
       { soundId: long.soundId, startSec: 8, durationSec: 4 },
       { soundId: other.soundId, startSec: 16, durationSec: 4 },
     ])
     for (const stroke of painted) {
-      expect(stroke.variant.percent).toBe(30)
+      expect(stroke.variant).toMatchObject({ chords: 20, speed: 0, pattern: 0, touch: 30 })
       expect(stroke.variant.seed).toBeGreaterThanOrEqual(1)
     }
     expect(painted[0].variant.seed).not.toBe(painted[1].variant.seed)
@@ -1608,17 +1616,38 @@ describe('strokes that vary from their sound', () => {
     const moved = await update(host, painted[0].strokeId, { startSec: 2 })
     expect(moved.variant).toEqual(painted[0].variant)
     // Vary turned down: what is there stays, what comes is the sound as listed.
-    await call(host, 'set_brush', { vary: 0 })
+    await call(host, 'set_brush', { vary: { chords: 0, touch: 0 } })
     const [plain] = await paint(host, [{ soundId: long.soundId, startSec: 24, durationSec: 4 }])
     expect(plain.variant).toBeUndefined()
     expect(stored(host, painted[0].strokeId).variant).toBeDefined()
+  })
+
+  it('says what a variant plays where it plays something else: another chord, another speed, rests', async () => {
+    const { host } = await setup()
+    const { sounds } = await call(host, 'list_sounds', { source: 'factory' })
+    await call(host, 'set_brush', { vary: { chords: 100, speed: 100, pattern: 100, touch: 100 } })
+    const painted = await paint(
+      host,
+      (sounds as Row[]).slice(0, 12).map((sound, index) => ({ soundId: sound.soundId, startSec: index * 2, durationSec: 2 })),
+    )
+    const told = painted.map((stroke) => stroke.variant.plays).filter((plays) => plays !== undefined)
+    // Of twelve sounds as far from themselves as they go, some play another chord or speed or rest a note, and say so in numbers.
+    expect(told.length).toBeGreaterThan(0)
+    const known = ['chordSteps', 'notesAnOctaveAway', 'speed', 'rests', 'notesSwapped', 'takenUpLaterSec']
+    for (const plays of told) {
+      expect(Object.keys(plays).length).toBeGreaterThan(0)
+      for (const [name, value] of Object.entries(plays)) {
+        expect(known).toContain(name)
+        expect(typeof value).toBe('number')
+      }
+    }
   })
 
   it('is the same variants for the same piece, whoever asks', async () => {
     const lay = async () => {
       const { host, long } = await setup()
       host.arrangement.setSeed(20261004)
-      await call(host, 'set_brush', { vary: 25 })
+      await call(host, 'set_brush', { vary: { pattern: 25, touch: 25 } })
       const painted = await paint(host, [
         { soundId: long.soundId, startSec: 0, durationSec: 4 },
         { soundId: long.soundId, startSec: 8, durationSec: 4 },
@@ -1630,7 +1659,7 @@ describe('strokes that vary from their sound', () => {
 
   it('never takes a variant for a sound: a variant is laid, not asked for by id', async () => {
     const { host, long } = await setup()
-    await call(host, 'set_brush', { vary: 30 })
+    await call(host, 'set_brush', { vary: { touch: 30 } })
     const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0, durationSec: 4 }])
     const variant = stored(host, stroke.strokeId).variant
     expect(variant).toBeDefined()

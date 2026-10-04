@@ -3340,7 +3340,7 @@ describe('the set a piece is performed with', () => {
 
 describe('a stroke that plays a variant of its sound', () => {
   const bank = FACTORY_SAMPLES[0]
-  const variant = variantSampleId(bank.sound, 4711, 25)
+  const variant = variantSampleId(bank.sound, 471, { chords: 10, touch: 25 })
   const sound = { sampleId: bank.id, name: bank.name, url: bank.url }
   const varied = (overrides: Partial<SampleRegion> = {}) =>
     stroke({ ...sound, sourceDurationSec: bank.sound.durationSec, offsetSec: 0, durationSec: 4, ...overrides })
@@ -3371,7 +3371,7 @@ describe('a stroke that plays a variant of its sound', () => {
     expect(sources).toEqual([
       {
         id: String(variant),
-        url: `${bank.url}~4711~25`,
+        url: `${bank.url}~471~10-0-0-25`,
         durationSec: bank.sound.durationSec,
         meta: { of: bank.id },
       },
@@ -3386,7 +3386,7 @@ describe('a stroke that plays a variant of its sound', () => {
   })
 
   it('comes back through a save exactly as it was, and plays the same variant', () => {
-    const strokes = [varied({ id: 'a', variant }), varied({ id: 'b', startSec: 8 }), varied({ id: 'c', startSec: 16, variant: variantSampleId(bank.sound, 9, 60) })]
+    const strokes = [varied({ id: 'a', variant }), varied({ id: 'b', startSec: 8 }), varied({ id: 'c', startSec: 16, variant: variantSampleId(bank.sound, 9, { speed: 60, pattern: 30 }) })]
     const arrangement = painted(strokes)
     expect(arrangement.strokes).toEqual(strokes)
     const restored = new Arrangement(parseScore(arrangement.serialize()))
@@ -3396,7 +3396,7 @@ describe('a stroke that plays a variant of its sound', () => {
 
   it('can be given another variant, or the sound as it is listed, by an edit', () => {
     const arrangement = painted([varied({ id: 'a', variant })])
-    const other = variantSampleId(bank.sound, 9, 60)
+    const other = variantSampleId(bank.sound, 9, { speed: 60, pattern: 30 })
     arrangement.commit([varied({ id: 'a', variant: other })], 'Edit')
     expect(track(arrangement.score, bank.id).clips[0].sourceId).toBe(String(other))
     expect(arrangement.score.sources.map((source) => source.id)).toContain(String(other))

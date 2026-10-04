@@ -2,7 +2,7 @@
 // commit to the arrangement, one undo step per call, exactly as a drag or a
 // key press is.
 
-import { variantOf, variantUrl } from '@/audio/factory-sounds'
+import { VARY_KINDS, VARY_STEP, variantChanges, variantOf, variantUrl, type VaryAmounts } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clampChance, soundPasses, soundingPasses, strokeSounds } from '@/audio/passes'
 import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
@@ -150,10 +150,25 @@ export function describeStroke(stroke: SampleRegion) {
   }
 }
 
-/** Which variant of its sound a stroke plays: the seed it was drawn with and how far it is from the sound, in per cent. */
+/**
+ * Which variant of its sound a stroke plays: the seed it was drawn with, how
+ * far it is from the sound in each kind, in per cent, and what that comes to:
+ * the chord it is on (steps along the scale from the sound's own, -2 a third
+ * down), how fast it is played against the sound, how many notes rest.
+ */
 function describeVariant(stroke: SampleRegion) {
   const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
-  return variant ? { variant: { seed: variant.seed, percent: variant.amount } } : {}
+  if (!variant || stroke.variant === undefined) return {}
+  const does = variantChanges(stroke.variant)
+  const plays = does && {
+    ...(does.chordSteps !== 0 ? { chordSteps: does.chordSteps } : {}),
+    ...(does.octaves > 0 ? { notesAnOctaveAway: does.octaves } : {}),
+    ...(does.rate !== 1 ? { speed: does.rate } : {}),
+    ...(does.rests > 0 ? { rests: does.rests } : {}),
+    ...(does.swaps > 0 ? { notesSwapped: does.swaps * 2 } : {}),
+    ...(does.laterSec > 0 ? { takenUpLaterSec: round(does.laterSec) } : {}),
+  }
+  return { variant: { seed: variant.seed, ...variant.amounts, ...(plays && Object.keys(plays).length > 0 ? { plays } : {}) } }
 }
 
 /**
@@ -639,15 +654,19 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'set_brush',
     title: 'Pick the brush',
-    description: `Makes a sound the brush, as a click on its row in the browser does: the person's next stroke paints it, the paint tool is picked, and a sample instrument (granular synth, sampler) plays it. rows sets the brush size, 1 to ${MAX_STROKE_ROWS}. vary sets how far each new stroke of a factory sound is from the sound as listed (the toolbar's Vary): every such stroke, the person's or add_strokes', plays the sound once more a little differently (touch, timing, two notes changing places, a held chord taken up at another moment) and keeps that; 0 lays the sound itself. Strokes already there do not change.`,
+    description: `Makes a sound the brush, as a click on its row in the browser does: the person's next stroke paints it, the paint tool is picked, and a sample instrument (granular synth, sampler) plays it. rows sets the brush size, 1 to ${MAX_STROKE_ROWS}. vary sets how far each new stroke of a factory sound is from the sound as listed (the toolbar's Vary), kind by kind in per cent: chords (how often it is played on another chord of the piece's key, a third away first, and notes an octave away), speed (a phrase up to twice or half as fast; one that comes round at double or half time), pattern (rests spread evenly through a phrase, neighbours changing places, a chord without one upper note) and touch (each note a little harder or softer, early or late, a few cents off). Kinds left out stay as they are. Every such stroke, the person's or add_strokes', plays the sound once more that much differently and keeps it, so the piece plays back the same; with all four at 0 a stroke is the sound itself. Strokes already there do not change.`,
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,
       rows: integer('Brush size in rows; thicker is louder.', { minimum: 1, maximum: MAX_STROKE_ROWS }),
-      vary: integer('How far a new stroke is from its sound, in per cent; 0 lays the sound as listed.', { minimum: 0, maximum: 100 }),
+      vary: object(
+        Object.fromEntries(
+          VARY_KINDS.map((kind) => [kind, integer(`How far a new stroke is from its sound in its ${kind}, in per cent, in steps of ${VARY_STEP}.`, { minimum: 0, maximum: 100 })]),
+        ),
+      ),
     }),
-    run: async (args: { soundId?: number; rows?: number; vary?: number }, host) => {
-      if (args.soundId === undefined && args.rows === undefined && args.vary === undefined) {
+    run: async (args: { soundId?: number; rows?: number; vary?: Partial<VaryAmounts> }, host) => {
+      if (args.soundId === undefined && args.rows === undefined && (args.vary === undefined || Object.keys(args.vary).length === 0)) {
         fail('Give a soundId, rows, vary, or any of them together.')
       }
       if (args.soundId !== undefined) host.pickBrush(findSound(host, args.soundId))
