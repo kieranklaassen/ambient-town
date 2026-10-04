@@ -67,6 +67,7 @@ import {
   emptyPerformSet,
   normalisePerformSet,
   sameJson,
+  serializeScore,
   type Breakpoint,
   type Clip,
   type ClipPatch,
@@ -150,6 +151,7 @@ import {
 import { MARKER_SAME_SEC, markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
+import { withVariantsHeld, withVariantsSaved } from './saved-variants'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
   applySourceDuration,
@@ -923,8 +925,9 @@ export class Arrangement {
   private readonly performEntry = new MetaEntry(PERFORM_META_KEY, normalisePerformSet)
 
   constructor(score: Score = createArrangementScore()) {
-    // A piece saved while a device went by another id opens on the id of today (`audio/device-ids.ts`).
-    this.document = new ScoreDocument(withCurrentIds(score))
+    // A piece saved while a device went by another id opens on the id of today (`audio/device-ids.ts`),
+    // and one saved with strokes on variants with each on the audio it plays (`saved-variants.ts`).
+    this.document = new ScoreDocument(withVariantsHeld(withCurrentIds(score)))
     // The field is read at this document's tempo and length from here on
     // (`audio/tempo.ts`). The length can come back with an undo, so it is kept
     // up with every change, ahead of whoever else listens to the document.
@@ -1577,9 +1580,16 @@ export class Arrangement {
     if (this.gesture) this.held.add(id)
   }
 
-  /** The saved form: the whole document as text. */
+  /**
+   * The saved form: the whole document as text. A stroke on a variant is
+   * written on its sound, with the variant in its paint, so a build from
+   * before there were variants plays the piece (`saved-variants.ts`). A piece
+   * with none is written as the document writes it.
+   */
   serialize(): string {
-    return this.document.serialize()
+    const score = this.document.score
+    const saved = withVariantsSaved(score)
+    return saved === score ? this.document.serialize() : serializeScore(saved)
   }
 
   /**
@@ -1597,7 +1607,7 @@ export class Arrangement {
     this.takenBack = null
     this.tempoEdits = 0
     this.lengthBase = null
-    const next = withCurrentIds(score)
+    const next = withVariantsHeld(withCurrentIds(score))
     // The field is read at the new document's tempo and length from here on.
     // Before the document says it changed: whoever hears that reads the field
     // at once, and a marker past the end of the piece before is not one past this end.

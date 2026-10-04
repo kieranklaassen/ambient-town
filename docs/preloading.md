@@ -263,6 +263,17 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
   and the ones of ghosts that wait, and none at all with every kind at 0.
 - **A key change renders each variant in use once more**, as it does the
   sounds of the piece.
+- **A saved piece names no variant as a sound.** While a piece is open a
+  stroke's clip names its variant as the audio it plays, and the variant has
+  a source. Saved, the clip names its sound, as every stroke of that sound
+  does, and says which variant in its paint (`variant`, the variant's sample
+  id in digits); the variant has no source, and is given one again when the
+  piece is opened (`pages/live/saved-variants.ts`). So a build from before
+  there were variants reads a piece it can play, export and save: it ignores
+  the word, plays the sound as it is listed, and a stroke it rewrites comes
+  back as one of the sound as listed. A variant's own source would be a
+  recording to such a build (any sample id from the first take's on), one it
+  cannot find. A piece with no variant is written as it always was.
 
 Measured in the built page on a four-core cloud machine (`vary-strokes.mjs`
 beside the shared notes): thirty strokes of three sounds drawn by hand, Vary
