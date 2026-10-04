@@ -4404,12 +4404,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         </SampleBrowser>
         {mapping.mode !== null && (
           <>
-            {/* In the browser's place, over it: the browser keeps its list and its search underneath. */}
+            {/*
+              In the browser's place, over it: the browser keeps its list and its search underneath. Over a browser that
+              is a drawer the panel is a drawer too: the two stand at one height, and the later one lies on top.
+            */}
             {layout.browser !== 'hidden' && (
               <MapPanel
                 model={mapping}
                 kind={mapping.mode}
-                className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : ''}`}
+                className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : 'z-20'}`}
                 style={paneVars({
                   col: 1,
                   span: layout.browserCols,

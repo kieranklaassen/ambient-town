@@ -188,7 +188,7 @@ export default function HeaderPanel({
   )
 }
 
-/** A line of a panel that says something. It wraps a grid row at a time. */
+/** A line of a panel that says something. It wraps a grid row at a time: its rule is drawn inside its last row. */
 export function PanelNote({
   children,
   tone = 'plain',
@@ -200,7 +200,7 @@ export function PanelNote({
 }) {
   return (
     <p
-      className={`border-b border-al-border px-1.5 text-[10px] leading-5 ${
+      className={`px-1.5 text-[10px] leading-5 shadow-[inset_0_-1px_0_var(--color-al-border)] ${
         tone === 'error' ? 'text-al-danger' : 'text-al-muted'
       }`}
       role={tone === 'error' ? 'alert' : undefined}

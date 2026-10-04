@@ -3170,6 +3170,11 @@
   font-size: 10px;
 }
 
+/* A command's group is one or two words, read whole: the title beside it gives way, as it does to the key. */
+.al-palette__row[data-kind='command'] > .al-palette__w {
+  flex-shrink: 0;
+}
+
 .al-palette__row--on .al-palette__w,
 .al-palette__row--on .al-palette__k {
   border-color: currentcolor;
@@ -3177,15 +3182,24 @@
   opacity: 0.75;
 }
 
-/* A lit place is read whole: what it is, and under that where it is done, on as many lines as each takes. */
+/*
+  A lit place is read whole: what it is, and under that where it is done, on as many lines as each takes. Each line
+  is a grid row, and the first starts a pixel up, so the row with its rule is whole rows and its first line stays
+  where it was before the row was lit.
+*/
 .al-palette__row--open {
-  display: block;
+  display: flow-root;
 }
 
 .al-palette__row--open > * {
   display: block;
   max-inline-size: none;
+  line-height: 20px;
   white-space: normal;
+}
+
+.al-palette__row--open > :first-child {
+  margin-block-start: -1px;
 }
 
 /* The foot is one row where the list is wide enough for it, and takes another where it is not (a phone). */
