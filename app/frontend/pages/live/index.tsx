@@ -28,7 +28,7 @@ import { fillSketchWith } from '@/agent/tools/sketches'
 import { GENERATED_KIND_LABELS } from '@/audio/generated-sounds'
 import { beatSecAt, clampBpm, loopLengthAt } from '@/audio/tempo'
 import CommandPalette from './command-palette'
-import { palettePlaces } from './palette'
+import { palettePlaces, type PaletteAsk } from './palette'
 import { usePaletteCommands } from './use-palette-commands'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { isArrangementScore } from '@/audio/arrangement-score'
@@ -72,6 +72,7 @@ import { NoteRouter } from '@/audio/play-tools'
 import { isLinkInputId, linkInputId } from '@/audio/link-receive'
 import { NO_LINK_CHANNELS } from '@/audio/link-sync'
 import { onDesktopClose } from '@/audio/plugin-host'
+import AgentLine from './agent-line'
 import AgentWindow from './agent-window'
 import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
@@ -231,7 +232,7 @@ import {
   type SampleRegion,
 } from './timeline-model'
 import Transport, { FollowCell, ZoomCells, type TransportState } from './transport'
-import { useAgent, type AgentServer } from './use-agent'
+import { agentOut, useAgent, type AgentServer } from './use-agent'
 import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-account-key'
 import { useAgentKey } from './use-agent-key'
 import { useArrangement } from './use-arrangement'
@@ -255,6 +256,7 @@ import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
 import { useSketchFill } from './use-sketch-fill'
+import { useFindAsk } from './use-find-ask'
 import { recordRefusal } from './live-input-settings'
 import { useLiveInput } from './use-live-input'
 import { useKeep, type KeepChannel } from './use-keep'
@@ -534,6 +536,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // arrangement as the proposals are, until a sound fills one and it is a stroke.
   const [sketches] = useState(() => new Sketches())
   const sketchFill = useSketchFill({ sketches, agent: agent.window, host: agent.host, loopSec: LOOP_LENGTH_SEC })
+  // Find's way to the agent: what is typed there and is no command's name goes to it, whether its
+  // window shows or not, and the status bar says what came of it.
+  const findAsk = useFindAsk({ agent: agent.window, editMark: arrangement.editMark })
   // New sounds from the browser's Generate row, and the key of the piece as
   // the key its generated and factory sounds are in.
   // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
@@ -2269,6 +2274,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       'dropped',
       'person',
     )
+    // And what Find's line says, the agent said of the piece that is leaving.
+    findAsk.dismiss()
     // What was sketched was drawn on the piece that is leaving.
     sketchFill.drop(sketches.snapshot.open.map((sketch) => sketch.id))
     // And so was what was played and not kept: the ghosts go, and a Keep that waits keeps nothing.
@@ -2856,6 +2863,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onExportPanel: () => setExportOpen(!exportOpen),
     onUploadPanel: () => setUploadOpen(!uploadOpen),
     onAgent: toggleAgent,
+    onStopAgent: agent.window.stop,
     onStripView: setStripView,
     onFocus: () => setFocusMode(!focus.on),
     onDeal: dealHand,
@@ -2863,6 +2871,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onNewInHand: () => void newHandSound(),
     loopEnabled,
     strokeSelected: selected !== null,
+    agentBusy: agent.window.busy,
   })
 
   // A sample being dragged out of the browser: the field draws it as the stroke it will be.
@@ -3272,6 +3281,34 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (!agent.window.open) agent.window.setOpen(true)
   }
 
+  // Find hands what no command does to the agent. Out of reach for want of a key, Enter on its row goes
+  // to the settings, where one is given; in focus mode they are put away, and the row only says so.
+  const askOut = agentOut(agentAccess)
+  const paletteAsk: PaletteAsk = {
+    held: findAsk.held,
+    send: findAsk.send,
+    way:
+      (askOut === 'no-key-here' || askOut === 'no-own-key') && !layout.focus
+        ? { label: 'Enter opens the settings', run: () => handleShortcut('view.settings') }
+        : undefined,
+  }
+  // What the agent is doing with those words: where the status bar has its hint, and among the top
+  // bar's notes where there is no status bar (a small screen, focus mode). A press on it shows the pane.
+  const agentShows = agent.window.open && !(layout.focus && agentPane === 'docked' && !agentSummoned)
+  const agentLine = findAsk.line && (
+    <AgentLine
+      line={findAsk.line}
+      onStop={findAsk.stop}
+      onUndo={findAsk.undo}
+      onDismiss={findAsk.dismiss}
+      onOpenAgent={() => {
+        if (!agentShows) toggleAgent()
+      }}
+      agentOpen={agentShows}
+      className={layout.statusRows > 0 ? '' : 'al-agent-line--note'}
+    />
+  )
+
   /** Focus mode on or off, by a control or an agent. */
   function setFocusMode(on: boolean) {
     focus.set(on)
@@ -3670,6 +3707,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // and a channel that has appeared on Link.
   const topBarNotes = (
     <>
+      {layout.statusRows === 0 && agentLine}
       <LinkOfferNote
         showing={linkOffers.showing}
         onUse={(deviceId) => {
@@ -4073,6 +4111,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onClose={() => setPaletteOpen(false)}
           commands={paletteCommands}
           places={palettePlaces()}
+          ask={paletteAsk}
         />
         <AgentWindow
           model={agent.window}
@@ -4850,6 +4889,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onFind={() => setPaletteOpen(true)}
             hint={hint}
             hintIsHover={strokeHover !== null || proposalHover !== null}
+            agentLine={agentLine ?? undefined}
             mixShown={mixerShown}
             onMixShownChange={showMixer}
             performShown={stripView === 'perform'}

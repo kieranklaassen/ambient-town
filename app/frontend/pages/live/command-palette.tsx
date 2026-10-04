@@ -1,9 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { askWords } from './find-ask'
 import { keyLine, keysLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform, resolveShortcutAction } from './keymap'
-import { searchPalette, type PaletteCommand, type PalettePlace, type PaletteResult } from './palette'
+import {
+  ASK_KEYS,
+  searchPalette,
+  type PaletteAsk,
+  type PaletteCommand,
+  type PalettePlace,
+  type PaletteResult,
+} from './palette'
 
 interface CommandPaletteProps {
   open: boolean
@@ -12,7 +20,12 @@ interface CommandPaletteProps {
   commands: readonly PaletteCommand[]
   /** Everything else the app does, each with where it is done. */
   places: readonly PalettePlace[]
+  /** The way to the agent for what no row does (`find-ask.ts`). Left out, the list has no row for it. */
+  ask?: PaletteAsk
 }
+
+/** A row of the list: something found, or the one that hands what is typed to the agent. */
+type Row = PaletteResult | { kind: 'ask'; words: string }
 
 /** How far Page Up and Page Down go: a little less than the rows that show, so one stays in sight. */
 const PAGE_ROWS = 10
@@ -38,15 +51,18 @@ function isOwnKey(event: ReactKeyboardEvent): boolean {
 /**
  * Find: a list of everything the app does, over the field. A few letters
  * narrow it, the arrows move the lit row and Enter does it. A row that cannot
- * be done from a list says where in the app it is done (`palette.ts`).
+ * be done from a list says where in the app it is done (`palette.ts`). With
+ * anything typed one row hands the words to the agent: the first, and lit,
+ * where no command has that name, so Enter sends them; the last where one
+ * has, so Enter still does the command.
  */
-export default function CommandPalette({ open, onClose, commands, places }: CommandPaletteProps) {
+export default function CommandPalette({ open, onClose, commands, places, ask }: CommandPaletteProps) {
   // Shut, it holds nothing: what was typed is gone the next time it opens.
   if (!open) return null
-  return <Palette onClose={onClose} commands={commands} places={places} />
+  return <Palette onClose={onClose} commands={commands} places={places} ask={ask} />
 }
 
-function Palette({ onClose, commands, places }: Omit<CommandPaletteProps, 'open'>) {
+function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, 'open'>) {
   const [query, setQuery] = useState('')
   const [lit, setLit] = useState(0)
   const fieldRef = useRef<HTMLInputElement>(null)
@@ -55,8 +71,20 @@ function Palette({ onClose, commands, places }: Omit<CommandPaletteProps, 'open'
   const isMac = isMacPlatform()
 
   const found = useMemo(() => searchPalette(query, commands, places), [query, commands, places])
-  const at = Math.min(lit, found.length - 1)
-  const current: PaletteResult | undefined = found[at]
+  // What would go to the agent: the words as typed, where the list has a way to it.
+  const words = ask ? askWords(query) : null
+  const held = ask?.held ?? null
+  // No command has that name, and Enter does nothing to a place: the words are the agent's, so its row leads.
+  // Where it cannot be asked the row keeps to the end, out of the way of the places.
+  const askLeads = held === null && !found.some((result) => result.kind === 'command')
+  const rows = useMemo<Row[]>(() => {
+    if (words === null) return found
+    const row: Row = { kind: 'ask', words }
+    return askLeads ? [row, ...found] : [...found, row]
+  }, [found, words, askLeads])
+  const at = Math.min(lit, rows.length - 1)
+  const current: Row | undefined = rows[at]
+  const askKeys = formatShortcutKeys(ASK_KEYS, isMac)
 
   // The typing starts here when it opens, and the focus goes back where it was when it closes.
   useEffect(() => {
@@ -73,9 +101,24 @@ function Palette({ onClose, commands, places }: Omit<CommandPaletteProps, 'open'
   // The lit row stays in view as the arrows move it.
   useLayoutEffect(() => {
     listRef.current?.children[at]?.scrollIntoView?.({ block: 'nearest' })
-  }, [at, found])
+  }, [at, rows])
 
-  function enter(result: PaletteResult | undefined) {
+  /** The words go to the agent and the list closes; its window stays as it is. */
+  function handOver() {
+    if (!ask || words === null) return
+    if (held !== null) {
+      // The row says why not. Where something can be done about it, Enter goes there.
+      if (!ask.way) return
+      onClose()
+      ask.way.run()
+      return
+    }
+    onClose()
+    ask.send(words)
+  }
+
+  function enter(result: Row | undefined) {
+    if (result?.kind === 'ask') return handOver()
     // A place is not done from here: lit, its row already says where.
     if (result?.kind !== 'command' || result.command.disabled) return
     onClose()
@@ -83,7 +126,7 @@ function Palette({ onClose, commands, places }: Omit<CommandPaletteProps, 'open'
   }
 
   function move(to: number) {
-    setLit(Math.max(0, Math.min(found.length - 1, to)))
+    setLit(Math.max(0, Math.min(rows.length - 1, to)))
   }
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -113,10 +156,12 @@ function Palette({ onClose, commands, places }: Omit<CommandPaletteProps, 'open'
         move(0)
         break
       case 'End':
-        move(found.length - 1)
+        move(rows.length - 1)
         break
       case 'Enter':
-        enter(current)
+        // With the modifier the words go to the agent, whatever row is lit.
+        if (event.metaKey || event.ctrlKey) handOver()
+        else enter(current)
         break
       case 'Escape':
         onClose()
@@ -131,11 +176,26 @@ function Palette({ onClose, commands, places }: Omit<CommandPaletteProps, 'open'
   }
 
   const total = commands.length + places.length
+  // What Enter does on the agent's row, as the foot says it; null while the list has no such row.
+  const askSays =
+    words === null
+      ? null
+      : held === null
+        ? 'Enter hands the words to the agent.'
+        : ask?.way
+          ? `${ask.way.label}.`
+          : 'The agent cannot be asked: its row says why.'
   const foot =
     found.length === 0
-      ? 'Nothing by that name.'
+      ? askSays === null
+        ? 'Nothing by that name.'
+        : `No command by that name. ${askSays}`
       : `${found.length} of ${total} shown. ${
-          current?.kind === 'place' ? 'The lit one is done where its row says.' : 'Enter does the lit one.'
+          current?.kind === 'ask'
+            ? askSays
+            : `${current?.kind === 'place' ? 'The lit one is done where its row says.' : 'Enter does the lit one.'}${
+                words !== null && held === null ? ` ${askKeys} asks the agent.` : ''
+              }`
         }`
 
   return (
@@ -161,7 +221,9 @@ function Palette({ onClose, commands, places }: Omit<CommandPaletteProps, 'open'
         {...infoProps(
           'Find',
           infoText(
-            'Everything the app does, by name. A row with a group at its right is done by Enter. Any other row says where in the app the thing is done.',
+            ask
+              ? 'Everything the app does, by name. A row with a group at its right is done by Enter. Any other row says where in the app the thing is done. With anything typed, Ask the agent hands the words to the agent.'
+              : 'Everything the app does, by name. A row with a group at its right is done by Enter. Any other row says where in the app the thing is done.',
             keyLine('overlay.palette'),
           ),
         )}
@@ -179,7 +241,7 @@ function Palette({ onClose, commands, places }: Omit<CommandPaletteProps, 'open'
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
-            placeholder="Find anything by name"
+            placeholder={ask ? 'Find anything by name, or say what you want' : 'Find anything by name'}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value)
@@ -191,6 +253,7 @@ function Palette({ onClose, commands, places }: Omit<CommandPaletteProps, 'open'
               'Find',
               infoText(
                 'Type a few letters of what you want. The arrow keys move through the list, Enter does the lit row and Esc closes the list.',
+                ask && `What no command does goes to the agent: Enter on Ask the agent, or ${askKeys} from any row.`,
                 keyLine('overlay.palette'),
               ),
             )}
@@ -198,7 +261,7 @@ function Palette({ onClose, commands, places }: Omit<CommandPaletteProps, 'open'
           <kbd className="al-palette__k">Esc</kbd>
         </div>
         <ul ref={listRef} id={`${id}-list`} role="listbox" aria-label="Found" className="al-palette__list">
-          {found.map((result, index) => {
+          {rows.map((result, index) => {
             const on = index === at
             const row = {
               id: `${id}-${index}`,
@@ -212,6 +275,35 @@ function Palette({ onClose, commands, places }: Omit<CommandPaletteProps, 'open'
                 setLit(index)
                 enter(result)
               },
+            }
+            if (result.kind === 'ask') {
+              // Held with nothing to do about it, Enter leaves it alone, as it does a command there is nothing for:
+              // with the arrows on it the row is marked and read whole, and not lit as a row Enter does.
+              const off = held !== null && !ask?.way
+              const mark = !on ? '' : off ? 'al-palette__row--at' : 'al-palette__row--on'
+              return (
+                <li
+                  key="ask"
+                  {...row}
+                  aria-disabled={off || undefined}
+                  className={`al-palette__row al-palette__row--ask ${mark} ${
+                    held !== null ? `al-palette__row--held ${on ? 'al-palette__row--open' : ''}` : ''
+                  } ${off ? 'al-palette__row--none' : ''}`}
+                  {...infoProps(
+                    'Ask the agent',
+                    held === null
+                      ? infoText(
+                          'Hands what you typed to the agent, which does it with its tools, and the list closes. The agent’s window stays as it is. The status bar says the step it is on and then what it did, with Undo.',
+                          keysLine(ASK_KEYS),
+                        )
+                      : infoText(held, ask?.way && `${ask.way.label}.`),
+                  )}
+                >
+                  <span className="al-palette__t">Ask the agent: “{result.words}”</span>
+                  <span className="al-palette__w">{held ?? 'Agent'}</span>
+                  {held === null && <kbd className="al-palette__k">{on ? 'Enter' : askKeys}</kbd>}
+                </li>
+              )
             }
             if (result.kind === 'place') {
               const { place } = result
