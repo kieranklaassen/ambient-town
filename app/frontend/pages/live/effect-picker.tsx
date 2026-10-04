@@ -1,10 +1,21 @@
-import { useEffect, useId, useMemo, useReducer, useRef, useState } from 'react'
+import {
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type DragEvent,
+  type RefObject,
+} from 'react'
 
 import {
   MASTER_OWNER,
   createPatchDevice,
   findStripHost,
   scoreDeviceFromPatch,
+  type Device,
   type DeviceCategory,
   type DeviceDescriptor,
   type DeviceRegistry,
@@ -14,6 +25,7 @@ import { isNativeDeviceDescriptor } from '@kieranklaassen/live-mix/native'
 import {
   DEVICE_SKINS,
   DeviceChainView,
+  chainDropIndex,
   deviceSkin,
   freshDeviceId,
   groupDevices,
@@ -31,6 +43,7 @@ import {
 import { MASTER_LIMITER, addedEffectIndex } from '@/audio/arrangement-score'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from './device-strip'
+import { carriesEffect, readEffectDragData } from './effect-drag'
 import { PlayCell } from './browser-list'
 import EffectPresets, {
   effectCanPreview,
@@ -38,7 +51,8 @@ import EffectPresets, {
   effectPresetPreviewId,
   type EffectPreview,
 } from './effect-presets'
-import { keysLine } from './info-keys'
+import { keyLine, keysLine } from './info-keys'
+import { shortcutLabel } from './keymap'
 import { presetSlug } from './instrument-presets'
 import { deviceKey, presetKey } from './pick-prefs'
 import { queryWords, searchRows, searchScore } from './pick-search'
@@ -67,6 +81,11 @@ import { warmTarget } from './warm-intent'
 // that suit the channel first, and adds the row under the cursor the way the
 // kit's own picker did: as an edit of the arrangement where the chain is in
 // it (saved, undoable), which every channel's is, the live input's too.
+//
+// The same picker swaps an effect that is loaded for another: the swap cell
+// among an effect's tools opens it aimed at that effect, and the row picked
+// takes the effect's place in the chain as one edit. And the chain takes an
+// effect dragged out of the browser, in the gap the kit's marker stands in.
 
 /**
  * The kinds of effect that suit each channel: what "For Keys" and the others
@@ -356,36 +375,44 @@ function contextOf(host: InsertHost): BaseAudioContext | null {
   return (nodes.destination ?? nodes.gainNode)?.context ?? null
 }
 
+/** How many of the inserts the app pins in front of a chain the arrangement holds: a sound's trim is in it, the master's plate is not. */
+function pinnedInScore(arbiter: NonNullable<ReturnType<typeof useMaybeArbiter>>, host: InsertHost, pinned: number): number {
+  return host.inserts.slice(0, pinned).filter((device) => arbiter.deviceIdFor(device) !== undefined).length
+}
+
 /**
- * Adds an effect to the end of a chain, as the kit's own picker did, on one of
- * its own presets where one is named; on the master that is in front of its
- * limiter, which stays last. A chain that is
- * in the arrangement gets an edit of its document, which the engine then
- * renders: it is saved, and one undo takes it off. The engine only logs a
- * device it could not make, so a chain that has not grown once it is
- * rendered says so here. Any other chain gets the device made and inserted
- * here, which can take a moment (a module to compile, a plug-in to load) and
- * can fail.
+ * Adds an effect to a chain, as the kit's own picker did, on one of its own
+ * presets or on given knob values where it carries them; and puts an effect
+ * in the place of one that is there. Left without a place, an added effect
+ * goes to the end, which on the master is in front of its limiter, which
+ * stays last; `at` is a place among the effects shown (a drop between two).
+ * A chain that is in the arrangement gets an edit of its document, which the
+ * engine then renders: it is saved, and one undo takes it back. The engine
+ * only logs a device it could not make, so a chain that is not as asked once
+ * it is rendered says so here. Any other chain gets the device made and
+ * inserted here, which can take a moment (a module to compile, a plug-in to
+ * load) and can fail.
  */
 function useAddEffect(
   host: InsertHost,
   registry: DeviceRegistry | null,
   onAdd: DeviceChainViewProps['onAdd'] | undefined,
   live: LiveEngine | null,
+  pinned: number,
 ) {
   const engine = useMaybeEngine()
   const arbiter = useMaybeArbiter()
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  async function add(id: string, preset?: string) {
+  async function add(effect: PatchDevice, at?: number) {
     if (!registry) return
     setError(null)
-    // On one of its own presets where one was picked, else as the effect starts.
-    const effect: PatchDevice = { deviceId: id, ...(preset !== undefined ? { preset } : {}) }
+    const id = effect.deviceId
     const owner = scoreOwner(arbiter, host, engine?.master ?? null)
     if (arbiter && owner !== null && !onAdd) {
-      const index = addedEffectIndex(arbiter.score, owner)
+      const index =
+        at === undefined ? addedEffectIndex(arbiter.score, owner) : pinnedInScore(arbiter, host, pinned) + at
       const before = host.inserts.length
       arbiter.apply({
         type: 'device.add',
@@ -407,7 +434,13 @@ function useAddEffect(
     try {
       const device = await createPatchDevice(registry, context, effect)
       if (onAdd) onAdd(device)
-      else host.addInsert(device)
+      else {
+        // The chain only adds at its end: what stands after the place steps out and back in behind it.
+        const tail = at === undefined ? [] : host.inserts.slice(pinned + at)
+        for (const after of tail) host.removeInsert(after)
+        host.addInsert(device)
+        for (const after of tail) host.addInsert(after)
+      }
     } catch (failure) {
       const name = registry.get(id)?.name ?? id
       setError(`${name} could not be added: ${failure instanceof Error ? failure.message : String(failure)}`)
@@ -416,12 +449,104 @@ function useAddEffect(
     }
   }
 
-  return { add, adding, error }
+  /** Puts `effect` where `old` stands in the chain: the swap cell on a loaded effect. */
+  async function replace(old: Device, effect: PatchDevice) {
+    if (!registry) return
+    setError(null)
+    const id = effect.deviceId
+    const name = registry.get(id)?.name ?? id
+    const place = host.inserts.indexOf(old)
+    if (place < 0) return
+    const scored = arbiter?.deviceIdFor(old)
+    if (arbiter && scored !== undefined) {
+      // One edit: the new effect takes the place, and one undo brings the old one back as it was.
+      arbiter.apply({
+        type: 'device.replace',
+        id: scored,
+        device: scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect),
+      })
+      if (!live) return
+      await live.whenRendered()
+      if (host.inserts[place]?.id !== id) {
+        setError(`${name} could not be loaded here, so it makes no sound. Undo brings back what it took the place of.`)
+      }
+      return
+    }
+    const context = engine?.context ?? contextOf(host)
+    if (!context) return
+    setAdding(true)
+    try {
+      const device = await createPatchDevice(registry, context, effect)
+      const at = host.inserts.indexOf(old)
+      if (at < 0) {
+        device.dispose()
+        return
+      }
+      const tail = host.inserts.slice(at + 1)
+      for (const after of tail) host.removeInsert(after)
+      host.removeInsert(old)
+      old.dispose()
+      host.addInsert(device)
+      for (const after of tail) host.addInsert(after)
+    } catch (failure) {
+      setError(`${name} could not be swapped in: ${failure instanceof Error ? failure.message : String(failure)}`)
+    } finally {
+      setAdding(false)
+    }
+  }
+
+  return { add, replace, adding, error }
 }
 
 // The cell and its panel ---------------------------------------------------------
 
+/** What a chain asks of its picker from outside the Add effect cell. */
+export interface EffectPickerHandle {
+  /** Opens the picker aimed at an effect of the chain, hung off the cell that asked. A second ask for the same effect closes it. */
+  swap: (device: Device, anchor: HTMLElement) => void
+  /** Adds an effect at a place among the effects shown, or left without one at the chain's usual end: what a drop does. */
+  add: (effect: PatchDevice, at?: number) => void
+}
+
+/** The picker's words for what it does with the row picked: it adds one, or swaps one in for the effect it is aimed at. */
+interface Wording {
+  it: string
+  its: string
+  ing: string
+  does: string
+  done: string
+  Do: string
+  /** What a press that only picks leaves alone. */
+  nothing: string
+}
+
+const ADDS: Wording = {
+  it: 'add it',
+  its: 'adds it',
+  ing: 'adding it',
+  does: 'adds',
+  done: 'added',
+  Do: 'Add',
+  nothing: 'adds nothing yet',
+}
+
+const SWAPS: Wording = {
+  it: 'swap it in',
+  its: 'swaps it in',
+  ing: 'swapping it in',
+  does: 'swaps in',
+  done: 'swapped in',
+  Do: 'Swap',
+  nothing: 'changes nothing yet',
+}
+
 interface AddEffectProps {
+  /** The chain's way to the picker: its swap cells and what is dropped on it. */
+  handle: RefObject<EffectPickerHandle | null>
+  /** Told which effect the picker is open to swap, and null when it no longer is: its swap cell is lit meanwhile. */
+  onSwapping: (device: Device | null) => void
+  /** An effect dragged from the browser is over the cell: let go, it lands where the cell adds. */
+  receiving: boolean
   host: InsertHost
   registry: DeviceRegistry | null
   channel: DeviceChannel
@@ -439,6 +564,9 @@ interface AddEffectProps {
 }
 
 function AddEffect({
+  handle,
+  onSwapping,
+  receiving,
   host,
   registry,
   channel,
@@ -452,9 +580,13 @@ function AddEffect({
   testId,
 }: AddEffectProps) {
   const cellRef = useRef<HTMLButtonElement>(null)
+  // The cell the panel hangs off: the Add effect cell, or the swap cell of the effect it is aimed at.
+  const anchorRef = useRef<HTMLElement | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const panelId = useId()
   const [open, setOpen] = useState(false)
+  // The effect the row picked takes the place of; null, the row is added at the end.
+  const [target, setTarget] = useState<Device | null>(null)
   const [query, setQuery] = useState('')
   const [forChannel, setForChannel] = useState(true)
   const [context, setContext] = useState<EffectContext>('all')
@@ -463,7 +595,7 @@ function AddEffect({
   // The preset the effect is added on, picked in the pane beside the list; it holds for its own effect only.
   const [picked, setPicked] = useState<{ id: string; preset: string } | null>(null)
   const { starred, recent, prefs } = usePickPrefs()
-  const { add, adding, error } = useAddEffect(host, registry, onAdd, live)
+  const { add, replace, adding, error } = useAddEffect(host, registry, onAdd, live, pinned)
   const inserts = useInserts(host)
 
   // A scan in the desktop app changes what the registry lists; a render of the
@@ -514,21 +646,32 @@ function AddEffect({
   const landingAt = beforeLimiter
     ? `the ${channelLabel} chain, in front of ${lastName}, which stays the last thing the sound passes`
     : `the end of the ${channelLabel} chain${lastName ? `, after ${lastName}` : ''}`
+  // Aimed at an effect, the picker swaps: its words say so, and the place is that effect's.
+  const targetName = target ? (registry?.get(target.id)?.name ?? target.id) : null
+  const words = target ? SWAPS : ADDS
+  const adds = open && target === null
+  const puts = target ? `puts it in the place of ${targetName}` : `adds it to ${landing}`
   const action = cursor
-    ? preset !== null
-      ? `Add on ${preset} to ${channelLabel}`
-      : `Add to ${channelLabel}${lastName ? `, ${place} ${lastName}` : ''}`
-    : 'Nothing to add'
+    ? target
+      ? preset !== null
+        ? `Swap in on ${preset} for ${targetName}`
+        : `Swap in for ${targetName}`
+      : preset !== null
+        ? `Add on ${preset} to ${channelLabel}`
+        : `Add to ${channelLabel}${lastName ? `, ${place} ${lastName}` : ''}`
+    : target
+      ? 'Nothing to swap in'
+      : 'Nothing to add'
 
   function close() {
     setOpen(false)
+    if (target) {
+      setTarget(null)
+      onSwapping(null)
+    }
   }
 
-  function toggle() {
-    if (open) {
-      close()
-      return
-    }
+  function openFor(next: Device | null, anchor: HTMLElement | null) {
     // Each opening starts from the whole list, with the channel's own first.
     setQuery('')
     setForChannel(true)
@@ -536,8 +679,34 @@ function AddEffect({
     setKind(null)
     setCursorId(null)
     setPicked(null)
+    anchorRef.current = anchor
+    setTarget(next)
+    onSwapping(next)
     setOpen(true)
   }
+
+  function toggle() {
+    if (adds) close()
+    else openFor(null, cellRef.current)
+  }
+
+  useImperativeHandle(handle, () => ({
+    swap: (device, anchor) => {
+      if (open && target === device) close()
+      else openFor(device, anchor)
+    },
+    add: (effect, at) => {
+      prefs.noteRecent(deviceKey(effect.deviceId))
+      if (effect.preset !== undefined) prefs.noteRecent(presetKey(effect.deviceId, effect.preset))
+      void add(effect, at)
+    },
+  }))
+
+  // The effect it was aimed at left the chain (an undo, the agent): there is no place to swap into.
+  const gone = open && target !== null && !inserts.includes(target)
+  useEffect(() => {
+    if (gone) close()
+  })
 
   function search(value: string) {
     setQuery(value)
@@ -549,7 +718,14 @@ function AddEffect({
     preview?.stop()
     prefs.noteRecent(deviceKey(row.id))
     if (on !== null) prefs.noteRecent(presetKey(row.id, on))
-    void add(row.id, on ?? undefined)
+    const effect: PatchDevice = { deviceId: row.id, ...(on !== null ? { preset: on } : {}) }
+    if (target) {
+      // The one place is taken: there is nothing to keep the list open for.
+      void replace(target, effect)
+      close()
+      return
+    }
+    void add(effect)
     if (!keepOpen) close()
   }
 
@@ -570,7 +746,8 @@ function AddEffect({
   return (
     <div
       className="al-add"
-      data-open={open || undefined}
+      data-open={adds || undefined}
+      data-receiving={receiving || undefined}
       data-testid={`${testId}-block`}
       {...infoProps(
         'End of the chain',
@@ -583,8 +760,8 @@ function AddEffect({
         ref={cellRef}
         type="button"
         aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
+        aria-expanded={adds}
+        aria-controls={adds ? panelId : undefined}
         disabled={!registry || adding}
         onClick={toggle}
         title={`Add an effect to ${landing}: opens a list of every effect, with a search`}
@@ -597,10 +774,10 @@ function AddEffect({
               ? 'Waits for the audio engine: the effects are listed once it runs.'
               : adding
                 ? 'An effect is being made for this chain, which can take a moment: a module to compile, a plug-in to load. The cell works again once it is in.'
-                : open
+                : adds
                   ? `Closes the list of effects without adding one to the ${channelLabel} chain.`
                   : `Opens a list of every effect, with a search, to add one to ${landing}. There it is heard on ${HEARD_ON[channel]}.`,
-            open && keysLine('Escape'),
+            adds && keysLine('Escape'),
           ),
         )}
       >
@@ -620,7 +797,7 @@ function AddEffect({
           {error}
         </p>
       ) : (
-        open && (
+        adds && (
           <p
             className="p-1.5 text-[9px] leading-[14px] text-al-dim"
             {...infoProps(
@@ -636,13 +813,14 @@ function AddEffect({
       )}
       <PickerPanel
         open={open}
-        anchorRef={cellRef}
+        anchorRef={anchorRef}
         onClose={close}
-        label={`Add an effect to ${channelLabel}`}
+        label={target ? `Swap ${targetName} for another effect` : `Add an effect to ${channelLabel}`}
         id={panelId}
         width={PANEL.width}
         height={PANEL.height}
-        align="end"
+        // Over the effect it swaps, as far as there is room; the Add cell's ends where the chain does.
+        align={target ? 'start' : 'end'}
         searchRef={searchRef}
         onType={(char) => search(query + char)}
         onMove={(delta) => {
@@ -651,10 +829,17 @@ function AddEffect({
         }}
         onEnter={(keepOpen) => cursor && pick(cursor, keepOpen)}
         testId={`${testId}-panel`}
-        info={infoProps(
-          'Effects to add',
-          `Every effect there is to add to the ${channelLabel} chain: a search and chips on top, the list on the left, and on the right what the row under the cursor is. Escape or a press outside closes it without adding one.`,
-        )}
+        info={
+          target
+            ? infoProps(
+                'Effects to swap in',
+                `Every effect there is to put in the place of ${targetName} in the ${channelLabel} chain: a search and chips on top, the list on the left, and on the right what the row under the cursor is. The one picked takes that place as it starts, or on a preset picked for it, and one undo brings ${targetName} back as it was. Escape or a press outside closes this and leaves ${targetName} where it is.`,
+              )
+            : infoProps(
+                'Effects to add',
+                `Every effect there is to add to the ${channelLabel} chain: a search and chips on top, the list on the left, and on the right what the row under the cursor is. Escape or a press outside closes it without adding one.`,
+              )
+        }
       >
         <PickerSearch
           inputRef={searchRef}
@@ -662,7 +847,7 @@ function AddEffect({
           onChange={search}
           placeholder="Search effects"
           label="Search effects"
-          hint="Type a name, a kind, a maker, a control or a preset. Up and down move, return adds."
+          hint={`Type a name, a kind, a maker, a control or a preset. Up and down move, return ${words.does}.`}
           shown={shown}
           total={rows.length}
           controls={`${panelId}-list`}
@@ -672,7 +857,7 @@ function AddEffect({
             'Search effects',
             infoText(
               'Narrows the list as you type to the effects that have every typed word in their name, kind, maker, controls or presets, and lights the letters it found. A letter typed anywhere in the list lands here.',
-              'From here up and down move the cursor in the list, and return adds its row.',
+              `From here up and down move the cursor in the list, and return ${words.does} its row.`,
             ),
           )}
         />
@@ -765,7 +950,7 @@ function AddEffect({
             {...infoProps(
               'Effects',
               infoText(
-                'Every effect the search and the chips leave, in groups. The cursor marks the row that is shown on the right and that return adds; the arrow keys move it.',
+                `Every effect the search and the chips leave, in groups. The cursor marks the row that is shown on the right and that return ${words.does}; the arrow keys move it.`,
                 keysLine('↑ / ↓'),
               ),
             )}
@@ -790,8 +975,8 @@ function AddEffect({
                       aria-selected={selected}
                       title={
                         found
-                          ? `${row.name}: found in a ${found.where}, ${found.text}. Click to see it, double-click to add it.`
-                          : `${row.name}. Click to see it, double-click to add it.`
+                          ? `${row.name}: found in a ${found.where}, ${found.text}. Click to see it, double-click to ${words.it}.`
+                          : `${row.name}. Click to see it, double-click to ${words.it}.`
                       }
                       onClick={() => setCursorId(row.id)}
                       onDoubleClick={() => pick(row, false)}
@@ -805,11 +990,15 @@ function AddEffect({
                             (row.plugin
                               ? `A plug-in found on this machine${row.format ? ` (${row.format})` : ''}${row.maker ? `, by ${row.maker}` : ''}.`
                               : `One of the app's own effects, of the kind ${row.kind}.`),
-                          inChain
-                            ? `Already in the ${channelLabel} chain. A double-click adds a second one ${beforeLimiter ? 'in front of the limiter' : 'at the end'}.`
-                            : selected
-                              ? `Shown on the right. A double-click adds it to ${landing}.`
-                              : `A click shows it on the right, a double-click adds it to ${landing}.`,
+                          target && row.id === target.id
+                            ? `The effect being swapped. A double-click puts a new ${row.name} in its place, as it starts.`
+                            : inChain
+                              ? target
+                                ? `Already in the ${channelLabel} chain. A double-click ${puts} as well.`
+                                : `Already in the ${channelLabel} chain. A double-click adds a second one ${beforeLimiter ? 'in front of the limiter' : 'at the end'}.`
+                              : selected
+                                ? `Shown on the right. A double-click ${puts}.`
+                                : `A click shows it on the right, a double-click ${puts}.`,
                           selected && keysLine('Enter'),
                         ),
                       )}
@@ -835,7 +1024,7 @@ function AddEffect({
                             data-testid={`pick-found-${row.id}`}
                             {...infoProps(
                               `Found in a ${found.where}`,
-                              `The search found this effect by its ${found.where} ${found.text}, not by its name, kind or maker. A click on the row shows the effect on the right, a double-click adds it.`,
+                              `The search found this effect by its ${found.where} ${found.text}, not by its name, kind or maker. A click on the row shows the effect on the right, a double-click ${words.its}.`,
                             )}
                           >
                             <Highlight text={found.text} query={query} />
@@ -898,7 +1087,7 @@ function AddEffect({
             {...infoProps(
               'About the effect',
               cursor
-                ? 'What the row under the cursor is, to read before adding it: its kind, what it does, its controls and its presets, one of which can be picked to add it on. Nothing here changes the sound until the effect is added.'
+                ? `What the row under the cursor is, to read before ${words.ing}: its kind, what it does, its controls and its presets, one of which can be picked to ${words.it} on. Nothing here changes the sound until the effect is ${words.done}.`
                 : 'Describes the row under the cursor. It is empty now, as the search and the chips leave no effect to list.',
             )}
           >
@@ -918,7 +1107,7 @@ function AddEffect({
                     className="min-w-0 truncate"
                     {...infoProps(
                       'Picked effect',
-                      'The effect the cursor is on in the list, on the colour of its plate where it has a look of its own: the square on its row is the same colour. The action at the foot of this pane adds this one, as return does.',
+                      `The effect the cursor is on in the list, on the colour of its plate where it has a look of its own: the square on its row is the same colour. The action at the foot of this pane ${words.does} this one, as return does.`,
                     )}
                   >
                     {cursor.name}
@@ -975,7 +1164,7 @@ function AddEffect({
                       className="flex h-5 shrink-0 items-stretch border-b border-al-line text-[10px]"
                       {...infoProps(
                         'Presets',
-                        `How many presets ${cursor.name} comes with, and the one that is picked. Their names are under this line. A press on a name picks it and adds nothing yet: the play cell plays it, and Add, Return or a double-click on the name puts the effect into the chain on it.`,
+                        `How many presets ${cursor.name} comes with, and the one that is picked. Their names are under this line. A press on a name picks it and ${words.nothing}: the play cell plays it, and ${words.Do}, Return or a double-click on the name puts the effect into the chain on it.`,
                       )}
                     >
                       {canPreview && preview && (
@@ -1000,17 +1189,17 @@ function AddEffect({
                               ? 'Pick a preset under this line to hear it'
                               : playing || rendering
                                 ? 'Stop'
-                                : `Hear ${cursor.name} on ${preset} for a few seconds, without adding it`
+                                : `Hear ${cursor.name} on ${preset} for a few seconds, without ${words.ing}`
                           }
                           testId="pick-preset-play"
                           info={
                             preset === null
-                              ? `Plays the preset picked under this line, before the effect is added. None is picked, so there is nothing to play: press a name first.`
+                              ? `Plays the preset picked under this line, before the effect is ${words.done}. None is picked, so there is nothing to play: press a name first.`
                               : rendering
                                 ? 'Calls the preview off while it is still being rendered.'
                                 : playing
                                   ? 'Stops the preview. Nothing else changes.'
-                                  : `Plays a few seconds through ${cursor.name} on ${preset} beside the session, without adding it: on the picked sound in the Strokes channel, else on a dry electric piano.`
+                                  : `Plays a few seconds through ${cursor.name} on ${preset} beside the session, without ${words.ing}: on the picked sound in the Strokes channel, else on a dry electric piano.`
                           }
                         />
                       )}
@@ -1018,7 +1207,9 @@ function AddEffect({
                         <span className="w-11 shrink-0 text-al-muted">Presets</span>
                         <span className="shrink-0 font-mono text-al-text">{cursor.presets.length}</span>
                         <span className="min-w-0 truncate text-al-dim" data-testid="pick-preset-picked">
-                          {preset !== null ? `${preset} picked, not added yet` : 'press one to pick it, twice to add'}
+                          {preset !== null
+                            ? `${preset} picked, not ${words.done} yet`
+                            : `press one to pick it, twice to ${target ? 'swap' : 'add'}`}
                         </span>
                       </p>
                     </div>
@@ -1028,7 +1219,7 @@ function AddEffect({
                       data-testid="pick-presets"
                       {...infoProps(
                         'Preset names',
-                        `The presets ${cursor.name} comes with. A press picks one and adds nothing yet, so it can be heard first; Add, Return or a double-click on the name then puts the effect into the chain on it. A second press lets the preset go again. Typing one of these names in the search finds the effect.`,
+                        `The presets ${cursor.name} comes with. A press picks one and ${words.nothing}, so it can be heard first; ${words.Do}, Return or a double-click on the name then puts the effect into the chain on it. A second press lets the preset go again. Typing one of these names in the search finds the effect.`,
                       )}
                     >
                       {cursor.presets.map((name) => {
@@ -1049,16 +1240,16 @@ function AddEffect({
                               }}
                               title={
                                 on
-                                  ? `${name} is picked and not added yet: Add or a double-click adds ${cursor.name} on it. Click to let it go.`
-                                  : `${name}: click to pick it and hear it first, double-click to add ${cursor.name} on it at once`
+                                  ? `${name} is picked and not ${words.done} yet: ${words.Do} or a double-click ${words.does} ${cursor.name} on it. Click to let it go.`
+                                  : `${name}: click to pick it and hear it first, double-click to ${target ? 'swap in' : 'add'} ${cursor.name} on it at once`
                               }
                               className="al-tag"
                               data-testid={`pick-preset-${presetSlug(name)}`}
                               {...infoProps(
                                 'Preset',
                                 on
-                                  ? `Picked, and nothing is added yet. Add, Return or a double-click puts ${cursor.name} into the chain on ${name}, every knob where the preset puts it. A second press lets the preset go, and the effect is added as it starts.`
-                                  : `A press picks ${name} and adds nothing yet: the play cell then plays it, and Add puts ${cursor.name} into the chain on it. A double-click, or Return with the focus here, adds the effect on it at once. Once it is in the chain, the preset cell on the effect steps through the others.`,
+                                  ? `Picked, and nothing is ${words.done} yet. ${words.Do}, Return or a double-click puts ${cursor.name} into the chain on ${name}, every knob where the preset puts it. A second press lets the preset go, and the effect is ${words.done} as it starts.`
+                                  : `A press picks ${name} and ${words.nothing}: the play cell then plays it, and ${words.Do} puts ${cursor.name} into the chain on it. A double-click, or Return with the focus here, ${words.does} the effect on it at once. Once it is in the chain, the preset cell on the effect steps through the others.`,
                               )}
                             >
                               {name}
@@ -1077,22 +1268,27 @@ function AddEffect({
                 disabled={!cursor}
                 title={
                   cursor
-                    ? `Add ${cursor.name}${preset !== null ? ` on ${preset}` : ''} to ${landing} and close this`
+                    ? target
+                      ? `Put ${cursor.name}${preset !== null ? ` on ${preset}` : ''} in the place of ${targetName} and close this`
+                      : `Add ${cursor.name}${preset !== null ? ` on ${preset}` : ''} to ${landing} and close this`
                     : 'Nothing is picked'
                 }
                 testId="pick-action"
                 info={infoProps(
-                  `Add to ${channelLabel}`,
+                  target ? `Swap in for ${targetName}` : `Add to ${channelLabel}`,
                   cursor
                     ? infoText(
-                        `Adds ${cursor.name}${preset !== null ? `, on its preset ${preset},` : ''} to ${landingAt}, and closes the list. There it is heard on ${HEARD_ON[channel]}.`,
+                        target
+                          ? `Puts ${cursor.name}${preset !== null ? `, on its preset ${preset},` : ''} in the place of ${targetName} in the ${channelLabel} chain, and closes the list. ${targetName} goes with its settings, and one undo brings it back as it was.`
+                          : `Adds ${cursor.name}${preset !== null ? `, on its preset ${preset},` : ''} to ${landingAt}, and closes the list. There it is heard on ${HEARD_ON[channel]}.`,
                         keysLine('Enter'),
                       )
-                    : 'Nothing to add: the search and the chips leave no effect in the list.',
+                    : `Nothing to ${target ? 'swap in' : 'add'}: the search and the chips leave no effect in the list.`,
                 )}
               >
                 {action}
               </ActionCell>
+              {!target && (
               <p
                 className="flex h-5 items-center gap-[5px] px-1.5 text-[9px] text-al-dim @max-[479px]:hidden"
                 {...infoProps(
@@ -1107,6 +1303,7 @@ function AddEffect({
                 <Keycap>return</Keycap>
                 adds and keeps this open
               </p>
+              )}
             </div>
           </div>
         </div>
@@ -1114,6 +1311,88 @@ function AddEffect({
     </div>
   )
 }
+
+/** Two arrows that pass each other: one thing in the place of another. */
+function SwapGlyph() {
+  return (
+    <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" aria-hidden="true">
+      <path d="M1 3.5h7M6 1.5l2 2-2 2M9 6.5H2M4 4.5l-2 2 2 2" />
+    </svg>
+  )
+}
+
+interface SwapCellProps {
+  name: string
+  channelLabel: string
+  /** The picker is open, aimed at this effect. */
+  open: boolean
+  disabled: boolean
+  /** The master's limiter: the key does not go to it while another effect is there. */
+  limiter: boolean
+  onPress: (cell: HTMLElement) => void
+  testId: string
+}
+
+/**
+ * The swap cell among an effect's tools: the picker opens aimed at this
+ * effect, and the row picked there takes its place in the chain.
+ */
+function SwapCell({ name, channelLabel, open, disabled, limiter, onPress, testId }: SwapCellProps) {
+  return (
+    <button
+      type="button"
+      className="lm-button lm-button--neutral al-swap"
+      aria-label={`Swap ${name} for another effect`}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      disabled={disabled}
+      title={
+        open
+          ? `Leave ${name} where it is`
+          : `Swap ${name} for another effect (${shortcutLabel('device.swap')})`
+      }
+      onClick={(event) => onPress(event.currentTarget)}
+      data-effect-swap={limiter ? 'limiter' : ''}
+      data-testid={testId}
+      {...infoProps(
+        'Swap effect',
+        infoText(
+          open
+            ? `Closes the list of effects and leaves ${name} where it is in the ${channelLabel} chain.`
+            : `Opens the list of effects aimed at ${name}: the one picked there takes its place in the ${channelLabel} chain, as it starts or on a preset picked for it. ${name} goes with its settings, and one undo brings it back as it was. Escape leaves it.`,
+          `The key swaps the effect under the pointer, else the one the focus is in, else the last of the chain.`,
+          keyLine('device.swap'),
+        ),
+      )}
+    >
+      <SwapGlyph />
+    </button>
+  )
+}
+
+/**
+ * What the swap key does: it presses the swap cell of the effect the pointer
+ * is on in the chain that shows, else of the one the focus is in, else of the
+ * chain's last effect (the one before a master's limiter, which is not what a
+ * key pressed in passing should take off the mix). False when no chain with
+ * an effect shows.
+ */
+export function pressSwapCell(root: ParentNode = document): boolean {
+  const cells = [...root.querySelectorAll<HTMLButtonElement>('[data-effect-swap]')].filter((cell) => !cell.disabled)
+  if (cells.length === 0) return false
+  const item = (cell: HTMLElement) => cell.closest<HTMLElement>('.lm-chain__item')
+  const free = cells.filter((cell) => cell.dataset.effectSwap !== 'limiter')
+  const last = free[free.length - 1] ?? cells[cells.length - 1]
+  const cell =
+    cells.find((entry) => item(entry)?.matches(':hover')) ??
+    cells.find((entry) => item(entry)?.contains(document.activeElement)) ??
+    last
+  cell.click()
+  return true
+}
+
+/** Where an effect dragged over a chain would land: a gap among the effects shown, or the chain's usual end. */
+type DropAt = number | 'end'
 
 interface EffectChainProps
   extends Pick<DeviceChainViewProps, 'strip' | 'pinned' | 'filter' | 'onRemove' | 'onAdd' | 'panelProps'> {
@@ -1131,7 +1410,10 @@ interface EffectChainProps
 
 /**
  * A channel's effects and, after them, the Add effect cell: the kit draws the
- * devices, and the picker stands where the kit's own drop-down was.
+ * devices, and the picker stands where the kit's own drop-down was. Each
+ * effect has a swap cell among its tools, and the chain takes an effect
+ * dragged out of the browser: between two of its effects, where the marker
+ * stands, or on the Add effect cell for the end.
  */
 export default function EffectChain({
   strip,
@@ -1151,8 +1433,81 @@ export default function EffectChain({
   const engine = useMaybeEngine()
   const inserts = useInserts(host)
   const registry = engine?.devices ?? null
+  const skip = Math.max(0, Math.floor(pinned))
+  const picker = useRef<EffectPickerHandle | null>(null)
+  const zone = useRef<HTMLDivElement>(null)
+  const [swapping, setSwapping] = useState<Device | null>(null)
+  const [dropAt, setDropAt] = useState<DropAt | null>(null)
+
+  const shown = inserts.slice(skip)
+  // The master's limiter stays the last thing the mix passes: what is let go after it lands in front of it.
+  const limited = channel === 'master' && shown[shown.length - 1]?.id === MASTER_LIMITER
+
+  /** Where a drag at this point would land. Over the Add effect cell, or with no effect in the chain, that is where the cell adds. */
+  function placeOf(event: DragEvent<HTMLDivElement>): DropAt {
+    const chain = zone.current?.querySelector<HTMLElement>('.lm-chain')
+    if (!chain || shown.length === 0 || (event.target as Element).closest('.al-add') !== null) return 'end'
+    const at = chainDropIndex(chain, event.clientX)
+    return limited ? Math.min(at, shown.length - 1) : at
+  }
+
+  function over(event: DragEvent<HTMLDivElement>) {
+    if (!registry || !carriesEffect(event)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+    const next = placeOf(event)
+    setDropAt((current) => (current === next ? current : next))
+  }
+
+  function leave(event: DragEvent<HTMLDivElement>) {
+    const to = event.relatedTarget
+    if (to instanceof Node && zone.current?.contains(to)) return
+    setDropAt(null)
+  }
+
+  function drop(event: DragEvent<HTMLDivElement>) {
+    if (!registry || !carriesEffect(event)) return
+    event.preventDefault()
+    const at = placeOf(event)
+    setDropAt(null)
+    const effect = readEffectDragData(event.dataTransfer)
+    const descriptor = effect ? registry.get(effect.deviceId) : undefined
+    // Only what this chain's own list offers: an instrument, or a device it does not know, lands nowhere.
+    if (!effect || !descriptor || !filter(descriptor)) return
+    picker.current?.add(
+      {
+        deviceId: effect.deviceId,
+        ...(effect.preset !== undefined ? { preset: effect.preset } : {}),
+        ...(effect.params !== undefined ? { params: effect.params } : {}),
+      },
+      at === 'end' ? undefined : at,
+    )
+  }
+
+  // A drag called off over the chain (Escape, the window left) sends no leave: its end anywhere clears the place.
+  const receiving = dropAt !== null
+  useEffect(() => {
+    if (!receiving) return
+    const clear = () => setDropAt(null)
+    window.addEventListener('dragend', clear, true)
+    window.addEventListener('drop', clear, true)
+    return () => {
+      window.removeEventListener('dragend', clear, true)
+      window.removeEventListener('drop', clear, true)
+    }
+  }, [receiving])
+
   return (
-    <>
+    // No box of its own: the chain and the cell stay cells of the row they stand in.
+    <div
+      ref={zone}
+      className="contents"
+      onDragOver={over}
+      onDragLeave={leave}
+      onDrop={drop}
+      data-receiving={receiving || undefined}
+      data-testid={`${testId}-zone`}
+    >
       <DeviceChainView
         strip={strip}
         pinned={pinned}
@@ -1170,19 +1525,34 @@ export default function EffectChain({
             testId={`${testId}-device-${index}-presets`}
           />
         )}
+        deviceActions={(device, index) => (
+          <SwapCell
+            name={registry?.get(device.id)?.name ?? device.id}
+            channelLabel={channelLabel}
+            open={swapping === device}
+            disabled={!registry}
+            limiter={channel === 'master' && device.id === MASTER_LIMITER}
+            onPress={(cell) => picker.current?.swap(device, cell)}
+            testId={`${testId}-swap-${index}`}
+          />
+        )}
+        dropAt={typeof dropAt === 'number' ? dropAt : null}
         skin={deviceSkin}
         showAdd={false}
         className="shrink-0"
         data-testid={testId}
       />
       {/* The kit joins its devices; the cell after the last of them gets the same connector. */}
-      {inserts.length > Math.max(0, Math.floor(pinned)) && <Flow kind="audio" />}
+      {inserts.length > skip && <Flow kind="audio" />}
       <AddEffect
+        handle={picker}
+        onSwapping={setSwapping}
+        receiving={dropAt === 'end'}
         host={host}
         registry={registry}
         channel={channel}
         channelLabel={channelLabel}
-        pinned={Math.max(0, Math.floor(pinned))}
+        pinned={skip}
         after={after}
         filter={filter}
         onAdd={onAdd}
@@ -1190,6 +1560,6 @@ export default function EffectChain({
         preview={preview}
         testId={`${testId}-add`}
       />
-    </>
+    </div>
   )
 }

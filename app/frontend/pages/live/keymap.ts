@@ -69,6 +69,7 @@ export type ShortcutAction =
   | 'nudge.left'
   | 'nudge.right'
   | 'mixer.solo'
+  | 'device.swap'
   | 'history.undo'
   | 'history.redo'
   | 'session.new'
@@ -258,6 +259,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'nudge.left': '←',
   'nudge.right': '→',
   'mixer.solo': 'S',
+  'device.swap': 'Q',
   'history.undo': 'Mod+Z',
   'history.redo': 'Mod+Shift+Z',
   'session.new': 'Mod+N',
@@ -457,6 +459,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     entries: [
       { keys: 'F1 … F8', description: 'Mute or unmute strip 1 to 8 of the mixer' },
       { keys: 'S', description: 'Solo the selected sound', keysOff: true },
+      {
+        keys: 'Q',
+        description:
+          'Swap an effect of the chain in the bottom bar for another: the one under the pointer, else the last. Esc leaves it',
+      },
       {
         keys: 'Mod+M',
         description:
@@ -861,6 +868,9 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       case 'n':
         // Live's M, moved one key to the left to leave M to the mixer.
         return 'keyboard.toggle'
+      case 'q':
+        // Live's Hot-Swap: the effect in hand gives its place to the one picked from the list.
+        return 'device.swap'
       case 'r':
         return 'stroke.reverse'
     }
@@ -945,6 +955,8 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'session.export':
     case 'chord.nudgeDown':
     case 'chord.nudgeUp':
+    // The list it opens has a search field: the letter is not typed into it.
+    case 'device.swap':
       return true
     case 'view.zoomIn':
     case 'view.zoomOut':

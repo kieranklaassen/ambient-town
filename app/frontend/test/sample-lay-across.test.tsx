@@ -101,12 +101,76 @@ describe('Return in the Samples list', () => {
     expect(props.onLayAcross).not.toHaveBeenCalled()
   })
 
-  it('leaves Return on a cell of the row to that cell, and Return with a modifier alone', () => {
+  it('leaves Return on the star to the star, and Return with a modifier alone', () => {
     const { props } = show()
-    expect(fireEvent.keyDown(within(row('Rain.mp3')).getByTestId('sample-play'), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(within(row('Rain.mp3')).getByTestId('sample-star'), { key: 'Enter' })).toBe(true)
     expect(fireEvent.keyDown(list(), { key: 'Enter', metaKey: true })).toBe(true)
     expect(fireEvent.keyDown(list(), { key: 'Enter', shiftKey: true })).toBe(true)
     expect(props.onLayAcross).not.toHaveBeenCalled()
+  })
+
+  it('lays the row of a play cell the focus is on: Space is the key that plays, Return the one that uses', () => {
+    const { props } = show()
+    const play = within(row('Air.aif')).getByTestId('sample-play')
+    // Taken: Return does not press the cell, so nothing starts or stops.
+    expect(fireEvent.keyDown(play, { key: 'Enter' })).toBe(false)
+    expect(props.onLayAcross).toHaveBeenCalledExactlyOnceWith(AIR)
+    expect(props.onPlay).not.toHaveBeenCalled()
+    // Space on it is still the cell's own, and goes no further than the list.
+    expect(fireEvent.keyDown(play, { key: ' ', code: 'Space' })).toBe(true)
+    expect(props.onLayAcross).toHaveBeenCalledTimes(1)
+  })
+
+  it('lays the sound heard from its play cell, not the brush that was picked before', () => {
+    const { props } = show()
+    fireEvent.click(within(row('Air.aif')).getByTestId('sample-play'))
+    expect(props.onPlay).toHaveBeenCalledExactlyOnceWith(AIR)
+    // The play cell does not pick the brush, and the click leaves the keys with the list.
+    expect(props.onPickBrush).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(list())
+    fireEvent.keyDown(list(), { key: 'Enter' })
+    expect(props.onLayAcross).toHaveBeenCalledExactlyOnceWith(AIR)
+  })
+
+  it('goes back to the brush once a row is clicked, and lays nothing for a heard sound that cannot be read', () => {
+    const { props } = show()
+    fireEvent.click(within(row('Air.aif')).getByTestId('sample-play'))
+    // The brush's own row clicked again: Return is for the brush once more.
+    fireEvent.click(row('Rain.mp3'))
+    fireEvent.keyDown(list(), { key: 'Enter' })
+    expect(props.onLayAcross).toHaveBeenCalledExactlyOnceWith(RAIN)
+    fireEvent.click(within(row('Broken.m4a')).getByTestId('sample-play'))
+    fireEvent.keyDown(list(), { key: 'Enter' })
+    expect(props.onLayAcross).toHaveBeenCalledTimes(1)
+  })
+
+  it('forgets what was heard when the brush changes', () => {
+    const { props, rerender } = show()
+    fireEvent.click(within(row('Air.aif')).getByTestId('sample-play'))
+    rerender(<SampleBrowser {...props} brushSampleId={BROKEN.id} />)
+    rerender(<SampleBrowser {...props} brushSampleId={RAIN.id} />)
+    fireEvent.keyDown(list(), { key: 'Enter' })
+    expect(props.onLayAcross).toHaveBeenCalledExactlyOnceWith(RAIN)
+  })
+
+  it('goes from the search into the list with Return or Down: onto the brush where the search left it, else onto the best match', () => {
+    const { props } = show()
+    const search = screen.getByTestId('sample-filter')
+    search.focus()
+    // The brush is still listed: the keys go to the list and nothing else changes.
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false)
+    expect(document.activeElement).toBe(list())
+    expect(props.onPickBrush).not.toHaveBeenCalled()
+    expect(props.onLayAcross).not.toHaveBeenCalled()
+    // A search that leaves the brush out: the first row found becomes the brush.
+    fireEvent.change(search, { target: { value: 'air' } })
+    search.focus()
+    expect(fireEvent.keyDown(search, { key: 'ArrowDown' })).toBe(false)
+    expect(document.activeElement).toBe(list())
+    expect(props.onPickBrush).toHaveBeenCalledExactlyOnceWith(AIR)
+    // Nothing is laid by going in: that is the next Return.
+    expect(props.onLayAcross).not.toHaveBeenCalled()
+    expect(resolveInfo(search)!.text).toContain('Return or Down goes on into the list')
   })
 
   it('does nothing where the page gives it nothing to do', () => {
