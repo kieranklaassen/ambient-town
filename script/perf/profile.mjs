@@ -7,10 +7,10 @@
 //
 // PERF_LAYOUT is a JSON object for set_layout before the watch (the mixer,
 // focus mode, the perform deck); PERF_GESTURE names one of gestures.mjs to
-// do meanwhile (zoom_wheel, scroll, paint); PERF_REST=1 profiles the page at
+// do meanwhile (zoom_wheel, pinch, scroll, paint); PERF_REST=1 profiles the page at
 // rest; PERF_BARS a longer piece.
 import { playPiece, restPiece } from './piece.mjs'
-import { gestures } from './gestures.mjs'
+import { TOUCH_GESTURES, gestures } from './gestures.mjs'
 import { open, sleep } from './rig.mjs'
 import { soundsReady } from './watch.mjs'
 
@@ -18,7 +18,8 @@ const SECONDS = Number(process.env.PERF_SECONDS ?? 8)
 const TOP = Number(process.env.PERF_TOP ?? 45)
 const LAYOUT = process.env.PERF_LAYOUT ? JSON.parse(process.env.PERF_LAYOUT) : null
 
-const app = await open()
+// A gesture made with fingers has a page opened for touch.
+const app = await open({ touch: TOUCH_GESTURES.has(process.env.PERF_GESTURE) })
 const { page, call } = app
 await app.start()
 const sounds = await playPiece(call)

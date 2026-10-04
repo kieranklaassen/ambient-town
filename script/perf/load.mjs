@@ -68,12 +68,13 @@ async function memory(app, session) {
 /** One cold open: the timings the page itself kept, and what it did to get there. */
 async function coldOpen() {
   const app = await open()
-  let session
+  // The browser counts the main thread's time from when it is asked to, so it
+  // is asked before the page is: the empty page it counts until then is nothing.
+  const session = await app.page.context().newCDPSession(app.page)
+  await session.send('Performance.enable')
   let opened = {}
   const timing = await app.start({
     ready: async (page) => {
-      session = await page.context().newCDPSession(page)
-      await session.send('Performance.enable')
       const { metrics } = await session.send('Performance.getMetrics')
       const of = (name) => metrics.find((metric) => metric.name === name)?.value ?? 0
       opened = await page.evaluate(() => {
@@ -85,7 +86,9 @@ async function coldOpen() {
           answers_ms: Math.round(performance.now()),
         }
       })
-      // Seconds of the main thread, from the first byte to the app answering.
+      // The main thread from asking for the page to the app answering: in
+      // script, in style and layout, and in any task at all (the two and the
+      // rest: parsing, painting, collecting). Clock time, as `answers_ms` is.
       opened.script_ms = Math.round(of('ScriptDuration') * 1000)
       opened.layout_ms = Math.round((of('LayoutDuration') + of('RecalcStyleDuration')) * 1000)
       opened.main_busy_ms = Math.round(of('TaskDuration') * 1000)

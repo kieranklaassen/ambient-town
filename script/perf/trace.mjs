@@ -7,10 +7,20 @@
 
 const RENDER = 'RealtimeAudioDestinationHandler::Render'
 const NODE = 'AudioHandler::ProcessIfNecessary'
-// The page's thread starting on a frame: what it does until the next one is that frame's work.
+// The page's thread starting on a frame: what it does until the next one is
+// that frame's work. Chromium marks each start with an instant event, a few
+// microseconds into the task that makes the frame, in a category that is off
+// unless asked for.
 const FRAME = 'BeginMainThreadFrame'
+const FRAME_CATEGORY = 'disabled-by-default-devtools.timeline.frame'
+// A trace taken without that category still has the span Chromium keeps of
+// each frame it animates (`devtools.timeline`, phase b): it begins a few
+// milliseconds earlier, with the first task that led to the frame, and there
+// are as many of them.
+const ANIMATION_FRAME = 'AnimationFrame'
+const TASK = 'ThreadControllerImpl::RunTask'
 
-export const CATEGORIES = ['webaudio', 'toplevel', 'devtools.timeline', 'v8']
+export const CATEGORIES = ['webaudio', 'toplevel', 'devtools.timeline', 'v8', FRAME_CATEGORY]
 /** One event per node per block: costs about a microsecond each, so only for a breakdown. */
 export const NODE_CATEGORY = 'disabled-by-default-webaudio.audionode'
 
@@ -19,7 +29,8 @@ const round = (value, digits = 2) => Number(value.toFixed(digits))
 
 export function readTrace(buffer, wallMs) {
   const parsed = JSON.parse(buffer.toString())
-  const events = (parsed.traceEvents ?? parsed).filter((event) => event.ph === 'X' || event.ph === 'M' || event.name === FRAME)
+  const frameStart = (event) => event.name === FRAME || (event.name === ANIMATION_FRAME && event.ph === 'b')
+  const events = (parsed.traceEvents ?? parsed).filter((event) => event.ph === 'X' || event.ph === 'M' || frameStart(event))
   const threads = new Map()
   for (const event of events) {
     if (event.ph === 'M' && event.name === 'thread_name') threads.set(`${event.pid}:${event.tid}`, event.args.name)
@@ -33,10 +44,12 @@ export function readTrace(buffer, wallMs) {
   let first = Infinity
   let last = 0
   const frames = []
+  const animationFrames = []
   const timed = []
+  const onMain = (event) => threads.get(`${event.pid}:${event.tid}`) === 'CrRendererMain' && (pid === null || event.pid === pid)
   for (const event of events) {
-    if (event.name === FRAME) {
-      if (threads.get(`${event.pid}:${event.tid}`) === 'CrRendererMain' && (pid === null || event.pid === pid)) frames.push(event.ts)
+    if (frameStart(event)) {
+      if (onMain(event)) (event.name === FRAME ? frames : animationFrames).push(event.ts)
       continue
     }
     if (event.ph !== 'X') continue
@@ -47,19 +60,18 @@ export function readTrace(buffer, wallMs) {
       last = Math.max(last, event.ts + duration)
     } else if (event.name === NODE) {
       nodes.push(event)
-    } else if (threads.get(`${event.pid}:${event.tid}`) === 'CrRendererMain' && (pid === null || event.pid === pid)) {
-      if (event.name === 'ThreadControllerImpl::RunTask') {
+    } else if (onMain(event)) {
+      if (event.name === TASK) {
         tasks.push(duration)
         timed.push(event)
-      }
-      else if (event.cat.includes('devtools.timeline')) main[event.name] = (main[event.name] ?? 0) + duration
+      } else if (event.cat.includes('devtools.timeline')) main[event.name] = (main[event.name] ?? 0) + duration
     }
   }
   const spanMs = blocks.length > 1 ? (last - first) / 1000 : wallMs
   const sorted = [...blocks].sort((a, b) => a - b)
   const at = (share) => sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))] ?? 0
   const perSecond = (micros) => round(micros / 1000 / (wallMs / 1000))
-  const work = frameWork(frames, timed)
+  const work = frameWork(frames.length > 1 ? frames : animationFrames, timed)
   return {
     figures: {
       audio_percent: round((100 * sum(blocks)) / 1000 / spanMs, 3),
@@ -70,6 +82,7 @@ export function readTrace(buffer, wallMs) {
       main_long_tasks: tasks.filter((duration) => duration > 50_000).length,
       main_longest_task_ms: round(Math.max(0, ...tasks) / 1000, 1),
       // What the page's thread does from one frame's start to the next: at 120 Hz a frame has 8.3 ms, at 60 Hz 16.7.
+      frame_work_mean_ms: work.mean(),
       frame_work_p50_ms: work.at(0.5),
       frame_work_p95_ms: work.at(0.95),
       frame_work_max_ms: work.at(1),
@@ -90,22 +103,36 @@ export function readTrace(buffer, wallMs) {
   }
 }
 
-// The work of each frame: the tasks that began between one frame's start and the next.
+// The work of each frame: how long the thread was in a task between one
+// frame's start and the next. A task that runs across a start is cut there,
+// and a task inside another (a nested loop) is counted once. The stretch
+// before the first start and the one after the last belong to no whole frame.
 function frameWork(frames, tasks) {
   const starts = [...frames].sort((a, b) => a - b)
-  const ordered = [...tasks].sort((a, b) => a.ts - b.ts)
+  const busy = []
+  for (const task of [...tasks].sort((a, b) => a.ts - b.ts)) {
+    const end = task.ts + (task.dur ?? 0)
+    const open = busy[busy.length - 1]
+    if (open && task.ts < open.end) open.end = Math.max(open.end, end)
+    else busy.push({ start: task.ts, end })
+  }
   const sums = []
   let index = 0
-  while (index < ordered.length && starts.length > 0 && ordered[index].ts < starts[0]) index += 1
   for (let frame = 0; frame + 1 < starts.length; frame += 1) {
+    const from = starts[frame]
+    const to = starts[frame + 1]
+    while (index < busy.length && busy[index].end <= from) index += 1
     let total = 0
-    for (; index < ordered.length && ordered[index].ts < starts[frame + 1]; index += 1) total += ordered[index].dur ?? 0
+    for (let at = index; at < busy.length && busy[at].start < to; at += 1) total += Math.min(to, busy[at].end) - Math.max(from, busy[at].start)
     sums.push(total)
   }
+  const none = sums.length === 0 || busy.length === 0
+  const total = sum(sums)
   sums.sort((a, b) => a - b)
   return {
-    at: (share) => (sums.length === 0 ? null : round(sums[Math.min(sums.length - 1, Math.floor(share * sums.length))] / 1000, 1)),
-    over: (micros) => (sums.length === 0 ? null : round((100 * sums.filter((sum) => sum > micros).length) / sums.length, 1)),
+    mean: () => (none ? null : round(total / sums.length / 1000, 1)),
+    at: (share) => (none ? null : round(sums[Math.min(sums.length - 1, Math.floor(share * sums.length))] / 1000, 1)),
+    over: (micros) => (none ? null : round((100 * sums.filter((sum) => sum > micros).length) / sums.length, 1)),
   }
 }
 

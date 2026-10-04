@@ -78,17 +78,23 @@ export const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
  * The app draws every new piece a start of its own (a reverb, a key, a seed);
  * here a new piece is the plain one, so that two runs measure the same thing,
  * unless `plain` is false.
+ * `touch` opens the page as a screen that is touched, for the gestures made
+ * with fingers. The app puts such a screen in focus mode until it is told
+ * otherwise; here it is told, so that the page is laid out as the others are.
+ * `scale` is how many device pixels a CSS pixel is drawn with: 2 is a
+ * high-density screen, where the browser layers the page differently.
  */
-export async function open({ root = DIST, viewport = { width: 1440, height: 900 }, init, plain = true } = {}) {
+export async function open({ root = DIST, viewport = { width: 1440, height: 900 }, init, plain = true, touch = false, scale = 1 } = {}) {
   if (!fs.existsSync(path.join(root, 'index.html'))) throw new Error(`No build at ${root}: run "npm run standalone" first.`)
   const { server, url } = await serve(root)
   const browser = await playwright().launch({
     executablePath: chromiumPath(),
     args: ['--autoplay-policy=no-user-gesture-required', '--headless=new'],
   })
-  const context = await browser.newContext({ viewport })
+  const context = await browser.newContext({ viewport, hasTouch: touch, deviceScaleFactor: scale })
   const page = await context.newPage()
   if (plain) await page.addInitScript(`localStorage.setItem('ambient-live.start', 'plain')`)
+  if (touch) await page.addInitScript(`localStorage.setItem('ambient-live.focus', 'off')`)
   if (init) await page.addInitScript(init)
   const errors = []
   page.on('pageerror', (error) => errors.push(String(error)))
@@ -115,5 +121,5 @@ export async function open({ root = DIST, viewport = { width: 1440, height: 900 
     await browser.close()
     server.close()
   }
-  return { browser, page, call, start, errors, responses, close, root }
+  return { browser, page, call, start, errors, responses, close, root, touch }
 }

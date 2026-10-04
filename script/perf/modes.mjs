@@ -6,11 +6,13 @@
 //   PERF_BARS=256 a long piece; PERF_REST=1 the piece stopped
 //
 // One page, the piece of piece.mjs, each part watched for PERF_SECONDS (8).
+// The gestures made with fingers (`pinch`) have a second page of their own,
+// opened for touch once the first is done, with the same piece on it.
 // The figures are bench.mjs's `play_` ones; see README.md for what they are
 // and are not.
 import { playPiece, restPiece } from './piece.mjs'
 import { open, sleep } from './rig.mjs'
-import { gestures } from './gestures.mjs'
+import { TOUCH_GESTURES, gestures } from './gestures.mjs'
 import { COUNT_COMMITS, soundsReady, watch } from './watch.mjs'
 
 const SECONDS = Number(process.env.PERF_SECONDS ?? 8)
@@ -18,16 +20,6 @@ const SECONDS = Number(process.env.PERF_SECONDS ?? 8)
 const SHOTS = process.env.PERF_SHOTS
 const ONLY = process.env.PERF_ONLY ? new Set(process.env.PERF_ONLY.split(',')) : null
 const wanted = (name) => !ONLY || ONLY.has(name)
-
-const app = await open({ init: COUNT_COMMITS })
-const { page, call } = app
-await app.start()
-const sounds = await playPiece(call)
-await soundsReady(call)
-// A long piece: the same strokes at the start of as many bars as PERF_BARS says (to 256).
-if (process.env.PERF_BARS) await call('set_length', { bars: Number(process.env.PERF_BARS) })
-// At rest: everything loaded and nothing playing.
-if (process.env.PERF_REST) await restPiece(call)
 
 // The page as it opens: the mixer along the bottom.
 const AS_OPENED = { focus: false, barOpen: true, stripView: 'mix' }
@@ -42,8 +34,6 @@ const LAYOUTS = {
   focus_mixer: { focus: true, focusBar: 'hand', mixer: true },
 }
 
-const GESTURES = gestures(app, { sounds, seconds: SECONDS, asOpened: AS_OPENED })
-
 const KEPT = [
   'main_percent',
   'main_script_ms_per_s',
@@ -51,6 +41,7 @@ const KEPT = [
   'main_paint_ms_per_s',
   'main_long_tasks',
   'main_longest_task_ms',
+  'frame_work_mean_ms',
   'frame_work_p50_ms',
   'frame_work_p95_ms',
   'frame_work_max_ms',
@@ -68,36 +59,65 @@ const KEPT = [
 const figures = (seen) => Object.fromEntries(KEPT.filter((key) => key in seen.figures).map((key) => [key, seen.figures[key]]))
 
 const out = {}
-for (const [name, layout] of Object.entries(LAYOUTS)) {
-  if (!wanted(name)) continue
-  await call('set_layout', layout)
-  await sleep(1500)
-  out[name] = figures(await watch(app, SECONDS))
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` })
-}
-await call('set_layout', AS_OPENED)
-await sleep(1000)
-for (const [name, gesture] of Object.entries(GESTURES)) {
-  if (!wanted(name)) continue
-  const given = await gesture.before?.()
-  const seen = await watch(app, SECONDS, { during: () => gesture.during(given) })
-  const after = (await gesture.after?.(given)) ?? {}
-  out[name] = figures({ ...seen, figures: { ...seen.figures, ...after } })
+
+/**
+ * One page with the piece on it: the layouts and the gestures of a mouse and
+ * keys, or, opened for touch, the gestures of fingers. Answers with what the
+ * page says of itself once they are done.
+ */
+async function visit({ touch }) {
+  const app = await open({ init: COUNT_COMMITS, touch })
+  const { page, call } = app
+  await app.start()
+  const sounds = await playPiece(call)
+  await soundsReady(call)
+  // A long piece: the same strokes at the start of as many bars as PERF_BARS says (to 256).
+  if (process.env.PERF_BARS) await call('set_length', { bars: Number(process.env.PERF_BARS) })
+  // At rest: everything loaded and nothing playing.
+  if (process.env.PERF_REST) await restPiece(call)
+
+  for (const [name, layout] of Object.entries(touch ? {} : LAYOUTS)) {
+    if (!wanted(name)) continue
+    await call('set_layout', layout)
+    await sleep(1500)
+    out[name] = figures(await watch(app, SECONDS))
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` })
+  }
+  await call('set_layout', AS_OPENED)
   await sleep(1000)
+  for (const [name, gesture] of Object.entries(gestures(app, { sounds, seconds: SECONDS, asOpened: AS_OPENED }))) {
+    if (!wanted(name) || TOUCH_GESTURES.has(name) !== touch) continue
+    const given = await gesture.before?.()
+    const seen = await watch(app, SECONDS, { during: () => gesture.during(given) })
+    const after = (await gesture.after?.(given)) ?? {}
+    out[name] = figures({ ...seen, figures: { ...seen.figures, ...after } })
+    await sleep(1000)
+  }
+  const state = await call('get_state')
+  await app.close()
+  // What a run must show to be a run of the piece at all: the gestures put back what they changed.
+  return {
+    strokes: state.timeline.strokes,
+    bpm: state.transport.bpm,
+    sounding: state.transport.state === 'playing' ? 1 : 0,
+    bars: state.transport.bars,
+    page_errors: app.errors.length,
+    errors: app.errors.slice(0, 5),
+  }
 }
-const state = await call('get_state')
-await app.close()
+
+const withFingers = [...TOUCH_GESTURES].some(wanted)
+// The first page is not opened for fingers alone.
+const first = !ONLY || [...ONLY].some((name) => !TOUCH_GESTURES.has(name)) ? await visit({ touch: false }) : null
+const fingers = withFingers ? await visit({ touch: true }) : null
+const said = first ?? fingers
 console.log(
   JSON.stringify(
     {
       ...out,
-      // What a run must show to be a run of the piece at all: the gestures put back what they changed.
-      strokes: state.timeline.strokes,
-      bpm: state.transport.bpm,
-      sounding: state.transport.state === 'playing' ? 1 : 0,
-      bars: state.transport.bars,
-      page_errors: app.errors.length,
-      errors: app.errors.slice(0, 5),
+      ...said,
+      // The fingers' page says the same of itself, where there were two.
+      ...(first && fingers ? Object.fromEntries(Object.entries(fingers).map(([key, value]) => [`touch_${key}`, value])) : {}),
     },
     null,
     1,

@@ -1,5 +1,5 @@
 // Watching a page for a while: Chromium's trace of it, React's commits and the
-// frames. bench.mjs, modes.mjs and paint.mjs all read the page this way.
+// frames. bench.mjs and modes.mjs both read the page this way.
 import { sleep } from './rig.mjs'
 import { CATEGORIES, readTrace } from './trace.mjs'
 

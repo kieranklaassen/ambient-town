@@ -5,6 +5,17 @@
 // changed and may answer with figures of its own.
 import { sleep } from './rig.mjs'
 
+/** The gestures made with fingers: their page is opened for touch (`open({ touch: true })`), the others' is not. */
+export const TOUCH_GESTURES = new Set(['pinch'])
+
+// Two fingers land this far apart, about as two fingertips side by side are,
+// and spread until the loop is this many times as wide (the most the app
+// zooms a piece of sixteen bars), where the field has the room.
+const PINCH_GAP_PX = 48
+const PINCH_MOST = 16
+/** From the fingers together to the fingers apart, and as long back. */
+const PINCH_MS = 750
+
 export function gestures(app, { sounds, seconds, asOpened }) {
   const { page, call } = app
   const box = async (testId) => {
@@ -43,6 +54,32 @@ export function gestures(app, { sounds, seconds, asOpened }) {
   }
   const zoomBack = async () => {
     await call('set_timeline_view', { zoom: 1 })
+  }
+  /**
+   * Where two fingers can land on the open field, `PINCH_GAP_PX` apart, with
+   * room to spread: a quarter of the way to the left and three to the right.
+   * No stroke is under either: a finger that lands on a stroke takes hold of
+   * it, and on a slow machine the second finger then comes too late to make
+   * the two a pinch.
+   */
+  async function placeToPinch() {
+    const field = await box('timeline-view')
+    const reach = Math.min(PINCH_GAP_PX * PINCH_MOST, field.width * 0.8) - PINCH_GAP_PX
+    const found = await page.evaluate(
+      ([bounds, gap, spread]) => {
+        const open = (x, y) => document.elementFromPoint(x, y)?.closest('[data-testid]')?.dataset.testid === 'timeline-surface'
+        for (const part of [0.55, 0.45, 0.65, 0.35, 0.75, 0.25, 0.85, 0.15]) {
+          const y = Math.round(bounds.y + bounds.height * part)
+          const from = Math.ceil(bounds.x + 16 + spread * 0.25)
+          const to = bounds.x + bounds.width - 16 - gap - spread * 0.75
+          for (let x = from; x <= to; x += 8) if (open(x, y) && open(x + gap, y)) return { x, y }
+        }
+        return null
+      },
+      [field, PINCH_GAP_PX, reach],
+    )
+    if (!found) throw new Error('No open place on the field for two fingers to land.')
+    return { ...found, reach }
   }
 
   return {
@@ -111,6 +148,51 @@ export function gestures(app, { sounds, seconds, asOpened }) {
       after: async () => {
         await page.keyboard.up('Control')
         await zoomBack()
+      },
+    },
+    // Two fingers on the open field, spread and closed again without lifting:
+    // in to 16 and back out every second and a half, at an even rate of zoom.
+    // The fingers are where the clock says, as a hand's are, and the browser
+    // is told sixty times a second whether or not the page has answered, as a
+    // screen tells it: a page that is slow hears of the newest place at each
+    // of its frames, and the zoom covers the same ground in the same time.
+    // Both fingers move, the right one three times as far as the left, so the
+    // place between them moves along too: the view is theirs from the first
+    // moves, and following waits, as it does under any pinch that is not made
+    // exactly on the spot.
+    pinch: {
+      before: async () => {
+        if (!app.touch) throw new Error('pinch is made on a page opened for touch: open({ touch: true }).')
+        await call('set_paint_tool', { tool: 'select' })
+        return { at: await placeToPinch(), session: await page.context().newCDPSession(page) }
+      },
+      during: async ({ at, session }) => {
+        const fingers = (spread) => [
+          { x: at.x - spread * 0.25, y: at.y, id: 0 },
+          { x: at.x + PINCH_GAP_PX + spread * 0.75, y: at.y, id: 1 },
+        ]
+        const most = (at.reach + PINCH_GAP_PX) / PINCH_GAP_PX
+        await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers(0) })
+        const from = Date.now()
+        const sent = []
+        let failed = null
+        await until(async (step) => {
+          const turn = ((Date.now() - from) / PINCH_MS) % 2
+          const apart = turn <= 1 ? turn : 2 - turn
+          // Not waited for: a screen goes on saying where the fingers are while the page is busy.
+          const move = session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers(PINCH_GAP_PX * (most ** apart - 1)) })
+          sent.push(move.catch((error) => (failed ??= error)))
+          // The next sixtieth of a second by the clock, however long this one took.
+          await sleep(Math.max(1, from + ((step + 1) * 1000) / 60 - Date.now()))
+        })()
+        // The page has heard of every move before the watch is over.
+        await Promise.all(sent)
+        if (failed) throw failed
+      },
+      after: async ({ session }) => {
+        await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await session.detach()
+        await call('set_timeline_view', { zoom: 1, follow: true })
       },
     },
     // The + and − cells of the transport bar: in four times, out four times, a press every 400 ms.
