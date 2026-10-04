@@ -14,6 +14,7 @@ import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
 import { renderJobKey } from '@/audio/render-jobs'
 import { describeAudio, withLook } from '@/audio/sound-look'
 import { MADE_LIBRARY_KEY } from '@/pages/live/made-library'
+import { adoptMadeSounds } from '@/pages/live/saved-sessions'
 
 import type { AgentHost } from '../host'
 import { runTool } from '../run'
@@ -587,6 +588,32 @@ describe('create_sound before audio has started', () => {
     expect(await refused(host, 'create_sound', { ...TWO_SINES, instrument: { preset: 'Soft' } })).toMatch(
       /instrument\.deviceId is required/,
     )
+  })
+
+  it('keeps the sound of a session opened while it rendered, which another browser saved under the id it took', async () => {
+    // Every browser starts its made sounds at the same number: this is another one's first.
+    const elsewhere = createTestHost()
+    await ok(elsewhere, 'create_sound', { ...TWO_SINES, name: 'Glass' })
+    const theirs = elsewhere.made.sound(FIRST)!
+
+    const host = createTestHost()
+    let rendering!: () => void
+    const reached = new Promise<void>((resolve) => (rendering = resolve))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    host.renderMade = () => {
+      rendering()
+      return held.then(() => tone(2, 220))
+    }
+    const making = runTool(host, 'create_sound', TWO_SINES, 'script')
+    await reached
+    // A session that uses that sound is opened meanwhile: by hand, or the newer save the app fetches by itself.
+    adoptMadeSounds(elsewhere.arrangement.serialize(), [theirs], host.made)
+    release()
+
+    expect((await making).ok).toBe(true)
+    // Kept under the id it took, the new sound would take the place of the session's.
+    expect(host.made.snapshot.sounds.map((sound) => sound.name).sort()).toEqual(['Glass', 'Two sines'])
   })
 })
 

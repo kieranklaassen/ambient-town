@@ -618,6 +618,35 @@ describe('opening a session saved in another browser', () => {
     expect(new Arrangement(opened).strokes.map((entry) => entry.sampleId)).toEqual([MADE + 1, MADE + 2])
   })
 
+  it('gives a recipe a fresh id where a sound still being rendered here has taken the same one', () => {
+    const made = new MadeLibrary()
+    // A sound is being made here (Generate, or an agent's): its id is taken, and it is kept under it when the render ends.
+    const mine = made.claimSampleId()
+    expect(mine).toBe(MADE)
+
+    // Meanwhile a session saved in another browser is opened, and its first sound has that id too.
+    const opened = parseScore(adoptMadeSounds(scoreOf(arrangementOf(MADE)), [sound(MADE, { name: 'Glass' })], made))
+    made.saveSound(sound(mine, { name: 'Made here' }))
+
+    // Both are kept, and the session's strokes play the session's sound.
+    expect(made.snapshot.sounds.map((entry) => [entry.sampleId, entry.name])).toEqual([
+      [MADE + 1, 'Glass'],
+      [MADE, 'Made here'],
+    ])
+    expect(new Arrangement(opened).strokes.map((entry) => [entry.sampleId, entry.url])).toEqual([
+      [MADE + 1, madeSoundUrl(MADE + 1)],
+    ])
+    // The next sound made here takes neither id.
+    expect(made.claimSampleId()).toBe(MADE + 2)
+
+    // A sound that was refused has given its id up: a session's recipe saved under it keeps it.
+    const refused = made.claimSampleId()
+    made.releaseSampleId(refused)
+    const again = adoptMadeSounds(scoreOf(arrangementOf(refused)), [sound(refused, { name: 'Bell' })], made)
+    expect(made.sound(refused)?.name).toBe('Bell')
+    expect(new Arrangement(parseScore(again)).strokes.map((entry) => entry.sampleId)).toEqual([refused])
+  })
+
   it('knows a generated sound that has followed another key since as the same sound', () => {
     const from = { seed: 42, kind: 'pad', degree: 0, chord: 'C', pitched: true } as const
     const inC = { ...from, key: { root: 0, mode: 'major' } as const }
