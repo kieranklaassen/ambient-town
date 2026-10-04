@@ -85,6 +85,17 @@ export function MarkerLane({
   const laneRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragState | null>(null)
 
+  // A marker taken away while it is held (an undo took back its setting, say),
+  // or one whose name is now typed where it stood, has no button left for the
+  // pointer to be let go of: the move ends here.
+  useEffect(() => {
+    const state = dragRef.current
+    if (!state || list.some((marker) => marker.id === state.markerId && marker.id !== renamingId)) return
+    dragRef.current = null
+    if (state.moved) onMoveEnd()
+    // Only the markers changing, or one of them being named, can take the button away.
+  }, [list, renamingId])
+
   function secAt(clientX: number): number {
     const bounds = laneRef.current?.getBoundingClientRect()
     if (!bounds || bounds.width <= 0) return 0

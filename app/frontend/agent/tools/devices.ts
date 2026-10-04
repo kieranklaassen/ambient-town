@@ -57,6 +57,7 @@ import {
   resolveChannel,
   type ChannelTarget,
 } from './shared'
+import { ownKey } from '@/audio/own-key'
 
 const EFFECT_INDEX = integer('Which effect: its place in the chain, 0 first (see get_channel).', {
   minimum: 0,
@@ -350,7 +351,7 @@ export const deviceTools: AgentTool[] = [
         await engine.whenRendered()
       } else {
         for (const [name, value] of Object.entries(values)) {
-          if (name in device.params) device.setParam(name, value)
+          if (ownKey(device.params, name)) device.setParam(name, value)
         }
       }
       await host.settle()
@@ -545,7 +546,7 @@ export const deviceTools: AgentTool[] = [
         applyScored(engine.arbiter, ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, label)
       } else {
         for (const [name, value] of Object.entries(values)) {
-          if (name in device.params) device.setParam(name, value)
+          if (ownKey(device.params, name)) device.setParam(name, value)
         }
         if (args.bypass !== undefined) device.bypass = args.bypass
       }

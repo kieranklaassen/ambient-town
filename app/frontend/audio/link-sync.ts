@@ -649,6 +649,8 @@ export class LinkSync {
         this.tempoTimer = null
         const pending = this.pendingBpm
         this.pendingBpm = null
+        // What waited is old news once the field has sent the session a tempo of its own, or has left it.
+        if (this.sending > 0 || !this.link.state.enabled) return
         if (pending !== null && pending !== this.field.bpm() && !this.disposed) {
           this.field.setTempo(pending)
         }

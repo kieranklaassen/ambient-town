@@ -271,7 +271,17 @@ export default function MidiControls({
           const taken =
             current.learning !== null ||
             controlEventsFromMidi(message).some((event) => isMapped(current.table, event))
-          if (taken) return
+          if (taken) {
+            // A sustain that was down when it became a control's no longer says when it comes up: it lets go now.
+            const held = holdsRef.current.get(id)
+            if (held?.pedal && !keeps) {
+              held.pedal = false
+              if (!pedalDown()) onSustainRef.current?.(false)
+            }
+            // Nor does a pedal that keeps: it counts as up, so its next press as a pedal is one.
+            if (keeps) held?.keeping.delete(message.controller)
+            return
+          }
           if (keeps) {
             if (keepPedalPressed(holds().keeping, message.controller, message.value)) onKeepRef.current?.()
             return

@@ -566,6 +566,9 @@ export function useClipDrag({
   /** The pointer that holds a stroke, or null while none does. */
   const pointerId = useCallback(() => sessionRef.current?.pointerId ?? null, [])
 
+  /** The stroke a press holds, by id, or null while none does. */
+  const strokeId = useCallback(() => sessionRef.current?.origin.id ?? null, [])
+
   /**
    * Lets go of the stroke as if it had never been taken hold of: it goes back
    * to where it stood, and the edit ends with nothing changed. For a hand that
@@ -602,6 +605,7 @@ export function useClipDrag({
     targetAt,
     isDragging,
     pointerId,
+    strokeId,
     cancel,
     onPointerDown,
     onPointerMove,

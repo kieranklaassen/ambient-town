@@ -121,6 +121,12 @@ describe('checkPatch', () => {
     ])
   })
 
+  it('takes a name every object answers to for no parameter of the device', () => {
+    const problems = checkPatch({ effects: [{ deviceId: 'tape-echo', params: { constructor: 1, toString: 0, mix: 0.3 } }] })
+    expect(problems.map((problem) => problem.path)).toEqual(['effects[0].params.constructor', 'effects[0].params.toString'])
+    expect(problems[0].message).toMatch(/^"tape-echo" has no parameter "constructor"; it has /)
+  })
+
   it('takes the name a preset had before it was renamed', () => {
     expect(checkPatch({ effects: [{ deviceId: 'tape-echo', preset: 'Space echo' }] })).toEqual([])
     expect(checkPatch({ effects: [{ deviceId: 'tape-echo', preset: 'Warm repeats' }] })).toEqual([])

@@ -33,6 +33,7 @@ import { brushTrackName, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from '@/pages/live/device-strip'
 import { CHANNEL_FITS, effectRows } from '@/pages/live/effect-picker'
 import { currentPreset } from '@/pages/live/instrument-presets'
+import { ownKey } from '@/audio/own-key'
 
 export interface PushParam {
   /** Stable while the device stays on its channel: what a held encoder is remembered by. */
@@ -129,7 +130,7 @@ function devicePresets(engine: LiveEngine, device: Device): PushPresets | null {
       if (!preset) return
       // A preset lists only what it changes; what it leaves out goes back to where the device starts it.
       const params = Object.fromEntries(
-        Object.entries(presetParams(descriptor, preset)).filter(([param]) => param in device.params),
+        Object.entries(presetParams(descriptor, preset)).filter(([param]) => ownKey(device.params, param)),
       )
       const id = engine.arbiter.deviceIdFor(device)
       if (id === undefined) {

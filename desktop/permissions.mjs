@@ -8,9 +8,11 @@
 /**
  * The microphone for live input, MIDI for controllers (with sysex, which an
  * Ableton Push takes its pad colours by), and USB for the display of a Push
- * and nothing else.
+ * and nothing else. The whole screen, for Shift+F: Electron leaves the page's
+ * ask unanswered when it is refused. And writing text to the clipboard, for
+ * the Copy rows of Settings; reading it is refused.
  */
-const PERMISSIONS = new Set(['media', 'midi', 'midiSysex', 'usb'])
+const PERMISSIONS = new Set(['media', 'midi', 'midiSysex', 'usb', 'fullscreen', 'clipboard-sanitized-write'])
 
 /**
  * True for an ask the page is given. `details` is what Electron says of it.

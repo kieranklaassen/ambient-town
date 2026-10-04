@@ -640,6 +640,20 @@ describe('useLiveRecording', () => {
     expect(hook.result.current.fault).toBe('start')
   })
 
+  it('says the loop is not running when Play leaves a piece that does not loop standing at its end', async () => {
+    const { hook, looper, changeTransport } = setup({ transport: 'paused' })
+    // Started at its end the transport ends at once, and the page shows it paused as it was.
+    changeTransport.mockImplementationOnce(() => {})
+    // The recorder starts on a transport that plays, and on no other.
+    looper.start.mockReturnValue(false)
+    await act(() => hook.result.current.start())
+    expect(changeTransport).toHaveBeenCalledWith('playing')
+    expect(hook.result.current.state).toBe('idle')
+    // Nobody stopped it: Record says why nothing was recorded.
+    expect(hook.result.current.error).toBe('Recording could not start: the loop is not running.')
+    expect(hook.result.current.fault).toBe('start')
+  })
+
   it('goes back to idle without a word when the loop is stopped while it waits', async () => {
     const { hook, looper, changeTransport } = setup({ loopStarting: () => true })
     looper.start.mockImplementation(() => {
@@ -800,6 +814,46 @@ describe('useLiveRecording', () => {
     expect(takeIds.current.size).toBe(0)
     await land(layer(1, 0, 32))
     expect(arrangement.strokes.map((stroke) => stroke.name)).toEqual(['Take 1'])
+  })
+
+  it('gives the number back when a recording ends before its layer has a sound in it', async () => {
+    const { hook, arrangement, takeIds, layer, land, progress } = setup()
+    await act(() => hook.result.current.start())
+    // The recorder tells of the layer it has begun, and Record is pressed off before a frame of it is in.
+    await progress(0, 0, 0)
+    expect(hook.result.current.strokes.map((stroke) => stroke.name)).toEqual(['Take 1'])
+    await act(() => hook.result.current.stop())
+    expect(hook.result.current.strokes).toEqual([])
+    expect(takeIds.current.size).toBe(0)
+    // The next recording's first take is the first.
+    await act(() => hook.result.current.start())
+    await progress(1, 0, 1)
+    await land(layer(1, 0, 32))
+    expect(arrangement.strokes.map((stroke) => stroke.name)).toEqual(['Take 1'])
+  })
+
+  it('gives the number back when no take could be made of the layer', async () => {
+    const { hook, arrangement, engine, onTake, takeIds, layer, land } = setup()
+    await act(() => hook.result.current.start())
+    engine.adoptSample.mockRejectedValueOnce(new Error('Out of memory'))
+    await land(layer(0, 0, 32))
+    expect(onTake).not.toHaveBeenCalled()
+    expect(takeIds.current.size).toBe(0)
+    await land(layer(1, 0, 32))
+    expect(arrangement.strokes.map((stroke) => stroke.name)).toEqual(['Take 1'])
+  })
+
+  it('keeps the number of a take that was made and could not be laid down', async () => {
+    const { hook, arrangement, engine, onTake, takeIds, layer, land } = setup()
+    await act(() => hook.result.current.start())
+    engine.standInFor.mockRejectedValueOnce(new Error('No room'))
+    await land(layer(0, 0, 32, 0.5, { stop: vi.fn() } as unknown as TakeBridge))
+    // It is on the Takes list under that number, with no stroke.
+    expect(onTake).toHaveBeenCalledTimes(1)
+    expect(arrangement.strokes).toEqual([])
+    expect([...takeIds.current]).toEqual([takeSampleId(1)])
+    await land(layer(1, 0, 32))
+    expect(arrangement.strokes.map((stroke) => stroke.name)).toEqual(['Take 2'])
   })
 
   it('hands a layer that is already playing to its stand-in before the stroke goes down', async () => {

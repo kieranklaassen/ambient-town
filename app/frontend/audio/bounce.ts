@@ -53,6 +53,9 @@
 // same place every time.
 //
 // Not in a bounce: what is played by hand (the keys, MIDI, the live input).
+// A sound that has strokes and no audio stops a bounce while it is still
+// loading. One that is known to be gone (`BounceOptions.gone`) does not: its
+// strokes are silent in the file, as they are when the piece plays.
 //
 // Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,
 // pages, or server-derived state.
@@ -587,7 +590,11 @@ export function arrangementEndSec(mix: MixState): number {
   return end
 }
 
-/** The sounds that have strokes but are not decoded yet, so cannot be rendered. */
+/**
+ * The sounds that have strokes and no audio in the engine. One of them is on
+ * its way, and cannot be rendered yet, unless it is known to be gone
+ * (`BounceOptions.gone`).
+ */
 export function undecodedSamples(mix: MixState): number[] {
   return mix.brushes
     .filter((brush) => brush.clips.length > 0 && brush.buffer === null)
@@ -969,6 +976,13 @@ export interface BounceOptions {
   bitDepth?: WavBitDepth
   /** What plays the instrument by itself: the latched notes and the chords. Default: nothing. */
   notes?: BounceNotes
+  /**
+   * True for a sound that is known to have no audio here: a take this browser
+   * no longer keeps, a file that cannot be read. Its strokes are silent in
+   * the file, as they are when the piece plays. Any other sound without
+   * audio is taken to be loading, and stops the render. Default: none is.
+   */
+  gone?: (sampleId: number) => boolean
   /** Device-loading overrides and the context factory, which tests replace. */
   devices?: LiveEngineDeviceOptions
   createContext?: OfflineContextFactory
@@ -1008,6 +1022,8 @@ export interface Rendered {
   fadeInLayers: number
   /** Highest sample in the file, linear; above 1 the file clips. */
   peak: number
+  /** The sounds whose strokes are silent in the file because they have no audio here (`BounceOptions.gone`). */
+  silent: number[]
 }
 
 export interface Bounce extends Rendered {
@@ -1119,7 +1135,10 @@ export async function renderBounce(
         : 'Nothing to export: paint a stroke first.',
     )
   }
-  if (undecodedSamples(mix).length > 0) {
+  // A sound that is gone will never load: its strokes are left silent, as
+  // they are live. Any other without audio is on its way.
+  const silent = undecodedSamples(mix)
+  if (silent.some((sampleId) => !options.gone?.(sampleId))) {
     throw new Error('A sound is still loading. Try again in a moment.')
   }
   // A loop is its passes and no more, behind its lead-in, and a fade-out is
@@ -1216,6 +1235,7 @@ export async function renderBounce(
       fadeInSec,
       fadeInLayers: layered?.layers.length ?? 0,
       peak,
+      silent,
     }
   } finally {
     if (ticking !== null) clearInterval(ticking)

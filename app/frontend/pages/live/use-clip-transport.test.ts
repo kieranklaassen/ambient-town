@@ -536,6 +536,29 @@ describe('useClipTransport', () => {
     }
   })
 
+  it('shows a Play at the end of a piece that does not loop as what it came to, not as playing', () => {
+    const transport = new Transport({ now: () => 0, loop: { enabled: false, lengthSec: LOOP_LENGTH_SEC } })
+    // The engine's scheduler listens ahead of the page, and ends a transport started at its end.
+    transport.onChange((change) => {
+      if (change.reason === 'start' && change.position.positionSec >= LOOP_LENGTH_SEC) transport.pause()
+    })
+    const engine = { engine: { transport }, setSpeed: () => true } as unknown as LiveEngine
+    const engineRef = { current: engine }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: true, loopEnabled: false }))
+
+    act(() => hook.result.current.locate(LOOP_LENGTH_SEC))
+    act(() => hook.result.current.changeTransport('playing'))
+    expect(transport.state).toBe('paused')
+    // Space again would otherwise pause what is not playing, and the Play button stay lit.
+    expect(hook.result.current.transport).toBe('paused')
+    expect(hook.result.current.transportRef.current).toBe('paused')
+
+    // From anywhere before the end it plays.
+    act(() => hook.result.current.locate(1))
+    act(() => hook.result.current.changeTransport('playing'))
+    expect(hook.result.current.transport).toBe('playing')
+  })
+
   it('lets a Link session start the transport, and tells it of every stop', () => {
     const engineRef = { current: null as LiveEngine | null }
     const link = { play: vi.fn(() => true), halted: vi.fn() }
