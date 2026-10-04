@@ -1497,6 +1497,35 @@ describe('A scratch', () => {
   })
 })
 
+describe('What the eraser marks', () => {
+  it('is the paint it takes: the span drawn while it is dragged is the one cut on letting go', () => {
+    const clip = stroke()
+    const { spies } = field({ tool: 'erase', pencil: false, initial: [clip] })
+    const element = drawn(clip.id)
+    const MOUSE = { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1 }
+    /** The span that is marked, in seconds. */
+    const marked = () => {
+      const mark = screen.getByTestId('erase-span')
+      const from = parseFloat(mark.style.left) / PX_PER_SEC
+      return [from, from + parseFloat(mark.style.width) / PX_PER_SEC]
+    }
+    // From 6.1 s to 7.6 s: the eraser takes paint on the grid, from 6 s to 7.5 s.
+    fireEvent.pointerDown(element, { ...MOUSE, clientX: 152.5, clientY: 70 })
+    fireEvent.pointerMove(element, { ...MOUSE, clientX: 190, clientY: 70 })
+    expect(marked()).toEqual([6, 7.5])
+    // With Alt it lets go of the grid, and so does what is marked.
+    fireEvent.pointerMove(element, { ...MOUSE, clientX: 190, clientY: 70, altKey: true })
+    expect(marked()[0]).toBeCloseTo(6.1, 5)
+    expect(marked()[1]).toBeCloseTo(7.6, 5)
+    // Not as far as half a step either way: nothing is marked wide, and nothing is cut.
+    fireEvent.pointerMove(element, { ...MOUSE, clientX: 156, clientY: 70 })
+    expect(marked()).toEqual([6, 6])
+    fireEvent.pointerMove(element, { ...MOUSE, clientX: 190, clientY: 70 })
+    fireEvent.pointerUp(element, { ...MOUSE, buttons: 0, clientX: 190, clientY: 70 })
+    expect(spies.onErase).toHaveBeenCalledWith(clip.id, 6, 7.5)
+  })
+})
+
 describe('The eraser end of a pen that has one', () => {
   const ERASER = { ...PEN, button: 5, buttons: 32 }
 

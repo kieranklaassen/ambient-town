@@ -2098,7 +2098,9 @@ export default function Timeline({
     }
 
     if (gesture.kind === 'erase') {
-      setEraseSpan({ fromSec: gesture.fromSec, toSec: at.sec, row: gesture.row })
+      // What is marked is what letting go here would take: both ends on the grid, as the cut has them.
+      const step = dragSnapSec(event)
+      setEraseSpan({ fromSec: snapSec(gesture.fromSec, step), toSec: snapSec(at.sec, step), row: gesture.row })
       return
     }
 
