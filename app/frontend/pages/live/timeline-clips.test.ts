@@ -679,6 +679,21 @@ describe('eraseSpan', () => {
     expect(eraseSpan(stroke, 7, 7)[0]).toBe(stroke)
   })
 
+  it('leaves a stroke the span reaches only a hair into as it was: beats in seconds leave float dust', () => {
+    // At 100 bpm a beat is 0.6 s, and no two sums of beats need agree to the last digit.
+    const beat = 0.6
+    // Painted over beats 3 to 18, a stroke ends at 10.8 s; beat 18 is 10.799999999999999.
+    const before = clip({ id: 'a', startSec: 3 * beat, durationSec: 18 * beat - 3 * beat, sourceDurationSec: 12, fadeOutSec: 1 })
+    expect(clipEndSec(before)).toBeGreaterThan(18 * beat)
+    expect(eraseSpan(before, 18 * beat, 20 * beat)).toEqual([before])
+    expect(eraseSpan(before, 18 * beat, 20 * beat)[0]).toBe(before)
+    // A copy laid right after a stroke over beats 7 to 21 starts at 12.599999999999998; beat 21 is 12.6.
+    const after = clip({ id: 'b', startSec: 7 * beat + (21 * beat - 7 * beat), durationSec: 3, fadeInSec: 1 })
+    expect(after.startSec).toBeLessThan(21 * beat)
+    expect(eraseSpan(after, 19 * beat, 21 * beat)).toEqual([after])
+    expect(eraseSpan(after, 19 * beat, 21 * beat)[0]).toBe(after)
+  })
+
   it('counts the offset from where a trimmed stroke already entered the source', () => {
     const trimmed = clip({ id: 'a', offsetSec: 1, durationSec: 4 })
     const [left, right] = eraseSpan(trimmed, 5, 6)

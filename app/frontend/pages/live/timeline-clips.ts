@@ -16,6 +16,13 @@ import {
 /** A clip can never be trimmed shorter than this — below it there is nothing to grab. */
 export const MIN_CLIP_SEC = 0.05
 
+/**
+ * Two things on the timeline that lie no further into each other than this
+ * only touch. Beats in seconds leave float dust: at 100 bpm a stroke painted
+ * up to a beat can end a hair past where the next one starts on it.
+ */
+export const TOUCH_SLACK_SEC = 1e-6
+
 export interface ClipFades {
   fadeInSec: number
   fadeOutSec: number
@@ -392,7 +399,8 @@ export function eraseSpan(clip: SampleRegion, fromSec: number, toSec: number): S
   const end = clipEndSec(clip)
   const from = Math.max(start, Math.min(fromSec, toSec))
   const to = Math.min(end, Math.max(fromSec, toSec))
-  if (to <= from) return [clip]
+  // A span that only touches the stroke takes nothing off it, and no fade either.
+  if (to - from <= TOUCH_SLACK_SEC) return [clip]
 
   const pieces: SampleRegion[] = []
   const keep = (pieceStart: number, pieceEnd: number, first: boolean) => {
