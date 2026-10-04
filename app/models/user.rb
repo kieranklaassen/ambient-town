@@ -10,6 +10,7 @@ class User < ApplicationRecord
   has_many :takes, dependent: :destroy
   has_many :sound_files, dependent: :destroy
   has_one :soundcloud_connection, dependent: :destroy
+  has_one :agent_key, class_name: "Agent::Key", dependent: :destroy
   has_many :soundcloud_uploads, dependent: :destroy
 
   normalizes :email_address, with: ->(e) { e.strip.downcase }

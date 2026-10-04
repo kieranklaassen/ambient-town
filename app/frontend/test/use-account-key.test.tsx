@@ -1,0 +1,208 @@
+// @vitest-environment jsdom
+//
+// The key a signed-in account keeps for the agent, as the page of the Rails
+// app holds it: what the server said of it, and what Keep and Forget ask the
+// server. The key is in the one request that gives it and nowhere after, so
+// the ones here are made up.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { act, cleanup, renderHook } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  AGENT_KEY_PATH,
+  railsAccountKeyServer,
+  useAccountKey,
+  type AccountKeyServer,
+  type ServedAgent,
+} from '@/pages/live/use-account-key'
+
+afterEach(() => {
+  cleanup()
+  document.head.innerHTML = ''
+})
+
+const KEY = 'sk-ant-api03-made-up-for-the-tests-0005'
+
+/** The site with no key of its own, as the page is served it. */
+const NONE: ServedAgent = { available: false, model: 'claude-test', key: { source: null, hint: null } }
+const OWN: ServedAgent = { available: true, model: 'claude-test', key: { source: 'account', hint: '…0005' } }
+const SERVERS: ServedAgent = { available: true, model: 'claude-test', key: { source: 'server', hint: null } }
+
+function server(overrides: Partial<AccountKeyServer> = {}) {
+  return {
+    keep: vi.fn<AccountKeyServer['keep']>(() => Promise.resolve(OWN)),
+    forget: vi.fn<AccountKeyServer['forget']>(() => Promise.resolve(NONE)),
+    ...overrides,
+  } satisfies AccountKeyServer
+}
+
+describe('useAccountKey', () => {
+  it('is nothing where there is no server behind the page', () => {
+    const { result } = renderHook(() => useAccountKey({ served: undefined, server: null, signedIn: false }))
+    expect(result.current).toEqual({ agent: undefined, key: null })
+  })
+
+  it('is nothing while nobody is signed in, and where the server’s model takes no key of a person’s own', () => {
+    const rails = server()
+    const signedOut = renderHook(() => useAccountKey({ served: SERVERS, server: rails, signedIn: false }))
+    expect(signedOut.result.current.key).toBeNull()
+    expect(signedOut.result.current.agent).toBe(SERVERS)
+
+    const other: ServedAgent = { available: true, model: 'gpt-test', key: null }
+    const { result } = renderHook(() => useAccountKey({ served: other, server: rails, signedIn: true }))
+    expect(result.current.key).toBeNull()
+  })
+
+  it('says whose key the agent asks with, as the page was served it', () => {
+    const { result } = renderHook(() => useAccountKey({ served: SERVERS, server: server(), signedIn: true }))
+    expect(result.current.key).toMatchObject({ status: { source: 'server', hint: null }, busy: false, note: null })
+  })
+
+  it('gives the account a key, and takes the server’s answer as how things stand', async () => {
+    const rails = server()
+    const { result } = renderHook(() => useAccountKey({ served: NONE, server: rails, signedIn: true }))
+    expect(result.current.agent?.available).toBe(false)
+
+    let kept: boolean | undefined
+    await act(async () => {
+      kept = await result.current.key!.keep(KEY)
+    })
+    expect(kept).toBe(true)
+    expect(rails.keep).toHaveBeenCalledExactlyOnceWith(KEY)
+    // The agent can talk from here on, with no page load in between.
+    expect(result.current.agent).toEqual(OWN)
+    expect(result.current.key?.status).toEqual({ source: 'account', hint: '…0005' })
+    expect(result.current.key?.busy).toBe(false)
+    // What the page holds of the key is how it ends.
+    expect(JSON.stringify(result.current)).not.toContain(KEY)
+  })
+
+  it('says why the server did not keep it, changes nothing, and lets go of that at the next press', async () => {
+    const refusal = 'That is not an Anthropic API key. One starts with sk-ant-.'
+    const keep = vi
+      .fn<AccountKeyServer['keep']>()
+      .mockRejectedValueOnce(new Error(refusal))
+      .mockResolvedValueOnce(OWN)
+    const { result } = renderHook(() => useAccountKey({ served: NONE, server: server({ keep }), signedIn: true }))
+
+    let kept: boolean | undefined
+    await act(async () => {
+      kept = await result.current.key!.keep('not-a-key')
+    })
+    expect(kept).toBe(false)
+    expect(result.current.key?.note).toBe(refusal)
+    expect(result.current.key?.status).toEqual({ source: null, hint: null })
+    expect(result.current.agent).toBe(NONE)
+
+    await act(async () => {
+      await result.current.key!.keep(KEY)
+    })
+    expect(result.current.key?.note).toBeNull()
+    expect(result.current.key?.status.source).toBe('account')
+  })
+
+  it('is busy while the server is asked', async () => {
+    let answer: (agent: ServedAgent) => void = () => {}
+    const keep = vi.fn<AccountKeyServer['keep']>(() => new Promise((resolve) => (answer = resolve)))
+    const { result } = renderHook(() => useAccountKey({ served: NONE, server: server({ keep }), signedIn: true }))
+    let asked: Promise<boolean> = Promise.resolve(false)
+    act(() => {
+      asked = result.current.key!.keep(KEY)
+    })
+    expect(result.current.key?.busy).toBe(true)
+    await act(async () => {
+      answer(OWN)
+      await asked
+    })
+    expect(result.current.key?.busy).toBe(false)
+  })
+
+  it('has the account forget its key, and is back on the server’s', async () => {
+    const rails = server({ forget: vi.fn<AccountKeyServer['forget']>(() => Promise.resolve(SERVERS)) })
+    const { result } = renderHook(() => useAccountKey({ served: OWN, server: rails, signedIn: true }))
+    await act(() => result.current.key!.forget())
+    expect(rails.forget).toHaveBeenCalledTimes(1)
+    expect(result.current.key?.status).toEqual({ source: 'server', hint: null })
+  })
+
+  it('takes the page served again as the newer word, and drops an answer that was asked for before it', async () => {
+    let answer: (agent: ServedAgent) => void = () => {}
+    const keep = vi.fn<AccountKeyServer['keep']>(() => new Promise((resolve) => (answer = resolve)))
+    const rails = server({ keep })
+    const { result, rerender } = renderHook(
+      ({ served, signedIn }) => useAccountKey({ served, server: rails, signedIn }),
+      { initialProps: { served: NONE, signedIn: true } },
+    )
+    let asked: Promise<boolean> = Promise.resolve(false)
+    act(() => {
+      asked = result.current.key!.keep(KEY)
+    })
+    // Signed out meanwhile: the page is served again, for nobody.
+    const signedOut: ServedAgent = { ...NONE }
+    rerender({ served: signedOut, signedIn: false })
+    await act(async () => {
+      answer(OWN)
+      await asked
+    })
+    expect(result.current.key).toBeNull()
+    expect(result.current.agent).toBe(signedOut)
+  })
+})
+
+describe('railsAccountKeyServer', () => {
+  function csrf(token: string) {
+    const meta = document.createElement('meta')
+    meta.name = 'csrf-token'
+    meta.content = token
+    document.head.append(meta)
+  }
+
+  const answers = (status: number, body: unknown) =>
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(body === undefined ? null : JSON.stringify(body), { status })),
+    )
+
+  it('posts the key once, as the signed-in person, and reads the agent back without it', async () => {
+    csrf('token-of-the-page')
+    const send = answers(201, { ...OWN, more: 'ignored' })
+    expect(await railsAccountKeyServer(send).keep(KEY)).toEqual(OWN)
+    expect(send).toHaveBeenCalledTimes(1)
+    const [path, init] = send.mock.calls[0]
+    expect(path).toBe(AGENT_KEY_PATH)
+    expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin', body: JSON.stringify({ api_key: KEY }) })
+    expect(init?.headers).toMatchObject({ 'X-CSRF-Token': 'token-of-the-page', Accept: 'application/json' })
+  })
+
+  it('asks for the key to be forgotten with no body', async () => {
+    const send = answers(200, SERVERS)
+    expect(await railsAccountKeyServer(send).forget()).toEqual(SERVERS)
+    const [, init] = send.mock.calls[0]
+    expect(init?.method).toBe('DELETE')
+    expect(init?.body).toBeUndefined()
+  })
+
+  it('reads a server whose model takes no key, and one that can no longer read the key it kept', async () => {
+    expect(await railsAccountKeyServer(answers(200, { available: true, model: 'gpt-test', key: null })).forget()).toEqual({
+      available: true,
+      model: 'gpt-test',
+      key: null,
+    })
+    const unreadable = { available: false, model: 'claude-test', key: { source: null, hint: '…0005', unreadable: true } }
+    expect(await railsAccountKeyServer(answers(200, unreadable)).forget()).toEqual(unreadable)
+  })
+
+  it('throws what the server said when it refused, and says so when it said nothing or could not be reached', async () => {
+    const refused = answers(422, { error: 'That is an admin key. It cannot ask a model anything.' })
+    await expect(railsAccountKeyServer(refused).keep(KEY)).rejects.toThrow('That is an admin key. It cannot ask a model anything.')
+    await expect(railsAccountKeyServer(answers(500, undefined)).keep(KEY)).rejects.toThrow('The server answered 500.')
+    // A 2xx that is not the agent is not taken for "kept".
+    await expect(railsAccountKeyServer(answers(200, { ok: true })).keep(KEY)).rejects.toThrow('The server answered 200.')
+    const down = vi.fn<typeof fetch>(() => Promise.reject(new TypeError('Failed to fetch')))
+    await expect(railsAccountKeyServer(down).keep(KEY)).rejects.toThrow(
+      'The server could not be reached. Nothing was changed.',
+    )
+  })
+})

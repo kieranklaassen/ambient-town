@@ -34,14 +34,36 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes names, other_sample.name
   end
 
-  test "index says whether the agent has a key to answer with, and which model would" do
+  test "index says whether the agent has a key to answer with, whose it is, and which model would" do
     sign_in_as(@user)
 
     get root_path
-    assert_equal({ "available" => false, "model" => "claude-sonnet-5-5" }, inertia_props["props"]["agent"])
+    assert_equal({ "available" => false, "model" => "claude-sonnet-5-5", "key" => { "source" => nil, "hint" => nil } }, inertia_props["props"]["agent"])
 
     with_ruby_llm(anthropic_api_key: "test-key") { get root_path }
-    assert_equal({ "available" => true, "model" => "claude-sonnet-5-5" }, inertia_props["props"]["agent"])
+    assert_equal({ "available" => true, "model" => "claude-sonnet-5-5", "key" => { "source" => "server", "hint" => nil } }, inertia_props["props"]["agent"])
+  end
+
+  test "index says the agent runs on the account's own key, with how it ends and never the key" do
+    Agent::Key.keep(user: @user, api_key: "sk-ant-api03-made-up-for-the-tests-0001")
+    sign_in_as(@user)
+
+    get root_path
+
+    assert_equal({ "available" => true, "model" => "claude-sonnet-5-5", "key" => { "source" => "account", "hint" => "…0001" } }, inertia_props["props"]["agent"])
+    assert_no_match "made-up", response.body
+  end
+
+  test "index shows a visitor and another account nothing of an account's key" do
+    Agent::Key.keep(user: @user, api_key: "sk-ant-api03-made-up-for-the-tests-0001")
+    nobodys = { "available" => false, "model" => "claude-sonnet-5-5", "key" => { "source" => nil, "hint" => nil } }
+
+    get root_path
+    assert_equal nobodys, inertia_props["props"]["agent"]
+
+    sign_in_as users(:other)
+    get root_path
+    assert_equal nobodys, inertia_props["props"]["agent"]
   end
 
   test "index opens for anyone, with no library and no account" do

@@ -10,7 +10,7 @@ class LiveController < InertiaController
   def index
     render inertia: "live/index", props: {
       samples: library,
-      agent: { available: Agent.available?, model: Agent.model },
+      agent: Agent.for(Current.user).summary,
       account: Current.user&.account,
       desktopApp: desktop_app
     }

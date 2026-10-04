@@ -26,7 +26,8 @@ class Agent::Turn
   # The provider would not, or could not, answer. The message is fit to show the person.
   class Failed < StandardError; end
 
-  attr_accessor :context, :tools, :messages
+  # `user` is who asks: the model is asked with their account's key when it keeps one.
+  attr_accessor :context, :tools, :messages, :user
 
   validates :messages, presence: true
   validate :context_is_text, :tools_are_well_formed, :messages_are_well_formed
@@ -36,12 +37,16 @@ class Agent::Turn
 
     { message: message_from(answer), usage: usage_of(answer), model: Agent.model, finish_reason: answer.finish_reason }
   rescue RubyLLM::Error, Faraday::Error => error
-    raise Failed, "The model provider could not answer: #{Agent.redact(error.message).truncate(500)}"
+    raise Failed, agent.could_not_answer(error)
   end
 
   private
+    def agent
+      @agent ||= Agent.for(user)
+    end
+
     def chat
-      Agent.chat.tap do |chat|
+      agent.chat.tap do |chat|
         # The tools, the preamble and the guide are the same on every turn, so the provider may cache
         # up to the guide's end; and the conversation grows by a few messages a step, so what was
         # sent before is read from the cache too.

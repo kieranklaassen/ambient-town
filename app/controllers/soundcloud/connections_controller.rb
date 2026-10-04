@@ -39,7 +39,7 @@ class Soundcloud::ConnectionsController < ApplicationController
     # SoundCloud at all, whose account is connected, whether a draft can be asked for, and
     # where the latest upload stands, so that a reloaded page or a second tab shows it too.
     def status_with(connection)
-      { configured: Soundcloud.configured?, setup: Soundcloud.setup, redirect_uri: redirect_uri, draft: Agent.available?,
+      { configured: Soundcloud.configured?, setup: Soundcloud.setup, redirect_uri: redirect_uri, draft: Agent.for(Current.user).available?,
         connection: connection&.summary, upload: SoundcloudUpload.latest_for(Current.user)&.summary }
     end
 

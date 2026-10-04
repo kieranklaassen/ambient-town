@@ -2,8 +2,9 @@
 //
 // The header's Settings cell and the panel it opens into the themed shell:
 // the colour scheme, the shortcut sheet, in a browser the way to the Mac app,
-// the outside agent, in the desktop app the agent window's key, clearing the
-// field and, signed in, signing out.
+// the outside agent, in the desktop app the agent window's key, on the site
+// the key the signed-in account keeps, clearing the field and, signed in,
+// signing out.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -17,7 +18,9 @@ import HistoryControls from '@/pages/live/history-controls'
 import { MAC_APP_INFO, macAppDownload, type DesktopApp } from '@/pages/live/mac-app-link'
 import { SCHEMES, type Scheme } from '@/pages/live/scheme-switch'
 import type { AgentKeyStatus } from '@/agent/desktop'
-import SettingsMenu, { agentKeyLine, outsideAgentStatus } from '@/pages/live/settings-menu'
+import { accountKeyLine } from '@/pages/live/account-key-field'
+import SettingsMenu, { accountKeptLine, agentKeyLine, outsideAgentStatus } from '@/pages/live/settings-menu'
+import type { AccountKey, AccountKeyStatus } from '@/pages/live/use-account-key'
 import type { AgentKey } from '@/pages/live/use-agent-key'
 import type { OutsideAgent } from '@/pages/live/use-outside-agent'
 
@@ -52,6 +55,11 @@ const NO_KEY: AgentKeyStatus = {
 const SHELL_KEY: AgentKeyStatus = { ...NO_KEY, available: true, source: 'shell', hint: '…0001' }
 const GIVEN_KEY: AgentKeyStatus = { ...NO_KEY, available: true, source: 'given', hint: '…0002' }
 
+/** The site, signed in: whose key the agent asks with. No key is ever in the page, so none is here. */
+const NO_ACCOUNT_KEY: AccountKeyStatus = { source: null, hint: null }
+const SERVERS_KEY: AccountKeyStatus = { source: 'server', hint: null }
+const OWN_KEY: AccountKeyStatus = { source: 'account', hint: '…0003' }
+
 /** What the Rails app hands the page while it has a Mac app to download. */
 const DOWNLOAD: DesktopApp = { url: '/download' }
 
@@ -68,8 +76,14 @@ function setup({
   touch = false,
   restarts = false,
   agentKey,
+  accountKey,
+  kept = true,
   desktopApp,
 }: {
+  /** The site, signed in: the panel has the rows for the key the account keeps. Left out, anywhere else. */
+  accountKey?: Partial<Pick<AccountKey, 'status' | 'busy' | 'note'>>
+  /** Whether the server keeps what is pasted. */
+  kept?: boolean
   /** The site has a Mac app to download, and this is a browser: the panel has the row that goes there. */
   desktopApp?: DesktopApp | null
   /** The desktop app: the panel has the agent key's rows. Left out, a browser. */
@@ -95,6 +109,12 @@ function setup({
     useClipboard: vi.fn(() => Promise.resolve()),
     forget: vi.fn(() => Promise.resolve()),
     setModel: vi.fn(() => Promise.resolve()),
+    sendToAccount: vi.fn(() => Promise.resolve()),
+    forgetAccountKey: vi.fn(() => Promise.resolve()),
+  }
+  const own = {
+    keep: vi.fn((_apiKey: string) => Promise.resolve(kept)),
+    forget: vi.fn(() => Promise.resolve()),
   }
 
   function Shell() {
@@ -128,6 +148,7 @@ function setup({
               },
             }}
             agentKey={agentKey && { status: NO_KEY, busy: false, note: null, ...agentKey, ...key }}
+            accountKey={accountKey && { status: NO_ACCOUNT_KEY, busy: false, note: null, ...accountKey, ...own }}
             canClear={canClear}
             onClear={onClear}
             account={account}
@@ -155,7 +176,7 @@ function setup({
 
   render(<Shell />)
   const toggle = screen.getByTestId('settings-toggle')
-  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange, key }
+  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange, key, own }
 }
 
 describe('SettingsMenu', () => {
@@ -663,6 +684,145 @@ describe('SettingsMenu, agent key', () => {
     const info = screen.getByTestId('agent-key-status').getAttribute('data-lm-info') ?? ''
     expect(info).toContain('A Claude Code login is not one')
     expect(info).toContain('a gateway')
+  })
+})
+
+describe('SettingsMenu, the key the app sends to the account', () => {
+  it('has no rows for the account while nobody is signed in', () => {
+    const { toggle } = setup({ agentKey: { status: { ...SHELL_KEY, account: { kept: true, hint: '…0001' } } }, account: null })
+    fireEvent.click(toggle)
+    expect(screen.queryByTestId('agent-key-account')).toBeNull()
+    expect(screen.queryByTestId('agent-key-send')).toBeNull()
+    expect(screen.queryByTestId('agent-key-forget-account')).toBeNull()
+  })
+
+  it('says what the account keeps, sends it the key in use and has it forget', () => {
+    const { toggle, key } = setup({ agentKey: { status: { ...SHELL_KEY, account: { kept: true, hint: '…0009' } } } })
+    fireEvent.click(toggle)
+    const line = screen.getByTestId('agent-key-account')
+    expect(line.textContent).toBe('Your account keeps a key · …0009')
+    expect(line.getAttribute('data-kept')).toBe('true')
+    fireEvent.click(screen.getByTestId('agent-key-send'))
+    expect(key.sendToAccount).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('agent-key-forget-account'))
+    expect(key.forgetAccountKey).toHaveBeenCalledTimes(1)
+    // The app's own key is another matter: nothing here lets it go.
+    expect(key.forget).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('has nothing to forget where the account keeps none, and nothing to send while the app has no key', () => {
+    const { toggle, key } = setup({ agentKey: { status: { ...NO_KEY, account: { kept: false, hint: null } } } })
+    fireEvent.click(toggle)
+    expect(screen.getByTestId('agent-key-account').textContent).toBe('Your account keeps no key.')
+    expect(screen.queryByTestId('agent-key-forget-account')).toBeNull()
+    const send = screen.getByTestId('agent-key-send') as HTMLButtonElement
+    expect(send.disabled).toBe(true)
+    expect(send.getAttribute('data-lm-info')).toContain('The app has no API key to send')
+    fireEvent.click(send)
+    expect(key.sendToAccount).not.toHaveBeenCalled()
+  })
+
+  it('says so while the server has not answered', () => {
+    expect(accountKeptLine(null)).toBe('Your account has not said what it keeps.')
+    const { toggle } = setup({ agentKey: { status: SHELL_KEY } })
+    fireEvent.click(toggle)
+    expect(screen.getByTestId('agent-key-account').textContent).toBe('Your account has not said what it keeps.')
+    expect((screen.getByTestId('agent-key-send') as HTMLButtonElement).disabled).toBe(false)
+  })
+})
+
+describe('SettingsMenu, the key the account keeps', () => {
+  it('has no rows for it where there is no account to keep one', () => {
+    const { toggle } = setup()
+    fireEvent.click(toggle)
+    expect(screen.queryByTestId('account-key-status')).toBeNull()
+    expect(screen.queryByTestId('account-key')).toBeNull()
+  })
+
+  it('says whose key the agent asks with, and only how the account’s own ends', () => {
+    const { toggle } = setup({ accountKey: { status: OWN_KEY } })
+    fireEvent.click(toggle)
+    const line = screen.getByTestId('account-key-status')
+    expect(line.textContent).toBe('Using your key · …0003')
+    expect(line.getAttribute('data-source')).toBe('account')
+    expect(line.getAttribute('data-lm-info')).toContain('never sent back')
+    expect(screen.queryByTestId('account-key-forget')).not.toBeNull()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('keeps what is pasted, drawn as dots, and empties the field once the server has it', async () => {
+    const { toggle, own } = setup({ accountKey: { status: SERVERS_KEY } })
+    fireEvent.click(toggle)
+    expect(screen.getByTestId('account-key-status').textContent).toBe('Using the server’s key.')
+    // The server's own key is not the account's to forget.
+    expect(screen.queryByTestId('account-key-forget')).toBeNull()
+    const field = screen.getByTestId('account-key') as HTMLInputElement
+    const keep = screen.getByTestId('account-key-keep') as HTMLButtonElement
+    // Not a password field: a browser would offer to keep the key as the site's password.
+    expect(field.type).toBe('text')
+    expect(field.className).toContain('[-webkit-text-security:disc]')
+    expect(field.getAttribute('autocomplete')).toBe('off')
+    expect(keep.disabled).toBe(true)
+
+    fireEvent.change(field, { target: { value: '  sk-ant-api03-made-up-for-the-tests-0003  ' } })
+    expect(keep.disabled).toBe(false)
+    fireEvent.click(keep)
+    expect(own.keep).toHaveBeenCalledExactlyOnceWith('sk-ant-api03-made-up-for-the-tests-0003')
+    await vi.waitFor(() => expect(field.value).toBe(''))
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+  })
+
+  it('leaves what was pasted in the field when the server did not keep it, and says why', async () => {
+    const note = 'That is not an Anthropic API key. One starts with sk-ant-.'
+    const { toggle, own } = setup({ accountKey: { status: NO_ACCOUNT_KEY, note }, kept: false })
+    fireEvent.click(toggle)
+    const line = screen.getByTestId('account-key-status')
+    expect(line.textContent).toBe(note)
+    expect(line.className).toContain('text-al-danger')
+    const field = screen.getByTestId('account-key') as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'not-a-key' } })
+    fireEvent.submit(field.closest('form')!)
+    await vi.waitFor(() => expect(own.keep).toHaveBeenCalledTimes(1))
+    expect(field.value).toBe('not-a-key')
+  })
+
+  it('keeps nothing while the server is being asked', () => {
+    const { toggle, own } = setup({ accountKey: { status: OWN_KEY, busy: true } })
+    fireEvent.click(toggle)
+    const field = screen.getByTestId('account-key') as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'sk-ant-api03-made-up-for-the-tests-0003' } })
+    fireEvent.submit(field.closest('form')!)
+    expect(own.keep).not.toHaveBeenCalled()
+    expect((screen.getByTestId('account-key-keep') as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByTestId('account-key-forget') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('has the account forget its key', () => {
+    const { toggle, own } = setup({ accountKey: { status: OWN_KEY } })
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByTestId('account-key-forget'))
+    expect(own.forget).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes the arrow keys in the field as the field’s own', () => {
+    const { toggle } = setup({ accountKey: { status: SERVERS_KEY } })
+    fireEvent.click(toggle)
+    const field = screen.getByTestId('account-key') as HTMLInputElement
+    field.focus()
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('says where the key stands in a line, the last press first', () => {
+    expect(accountKeyLine({ status: NO_ACCOUNT_KEY, note: null })).toBe('No key yet. Paste one of your own.')
+    expect(accountKeyLine({ status: SERVERS_KEY, note: null })).toBe('Using the server’s key.')
+    expect(accountKeyLine({ status: OWN_KEY, note: null })).toBe('Using your key · …0003')
+    expect(accountKeyLine({ status: { ...SERVERS_KEY, hint: '…0003', unreadable: true }, note: null })).toBe(
+      'Your key can no longer be read. Paste it again.',
+    )
+    expect(accountKeyLine({ status: OWN_KEY, note: 'Too many keys in a row.' })).toBe('Too many keys in a row.')
   })
 })
 

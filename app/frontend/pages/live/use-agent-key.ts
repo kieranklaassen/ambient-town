@@ -29,10 +29,17 @@ export interface AgentKey {
   forget: () => Promise<void>
   /** Picks the model the agent asks, by its name, from the next message on. */
   setModel: (id: string) => Promise<void>
+  /**
+   * Gives the signed-in account the key the app is using, to keep on its
+   * server for the agent on the site. The shell sends it; the page never holds the key.
+   */
+  sendToAccount: () => Promise<void>
+  /** Has the account forget the key it keeps. The app's own key stays. */
+  forgetAccountKey: () => Promise<void>
 }
 
-/** Why the clipboard was not kept, for the line under the switch. */
-export function refusalNote(answer: Pick<AgentKeyAnswer, 'refused' | 'failed'>): string | null {
+/** Why the clipboard was not kept, or the account not told, for the line under the switch. */
+export function refusalNote(answer: Pick<AgentKeyAnswer, 'refused' | 'failed' | 'accountFailed'>): string | null {
   if (answer.failed) return `The app could not keep that: ${answer.failed}`
   switch (answer.refused) {
     case 'login':
@@ -42,7 +49,8 @@ export function refusalNote(answer: Pick<AgentKeyAnswer, 'refused' | 'failed'>):
     case 'nothing':
       return 'No API key on the clipboard. Copy one that starts with sk-ant- first.'
     default:
-      return null
+      // The app did its own part; the account's did not go through.
+      return answer.accountFailed ? `Your account: ${answer.accountFailed}` : null
   }
 }
 
@@ -60,30 +68,31 @@ interface UseAgentKey {
  * on this machine and asks with it. In a browser this is all null and the
  * page asks the Rails app as before.
  */
-export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent): UseAgentKey {
+export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent, signedIn = false): UseAgentKey {
   const [agent] = useState(find)
-  const [status, setStatus] = useState<AgentKeyStatus | null>(null)
+  const [shellStatus, setStatus] = useState<AgentKeyStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   // Counts the asks: an answer that comes back after a later one was asked is stale.
   const asks = useRef(0)
 
+  // `quiet` is for what nobody pressed: it leaves the line under the switch as it is, whatever comes of it.
   const ask = useCallback(
-    (request: (agent: DesktopAgent) => Promise<AgentKeyAnswer | null>): Promise<void> => {
+    (request: (agent: DesktopAgent) => Promise<AgentKeyAnswer | null>, quiet = false): Promise<void> => {
       if (!agent) return Promise.resolve()
       const mine = ++asks.current
       setBusy(true)
-      setNote(null)
+      if (!quiet) setNote(null)
       return request(agent)
         .then(
           (answer) => {
             if (mine !== asks.current || !answer) return
-            const { refused, failed, ...next } = answer
+            const { refused, failed, accountFailed, ...next } = answer
             setStatus(next)
-            setNote(refusalNote({ refused, failed }))
+            if (!quiet) setNote(refusalNote({ refused, failed, accountFailed }))
           },
           () => {
-            if (mine === asks.current) setNote('The app did not answer. Try again.')
+            if (mine === asks.current && !quiet) setNote('The app did not answer. Try again.')
           },
         )
         .finally(() => {
@@ -93,9 +102,25 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent):
     [agent],
   )
 
-  const act = useCallback((action: AgentKeyAction) => ask((shell) => shell.key(action)), [ask])
+  const act = useCallback(
+    (action: AgentKeyAction, quiet = false) => ask((shell) => shell.key(action), quiet),
+    [ask],
+  )
 
   useEffect(() => void act('status'), [act])
+
+  // Signed in to the account: its server is asked what key it keeps, once the shell has said where
+  // the app's own stands, so the window does not wait on the network for that.
+  const looked = shellStatus !== null
+  useEffect(() => {
+    if (signedIn && looked) void act('account', true)
+  }, [act, looked, signedIn])
+
+  // What the account kept is nobody's to see once they have signed out.
+  const status = useMemo(
+    () => (shellStatus && !signedIn && shellStatus.account ? { ...shellStatus, account: null } : shellStatus),
+    [shellStatus, signedIn],
+  )
 
   const key = useMemo<AgentKey | null>(
     () =>
@@ -108,6 +133,8 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent):
         useClipboard: () => act('clipboard'),
         forget: () => act('forget'),
         setModel: (id) => ask((shell) => shell.model(id)),
+        sendToAccount: () => act('send'),
+        forgetAccountKey: () => act('forget-account'),
       },
     [act, agent, ask, busy, note, status],
   )

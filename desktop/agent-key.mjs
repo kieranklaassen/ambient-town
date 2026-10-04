@@ -23,7 +23,9 @@
 // passed over and said so.
 //
 // The key stays in this process. The page is told where it came from and its
-// last four characters, never the key.
+// last four characters, never the key. It leaves the computer for Anthropic,
+// and for the person's own account when they have the app send it there
+// (`account-key.mjs`).
 //
 // AMBIENT_LIVE_HOME names another directory than ~/.ambient-live, as it does
 // for the bridge. The same file keeps the model the person picked for the
@@ -269,7 +271,7 @@ export class AgentKey {
     return this.status()
   }
 
-  /** The key itself, for the request to Anthropic and nothing else; null when there is none. */
+  /** The key itself, for the request to Anthropic and for the account it is sent to, nothing else; null when there is none. */
   async key() {
     return (await (this.#found ?? (this.look(), this.#found))).key
   }

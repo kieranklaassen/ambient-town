@@ -49,6 +49,8 @@ class FakeAnthropic
 
   # The body of every POST /v1/messages received, parsed, oldest first.
   attr_reader :requests
+  # The API key each of them was asked with, in the same order.
+  attr_reader :api_keys
 
   # Replies come from the queue first, then from the block, which is given the request's body.
   def initialize(port: 0, &script)
@@ -56,6 +58,7 @@ class FakeAnthropic
     @script = script
     @replies = Queue.new
     @requests = []
+    @api_keys = []
   end
 
   def port
@@ -89,9 +92,10 @@ class FakeAnthropic
   private
     def handle(socket)
       verb, path = socket.gets.to_s.split
-      body = socket.read(content_length_of(socket))
+      headers = headers_of(socket)
+      body = socket.read(headers["content-length"].to_i)
 
-      status, reply = verb == "POST" && path == "/v1/messages" ? answer(JSON.parse(body)) : self.class.error(404, "Not found")
+      status, reply = verb == "POST" && path == "/v1/messages" ? answer(JSON.parse(body), headers["x-api-key"]) : self.class.error(404, "Not found")
       respond socket, status, JSON.generate(reply) if status
     ensure
       socket.close
@@ -102,17 +106,18 @@ class FakeAnthropic
         "Content-Type: application/json\r\nContent-Length: #{payload.bytesize}\r\nConnection: close\r\n\r\n#{payload}"
     end
 
-    def content_length_of(socket)
-      length = 0
+    def headers_of(socket)
+      headers = {}
       while (line = socket.gets) && !line.strip.empty?
         name, value = line.split(":", 2)
-        length = value.to_i if name.casecmp?("content-length")
+        headers[name.downcase] = value.to_s.strip
       end
-      length
+      headers
     end
 
-    def answer(request)
+    def answer(request, api_key)
       @requests << request
+      @api_keys << api_key
       status, reply = next_reply(request)
 
       [ status, status == 200 ? { model: request["model"] }.merge(reply) : reply ]

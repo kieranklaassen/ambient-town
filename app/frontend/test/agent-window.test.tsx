@@ -17,9 +17,11 @@ import type { AgentKeyStatus } from '@/agent/desktop'
 import AgentWindow, {
   AGENT_WINDOW_PLACE_KEY,
   missingKeyWords,
+  ownKeyWords,
   progressWords,
   summarizeArguments,
 } from '@/pages/live/agent-window'
+import type { AccountKey } from '@/pages/live/use-account-key'
 import type { AgentWindowModel, TranscriptEntry } from '@/pages/live/use-agent'
 
 import { undescribedControls } from './info-coverage'
@@ -59,6 +61,18 @@ function show(overrides: Partial<AgentWindowModel> = {}, storage: ReturnType<typ
   const model = buildModel(overrides)
   const view = render(<AgentWindow model={model} storage={storage} />)
   return { model, ...view }
+}
+
+/** The site, signed in, with a key neither in the account nor on the server. No key is ever in the page. */
+function ownKey(overrides: Partial<AccountKey> = {}) {
+  return {
+    status: { source: null, hint: null },
+    busy: false,
+    note: null,
+    keep: vi.fn<AccountKey['keep']>(() => Promise.resolve(true)),
+    forget: vi.fn<AccountKey['forget']>(() => Promise.resolve()),
+    ...overrides,
+  } satisfies AccountKey
 }
 
 const input = () => screen.getByTestId('agent-input') as HTMLTextAreaElement
@@ -138,6 +152,66 @@ describe('AgentWindow', () => {
     fireEvent.change(input(), { target: { value: 'Hello' } })
     fireEvent.submit(input().closest('form')!)
     expect(model.send).not.toHaveBeenCalled()
+  })
+
+  it('takes a key of the person’s own where they are signed in and neither they nor the server has one', async () => {
+    const key = ownKey()
+    const { model, container } = show({ server: { available: false, model: 'claude-test', ownKey: key } })
+    const ask = screen.getByTestId('agent-own-key-ask')
+    expect(ask.textContent).toBe(ownKeyWords(key))
+    expect(ask.textContent).toContain('Paste an Anthropic API key of your own below and press Keep.')
+    expect(ask.textContent).toContain('kept encrypted with your account and is not shown again')
+    // The server's own way is still said, after the field, and so is what works from outside.
+    expect(container.textContent).toContain('Whoever runs the server can give it a key instead: ANTHROPIC_API_KEY')
+    expect(container.textContent).toContain('(the model is claude-test)')
+    expect(container.textContent).toContain('window.ambientLive')
+    expect(screen.queryByTestId('agent-own-key-note')).toBeNull()
+
+    const field = screen.getByTestId('agent-own-key') as HTMLInputElement
+    const keep = screen.getByTestId('agent-own-key-keep') as HTMLButtonElement
+    expect(field.type).toBe('text')
+    expect(keep.disabled).toBe(true)
+    fireEvent.change(field, { target: { value: 'sk-ant-api03-made-up-for-the-tests-0004' } })
+    fireEvent.click(keep)
+    expect(key.keep).toHaveBeenCalledExactlyOnceWith('sk-ant-api03-made-up-for-the-tests-0004')
+    await vi.waitFor(() => expect(field.value).toBe(''))
+    // The chat itself still waits for the server's word that it can talk.
+    expect(input().disabled).toBe(true)
+    expect(model.send).not.toHaveBeenCalled()
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('says why the server did not keep what was pasted, and keeps it in the field', async () => {
+    const key = ownKey({
+      note: 'That is a Claude Code login, not an API key. It is not used here.',
+      keep: vi.fn<AccountKey['keep']>(() => Promise.resolve(false)),
+    })
+    const { container } = show({ server: { available: false, model: 'claude-test', ownKey: key } })
+    const said = screen.getByTestId('agent-own-key-note')
+    expect(said.getAttribute('role')).toBe('alert')
+    expect(said.textContent).toBe('That is a Claude Code login, not an API key. It is not used here.')
+    const field = screen.getByTestId('agent-own-key') as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'sk-ant-oat01-made-up' } })
+    fireEvent.submit(field.closest('form')!)
+    await vi.waitFor(() => expect(key.keep).toHaveBeenCalledTimes(1))
+    expect(field.value).toBe('sk-ant-oat01-made-up')
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('asks for the key again where the server can no longer read the one it kept', () => {
+    const key = ownKey({ status: { source: null, hint: '…0004', unreadable: true } })
+    show({ server: { available: false, model: 'claude-test', ownKey: key } })
+    expect(screen.getByTestId('agent-own-key-ask').textContent).toContain('can no longer be read. Paste it again below')
+  })
+
+  it('has no field for a key while nobody is signed in, or once the agent can talk', () => {
+    const signedOut = show({ server: { available: false, model: 'claude-test', signedOut: true, ownKey: ownKey() } })
+    expect(screen.queryByTestId('agent-own-key')).toBeNull()
+    signedOut.unmount()
+    show({ server: { available: true, model: 'claude-test', ownKey: ownKey({ status: { source: 'account', hint: '…0004' } }) } })
+    expect(screen.queryByTestId('agent-own-key')).toBeNull()
+    expect(screen.queryByTestId('agent-unavailable')).toBeNull()
+    expect(input().disabled).toBe(false)
   })
 
   it('says in the desktop app that no key was found on the computer, and the one thing to do', () => {

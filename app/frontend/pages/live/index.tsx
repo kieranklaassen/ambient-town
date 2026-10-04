@@ -22,6 +22,7 @@ import {
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
 
+import { findDesktopAgent } from '@/agent/desktop'
 import { generateAndKeep } from '@/agent/tools/generating'
 import { fillSketchWith } from '@/agent/tools/sketches'
 import { GENERATED_KIND_LABELS } from '@/audio/generated-sounds'
@@ -231,6 +232,7 @@ import {
 } from './timeline-model'
 import Transport, { FollowCell, ZoomCells, type TransportState } from './transport'
 import { useAgent, type AgentServer } from './use-agent'
+import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-account-key'
 import { useAgentKey } from './use-agent-key'
 import { useArrangement } from './use-arrangement'
 import { useAudioOutput } from './use-audio-output'
@@ -276,7 +278,7 @@ import { barIsNarrow, paneVars, readStoredSwitch, storeSwitch } from './workstat
 interface LiveProps {
   samples: SampleItem[]
   /** The model behind the agent window, as the Rails app has it; absent in the static build, which has no server. */
-  agent?: AgentServer
+  agent?: ServedAgent
   /** Who is signed in to the Rails app; null when nobody is, and absent in the static build. */
   account?: Account | null
   /** Where the Rails app's Mac app is downloaded; null when it has none, and absent in the static build and the desktop app. */
@@ -503,13 +505,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The agent's model is reached through the account: signed out, the window says so.
   const signedIn = saved.account !== null
   // The desktop app has no server: its shell asks the model, with a key it found on this machine.
-  const agentKey = useAgentKey()
-  const agentAccess = useMemo(
+  // Signed in to the account there, the shell can give the account that key to keep.
+  const agentKey = useAgentKey(findDesktopAgent, signedIn)
+  // The Rails app asks with the key the account keeps, or else the server's: signed in, a person gives the account theirs here.
+  const [accountKeyServer] = useState(() => (agentServer !== undefined ? railsAccountKeyServer() : null))
+  const accountKey = useAccountKey({ served: agentServer, server: accountKeyServer, signedIn })
+  const servedAgent = accountKey.agent
+  const agentAccess = useMemo<AgentServer | null>(
     () =>
-      agentServer
-        ? { ...agentServer, available: agentServer.available && signedIn, signedOut: !signedIn }
+      servedAgent
+        ? {
+            available: servedAgent.available && signedIn,
+            model: servedAgent.model,
+            signedOut: !signedIn,
+            ...(accountKey.key ? { ownKey: accountKey.key } : {}),
+          }
         : agentKey.server,
-    [agentServer, agentKey.server, signedIn],
+    [servedAgent, accountKey.key, agentKey.server, signedIn],
   )
   const agent = useAgent({ server: agentAccess, storage: browserStorage(), send: agentKey.send })
   // The browser's Make row: a few words, and the agent makes a sample, an instrument preset or an effect preset.
@@ -3422,6 +3434,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       desktop: outsideAgent.desktop,
     },
     agentKey: agentKey.key ? (agentKey.key.status ?? 'looking') : null,
+    accountKey: accountKey.key?.status ?? null,
     desktopApp: macApp,
   }
   const page: AgentHost = {
@@ -3937,6 +3950,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       desktopApp={macApp}
       outsideAgent={outsideAgent}
       agentKey={agentKey.key ?? undefined}
+      accountKey={accountKey.key ?? undefined}
       canClear={regions.length > 0}
       onClear={clearField}
       account={saved.account?.email ?? null}

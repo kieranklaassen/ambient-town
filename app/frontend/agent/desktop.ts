@@ -37,6 +37,15 @@ export interface AgentModel {
  */
 export type ModelFrom = 'chosen' | 'environment' | 'default'
 
+/**
+ * The API key the signed-in account keeps on its server, for the agent on the
+ * site to ask with: whether it keeps one, and how that one ends.
+ */
+export interface AccountKeyKept {
+  kept: boolean
+  hint: string | null
+}
+
 export interface AgentKeyStatus {
   /** There is a key, so the window can talk. */
   available: boolean
@@ -51,6 +60,12 @@ export interface AgentKeyStatus {
   modelFrom: ModelFrom
   /** The models there are to pick from, the one in use among them. */
   models: readonly AgentModel[]
+  /**
+   * What the account keeps, as far as the shell has asked its server. Null
+   * or left out while nobody is signed in, there is no server, or it has not
+   * answered yet.
+   */
+  account?: AccountKeyKept | null
 }
 
 /** What came of giving the app the key on the clipboard, or of a change it could not keep. */
@@ -59,9 +74,25 @@ export interface AgentKeyAnswer extends AgentKeyStatus {
   refused?: 'login' | 'admin' | 'nothing' | null
   /** Why the change was not kept, in the system's words. */
   failed?: string
+  /** Why the account was not asked or told what the press meant it to be, in a sentence. */
+  accountFailed?: string
 }
 
-export type AgentKeyAction = 'status' | 'look' | 'automatic' | 'manual' | 'clipboard' | 'forget'
+/**
+ * `account` asks the server what the account keeps, `send` gives the account
+ * the key the app is using, and `forget-account` has the account forget its
+ * own. `clipboard` sends the key it keeps to the account too, signed in.
+ */
+export type AgentKeyAction =
+  | 'status'
+  | 'look'
+  | 'automatic'
+  | 'manual'
+  | 'clipboard'
+  | 'forget'
+  | 'account'
+  | 'send'
+  | 'forget-account'
 
 type TurnAnswer = { reply: TurnReply } | { error: string; status: number } | { stopped: true } | null
 

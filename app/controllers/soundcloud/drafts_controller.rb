@@ -18,7 +18,7 @@ class Soundcloud::DraftsController < ApplicationController
   def create
     facts, text = params.expect(facts: {}, text: {})
 
-    render json: Soundcloud::Draft.new(facts: facts.to_h, text: text.to_h).suggestion
+    render json: Soundcloud::Draft.new(facts: facts.to_h, text: text.to_h, user: Current.user).suggestion
   end
 
   private

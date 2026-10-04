@@ -15,6 +15,7 @@ Rails.application.routes.draw do
 
   namespace :agent do
     resources :turns, only: :create
+    resource :key, only: %i[ show create destroy ]
   end
 
   namespace :soundcloud do

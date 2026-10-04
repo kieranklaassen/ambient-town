@@ -1,9 +1,9 @@
 // The account, from the desktop app, against a stand-in for the Rails app on
-// this machine: nothing here reaches a real server, and the password and
-// tokens are made up.
+// this machine: nothing here reaches a real server, and the password, the
+// tokens and the API keys are made up.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,10 +13,27 @@ import { ACCOUNT_FILE, Account, DEFAULT_SERVER, multipart, serverName, serverOri
 
 const EMAIL = 'owner@example.com'
 const PASSWORD = 'made-up-password'
+const KEY = 'sk-ant-api03-made-up-for-the-tests-0001'
+const OTHER_KEY = 'sk-ant-api03-made-up-for-the-tests-0002'
+/** Shaped as a Claude Code login is: the server keeps none of those. */
+const LOGIN = 'sk-ant-oat01-made-up-login-token-0003'
+const NOT_A_KEY = 'A Claude Code login is not an API key. Create an API key in the Claude Console and send that.'
 
 /** A server that answers as the Rails app does for a device, and keeps what it was asked. */
 function standIn() {
-  const state = { tokens: new Set(), asked: [], arrangements: [{ id: 1, name: 'Dusk', updated_at: '2026-10-02T21:00:00Z', revision: 0 }], takes: new Map(), files: new Map(), up: true }
+  const state = {
+    tokens: new Set(),
+    asked: [],
+    arrangements: [{ id: 1, name: 'Dusk', updated_at: '2026-10-02T21:00:00Z', revision: 0 }],
+    takes: new Map(),
+    files: new Map(),
+    up: true,
+    // The API key the account keeps, whether the server's model is Anthropic's
+    // (it keeps no key otherwise), and where it sends a request for the key on to, if anywhere.
+    agentKey: null,
+    anthropic: true,
+    moved: null,
+  }
   let issued = 0
   const server = createServer(async (request, response) => {
     const chunks = []
@@ -45,6 +62,31 @@ function standIn() {
       state.tokens.delete(token)
       response.writeHead(204)
       return response.end()
+    }
+    if (request.url === '/agent/key') {
+      if (state.moved) {
+        response.writeHead(307, { Location: state.moved })
+        return response.end()
+      }
+      // Never the key: whose key the agent would ask with, and how the account's own ends.
+      const kept = () => ({
+        available: state.anthropic,
+        model: 'claude-haiku-4-5',
+        key: state.anthropic
+          ? { source: state.agentKey ? 'account' : 'server', hint: state.agentKey ? `…${state.agentKey.slice(-4)}` : null }
+          : null,
+      })
+      if (request.method === 'GET') return answer(200, kept())
+      if (request.method === 'POST') {
+        const sent = JSON.parse(body.toString()).api_key
+        if (typeof sent !== 'string' || sent.startsWith('sk-ant-oat')) return answer(422, { error: NOT_A_KEY })
+        state.agentKey = sent
+        return answer(201, kept())
+      }
+      if (request.method === 'DELETE') {
+        state.agentKey = null
+        return answer(200, kept())
+      }
     }
     if (request.url === '/arrangements' && request.method === 'GET') return answer(200, { arrangements: state.arrangements })
     if (request.url === '/arrangements' && request.method === 'POST') {
@@ -95,6 +137,9 @@ beforeEach(() => {
   rails.state.asked.length = 0
   rails.state.tokens.clear()
   rails.state.up = true
+  rails.state.agentKey = null
+  rails.state.anthropic = true
+  rails.state.moved = null
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -137,6 +182,15 @@ describe('before anyone signs in', () => {
     const answer = await make().request({ method: 'GET', path: '/arrangements' })
     assert.equal(answer.status, 401)
     assert.equal(text(answer).error, 'Sign in to save sessions and open them again.')
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('answers the shell’s questions about the account’s key itself, and sends no key anywhere', async () => {
+    const account = make()
+    const signIn = { error: 'Sign in to keep an API key with the account.', status: 401 }
+    assert.deepEqual(await account.agentKey(), signIn)
+    assert.deepEqual(await account.keepAgentKey(KEY), signIn)
+    assert.deepEqual(await account.forgetAgentKey(), signIn)
     assert.deepEqual(rails.state.asked, [])
   })
 })
@@ -301,6 +355,10 @@ describe('signed in', () => {
       ['DELETE', '/sound_files/9f86d081884c7d659a2feaa0c55ad015'],
       ['GET', '/sound_files?x=1'],
       ['POST', '/soundcloud/uploads'],
+      // The account's API key is the shell's to ask about, never the page's.
+      ['GET', '/agent/key'],
+      ['POST', '/agent/key'],
+      ['DELETE', '/agent/key'],
       [undefined, undefined],
     ]) {
       const answer = await account.request({ method, path })
@@ -334,6 +392,157 @@ describe('signed in', () => {
     rails.state.asked.length = 0
     await account.signOut()
     assert.deepEqual(rails.state.asked, [])
+  })
+})
+
+describe('the API key the account keeps', () => {
+  let account
+  beforeEach(async () => {
+    account = make()
+    await account.signIn(EMAIL, PASSWORD)
+    rails.state.asked.length = 0
+  })
+
+  it('says whether the account keeps one, and how it ends once it does', async () => {
+    assert.deepEqual(await account.agentKey(), { kept: false, hint: null })
+    assert.deepEqual(await account.keepAgentKey(KEY), { kept: true, hint: '…0001' })
+    assert.deepEqual(await account.agentKey(), { kept: true, hint: '…0001' })
+    assert.equal(rails.state.agentKey, KEY)
+    // Another key takes the place of the one that was there.
+    assert.deepEqual(await account.keepAgentKey(OTHER_KEY), { kept: true, hint: '…0002' })
+    assert.equal(rails.state.agentKey, OTHER_KEY)
+
+    assert.deepEqual(
+      rails.state.asked.map(({ method, path }) => `${method} ${path}`),
+      ['GET /agent/key', 'POST /agent/key', 'GET /agent/key', 'POST /agent/key'],
+    )
+    const [, sent] = rails.state.asked
+    assert.match(sent.headers.authorization, /^Bearer made-up-token-\d+$/)
+    assert.equal(sent.headers['content-type'], 'application/json')
+    assert.deepEqual(JSON.parse(sent.body.toString()), { api_key: KEY })
+  })
+
+  it('says what the server said when it will not keep what it was sent', async () => {
+    assert.deepEqual(await account.keepAgentKey(LOGIN), { error: NOT_A_KEY, status: 422 })
+    assert.equal(rails.state.agentKey, null)
+    // A refusal is not the end of the sign-in.
+    assert.deepEqual(account.status().account, { email: EMAIL })
+    // Nothing to send is not sent.
+    rails.state.asked.length = 0
+    assert.deepEqual(await account.keepAgentKey(''), { error: 'There was no API key to send.', status: 422 })
+    assert.deepEqual(await account.keepAgentKey(undefined), { error: 'There was no API key to send.', status: 422 })
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('has the account forget its key', async () => {
+    await account.keepAgentKey(KEY)
+    assert.deepEqual(await account.forgetAgentKey(), { kept: false, hint: null })
+    assert.equal(rails.state.agentKey, null)
+    assert.equal(`${rails.state.asked.at(-1).method} ${rails.state.asked.at(-1).path}`, 'DELETE /agent/key')
+    assert.equal(rails.state.asked.at(-1).body.length, 0)
+    assert.deepEqual(await account.agentKey(), { kept: false, hint: null })
+  })
+
+  it('keeps none where the server’s model is not one a key of the account’s would ask', async () => {
+    rails.state.anthropic = false
+    assert.deepEqual(await account.agentKey(), { kept: false, hint: null })
+  })
+
+  it('is signed out here when the server says the token is no good', async () => {
+    rails.state.tokens.clear()
+    assert.deepEqual(await account.keepAgentKey(KEY), { error: 'Sign in to save sessions and open them again.', status: 401 })
+    assert.equal(rails.state.agentKey, null)
+    assert.equal(account.status().account, null)
+    assert.equal(readFileSync(join(dir, ACCOUNT_FILE), 'utf8').includes('made-up-token'), false)
+    // Signed out, the server is not asked again.
+    rails.state.asked.length = 0
+    assert.equal((await account.agentKey()).status, 401)
+    assert.equal((await account.forgetAgentKey()).status, 401)
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('says so when the server cannot be reached, and stays signed in', async () => {
+    writeFileSync(
+      join(dir, ACCOUNT_FILE),
+      JSON.stringify({ ...JSON.parse(readFileSync(join(dir, ACCOUNT_FILE), 'utf8')), server: 'http://127.0.0.1:9' }),
+    )
+    const offline = new Account({ dir, server: 'http://127.0.0.1:9' })
+    const unreached = { error: '127.0.0.1:9 could not be reached.', status: 0 }
+    assert.deepEqual(await offline.agentKey(), unreached)
+    assert.deepEqual(await offline.keepAgentKey(KEY), unreached)
+    assert.deepEqual(await offline.forgetAgentKey(), unreached)
+    assert.deepEqual(offline.status().account, { email: EMAIL })
+  })
+
+  it('does not take an answer that says nothing for an account that keeps no key', async () => {
+    // What a network's own sign-in page puts where the answer should be.
+    const asked = []
+    const behindAPage = make({
+      fetch: async (input, init) => {
+        asked.push({ input, init })
+        return new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+      },
+    })
+    assert.deepEqual(await behindAPage.keepAgentKey(KEY), {
+      error: `${new URL(url).host} did not say whether the account keeps a key.`,
+      status: 502,
+    })
+    // Asked as every request to the account is: followed nowhere, and not waited on for ever.
+    assert.equal(asked[0].input, `${url}/agent/key`)
+    assert.equal(asked[0].init.redirect, 'error')
+    assert.ok(asked[0].init.signal instanceof AbortSignal)
+
+    const answering = (status) => make({ fetch: async () => new Response('', { status }) })
+    assert.deepEqual(await answering(429).agentKey(), { error: `${new URL(url).host} answered 429.`, status: 429 })
+  })
+
+  it('sends the key to that server in the one request, and leaves it nowhere else', async () => {
+    const went = []
+    const watched = make({
+      fetch: (input, init) => {
+        went.push({ to: String(input), carried: `${JSON.stringify(init.headers)} ${init.body ?? ''}` })
+        return fetch(input, init)
+      },
+    })
+    const answers = [await watched.agentKey(), await watched.keepAgentKey(KEY), await watched.agentKey(), await watched.forgetAgentKey()]
+
+    // Every request went to the account's server, and one of them carried the key: in its body.
+    assert.deepEqual([...new Set(went.map(({ to }) => to))], [`${url}/agent/key`])
+    assert.deepEqual(went.map(({ carried }) => carried.includes(KEY)), [false, true, false, false])
+    assert.deepEqual(rails.state.asked.map(({ path }) => path), ['/agent/key', '/agent/key', '/agent/key', '/agent/key'])
+    for (const asked of rails.state.asked) {
+      assert.equal(`${asked.path} ${JSON.stringify(asked.headers)}`.includes(KEY), false)
+    }
+    assert.deepEqual(JSON.parse(rails.state.asked[1].body.toString()), { api_key: KEY })
+
+    // Not in what the shell is answered, and so not in what the page can be told.
+    assert.equal(JSON.stringify(answers).includes(KEY), false)
+    assert.equal(JSON.stringify(watched.status()).includes(KEY), false)
+    // Not on disk: the app's folder holds the sign-in and nothing of the key.
+    assert.deepEqual(readdirSync(dir), [ACCOUNT_FILE])
+    assert.equal(readFileSync(join(dir, ACCOUNT_FILE), 'utf8').includes(KEY), false)
+  })
+
+  it('does not follow the server to another one with the key', async () => {
+    const elsewhere = standIn()
+    rails.state.moved = `${await elsewhere.start()}/agent/key`
+    try {
+      assert.deepEqual(await account.keepAgentKey(KEY), { error: `${new URL(url).host} could not be reached.`, status: 0 })
+      assert.deepEqual(elsewhere.state.asked, [])
+      assert.deepEqual(account.status().account, { email: EMAIL })
+    } finally {
+      await elsewhere.stop()
+    }
+  })
+
+  it('says nothing of the key when a request fails with it in hand', async () => {
+    const failing = make({
+      fetch: async (_input, init) => {
+        throw new Error(`could not send ${init.body}`)
+      },
+    })
+    const answer = await failing.keepAgentKey(KEY)
+    assert.deepEqual(answer, { error: `${new URL(url).host} could not be reached.`, status: 0 })
   })
 })
 
