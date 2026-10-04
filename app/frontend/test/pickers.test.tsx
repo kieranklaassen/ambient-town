@@ -863,6 +863,10 @@ describe('An effect dragged onto a chain', () => {
     drag('drop', screen.getByTestId('instrument-chain-item-1'), carrying({ deviceId: 'qwert', params: { amount: 0.3 }, name: 'Mine' }), 190)
     await waitFor(() => expect(keysChain(live)).toEqual(['repeat', 'fuzz', 'qwert']))
     expect(live.synth.strip.inserts[2].getParam('amount')).toBe(0.3)
+    // Either way the preset is among the recent picks, as picking its row from the list leaves it.
+    expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(
+      expect.arrayContaining(['preset:repeat:Dub', 'preset:qwert:Mine']),
+    )
   })
 
   it('lights the Add effect cell, which takes it at the end, and takes it anywhere on an empty chain', async () => {

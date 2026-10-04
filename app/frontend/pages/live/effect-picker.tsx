@@ -514,8 +514,12 @@ function useAddEffect(
 export interface EffectPickerHandle {
   /** Opens the picker aimed at an effect of the chain, hung off the cell that asked. A second ask for the same effect closes it. */
   swap: (device: Device, anchor: HTMLElement) => void
-  /** Adds an effect at a place among the effects shown, or left without one at the chain's usual end: what a drop does. */
-  add: (effect: PatchDevice, at?: number) => void
+  /**
+   * Adds an effect at a place among the effects shown, or left without one at
+   * the chain's usual end: what a drop does. One of the person's own presets
+   * lands by its knob values alone, so Recent is told its name here.
+   */
+  add: (effect: PatchDevice, at?: number, preset?: string) => void
 }
 
 /** The picker's words for what it does with the row picked: it adds one, or swaps one in for the effect it is aimed at. */
@@ -706,11 +710,11 @@ function AddEffect({
       if (open && target === device) close()
       else openFor(device, anchor)
     },
-    add: (effect, at) => {
+    add: (effect, at, preset = effect.preset) => {
       // What was being heard off to the side stops: the dropped effect is heard on the session instead.
       preview?.stop()
       prefs.noteRecent(deviceKey(effect.deviceId))
-      if (effect.preset !== undefined) prefs.noteRecent(presetKey(effect.deviceId, effect.preset))
+      if (preset !== undefined) prefs.noteRecent(presetKey(effect.deviceId, preset))
       void add(effect, at)
     },
   }))
@@ -1497,6 +1501,8 @@ export default function EffectChain({
         ...(effect.params !== undefined ? { params: effect.params } : {}),
       },
       at === 'end' ? undefined : at,
+      // One of the person's own presets came as knob values: the row's name is the name it was saved under.
+      effect.preset ?? (effect.params !== undefined ? effect.name : undefined),
     )
   }
 
