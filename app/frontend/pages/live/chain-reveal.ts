@@ -73,6 +73,13 @@ const EDIT_SHOWS_MS = 3000
 /** How long a block that left the bar may be on its way back: the effects after a new one are put up again a moment after they were taken down. */
 const REBUILD_MS = 400
 
+/**
+ * How long after an edit the bar turning from the mix to the chain is that
+ * edit's doing: the browser turns it in the frame after it adds an effect. A
+ * hand that moved a fader takes longer to reach the chain's tab.
+ */
+const CARRIED_MS = 750
+
 function addsBlock(records: readonly MutationRecord[]): boolean {
   return records.some((record) =>
     [...record.addedNodes].some(
@@ -107,9 +114,11 @@ function inHand(block: HTMLElement): boolean {
  * drawn anew when it is back. An effect added meanwhile (from the browser,
  * which turns the bar to the chain to show it) is then told by the count: one
  * more than were put away, after an edit, is that effect, at the chain's end.
- * A chain that was never drawn has no count to go by — the mix is what the
- * page opens on, and another channel may come up under it — and there an edit
- * just before its blocks come is taken for that effect.
+ * A chain that was never drawn has no count to go by: the mix is what the
+ * page opens on, and another channel may come up under it. There the edit
+ * that turned the bar to the chain is taken for that effect, which is what
+ * the browser does when it adds one. An edit some time before the chain is
+ * opened (a fader moved in the mix, the piece a new page starts with) is not.
  */
 export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: Edits | null): void {
   useEffect(() => {
@@ -123,6 +132,8 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
     // was watched or when its channel came up under the mix.
     let away = bar.hidden
     let putAway: number | null = null
+    // When the bar came back from under the mix, while its blocks are still to come.
+    let backAt: number | null = null
     let waiting: HTMLElement[] = []
     let editedAt = Number.NEGATIVE_INFINITY
     let settling: ReturnType<typeof setTimeout> | undefined
@@ -153,6 +164,7 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
         before = now
         away = bar.hidden
         putAway = null
+        backAt = null
         waiting = []
         return
       }
@@ -160,6 +172,8 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
         away = true
         putAway = before.length
       }
+      if (bar.hidden) backAt = null
+      else if (away && backAt === null) backAt = performance.now()
       if (!addsBlock(records)) {
         // Taken out for good, unless it is on its way back: what is here is the chain once nothing follows.
         // Under the mix nothing is here, and nothing was taken out.
@@ -173,10 +187,12 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
       const edited = performance.now() - editedAt <= EDIT_SHOWS_MS
       let shown: HTMLElement[] = []
       if (away) {
-        const added = putAway === null || now.length === putAway + 1 ? lastAdded(now) : undefined
+        const carried = backAt !== null && backAt >= editedAt && backAt - editedAt <= CARRIED_MS
+        const added = (putAway === null ? carried : now.length === putAway + 1) ? lastAdded(now) : undefined
         if (edited && added) shown = [added]
         away = false
         putAway = null
+        backAt = null
       } else if (edited) {
         shown = blocksToReveal(before, now, inHand)
       }

@@ -238,6 +238,31 @@ describe('useRevealAdded', () => {
     expect(bar.scrollLeft).toBe(878)
   })
 
+  it('stays where it is when a chain is first drawn some time after an edit: a fader moved in the mix', async () => {
+    const { bar, chain, block, settle, edit } = setup(true)
+    edit()
+    // A second later a hand opens the chain: the edit did not turn the bar to it.
+    const then = performance.now()
+    vi.spyOn(performance, 'now').mockReturnValue(then + 1000)
+    bar.hidden = false
+    chain.append(block(300, 550), block(1900, 2150))
+    await settle()
+    expect(bar.scrollLeft).toBe(0)
+  })
+
+  it('shows an effect of a chain never drawn whose blocks come a moment after the bar turned to it', async () => {
+    // A slow effect: the bar is back in the frame after the edit, the blocks later.
+    const { bar, chain, block, settle, edit } = setup(true)
+    edit()
+    bar.hidden = false
+    await settle()
+    const then = performance.now()
+    vi.spyOn(performance, 'now').mockReturnValue(then + 2000)
+    chain.append(block(300, 550), block(1900, 2150))
+    await settle()
+    expect(bar.scrollLeft).toBe(878)
+  })
+
   it('shows the one in front of the limiter when that chain is the master\'s', async () => {
     const { bar, chain, block, settle, edit } = setup()
     const limiter = (left: number, right: number) => {
