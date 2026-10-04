@@ -201,6 +201,21 @@ describe('the display', () => {
     expect(first.connection.status().screen).toBe('on')
   })
 
+  it('stays off when it is switched off while it is still being taken', async () => {
+    const { connection, push, tick } = await rig()
+    await connection.connect()
+    const taking = connection.connectScreen(true)
+    expect(connection.status().screen).toBe('connecting')
+    await connection.disconnectScreen()
+    expect(connection.status().screen).toBe('off')
+    await taking
+    expect(connection.status()).toMatchObject({ screen: 'off', screenError: null })
+    // And nothing is sent to it.
+    tick()
+    await settle()
+    expect(push.frames).toBe(0)
+  })
+
   it('says who holds it when Live does', async () => {
     const { connection } = await rig({ push: { displayBusy: true } })
     await connection.connect()

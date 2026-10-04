@@ -181,6 +181,8 @@ export class PushConnection implements PushControl {
   private screenValue: PushScreen | null = null
   /** Counts connections, so one that was overtaken while it waited gives way. */
   private attempt = 0
+  /** The same for the display: one switched off while it was still being taken stays off. */
+  private screenAttempt = 0
   private readonly onStateChange = (event: unknown): void => this.portsChanged(event)
 
   constructor(options: PushConnectionOptions) {
@@ -374,6 +376,7 @@ export class PushConnection implements PushControl {
 
   async connectScreen(ask: boolean): Promise<void> {
     if (!this.usb || this.current.midi !== 'on' || this.current.screen !== 'off') return
+    const attempt = (this.screenAttempt += 1)
     this.update({ screen: 'connecting', screenError: null })
     const options = {
       onError: (error: unknown) => {
@@ -386,10 +389,15 @@ export class PushConnection implements PushControl {
         ? await PushDisplay.request(this.usb, options)
         : await PushDisplay.granted(this.usb, options)
       if (!display) {
-        this.update({ screen: 'off' })
+        if (attempt === this.screenAttempt) this.update({ screen: 'off' })
         return
       }
       await display.open()
+      if (attempt !== this.screenAttempt) {
+        // Switched off while it opened: it is let go of again, and what was said since stands.
+        await display.close()
+        return
+      }
       if (this.current.midi !== 'on') {
         await display.close()
         this.update({ screen: 'off' })
@@ -399,11 +407,12 @@ export class PushConnection implements PushControl {
       this.drawn = ''
       this.update({ screen: 'on' })
     } catch (error) {
-      this.update({ screen: 'off', screenError: screenProblem(error) })
+      if (attempt === this.screenAttempt) this.update({ screen: 'off', screenError: screenProblem(error) })
     }
   }
 
   async disconnectScreen(): Promise<void> {
+    this.screenAttempt += 1
     const display = this.display
     this.display = null
     if (this.current.screen !== 'off') this.update({ screen: 'off', screenError: null })
