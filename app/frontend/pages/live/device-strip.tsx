@@ -370,7 +370,10 @@ export default function DeviceStrip({
     () =>
       instrumentChoices(registry ? registry.list() : undefined).find(
         (choice) => choice.id === instrumentId,
-      )?.name ?? 'Instrument',
+      )?.name ??
+      // A plug-in that is not here is not in the list; the registry still has its name, as the rack shows it.
+      registry?.get(instrumentId)?.name ??
+      'Instrument',
     // A scan changes what the registry offers.
     [registry, instrumentId, pluginCount],
   )
