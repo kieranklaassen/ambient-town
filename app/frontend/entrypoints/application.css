@@ -1275,14 +1275,6 @@
     background: var(--lm-sunken);
   }
 
-  /* A stroke with a line drawn on it names the line too, at the line's own
-     height, and on a short stroke that word lands on the stroke's name. The
-     name is the one that says which sound this is, so it stands over the
-     other: the kit draws them the other way round, by their order alone. */
-  .lm-stroke__tag {
-    z-index: 1;
-  }
-
   .al-proposed-stroke[data-hot='true'] {
     outline: 1px solid var(--lm-accent);
     outline-offset: 1px;
