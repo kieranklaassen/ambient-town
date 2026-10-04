@@ -11,7 +11,7 @@ import {
   storeArrangement,
   type SaveState,
 } from './arrangement-storage'
-import { readSessionLink } from './saved-sessions'
+import { readSessionLink, storeSessionLink } from './saved-sessions'
 
 interface UseArrangement extends ArrangementSnapshot {
   arrangement: Arrangement
@@ -27,14 +27,19 @@ interface UseArrangement extends ArrangementSnapshot {
  * of its own (`audio/piece-start.ts`) when it kept none. A kept piece that is
  * still exactly the start it was given is nobody's work yet, so another is
  * drawn in its place: every time the app opens on nothing, it opens on
- * something else. One that belongs to a saved session is left as it is.
+ * something else. One that belongs to a saved session is left as it is; a
+ * saved session whose piece did not come back is let go of.
  * `drawn` says the piece was made now and not read back.
  */
 export function openingScore(storage: StorageLike | null): { score: Score; drawn: boolean } {
   const stored = readStoredArrangement(storage)
-  if (stored && (readSessionLink(storage) || !isUntouchedStart(stored))) {
+  const link = readSessionLink(storage)
+  if (stored && (link || !isUntouchedStart(stored))) {
     return { score: stored, drawn: false }
   }
+  // The piece a saved session was on could not be read back: what opens in its place is that
+  // session's no longer, or Save would write the new piece over it.
+  if (!stored && link) storeSessionLink(storage, null)
   return { score: newPieceScore(), drawn: true }
 }
 

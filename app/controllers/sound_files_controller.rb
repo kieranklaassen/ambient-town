@@ -26,10 +26,15 @@ class SoundFilesController < ApplicationController
     file.audio.attach(params[:audio]) if params[:audio].respond_to?(:tempfile)
     if file.save
       render json: { uid: file.uid }, status: :created
+    elsif file.errors.of_kind?(:uid, :taken)
+      # Sent twice at once: the other upload went in after this one looked for the file.
+      render json: { uid: file.uid }
     else
       render_error file.errors.full_messages.to_sentence, :unprocessable_entity
     end
   rescue ActiveRecord::RecordNotUnique
     render json: { uid: file.uid }
+  rescue SystemCallError, ActiveStorage::IntegrityError
+    not_stored file
   end
 end

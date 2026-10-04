@@ -9,15 +9,20 @@
 // a page, and `entrypoints/` files are Vite entries.
 
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { IDBFactory } from 'fake-indexeddb'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { TakeSummary } from '@/audio/take-store'
+import { MemoryTakeStore, type TakeSummary } from '@/audio/take-store'
 import { nextTakeSampleId, takeSampleId, takeUrl } from '@/audio/takes'
 import { takesNamed, useTakes } from '@/pages/live/use-takes'
 
 import { tone } from './take-shelf'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 const UID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
@@ -168,5 +173,118 @@ describe('a take that is named here without its audio', () => {
     // One named later (a made sound made now, a piece changed) is held from then on.
     hook.rerender({ named: [...named, takeSampleId(9)] })
     expect(await result.current.reserve()).toBe(takeSampleId(10))
+  })
+})
+
+describe('a take the browser would not store', () => {
+  it('is held for as long as the page, so it plays and a save still has its audio', async () => {
+    // Out of room: the store takes the request and drops it.
+    vi.spyOn(MemoryTakeStore.prototype, 'put').mockRejectedValue(new DOMException('No room', 'QuotaExceededError'))
+    const { result } = renderHook(() => useTakes())
+    await act(async () => {
+      await result.current.ready()
+      await result.current.add(summary(1), tone(0.1))
+    })
+    expect(result.current.persistent).toBe(false)
+    expect(result.current.takes.map((take) => take.id)).toEqual([takeSampleId(1)])
+    // What a save reads to put in the account or the file, and what the engine plays.
+    expect((await result.current.audio(takeSampleId(1)))?.channels[0][0]).toBeCloseTo(0.1)
+    expect((await result.current.identify(takeSampleId(1)))?.uid).toMatch(UID)
+
+    // One that came with a session opened here is held the same way.
+    let adopted = 0
+    await act(async () => {
+      adopted = await result.current.adopt({ name: 'Theirs', durationSec: 1, channelCount: 1, sampleRate: 48_000, createdAt: 9, uid: 'uid-theirs' }, tone(0.7))
+    })
+    expect((await result.current.audio(adopted))?.channels[0][0]).toBeCloseTo(0.7)
+
+    // Deleted, it is gone.
+    await act(async () => void (await result.current.remove(takeSampleId(1))))
+    expect(await result.current.audio(takeSampleId(1))).toBeNull()
+  })
+})
+
+describe('two tabs of one browser, with one take store between them', () => {
+  it('give a take recorded in one a number the other has not used', async () => {
+    // Both tabs open the same database, as two tabs of one browser do.
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    const here = renderHook(() => useTakes())
+    const there = renderHook(() => useTakes())
+    await act(async () => {
+      await here.result.current.ready()
+      await there.result.current.ready()
+    })
+    // A take is recorded in the other tab while this one is put away.
+    await act(async () => void (await there.result.current.add(summary(1), tone(0.1))))
+
+    // Back at this tab, the next take is recorded here: under the next number free in this browser.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await here.result.current.ready()
+    })
+    const next = nextTakeSampleId(here.result.current.ids.current)
+    expect(next).toBe(takeSampleId(2))
+    await act(async () => void (await here.result.current.add({ ...summary(2), id: next }, tone(0.9))))
+    // The other tab's take is still its own recording.
+    expect((await there.result.current.audio(takeSampleId(1)))?.channels[0][0]).toBeCloseTo(0.1)
+    // And it is listed here, as every take this browser keeps is.
+    expect(here.result.current.takes.map((take) => take.id)).toEqual([takeSampleId(1), takeSampleId(2)])
+    expect(await here.result.current.reserve()).toBe(takeSampleId(3))
+  })
+
+  it('leave a take the piece names without its audio silent, whatever the other tab records under its number', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    // This tab's piece has strokes of Take 2, whose audio is not in this browser.
+    const here = renderHook(() => useTakes([takeSampleId(2)]))
+    const there = renderHook(() => useTakes())
+    await act(async () => {
+      await here.result.current.ready()
+      await there.result.current.ready()
+    })
+    // The other tab, which cannot know that, records its own Take 1 and Take 2.
+    await act(async () => {
+      await there.result.current.add(summary(1), tone(0.1))
+      await there.result.current.add(summary(2), tone(0.2))
+    })
+
+    // Asked for while this tab is still put away (it may be playing), the take the piece names has nothing behind it.
+    expect(await here.result.current.audio(takeSampleId(2))).toBeNull()
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await here.result.current.ready()
+    })
+    // Back here the other tab's Take 1 is listed, as every take this browser keeps is. Its Take 2 is
+    // not what this piece names: it is not listed, does not sound, and a save does not take it along.
+    expect(here.result.current.takes.map((take) => take.id)).toEqual([takeSampleId(1)])
+    expect(await here.result.current.audio(takeSampleId(2))).toBeNull()
+    expect(await here.result.current.identify(takeSampleId(2))).toBeNull()
+    expect((await here.result.current.audio(takeSampleId(1)))?.channels[0][0]).toBeCloseTo(0.1)
+    // And once more, as on every return to the tab.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await here.result.current.ready()
+    })
+    expect(here.result.current.takes.map((take) => take.id)).toEqual([takeSampleId(1)])
+    expect(await here.result.current.reserve()).toBe(takeSampleId(3))
+    // The other tab's take is still its own recording.
+    expect((await there.result.current.audio(takeSampleId(2)))?.channels[0][0]).toBeCloseTo(0.2)
+  })
+
+  it('still plays a take the piece names when its audio is in the browser as the page opens', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    const there = renderHook(() => useTakes())
+    await act(async () => {
+      await there.result.current.ready()
+      await there.result.current.add(summary(2), tone(0.2))
+    })
+    // A page opened on a piece with strokes of Take 2, which this browser has kept.
+    const here = renderHook(() => useTakes([takeSampleId(2)]))
+    expect((await here.result.current.audio(takeSampleId(2)))?.channels[0][0]).toBeCloseTo(0.2)
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await here.result.current.ready()
+    })
+    expect(here.result.current.takes.map((take) => take.id)).toEqual([takeSampleId(2)])
+    expect((await here.result.current.audio(takeSampleId(2)))?.channels[0][0]).toBeCloseTo(0.2)
   })
 })

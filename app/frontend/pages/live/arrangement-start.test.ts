@@ -27,8 +27,8 @@ import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
 import { PLAIN_START, START_STORAGE_KEY, plainStartAsked, setStartChance, startChance } from '@/audio/start-chance'
 
 import { Arrangement } from './arrangement'
-import { ARRANGEMENT_STORAGE_KEY, storeArrangement } from './arrangement-storage'
-import { SESSION_LINK_KEY } from './saved-sessions'
+import { ARRANGEMENT_BACKUP_KEY, ARRANGEMENT_STORAGE_KEY, storeArrangement } from './arrangement-storage'
+import { SESSION_LINK_KEY, readSessionLink } from './saved-sessions'
 import { createSampleRegion } from './timeline-model'
 import { openingScore, useArrangement } from './use-arrangement'
 
@@ -239,6 +239,22 @@ describe('what the page opens on', () => {
     const { score, drawn } = openingScore(storage)
     expect(drawn).toBe(false)
     expect(startOf(score)).toEqual(HALL)
+  })
+
+  it('lets go of the saved session when the piece that belonged to it cannot be read back', () => {
+    setStartChance(chance(28))
+    const link = JSON.stringify({ id: 4, file: '/music/Dusk.ambient', name: 'Dusk', edited: false })
+    // Written by a build this one cannot read: a new piece opens in its place.
+    const damaged = memoryStorage({ [SESSION_LINK_KEY]: link, [ARRANGEMENT_STORAGE_KEY]: '{"version":99,"score":{}}' })
+    expect(openingScore(damaged.storage).drawn).toBe(true)
+    // The new piece is no saved session's: Save must not write it over “Dusk”.
+    expect(readSessionLink(damaged.storage)).toBeNull()
+    expect(damaged.items.get(ARRANGEMENT_BACKUP_KEY)).toBe('{"version":99,"score":{}}')
+
+    // No piece kept at all, and a link left behind.
+    const gone = memoryStorage({ [SESSION_LINK_KEY]: link })
+    expect(openingScore(gone.storage).drawn).toBe(true)
+    expect(readSessionLink(gone.storage)).toBeNull()
   })
 
   it('keeps a plain piece as it is: it has no start to be untouched', () => {

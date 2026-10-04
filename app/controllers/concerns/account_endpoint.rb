@@ -5,6 +5,7 @@ module AccountEndpoint
   extend ActiveSupport::Concern
 
   SIGN_IN = "Sign in to save sessions and open them again."
+  NOT_STORED = "The server could not store that audio, so it is not in your account. Try again."
 
   included do
     # A device has no page to reload. One that sends or changes something with
@@ -21,6 +22,14 @@ module AccountEndpoint
 
     def render_error(message, status)
       render json: { error: message }, status: status
+    end
+
+    # The row of a kept audio file is written before its bytes are. Where the disk
+    # would not take the bytes the row goes again: left there, it would say the
+    # account has audio that nobody can fetch, and the page would never send it again.
+    def not_stored(record)
+      record.destroy if record&.persisted?
+      render_error NOT_STORED, :insufficient_storage
     end
 
     # A kept audio file, as bytes to save. It is handed over as the file it is

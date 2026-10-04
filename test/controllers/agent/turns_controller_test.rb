@@ -278,6 +278,54 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # The server's key is not a second try for a key of the person's own that Anthropic turned
+  # away: they are told, their key stays where it is, and nothing is asked on the server's.
+  test "create does not ask with the server's key when Anthropic refuses the account's, and the account keeps its key" do
+    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+
+    with_fake_anthropic(api_key: "the-servers-key") do |fake|
+      fake.reply_with FakeAnthropic.error(401, "invalid x-api-key", type: "authentication_error"), FakeAnthropic.text("Hello.")
+
+      post_turn messages: [ { role: "user", content: "hi" } ]
+
+      assert_response :bad_gateway
+      assert_equal Agent::Access::OWN_KEY_REFUSED, response.parsed_body["error"]
+      assert_equal [ OWN_KEY ], fake.api_keys
+      assert_equal OWN_KEY, users(:owner).reload.agent_key.api_key
+    end
+  end
+
+  # The key the model is asked with is the account's or the server's. One that comes with the
+  # request, in a header or in the body, is nobody's.
+  test "create never asks with a key the request itself carries" do
+    sent = "sk-ant-api03-sent-with-the-request-0009"
+
+    with_fake_anthropic(api_key: "the-servers-key") do |fake|
+      fake.reply_with FakeAnthropic.text("Hello.")
+
+      post agent_turns_path,
+        params: { api_key: sent, user: users(:other).id, user_id: users(:other).id, messages: [ { role: "user", content: "hi" } ] },
+        headers: { "X-Api-Key" => sent, "Anthropic-Api-Key" => sent }, as: :json
+
+      assert_response :success
+      assert_equal [ "the-servers-key" ], fake.api_keys
+      assert_no_match "sent-with-the-request", fake.requests.to_json
+    end
+  end
+
+  test "create asks nothing for a signed-out request, whatever key it carries" do
+    sign_out
+    sent = "sk-ant-api03-sent-with-the-request-0009"
+
+    with_fake_anthropic(api_key: "the-servers-key") do |fake|
+      post agent_turns_path, params: { api_key: sent, messages: [ { role: "user", content: "hi" } ] },
+        headers: { "X-Api-Key" => sent }, as: :json
+
+      assert_response :unauthorized
+      assert_empty fake.requests
+    end
+  end
+
   private
     def with_forgery_protection
       previous, ActionController::Base.allow_forgery_protection = ActionController::Base.allow_forgery_protection, true

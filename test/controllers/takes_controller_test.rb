@@ -52,6 +52,38 @@ class TakesControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "uid" => UID }, response.parsed_body)
   end
 
+  test "the same take sent twice at once is in the account once, and neither upload is refused" do
+    sign_in_as(@user)
+
+    while_the_same_take_lands_from_elsewhere do
+      post takes_path, params: { uid: UID, audio: wav }
+    end
+
+    assert_response :ok
+    assert_equal({ "uid" => UID }, response.parsed_body)
+    assert_equal 1, @user.takes.where(uid: UID).count
+  end
+
+  test "a take whose audio the disk would not take is not in the account, and is taken when sent again" do
+    sign_in_as(@user)
+
+    while_the_disk_takes_nothing do
+      assert_no_difference -> { Take.count } do
+        post takes_path, params: { uid: UID, audio: wav }
+      end
+      assert_response :insufficient_storage
+      assert_equal AccountEndpoint::NOT_STORED, response.parsed_body["error"]
+    end
+
+    get takes_path
+    assert_equal [], response.parsed_body["takes"]
+
+    post takes_path, params: { uid: UID, audio: wav }
+    assert_response :created
+    get take_path(UID)
+    assert_equal file_fixture("tone.wav").binread, response.body
+  end
+
   test "create refuses what is not a take" do
     sign_in_as(@user)
 
@@ -116,5 +148,28 @@ class TakesControllerTest < ActionDispatch::IntegrationTest
   private
     def wav
       fixture_file_upload("tone.wav", "audio/wav")
+    end
+
+    # As with the disk full: the row is written, and the bytes that follow it are not.
+    def while_the_disk_takes_nothing
+      disk = ActiveStorage::Blob.service
+      disk.define_singleton_method(:upload) { |*, **| raise Errno::ENOSPC }
+      yield
+    ensure
+      disk.singleton_class.send(:remove_method, :upload)
+    end
+
+    # Another upload of the same take goes in right after the request's first look for it.
+    def while_the_same_take_lands_from_elsewhere
+      landed = false
+      looks = ActiveSupport::Notifications.subscribe("sql.active_record") do |event|
+        next if landed || !event.payload[:sql].include?('FROM "takes"')
+
+        landed = true
+        @user.takes.new(uid: UID).tap { |take| take.audio.attach(io: file_fixture("tone.wav").open, filename: "#{UID}.wav", content_type: "audio/wav") }.save!
+      end
+      yield
+    ensure
+      ActiveSupport::Notifications.unsubscribe(looks)
     end
 end

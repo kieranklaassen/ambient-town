@@ -94,6 +94,23 @@ class Agent::KeyTest < ActiveSupport::TestCase
     assert_no_match KEY, key.inspect
   end
 
+  # A key the server can no longer read must not stand in the way of deleting the account.
+  test "is forgotten with its account even when it can no longer be read" do
+    Agent::Key.keep(user: @user, api_key: KEY)
+    Agent::Key.where(user: @user).update_all("api_key = 'unreadable'")
+
+    assert_nothing_raised { @user.reload.destroy! }
+    assert_equal 0, Agent::Key.count
+  end
+
+  test "forgetting a key that can no longer be read does not read it" do
+    Agent::Key.keep(user: @user, api_key: KEY)
+    Agent::Key.where(user: @user).update_all("api_key = 'unreadable'")
+
+    assert_nothing_raised { Agent::Key.forget(@user) }
+    assert_nil @user.agent_key
+  end
+
   private
     def stored
       Agent::Key.connection.select_rows("SELECT api_key FROM agent_keys").flatten
