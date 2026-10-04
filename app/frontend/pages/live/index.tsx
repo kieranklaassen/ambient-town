@@ -3113,6 +3113,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     )
     ensureSound(sample.sampleId, sample.name, sample.url)
     arrangement.commit([...arrangement.strokes, varied(region)], 'Drop sample')
+    prepareVariant(sample.sampleId)
     setSelectedId(region.id)
     setSampleDrag(null)
   }
@@ -3320,6 +3321,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       [...arrangement.strokes],
     )
     arrangement.commit(thrown, 'Scatter the hand')
+    // What was made ready went to the throw: the next stroke of those sounds gets another.
+    for (const sampleId of new Set(laid.map((stroke) => stroke.sampleId))) {
+      if (preparedVariantsRef.current.has(sampleId)) prepareVariant(sampleId)
+    }
     const step = lastOf(arrangement.undoSteps)
     lastThrowRef.current = step === undefined || before.includes(step) ? null : { step, before, nth: throwNumber }
     saidThrowRef.current = lastThrowRef.current?.step ?? null
