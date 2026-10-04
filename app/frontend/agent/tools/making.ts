@@ -213,6 +213,10 @@ export async function renderAndKeep(host: AgentHost, recipe: MadeSound, replacin
   // A worker that rendered it has already read it for its kind (sound-look.ts).
   const analysis = knownLook(audio)?.analysis ?? analyzeSound(audio.channels, audio.sampleRate)
   const kept: MadeSound = { ...recipe, kind: analysis.kind }
+  // The render took a while, and the sound it was for was deleted meanwhile: keeping it would bring that sound back.
+  if (replacing && !host.made.sound(recipe.sampleId)) {
+    fail(`"${recipe.name}" was deleted while it rendered, so nothing was kept.`)
+  }
   host.made.saveSound(kept)
   // Strokes painted with the sound it takes the place of go by its name from here on.
   host.arrangement.soundRenamed(kept.sampleId, kept.name)

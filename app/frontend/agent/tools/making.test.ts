@@ -809,6 +809,32 @@ describe('update_sound', () => {
     expect(engine.sample(FIRST)).toBe(sample)
   })
 
+  it('does not bring back a sound that was deleted while its new version rendered', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'create_sound', TWO_SINES)
+    // The render of the new version is held until the sound has been deleted.
+    let rendering!: () => void
+    const reached = new Promise<void>((resolve) => (rendering = resolve))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    host.renderMade = () => {
+      rendering()
+      return held.then(() => tone(1, 220))
+    }
+    const updating = runTool(host, 'update_sound', { soundId: FIRST, name: 'A fifth' }, 'script')
+    await reached
+    await ok(host, 'delete_sound', { soundId: FIRST })
+    engine.forgetSample(FIRST)
+    release()
+
+    const outcome = await updating
+    expect(host.made.snapshot.sounds.map((sound) => sound.name)).toEqual([])
+    expect(engine.sample(FIRST)).toBeUndefined()
+    expect(outcome.ok ? 'kept' : outcome.error).toBe(
+      '"A fifth" was deleted while it rendered, so nothing was kept.',
+    )
+  })
+
   it('refuses a sound that has no recipe: a factory sound, an upload, one there is not', async () => {
     const { host } = await audioHost()
     for (const soundId of [FACTORY_SAMPLES[0].id, RAIN.id, FIRST]) {
