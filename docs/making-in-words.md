@@ -29,8 +29,10 @@ ones. They are not part of the factory bank in live-mix.
 
 `pages/live/make-row.tsx` draws it, `pages/live/use-make.ts` runs it.
 
-1. Sample, Instrument or Effect. It starts on what the list in view keeps; a
-   kind picked by hand holds for that list.
+1. One row per list, with nothing to choose: a list makes what it lists. It
+   is New sound at the head of Samples, Made; New preset in Presets and New
+   chain in Chains, under the search and what narrows the list, at the head
+   of the list itself. So what it makes shows right under it.
 2. Words, and Make or Enter.
 3. The words go to the agent as a message of the conversation
    (`Make an instrument preset: a warm tape piano`), so its steps show in the

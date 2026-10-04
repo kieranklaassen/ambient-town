@@ -9,7 +9,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { DeviceDescriptor, DeviceRegistry } from '@kieranklaassen/live-mix'
@@ -27,7 +27,9 @@ import {
 } from '@/pages/live/effect-drag'
 import { effectRows } from '@/pages/live/effect-picker'
 import { effectPresetPreviewId } from '@/pages/live/effect-presets'
+import { MadeLibrary, type MadeEffectPreset } from '@/pages/live/made-library'
 import { STARRED_STORAGE_KEY, deviceKey, presetKey, resetPickPrefs } from '@/pages/live/pick-prefs'
+import { SavedEffectPresetsProvider } from '@/pages/live/saved-effect-presets'
 import type { FactoryPreview } from '@/pages/live/use-factory-preview'
 
 import { undescribedControls } from './info-coverage'
@@ -55,11 +57,12 @@ const TAPE_ECHO = STOCK_WASM_DEVICES.find((device) => device.id === 'tape-echo')
 const TAPE_ECHO_PRESETS = Object.keys(TAPE_ECHO.presets ?? {})
 const EFFECTS = STOCK_WASM_DEVICES.filter((device) => device.category !== 'instrument')
 
-function draw(props: Partial<Parameters<typeof EffectBrowser>[0]> = {}) {
+/** The list as the page draws it; with `made`, on a page that keeps the presets the person saved. */
+function draw(props: Partial<Parameters<typeof EffectBrowser>[0]> = {}, made?: MadeLibrary) {
   const onAdd = vi.fn()
   const onPreview = vi.fn()
   const onChannelChange = vi.fn()
-  const view = render(
+  const list = (
     <EffectBrowser
       enabled
       registry={null}
@@ -72,8 +75,9 @@ function draw(props: Partial<Parameters<typeof EffectBrowser>[0]> = {}) {
       onAdd={onAdd}
       onPreview={onPreview}
       {...props}
-    />,
+    />
   )
+  const view = render(made ? <SavedEffectPresetsProvider made={made}>{list}</SavedEffectPresetsProvider> : list)
   return { ...view, onAdd, onPreview, onChannelChange }
 }
 
@@ -104,6 +108,114 @@ describe('effectBrowserRows', () => {
     // A star given here is the star the Add effect list and the preset cell show, and the other way round.
     expect(keys.get(rows[0].patch.id)).toBe(deviceKey('tape-echo'))
     expect(keys.get(rows[1].patch.id)).toBe(presetKey('tape-echo', first))
+  })
+})
+
+const SLOW_TAPE: MadeEffectPreset = {
+  name: 'Slow tape',
+  deviceId: 'tape-echo',
+  deviceVersion: TAPE_ECHO.version,
+  params: { mix: 0.3, time: 0.42 },
+}
+
+describe('the presets the person saved, in the Effects list', () => {
+  const slowTape = effectPresetPreviewId('tape-echo', 'Slow tape')
+  const withSlowTape = () => {
+    const made = new MadeLibrary()
+    made.saveEffectPreset(SLOW_TAPE)
+    return made
+  }
+
+  it('lead the rows of their effect, by their knob values, and are counted with its presets', () => {
+    const { rows, keys } = effectBrowserRows(effectRows([TAPE_ECHO], [SLOW_TAPE]), [SLOW_TAPE])
+    expect(rows).toHaveLength(2 + TAPE_ECHO_PRESETS.length)
+    expect(rows[0].detail).toBe(`${TAPE_ECHO_PRESETS.length + 1} presets`)
+    expect(rows[1]).toMatchObject({
+      patch: { id: slowTape, name: 'Slow tape', effects: [{ deviceId: 'tape-echo', params: { mix: 0.3, time: 0.42 } }] },
+      under: effectRowId('tape-echo'),
+      detail: `yours · ${TAPE_ECHO.name}`,
+      own: true,
+    })
+    // A piece never names it: nothing of the row says `preset`.
+    expect(rows[1].patch.effects[0].preset).toBeUndefined()
+    expect(keys.get(slowTape)).toBe(presetKey('tape-echo', 'Slow tape'))
+    // The ones the effect came with follow, by name as before.
+    expect(rows[2]).toMatchObject({
+      patch: { effects: [{ deviceId: 'tape-echo', preset: TAPE_ECHO_PRESETS[0] }] },
+      detail: TAPE_ECHO.name,
+    })
+    expect(rows[2].own).toBeUndefined()
+    // A preset saved for another effect is not this one's.
+    const other = effectBrowserRows(effectRows([TAPE_ECHO], [{ ...SLOW_TAPE, deviceId: 'plate-reverb' }]), [
+      { ...SLOW_TAPE, deviceId: 'plate-reverb' },
+    ])
+    expect(other.rows).toHaveLength(1 + TAPE_ECHO_PRESETS.length)
+  })
+
+  it('are listed first under the opened effect, and Return adds the effect with every knob where it stood', () => {
+    const { onAdd, container } = draw({}, withSlowTape())
+    const row = rowOf(effectRowId('tape-echo'))!
+    expect(within(row).getByTestId('effect-pick').textContent).toContain(`${TAPE_ECHO_PRESETS.length + 1} presets`)
+    fireEvent.click(within(row).getByTestId('effect-fold'))
+    const at = names().findIndex((name) => name?.startsWith(TAPE_ECHO.name))
+    expect(names()[at + 1]).toContain('Slow tape')
+    expect(names()[at + 1]).toContain('yours')
+    const mine = rowOf(slowTape)!
+    fireEvent.click(within(mine).getByTestId('effect-pick'))
+    fireEvent.keyDown(screen.getByTestId('effect-list'), { key: 'Enter' })
+    expect(onAdd).toHaveBeenLastCalledWith({ deviceId: 'tape-echo', params: { mix: 0.3, time: 0.42 } })
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('are heard by their values, and carried by them when the row is dragged onto a chain', () => {
+    const { onPreview } = draw({}, withSlowTape())
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-fold'))
+    fireEvent.click(within(rowOf(slowTape)!).getByTestId('effect-play'))
+    expect(onPreview.mock.calls[0][0]).toMatchObject({
+      id: slowTape,
+      effects: [{ deviceId: 'tape-echo', params: { mix: 0.3, time: 0.42 } }],
+    })
+    const carried = new Map<string, string>()
+    const dataTransfer = { setData: (type: string, value: string) => carried.set(type, value), effectAllowed: '' }
+    fireEvent.dragStart(rowOf(slowTape)!, { dataTransfer })
+    expect(JSON.parse(carried.get(EFFECT_DRAG_MIME)!)).toEqual({
+      deviceId: 'tape-echo',
+      params: { mix: 0.3, time: 0.42 },
+      name: 'Slow tape',
+    })
+  })
+
+  it('can be deleted from their row, which the presets an effect came with cannot', () => {
+    const made = withSlowTape()
+    draw({}, made)
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-fold'))
+    expect(within(rowOf(effectPresetPreviewId('tape-echo', TAPE_ECHO_PRESETS[0]))!).queryByTestId('effect-delete')).toBeNull()
+    expect(within(rowOf(effectRowId('tape-echo'))!).queryByTestId('effect-delete')).toBeNull()
+    const cross = within(rowOf(slowTape)!).getByTestId('effect-delete')
+    expect(cross.getAttribute('aria-label')).toBe('Delete Slow tape')
+    expect(infoOf(cross)?.text).toContain('undo does not bring it back')
+    fireEvent.click(cross)
+    expect(made.snapshot.effects).toEqual([])
+    expect(rowOf(slowTape)).toBeNull()
+    expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick').textContent).toContain(
+      `${TAPE_ECHO_PRESETS.length} presets`,
+    )
+  })
+
+  it('show as soon as one is saved, and are found by name while their effect is folded', () => {
+    const made = new MadeLibrary()
+    draw({}, made)
+    fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'Slow tape' } })
+    expect(rowOf(slowTape)).toBeNull()
+    act(() => made.saveEffectPreset(SLOW_TAPE))
+    expect(within(rowOf(slowTape)!).getByTestId('effect-pick').textContent).toContain(`yours · ${TAPE_ECHO.name}`)
+  })
+
+  it('are not there where the page keeps none', () => {
+    draw()
+    fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-fold'))
+    expect(screen.queryByTestId('effect-delete')).toBeNull()
+    expect(screen.getAllByTestId('effect-row')).toHaveLength(EFFECTS.length + TAPE_ECHO_PRESETS.length)
   })
 })
 

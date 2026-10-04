@@ -45,6 +45,7 @@ import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from './device-strip'
 import { carriesEffect, readEffectDragData } from './effect-drag'
 import { PlayCell } from './browser-list'
+import SavePresetCell from './effect-preset-save'
 import EffectPresets, {
   effectCanPreview,
   effectPresetPatch,
@@ -54,6 +55,7 @@ import EffectPresets, {
 import { keyLine, keysLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 import { presetSlug } from './instrument-presets'
+import type { MadeEffectPreset } from './made-library'
 import { deviceKey, presetKey } from './pick-prefs'
 import { queryWords, searchRows, searchScore } from './pick-search'
 import {
@@ -71,6 +73,7 @@ import {
   useRowInView,
 } from './picker'
 import { Flow } from './signal-flow'
+import { effectOnPreset, savedPresetNamed, useSavedEffectPresets } from './saved-effect-presets'
 import { usePickPrefs } from './use-pick-prefs'
 import { useRenderCount } from './use-render-count'
 import { warmTarget } from './warm-intent'
@@ -136,16 +139,22 @@ export interface EffectRow {
   /** A plug-in's format and maker, where the host reported them. */
   format: string | null
   maker: string | null
-  /** Its controls and presets by name. */
+  /** Its controls and presets by name: the presets the person saved first, then the ones it came with. */
   controls: readonly string[]
   presets: readonly string[]
+  /** How many of those presets, from the first, are the person's own. */
+  yours: number
 }
 
-/** The effects of a registry list, in the kit's menu order. */
-export function effectRows(descriptors: readonly DeviceDescriptor[]): EffectRow[] {
+/** The effects of a registry list, in the kit's menu order, each with the presets the person saved for it. */
+export function effectRows(
+  descriptors: readonly DeviceDescriptor[],
+  saved: readonly MadeEffectPreset[] = [],
+): EffectRow[] {
   return groupDevices(descriptors).flatMap((group) =>
     group.devices.map((descriptor) => {
       const native = isNativeDeviceDescriptor(descriptor) ? descriptor.plugin : null
+      const mine = saved.filter((preset) => preset.deviceId === descriptor.id).map((preset) => preset.name)
       return {
         id: descriptor.id,
         name: descriptor.name,
@@ -158,7 +167,8 @@ export function effectRows(descriptors: readonly DeviceDescriptor[]): EffectRow[
         format: native ? (native.format === 'AudioUnit' ? 'AU' : native.format) : null,
         maker: native?.vendor || null,
         controls: Object.entries(descriptor.params).map(([key, spec]) => spec.name || key),
-        presets: Object.keys(descriptor.presets ?? {}),
+        presets: [...mine, ...Object.keys(descriptor.presets ?? {})],
+        yours: mine.length,
       }
     }),
   )
@@ -504,8 +514,12 @@ function useAddEffect(
 export interface EffectPickerHandle {
   /** Opens the picker aimed at an effect of the chain, hung off the cell that asked. A second ask for the same effect closes it. */
   swap: (device: Device, anchor: HTMLElement) => void
-  /** Adds an effect at a place among the effects shown, or left without one at the chain's usual end: what a drop does. */
-  add: (effect: PatchDevice, at?: number) => void
+  /**
+   * Adds an effect at a place among the effects shown, or left without one at
+   * the chain's usual end: what a drop does. One of the person's own presets
+   * lands by its knob values alone, so Recent is told its name here.
+   */
+  add: (effect: PatchDevice, at?: number, preset?: string) => void
 }
 
 /** The picker's words for what it does with the row picked: it adds one, or swaps one in for the effect it is aimed at. */
@@ -604,9 +618,10 @@ function AddEffect({
   useEffect(() => registry?.onChange(relist), [registry])
   const rendered = useRenderCount(live)
 
+  const saved = useSavedEffectPresets()
   const rows = useMemo(
-    () => (open && registry ? effectRows(registry.list().filter(filter)) : []),
-    [open, registry, filter, listed],
+    () => (open && registry ? effectRows(registry.list().filter(filter), saved.all) : []),
+    [open, registry, filter, listed, saved.all],
   )
   const inPiece = useMemo(
     () => (open ? effectsInPiece(live) : new Set<string>()),
@@ -695,9 +710,11 @@ function AddEffect({
       if (open && target === device) close()
       else openFor(device, anchor)
     },
-    add: (effect, at) => {
+    add: (effect, at, preset = effect.preset) => {
+      // What was being heard off to the side stops: the dropped effect is heard on the session instead.
+      preview?.stop()
       prefs.noteRecent(deviceKey(effect.deviceId))
-      if (effect.preset !== undefined) prefs.noteRecent(presetKey(effect.deviceId, effect.preset))
+      if (preset !== undefined) prefs.noteRecent(presetKey(effect.deviceId, preset))
       void add(effect, at)
     },
   }))
@@ -718,7 +735,8 @@ function AddEffect({
     preview?.stop()
     prefs.noteRecent(deviceKey(row.id))
     if (on !== null) prefs.noteRecent(presetKey(row.id, on))
-    const effect: PatchDevice = { deviceId: row.id, ...(on !== null ? { preset: on } : {}) }
+    // One of the person's own presets goes into the piece as its knob values, never by its name.
+    const effect = effectOnPreset(saved.all, row.id, on)
     if (target) {
       // The one place is taken: there is nothing to keep the list open for.
       void replace(target, effect)
@@ -1164,7 +1182,7 @@ function AddEffect({
                       className="flex h-5 shrink-0 items-stretch border-b border-al-line text-[10px]"
                       {...infoProps(
                         'Presets',
-                        `How many presets ${cursor.name} comes with, and the one that is picked. Their names are under this line. A press on a name picks it and ${words.nothing}: the play cell plays it, and ${words.Do}, Return or a double-click on the name puts the effect into the chain on it.`,
+                        `How many presets ${cursor.name} has, the ones you saved with the ones it came with, and the one that is picked. Their names are under this line. A press on a name picks it and ${words.nothing}: the play cell plays it, and ${words.Do}, Return or a double-click on the name puts the effect into the chain on it.`,
                       )}
                     >
                       {canPreview && preview && (
@@ -1175,7 +1193,7 @@ function AddEffect({
                           onClick={() => {
                             if (preset === null) return
                             if (playing || rendering) preview.stop()
-                            else preview.play(effectPresetPatch(cursor, preset))
+                            else preview.play(effectPresetPatch(cursor, preset, savedPresetNamed(saved.all, cursor.id, preset)?.params))
                           }}
                           label={
                             preset === null
@@ -1219,11 +1237,12 @@ function AddEffect({
                       data-testid="pick-presets"
                       {...infoProps(
                         'Preset names',
-                        `The presets ${cursor.name} comes with. A press picks one and ${words.nothing}, so it can be heard first; ${words.Do}, Return or a double-click on the name then puts the effect into the chain on it. A second press lets the preset go again. Typing one of these names in the search finds the effect.`,
+                        `The presets of ${cursor.name}: the ones you saved first, then the ones it came with. A press picks one and ${words.nothing}, so it can be heard first; ${words.Do}, Return or a double-click on the name then puts the effect into the chain on it. A second press lets the preset go again. Typing one of these names in the search finds the effect.`,
                       )}
                     >
-                      {cursor.presets.map((name) => {
+                      {cursor.presets.map((name, index) => {
                         const on = name === preset
+                        const yours = index < cursor.yours
                         return (
                           <li key={name} className="flex">
                             <button
@@ -1241,15 +1260,16 @@ function AddEffect({
                               title={
                                 on
                                   ? `${name} is picked and not ${words.done} yet: ${words.Do} or a double-click ${words.does} ${cursor.name} on it. Click to let it go.`
-                                  : `${name}: click to pick it and hear it first, double-click to ${target ? 'swap in' : 'add'} ${cursor.name} on it at once`
+                                  : `${name}${yours ? ', a preset you saved' : ''}: click to pick it and hear it first, double-click to ${target ? 'swap in' : 'add'} ${cursor.name} on it at once`
                               }
                               className="al-tag"
+                              data-yours={yours || undefined}
                               data-testid={`pick-preset-${presetSlug(name)}`}
                               {...infoProps(
                                 'Preset',
                                 on
                                   ? `Picked, and nothing is ${words.done} yet. ${words.Do}, Return or a double-click puts ${cursor.name} into the chain on ${name}, every knob where the preset puts it. A second press lets the preset go, and the effect is ${words.done} as it starts.`
-                                  : `A press picks ${name} and ${words.nothing}: the play cell then plays it, and ${words.Do} puts ${cursor.name} into the chain on it. A double-click, or Return with the focus here, ${words.does} the effect on it at once. Once it is in the chain, the preset cell on the effect steps through the others.`,
+                                  : `A press picks ${name}${yours ? ', a preset you saved,' : ''} and ${words.nothing}: the play cell then plays it, and ${words.Do} puts ${cursor.name} into the chain on it. A double-click, or Return with the focus here, ${words.does} the effect on it at once. Once it is in the chain, the preset cell on the effect steps through the others.`,
                               )}
                             >
                               {name}
@@ -1481,6 +1501,8 @@ export default function EffectChain({
         ...(effect.params !== undefined ? { params: effect.params } : {}),
       },
       at === 'end' ? undefined : at,
+      // One of the person's own presets came as knob values: the row's name is the name it was saved under.
+      effect.preset ?? (effect.params !== undefined ? effect.name : undefined),
     )
   }
 
@@ -1526,15 +1548,23 @@ export default function EffectChain({
           />
         )}
         deviceActions={(device, index) => (
-          <SwapCell
-            name={registry?.get(device.id)?.name ?? device.id}
-            channelLabel={channelLabel}
-            open={swapping === device}
-            disabled={!registry}
-            limiter={channel === 'master' && device.id === MASTER_LIMITER}
-            onPress={(cell) => picker.current?.swap(device, cell)}
-            testId={`${testId}-swap-${index}`}
-          />
+          <>
+            <SwapCell
+              name={registry?.get(device.id)?.name ?? device.id}
+              channelLabel={channelLabel}
+              open={swapping === device}
+              disabled={!registry}
+              limiter={channel === 'master' && device.id === MASTER_LIMITER}
+              onPress={(cell) => picker.current?.swap(device, cell)}
+              testId={`${testId}-swap-${index}`}
+            />
+            <SavePresetCell
+              device={device}
+              registry={registry}
+              channelLabel={channelLabel}
+              testId={`${testId}-save-${index}`}
+            />
+          </>
         )}
         dropAt={typeof dropAt === 'number' ? dropAt : null}
         skin={deviceSkin}

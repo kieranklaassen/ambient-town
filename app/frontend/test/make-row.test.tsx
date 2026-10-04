@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// Make, at the head of the browser's made things: a kind, a few words, and
-// the agent makes it. The row here sits on the real agent model (use-agent)
+// Make, one row at the head of a list of the browser: a few words, and the
+// agent makes what that list keeps. The row here sits on the real agent model (use-agent)
 // and the real tools, with the server stood in for by a scripted `send`, as
 // in use-agent.test.tsx: no model has answered this row but that script.
 //
@@ -26,9 +26,9 @@ import {
   makeBrief,
   makeMessage,
   makeUnavailable,
+  makeUnavailableShort,
   useMake,
   type MadeThing,
-  type MakeKind,
 } from '@/pages/live/use-make'
 
 import { undescribedControls } from './info-coverage'
@@ -141,11 +141,10 @@ function setup({
 }
 
 const root = () => screen.getByTestId('make')
-const kind = (id: MakeKind) => screen.getByTestId(`make-kind-${id}`) as HTMLButtonElement
+const label = () => screen.getByTestId('make-label') as HTMLLabelElement
 const words = () => screen.getByTestId('make-words') as HTMLInputElement
 const start = () => screen.getByTestId('make-start') as HTMLButtonElement
 const line = () => screen.queryByTestId('make-line')
-const picked = () => MAKE_KINDS.map(({ id }) => id).filter((id) => kind(id).getAttribute('aria-checked') === 'true')
 
 const write = (text: string) => fireEvent.change(words(), { target: { value: text } })
 /** Enter in the field: the form is submitted. */
@@ -161,34 +160,44 @@ const settled = () => eventually(() => expect(root().dataset.state).not.toBe('ma
 const content = (request: TurnRequest, index = 0) => (request.messages[index] as { content: string }).content
 
 describe('Make: what it asks for', () => {
-  it('offers a sample, an instrument and an effect, and starts on what the list in view keeps', () => {
+  it('makes what the list in view keeps, and says so in its label', () => {
     const view = setup({ mode: 'samples' })
-    expect(MAKE_KINDS.map(({ id }) => kind(id).textContent)).toEqual(['Sample', 'Instrument', 'Effect'])
-    expect(picked()).toEqual(['sample'])
+    expect(root().dataset.kind).toBe('sample')
+    expect(label().textContent).toBe('New sound')
     expect(words().placeholder).toBe('Rain on a tin roof, far off')
     expect(words().getAttribute('aria-label')).toBe('What the sample should be')
+    // The label is the field's own: a press on it puts the cursor in the field.
+    expect(label().htmlFor).toBe(words().id)
 
     view.showList('presets')
-    expect(picked()).toEqual(['instrument'])
-    expect(words().placeholder).toBe('A warm tape piano in a hall')
+    expect(root().dataset.kind).toBe('instrument')
+    expect(label().textContent).toBe('New preset')
+    expect(words().placeholder).toBe('Warm tape piano in a hall')
     view.showList('chains')
-    expect(picked()).toEqual(['effect'])
+    expect(root().dataset.kind).toBe('effect')
+    expect(label().textContent).toBe('New chain')
     expect(words().getAttribute('aria-label')).toBe('What the effect preset should be')
   })
 
-  it('keeps a kind picked by hand for the list it was picked in, and the words across all of them', () => {
+  it('has nothing to choose: no cells that look like tabs, only the field and Make', () => {
+    const view = setup({ mode: 'chains' })
+    expect(MAKE_KINDS.map(({ label: name }) => name)).toEqual(['New sound', 'New preset', 'New chain'])
+    expect(view.container.querySelectorAll('[role="radio"], [role="radiogroup"], [role="tab"]')).toHaveLength(0)
+    expect([...view.container.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Make'])
+    expect(view.container.querySelectorAll('input')).toHaveLength(1)
+    // One row at rest: nothing under the field until there is something to say.
+    expect(line()).toBeNull()
+    expect(root().children).toHaveLength(1)
+  })
+
+  it('keeps the words across the lists', () => {
     const view = setup({ mode: 'samples' })
     write('a dark echo')
-    fireEvent.click(kind('effect'))
-    expect(picked()).toEqual(['effect'])
-    expect(root().dataset.kind).toBe('effect')
-
-    // Another list starts on its own kind; back on the first, the pick still holds.
     view.showList('presets')
-    expect(picked()).toEqual(['instrument'])
     expect(words().value).toBe('a dark echo')
-    view.showList('samples')
-    expect(picked()).toEqual(['effect'])
+    view.showList('chains')
+    expect(words().value).toBe('a dark echo')
+    expect(root().dataset.kind).toBe('effect')
   })
 
   it('waits for words, and sends nothing without them', () => {
@@ -233,7 +242,6 @@ describe('Make: the agent makes it', () => {
     await eventually(() => expect(requests).toHaveLength(2))
     expect(root().dataset.state).toBe('making')
     expect(words().disabled).toBe(true)
-    expect(kind('effect').disabled).toBe(true)
     expect(screen.queryByTestId('make-start')).toBeNull()
     expect(screen.getByTestId('make-stop').textContent).toBe('Stop')
     expect(line()!.textContent).toBe('Step 1 done, thinking')
@@ -253,7 +261,7 @@ describe('Make: the agent makes it', () => {
 
     // The words went as the person's, the brief beside them, the session under both.
     expect(content(requests[0])).toMatch(
-      /^Make an instrument preset: a warm tape piano\n\n<from-the-page>\nThis came from the Make row of the browser, with Instrument picked: [^]*\n<\/from-the-page>\n\n<session>\n/,
+      /^Make an instrument preset: a warm tape piano\n\n<from-the-page>\nThis came from the Make row of the browser's Presets list: [^]*\n<\/from-the-page>\n\n<session>\n/,
     )
     expect(content(requests[0])).toContain(makeBrief('instrument'))
     // What the save told the agent: the patch, measured.
@@ -261,16 +269,16 @@ describe('Make: the agent makes it', () => {
     expect(result).toMatchObject({ patchId: 'made-tape-piano', measured: { problems: [] } })
   })
 
-  it('makes an effect preset, picked by hand under Samples', async () => {
+  it('makes a chain of effects from the row of the Chains list', async () => {
     const { send, requests } = fakeSend(calls('', call('c1', 'save_chain', FOG_ECHO)), says('Fog echo is under Chains, Made.'))
-    const view = setup({ mode: 'samples', send })
-    fireEvent.click(kind('effect'))
+    const view = setup({ mode: 'chains', send })
     write('a dark echo that falls into fog')
     fireEvent.click(start())
     await settled()
     expect(line()!.textContent).toBe('Made “Fog echo”. It is under Chains, Made.')
     expect(view.onMade).toHaveBeenCalledExactlyOnceWith({ kind: 'effect', name: 'Fog echo', id: 'made-fog-echo' })
     expect(content(requests[0]).startsWith('Make an effect preset: a dark echo that falls into fog\n\n<from-the-page>\n')).toBe(true)
+    expect(content(requests[0])).toContain(makeBrief('effect'))
     expect(view.page!.made.chain('made-fog-echo')).toBeDefined()
   })
 
@@ -379,15 +387,15 @@ describe('Make: when nothing is made', () => {
   it('keeps what it says when the agent itself turned the browser to the list it saved in', async () => {
     const answer = held()
     const { send, requests } = fakeSend(calls('', call('c1', 'save_chain', FOG_ECHO)), answer.reply)
-    const view = setup({ mode: 'samples', send })
-    fireEvent.click(kind('effect'))
+    const view = setup({ mode: 'presets', send })
     write('a dark echo')
     enter()
     await eventually(() => expect(requests).toHaveLength(2))
-    // save_chain turned the browser to Chains while the row was still making.
+    // The agent saved a chain for it, and save_chain turned the browser to Chains while the row was still making.
     expect(view.page!.page.browser.mode).toBe('chains')
     view.showList('chains')
     expect(root().dataset.state).toBe('making')
+    expect(label().textContent).toBe('New chain')
     await act(async () => answer.answer(says('Done.')))
     await settled()
     expect(line()!.textContent).toBe('Made “Fog echo”. It is under Chains, Made.')
@@ -441,29 +449,37 @@ describe('Make: when it cannot be used', () => {
     expect(line()).toBeNull()
   })
 
-  it('says why where there is no agent to ask: this build, no key, or nobody signed in', () => {
+  it('is one dim line where there is no agent to ask, which says what is missing', () => {
     expect(makeUnavailable({ available: true, model: 'claude-test' })).toBeNull()
+    expect(makeUnavailableShort({ available: true, model: 'claude-test' })).toBeNull()
 
-    const noServer = setup({ server: null })
+    const noServer = setup({ server: null, mode: 'chains' })
     expect(root().dataset.state).toBe('unavailable')
-    expect(line()!.textContent).toBe('Making in words needs the agent’s model, and this build runs without it.')
+    // One row, as at rest: the label, and the field saying why in a few words. Nothing to press.
+    expect(root().children).toHaveLength(1)
+    expect(line()).toBeNull()
+    expect(label().textContent).toBe('New chain')
     expect(words().disabled).toBe(true)
-    expect(words().placeholder).toBe('Needs the agent')
-    expect(start().disabled).toBe(true)
-    // The kinds can still be looked at, and every control still says what it is.
-    fireEvent.click(kind('instrument'))
-    expect(picked()).toEqual(['instrument'])
+    expect(words().placeholder).toBe('The agent is not in this build')
+    expect(screen.queryByTestId('make-start')).toBeNull()
+    expect(noServer.container.querySelectorAll('button')).toHaveLength(0)
+    // The whole reason is a hover away, and in the info view with what the row is for.
+    const why = 'Making in words needs the agent’s model, and this build runs without it.'
+    expect(root().title).toBe(why)
+    expect(findInfo(label(), noServer.container)!.entry.title).toBe('New chain')
+    expect(findInfo(label(), noServer.container)!.entry.text).toContain(`Held: ${why} Makes a new chain of effects from a few words`)
+    expect(findInfo(words(), noServer.container)!.entry.text).toBe(`Held: ${why}`)
     expect(undescribedControls(noServer.container)).toEqual([])
     noServer.unmount()
 
     const noKey = setup({ server: { available: false, model: 'claude-test' } })
-    expect(line()!.textContent).toBe(
-      'Making in words needs the agent, and it has no model key yet. Agent, in the top bar, says what to set.',
-    )
+    expect(words().placeholder).toBe('Needs the agent: Agent, top bar')
+    expect(root().title).toBe('Making in words needs the agent, and it has no model key yet. Agent, in the top bar, says what to set.')
     noKey.unmount()
 
     const signedOut = setup({ server: { available: false, model: 'claude-test', signedOut: true } })
-    expect(line()!.textContent).toBe('Sign in to make things in words: the agent’s model is reached through your account.')
+    expect(words().placeholder).toBe('Sign in to make one in words')
+    expect(root().title).toBe('Sign in to make things in words: the agent’s model is reached through your account.')
     signedOut.unmount()
 
     // The desktop app finds the key itself, and Settings is where one is given.
@@ -478,22 +494,30 @@ describe('Make: when it cannot be used', () => {
       models: [{ id: 'claude-test', name: 'Test' }],
     } as const
     const noKeyHere = setup({ server: { available: false, model: 'claude-test', key: none } })
-    expect(line()!.textContent).toBe(
-      'Making in words needs the agent, and the app has no API key yet. Agent key, in Settings, takes one.',
-    )
+    expect(words().placeholder).toBe('Needs a key: Settings, Agent key')
+    expect(root().title).toBe('Making in words needs the agent, and the app has no API key yet. Agent key, in Settings, takes one.')
     noKeyHere.unmount()
     expect(makeUnavailable({ available: false, model: '', key: 'looking' })).toBe('Looking for an API key on this computer…')
+    expect(makeUnavailableShort({ available: false, model: '', key: 'looking' })).toBe('Looking for an API key…')
     // The site, signed in, with a key nowhere: the account can be given one.
-    expect(
-      makeUnavailable({
-        available: false,
-        model: 'claude-test',
-        ownKey: { status: { source: null, hint: null }, busy: false, note: null, keep: async () => true, forget: async () => {} },
-      }),
-    ).toBe('Making in words needs the agent, and it has no API key yet. Agent key, in Settings, takes one of your own.')
+    const ownKey = { status: { source: null, hint: null }, busy: false, note: null, keep: async () => true, forget: async () => {} }
+    expect(makeUnavailable({ available: false, model: 'claude-test', ownKey })).toBe(
+      'Making in words needs the agent, and it has no API key yet. Agent key, in Settings, takes one of your own.',
+    )
+    expect(makeUnavailableShort({ available: false, model: 'claude-test', ownKey })).toBe('Needs a key: Settings, Agent key')
     expect(
       makeUnavailable({ available: true, model: 'claude-test', key: { ...none, available: true, source: 'shell', hint: '…0001' } }),
     ).toBeNull()
+  })
+
+  it('says why in words short enough for the field of a narrow pane', () => {
+    const servers: (AgentServer | null)[] = [
+      null,
+      { available: false, model: 'claude-test' },
+      { available: false, model: 'claude-test', signedOut: true },
+      { available: false, model: '', key: 'looking' },
+    ]
+    for (const server of servers) expect(makeUnavailableShort(server)!.length).toBeLessThanOrEqual(32)
   })
 })
 

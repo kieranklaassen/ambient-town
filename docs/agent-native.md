@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-232 things a person can do: 223 an agent can do too, through 151 tools, and 9 only a person can.
+235 things a person can do: 226 an agent can do too, through 153 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -410,8 +410,8 @@ message.
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Ask in words for a new sample, a new instrument preset or a new effect preset | Browser, Make: at the head of Samples Made, of Presets and of Chains. Pick Sample, Instrument or Effect, write what it should be, press Make or Enter; Stop halts it | `create_sound`, `save_preset`, `save_chain`, `measure_patch` | The row hands the words to the agent with a brief for the kind picked, and says what was made. An agent from outside is the one asked, so it calls the same tools itself. Needs the agent's model, so not in the static build. |
-| Make a sound from instruments, notes and effects, or from another sound | Agent window; Browser, Make with Sample picked (shows under Browser, Samples, Made) | `create_sound`, `list_devices`, `get_device` | New with the agent: there is no form for this by hand yet. |
+| Ask in words for a new sample, a new instrument preset or a new effect preset | Browser: the row New sound at the head of Samples, Made, New preset at the head of the list in Presets and New chain in Chains, under the search. Write what it should be, press Make or Enter; Stop halts it | `create_sound`, `save_preset`, `save_chain`, `measure_patch` | Each list makes what it lists. The row hands the words to the agent with a brief for that kind, and says what was made. An agent from outside is the one asked, so it calls the same tools itself. Needs the agent's model, so not in the static build. |
+| Make a sound from instruments, notes and effects, or from another sound | Agent window; Browser, Samples, Made: New sound (shows in that list) | `create_sound`, `list_devices`, `get_device` | New with the agent: there is no form for this by hand yet. |
 | Change a made sound | Agent window | `update_sound` | A generated sound changed this way is a sound made by hand from then on: it stops following the key. |
 | Generate a new sound in the key of the piece: a drone, a pad, a texture, a hit or a phrase, on any chord of the key or one chosen | Browser, Samples, Factory and Made: the row of kinds under the tabs, with the chord beside “New in” | `generate_sound` | A click draws a new seed. The agent can name the seed: the same seed, kind and chord in the same key is the same sound. |
 | Put another generated sound in the place of one | Made row of a generated sound, ↻ | `generate_sound` | With soundId: the same kind on the same chord from another seed. The strokes painted with the old one play the new. |
@@ -425,7 +425,7 @@ message.
 | Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition`, `measure_patch` | The agent cannot hear; measure_patch reads level, attack, ring, brightness and width instead, of one in the lists or of one not saved yet. |
 | Load a preset onto the instrument | Presets footer, Load onto Keys, for the picked row; or a double-click on a row | `load_preset` |  |
 | Load a chain onto a channel | Chains footer, Load onto the channel lit in Onto, for the picked row; or a double-click on a row | `load_chain` |  |
-| Save an instrument preset or an effect chain | Agent window; Browser, Make with Instrument or Effect picked (shows under Presets and Chains, Made) | `save_preset`, `save_chain` | Described outright, or captured from a channel as the person has set it. A save comes back measured, with where it is outside what the factory patches keep to; one nothing comes out of is refused. |
+| Save an instrument preset or an effect chain | Agent window; Browser, Presets: New preset, and Chains: New chain (shows under Made, right below the row) | `save_preset`, `save_chain` | Described outright, or captured from a channel as the person has set it. A save comes back measured, with where it is outside what the factory patches keep to; one nothing comes out of is refused. |
 | Delete a made preset or chain | Made row, × | `delete_patch` |  |
 
 ### Painting
@@ -508,6 +508,9 @@ message.
 | Remove an effect | Effect panel × | `remove_effect` |  |
 | Browse every effect with its own presets, and add one to a channel | Browser, Effects: effects under their kind, the cell in front of a name opens its presets; Return, a double-click or Add at the foot adds the picked row to the channel lit in Onto | `list_devices`, `get_device`, `add_effect`, `set_layout` | list_devices lists the effects and get_device an effect's presets; add_effect takes the preset by name. set_layout with browserMode "effects" shows the list. |
 | Drag an effect into a chain, between two of its effects | Browser, Effects: drag a row onto the chain in the bottom bar; a line marks the gap, and the Add effect cell takes it at the end | `add_effect` | add_effect takes index, the place in the chain. |
+| Save an effect as it is set as a preset of your own | The save cell among an effect's tools (an arrow into a tray); a name in the field it opens, then return or Save | `save_effect_preset` | Every knob where it stands, kept in this browser under the name. A name the effect has for one of its own presets is refused; the name of one saved before replaces it. |
+| Load a preset you saved: on an effect that is loaded, as a new effect, or in a swap | Effect panel, the preset list under Yours and ‹ ›; Add effect picker, the dashed preset names; Browser, Effects, the rows marked yours | `get_device`, `update_effect`, `add_effect`, `replace_effect`, `audition_effect_preset` | get_device lists them as savedPresets. The tools take the name as preset and write its knob values, so the piece never names it. |
+| Delete a preset you saved | The cross on its row in an effect's preset list, and on its row in the browser's Effects; on a touch screen pressed twice | `delete_effect_preset` | Gone for good: undo does not bring it back. An effect that is on it stays as it is set. |
 | Swap an effect for another, in its place in the chain | The swap cell among an effect's tools (two arrows), or Q with the pointer on the effect; then a row of the list it opens, return or a double-click | `replace_effect` | The new effect starts as it comes, or on one of its presets. One undo brings the old one back as it was; Escape leaves it. |
 
 ### Plug-ins (desktop app)
@@ -755,6 +758,8 @@ message.
 | `move_effect` | Reorder an effect | needs audio |
 | `remove_effect` | Remove an effect | needs audio |
 | `replace_effect` | Swap an effect for another | needs audio |
+| `save_effect_preset` | Save an effect preset | needs audio |
+| `delete_effect_preset` | Delete a saved effect preset | cannot be undone |
 | `open_device_window` | Open a plug-in's own window | needs audio |
 | `get_plugins` | Read the plug-in host | reads only |
 | `scan_plugins` | Scan for plug-ins |  |
