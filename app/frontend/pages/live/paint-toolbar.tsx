@@ -433,13 +433,17 @@ function VaryField({ kind, amount, onChange }: VaryFieldProps) {
         value={draft ?? String(amount)}
         onChange={(event) => {
           const percent = event.target.valueAsNumber;
-          const kept = Number.isFinite(percent) ? clampVaryAmount(percent) : percent;
+          // Only the range is held to while typing: snapping to a step under the caret would
+          // rewrite a first digit that is not one, so a number like 15 could never be typed.
+          const kept = Number.isFinite(percent)
+            ? Math.min(Math.max(percent, 0), 100)
+            : percent;
           setDraft(
             kept === percent || !Number.isFinite(percent)
               ? event.target.value
               : null,
           );
-          if (Number.isFinite(kept)) onChange(kept);
+          if (Number.isFinite(kept)) onChange(clampVaryAmount(kept));
         }}
         onBlur={() => setDraft(null)}
         className="al-field w-8 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"

@@ -1888,7 +1888,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     preparedVariantsRef.current.clear()
     for (const sampleId of aheadNow()) prepareVariant(sampleId)
     // The seed and the amounts decide which variant is next; the strokes are read when it is asked for.
-  }, [started, brushSample?.id, vary, seed, handAhead])
+    // The count of the factory sounds stands for the packs arriving: a pack's sound is no recipe until
+    // then, so one that was the brush before the fetch finished gets its variant made ready now.
+  }, [started, brushSample?.id, vary, seed, handAhead, factoryItems.length])
 
   // The variants a piece's strokes play are loaded as its sounds are: a saved piece, an undo, a paste.
   const pieceVariantIds = [...pieceVariants.keys()].join(' ')
