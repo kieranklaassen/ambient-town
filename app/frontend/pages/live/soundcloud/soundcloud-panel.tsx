@@ -22,6 +22,7 @@ import {
   TAG_COUNT_LIMIT,
   TAG_LIMIT,
   TITLE_LIMIT,
+  startOf,
   type TrackText,
 } from './track-text'
 import { COVER_SKIPPED, STAGE_WORDS, isRunning, type Soundcloud, type UploadStage } from './use-soundcloud'
@@ -56,7 +57,7 @@ const clipsBy = (overDb: number): string => `${overDb.toFixed(1)} dB`
 function tagsFrom(line: string): string[] {
   return line
     .split(',')
-    .map((tag) => tag.trim().slice(0, TAG_LIMIT).trim())
+    .map((tag) => startOf(tag.trim(), TAG_LIMIT).trim())
     .filter((tag) => tag.length > 0)
     .slice(0, TAG_COUNT_LIMIT)
 }

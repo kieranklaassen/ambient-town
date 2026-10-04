@@ -76,6 +76,8 @@ export interface SampleLoaderOptions {
 
 interface Loading {
   promise: Promise<LoadedSample | null>
+  /** Where it is being loaded from. */
+  url: string
   /** Somebody asked for it: it is no prediction any more. */
   asked: boolean
   urgency: Urgency
@@ -261,18 +263,27 @@ export class SampleLoader {
 
     const under = this.loading.get(sampleId)
     if (under) {
-      if (asked) under.asked = true
+      // On its way from another address (its folder was opened again meanwhile): this ask is not that load's.
+      const elsewhere = under.url !== url
+      if (asked && !elsewhere) under.asked = true
       if (moreUrgent(urgency, under.urgency) !== under.urgency) {
         under.urgency = urgency
         under.raise(urgency)
       }
       if (asked) under.hurry?.()
+      if (elsewhere) {
+        // What comes of the address it had says nothing of this one. Once that has ended the
+        // sound is looked at afresh: there if it arrived, loaded from here if it did not.
+        const afresh = () => this.bring(sampleId, url, urgency, asked)
+        return under.promise.then(afresh, afresh)
+      }
       if (!asked) return under.promise
       return under.promise.then((loaded) => loaded ?? (under.leftOut ? this.bring(sampleId, url, urgency, true) : null))
     }
 
     const entry: Loading = {
       promise: Promise.resolve(null),
+      url,
       asked,
       urgency,
       raise: () => {},
@@ -281,7 +292,11 @@ export class SampleLoader {
     }
     entry.promise = this.work(engine, sampleId, url, entry)
       .catch((failure: unknown) => {
-        if (failure instanceof UnreadableAudio) this.host.unreadable?.(sampleId, failure.message)
+        // A failure at an address the sound has left since (its folder was opened again) says nothing of where it is now.
+        const now = this.host.sampleUrl(sampleId)
+        if (failure instanceof UnreadableAudio && (now === null || now === url)) {
+          this.host.unreadable?.(sampleId, failure.message)
+        }
         throw failure
       })
       .finally(() => {

@@ -460,6 +460,73 @@ describe('SampleLoader', () => {
     expect(host.unreadable).toHaveBeenCalledTimes(2)
   })
 
+  it('loads a file from where it is now, whatever comes of a load from where it was', async () => {
+    const { loader, engine, host } = setup()
+    // Its folder was opened again while it was on its way: the address it had is gone, and it has another.
+    const gone = 'The file could not be read. It may have been moved or deleted since it was listed.'
+    let fails!: () => void
+    host.fetch.mockImplementation(
+      (url?: string): Promise<ArrayBuffer> =>
+        url === 'blob:before'
+          ? new Promise((_resolve, reject) => {
+              fails = () => reject(new UnreadableAudio(gone))
+            })
+          : Promise.resolve(new ArrayBuffer(BYTES)),
+    )
+    loader.preload(-1, 'blob:before', 'near')
+    await settle()
+    const asked = loader.load(-1, 'blob:now')
+    fails()
+    expect((await asked)?.bytes).toBe(BYTES)
+    expect(host.fetch).toHaveBeenLastCalledWith('blob:now')
+    expect(engine.loadSample).toHaveBeenCalledTimes(1)
+
+    // One that did arrive from where it was is the sound all the same: it is not fetched twice.
+    let arrives!: () => void
+    host.fetch.mockImplementation(
+      (): Promise<ArrayBuffer> =>
+        new Promise((resolve) => {
+          arrives = () => resolve(new ArrayBuffer(BYTES))
+        }),
+    )
+    loader.preload(-2, '/signed/one', 'near')
+    await settle()
+    const joined = loader.load(-2, '/signed/two')
+    arrives()
+    expect((await joined)?.bytes).toBe(BYTES)
+    expect(host.fetch).toHaveBeenLastCalledWith('/signed/one')
+    expect(engine.loadSample).toHaveBeenCalledTimes(2)
+    expect(loader.predictedIds).toEqual([])
+  })
+
+  it('says nothing of a file that failed at an address it no longer has', async () => {
+    const { loader, host, urls } = setup()
+    const gone = 'The file could not be read. It may have been moved or deleted since it was listed.'
+    let fails!: () => void
+    host.fetch.mockImplementation(
+      (): Promise<ArrayBuffer> =>
+        new Promise((_resolve, reject) => {
+          fails = () => reject(new UnreadableAudio(gone))
+        }),
+    )
+    urls.set(-1, 'blob:before')
+    loader.preload(-1, 'blob:before', 'near')
+    await settle()
+    // Its folder is opened again before the load ends: the file is listed at another address, untried.
+    urls.set(-1, 'blob:now')
+    fails()
+    await settle()
+    expect(host.unreadable).not.toHaveBeenCalled()
+
+    // One that fails where it still is says so.
+    urls.set(-2, 'blob:there')
+    loader.preload(-2, 'blob:there', 'near')
+    await settle()
+    fails()
+    await settle()
+    expect(host.unreadable.mock.calls).toEqual([[-2, gone]])
+  })
+
   it('says a take is unreadable when this browser no longer keeps it', async () => {
     const { loader, host } = setup()
     const takeId = 3_000_000_001

@@ -240,6 +240,15 @@ describe('searchPalette', () => {
     expect(searchPalette('o', commands, places, 1)).toHaveLength(1)
   })
 
+  it('finds nothing for typing that holds no word a name could: a mark alone, or words in another script', () => {
+    expect(searchPalette('?', commands, places)).toEqual([])
+    expect(searchPalette(' … ', commands, places)).toEqual([])
+    expect(searchPalette('тише', commands, places)).toEqual([])
+    // A word in another script is a word typed like any other, and every word typed has to be found.
+    expect(searchPalette('тише 3', commands, places)).toEqual([])
+    expect(titles(searchPalette('mute, 3?', commands, places))).toEqual(['Mute strip 3'])
+  })
+
   describe('a command that reads what is typed', () => {
     // It answers a number typed after its name, and its name alone.
     const level = command('Level: 5', {

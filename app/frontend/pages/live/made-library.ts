@@ -315,6 +315,26 @@ export class MadeLibrary {
     return this.nextId
   }
 
+  /**
+   * The id of a sound that is about to be rendered, taken now: the render
+   * takes a while, and a sound started meanwhile must not be given the same
+   * one.
+   */
+  claimSampleId(): number {
+    const id = this.nextId
+    this.nextId += 1
+    return id
+  }
+
+  /**
+   * Gives back an id taken for a sound that was not kept after all, so it is
+   * not used up. Only the last one taken goes back: once a later sound has
+   * its id, this one stays out of use.
+   */
+  releaseSampleId(sampleId: number): void {
+    if (this.nextId === sampleId + 1 && !this.sound(sampleId)) this.nextId = sampleId
+  }
+
   /** Adds a sound, or replaces the one with the same sample id. */
   saveSound(sound: MadeSound): void {
     const others = this.value.sounds.filter((entry) => entry.sampleId !== sound.sampleId)

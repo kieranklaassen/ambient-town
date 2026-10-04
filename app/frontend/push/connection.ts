@@ -181,7 +181,7 @@ export class PushConnection implements PushControl {
   private screenValue: PushScreen | null = null
   /** Counts connections, so one that was overtaken while it waited gives way. */
   private attempt = 0
-  private readonly onStateChange = (): void => this.portsChanged()
+  private readonly onStateChange = (event: unknown): void => this.portsChanged(event)
 
   constructor(options: PushConnectionOptions) {
     this.host = options.host
@@ -353,7 +353,7 @@ export class PushConnection implements PushControl {
     await closed
   }
 
-  private portsChanged(): void {
+  private portsChanged(event: unknown): void {
     const access = this.access
     if (!access) return
     if (this.ports) {
@@ -363,6 +363,10 @@ export class PushConnection implements PushControl {
       }
       return
     }
+    // A port that went brings nothing back. A browser says so one port at a time, and with the cable
+    // coming out the device's other ports are still listed for a moment: they are not there to take up.
+    const port = (event as { port?: { state?: string } } | null | undefined)?.port
+    if (port?.state === 'disconnected') return
     if (this.wanted && this.current.midi === 'off' && findPushPorts(access)) void this.connect()
   }
 

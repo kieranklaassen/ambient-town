@@ -214,6 +214,39 @@ describe('runRenderJob', () => {
       'no factory sound',
     )
   })
+
+  it('fails, and does not throw, for a made sound that has lost the sound it was made from', async () => {
+    // A chain run over a take that is gone: the job comes with no source (sample-loader.ts).
+    const chained: RenderJob = { kind: 'made', recipe: recipe({ name: 'Washed take', patch: CHAINS[0], source: 7 }) }
+    let running: Promise<unknown> | null = null
+    expect(() => (running = runRenderJob(chained, context))).not.toThrow()
+    await expect(running).rejects.toThrow('"Washed take" has no sound to run through its effects')
+  })
+})
+
+describe('the render worker', () => {
+  it('answers a job that cannot be rendered with why, as it answers any render that failed', async () => {
+    const answers: unknown[] = []
+    const scope: { onmessage: ((event: { data: unknown }) => void) | null; postMessage: (answer: unknown) => void } = {
+      onmessage: null,
+      postMessage: (answer) => void answers.push(answer),
+    }
+    vi.stubGlobal('self', scope)
+    try {
+      await import('./render-worker')
+      const job: RenderJob = { kind: 'made', recipe: recipe({ name: 'Washed take', patch: CHAINS[0], source: 7 }) }
+      // Thrown out of here, it would reach the page as the worker's own failure, and the pool would take the worker for dead.
+      expect(() => scope.onmessage?.({ data: { id: 3, job, sampleRate: 48000 } })).not.toThrow()
+      await vi.waitFor(() => expect(answers).toHaveLength(1))
+      expect(answers[0]).toEqual({
+        id: 3,
+        ok: false,
+        error: '"Washed take" has no sound to run through its effects',
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('audioTransfers and audioBytes', () => {

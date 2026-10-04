@@ -108,6 +108,8 @@ export class ChordPlayer {
   private last: { beat: number; clock: number; speed: number } | null = null
   /** Off the timeline: the clock time of beat zero. */
   private origin: number | null = null
+  /** How long a beat was when `origin` was worked out. */
+  private originBeatSec = CHORD_BEAT_SEC
   private reported = -1
   private reportedRound = -1
   /** The round of the four chords the last tick ended in. */
@@ -199,7 +201,8 @@ export class ChordPlayer {
   /**
    * The beat at `clock`: the timeline's while it plays. When it stops, the
    * chords carry on from where they are on the clock alone, so pausing the
-   * timeline does not restart them.
+   * timeline does not restart them. A change of tempo leaves them on their
+   * beat there too, as it leaves the playhead on its own.
    */
   private beatAt(clock: number, expected: number): number {
     const timeline = this.options.timeline(clock)
@@ -207,7 +210,10 @@ export class ChordPlayer {
       this.origin = null
       return timeline / CHORD_BEAT_SEC
     }
-    if (this.origin === null) this.origin = clock - expected * CHORD_BEAT_SEC
+    if (this.origin === null || this.originBeatSec !== CHORD_BEAT_SEC) {
+      this.origin = clock - expected * CHORD_BEAT_SEC
+      this.originBeatSec = CHORD_BEAT_SEC
+    }
     return (clock - this.origin) / CHORD_BEAT_SEC
   }
 

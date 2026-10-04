@@ -219,6 +219,31 @@ describe('trimClipStart', () => {
     const pending = clip({ sourceDurationSec: null })
     expect(trimClipStart(pending, 2)).toBe(pending)
   })
+
+  describe('on a stroke that repeats its source', () => {
+    // 0..12 s, entering a 6 s source at 1 s: a 5 s pass played 2.4 times.
+    const looping = clip({ id: 'a', startSec: 0, durationSec: 12, offsetSec: 1 })
+
+    it('enters where the repeat had got to when dragged in past a repeat', () => {
+      // 7 s in is 2 s into the second pass: source second 1 + 2.
+      expect(trimClipStart(looping, 7)).toMatchObject({ startSec: 7, durationSec: 5, offsetSec: 3 })
+      // Dragged in to a repeat: the top of the pass.
+      expect(trimClipStart(looping, 5)).toMatchObject({ startSec: 5, durationSec: 7, offsetSec: 1 })
+    })
+
+    it('enters the source where an erase from the start to there would', () => {
+      for (const by of [1, 2.5, 4.75, 4.98, 5, 5.25, 8, 11.5]) {
+        const trimmed = trimClipStart(looping, by)
+        expect(trimmed.offsetSec, `dragged in ${by}`).toBe(eraseSpan(looping, 0, by)[0].offsetSec)
+        expect(trimmed.offsetSec, `dragged in ${by}`).toBeLessThan(6)
+      }
+    })
+
+    it('comes back out as far as the start of the source', () => {
+      const trimmed = trimClipStart(looping, 7)
+      expect(trimClipStart(trimmed, -100)).toMatchObject({ startSec: 4, durationSec: 8, offsetSec: 0 })
+    })
+  })
 })
 
 describe('trimClipEnd', () => {
@@ -654,6 +679,21 @@ describe('eraseSpan', () => {
     expect(eraseSpan(stroke, 7, 7)[0]).toBe(stroke)
   })
 
+  it('leaves a stroke the span reaches only a hair into as it was: beats in seconds leave float dust', () => {
+    // At 100 bpm a beat is 0.6 s, and no two sums of beats need agree to the last digit.
+    const beat = 0.6
+    // Painted over beats 3 to 18, a stroke ends at 10.8 s; beat 18 is 10.799999999999999.
+    const before = clip({ id: 'a', startSec: 3 * beat, durationSec: 18 * beat - 3 * beat, sourceDurationSec: 12, fadeOutSec: 1 })
+    expect(clipEndSec(before)).toBeGreaterThan(18 * beat)
+    expect(eraseSpan(before, 18 * beat, 20 * beat)).toEqual([before])
+    expect(eraseSpan(before, 18 * beat, 20 * beat)[0]).toBe(before)
+    // A copy laid right after a stroke over beats 7 to 21 starts at 12.599999999999998; beat 21 is 12.6.
+    const after = clip({ id: 'b', startSec: 7 * beat + (21 * beat - 7 * beat), durationSec: 3, fadeInSec: 1 })
+    expect(after.startSec).toBeLessThan(21 * beat)
+    expect(eraseSpan(after, 19 * beat, 21 * beat)).toEqual([after])
+    expect(eraseSpan(after, 19 * beat, 21 * beat)[0]).toBe(after)
+  })
+
   it('counts the offset from where a trimmed stroke already entered the source', () => {
     const trimmed = clip({ id: 'a', offsetSec: 1, durationSec: 4 })
     const [left, right] = eraseSpan(trimmed, 5, 6)
@@ -694,6 +734,38 @@ describe('eraseSpan', () => {
         expect(pieces).toHaveLength(1)
         expect(pieces[0].offsetSec, `cut at ${to}`).toBeCloseTo(1 + (to % 5), 10)
         expect(pieces[0].offsetSec, `cut at ${to}`).toBeLessThan(6)
+      }
+    })
+
+    it('enters at the top of the pass when the cut lands a hair short of a repeat: beats in seconds leave float dust', () => {
+      // At 100 bpm a beat is 0.6 s: a sound two beats long painted over sixteen, cut on a beat.
+      const beat = 0.6
+      const twoBeats = clip({ id: 'a', startSec: 0, durationSec: 16 * beat, sourceDurationSec: 2 * beat })
+      for (const beats of [6, 12]) {
+        const [piece] = eraseSpan(twoBeats, 0, beats * beat)
+        expect(piece.offsetSec, `cut at beat ${beats}`).toBe(0)
+        expect(passLengthSec(piece), `cut at beat ${beats}`).toBe(2 * beat)
+      }
+    })
+
+    it('enters at the top of the next pass when less than the shortest pass is left of this one', () => {
+      // 4.98 s into a 5 s pass: 20 ms of the source are left, and a pass is never that short.
+      const [, right] = eraseSpan(looping, 4, 4.98)
+      expect(right).toMatchObject({ startSec: 4.98, offsetSec: 1 })
+      expect(passLengthSec(right)).toBe(5)
+    })
+
+    it('keeps every pass of a piece inside the source, wherever the cut and whatever the tempo', () => {
+      for (const bpm of [70, 90, 100, 110, 140, 174]) {
+        const beat = 60 / bpm
+        for (const sourceBeats of [1, 2, 4]) {
+          const painted = clip({ id: 'a', startSec: 0, durationSec: 16 * beat, sourceDurationSec: sourceBeats * beat })
+          for (let beats = 1; beats < 16; beats += 1) {
+            const [piece] = eraseSpan(painted, 0, beats * beat)
+            const passEnd = piece.offsetSec + (passLengthSec(piece) ?? 0)
+            expect(passEnd, `${bpm} bpm, ${sourceBeats} beats of sound, cut at beat ${beats}`).toBeLessThanOrEqual(sourceBeats * beat + 1e-9)
+          }
+        }
       }
     })
   })
@@ -809,6 +881,12 @@ describe('duplicateClip', () => {
   it('uses the room up to the very end of the loop', () => {
     const origin = clip({ startSec: LOOP_LENGTH_SEC - 12, durationSec: 6 })
     expect(duplicateClip(origin).startSec).toBe(LOOP_LENGTH_SEC - 6)
+  })
+
+  it('takes a copy that ends a hair past the end of the loop as fitting: beats in seconds leave float dust', () => {
+    // Sixteen bars at 100 bpm are 38.4 s. The two beats before the last two: 36 + 1.2 + 1.2 is 38.400000000000006.
+    const origin = clip({ startSec: 36, durationSec: 1.2 })
+    expect(duplicateClip(origin, 38.4).startSec).toBe(37.2)
   })
 
   it('goes back to the start of the loop when there is no room after the original', () => {

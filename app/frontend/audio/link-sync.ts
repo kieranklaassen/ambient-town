@@ -284,6 +284,8 @@ export class LinkSync {
   private starts = 0
   // A peer's start or stop is being carried out: it is not to be sent back.
   private following = false
+  // Starts of its own that share Play, not yet answered: the session playing is what they asked for, not a peer's start.
+  private sharing = 0
   // The seek is the corrector's own, not the user's.
   private jumping = false
   // A hand was on the tape the last time the transport was looked at.
@@ -480,18 +482,18 @@ export class LinkSync {
     const beat = transport.position().positionSec / BEAT_SEC
     const masterMs = masterLatencyMs(engine)
     const atMs = clock.localMsAt(engine.context.currentTime + START_LEAD_SEC) + masterMs
+    const shares = !follow && this.preferences.startStopSync
+    if (shares) this.sharing += 1
     const landed = follow
       ? this.link.followStart(beat)
-      : this.link.start(beat, {
-          atMs,
-          ...(this.preferences.startStopSync ? { playing: true } : {}),
-        })
+      : this.link.start(beat, { atMs, ...(shares ? { playing: true } : {}) })
     this.waiting = true
     this.announce()
     void landed
       // The host went away mid-question: start now, out of step, and let the next look pull it in.
       .catch(() => atMs)
       .then((landedMs) => {
+        if (shares) this.sharing -= 1
         if (token !== this.starts || this.disposed) return
         this.offsetBeats = 0
         this.held = false
@@ -509,7 +511,8 @@ export class LinkSync {
     this.waiting = false
     this.announce()
     if (this.following || !this.link.state.enabled) return
-    if (this.preferences.startStopSync && this.link.state.playing) {
+    // A Play of its own the host has not answered yet has the session playing by the time this reaches it.
+    if (this.preferences.startStopSync && (this.link.state.playing || this.sharing > 0)) {
       void this.link.stop().catch(() => undefined)
     }
   }
@@ -620,7 +623,10 @@ export class LinkSync {
     if (this.disposed) return
     if (state.enabled) {
       if (this.sending === 0) this.followTempo(state)
-      if (state.startStopSync && state.playing !== previous.playing) this.followPlaying(state.playing)
+      // While a Play of its own is on its way, what the session says of playing is that Play and what led up to it.
+      if (state.startStopSync && state.playing !== previous.playing && this.sharing === 0) {
+        this.followPlaying(state.playing)
+      }
     }
     this.announce()
     // A channel that came, went or came back under another id.

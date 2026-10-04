@@ -7,7 +7,7 @@
 // that proposed can read what the person made of it.
 
 import { beatSecAt, roundBeat } from '@/audio/tempo'
-import { applySourceDuration, clipEndSec } from './timeline-clips'
+import { TOUCH_SLACK_SEC, applySourceDuration, clipEndSec } from './timeline-clips'
 import type { SampleRegion } from './timeline-model'
 
 export interface Proposal {
@@ -175,7 +175,10 @@ export function proposalAt(waiting: readonly Proposal[], sec: number, row: numbe
   return null
 }
 
-/** The ghosts an erase drag on `row` between two seconds passes over. */
+/**
+ * The ghosts an erase drag on `row` between two seconds passes over. One the
+ * drag only touches is not among them, a hair into it or not.
+ */
 export function proposalsUnderErase(
   waiting: readonly Proposal[],
   row: number,
@@ -187,7 +190,10 @@ export function proposalsUnderErase(
   const to = Math.max(fromSec, toSec)
   return waiting.filter(
     ({ stroke }) =>
-      row + rows > stroke.row && row < stroke.row + stroke.rows && stroke.startSec < to && clipEndSec(stroke) > from,
+      row + rows > stroke.row &&
+      row < stroke.row + stroke.rows &&
+      stroke.startSec < to - TOUCH_SLACK_SEC &&
+      clipEndSec(stroke) > from + TOUCH_SLACK_SEC,
   )
 }
 

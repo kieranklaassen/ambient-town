@@ -216,8 +216,9 @@ export function PickerPanel({
     // The page's own keys (space, delete, the note keys) are not for a panel that is open.
     event.stopPropagation()
     const target = event.target as HTMLElement
+    const button = target.closest('button') !== null
     // A play cell is a button whose Return is the picker's: Space plays and stops, Return loads what is heard.
-    const onButton = target.closest('button') !== null && target.closest('[data-row-play]') === null
+    const onButton = button && target.closest('[data-row-play]') === null
     switch (event.key) {
       case 'Escape':
         event.preventDefault()
@@ -254,9 +255,9 @@ export function PickerPanel({
     }
     // A letter typed with the focus on a chip still lands in the search field:
     // the chip took the press, so the letter is held back here and handed to
-    // the query along with the focus.
+    // the query along with the focus. Space is every button's own, a play cell's too.
     const typed = event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey
-    if (typed && target !== searchRef.current && !(onButton && event.key === ' ')) {
+    if (typed && target !== searchRef.current && !(button && event.key === ' ')) {
       event.preventDefault()
       searchRef.current?.focus()
       onType(event.key)

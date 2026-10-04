@@ -10,13 +10,26 @@ export function queryWords(query: string): string[] {
 /** A stretch of a name a query word was found in: [start, end), for drawing it in the accent. */
 export type MatchRange = readonly [start: number, end: number]
 
+/** For each character of a text's lower case, the character of the text it came from. */
+function origins(text: string): number[] {
+  const from: number[] = []
+  for (let at = 0; at < text.length; at++) {
+    for (let count = text[at].toLowerCase().length; count > 0; count--) from.push(at)
+  }
+  return from
+}
+
 /** Where the query's words are found in a text, in order and without overlaps. */
 export function matchRanges(text: string, query: string): MatchRange[] {
   const lower = text.toLowerCase()
+  // A letter can be longer in lower case (the dotted capital I is two characters there), and all that follows it stands further on.
+  const from = lower.length === text.length ? null : origins(text)
   const found: [number, number][] = []
   for (const word of queryWords(query)) {
     const at = lower.indexOf(word)
-    if (at >= 0) found.push([at, at + word.length])
+    if (at < 0) continue
+    const end = at + word.length
+    found.push(from ? [from[at], from[end - 1] + 1] : [at, end])
   }
   found.sort((a, b) => a[0] - b[0])
   const merged: [number, number][] = []
