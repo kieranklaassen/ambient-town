@@ -748,6 +748,8 @@ export default function Timeline({
   const paneWidthRef = useRef(0)
   // When a hand last took the view, on the frame clock.
   const handScrollAtRef = useRef(Number.NEGATIVE_INFINITY)
+  // Following waits, as rendered: whatever asked it to has been heard.
+  if (!follow) handScrollAtRef.current = Number.NEGATIVE_INFINITY
   const wasPlayingRef = useRef(playing)
 
   /**

@@ -832,7 +832,9 @@ function PlayheadSeconds({ playhead }: { playhead: PlayheadStore }) {
       // The cell is as wide as this many figures: every figure of the bar's type is as wide as a nought.
       if (next.length !== shown.length) cell.dataset.figures = next.replace(/\d/g, '0')
       shown = next
-      figures.textContent = next
+      // The same text node, with new figures in it.
+      if (figures.firstChild) figures.firstChild.nodeValue = next
+      else figures.textContent = next
     }
     move()
     return playhead.subscribe(move)
