@@ -2271,6 +2271,27 @@ describe('a session in a file and in the account, in the desktop app', () => {
     expect(await inFile(disk)).toEqual(['a'])
   })
 
+  it('keeps none of the newer save’s made sounds while it asks which of the two stays', async () => {
+    const { account, page } = await kept()
+    // Saved from another machine, with a sound that was made there.
+    const theirs = new MadeLibrary()
+    theirs.saveSound(madeSound(MADE, 'Glass'))
+    const other = new Arrangement()
+    other.commit([stroke('a'), stroke('glass', MADE, madeSoundUrl(MADE))], 'Paint')
+    await account.server.save({ id: 1, revision: 0, name: 'Rain study', ...packSession(other.serialize(), theirs) })
+    const open = account.server.open.bind(account.server)
+    vi.spyOn(account.server, 'open').mockImplementationOnce(async (id) => {
+      page.arrangement.commit([stroke('a'), stroke('mine')], 'Paint')
+      return open(id)
+    })
+
+    let did: unknown
+    await act(async () => void (did = await page.sessions.sync({ pull: true })))
+    expect(did).toBe('newer')
+    // Nothing of the newer save is here until the person says it stays.
+    expect(page.made.snapshot.sounds).toEqual([])
+  })
+
   it('leaves a new session started while the newer save is on its way, and asks nothing of it', async () => {
     const { account, page } = await kept()
     await savedElsewhere(account)
@@ -3192,6 +3213,54 @@ describe('another session takes the field while one is being opened', () => {
     expect(page.arrangement.strokes.map((each) => each.id)).toEqual(['new'])
     expect(page.sessions.current).toBeNull()
     expect(said).toMatchObject({ message: NOT_OPENED })
+  })
+
+  it('keeps none of the made sounds of a session from the account that is not opened', async () => {
+    const account = fakeServer()
+    const theirs = new MadeLibrary()
+    theirs.saveSound(madeSound(MADE, 'Glass'))
+    const writer = setup({ server: account.server, account: OWNER, made: theirs })
+    writer.arrangement.commit([stroke('glass', MADE, madeSoundUrl(MADE))], 'Paint')
+    await act(async () => void (await writer.sessions.save('Glass study')))
+    writer.unmount()
+    cleanup()
+
+    // A browser that never made it, where a new session is started while this one is fetched.
+    const page = setup({ server: account.server, account: OWNER })
+    const open = account.server.open.bind(account.server)
+    vi.spyOn(account.server, 'open').mockImplementationOnce(async (id) => {
+      page.sessions.startNew()
+      return open(id)
+    })
+    expect((await refusal(() => page.sessions.open(1))).message).toBe(NOT_OPENED)
+    // Nothing on the field names its sound: the list of made sounds has no row for it.
+    expect(page.made.snapshot.sounds).toEqual([])
+  })
+
+  it('keeps none of the made sounds of a session from a file that is not opened', async () => {
+    const TAKE = takeSampleId(1)
+    const disk = fakeDisk()
+    const theirs = memoryTakeShelf([{ number: 1, audio: tone(0.25, -0.5) }], 'theirs')
+    const made = new MadeLibrary()
+    made.saveSound(madeSound(MADE, 'Glass'))
+    const writer = setup({ files: disk.files, takes: theirs.shelf, made })
+    act(() =>
+      writer.arrangement.commit([stroke('take', TAKE, takeUrl(TAKE)), stroke('glass', MADE, madeSoundUrl(MADE))], 'Paint'),
+    )
+    disk.pick(PLACE)
+    await act(async () => void (await writer.sessions.saveFile()))
+    writer.unmount()
+    cleanup()
+
+    const mine = memoryTakeShelf()
+    const page = setup({ files: disk.files, takes: mine.shelf })
+    const adopt = mine.shelf.adopt.bind(mine.shelf)
+    vi.spyOn(mine.shelf, 'adopt').mockImplementationOnce(async (take, audio) => {
+      page.sessions.startNew()
+      return adopt(take, audio)
+    })
+    expect((await refusal(() => page.sessions.openFile(PLACE))).message).toBe(NOT_OPENED)
+    expect(page.made.snapshot.sounds).toEqual([])
   })
 })
 

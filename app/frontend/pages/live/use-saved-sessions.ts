@@ -544,10 +544,11 @@ export function useSavedSessions({
           host.decode,
           moved,
         )
-        const score = unpackSession({ ...saved, ...brought }, made, brought.moved)
         // Another session took the field while this one was fetched: the later one stays, with what was done on it.
+        // Asked before its made sounds are taken into the library: one that is not opened leaves none there.
         if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_OPENING)
         if (lost?.()) throw new Error(CHANGED_BEFORE_OPENING)
+        const score = unpackSession({ ...saved, ...brought }, made, brought.moved)
         swapRef.current(score)
         fieldRef.current += 1
         setNewer(null)
@@ -733,9 +734,10 @@ export function useSavedSessions({
         // The audio files it carries are kept here as takes, and its strokes of those sounds go to them.
         const decode = soundFilesRef.current?.decode ?? browserSoundFiles.decode
         const brought = await adoptSoundFiles(file, takesRef.current, decode, moved)
-        const score = unpackSession(brought, made, brought.moved)
-        // Another session took the field while the file was read: the later one stays.
+        // Another session took the field while the file was read: the later one stays, and none of
+        // this one's made sounds are taken into the library.
         if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_OPENING)
+        const score = unpackSession(brought, made, brought.moved)
         swapRef.current(score)
         fieldRef.current += 1
         // In a browser the file was only where it came from: the session is on none.
