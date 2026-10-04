@@ -93,16 +93,16 @@ export const SOUND_ID = integer(
 export function findSound(host: AgentHost, soundId: number): SoundEntry {
   const listed = host.state().sounds.find((sound) => sound.id === soundId)
   if (listed) return listed
-  const known = host.arrangement.snapshot.sounds.find((sound) => sound.sampleId === soundId)
-  if (known) {
-    const source = isTakeSampleId(soundId) ? 'take' : isMadeSampleId(soundId) ? 'made' : known.local ? 'local' : 'library'
-    return { id: soundId, name: known.name, url: known.url, source }
-  }
-  // A pack's sound that arrived this moment, before the page has listed it: it is a factory sound all the same.
+  // A pack's sound that arrived this moment, before the page has listed it: it is a factory sound all the same, whether or not the piece already names it.
   const packed = factorySample(soundId)
   if (packed) {
     const { name, url, sound } = packed
     return { id: soundId, name, url, source: 'factory', kind: sound.kind, durationSec: sound.durationSec, description: sound.description, pack: sound.pack }
+  }
+  const known = host.arrangement.snapshot.sounds.find((sound) => sound.sampleId === soundId)
+  if (known) {
+    const source = isTakeSampleId(soundId) ? 'take' : isMadeSampleId(soundId) ? 'made' : known.local ? 'local' : 'library'
+    return { id: soundId, name: known.name, url: known.url, source }
   }
   return fail(`There is no sound ${soundId}. Call list_sounds for the ids there are.`)
 }
