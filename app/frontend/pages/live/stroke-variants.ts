@@ -151,10 +151,12 @@ export function nextVariant(
 /**
  * The variant a stroke of `sampleId` laid now plays, or undefined for the
  * sound as it is listed (always, with every kind at 0). `prepared` is the
- * variant that was made ready for it, taken when its audio is there
- * (`ready`). Otherwise one the piece already has of that sound and whose
- * audio is there: one at these amounts before any other, the one the fewest
- * strokes play, the earliest of those.
+ * variant that was made ready for it, taken when its audio is there (`ready`)
+ * and no stroke of that sound plays it yet, so strokes laid together and
+ * counted as they go do not all take the one that was ready. Otherwise one
+ * the piece already has of that sound and whose audio is there: one at these
+ * amounts before any other, the one the fewest strokes play, the earliest of
+ * those.
  */
 export function variantForStroke(
   strokes: readonly SampleRegion[],
@@ -165,12 +167,12 @@ export function variantForStroke(
 ): number | undefined {
   const kept = clampVaryAmounts(amounts)
   if (!variesAtAll(kept)) return undefined
-  if (prepared !== undefined && ready(prepared)) return prepared
   const plays = new Map<number, number>()
   for (const stroke of strokes) {
     if (stroke.sampleId !== sampleId || stroke.variant === undefined) continue
     plays.set(stroke.variant, (plays.get(stroke.variant) ?? 0) + 1)
   }
+  if (prepared !== undefined && !plays.has(prepared) && ready(prepared)) return prepared
   let least: { variant: number; count: number; asSet: boolean } | undefined
   for (const [variant, count] of plays) {
     if (!ready(variant)) continue

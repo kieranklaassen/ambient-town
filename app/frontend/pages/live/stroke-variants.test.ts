@@ -162,6 +162,13 @@ describe('the variant a stroke laid now plays', () => {
     expect(variantForStroke([], pad.id, prepared, here(prepared), AT(25))).toBe(prepared)
   })
 
+  it('is not the one made ready where a stroke of that sound plays it already', () => {
+    // Strokes thrown together are counted as they are laid, so the second of a sound takes its own.
+    const other = variantSampleId(pad.sound, 3, AT(25))
+    const laid = [stroke(pad, prepared), stroke(pad, prepared), stroke(pad, other)]
+    expect(variantForStroke(laid, pad.id, prepared, here(prepared, other), AT(25))).toBe(other)
+  })
+
   it('is the sound as it is listed when nothing is ready and the piece has no variant of it', () => {
     expect(variantForStroke([], pad.id, prepared, here(), AT(25))).toBeUndefined()
     expect(variantForStroke([], pad.id, undefined, here(), AT(25))).toBeUndefined()
