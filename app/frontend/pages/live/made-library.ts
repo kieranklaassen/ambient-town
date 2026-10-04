@@ -371,7 +371,8 @@ export class MadeLibrary {
   removeEffectPreset(deviceId: string, name: string): boolean {
     const gone = this.effectPreset(deviceId, name)
     if (!gone) return false
-    if (this.lastEffectSaved === gone) this.lastEffectSaved = null
+    // Not the same object once another tab's write was read back under that name.
+    if (this.lastEffectSaved && samePreset(this.lastEffectSaved, gone)) this.lastEffectSaved = null
     this.commit({ ...this.value, effects: this.value.effects.filter((preset) => preset !== gone) })
     return true
   }
