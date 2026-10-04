@@ -19,6 +19,7 @@ import type {
 
 import type { ChordSetup } from '@/audio/chords'
 import type { ChainPatch, FactoryRenderContext, PresetPatch } from '@/audio/factory'
+import type { VaryAmounts } from '@/audio/factory-sounds'
 import type { InputMode } from '@/audio/input-format'
 import type { BufferChoice, OutputDevice } from '@/audio/audio-output'
 import type { ContextLatency } from '@/audio/latency'

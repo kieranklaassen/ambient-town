@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-236 things a person can do: 227 an agent can do too, through 153 tools, and 9 only a person can.
+240 things a person can do: 231 an agent can do too, through 153 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -437,6 +437,10 @@ message.
 | Pick the tool: select, paint, erase, automate, sketch | Paint toolbar; 1 2 3 4 5; B paint, A automate; with the pencil on, a finger holding a tool cell lends the pen that tool until it lifts; in focus mode, the bar under the field (all but automate) | `set_paint_tool` |  |
 | Have a pen paint whatever tool is picked while a finger selects, or have both use the tool | Paint toolbar, Pencil: shown once a pen has touched the screen | `set_paint_tool` | With pencil. The pen and the hand are the person's own; the agent paints with add_strokes, whatever the switch says. |
 | Pick the brush and its size | Sample row; mixer strip name; toolbar size | `set_brush` |  |
+| Set how often a new stroke plays another chord | Toolbar, beside the brush size: Vary, Chords | `set_brush`, `add_strokes`, `list_strokes` | vary.chords, whole per cent in steps of 5, kept in the browser and not in the piece. A stroke of a factory sound takes a variant when it is laid and keeps it: add_strokes and list_strokes name it by its seed and its per cent in each kind, and say what it plays (chordSteps is steps along the scale from the sound's own chord). Sounds made in the app, files and takes play as they are. |
+| Set how far a new stroke's speed varies | Toolbar, beside the brush size: Vary, Speed | `set_brush`, `add_strokes`, `list_strokes` | vary.speed. A phrase that ends is played faster or slower, one that comes round at double or half time; the stroke stays as long. A held chord has no speed to vary. |
+| Set how much a new stroke's pattern changes | Toolbar, beside the brush size: Vary, Pattern | `set_brush`, `add_strokes`, `list_strokes` | vary.pattern. Rests spread evenly through a phrase, neighbouring notes changing places, a chord without one of its upper notes. |
+| Set how far a new stroke's touch varies | Toolbar, beside the brush size: Vary, Touch | `set_brush`, `add_strokes`, `list_strokes` | vary.touch. Each note a little harder or softer, early or late, a few cents off; a held chord taken up at another moment. With all four kinds at 0 every stroke is its sound as listed. |
 | Paint a stroke; drop a sound on the field | Timeline drag, with a mouse, a finger or a pen; drag from browser | `add_strokes` |  |
 | Lay a sound as one stroke across the whole piece | Browser, Samples, with the list focused: Return on the picked row | `add_strokes` | startSec 0 and durationSec the loop's length (loopLengthSec in get_state), no row: it takes the first free one, as Return does. A sound shorter than the piece repeats inside the stroke. With no rows free the whole way Return lays nothing; add_strokes without a row puts the stroke in the top rows, on what is there, so look at list_strokes first. |
 | Select a stroke | Timeline click | `select_stroke` |  |
