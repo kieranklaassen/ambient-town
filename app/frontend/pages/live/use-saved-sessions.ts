@@ -828,11 +828,13 @@ export function useSavedSessions({
         // The file has a save the account could not be given then, and nothing has changed since: it goes now.
         if (!link.behind || link.edited) return null
         try {
+          // The session this save is of: another may take the field while its sounds are read.
+          const field = fieldRef.current
           const saved = await asking('saving', async () => {
             const serialized = arrangement.serialize()
             // On a launch the folder is not open: a sound that cannot be read keeps what its file has.
             const carried = await carriedForFile(serialized, link.file)
-            return push(server, serialized, theirs.name, { id: link.id ?? undefined, revision: link.revision, carried })
+            return push(server, serialized, theirs.name, { id: link.id ?? undefined, revision: link.revision, carried, field })
           })
           const now = linkRef.current
           if (now?.id === saved.id) relink({ ...now, revision: saved.revision, behind: false })

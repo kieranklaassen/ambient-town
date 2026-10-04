@@ -3353,3 +3353,40 @@ describe('Save, pressed again before the first save has landed', () => {
     expect(page.sessions.current).toMatchObject({ id: 1, edited: false })
   })
 })
+
+describe('another session takes the field while the account is given a save it was owed', () => {
+  const PLACE = '/music/Rain study.ambient'
+
+  it('asks nothing of a new session started meanwhile, when that save meets a newer one', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const sounds = fakeSoundFiles()
+    const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true, soundFiles: sounds.host })
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile({ account: true })))
+    // A save the file has and the account could not be given.
+    account.state.down = true
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    await act(async () => void (await page.sessions.saveFile()))
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, behind: true })
+    account.state.down = false
+
+    // While its sounds are read for the account, the person starts a new session and another machine saves this one.
+    const fetch = sounds.host.fetch.bind(sounds.host)
+    vi.spyOn(sounds.host, 'fetch').mockImplementationOnce(async (url) => {
+      page.sessions.startNew()
+      const other = new Arrangement()
+      other.commit([stroke('a'), stroke('elsewhere')], 'Paint')
+      await account.server.save({ id: 1, revision: 0, name: 'Rain study', ...packSession(other.serialize(), new MadeLibrary()) })
+      return fetch(url)
+    })
+    await act(async () => void (await page.sessions.sync()))
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'elsewhere'])
+    // Which of the two stays is a question about a session that is not on the field.
+    expect(page.sessions.current).toBeNull()
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+  })
+})
