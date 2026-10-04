@@ -20,7 +20,16 @@ import { memoryTakeShelf, tone } from '@/test/take-shelf'
 import { Arrangement } from './arrangement'
 import { MadeLibrary } from './made-library'
 import { cueSoundIds, packSession, unpackSession } from './saved-sessions'
-import { adoptSoundFiles, soundFilesIn, type SavedSoundFile } from './session-audio-files'
+import {
+  adoptSoundFiles,
+  carriedBefore,
+  readSoundFiles,
+  savedBefore,
+  soundFileEntry,
+  soundFilesIn,
+  soundsWithoutFile,
+  type SavedSoundFile,
+} from './session-audio-files'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 const LOCAL = -1
@@ -216,14 +225,65 @@ describe('a cue that plays a Local or Library sound which is on no stroke', () =
     return arrangement
   }
 
-  it('has its audio file asked for when the session is saved, by its number alone', () => {
+  it('has its audio file asked for when the session is saved, under its cue’s name', () => {
     const sounds = soundFilesIn(parseScore(withCuesOnly().serialize()), new MadeLibrary())
-    // The score has no name and no address for a sound that is on no stroke: the list it is in today has.
+    // The score has no name and no address for a sound that is on no stroke: the cue has a name for it.
     expect(sounds).toEqual([
       { sampleId: LOCAL, name: 'drums/kick.wav', url: '' },
-      { sampleId: -3, name: null, url: '' },
-      { sampleId: 12, name: null, url: '' },
+      { sampleId: -3, name: 'hat', url: '' },
+      { sampleId: 12, name: 'bell', url: '' },
     ])
+  })
+
+  it('goes by the first cue that names it, and by the score where the sound is on the field', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([kick()], 'Paint')
+    arrangement.setPerform(setOf([cue('thud', LOCAL), cue('tick', -3), cue('tock', -3), cue('ring', 12)]), 'Add cues')
+    const score = parseScore(arrangement.serialize())
+    expect(soundFilesIn(score, new MadeLibrary())).toEqual([
+      { sampleId: LOCAL, name: 'drums/kick.wav', url: '' },
+      { sampleId: -3, name: 'tick', url: '' },
+      { sampleId: 12, name: 'ring', url: '' },
+    ])
+
+    // A score written elsewhere, whose cue has no name: it says nothing, and the list the sound is in today has to.
+    const set = (score.meta as { perform: { cues: { name: string }[] } }).perform
+    set.cues[3].name = ''
+    expect(soundFilesIn(score, new MadeLibrary())[2]).toEqual({ sampleId: 12, name: null, url: '' })
+  })
+
+  it('keeps its file through a later save that cannot read it', async () => {
+    const sounds = soundFilesIn(parseScore(withCuesOnly().serialize()), new MadeLibrary()).filter(
+      (sound) => sound.sampleId === -3,
+    )
+    // The first save: its folder is open, and the hat is listed there under its file's name.
+    const first = await readSoundFiles(sounds, {
+      listed: () => ({ name: 'kit/hat 03.mp3', url: 'blob:hat' }),
+      fetch: async () => ({ bytes: bytesOf(64).buffer, type: '' }),
+    })
+    // It is written down under the cue's name, which a later save can read off the score again; what kind
+    // of file it is, the cue's name does not say and the listed one does.
+    expect(first.map((file) => [file.sampleId, file.name, file.type])).toEqual([[-3, 'hat', 'audio/mpeg']])
+    const earlier = {
+      files: first.map(({ bytes: _bytes, ...said }) => ({ ...said, file: soundFileEntry(said) })),
+      soundFile: (uid: string) => first.find((file) => file.uid === uid)?.bytes.slice().buffer ?? null,
+    }
+
+    // After a reload the folder is closed: the sound is not listed and nothing of it can be read.
+    const read = await readSoundFiles(sounds, {
+      listed: () => null,
+      fetch: async () => {
+        throw new Error('The folder is closed.')
+      },
+    })
+    expect(read).toEqual([])
+    const missing = soundsWithoutFile(sounds, read)
+    expect(savedBefore(missing, earlier.files)).toEqual(earlier.files)
+    expect(carriedBefore(missing, earlier).map((file) => [file.sampleId, file.name, [...file.bytes]])).toEqual([
+      [-3, 'hat', [64]],
+    ])
+    // Another machine gave the number to a sound of its own: that one is not the cue's.
+    expect(savedBefore(missing, [{ ...earlier.files[0], name: 'snare.wav' }])).toEqual([])
   })
 
   it('plays the take its file became where the session is opened', async () => {

@@ -166,7 +166,7 @@ import { keyLine } from './info-keys'
 import InfoPane from './info-pane'
 import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
-import { railsSessionServer, type Account } from './saved-sessions'
+import { cueSoundsOf, railsSessionServer, type Account } from './saved-sessions'
 import { findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, {
   SignInCell,
@@ -435,8 +435,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The ghost under the pointer: the toolbar's hint line is about it.
   const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
   // What has been recorded from the live input, kept in this browser. The
-  // takes the piece and the made sounds name hold their numbers, audio or not.
-  const namedTakes = useMemo(() => takesNamed(sounds, madeLibrary.sounds), [sounds, madeLibrary.sounds])
+  // takes the piece, its cues and the made sounds name hold their numbers,
+  // audio or not.
+  const namedTakes = useMemo(
+    () => takesNamed(sounds, madeLibrary.sounds, cueSoundsOf(performSet.cues)),
+    [sounds, madeLibrary.sounds, performSet],
+  )
   const takes = useTakes(namedTakes)
   // Signing in, and the sessions saved to the account: the one on the field
   // is still kept in this browser, as it is with nobody signed in.

@@ -40,7 +40,7 @@ A session file is a zip, written without compression, so any unzip program opens
 | --- | --- |
 | `sampleId` | The sample id the saved `score` names the sound by |
 | `uid` | The first 32 hex digits of the SHA-256 of the file's bytes, so the same audio has the same uid wherever it is met. A page that is not a secure context is handed no hash by its browser, and writes `crc-<CRC-32>-<length>` |
-| `name` | The sound's name |
+| `name` | The sound's name as the score has it; for a sound that is on no stroke and that a cue plays, the cue's name. A later save that cannot read the sound keeps the file an earlier save had for it, and knows it again by its `sampleId` and this name together |
 | `file` | The entry that has its bytes, `audio/files/<uid>.<extension>` |
 | `type` | Its media type, `audio/mpeg` for an MP3; empty when nothing said what it is |
 

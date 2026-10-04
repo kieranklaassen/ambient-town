@@ -22,14 +22,17 @@ function takeItem(summary: TakeSummary): TakeItem {
 
 /**
  * The takes this browser names, whether or not it has their audio: the ones
- * the piece has a sound for, and the ones a made sound is made from.
+ * the piece has a sound for, the ones its cues play (`cues`: a cue's sound
+ * need not be on the field), and the ones a made sound is made from.
  */
 export function takesNamed(
   sounds: readonly { sampleId: number }[],
   made: readonly { source: number | null }[],
+  cues: readonly number[] = [],
 ): number[] {
   const named = new Set<number>()
   for (const { sampleId } of sounds) if (isTakeSampleId(sampleId)) named.add(sampleId)
+  for (const sampleId of cues) if (isTakeSampleId(sampleId)) named.add(sampleId)
   for (const { source } of made) if (source !== null && isTakeSampleId(source)) named.add(source)
   return [...named]
 }

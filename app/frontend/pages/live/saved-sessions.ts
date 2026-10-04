@@ -362,19 +362,31 @@ export function savedWhen(updatedAt: string, now: Date = new Date()): string {
 
 // Made sounds travel with the session ------------------------------------------------
 
-/**
- * The sounds the piece's cues play (`meta.perform`, perform.ts), as far as a
- * cue names a sound by its number. A cue's sound need not be on the field.
- */
-export function cueSoundIds(score: { meta?: Record<string, unknown> }): number[] {
+/** The cues a score is performed with (`meta.perform`, perform.ts), as they are written there. */
+export function cuesIn(score: { meta?: Record<string, unknown> }): unknown[] {
   const set = score.meta?.[PERFORM_META_KEY]
-  const cues = isRecord(set) && Array.isArray(set.cues) ? set.cues : []
-  return cues
-    .flatMap((cue: unknown) =>
-      // `|| 0`: "-0" is the sound 0, not a number of its own.
-      isRecord(cue) && typeof cue.sample === 'string' && /^-?\d+$/.test(cue.sample) ? [Number(cue.sample) || 0] : [],
-    )
-    .filter((id) => Number.isSafeInteger(id))
+  return isRecord(set) && Array.isArray(set.cues) ? set.cues : []
+}
+
+/** The sound a cue plays, where it names one by its number; null where it does not. */
+export function cueSampleId(cue: unknown): number | null {
+  if (!isRecord(cue) || typeof cue.sample !== 'string' || !/^-?\d+$/.test(cue.sample)) return null
+  // `|| 0`: "-0" is the sound 0, not a number of its own.
+  const id = Number(cue.sample) || 0
+  return Number.isSafeInteger(id) ? id : null
+}
+
+/** The sounds these cues play. A cue's sound need not be on the field. */
+export function cueSoundsOf(cues: readonly unknown[]): number[] {
+  return cues.flatMap((cue) => {
+    const id = cueSampleId(cue)
+    return id === null ? [] : [id]
+  })
+}
+
+/** The sounds the piece's cues play. */
+export function cueSoundIds(score: { meta?: Record<string, unknown> }): number[] {
+  return cueSoundsOf(cuesIn(score))
 }
 
 /** Every sound the piece needs to sound: the ones it has a source for, and the ones its cues play. */

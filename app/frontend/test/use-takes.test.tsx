@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import type { TakeSummary } from '@/audio/take-store'
 import { nextTakeSampleId, takeSampleId, takeUrl } from '@/audio/takes'
+import { cueSoundsOf } from '@/pages/live/saved-sessions'
 import { takesNamed, useTakes } from '@/pages/live/use-takes'
 
 import { tone } from './take-shelf'
@@ -128,6 +129,16 @@ describe('a take that is named here without its audio', () => {
     const made = [{ source: null }, { source: takeSampleId(5) }, { source: MADE + 1 }, { source: 7 }]
     expect(takesNamed(sounds, made)).toEqual([takeSampleId(2), takeSampleId(5)])
     expect(takesNamed([], [])).toEqual([])
+  })
+
+  it('is found behind a cue whose sound is on no stroke', () => {
+    const set = { cues: [{ sample: String(takeSampleId(3)) }, { sample: '7' }, { sample: 'bell' }, null, { sample: String(takeSampleId(2)) }] }
+    expect(cueSoundsOf(set.cues)).toEqual([takeSampleId(3), 7, takeSampleId(2)])
+    expect(takesNamed([{ sampleId: takeSampleId(2) }], [{ source: takeSampleId(5) }], cueSoundsOf(set.cues))).toEqual([
+      takeSampleId(2),
+      takeSampleId(3),
+      takeSampleId(5),
+    ])
   })
 
   it('keeps its number: what is recorded, kept or opened next gets another', async () => {

@@ -42,7 +42,15 @@ import { nextTakeSampleId, takeUrl } from '@/audio/takes'
 import { soundsOf } from './arrangement'
 import type { MadeLibrary } from './made-library'
 import { isAllowedSampleUrl } from './sample-drag'
-import { cueSoundIds, isRecord, madeSoundsIn, type SessionServer, type TakeShelf } from './saved-sessions'
+import {
+  cueSampleId,
+  cueSoundIds,
+  cuesIn,
+  isRecord,
+  madeSoundsIn,
+  type SessionServer,
+  type TakeShelf,
+} from './saved-sessions'
 import { crc32 } from './zip'
 
 /**
@@ -200,7 +208,11 @@ export const browserSoundFiles: SoundFileHost = {
 /** A sound whose audio file a session file is to carry, as the score has it. */
 export interface SoundToCarry {
   sampleId: number
-  /** What the score calls it; null for one it has no sound for (a made sound is made from it). */
+  /**
+   * What the score calls it, and for a sound it has none for, what the cue that plays it is called; null
+   * where neither says (a made sound is made from it). A later save knows the sound again by this
+   * (`savedBefore`), so it is read from the score alone and never from what is listed today.
+   */
   name: string | null
   /** Where the score says its audio was first fetched from; empty for a Local sound. */
   url: string
@@ -215,14 +227,22 @@ export function soundFilesIn(score: Score, made: MadeLibrary): SoundToCarry[] {
   const sounds = soundsOf(score)
   const wanted = new Set<number>()
   for (const sound of sounds) if (sound.strokes > 0 && isFileSampleId(sound.sampleId)) wanted.add(sound.sampleId)
-  // A cue's sound need not be on the field: the score then has no name for it, and the list it is in today has.
-  for (const sampleId of cueSoundIds(score)) if (isFileSampleId(sampleId)) wanted.add(sampleId)
+  // A cue's sound need not be on the field: the score then has no name for it, and the cue has.
+  const cueNames = new Map<number, string>()
+  for (const cue of cuesIn(score)) {
+    const sampleId = cueSampleId(cue)
+    if (sampleId === null || !isFileSampleId(sampleId)) continue
+    wanted.add(sampleId)
+    if (!cueNames.has(sampleId) && isRecord(cue) && typeof cue.name === 'string' && cue.name !== '') {
+      cueNames.set(sampleId, cue.name)
+    }
+  }
   for (const recipe of madeSoundsIn(score, made)) {
     if (recipe.source !== null && isFileSampleId(recipe.source)) wanted.add(recipe.source)
   }
   return [...wanted].map((sampleId) => {
     const sound = sounds.find((entry) => entry.sampleId === sampleId)
-    return { sampleId, name: sound?.name ?? null, url: sound?.url ?? '' }
+    return { sampleId, name: sound?.name ?? cueNames.get(sampleId) ?? null, url: sound?.url ?? '' }
   })
 }
 
@@ -252,13 +272,10 @@ export async function readSoundFiles(
     if (fetched.bytes.byteLength === 0) continue
     const bytes = new Uint8Array(fetched.bytes)
     const name = sound.name ?? listed?.name ?? `Sample ${sound.sampleId}`
-    files.push({
-      sampleId: sound.sampleId,
-      uid: await soundFileUid(bytes),
-      name,
-      type: soundFileType(name, fetched.type),
-      bytes,
-    })
+    // A cue may be called anything: where its name says nothing of the kind of file, the name it is listed under may.
+    const said = soundFileType(name, fetched.type)
+    const type = said === '' || said === 'application/octet-stream' ? soundFileType(listed?.name ?? name, fetched.type) : said
+    files.push({ sampleId: sound.sampleId, uid: await soundFileUid(bytes), name, type, bytes })
   }
   return files
 }
