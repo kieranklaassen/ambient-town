@@ -536,6 +536,10 @@ export interface DoublePressProps {
   onDoubleClickCapture: (event: MouseEvent<HTMLElement>) => void
 }
 
+/** The row whose name holds a press. */
+const rowNamePressed = (target: Element) =>
+  target.closest('[data-row-name]')?.closest<HTMLElement>('[data-row-key]')?.dataset.rowKey ?? null
+
 /**
  * A double press is the row's its first press was on. That press can change
  * what stands under the pointer (the foot opens over the last rows, a line
@@ -545,8 +549,15 @@ export interface DoublePressProps {
  * count the browser gives a click (1 for a first press, 2 for the second of a
  * double press); `props` go on the list and on what stands around it. A double
  * click that no counted press came before (a script's) is left to the row.
+ * `pressed` says which row a press is on, by the key in its `data-row-key`,
+ * and null where it is on no row or on a cell of one: left out, a row is
+ * pressed on its name.
  */
-export function useDoublePress<T>(keyOf: (row: T) => string, onDouble: (row: T) => void) {
+export function useDoublePress<T>(
+  keyOf: (row: T) => string,
+  onDouble: (row: T) => void,
+  pressed: (target: Element) => string | null = rowNamePressed,
+) {
   const first = useRef<T | null>(null)
   const act = useRef(onDouble)
   act.current = onDouble
@@ -554,13 +565,13 @@ export function useDoublePress<T>(keyOf: (row: T) => string, onDouble: (row: T) 
     onClickCapture: (event) => {
       const began = first.current
       if (began === null) return
-      const name = (event.target as Element).closest('[data-row-name]')
+      const on = pressed(event.target as Element)
       if (event.detail === 2) {
         // On the row it began on, the press is the row's own. Anywhere else it presses nothing.
-        if (name?.closest<HTMLElement>('[data-row-key]')?.dataset.rowKey === keyOf(began)) return
+        if (on === keyOf(began)) return
         event.preventDefault()
         event.stopPropagation()
-      } else if (name === null) {
+      } else if (on === null) {
         // A press of something else: no double press of a row is under way.
         first.current = null
       }
