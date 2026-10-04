@@ -6,6 +6,7 @@ import {
   STARRED_STORAGE_KEY,
   createPickPrefs,
   deviceKey,
+  followOtherTabs,
   presetKey,
   sampleKey,
 } from './pick-prefs'
@@ -16,6 +17,21 @@ function memoryStorage(initial: Record<string, string> = {}) {
     getItem: (key: string) => items.get(key) ?? null,
     setItem: (key: string, value: string) => void items.set(key, value),
     removeItem: (key: string) => void items.delete(key),
+  }
+}
+
+const kept = (storage: ReturnType<typeof memoryStorage>, key: string): string[] =>
+  JSON.parse(storage.getItem(key) ?? '[]') as string[]
+
+/** A window, as far as storage events go: `tell` is another tab writing a key. */
+function otherTabs() {
+  const heard = new Set<(event: { key: string | null }) => void>()
+  return {
+    addEventListener: (_type: 'storage', listener: (event: { key: string | null }) => void) => void heard.add(listener),
+    removeEventListener: (_type: 'storage', listener: (event: { key: string | null }) => void) =>
+      void heard.delete(listener),
+    tell: (key: string | null) => heard.forEach((listener) => listener({ key })),
+    listening: () => heard.size,
   }
 }
 
@@ -102,5 +118,162 @@ describe('pick-prefs', () => {
     prefs.noteRecent('sound:a')
     prefs.setStarred('sound:a', false)
     expect(prefs.getSnapshot()).toBe(before)
+  })
+})
+
+describe('two tabs of the app', () => {
+  it('keeps the star the other tab set, though this one never heard of it', () => {
+    const storage = memoryStorage()
+    const here = createPickPrefs(storage)
+    const there = createPickPrefs(storage)
+    here.setStarred(presetKey('tape-echo', 'Three heads'), true)
+    there.setStarred(presetKey('tape-echo', 'Dub wash'), true)
+    expect(kept(storage, STARRED_STORAGE_KEY)).toEqual(['preset:tape-echo:Three heads', 'preset:tape-echo:Dub wash'])
+    // And the other way round, with a star taken off: the list in storage is the one that is changed.
+    there.setStarred(deviceKey('chorus'), true)
+    here.setStarred(presetKey('tape-echo', 'Three heads'), false)
+    expect(kept(storage, STARRED_STORAGE_KEY)).toEqual(['preset:tape-echo:Dub wash', 'device:chorus'])
+    expect([...here.getSnapshot().starred]).toEqual(['preset:tape-echo:Dub wash', 'device:chorus'])
+  })
+
+  it('keeps the picks of the other tab among the recent ones, newest first and up to the limit', () => {
+    const storage = memoryStorage()
+    const here = createPickPrefs(storage)
+    const there = createPickPrefs(storage)
+    here.noteRecent(presetKey('tape-echo', 'Warm repeats'))
+    there.noteRecent(presetKey('tape-echo', 'Dub wash'))
+    expect(kept(storage, RECENT_STORAGE_KEY)).toEqual(['preset:tape-echo:Dub wash', 'preset:tape-echo:Warm repeats'])
+    // The pick this tab made last was made in the other one since: it goes to the head again.
+    here.noteRecent(presetKey('tape-echo', 'Warm repeats'))
+    expect(here.getSnapshot().recent).toEqual(['preset:tape-echo:Warm repeats', 'preset:tape-echo:Dub wash'])
+    for (let i = 0; i < RECENT_LIMIT; i++) there.noteRecent(deviceKey(`d${i}`))
+    here.noteRecent(deviceKey('chorus'))
+    expect(kept(storage, RECENT_STORAGE_KEY)).toHaveLength(RECENT_LIMIT)
+    expect(kept(storage, RECENT_STORAGE_KEY).slice(0, 2)).toEqual(['device:chorus', `device:d${RECENT_LIMIT - 1}`])
+  })
+
+  it('lets go of a thing in the list as the other tab left it', () => {
+    const storage = memoryStorage()
+    const here = createPickPrefs(storage)
+    const there = createPickPrefs(storage)
+    const gone = presetKey('tape-echo', 'Mine')
+    here.noteRecent(gone)
+    there.setStarred(gone, true)
+    there.setStarred(deviceKey('chorus'), true)
+    there.noteRecent(deviceKey('chorus'))
+    here.forget(gone)
+    expect(kept(storage, STARRED_STORAGE_KEY)).toEqual(['device:chorus'])
+    expect(kept(storage, RECENT_STORAGE_KEY)).toEqual(['device:chorus'])
+  })
+
+  it('takes up what the other tab starred and picked as it happens, and tells its listeners', () => {
+    const storage = memoryStorage()
+    const here = createPickPrefs(storage)
+    const there = createPickPrefs(storage)
+    const events = otherTabs()
+    const changed = vi.fn()
+    here.subscribe(changed)
+    followOtherTabs(here, events)
+
+    there.setStarred(presetKey('tape-echo', 'Three heads'), true)
+    events.tell(STARRED_STORAGE_KEY)
+    expect([...here.getSnapshot().starred]).toEqual(['preset:tape-echo:Three heads'])
+    expect(changed).toHaveBeenCalledTimes(1)
+
+    there.noteRecent(deviceKey('chorus'))
+    events.tell(RECENT_STORAGE_KEY)
+    expect(here.getSnapshot().recent).toEqual(['device:chorus'])
+    expect(changed).toHaveBeenCalledTimes(2)
+
+    // A star taken off there is off here.
+    there.setStarred(presetKey('tape-echo', 'Three heads'), false)
+    events.tell(STARRED_STORAGE_KEY)
+    expect(here.getSnapshot().starred.size).toBe(0)
+  })
+
+  it('hears only of its own two keys, and of everything being cleared', () => {
+    const storage = memoryStorage()
+    const here = createPickPrefs(storage)
+    here.setStarred(deviceKey('chorus'), true)
+    here.noteRecent(deviceKey('chorus'))
+    const events = otherTabs()
+    const changed = vi.fn()
+    here.subscribe(changed)
+    const stop = followOtherTabs(here, events)
+    const before = here.getSnapshot()
+    events.tell('ambient-live.made')
+    // Its own key, with nothing new under it, is no change either.
+    events.tell(STARRED_STORAGE_KEY)
+    expect(changed).not.toHaveBeenCalled()
+    expect(here.getSnapshot()).toBe(before)
+    storage.removeItem(STARRED_STORAGE_KEY)
+    storage.removeItem(RECENT_STORAGE_KEY)
+    events.tell(null)
+    expect(here.getSnapshot().starred.size).toBe(0)
+    expect(here.getSnapshot().recent).toEqual([])
+    expect(changed).toHaveBeenCalledTimes(1)
+    stop()
+    expect(events.listening()).toBe(0)
+  })
+
+  it('reads what the other tab wrote under the id and the spelling of today', () => {
+    const storage = memoryStorage()
+    const here = createPickPrefs(storage)
+    const events = otherTabs()
+    followOtherTabs(here, events)
+    // A tab opened before an effect was renamed still writes its former id, and one name with two spaces.
+    storage.setItem(STARRED_STORAGE_KEY, JSON.stringify(['device:dattorro', 'preset:repeat:My  echo', 'device:plate-reverb']))
+    storage.setItem(RECENT_STORAGE_KEY, JSON.stringify(Array.from({ length: RECENT_LIMIT + 4 }, (_, i) => `device:d${i}`)))
+    events.tell(STARRED_STORAGE_KEY)
+    expect([...here.getSnapshot().starred]).toEqual(['device:plate-reverb', presetKey('repeat', 'My echo')])
+    expect(here.getSnapshot().recent).toHaveLength(RECENT_LIMIT)
+    expect(here.getSnapshot().recent[0]).toBe('device:d0')
+    // Unheard of, the same holds for the list a change starts from.
+    storage.setItem(STARRED_STORAGE_KEY, JSON.stringify(['device:dattorro', 'preset:repeat:Other  one']))
+    here.setStarred(deviceKey('chorus'), true)
+    expect(kept(storage, STARRED_STORAGE_KEY)).toEqual(['device:plate-reverb', 'preset:repeat:Other one', 'device:chorus'])
+  })
+
+  it('keeps what it holds once its own writes fail: nothing in storage has it', () => {
+    const storage = memoryStorage()
+    let full = false
+    const failing = {
+      ...storage,
+      setItem: (key: string, value: string) => {
+        if (full) throw new Error('full')
+        storage.setItem(key, value)
+      },
+    }
+    const here = createPickPrefs(failing)
+    const events = otherTabs()
+    followOtherTabs(here, events)
+    here.setStarred(deviceKey('chorus'), true)
+    full = true
+    here.setStarred(deviceKey('phaser'), true)
+    here.noteRecent(deviceKey('phaser'))
+    // Neither the next change nor word from the other tab takes away what only this tab has.
+    events.tell(STARRED_STORAGE_KEY)
+    events.tell(null)
+    here.setStarred(deviceKey('flanger'), true)
+    expect([...here.getSnapshot().starred]).toEqual(['device:chorus', 'device:phaser', 'device:flanger'])
+    expect(here.getSnapshot().recent).toEqual(['device:phaser'])
+    // Once a write goes through again, storage has all of it and is read as before.
+    full = false
+    here.setStarred(deviceKey('flanger'), false)
+    expect(kept(storage, STARRED_STORAGE_KEY)).toEqual(['device:chorus', 'device:phaser'])
+    createPickPrefs(storage).setStarred(deviceKey('delay'), true)
+    events.tell(STARRED_STORAGE_KEY)
+    expect([...here.getSnapshot().starred]).toEqual(['device:chorus', 'device:phaser', 'device:delay'])
+  })
+
+  it('holds its stars for the visit where there is no storage at all', () => {
+    const prefs = createPickPrefs(null)
+    prefs.setStarred(deviceKey('chorus'), true)
+    prefs.setStarred(deviceKey('phaser'), true)
+    prefs.noteRecent(deviceKey('chorus'))
+    prefs.noteRecent(deviceKey('phaser'))
+    prefs.reload()
+    expect([...prefs.getSnapshot().starred]).toEqual(['device:chorus', 'device:phaser'])
+    expect(prefs.getSnapshot().recent).toEqual(['device:phaser', 'device:chorus'])
   })
 })
