@@ -77,6 +77,7 @@ import { UnreadableAudio } from './audio-file'
 import { captureMix } from './bounce'
 import { timelineSeconds } from './chord-player'
 import { HANDOVER_LEAD_SEC, TakeBridge, plainStandIn } from './loop-recorder'
+import { NoteRouter } from './play-tools'
 import { describeAudio, withLook, type SoundLook } from './sound-look'
 import { TAKE_RECORDER_PROCESSOR_NAME } from './take-recorder'
 import { TONE_REST } from './tone-stage'
@@ -2527,6 +2528,57 @@ describe('LiveEngine presets', () => {
     await live.whenRendered()
     expect(live.instrumentId).toBe('pad')
     expect(live.effectIds('instrument')).toEqual(['echo', 'hall'])
+    await live.close()
+  })
+
+  it('ends a key pressed on the new instrument while the effects that came with it still load', async () => {
+    const { ctx, live } = await build()
+    const log: string[] = []
+    registerInstrument(live, ctx, 'pad', log)
+    // An effect that takes a moment to load, as a module does: the instrument plays before it is there.
+    if (live.engine.devices.has('slow-hall')) live.engine.devices.unregister('slow-hall')
+    live.engine.devices.register({
+      id: 'slow-hall',
+      name: 'slow-hall',
+      kind: 'wasm',
+      category: 'reverb',
+      version: 1,
+      params: RECORDED_PARAMS,
+      create: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        const node = ctx.createGain() as unknown as AudioNode
+        return {
+          id: 'slow-hall',
+          input: node,
+          output: node,
+          params: RECORDED_PARAMS,
+          setParam: () => {},
+          getParam: () => 0,
+          bypass: false,
+          latencySec: 0,
+          dispose: vi.fn(),
+        }
+      },
+    })
+    // The keys as the page wires them: through the router, which is told of
+    // another instrument once the graph has caught up with the arrangement.
+    const router = new NoteRouter({
+      noteOn: (noteId, frequency, gain, share) => live.noteOn(noteId, frequency, gain ?? live.keyGain * share),
+      noteOff: (noteId) => live.noteOff(noteId),
+      instrument: () => live.synth.device,
+    })
+    let playing: unknown = live.synth.device
+    live.onRendered(() => {
+      if (live.synth.device !== playing) router.handOver()
+      playing = live.synth.device
+    })
+
+    const loading = live.loadPreset(preset('held', { deviceId: 'pad' }, [{ deviceId: 'slow-hall' }]))
+    await vi.waitFor(() => expect(live.synth.device.id).toBe('pad'), { interval: 1 })
+    router.press('keys', 60, null)
+    await expect(loading).resolves.toBe('swapped')
+    router.release('keys', 60)
+    expect(log).toEqual(['pad on 60', 'pad off 60'])
     await live.close()
   })
 

@@ -24,7 +24,7 @@ function recorder() {
     },
     noteOff: (noteId) => events.push(`off ${noteId}`),
   }
-  return { events, router: new NoteRouter(sink) }
+  return { events, sink, router: new NoteRouter(sink) }
 }
 
 describe('snapToScale', () => {
@@ -369,6 +369,91 @@ describe('NoteRouter with a sustain pedal', () => {
     router.pedal('midi', false)
     // The old instrument let go of its notes itself: nothing is ended twice.
     expect(events).toEqual(['on 60 0.5'])
+  })
+})
+
+describe('NoteRouter told late that the instrument was swapped', () => {
+  /** A sink that says which instrument plays, as the page's does: the engine swaps it before the page hears. */
+  function named() {
+    const state = { instrument: 'first' as string | null }
+    const made = recorder()
+    const router = new NoteRouter({ ...made.sink, instrument: () => state.instrument })
+    return { events: made.events, router, state }
+  }
+
+  it('ends a key that was pressed on the new instrument before the hand-over', () => {
+    const { events, router, state } = named()
+    router.press('keys', 60, null)
+    // The engine swaps, and the first instrument lets go of its notes itself.
+    state.instrument = 'second'
+    router.press('keys', 64, null)
+    router.handOver()
+    router.release('keys', 64)
+    expect(events).toEqual(['on 60 key', 'on 64 key', 'off 64'])
+    // The key held across the swap has nothing left to end.
+    router.release('keys', 60)
+    expect(events).toHaveLength(3)
+  })
+
+  it('starts what the latch and the app hold when it is told, once each, whatever came through before', () => {
+    const { events, router, state } = named()
+    router.latch = true
+    router.press('keys', 48, null)
+    router.start(55, 0.4)
+    events.length = 0
+    state.instrument = 'second'
+    // A chord's next note comes before the page has heard of the swap.
+    router.start(57, 0.4)
+    expect(events).toEqual(['on 57 key*0.4'])
+    router.handOver()
+    expect(events).toEqual(['on 57 key*0.4', 'on 48 key', 'on 55 key*0.4'])
+    router.handOver()
+    expect(events).toHaveLength(3)
+    router.stop(55)
+    router.stop(57)
+    router.latch = false
+    expect(events.slice(3)).toEqual(['off 55', 'off 57', 'off 48'])
+  })
+
+  it('does not start or end on the new instrument a note that ended before it was told', () => {
+    const { events, router, state } = named()
+    router.press('midi', 60, 0.5)
+    router.latch = true
+    router.press('keys', 50, null)
+    router.start(55, 0.4)
+    events.length = 0
+    state.instrument = 'second'
+    // The chord's note ends, the held key comes up and the latched note is let go.
+    router.stop(55)
+    router.release('midi', 60)
+    router.press('keys', 50, null)
+    router.handOver()
+    expect(events).toEqual([])
+    expect(router.latched).toEqual([])
+  })
+
+  it('leaves a key its note when the app ends the same note it never started on the new instrument', () => {
+    const { events, router, state } = named()
+    router.start(55, 0.4)
+    events.length = 0
+    state.instrument = 'second'
+    router.press('keys', 55, null)
+    router.stop(55)
+    router.handOver()
+    expect(events).toEqual(['on 55 key'])
+    router.release('keys', 55)
+    expect(events).toEqual(['on 55 key', 'off 55'])
+  })
+
+  it('hands over when it is told, where no note has been through since the swap', () => {
+    const { events, router, state } = named()
+    router.latch = true
+    router.press('keys', 48, null)
+    events.length = 0
+    state.instrument = 'second'
+    router.handOver()
+    router.handOver()
+    expect(events).toEqual(['on 48 key'])
   })
 })
 

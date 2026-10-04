@@ -274,6 +274,17 @@ describe('CommandPalette', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
+  it('finds nothing, and Enter does nothing, for a mark typed alone', () => {
+    const run = vi.fn()
+    const { onClose } = open(commands(run))
+    type('?')
+    expect(rows()).toEqual([])
+    expect(screen.getByTestId('command-palette-foot').textContent).toBe('Nothing by that name.')
+    press('Enter')
+    expect(run).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
   it('closes on Esc and on a press of the page behind, and not on a press inside', () => {
     const { onClose } = open()
     fireEvent.mouseDown(screen.getByTestId('command-palette'))
@@ -390,6 +401,25 @@ describe('CommandPalette with a way to the agent', () => {
     expect(undescribedControls(container)).toEqual([])
     press('Enter')
     expect(send.mock.calls).toEqual([['make everything darker']])
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('hands over typing that holds no word a command could be named by, and does no command for it', () => {
+    const send = vi.fn()
+    const run = vi.fn()
+    const { onClose } = openWith({ held: null, send }, commands(run))
+    // A mark alone, and a sentence in another script: neither is nothing typed.
+    for (const words of ['?', 'сделай всё тише']) {
+      type(words)
+      expect(rows().map((row) => row.dataset.kind), words).toEqual(['ask'])
+      expect(lit(), words).toEqual([askRow()])
+      expect(screen.getByTestId('command-palette-foot').textContent, words).toBe(
+        'No command by that name. Enter hands the words to the agent.',
+      )
+    }
+    press('Enter')
+    expect(run).not.toHaveBeenCalled()
+    expect(send.mock.calls).toEqual([['сделай всё тише']])
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 

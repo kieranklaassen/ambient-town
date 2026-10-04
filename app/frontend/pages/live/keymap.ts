@@ -710,7 +710,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   // The sheet is the app's own: Mod+/ is free in Live and in the browsers. On
   // the layouts that type "/" shifted, shift comes with the key; by place it
   // must be bare, or Mod+Shift+/ would take the sheet from "?" on a US board.
-  if (mod && !event.altKey && (event.key === '/' || (event.code === 'Slash' && !event.shiftKey))) {
+  // Many layouts have the minus at that place, and Mod+- is the browser's zoom: it stays the browser's.
+  if (mod && !event.altKey && (event.key === '/' || (event.code === 'Slash' && !event.shiftKey && event.key !== '-'))) {
     return 'overlay.shortcuts'
   }
 

@@ -809,6 +809,32 @@ describe('update_sound', () => {
     expect(engine.sample(FIRST)).toBe(sample)
   })
 
+  it('does not bring back a sound that was deleted while its new version rendered', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'create_sound', TWO_SINES)
+    // The render of the new version is held until the sound has been deleted.
+    let rendering!: () => void
+    const reached = new Promise<void>((resolve) => (rendering = resolve))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    host.renderMade = () => {
+      rendering()
+      return held.then(() => tone(1, 220))
+    }
+    const updating = runTool(host, 'update_sound', { soundId: FIRST, name: 'A fifth' }, 'script')
+    await reached
+    await ok(host, 'delete_sound', { soundId: FIRST })
+    engine.forgetSample(FIRST)
+    release()
+
+    const outcome = await updating
+    expect(host.made.snapshot.sounds.map((sound) => sound.name)).toEqual([])
+    expect(engine.sample(FIRST)).toBeUndefined()
+    expect(outcome.ok ? 'kept' : outcome.error).toBe(
+      '"A fifth" was deleted while it rendered, so nothing was kept.',
+    )
+  })
+
   it('refuses a sound that has no recipe: a factory sound, an upload, one there is not', async () => {
     const { host } = await audioHost()
     for (const soundId of [FACTORY_SAMPLES[0].id, RAIN.id, FIRST]) {
@@ -851,6 +877,46 @@ describe('update_sound', () => {
     // Down the line is fine: the third may as well be made from the first.
     await ok(host, 'update_sound', { soundId: third.soundId, sourceSoundId: first.soundId })
     expect(host.made.sound(third.soundId)?.source).toBe(first.soundId)
+  })
+
+  it('keeps no sound whose source was deleted while it rendered', async () => {
+    const { host, engine } = await audioHost()
+    const first = await ok(host, 'create_sound', TWO_SINES)
+    // The render of a sound made from the first is held until the first has been deleted.
+    let rendering!: () => void
+    const reached = new Promise<void>((resolve) => (rendering = resolve))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    host.renderMade = () => {
+      rendering()
+      return held.then(() => tone(2, 220))
+    }
+    const making = runTool(
+      host,
+      'create_sound',
+      {
+        name: 'Echoed sines',
+        durationSec: 2,
+        effects: [{ deviceId: 'tape-echo', preset: 'Three heads' }],
+        sourceSoundId: first.soundId,
+      },
+      'script',
+    )
+    await reached
+    // Nothing is made from it yet, so it can go.
+    await ok(host, 'delete_sound', { soundId: first.soundId })
+    engine.forgetSample(first.soundId)
+    release()
+
+    const outcome = await making
+    // Kept, it would be a sound made from one that is not there: it could never be rendered again.
+    expect(host.made.snapshot.sounds.filter((sound) => sound.source !== null && !host.made.sound(sound.source))).toEqual([])
+    expect(outcome.ok ? 'kept' : outcome.error).toBe(
+      'What "Echoed sines" is made from was deleted or closed while it rendered, so nothing was kept.',
+    )
+    expect(host.made.snapshot.sounds).toEqual([])
+    // The id it had taken is the next sound's.
+    expect(host.made.nextSampleId()).toBe(FIRST + 1)
   })
 })
 

@@ -2266,6 +2266,15 @@ describe('The mix', () => {
     expect(strip('mic').classList.contains('al-strip--off')).toBe(false)
   })
 
+  it('names the Keys strip after a plug-in that is not here, as the instrument’s panel does', async () => {
+    const { live } = await buildEngine()
+    // An arrangement can name a plug-in this machine does not have: the registry keeps its name.
+    const gone = missingNativeDescriptor('native:VST3-Gone-1-2', 'Gone')
+    if (!live.engine.devices.has(gone.id)) live.engine.devices.register(gone)
+    render(<Strip live={live} view="mix" instrumentId={gone.id} />)
+    expect(text('keys', 'note')).toBe('Gone (not available)')
+  })
+
   it('with nothing painted says so in the gap and still shows the keys, the mic and the Master', async () => {
     const { live } = await buildEngine()
     render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} />)

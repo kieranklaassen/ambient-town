@@ -67,6 +67,12 @@ describe('fileSize', () => {
     expect(fileSize(212 * 1024 * 1024)).toBe('212 MB')
     expect(fileSize(1.5 * 1024 * 1024)).toBe('1.5 MB')
   })
+
+  it('writes ten megabytes whole, for a file a hair under ten too', () => {
+    expect(fileSize(9.94 * 1024 * 1024)).toBe('9.9 MB')
+    expect(fileSize(9.97 * 1024 * 1024)).toBe('10 MB')
+    expect(fileSize(10 * 1024 * 1024)).toBe('10 MB')
+  })
 })
 
 describe('publishedOn', () => {

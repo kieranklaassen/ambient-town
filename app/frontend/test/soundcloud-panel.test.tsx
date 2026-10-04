@@ -605,6 +605,13 @@ describe('the text', () => {
     expect(field('soundcloud-tags').value).toBe('ambient, tape loop, rain')
   })
 
+  it('cuts a tag that is too long before an emoji, not through the middle of it', async () => {
+    const page = await setup()
+    // The thirtieth unit is the first half of the emoji: sent to the server, half of one is no character.
+    await type('soundcloud-tags', `${'x'.repeat(29)}\u{1F327}\u{1F327}, rain`)
+    expect(page.soundcloud.text.tags).toEqual(['x'.repeat(29), 'rain'])
+  })
+
   it('says who wrote it: the piece, the model, or the owner', async () => {
     const fake = fakeServer()
     const page = await setup({ fake })

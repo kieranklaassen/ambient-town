@@ -311,6 +311,21 @@ describe('strokesUnderErase', () => {
     expect(ids(strokesUnderErase(field, 0, 9.99, 12.01))).toEqual(['a', 'c'])
   })
 
+  it('does not take a stroke that lies only a hair into the span: beats in seconds leave float dust', () => {
+    // At 100 bpm a beat is 0.6 s, and no two sums of beats need agree to the last digit.
+    const beat = 0.6
+    // Painted over beats 3 to 18, a stroke ends at 10.8 s; beat 18 is 10.799999999999999.
+    const before = stroke({ id: 'before', startSec: 3 * beat, durationSec: 18 * beat - 3 * beat })
+    expect(before.startSec + before.durationSec).toBeGreaterThan(18 * beat)
+    expect(strokesUnderErase([before], 0, 18 * beat, 20 * beat)).toEqual([])
+    // A copy laid right after a stroke over beats 7 to 21 starts at 12.599999999999998; beat 21 is 12.6.
+    const after = stroke({ id: 'after', startSec: 7 * beat + (21 * beat - 7 * beat) })
+    expect(after.startSec).toBeLessThan(21 * beat)
+    expect(strokesUnderErase([after], 0, 19 * beat, 21 * beat)).toEqual([])
+    // A hundredth of a second into either is paint to take.
+    expect(ids(strokesUnderErase([before, after], 0, 18 * beat - 0.01, 21 * beat + 0.01))).toEqual(['before', 'after'])
+  })
+
   it('takes a tall stroke from any of its rows', () => {
     const tall = stroke({ id: 'tall', row: 1, rows: 4 })
     for (const row of [1, 2, 3, 4]) expect(ids(strokesUnderErase([tall], row, 5, 6))).toEqual(['tall'])

@@ -52,7 +52,7 @@ export async function generateAndKeep(host: AgentHost, args: GenerateArguments) 
   }
   const from = current?.generated
   const lock = host.arrangement.snapshot.key
-  const sampleId = current?.sampleId ?? host.made.nextSampleId()
+  const sampleId = current?.sampleId ?? host.made.claimSampleId()
   const key = pieceKey(lock)
   // A chord that is asked for is taken as asked; the one a replaced sound sat on is kept by number.
   const kept = args.chord === undefined ? from?.degree : undefined

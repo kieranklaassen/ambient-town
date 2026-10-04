@@ -467,6 +467,14 @@ describe('resolveShortcutAction', () => {
     )
   })
 
+  it('leaves Mod+- to the browser on a layout that has the minus where the slash is on a US board', () => {
+    // German, the Nordic ones, Italian, Spanish: the key right of the full stop types "-", and Mod with it zooms the page out.
+    expect(resolveShortcutAction(event({ key: '-', code: 'Slash', ctrlKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '-', code: 'Slash', metaKey: true }))).toBeNull()
+    // A key there that the browser has no use for still opens the sheet by its place.
+    expect(resolveShortcutAction(event({ key: '.', code: 'Slash', ctrlKey: true }))).toBe('overlay.shortcuts')
+  })
+
   it('suppresses shortcuts while typing except Escape', () => {
     expect(resolveShortcutAction(event({ key: ' ', code: 'Space', typing: true }))).toBeNull()
     expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL', typing: true }))).toBeNull()

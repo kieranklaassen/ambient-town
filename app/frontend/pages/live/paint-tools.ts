@@ -4,6 +4,7 @@
 import { automationPositions } from '@kieranklaassen/live-mix/react'
 
 import { dragCopyLabel, dragSketchLabel } from './keymap'
+import { TOUCH_SLACK_SEC } from './timeline-clips'
 import {
   LOOP_LENGTH_SEC,
   ROW_PX,
@@ -242,7 +243,8 @@ export function automationNodeAt(
 
 /**
  * Strokes an erase drag on `row` between two seconds takes paint from; a
- * scratch covers `rows` of them from there down.
+ * scratch covers `rows` of them from there down. One the span only touches is
+ * not among them, a hair into it or not.
  */
 export function strokesUnderErase(
   regions: readonly SampleRegion[],
@@ -257,7 +259,7 @@ export function strokesUnderErase(
     (region) =>
       row + rows > region.row &&
       row < region.row + region.rows &&
-      region.startSec < to &&
-      region.startSec + region.durationSec > from,
+      region.startSec < to - TOUCH_SLACK_SEC &&
+      region.startSec + region.durationSec > from + TOUCH_SLACK_SEC,
   )
 }

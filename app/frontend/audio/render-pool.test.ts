@@ -177,6 +177,39 @@ describe('WorkerRenderPool', () => {
     expect((await next).channels[0][0]).toBeCloseTo(0.4)
   })
 
+  it('fails a job that cannot be rendered here either, and still renders the ones that waited behind it', async () => {
+    const workers: FakeWorker[] = []
+    const renders = new WorkerRenderPool(() => {
+      const worker = new FakeWorker()
+      workers.push(worker)
+      return worker
+    }, 1)
+    // A chain run over a sound that is gone: the job carries nothing to run it over.
+    const made: RenderJob = {
+      kind: 'made',
+      recipe: {
+        sampleId: 2_000_000_001,
+        name: 'Washed take',
+        kind: 'pad',
+        description: '',
+        patch: CHAINS[0],
+        notes: [],
+        source: 7,
+        durationSec: 4,
+        skipSec: 0,
+        loopCrossfadeSec: 0,
+        fadeOutSec: 0.1,
+        peakDb: -6,
+      },
+    }
+    const lost = renders.run(made, 48000)
+    const behind = renders.run(job('no-such-sound'), 48000)
+    // The worker is lost on it before any worker has answered, so both are rendered on the calling thread.
+    expect(() => workers[0].onerror?.(new Event('error'))).not.toThrow()
+    await expect(lost).rejects.toThrow('has no sound to run through its effects')
+    await expect(behind).rejects.toThrow('no factory sound')
+  })
+
   it('renders on the calling thread where a worker cannot even be made', async () => {
     const inline: RenderRunner = {
       lanes: 1,
