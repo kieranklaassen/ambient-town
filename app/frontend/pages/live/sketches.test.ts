@@ -201,6 +201,10 @@ describe('drawnSketch', () => {
     traceSketch(back, 4, 280)
     traceSketch(back, 6, 300)
     expect(drawnSketch(back, { startSec: 6, durationSec: 4 })).toMatchObject({ row: 13, rows: 3, levels: [[0, 0.33], [0.5, 1], [1, 0.33]] })
+    // And the same in one move: a pointer seen at 10 s and next at 6 s leaves nothing of where it had been.
+    const fast = traced([[2, 300], [4, 260], [6, 220], [8, 180], [10, 100]])
+    traceSketch(fast, 6, 300)
+    expect(drawnSketch(fast, span)).toMatchObject({ ...span, row: 13, rows: 3, levels: [[0, 0.33], [0.5, 1], [1, 0.33]] })
   })
 
   it('keeps no more points than a level line should have', () => {
