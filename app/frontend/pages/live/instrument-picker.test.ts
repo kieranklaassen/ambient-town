@@ -130,4 +130,70 @@ describe('soundResults', () => {
     expect(presets(recent.own)).toEqual(['Bow · Cello'])
     expect(names(find('', { filter: 'plugins' }).left)).toEqual(['Hosted Synth'])
   })
+
+  describe('where the cursor starts', () => {
+    const CHORD_HARP = instrument('chord-harp', 'Chord Harp', ['Open fifths'])
+    const HARP = instrument('harp', 'Harp', ['Nylon'])
+    const STRINGS = instrument('strings', 'Chamber Strings', ['Slow dark bows', 'Slow swell', 'Fast bows'])
+    const DUST = instrument('dust', 'Dust', ['Slow strings wide', 'Slow strings', 'Grain'])
+    const among = (instruments: PickInstrument[], query: string, over: { filter?: SoundFilter; shownId?: string } = {}) =>
+      soundResults({
+        instruments,
+        query,
+        filter: over.filter ?? null,
+        shownId: over.shownId ?? null,
+        loadedId: 'sine',
+        starred: new Set(),
+        recent: [],
+      })
+
+    it('is the instrument whose name is what was typed, with the rows left in their order', () => {
+      const harp = among([SINE, CHORD_HARP, HARP], ' HARP ')
+      // Both have the word in their name and keep the list's order; the one named so is where the cursor goes.
+      expect(names(harp.left)).toEqual(['Chord Harp', 'Harp', 'Sine'])
+      expect(harp.shown).toBe(HARP)
+      expect(presets(harp.own)).toEqual(['Harp · Nylon'])
+      // Until the name is whole, the first that has what is typed.
+      expect(among([SINE, CHORD_HARP, HARP], 'har').shown).toBe(CHORD_HARP)
+      // A name of several words is the same name however its spaces and capitals were typed.
+      expect(among([SINE, instrument('chords', 'Chord Harp Two', []), CHORD_HARP], 'chord  harp').shown).toBe(CHORD_HARP)
+      // The instrument the person put the cursor on stays shown.
+      expect(among([SINE, CHORD_HARP, HARP], 'harp', { shownId: 'chord-harp' }).shown).toBe(CHORD_HARP)
+    })
+
+    it('is the preset named as typed, where no instrument answers by name', () => {
+      const slow = among([SINE, STRINGS, EMBER, DUST], 'Slow strings')
+      // Chamber Strings leads the column with two presets that have a word each, and has none of that name.
+      expect(names(slow.left.filter((row) => row.match))).toEqual(['Chamber Strings', 'Dust'])
+      expect(slow.shown).toBe(DUST)
+      // The presets keep their order too: the one named so is second, and the cursor starts there.
+      expect(slow.own.map((row) => [row.preset, row.match])).toEqual([
+        ['Slow strings wide', true],
+        ['Slow strings', true],
+        ['Grain', false],
+      ])
+      expect(slow.startAt).toBe(1)
+      expect(presets(slow.others)).toEqual(['Chamber Strings · Slow dark bows', 'Chamber Strings · Slow swell'])
+    })
+
+    it('is the first preset found when none is named as typed, as before', () => {
+      const slow = among([SINE, STRINGS, EMBER, DUST], 'slow')
+      expect(slow.shown).toBe(STRINGS)
+      expect(slow.startAt).toBe(0)
+      // With the cursor put on another instrument, its own preset of that name and no other instrument's.
+      const typed = among([SINE, STRINGS, EMBER, DUST], 'slow strings', { shownId: 'strings' })
+      expect(typed.shown).toBe(STRINGS)
+      expect(typed.startAt).toBe(0)
+      // Nothing typed: the first preset; nothing found: none.
+      expect(among([SINE, STRINGS], '', { shownId: 'strings' }).startAt).toBe(0)
+      expect(among([SINE, STRINGS], 'qqzz').startAt).toBe(-1)
+    })
+
+    it('leaves an instrument found by name ahead of a preset named as typed', () => {
+      // "glass" is in the name of Glass and is no instrument's whole preset name here; a preset called Glass would not take the cursor from it either.
+      const glass = among([SINE, instrument('keys', 'Keys', ['Glass']), GLASS], 'glass')
+      expect(glass.shown).toBe(GLASS)
+      expect(glass.left[0].byName).toBe(true)
+    })
+  })
 })

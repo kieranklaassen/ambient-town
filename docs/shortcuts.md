@@ -10,11 +10,11 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 |---|---|---|
 | Space | Play from the start marker, stop | Play from where the playhead was put; stop and return to it |
 | Shift+Space | Continue from the stop point | Continue, or pause where it is |
-| Home (Fn+← on a Mac laptop) | Insert marker to the beginning | Playhead to the start |
+| Home (Fn+← on a Mac laptop) | Insert marker to the beginning | Playhead to the start. In a browser list that has the keys, Home is the list's: its first row (see ↑ ↓ below) |
 | F9 | Record | Record the live input onto the field, and stop |
 | Mod+Shift+C | Capture MIDI | Keep what was just played: every section drawn on the field becomes a stroke (`docs/keep.md`) |
 | Mod+L | Loop selection | Loop on and off. The brace along the top of the ruler is the loop: lit while it is on, as long as the piece, and its end drags |
-| ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker one step of the snap; with none selected, the playhead. Held, it walks on, step by step |
+| ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker one step of the snap; with none selected, the playhead. Held, it walks on, step by step. In the browser's Effects list, while it has the keys, the two are the list's, as in Live's browser: → opens the picked effect's presets under it, ← folds them away or goes from a preset back to its effect, and a press with nothing to open or fold does nothing. The other three lists have no use for them, so there they still nudge |
 | 0 | Activate or deactivate the selection | Mute or unmute the selected stroke |
 | R | Reverse the selected audio clip | Play the selected stroke backwards, or forwards again |
 | Mod+C | Copy | Copy the selected stroke |
@@ -40,6 +40,8 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | Mod+Alt+L | Show and hide the detail view | Fold the bottom bar down to one row, or open it again |
 | Mod+F | Search in the browser | The cursor goes to the browser's filter |
 | Enter | Load the selected item from the browser | In a browser list that has the keys: a preset goes onto Keys, a chain onto its channel, and a sample is laid as one stroke across the whole piece, from the start to the end, on the first free rows (nothing when none are free) |
+| ↑ ↓, Page Up, Page Down, Home, End | Move through the browser's list: a row, a page, to its first item and its last | In a browser list that has the keys: ↑ and ↓ pick the row above or below, Page Up and Page Down the row a page away (as many rows as the list shows, less one), Home the first row and End the last. The row landed on is picked as a click picks it: heard while Preview is on, and in Samples it becomes the brush. A list of thousands draws its rows as they are reached, and End draws what waited first |
+| ↑ ↓, Page Up, Page Down | Move through a list: a row, a page | In a list open above the bottom bar (the instruments, an effect's presets, Add effect and the swap list): ↑ and ↓ move the cursor a row, Page Up and Page Down a page (as many rows as the list shows, less one), stopping at the first row and the last, wherever in the panel the focus is. Home and End stay the search field's own, for the caret |
 | Mod+, | Preferences | The settings |
 | ? | Show and hide the Info View | The same: the info view in the bottom left corner, which says what the control under the pointer does |
 | F1 to F8 | Track activators of tracks 1 to 8 | Mute or unmute strips 1 to 8 of the mixer, in the order it draws them: each painted sound, then the keys, then the mic |

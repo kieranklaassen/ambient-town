@@ -2,19 +2,25 @@
 //
 // The panel the bottom bar's pickers share (`picker.tsx`), by itself: which
 // keys it takes for the list and the search, and which it leaves to the cell
-// the focus is on.
+// the focus is on; where the focus is while it is open and where it goes when
+// it closes; and what it asks of the list and of the page to stay in place.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useRef } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PlayCell } from '@/pages/live/browser-list'
-import { Chip, PickerPanel } from '@/pages/live/picker'
+import { ActionCell, Chip, PickGroup, PickerPanel, PickerSearch, StarCell, useRowInView } from '@/pages/live/picker'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+})
 
 function open() {
   const onType = vi.fn()
@@ -105,5 +111,306 @@ describe('PickerPanel, a key pressed while a word is being composed in the searc
     expect(onMove).toHaveBeenCalledExactlyOnceWith(1)
     expect(onEnter).toHaveBeenCalledExactlyOnceWith(false)
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+const NAMES = ['Air', 'Bell', 'Coil', 'Dust']
+
+/**
+ * A picker as the bar's are built: a cell that opens it, a search, a chip, a
+ * list that scrolls with a star and a cross on each row, and the action at
+ * the foot, over a bar with a pane above it. The cell `away` stands for what
+ * has the keys elsewhere in the page.
+ */
+function Picker({ on = 'Coil', onMove = () => {} }: { on?: string; onMove?: (delta: number) => void }) {
+  const cellRef = useRef<HTMLButtonElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const [open, setOpen] = useState(false)
+  const [names, setNames] = useState(NAMES)
+  const [away, setAway] = useState(true)
+  const at = names.indexOf(on)
+  const activeId = open && at >= 0 ? `sounds-row-${at}` : undefined
+  useRowInView(activeId, open)
+  return (
+    <div className="shell">
+      <div className="workstation-region" data-testid="field" />
+      <div className="workstation-region" data-testid="bar">
+        {away && <button type="button" data-testid="away" />}
+        <button type="button" data-testid="drop-away" onClick={() => setAway(false)} />
+        <button type="button" ref={cellRef} data-testid="cell" onClick={() => setOpen(!open)}>
+          Sound
+        </button>
+      </div>
+      <PickerPanel
+        open={open}
+        anchorRef={cellRef}
+        onClose={() => setOpen(false)}
+        label="Sounds"
+        id="sounds"
+        width={300}
+        height={200}
+        searchRef={searchRef}
+        onType={() => {}}
+        onMove={onMove}
+        onEnter={() => setOpen(false)}
+        testId="panel"
+      >
+        <PickerSearch
+          inputRef={searchRef}
+          value=""
+          onChange={() => {}}
+          placeholder="Search sounds"
+          label="Search sounds"
+          hint="Type part of a name"
+          shown={names.length}
+          total={names.length}
+          controls="sounds-list"
+          activeId={activeId}
+          testId="search"
+        />
+        <Chip label="All" on onClick={() => {}} title="Every row" testId="chip" />
+        <div id="sounds-list" role="listbox" aria-label="Sounds" data-testid="list">
+          <PickGroup label="Sounds" count={names.length} />
+          {names.map((name, index) => (
+            <div key={name} id={`sounds-row-${index}`} role="option" aria-selected={index === at} data-testid={`row-${name}`}>
+              {name}
+              <button
+                type="button"
+                tabIndex={-1}
+                // As the cross of a row in a list of presets: its press is its own, and the row goes.
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setNames(names.filter((other) => other !== name))
+                }}
+                data-testid={`cross-${name}`}
+              />
+              <StarCell on={false} onToggle={() => {}} name={name} testId={`star-${name}`} />
+            </div>
+          ))}
+        </div>
+        <ActionCell onClick={() => {}} title="Load the sound" testId="action">
+          Load
+        </ActionCell>
+      </PickerPanel>
+    </div>
+  )
+}
+
+/** The picker open, the way a key opens it: the focus stays where it was until the panel takes it. */
+function openPicker(props: Parameters<typeof Picker>[0] = {}) {
+  const view = render(<Picker {...props} />)
+  fireEvent.click(screen.getByTestId('cell'))
+  return view
+}
+
+describe('PickerPanel, Tab from what is no stop of its own', () => {
+  it('goes on from the list to the control after it, and back to the one before it', () => {
+    openPicker()
+    const list = screen.getByTestId('list')
+    // What a browser does that makes a list that scrolls a stop: the key arrives with the list as its target.
+    expect(fireEvent.keyDown(list, { key: 'Tab' })).toBe(false)
+    expect(document.activeElement).toBe(screen.getByTestId('action'))
+    expect(fireEvent.keyDown(list, { key: 'Tab', shiftKey: true })).toBe(false)
+    expect(document.activeElement).toBe(screen.getByTestId('chip'))
+  })
+
+  it('goes on from a star, which the arrows walk past, the same way', () => {
+    openPicker()
+    const star = screen.getByTestId('star-Bell')
+    star.focus()
+    fireEvent.keyDown(star, { key: 'Tab' })
+    expect(document.activeElement).toBe(screen.getByTestId('action'))
+    star.focus()
+    fireEvent.keyDown(star, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(screen.getByTestId('chip'))
+  })
+
+  it('comes round to the other end where no control is left that way', () => {
+    openPicker()
+    const panel = screen.getByTestId('panel')
+    // After the last control, and before the first: the panel's own ground.
+    const foot = panel.appendChild(document.createElement('p'))
+    fireEvent.keyDown(foot, { key: 'Tab' })
+    expect(document.activeElement).toBe(screen.getByTestId('search'))
+    fireEvent.keyDown(foot, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(screen.getByTestId('action'))
+    const head = panel.insertBefore(document.createElement('p'), panel.firstChild)
+    fireEvent.keyDown(head, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(screen.getByTestId('action'))
+    fireEvent.keyDown(head, { key: 'Tab' })
+    expect(document.activeElement).toBe(screen.getByTestId('search'))
+    head.remove()
+    foot.remove()
+  })
+})
+
+describe('PickerPanel, the focus while it is open', () => {
+  it('comes back to the search when the row that held it is taken out by a press of its own', () => {
+    openPicker()
+    const cross = screen.getByTestId('cross-Bell')
+    cross.focus()
+    fireEvent.click(cross)
+    expect(screen.queryByTestId('row-Bell')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByTestId('search'))
+    // The next key is the panel's again.
+    expect(screen.getByTestId('panel').contains(document.activeElement)).toBe(true)
+  })
+
+  it('comes back to the search when a press leaves it on nothing', async () => {
+    openPicker()
+    const search = screen.getByTestId('search')
+    expect(document.activeElement).toBe(search)
+    // A press on what cannot take the focus: the field loses it and nothing gets it.
+    act(() => search.blur())
+    expect(document.activeElement).toBe(document.body)
+    await waitFor(() => expect(document.activeElement).toBe(search))
+  })
+
+  it('stays on a control elsewhere that it went to on purpose', async () => {
+    openPicker()
+    const away = screen.getByTestId('away')
+    act(() => away.focus())
+    // The panel is drawn again with the focus elsewhere.
+    fireEvent.click(screen.getByTestId('cross-Air'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(document.activeElement).toBe(away)
+  })
+
+  it('is not pulled back by a press outside, which closes the panel', async () => {
+    openPicker()
+    // The press: the panel closes, then the field's focus goes to the page's own ground.
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByTestId('panel')).toBeNull()
+    act(() => (document.activeElement as HTMLElement).blur())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(document.activeElement).toBe(document.body)
+  })
+})
+
+describe('PickerPanel, the focus when it closes', () => {
+  it('goes back on Escape to what had it when a key opened the panel from there', () => {
+    render(<Picker />)
+    const away = screen.getByTestId('away')
+    away.focus()
+    fireEvent.click(screen.getByTestId('cell'))
+    expect(document.activeElement).toBe(screen.getByTestId('search'))
+    fireEvent.keyDown(screen.getByTestId('search'), { key: 'Escape' })
+    expect(screen.queryByTestId('panel')).toBeNull()
+    expect(document.activeElement).toBe(away)
+  })
+
+  it('goes back there too when a pick closes the panel', () => {
+    render(<Picker />)
+    const away = screen.getByTestId('away')
+    away.focus()
+    fireEvent.click(screen.getByTestId('cell'))
+    fireEvent.keyDown(screen.getByTestId('search'), { key: 'Enter' })
+    expect(screen.queryByTestId('panel')).toBeNull()
+    expect(document.activeElement).toBe(away)
+  })
+
+  it('goes to the cell when what had it is gone, and when the cell had it', () => {
+    render(<Picker />)
+    const cell = screen.getByTestId('cell')
+    screen.getByTestId('away').focus()
+    fireEvent.click(cell)
+    fireEvent.click(screen.getByTestId('drop-away'))
+    fireEvent.keyDown(screen.getByTestId('search'), { key: 'Escape' })
+    expect(document.activeElement).toBe(cell)
+    // Pressed, the cell has the focus as the panel opens.
+    cell.focus()
+    fireEvent.click(cell)
+    fireEvent.keyDown(screen.getByTestId('search'), { key: 'Escape' })
+    expect(document.activeElement).toBe(cell)
+  })
+})
+
+describe('PickerPanel, the row the cursor is on', () => {
+  it('is brought into view as the panel is first shown', () => {
+    const shown: Element[] = []
+    // jsdom has none: this is what the list is asked for.
+    ;(Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = function (this: Element) {
+      shown.push(this)
+    }
+    openPicker({ on: 'Dust' })
+    expect(shown).toEqual([screen.getByTestId('row-Dust')])
+  })
+
+  it('moves a page of rows on PageDown and PageUp, wherever in the panel the focus is', () => {
+    const onMove = vi.fn()
+    openPicker({ onMove })
+    // Nothing is laid out here: a page is ten rows.
+    expect(fireEvent.keyDown(screen.getByTestId('search'), { key: 'PageDown' })).toBe(false)
+    expect(onMove).toHaveBeenLastCalledWith(10)
+    expect(fireEvent.keyDown(screen.getByTestId('chip'), { key: 'PageUp' })).toBe(false)
+    expect(onMove).toHaveBeenLastCalledWith(-10)
+    // A list 140 high with rows of 20 shows seven, the pinned head over one of them: a page is the six that are seen.
+    Object.defineProperty(screen.getByTestId('list'), 'clientHeight', { value: 140 })
+    Object.defineProperty(screen.getByTestId('row-Coil'), 'offsetHeight', { value: 20 })
+    fireEvent.keyDown(screen.getByTestId('action'), { key: 'PageDown' })
+    expect(onMove).toHaveBeenLastCalledWith(6)
+    // Home and End are the search field's own: the caret.
+    expect(fireEvent.keyDown(screen.getByTestId('search'), { key: 'Home' })).toBe(true)
+    expect(fireEvent.keyDown(screen.getByTestId('search'), { key: 'End' })).toBe(true)
+    expect(onMove).toHaveBeenCalledTimes(3)
+  })
+
+  it('moves one row a page in a list too short for two rows, not the ten of a list that cannot be measured', () => {
+    const onMove = vi.fn()
+    openPicker({ onMove })
+    // A list 30 high with rows of 20 shows one row whole.
+    Object.defineProperty(screen.getByTestId('list'), 'clientHeight', { value: 30 })
+    Object.defineProperty(screen.getByTestId('row-Coil'), 'offsetHeight', { value: 20 })
+    fireEvent.keyDown(screen.getByTestId('search'), { key: 'PageDown' })
+    expect(onMove).toHaveBeenLastCalledWith(1)
+    fireEvent.keyDown(screen.getByTestId('search'), { key: 'PageUp' })
+    expect(onMove).toHaveBeenLastCalledWith(-1)
+  })
+})
+
+describe('PickGroup, the head that stays at the top of its list', () => {
+  it('says that it stays there, so its list keeps a row brought into view below it, not under it', () => {
+    openPicker()
+    const list = screen.getByTestId('list')
+    const head = list.querySelector<HTMLElement>('.sticky')!
+    // The head is one row high and at the top; the mark is what the stylesheet gives a list room at its top for.
+    expect(head.className.split(/\s+/)).toEqual(expect.arrayContaining(['sticky', 'top-0', 'h-5']))
+    expect(head.hasAttribute('data-pinned-head')).toBe(true)
+    expect(list.querySelectorAll('[role="option"]')).toHaveLength(NAMES.length)
+  })
+})
+
+describe('PickerPanel, its place', () => {
+  it('follows the bar when the panes are laid out again after the window changed size', () => {
+    const watched: Element[] = []
+    let laidOut: () => void = () => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          laidOut = callback
+        }
+        observe(element: Element) {
+          watched.push(element)
+        }
+        disconnect() {}
+      },
+    )
+    // A window the panel has room in.
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1440)
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(900)
+    openPicker()
+    const bar = screen.getByTestId('bar')
+    const top = () => screen.getByTestId('panel').style.top
+    const rect = (y: number) => () => ({ top: y, bottom: y + 140, left: 0, right: 800, width: 800, height: 140, x: 0, y }) as DOMRect
+    // The bar keeps its size and moves when a pane over it changes its own: that pane is watched with it.
+    expect(watched).toContain(bar)
+    expect(watched).toContain(screen.getByTestId('field'))
+    bar.getBoundingClientRect = rect(500)
+    act(() => laidOut())
+    expect(top()).toBe('300px')
+    bar.getBoundingClientRect = rect(420)
+    act(() => laidOut())
+    expect(top()).toBe('220px')
   })
 })

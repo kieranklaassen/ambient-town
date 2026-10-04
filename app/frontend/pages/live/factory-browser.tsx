@@ -210,13 +210,15 @@ export function PresetBrowser({
   const keys = channelLabel('instrument')
   const packPresets = usePackPresets()
   const [pack, setPack] = useState<PackChoice>(storedPackChoice)
-  const [packsFailed, setPacksFailed] = useState(false)
+  // What a fetch that failed leaves to do: a press fetches again, or only a reload does.
+  const [packsFailed, setPacksFailed] = useState<false | 'press' | 'reload'>(false)
   // The packs are fetched when the page is up (index.tsx); a list that opens before that, or after a fetch that failed, asks again.
-  const fetchPacks = () => {
+  // A browser that failed to load a script once fails the same one again without asking the network, so a press made with the page online that fetched nothing leaves the reload.
+  const fetchPacks = (pressed = false) => {
     setPacksFailed(false)
-    loadPacks().catch(() => setPacksFailed(true))
+    loadPacks().catch(() => setPacksFailed(pressed && navigator.onLine !== false ? 'reload' : 'press'))
   }
-  useEffect(fetchPacks, [])
+  useEffect(() => fetchPacks(), [])
   const choosePack = (choice: PackChoice) => {
     setPack(choice)
     try {
@@ -322,19 +324,31 @@ export function PresetBrowser({
             </p>
           )}
           {packsWaiting && pack !== FACTORY_ONLY && (
-            <p className="flex h-5 items-center border-t border-al-line text-[10px] text-al-dim" data-testid="preset-packs-waiting">
-              {packsFailed ? (
+            // The words of a fetch that failed are what says how it is mended, so where the pane is too narrow for them on one row they take a second.
+            <p className="flex min-h-5 items-center border-t border-al-line text-[10px] text-al-dim" data-testid="preset-packs-waiting">
+              {packsFailed === 'reload' ? (
+                <span
+                  className="px-1.5 leading-5"
+                  data-testid="preset-packs-reload"
+                  {...infoProps(
+                    'Reload for the packs',
+                    'The presets of the packs did not arrive, and a press did not fetch them: a browser that failed to load them once does not ask again until the page is loaded anew. Reload the page to fetch them. The factory presets are here meanwhile.',
+                  )}
+                >
+                  The packs did not arrive. Reload the page to fetch them.
+                </span>
+              ) : packsFailed ? (
                 <button
                   type="button"
-                  onClick={fetchPacks}
-                  className="al-cell h-full min-w-0 flex-1 justify-start border-r-0 px-1.5 text-left"
+                  onClick={() => fetchPacks(true)}
+                  className="al-cell min-w-0 flex-1 justify-start self-stretch border-r-0 px-1.5 text-left whitespace-normal"
                   data-testid="preset-packs-retry"
                   {...infoProps(
                     'Fetch the packs',
                     'The presets of the packs did not arrive, as when the page is offline. A press fetches them again. The factory presets are here meanwhile.',
                   )}
                 >
-                  <span className="truncate">The packs did not arrive. Press to fetch them again.</span>
+                  <span className="-mt-px leading-5">The packs did not arrive. Press to fetch them again.</span>
                 </button>
               ) : (
                 <span

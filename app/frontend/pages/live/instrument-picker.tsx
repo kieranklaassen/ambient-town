@@ -17,7 +17,7 @@ import {
   stepPreset,
 } from './instrument-presets'
 import { RECENT_LIMIT, deviceKey, presetKey } from './pick-prefs'
-import { matchRanges, searchRows, searchScore } from './pick-search'
+import { matchRanges, queryWords, searchRows, searchScore } from './pick-search'
 import {
   ActionCell,
   ChevronDown,
@@ -119,6 +119,12 @@ export interface SoundResults {
   /** The shown instrument's presets, and what the search found in the others. */
   own: PresetRow[]
   others: PresetRow[]
+  /**
+   * The preset the cursor starts on, counted through `own` and on into
+   * `others`: one of the shown instrument named as typed, else the first the
+   * search found; -1 when there is none.
+   */
+  startAt: number
   /** How many instruments and presets the search and the filter leave, and how many there are. */
   instrumentCount: number
   presetCount: number
@@ -131,6 +137,11 @@ function presetFound(instrument: PickInstrument, preset: string, query: string):
     searchScore({ name: preset, more: [instrument.name] }, query) !== null &&
     matchRanges(preset, query).length > 0
   )
+}
+
+/** A name is what was typed, word for word, whatever the capitals and however the spaces were typed. */
+function namedAsTyped(name: string, query: string): boolean {
+  return queryWords(name).join(' ') === queryWords(query).join(' ')
 }
 
 /**
@@ -181,7 +192,16 @@ export function soundResults({
       a.index - b.index,
   )
 
-  const shown = left.find((row) => row.instrument.id === shownId)?.instrument ?? left[0]?.instrument ?? null
+  // The rows keep their order, and the cursor starts on the one named as typed: an instrument found by
+  // name, else, where none was, the first instrument that has a preset of that name.
+  const start =
+    searching && left[0]?.match
+      ? left[0].byName
+        ? left.find((row) => row.byName && namedAsTyped(row.instrument.name, query))
+        : left.find((row) => row.found > 0 && foundIn(row.instrument).some((preset) => namedAsTyped(preset, query)))
+      : undefined
+  const shown =
+    left.find((row) => row.instrument.id === shownId)?.instrument ?? (start ?? left[0])?.instrument ?? null
   const own: PresetRow[] = shown
     ? presetsOf(shown).map((preset) => ({
         instrument: shown,
@@ -191,6 +211,7 @@ export function soundResults({
     : []
   // What the search found leads; the rest of the instrument's presets follow in their own order.
   own.sort((a, b) => Number(b.match) - Number(a.match))
+  const namedAt = own.findIndex((row) => row.match && namedAsTyped(row.preset, query))
   const others: PresetRow[] =
     searching || keeps
       ? listed
@@ -209,6 +230,7 @@ export function soundResults({
     shown,
     own,
     others,
+    startAt: namedAt >= 0 ? namedAt : [...own, ...others].findIndex((row) => row.match),
     // Under Starred and Recent an instrument that is only there for a preset of its own is not counted.
     instrumentCount: rows.filter(
       (row) => (!searching || row.byName) && (!keeps || kept.has(deviceKey(row.instrument.id))),
@@ -510,12 +532,10 @@ function LoadedBlock({
   const { left, shown, own, others } = results
   const right = [...own, ...others]
   const leftAt = Math.max(0, left.findIndex((row) => row.instrument === shown))
-  // The cursor starts on the first preset the search found.
+  // The cursor starts on the preset named as typed, else on the first the search found.
   const rightAt = Math.max(
     0,
-    presetCursor === null
-      ? right.findIndex((row) => row.match)
-      : right.findIndex((row) => presetRowKey(row) === presetCursor),
+    presetCursor === null ? results.startAt : right.findIndex((row) => presetRowKey(row) === presetCursor),
   )
   const onPresets = pane === 'right' && right.length > 0
   const target = onPresets ? right[rightAt] : null
@@ -560,7 +580,8 @@ function LoadedBlock({
 
   function search(value: string) {
     setQuery(value)
-    // A new search starts at its best answer: an instrument found by name, else the first preset found.
+    // A new search starts at its best answer: an instrument found by name, else a preset found, and of
+    // either the one named as typed before the first that only has the words.
     const next = soundResults({ instruments, query: value, filter, shownId: null, loadedId: device.id, starred, recent })
     // One that finds nothing has no answer to start at: the cursor goes back
     // to what plays, as when the picker opens, and Return there loads nothing.
@@ -794,7 +815,7 @@ function LoadedBlock({
           testId="sound-search"
           info={infoProps(
             'Search',
-            'Finds instruments and presets by name as you type, both at once, and lights the letters it found. The cursor goes to the best match: an instrument found by name, else the first preset found. Up and Down move it, Left and Right change column, Return loads.',
+            'Finds instruments and presets by name as you type, both at once, and lights the letters it found. The cursor goes to the best match: an instrument found by name, else a preset, in each case one named just as typed before the others. Up and Down move it, Left and Right change column, Return loads.',
           )}
           countInfo={infoProps(
             'Count',
@@ -843,6 +864,8 @@ function LoadedBlock({
             aria-label="Instrument"
             className="al-pick__list w-[220px] shrink-0 border-r border-al-border @max-[479px]:w-[150px]"
             data-testid="instrument-list"
+            // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
+            tabIndex={-1}
             data-warm-list=""
             {...infoProps(
               'Instruments',
@@ -973,6 +996,8 @@ function LoadedBlock({
             aria-label="Preset"
             className="al-pick__list min-w-0 flex-1"
             data-testid="preset-list"
+            // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
+            tabIndex={-1}
             data-warm-list=""
             {...infoProps(
               'Presets',

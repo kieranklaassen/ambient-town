@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CHAINS, PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { presetKey } from '@/pages/live/pick-prefs'
 import { readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
 import { SNAP_SEC, createSampleRegion } from '@/pages/live/timeline-model'
@@ -11,6 +12,7 @@ import type { AgentKeyStatus } from '../desktop'
 import { agentGuide } from '../guide'
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
+import { createAudioTestHost, registerStandIn } from '../testing-engine'
 import { agentTool } from './index'
 import { START_AUDIO_TIMEOUT_MS } from './session'
 import { AUDIO_HELD, AUDIO_OFF } from './shared'
@@ -711,6 +713,54 @@ describe('get_picks and set_starred', () => {
     const host = createTestHost()
     host.picks.setStarred('sample:99', true)
     expect((await call(host, 'set_starred', { key: 'sample:99', on: false })).starred).toEqual([])
+  })
+
+  it('star a preset the person saved for an effect, under the key its row has', async () => {
+    const host = createTestHost()
+    host.made.saveEffectPreset({ name: 'Page one', deviceId: 'tape-echo', deviceVersion: 1, params: { mix: 0.4 } })
+    const key = presetKey('tape-echo', 'Page one')
+    expect(key).toBe('preset:tape-echo:Page one')
+    expect((await call(host, 'set_starred', { key, on: true })).starred).toEqual([key])
+    expect((await call(host, 'set_starred', { key, on: false })).starred).toEqual([])
+    // It is a preset of that effect and of no other.
+    expect(await refusal(host, 'set_starred', { key: 'preset:chorus:Page one', on: true })).toBe(
+      '"preset:chorus:Page one" names no preset of a device. See get_device for a device\'s presets.',
+    )
+    // Once it is deleted there is nothing left to star.
+    host.made.removeEffectPreset('tape-echo', 'Page one')
+    expect(await refusal(host, 'set_starred', { key, on: true })).toMatch(/names no preset of a device/)
+  })
+
+  it('refuse a preset by a name every object answers to, which no device has', async () => {
+    const host = createTestHost()
+    for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+      expect(await refusal(host, 'set_starred', { key: `preset:tape-echo:${name}`, on: true }), name).toBe(
+        `"preset:tape-echo:${name}" names no preset of a device. See get_device for a device's presets.`,
+      )
+    }
+    expect(await call(host, 'get_picks')).toEqual({ starred: [], recent: [] })
+  })
+
+  it('star a preset of a hosted plug-in, whose id has colons of its own: one it came with and one saved for it', async () => {
+    const { host, engine, context } = await createAudioTestHost()
+    const plugin = 'native:test:Far Room'
+    registerStandIn(engine, context, {
+      id: plugin,
+      name: 'Far Room',
+      kind: 'native',
+      category: 'plugin',
+      description: 'A plug-in the host found.',
+      version: 1,
+      params: { mix: { min: 0, max: 1, default: 0.5 } },
+      presets: { Big: { mix: 0.8 } },
+    })
+    host.made.saveEffectPreset({ name: 'My hall', deviceId: plugin, deviceVersion: 1, params: { mix: 0.3 } })
+    const keys = [presetKey(plugin, 'Big'), presetKey(plugin, 'My hall')]
+    for (const key of keys) await call(host, 'set_starred', { key, on: true })
+    expect((await call(host, 'get_picks')).starred).toEqual(keys)
+    expect(await refusal(host, 'set_starred', { key: presetKey(plugin, 'Small'), on: true })).toMatch(
+      /names no preset of a device/,
+    )
   })
 })
 

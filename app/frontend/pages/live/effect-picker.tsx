@@ -964,11 +964,13 @@ function AddEffect({
             // On a panel too narrow for both, the list has the width, and the detail is its name and its action under the list.
             className="al-pick__list w-[320px] shrink-0 border-r border-al-border @max-[479px]:w-auto @max-[479px]:flex-1 @max-[479px]:shrink @max-[479px]:border-r-0"
             data-testid="pick-list"
+            // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
+            tabIndex={-1}
             data-warm-list=""
             {...infoProps(
               'Effects',
               infoText(
-                `Every effect the search and the chips leave, in groups. The cursor marks the row that is shown on the right and that return ${words.does}; the arrow keys move it.`,
+                `Every effect the search and the chips leave, in groups. The cursor marks the row that is shown on the right and that return ${words.does}; the arrow keys move it a row, Page Up and Page Down a page.`,
                 keysLine('↑ / ↓'),
               ),
             )}

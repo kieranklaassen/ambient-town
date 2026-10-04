@@ -667,6 +667,21 @@ describe('PatchBrowser', () => {
     }
   })
 
+  it('leaves Left and Right to the page in a list whose rows hold no rows: there they nudge a stroke', () => {
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    try {
+      const { row } = setup({ previewMode: false })
+      const list = screen.getByTestId('preset-list')
+      fireEvent.click(within(row('glass')).getByTestId('preset-pick'))
+      expect(fireEvent.keyDown(list, { key: 'ArrowRight' })).toBe(true)
+      expect(fireEvent.keyDown(list, { key: 'ArrowLeft' })).toBe(true)
+      expect(page).toHaveBeenCalledTimes(2)
+    } finally {
+      window.removeEventListener('keydown', page)
+    }
+  })
+
   it('loads with Return from the row\u2019s own name too, where a click or Tab leaves the focus', () => {
     const { onLoad, onPreview, row } = setup({ previewMode: false })
     const name = within(row('glass')).getByTestId('preset-pick')
@@ -1072,6 +1087,37 @@ describe('PatchBrowser', () => {
       expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME + 5)
       expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys', 'bank-bell'])
       expect(screen.queryByTestId('preset-rest')).toBeNull()
+    })
+
+    it('goes to the last row there is on End, the rows that waited drawn first, and back to the first on Home', () => {
+      setup({ rows: many(), categories: BROAD })
+      const list = screen.getByTestId('preset-list')
+      const picked = () => screen.getAllByTestId('preset-row').find((item) => item.dataset.picked)?.dataset.patchId
+      expect(fireEvent.keyDown(list, { key: 'End' })).toBe(false)
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME + 5)
+      expect(screen.queryByTestId('preset-rest')).toBeNull()
+      expect(picked()).toBe('bell-1')
+      expect(fireEvent.keyDown(list, { key: 'Home' })).toBe(false)
+      expect(picked()).toBe('pad-0')
+      // A page is ten rows where the list cannot be measured.
+      expect(fireEvent.keyDown(list, { key: 'PageDown' })).toBe(false)
+      expect(picked()).toBe('pad-10')
+      expect(fireEvent.keyDown(list, { key: 'PageUp' })).toBe(false)
+      expect(picked()).toBe('pad-0')
+    })
+
+    it('passes over a folded group on End, and in a search goes to the last match', () => {
+      const { container } = setup({ rows: many(), categories: BROAD })
+      const list = screen.getByTestId('preset-list')
+      const picked = () => screen.getAllByTestId('preset-row').find((item) => item.dataset.picked)?.dataset.patchId
+      fireEvent.click(screen.getByTestId('preset-rest'))
+      fireEvent.click(header(container, 'bank-bell'))
+      fireEvent.keyDown(list, { key: 'End' })
+      expect(picked()).toBe('key-2')
+      fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'pad' } })
+      fireEvent.keyDown(list, { key: 'End' })
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME)
+      expect(picked()).toBe(screen.getAllByTestId('preset-row')[ROWS_AT_A_TIME - 1].dataset.patchId)
     })
 
     it('still shows a folded group that comes right after the rows that are drawn', () => {
