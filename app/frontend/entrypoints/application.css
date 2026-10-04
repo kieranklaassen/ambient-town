@@ -3840,6 +3840,17 @@
   opacity: 0.3;
 }
 
+/* A sound's name in a pad two rows of text tall: a name that does not fit on one line has two, so it is read whole. */
+.al-pad__name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 12px;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
 .al-pad__sub {
   flex: none;
   min-block-size: 10px;
@@ -4088,6 +4099,25 @@
   }
 }
 
+/*
+  Under 1340 px the cues had 36 px for a name (an iPad on its side showed
+  "Synth horn…" and broke "Handpan" in two). The scenes scroll and the dials
+  are read by their fill, so those two give the cues their room.
+*/
+@container hand (1000px <= width < 1340px) {
+  .al-stage > .al-hand__sounds {
+    flex: 1 1 280px;
+  }
+
+  .al-stage > .al-hand__acts {
+    flex: 2.5 1 700px;
+  }
+
+  .al-stage > .al-hand__acts > .al-stage__dials {
+    flex: 2 1 168px;
+  }
+}
+
 .al-stage__scenes {
   overflow-x: auto;
   scrollbar-width: none;
@@ -4132,7 +4162,7 @@
   flex: 5 1 380px;
 }
 
-/* A cue: its kind's icon, and its name on two short lines beside it. */
+/* A cue: its kind's icon, and its name on up to three short lines beside it. */
 .al-hand .al-stage__cue {
   flex: 1 1 60px;
   flex-direction: row;
@@ -4145,12 +4175,12 @@
 .al-stage__cue > .al-hand__name {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   min-inline-size: 0;
   font-size: 10px;
   line-height: 11px;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 /* A cue that was just asked for. */
