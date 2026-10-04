@@ -8,9 +8,11 @@ import {
   AGENT_AUTHOR,
   MASTER_OWNER,
   allDevices,
+  capturePreset,
   createPatchDevice,
   findDevice,
   findStripHost,
+  hasPreset,
   isEditorDevice,
   patchDeviceParams,
   scoreDeviceFromPatch,
@@ -28,6 +30,8 @@ import { PLUGIN_BUFFER_CHOICES, type PluginBuffer } from '@/audio/plugin-host'
 import { HELD_NOTICE, type EffectHost, type LiveEngine } from '@/audio/live-engine'
 import { effectCanPreview, effectPresetPatch } from '@/pages/live/effect-presets'
 import { devicePresetPatch } from '@/pages/live/instrument-presets'
+import { EFFECT_PRESET_NAME_MAX } from '@/pages/live/made-library'
+import { effectPresetNameFault } from '@/pages/live/saved-effect-presets'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 
 import type { AgentHost } from '../host'
@@ -57,6 +61,10 @@ import {
 const EFFECT_INDEX = integer('Which effect: its place in the chain, 0 first (see get_channel).', {
   minimum: 0,
 })
+
+const EFFECT_PRESET = string(
+  "One of the effect's presets by name: its own, or one the person saved for it (see get_device); params overlay it.",
+)
 
 const PARAMS = {
   type: 'object',
@@ -141,6 +149,31 @@ function checkEffect(host: AgentHost, device: PatchDevice): void {
   if (problems.length > 0) {
     fail(`${problems.map((problem) => `${problem.path.replace('effects[0].', '')} ${problem.message}`).join('; ')}. See get_device.`)
   }
+}
+
+/**
+ * An effect as a tool was asked for it, with a preset the person saved for it
+ * turned into what that preset is: its knob values, every knob named, and the
+ * params given beside it on top. A piece then carries the values and never the
+ * name, as it does when the person picks the preset. A name the effect ships
+ * is left to the effect.
+ */
+function withSavedPreset(host: AgentHost, effect: PatchDevice): PatchDevice {
+  if (effect.preset === undefined) return effect
+  const descriptor = describeDevice(host)(effect.deviceId)
+  if (!descriptor || hasPreset(descriptor, effect.preset)) return effect
+  const own = host.made.effectPreset(effect.deviceId, effect.preset)
+  if (!own) return effect
+  const { preset: _name, ...rest } = effect
+  const params = Object.fromEntries(
+    Object.entries(descriptor.params).map(([name, spec]) => [name, own.params[name] ?? spec.default]),
+  )
+  return { ...rest, params: { ...params, ...(effect.params ?? {}) } }
+}
+
+/** The presets the person saved for an effect, by name, for an answer that lists an effect's presets. */
+function savedPresets(host: AgentHost, deviceId: string): Record<string, Readonly<Record<string, number>>> {
+  return Object.fromEntries(host.made.effectPresets(deviceId).map((preset) => [preset.name, preset.params]))
 }
 
 function checkInstrument(host: AgentHost, device: PatchDevice): void {
@@ -365,7 +398,7 @@ export const deviceTools: AgentTool[] = [
     input: object(
       {
         deviceId: string('An effect id (list_devices).'),
-        preset: string("One of that effect's own presets by name (see get_device)."),
+        preset: string("One of that effect's presets by name: its own, or one the person saved (see get_device)."),
       },
       ['deviceId', 'preset'],
     ),
@@ -376,8 +409,11 @@ export const deviceTools: AgentTool[] = [
       if (!descriptor || descriptor.category === 'instrument') {
         fail(`"${args.deviceId}" is not an effect. See list_devices.`)
       }
-      const presets = Object.keys(descriptor.presets ?? {})
-      if (!presets.includes(args.preset)) {
+      // A name the effect has for one of its own is the effect's: it plays what it came with.
+      const shipped = Object.keys(descriptor.presets ?? {}).includes(args.preset)
+      const own = shipped ? undefined : host.made.effectPreset(descriptor.id, args.preset)
+      const presets = [...Object.keys(savedPresets(host, descriptor.id)), ...Object.keys(descriptor.presets ?? {})]
+      if (!own && !shipped) {
         fail(
           presets.length === 0
             ? `${descriptor.name} has no presets of its own.`
@@ -387,7 +423,10 @@ export const deviceTools: AgentTool[] = [
       if (!effectCanPreview(args.deviceId)) {
         fail(`${descriptor.name} cannot be previewed: a preview renders the app's own effects only. Add it and listen there.`)
       }
-      const patch = effectPresetPatch(descriptor, args.preset)
+      // One the person saved is heard by its knob values, under the name it was saved as.
+      const patch = own
+        ? effectPresetPatch(descriptor, own.name, own.params)
+        : effectPresetPatch(descriptor, args.preset)
       host.previewChain(patch)
       await host.settle()
       return { previewing: patch.name }
@@ -397,12 +436,13 @@ export const deviceTools: AgentTool[] = [
     name: 'add_effect',
     title: 'Add an effect',
     description:
-      'Adds an effect to a channel\'s chain: the Add effect cell at the end of a chain and the picker it opens. With preset it starts on one of its own presets, as a preset name pressed in the picker does. It goes last unless index says where; on the master, last is in front of the limiter while that is the last thing there, so the mix stays limited. On the "sound" channel it is on every stroke of that sound; on "master" on everything. Returns the chain as it is now.',
+      'Adds an effect to a channel\'s chain: the Add effect cell at the end of a chain and the picker it opens. With preset it starts on one of its own presets, or on one the person saved for it (get_device, savedPresets), as a preset name pressed in the picker does. It goes last unless index says where; on the master, last is in front of the limiter while that is the last thing there, so the mix stays limited. On the "sound" channel it is on every stroke of that sound; on "master" on everything. Returns the chain as it is now.',
     area: 'devices',
     input: object(
       {
         ...CHANNEL_ARGUMENTS,
         ...PATCH_DEVICE.properties,
+        preset: EFFECT_PRESET,
         index: integer('Where in the chain it goes, 0 first (default: last).', { minimum: 0 }),
       },
       ['channel', 'deviceId'],
@@ -415,13 +455,13 @@ export const deviceTools: AgentTool[] = [
       const engine = needEngine(host)
       const resolved = await resolveChannel(host, args)
       const { target } = resolved
-      const effect: PatchDevice = {
+      const effect = withSavedPreset(host, {
         // An id the effect had before it was renamed adds the effect under the id of today.
         deviceId: currentDeviceId(args.deviceId),
         ...(args.preset !== undefined ? { preset: args.preset } : {}),
         ...(args.params !== undefined ? { params: args.params } : {}),
         ...(args.bypass ? { bypass: true } : {}),
-      }
+      })
       checkEffect(host, effect)
       const count = effectsOf(target).length
       const index = Math.min(args.index ?? count, count)
@@ -460,13 +500,13 @@ export const deviceTools: AgentTool[] = [
     name: 'update_effect',
     title: 'Turn an effect\'s knobs',
     description:
-      "Changes an effect that is on a channel: its parameters, one of its own presets (applied first, params on top), and whether it is bypassed. A preset sets every knob, as the preset cell on the effect, its ‹ › and a row of its list do; get_device lists the presets in the order the cells step through. Give only what should change. Returns the chain as it is now.",
+      "Changes an effect that is on a channel: its parameters, one of its presets (applied first, params on top), and whether it is bypassed. A preset sets every knob, as the preset cell on the effect, its ‹ › and a row of its list do; it is one the effect came with or one the person saved (save_effect_preset). get_device lists both, the saved ones first, as the cells step through them. Give only what should change. Returns the chain as it is now.",
     area: 'devices',
     input: object(
       {
         ...CHANNEL_ARGUMENTS,
         index: EFFECT_INDEX,
-        preset: string("One of the effect's own presets by name (see get_device)."),
+        preset: EFFECT_PRESET,
         params: PARAMS,
         bypass: boolean('Switch the effect off (true) or back on (false) without removing it.'),
       },
@@ -487,12 +527,12 @@ export const deviceTools: AgentTool[] = [
       const engine = needEngine(host)
       const resolved = await resolveChannel(host, args)
       const device = effectAt(resolved.target, args.index)
-      const settings: PatchDevice = { deviceId: device.id, preset: args.preset, params: args.params }
+      const settings = withSavedPreset(host, { deviceId: device.id, preset: args.preset, params: args.params })
       checkEffect(host, settings)
       const values =
-        args.preset !== undefined
+        settings.preset !== undefined
           ? patchDeviceParams(findDeviceDescriptor(host, device.id), settings)
-          : (args.params ?? {})
+          : (settings.params ?? {})
       if (Object.keys(values).length === 0 && args.bypass === undefined) {
         fail('Give params, a preset or bypass.')
       }
@@ -580,13 +620,14 @@ export const deviceTools: AgentTool[] = [
     name: 'replace_effect',
     title: 'Swap an effect for another',
     description:
-      'Puts another effect in the place of one that is on a channel: the swap cell among an effect\'s tools (two arrows), the key Q, and a row of the list they open. The new effect starts as it comes, or with preset on one of its own presets and params on top. The old one goes with its settings and with what was automating it; the rest of the chain stays as it is. One undo step brings it back. Returns the chain as it is now.',
+      'Puts another effect in the place of one that is on a channel: the swap cell among an effect\'s tools (two arrows), the key Q, and a row of the list they open. The new effect starts as it comes, or with preset on one of its own presets (or one the person saved for it) and params on top. The old one goes with its settings and with what was automating it; the rest of the chain stays as it is. One undo step brings it back. Returns the chain as it is now.',
     area: 'devices',
     input: object(
       {
         ...CHANNEL_ARGUMENTS,
         index: EFFECT_INDEX,
         ...PATCH_DEVICE.properties,
+        preset: EFFECT_PRESET,
       },
       ['channel', 'index', 'deviceId'],
     ),
@@ -599,13 +640,13 @@ export const deviceTools: AgentTool[] = [
       const resolved = await resolveChannel(host, args)
       const { target } = resolved
       const old = effectAt(target, args.index)
-      const effect: PatchDevice = {
+      const effect = withSavedPreset(host, {
         // An id the effect had before it was renamed puts the effect in under the id of today.
         deviceId: currentDeviceId(args.deviceId),
         ...(args.preset !== undefined ? { preset: args.preset } : {}),
         ...(args.params !== undefined ? { params: args.params } : {}),
         ...(args.bypass ? { bypass: true } : {}),
-      }
+      })
       checkEffect(host, effect)
       const id = engine.arbiter.deviceIdFor(old)
       if (id !== undefined) {
@@ -636,6 +677,84 @@ export const deviceTools: AgentTool[] = [
         )
       }
       return { replaced: old.id, ...after }
+    },
+  },
+  {
+    name: 'save_effect_preset',
+    title: 'Save an effect preset',
+    description:
+      'Keeps an effect that is on a channel as a preset of the person\'s own: every knob where it stands now, under a name. It is the save cell among an effect\'s tools (an arrow into a tray). The preset is listed with the ones the effect came with: first in the effect\'s preset list under "Yours", in the Add effect picker and under the effect in the browser\'s Effects. It is kept in this browser, not in the piece: a piece that uses it carries the knob values, so it opens the same anywhere. A name the effect has for one of its own presets is refused, since those always load what they came with; the name of a preset saved before puts the new settings in its place. Set the knobs first with update_effect. get_device lists what is saved (savedPresets); add_effect, replace_effect and update_effect take the name as preset.',
+    area: 'devices',
+    input: object(
+      {
+        ...CHANNEL_ARGUMENTS,
+        index: EFFECT_INDEX,
+        name: string('What the preset is called, among the presets of that effect.', { minLength: 1, maxLength: EFFECT_PRESET_NAME_MAX }),
+      },
+      ['channel', 'index', 'name'],
+    ),
+    needsAudio: true,
+    run: async (
+      args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number; index: number; name: string },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const resolved = await resolveChannel(host, args)
+      const device = effectAt(resolved.target, args.index)
+      const descriptor = engine.engine.devices.get(device.id) ?? describeFactoryDevice(device.id)
+      const fault = effectPresetNameFault(descriptor, args.name)
+      if (fault !== null) fail(fault)
+      const before = host.made.effectPreset(device.id, args.name)
+      // Every knob as it stands, under the name it has already where only the case differs.
+      const captured = capturePreset(device, before?.name ?? args.name.trim(), descriptor?.version ?? 1)
+      host.made.saveEffectPreset({
+        name: captured.name,
+        deviceId: device.id,
+        deviceVersion: captured.deviceVersion,
+        params: captured.params,
+      })
+      await host.settle()
+      const kept = host.made.effectPreset(device.id, args.name)!
+      return {
+        deviceId: device.id,
+        name: kept.name,
+        replaced: before !== undefined,
+        params: Object.fromEntries(Object.entries(kept.params).map(([name, value]) => [name, round(value, 4)])),
+        where: `The preset list of ${descriptor?.name ?? device.id}, under Yours; Browser, Effects, under ${descriptor?.name ?? device.id}`,
+        ...(host.made.saved ? {} : { notKept: 'This browser is not keeping what is made: the preset lasts until the page is closed.' }),
+      }
+    },
+  },
+  {
+    name: 'delete_effect_preset',
+    title: 'Delete a saved effect preset',
+    description:
+      'Deletes a preset the person saved for an effect (save_effect_preset, or the save cell on the effect): the cross on its row in the effect\'s preset list and under the effect in the browser\'s Effects. It is gone for good; undo does not bring it back. An effect that is on it stays as it is set, and a piece that used it keeps its knob values. The presets an effect came with cannot be deleted.',
+    area: 'devices',
+    input: object(
+      {
+        deviceId: string('The effect the preset is of (list_devices).'),
+        name: string('The saved preset by name (get_device, savedPresets).'),
+      },
+      ['deviceId', 'name'],
+    ),
+    run: async (args: { deviceId: string; name: string }, host) => {
+      const deviceId = currentDeviceId(args.deviceId)
+      const kept = host.made.effectPreset(deviceId, args.name)
+      if (!kept) {
+        const names = host.made.effectPresets(deviceId).map((preset) => preset.name)
+        const descriptor = describeDevice(host)(deviceId)
+        fail(
+          descriptor && hasPreset(descriptor, args.name)
+            ? `"${args.name}" is one of the presets ${descriptor.name} came with, which cannot be deleted.`
+            : names.length === 0
+              ? `Nothing is saved for "${deviceId}".`
+              : `No saved preset "${args.name}" for "${deviceId}". Saved: ${names.join(', ')}.`,
+        )
+      }
+      host.made.removeEffectPreset(deviceId, kept.name)
+      await host.settle()
+      return { deleted: kept.name, deviceId, savedPresets: host.made.effectPresets(deviceId).map((preset) => preset.name) }
     },
   },
   {

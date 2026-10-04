@@ -49,6 +49,8 @@ export interface PatchRow<T extends Patch> {
    * unfolded; a search, Recent and Starred list it like any other row.
    */
   under?: string
+  /** The person's own, in a list that is not all made here: its row can be deleted, as a made one can. */
+  own?: boolean
 }
 
 export interface PatchGroup<T extends Patch> {
@@ -125,6 +127,8 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   onDragRow?: (patch: T, dataTransfer: DataTransfer) => void
   /** For the info view, where a row dragged out of the list can be let go. */
   dragInfo?: string
+  /** For the info view, what the × on a row of the person's own takes away; left out, it is worded for a made patch. */
+  deleteInfo?: string
   rows: readonly PatchRow<T>[]
   categories: readonly PatchCategory[]
   /** A row's key among the stars and recent picks, from its patch id. */
@@ -252,6 +256,7 @@ interface ListRowProps<T extends Patch> {
   nested: boolean
   draggable: boolean
   dragInfo: string | undefined
+  deleteInfo: string | undefined
   acts: RefObject<RowActs<T>>
 }
 
@@ -280,6 +285,7 @@ function ListRow<T extends Patch>({
   nested,
   draggable,
   dragInfo,
+  deleteInfo,
   acts,
 }: ListRowProps<T>) {
   // A chain of two effects or more names them under its name, on a line of their own that runs on to another where the list is too narrow for them all.
@@ -424,7 +430,7 @@ function ListRow<T extends Patch>({
             {...infoProps(
               `Delete ${noun}`,
               infoText(
-                `Deletes this made ${noun} from the list for good. Whatever it was loaded onto keeps its devices.`,
+                deleteInfo ?? `Deletes this made ${noun} from the list for good. Whatever it was loaded onto keeps its devices.`,
                 TWO_PRESSES_INFO,
               ),
             )}
@@ -459,6 +465,7 @@ export default function PatchBrowser<T extends Patch>({
   groupInfo,
   onDragRow,
   dragInfo,
+  deleteInfo,
   rows,
   categories,
   pickKey,
@@ -757,7 +764,7 @@ export default function PatchBrowser<T extends Patch>({
         picked={pickedId === id}
         starred={starred.has(key)}
         armed={twoPresses.armed === key}
-        deletable={Boolean(group.made && onDelete)}
+        deletable={Boolean((group.made || row.own) && onDelete)}
         enabled={enabled}
         loadable={loadable}
         loadLabel={loadLabel}
@@ -771,6 +778,7 @@ export default function PatchBrowser<T extends Patch>({
         nested={nesting && row.under !== undefined}
         draggable={onDragRow !== undefined}
         dragInfo={dragInfo}
+        deleteInfo={deleteInfo}
         acts={acts}
       />
     )

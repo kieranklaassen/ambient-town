@@ -2360,21 +2360,26 @@
     color: var(--lm-bg);
   }
 
-  /* The swap cell among an effect's tools. While its list is open the effect keeps its tools in sight, and the cell is lit as a pressed one is. */
-  .workstation-shell .lm-plate:has(.al-swap[aria-expanded='true']) .lm-plate__tools {
+  /* The swap and save cells among an effect's tools. While the list or the name field of one is open the effect keeps its tools in sight, and the cell is lit as a pressed one is. */
+  .workstation-shell .lm-plate:has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools {
     display: flex;
   }
 
-  .workstation-shell .lm-plate__tools .al-swap {
+  .workstation-shell .lm-plate__tools :is(.al-swap, .al-save) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
   }
 
-  .workstation-shell .lm-plate__tools .al-swap[aria-expanded='true'],
-  .workstation-shell .lm-plate__tools .al-swap[aria-expanded='true']:hover {
+  .workstation-shell .lm-plate__tools :is(.al-swap, .al-save)[aria-expanded='true'],
+  .workstation-shell .lm-plate__tools :is(.al-swap, .al-save)[aria-expanded='true']:hover {
     background: var(--lm-accent);
     color: var(--lm-bg);
+  }
+
+  /* A preset the person saved, among the names of the ones an effect came with. */
+  .al-tag[data-yours] {
+    border-style: dashed;
   }
 
   /* The Instrument block: the instrument's name in the title row, its preset's under it. */

@@ -1,12 +1,12 @@
-// What has been made in the app and kept: sounds, instrument presets and
-// effect chains, as recipes in the browser's storage beside the arrangement.
-// The agent's tools write here and the browser pane lists what is here, so
-// what the agent makes is a row the person can play, paint with, load and
-// delete like any other.
+// What has been made in the app and kept: sounds, instrument presets,
+// effect chains and the person's own presets of single effects, as recipes in
+// the browser's storage beside the arrangement. The agent's tools write here
+// and the browser pane lists what is here, so what the agent makes is a row
+// the person can play, paint with, load and delete like any other.
 
 import { isPatch, type Patch, type StorageLike } from '@kieranklaassen/live-mix'
 
-import { withCurrentPatchIds } from '@/audio/device-ids'
+import { currentDeviceId, withCurrentPatchIds } from '@/audio/device-ids'
 import type { ChainPatch, PresetPatch } from '@/audio/factory'
 import {
   MADE_SAMPLE_ID_BASE,
@@ -25,14 +25,34 @@ export type MadePreset = PresetPatch
 /** A made effect chain: effects only. */
 export type MadeChain = ChainPatch
 
+/**
+ * A preset of one effect that the person saved: every knob where it stood,
+ * under a name of their own. It is the library's `Preset`, so the effect's
+ * panel applies it as it applies its own, by value: a piece never names it,
+ * and opens the same where this list is not.
+ */
+export interface MadeEffectPreset {
+  name: string
+  /** The effect it is a preset of, by registry id. */
+  deviceId: string
+  /** The version of the effect the values were read from. */
+  deviceVersion: number
+  params: Readonly<Record<string, number>>
+}
+
 /** What the page draws from; a new object on every change. */
 export interface MadeLibrarySnapshot {
   sounds: readonly MadeSound[]
   presets: readonly MadePreset[]
   chains: readonly MadeChain[]
+  /** Saved presets of single effects, in the order they were saved. */
+  effects: readonly MadeEffectPreset[]
 }
 
-const EMPTY: MadeLibrarySnapshot = { sounds: [], presets: [], chains: [] }
+const EMPTY: MadeLibrarySnapshot = { sounds: [], presets: [], chains: [], effects: [] }
+
+/** The longest name a saved effect preset takes: what a plate's preset cell can show most of. */
+export const EFFECT_PRESET_NAME_MAX = 32
 
 const SOUND_KINDS = new Set(['texture', 'pad', 'drone', 'oneshot', 'melodic', 'beat'])
 
@@ -97,6 +117,35 @@ export function isMadeSound(value: unknown): value is MadeSound {
   )
 }
 
+/** Structural check for a saved effect preset read back from storage. */
+export function isMadeEffectPreset(value: unknown): value is MadeEffectPreset {
+  if (typeof value !== 'object' || value === null) return false
+  const preset = value as Record<string, unknown>
+  const params = preset.params
+  return (
+    typeof preset.name === 'string' &&
+    preset.name.trim() !== '' &&
+    typeof preset.deviceId === 'string' &&
+    preset.deviceId !== '' &&
+    isNumber(preset.deviceVersion) &&
+    typeof params === 'object' &&
+    params !== null &&
+    !Array.isArray(params) &&
+    Object.values(params).every(isNumber)
+  )
+}
+
+/** A saved effect preset under its effect's id of today; the same object when the effect was not renamed. */
+function currentEffectPreset(preset: MadeEffectPreset): MadeEffectPreset {
+  const deviceId = currentDeviceId(preset.deviceId)
+  return deviceId === preset.deviceId ? preset : { ...preset, deviceId }
+}
+
+/** Two names of presets of one effect are the same name whatever their case and the space around them. */
+export function sameEffectPresetName(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
 /** A sound's recipe with its devices under their ids of today; the same object when none was renamed. */
 export function currentMadeSound(sound: MadeSound): MadeSound {
   const patch = withCurrentPatchIds(sound.patch)
@@ -135,6 +184,8 @@ export function readMadeLibrary(storage: StorageLike | null): MadeLibrarySnapsho
         saved.chains,
         (entry): entry is MadeChain => isPatch(entry) && entry.instrument === undefined,
       ).map(withCurrentPatchIds),
+      // A library kept before effects could be saved has no such list.
+      effects: readList(saved.effects, isMadeEffectPreset).map(currentEffectPreset),
     }
   } catch {
     return EMPTY
@@ -207,6 +258,17 @@ export class MadeLibrary {
     return this.value.chains.find((chain) => chain.id === id)
   }
 
+  /** The person's presets of one effect, in the order they were saved. */
+  effectPresets(deviceId: string): MadeEffectPreset[] {
+    return this.value.effects.filter((preset) => preset.deviceId === deviceId)
+  }
+
+  effectPreset(deviceId: string, name: string): MadeEffectPreset | undefined {
+    return this.value.effects.find(
+      (preset) => preset.deviceId === deviceId && sameEffectPresetName(preset.name, name),
+    )
+  }
+
   /** The id the next made sound takes: one past the highest ever given here. */
   nextSampleId(): number {
     return this.nextId
@@ -246,6 +308,28 @@ export class MadeLibrary {
       presets: this.value.presets.filter((preset) => preset.id !== id),
       chains: this.value.chains.filter((chain) => chain.id !== id),
     })
+    return true
+  }
+
+  /**
+   * Keeps a preset of an effect, in the place of the one that effect has under
+   * the same name. Whether the name is free of the effect's own presets is the
+   * caller's to check (`effectPresetNameFault`): this list knows no effect.
+   */
+  saveEffectPreset(preset: MadeEffectPreset): void {
+    const kept: MadeEffectPreset = { ...preset, name: preset.name.trim(), params: { ...preset.params } }
+    const at = this.value.effects.findIndex(
+      (entry) => entry.deviceId === kept.deviceId && sameEffectPresetName(entry.name, kept.name),
+    )
+    const effects =
+      at < 0 ? [...this.value.effects, kept] : this.value.effects.map((entry, index) => (index === at ? kept : entry))
+    this.commit({ ...this.value, effects })
+  }
+
+  removeEffectPreset(deviceId: string, name: string): boolean {
+    const gone = this.effectPreset(deviceId, name)
+    if (!gone) return false
+    this.commit({ ...this.value, effects: this.value.effects.filter((preset) => preset !== gone) })
     return true
   }
 

@@ -1033,6 +1033,158 @@ describe('audition_effect_preset', () => {
   })
 })
 
+describe('the presets a person saves from an effect', () => {
+  const AT = { channel: 'instrument' as const, index: 0 }
+  const SLOW = { ...TAPE_ECHO_DEFAULTS, time: 500, mix: 0.6 }
+
+  /** The tape echo on the instrument, set slow and wet, and saved as "Slow tape". */
+  async function withSlowTape() {
+    const made = await audioHost()
+    await ok(made.host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo', params: { time: 500, mix: 0.6 } })
+    const saved = await ok(made.host, 'save_effect_preset', { ...AT, name: 'Slow tape' })
+    return { ...made, saved }
+  }
+
+  it('save_effect_preset keeps every knob where it stands, and it is not an edit of the piece', async () => {
+    const { host, engine, saved } = await withSlowTape()
+    expect(saved).toEqual({
+      deviceId: 'tape-echo',
+      name: 'Slow tape',
+      replaced: false,
+      params: SLOW,
+      where: 'The preset list of Tape Echo, under Yours; Browser, Effects, under Tape Echo',
+    })
+    expect(host.made.effectPresets('tape-echo')).toEqual([
+      { name: 'Slow tape', deviceId: 'tape-echo', deviceVersion: findDeviceDescriptor(host, 'tape-echo').version, params: SLOW },
+    ])
+    // One undo step so far, the effect being added: saving made no other, and the piece does not name the preset.
+    expect(JSON.stringify(engine.arbiter.score)).not.toContain('Slow tape')
+    await ok(host, 'undo')
+    expect(await chainOf(host, { channel: 'instrument' })).toEqual([])
+    expect(host.made.effectPresets('tape-echo')).toHaveLength(1)
+    // get_device lists it beside the ones the effect came with.
+    const device = await ok(host, 'get_device', { deviceId: 'tape-echo' })
+    expect(device.savedPresets).toEqual({ 'Slow tape': SLOW })
+    expect(device.presets['Slow tape']).toBeUndefined()
+    expect((await ok(host, 'get_device', { deviceId: 'chorus' })).savedPresets).toBeUndefined()
+  })
+
+  it('save_effect_preset refuses a name the effect has for one of its own presets, which loads what it came with', async () => {
+    const { host } = await withSlowTape()
+    const presets = (await ok(host, 'get_device', { deviceId: 'tape-echo' })).presets
+    // One it ships, whatever the case, and the name one had before it was renamed.
+    expect(await refused(host, 'save_effect_preset', { ...AT, name: 'Three heads' })).toBe(
+      '"Three heads" is one of this effect\'s own presets: pick another name.',
+    )
+    expect(await refused(host, 'save_effect_preset', { ...AT, name: ' three HEADS ' })).toBe(
+      '"Three heads" is one of this effect\'s own presets: pick another name.',
+    )
+    expect(await refused(host, 'save_effect_preset', { ...AT, name: 'Space echo' })).toBe(
+      '"Space echo" is one of this effect\'s own presets: pick another name.',
+    )
+    expect(await refused(host, 'save_effect_preset', { ...AT, name: '   ' })).toBe('Give it a name.')
+    expect(await refused(host, 'save_effect_preset', { ...AT, name: 'Default' })).toMatch(/pick another name\.$/)
+    expect(await refused(host, 'save_effect_preset', { ...AT, name: 'x'.repeat(33) })).not.toBe('')
+    expect(await refused(host, 'save_effect_preset', { ...AT, index: 3, name: 'Far' })).toMatch(/effect/)
+    expect(host.made.effectPresets('tape-echo').map((preset) => preset.name)).toEqual(['Slow tape'])
+    // The effect's own name still sets what the effect ships under it.
+    const own = await ok(host, 'update_effect', { ...AT, preset: 'Three heads' })
+    expect(own.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, ...presets['Three heads'] })
+  })
+
+  it('save_effect_preset puts a preset saved again under its name in the place of the one before', async () => {
+    const { host } = await withSlowTape()
+    await ok(host, 'update_effect', { ...AT, params: { feedback: 0.7 } })
+    const again = await ok(host, 'save_effect_preset', { ...AT, name: 'slow TAPE' })
+    expect(again).toMatchObject({ name: 'Slow tape', replaced: true, params: { ...SLOW, feedback: 0.7 } })
+    expect(host.made.effectPresets('tape-echo')).toHaveLength(1)
+    // A second name stands beside it, after it.
+    await ok(host, 'save_effect_preset', { ...AT, name: 'Slower tape' })
+    expect(Object.keys((await ok(host, 'get_device', { deviceId: 'tape-echo' })).savedPresets)).toEqual([
+      'Slow tape',
+      'Slower tape',
+    ])
+  })
+
+  it.each([MASTER, SOUND, INSTRUMENT, INPUT])('add_effect, update_effect and replace_effect load it by its values on $title', async ({ at }) => {
+    const { host, engine } = await withSlowTape()
+    const added = await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', preset: 'Slow tape' })
+    const place = added.effects.length - 1
+    expect(added.effects[place].params).toEqual(SLOW)
+    // Values given beside it go on top, as they do on one of the effect's own.
+    const both = await ok(host, 'update_effect', { ...at, index: place, preset: 'slow tape', params: { wow: 0.9 } })
+    expect(both.effects[place].params).toEqual({ ...SLOW, wow: 0.9 })
+    // It sets every knob: one turned away from it comes back.
+    await ok(host, 'update_effect', { ...at, index: place, params: { time: 100, drive: 1 } })
+    const back = await ok(host, 'update_effect', { ...at, index: place, preset: 'Slow tape' })
+    expect(back.effects[place].params).toEqual(SLOW)
+    await fill(host, at, 'chorus')
+    const swapped = await ok(host, 'replace_effect', {
+      ...at,
+      index: place + 1,
+      deviceId: 'tape-echo',
+      preset: 'Slow tape',
+      params: { mix: 0.2 },
+    })
+    expect(swapped.effects[place + 1].params).toEqual({ ...SLOW, mix: 0.2 })
+    // The piece carries the values and never the name: it opens the same where the preset is not.
+    expect(JSON.stringify(engine.arbiter.score)).not.toContain('Slow tape')
+  })
+
+  it('audition_effect_preset plays one by its values', async () => {
+    const { host } = await withSlowTape()
+    expect(await ok(host, 'audition_effect_preset', { deviceId: 'tape-echo', preset: 'slow tape' })).toEqual({
+      previewing: 'Tape Echo · Slow tape',
+    })
+    expect(host.state().previewingId).toBe('effect-preset:tape-echo:Slow tape')
+    // A name that is neither the effect's nor saved lists both kinds.
+    expect(await refused(host, 'audition_effect_preset', { deviceId: 'tape-echo', preset: 'Nope' })).toMatch(
+      /^Tape Echo has no preset "Nope"\. It has: Slow tape, /,
+    )
+  })
+
+  it('delete_effect_preset takes a saved one away and leaves the effect as it is set', async () => {
+    const { host } = await withSlowTape()
+    await ok(host, 'save_effect_preset', { ...AT, name: 'Slower tape' })
+    expect(await ok(host, 'delete_effect_preset', { deviceId: 'tape-echo', name: 'SLOW tape' })).toEqual({
+      deleted: 'Slow tape',
+      deviceId: 'tape-echo',
+      savedPresets: ['Slower tape'],
+    })
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).effects[0].params).toEqual(SLOW)
+    expect(await refused(host, 'delete_effect_preset', { deviceId: 'tape-echo', name: 'Slow tape' })).toBe(
+      'No saved preset "Slow tape" for "tape-echo". Saved: Slower tape.',
+    )
+    expect(await refused(host, 'delete_effect_preset', { deviceId: 'tape-echo', name: 'Three heads' })).toBe(
+      '"Three heads" is one of the presets Tape Echo came with, which cannot be deleted.',
+    )
+    expect(await refused(host, 'delete_effect_preset', { deviceId: 'chorus', name: 'Slower tape' })).toBe(
+      'Nothing is saved for "chorus".',
+    )
+    // The name is gone from what the effect loads.
+    expect(await refused(host, 'update_effect', { ...AT, preset: 'Slow tape' })).toMatch(/has no preset "Slow tape"/)
+  })
+
+  it('delete_effect_preset needs no audio, and save_effect_preset says the engine is not there yet', async () => {
+    const host = createTestHost()
+    host.made.saveEffectPreset({ name: 'Slow tape', deviceId: 'tape-echo', deviceVersion: 1, params: { mix: 0.6 } })
+    expect(await refused(host, 'save_effect_preset', { ...AT, name: 'Other' })).toBe(AUDIO_OFF)
+    expect(await ok(host, 'delete_effect_preset', { deviceId: 'tape-echo', name: 'Slow tape' })).toEqual({
+      deleted: 'Slow tape',
+      deviceId: 'tape-echo',
+      savedPresets: [],
+    })
+  })
+
+  it('a preset saved with fewer knobs than the effect has today starts the rest where the effect starts them', async () => {
+    const { host } = await audioHost()
+    host.made.saveEffectPreset({ name: 'Old one', deviceId: 'tape-echo', deviceVersion: 1, params: { mix: 0.6 } })
+    await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo', params: { time: 900 } })
+    const on = await ok(host, 'update_effect', { ...AT, preset: 'Old one' })
+    expect(on.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 0.6 })
+  })
+})
+
 describe('audition_instrument_preset', () => {
   it('previews an instrument on one of its own presets and loads nothing', async () => {
     const { host } = await audioHost()

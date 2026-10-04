@@ -27,7 +27,9 @@ import EffectChain, { CHANNEL_FITS, pressSwapCell } from '@/pages/live/effect-pi
 import type { EffectPreview } from '@/pages/live/effect-presets'
 import type { PresetPreview } from '@/pages/live/instrument-picker'
 import InstrumentRack from '@/pages/live/instrument-rack'
+import { MadeLibrary } from '@/pages/live/made-library'
 import { RECENT_STORAGE_KEY, STARRED_STORAGE_KEY, resetPickPrefs } from '@/pages/live/pick-prefs'
+import { SavedEffectPresetsProvider } from '@/pages/live/saved-effect-presets'
 
 import { undescribedControls } from './info-coverage'
 
@@ -140,30 +142,35 @@ const CHAINS = {
   input: { label: 'Mic', after: undefined },
 } as const
 
-/** A channel's chain with its Add effect cell, as the device strip draws it. */
+/** A channel's chain with its Add effect cell, as the device strip draws it; with `made`, as the page that keeps saved presets does. */
 function Chain({
   live,
   channel,
   preview = null,
+  made,
 }: {
   live: LiveEngine
   channel: keyof typeof CHAINS
   preview?: EffectPreview | null
+  made?: MadeLibrary
 }) {
   const strip =
     channel === 'master' ? live.engine.master : channel === 'input' ? live.input : live.synth
+  const chain = (
+    <EffectChain
+      strip={strip}
+      live={live}
+      channel={channel satisfies DeviceChannel}
+      channelLabel={CHAINS[channel].label}
+      after={CHAINS[channel].after}
+      pinned={channel === 'master' ? MASTER_PINNED_INSERTS : 0}
+      preview={preview}
+      data-testid={`${channel}-chain`}
+    />
+  )
   return (
     <LiveMixProvider engine={live.engine} arbiter={live.arbiter}>
-      <EffectChain
-        strip={strip}
-        live={live}
-        channel={channel satisfies DeviceChannel}
-        channelLabel={CHAINS[channel].label}
-        after={CHAINS[channel].after}
-        pinned={channel === 'master' ? MASTER_PINNED_INSERTS : 0}
-        preview={preview}
-        data-testid={`${channel}-chain`}
-      />
+      {made ? <SavedEffectPresetsProvider made={made}>{chain}</SavedEffectPresetsProvider> : chain}
     </LiveMixProvider>
   )
 }
@@ -1369,6 +1376,343 @@ describe('The preset cell on an effect', () => {
     await press(screen.getByTestId(`${CELL}-search`), 'Escape')
     expect(screen.queryByTestId(`${CELL}-picker`)).toBeNull()
     expect(document.activeElement).toBe(name)
+  })
+})
+
+describe('Saving an effect as a preset of your own', () => {
+  const CELL = 'input-chain-device-0-presets'
+  const SAVE = 'input-chain-save-0'
+  const label = () => screen.getByTestId(`${CELL}-name`).textContent
+  const mic = (live: LiveEngine) => live.input.strip.inserts
+  const amountOf = (live: LiveEngine) => mic(live)[0].getParam('amount')
+  const nameField = () => screen.getByTestId(`${SAVE}-name`) as HTMLInputElement
+  const options = () =>
+    within(screen.getByTestId(`${CELL}-list`))
+      .getAllByRole('option')
+      .map((row) => row.getAttribute('data-testid')!.replace(`${CELL}-row-`, ''))
+  const heads = () =>
+    [...screen.getByTestId(`${CELL}-list`).querySelectorAll('[data-testid^="pick-group-"], .al-pick__group')].map(
+      (head) => head.textContent,
+    )
+
+  /** The mic's chain on a page that keeps saved presets, with Repeat (three presets of its own) on it. */
+  async function withRepeatOnMic(made = new MadeLibrary(), preview: EffectPreview | null = null, id = 'repeat') {
+    const built = await buildEngine()
+    registerFake(built.live, built.ctx, id, 'Repeat', 'delay', {
+      presets: { Slap: { amount: 0.2 }, Dub: { amount: 0.8 }, 'Long trail': { amount: 0.6 } },
+      retiredPresets: { 'Old dub': { amount: 0.7 } },
+      formerPresets: { Slapback: 'Slap' },
+    })
+    registerFake(built.live, built.ctx, 'qwert', 'Qwert', 'dynamics')
+    await built.live.addEffect('input', { deviceId: id })
+    const view = render(<Chain live={built.live} channel="input" preview={preview} made={made} />)
+    await waitFor(() => expect(screen.getByTestId(SAVE)).toBeTruthy())
+    return { ...built, ...view, made }
+  }
+
+  /**
+   * Turns the knob, as a hand on it does: through the arrangement, and a while
+   * ago, so what follows is an undo step of its own (edits of one knob within
+   * half a second are one step, and this effect has the one knob).
+   */
+  async function turn(live: LiveEngine, value: number, index = 0) {
+    await act(async () => {
+      live.arbiter.apply(
+        { type: 'device.setParams', device: live.arbiter.deviceIdFor(mic(live)[index])!, params: { amount: value } },
+        { atMs: Date.now() - 2000 },
+      )
+      await live.whenRendered()
+    })
+  }
+
+  /** Saves the effect as it is set under a name, the way the cell does it. */
+  async function saveAs(name: string, cell = SAVE) {
+    fireEvent.click(screen.getByTestId(cell))
+    type(screen.getByTestId(`${cell}-name`), name)
+    await press(screen.getByTestId(`${cell}-name`), 'Enter')
+  }
+
+  it('has no save cell where the page keeps no saved presets', async () => {
+    const { live } = await withEffects()
+    await live.addEffect('input', { deviceId: 'repeat' })
+    render(<Chain live={live} channel="input" />)
+    await waitFor(() => expect(screen.getByTestId('input-chain-swap-0')).toBeTruthy())
+    expect(screen.queryByTestId(SAVE)).toBeNull()
+  })
+
+  it('stands among the effect\'s tools beside the swap cell, and asks for a name', async () => {
+    await withRepeatOnMic()
+    const cell = screen.getByTestId(SAVE)
+    expect(cell.getAttribute('aria-label')).toBe('Save Repeat as a preset')
+    expect(cell.closest('.lm-plate__tools')).toBe(screen.getByTestId('input-chain-swap-0').closest('.lm-plate__tools'))
+    expect(findInfo(cell)?.entry.title).toBe('Save preset')
+    expect(findInfo(cell)?.entry.text).toContain('every knob where it stands')
+    expect(screen.queryByTestId(`${SAVE}-panel`)).toBeNull()
+
+    fireEvent.click(cell)
+    expect(cell.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('dialog', { name: 'Save Repeat as a preset' })).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(nameField()))
+    // A name to start from, free of the effect's own and of what was saved.
+    expect(nameField().value).toBe('My Repeat')
+    expect(nameField().maxLength).toBe(32)
+    expect(screen.getByTestId(`${SAVE}-action`).textContent).toBe('Save My Repeat')
+    // Escape saves nothing and gives the focus back.
+    await press(nameField(), 'Escape')
+    expect(screen.queryByTestId(`${SAVE}-panel`)).toBeNull()
+    expect(document.activeElement).toBe(cell)
+  })
+
+  it('keeps every knob where it stands under the name on return, and the effect is on it', async () => {
+    const { live, made } = await withRepeatOnMic()
+    await turn(live, 0.33)
+    await waitFor(() => expect(label()).toBe('No preset'))
+    const before = JSON.stringify(live.arbiter.score)
+    await saveAs('  Soft slap ')
+    expect(screen.queryByTestId(`${SAVE}-panel`)).toBeNull()
+    expect(made.snapshot.effects).toEqual([
+      { name: 'Soft slap', deviceId: 'repeat', deviceVersion: 1, params: { amount: 0.33 } },
+    ])
+    // The cell on the effect names it, first of four now.
+    await waitFor(() => expect(label()).toBe('Soft slap'))
+    expect(screen.getByTestId(`${CELL}-name`).getAttribute('title')).toContain('1 of 4')
+    expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toContain('preset:repeat:Soft slap')
+    // Saving is not an edit of the piece: it holds what it held, and nothing of the name.
+    expect(JSON.stringify(live.arbiter.score)).toBe(before)
+    expect(before).not.toContain('Soft slap')
+    expect(amountOf(live)).toBeCloseTo(0.33)
+  })
+
+  it('starts the name from the preset the knobs are on, with a number', async () => {
+    const { live, made } = await withRepeatOnMic()
+    await act(async () => fireEvent.click(screen.getByTestId(`${CELL}-next`)))
+    await waitFor(() => expect(label()).toBe('Slap'))
+    fireEvent.click(screen.getByTestId(SAVE))
+    expect(nameField().value).toBe('Slap 2')
+    await press(nameField(), 'Enter')
+    expect(made.effectPresets('repeat').map((preset) => preset.name)).toEqual(['Slap 2'])
+    // And the next one from it counts on.
+    fireEvent.click(screen.getByTestId(SAVE))
+    expect(nameField().value).toBe('Slap 2')
+    await press(nameField(), 'Escape')
+    // With the knobs on none, the effect's name.
+    await turn(live, 0.25)
+    await waitFor(() => expect(label()).toBe('No preset'))
+    fireEvent.click(screen.getByTestId(SAVE))
+    expect(nameField().value).toBe('My Repeat')
+    await press(nameField(), 'Enter')
+    // Saved again from one of your own, it keeps its name: return puts the new settings in its place.
+    fireEvent.click(screen.getByTestId(SAVE))
+    expect(nameField().value).toBe('My Repeat')
+    expect(screen.getByTestId(`${SAVE}-action`).textContent).toBe('Replace My Repeat')
+  })
+
+  it('does not take a name the effect has for one of its own presets, which loads what it came with', async () => {
+    const { live, made } = await withRepeatOnMic()
+    await turn(live, 0.33)
+    fireEvent.click(screen.getByTestId(SAVE))
+    const action = () => screen.getByTestId(`${SAVE}-action`) as HTMLButtonElement
+    // One it ships (whatever the case), one it shipped once and one it shipped under: all stay the effect's.
+    for (const [typed, own] of [['dub', 'Dub'], ['Old dub', 'Old dub'], [' slapback ', 'Slapback']]) {
+      type(nameField(), typed)
+      expect(action().disabled, typed).toBe(true)
+      expect(action().textContent).toBe('Not saved')
+      expect(nameField().getAttribute('aria-invalid')).toBe('true')
+      expect(screen.getByRole('alert').textContent).toBe(`"${own}" is one of this effect's own presets: pick another name.`)
+      await press(nameField(), 'Enter')
+      expect(screen.getByTestId(`${SAVE}-panel`)).toBeTruthy()
+    }
+    // Nor no name at all, nor what the cell says with no preset on.
+    for (const typed of ['', '   ', 'Default', 'no preset']) {
+      type(nameField(), typed)
+      expect(action().disabled, typed).toBe(true)
+      await press(nameField(), 'Enter')
+    }
+    expect(made.snapshot.effects).toEqual([])
+    await press(nameField(), 'Escape')
+    // Dub is still what Repeat came with.
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByTestId(`${CELL}-row-dub`))
+    })
+    await waitFor(() => expect(amountOf(live)).toBeCloseTo(0.8))
+    expect(label()).toBe('Dub')
+  })
+
+  it('lists what was saved first, under Yours, and loads it by its values in one step that one undo takes back', async () => {
+    const { live } = await withRepeatOnMic()
+    await turn(live, 0.33)
+    await saveAs('Soft slap')
+    await turn(live, 0.9)
+    await waitFor(() => expect(label()).toBe('No preset'))
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    expect(options()).toEqual(['soft-slap', 'slap', 'dub', 'long-trail'])
+    const list = screen.getByTestId(`${CELL}-list`)
+    expect(list.textContent).toMatch(/^Yours1.*Soft slap.*Repeat3.*Slap.*Dub.*Long trail/)
+    expect(screen.getByTestId(`${CELL}-row-soft-slap`).getAttribute('title')).toContain('a preset you saved')
+    expect(screen.queryByTestId(`${CELL}-delete-dub`)).toBeNull()
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByTestId(`${CELL}-row-soft-slap`))
+    })
+    await waitFor(() => expect(amountOf(live)).toBeCloseTo(0.33))
+    expect(label()).toBe('Soft slap')
+    // The piece carries the knob values and never the name, so it opens the same where the preset is not.
+    const score = JSON.stringify(live.arbiter.score)
+    expect(score).not.toContain('Soft slap')
+    expect(score).toContain('"amount":0.33')
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(amountOf(live)).toBeCloseTo(0.9)
+    // The cells step through it with the rest: back from the first of the effect's own.
+    await act(async () => fireEvent.click(screen.getByTestId(`${CELL}-next`)))
+    await waitFor(() => expect(label()).toBe('Soft slap'))
+    await act(async () => fireEvent.click(screen.getByTestId(`${CELL}-next`)))
+    await waitFor(() => expect(label()).toBe('Slap'))
+    // Searched, the list is one again, and the saved one says whose it is.
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    type(screen.getByTestId(`${CELL}-search`), 'sla')
+    expect(options()).toEqual(['soft-slap', 'slap', 'dub', 'long-trail'])
+    expect(screen.getByTestId(`${CELL}-row-soft-slap`).textContent).toContain('yours')
+    expect(screen.getByTestId(`${CELL}-list`).textContent).not.toContain('Yours')
+  })
+
+  it('puts a preset saved again under its name in the place of the one before', async () => {
+    const { live, made } = await withRepeatOnMic()
+    await turn(live, 0.33)
+    await saveAs('Soft slap')
+    await turn(live, 0.44)
+    fireEvent.click(screen.getByTestId(SAVE))
+    type(nameField(), 'soft SLAP')
+    expect(screen.getByTestId(`${SAVE}-note`).textContent).toBe('Puts these settings in the place of your preset Soft slap.')
+    expect(screen.getByTestId(`${SAVE}-action`).textContent).toBe('Replace Soft slap')
+    await act(async () => fireEvent.click(screen.getByTestId(`${SAVE}-action`)))
+    expect(screen.queryByTestId(`${SAVE}-panel`)).toBeNull()
+    expect(made.snapshot.effects).toEqual([
+      { name: 'Soft slap', deviceId: 'repeat', deviceVersion: 1, params: { amount: 0.44 } },
+    ])
+  })
+
+  it('deletes a saved preset from its row, and leaves the effect as it is set', async () => {
+    const { live, made } = await withRepeatOnMic()
+    await turn(live, 0.33)
+    await saveAs('Soft slap')
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    const cross = screen.getByTestId(`${CELL}-delete-soft-slap`)
+    expect(cross.getAttribute('aria-label')).toBe('Delete your preset Soft slap')
+    expect(findInfo(cross)?.entry.text).toContain('undo does not bring it back')
+    await act(async () => fireEvent.click(cross))
+    expect(made.snapshot.effects).toEqual([])
+    expect(options()).toEqual(['slap', 'dub', 'long-trail'])
+    expect(screen.getByTestId(`${CELL}-list`).textContent).not.toContain('Yours')
+    expect(amountOf(live)).toBeCloseTo(0.33)
+    await waitFor(() => expect(label()).toBe('No preset'))
+  })
+
+  it('gives an effect with no presets of its own a preset cell once one is saved', async () => {
+    const { live, made } = await withRepeatOnMic()
+    await act(async () => {
+      await live.addEffect('input', { deviceId: 'qwert' })
+    })
+    await waitFor(() => expect(screen.getByTestId('input-chain-save-1')).toBeTruthy())
+    expect(screen.queryByTestId('input-chain-device-1-presets')).toBeNull()
+    await turn(live, 0.7, 1)
+    await saveAs('Tight', 'input-chain-save-1')
+    expect(made.effectPresets('qwert')).toEqual([
+      { name: 'Tight', deviceId: 'qwert', deviceVersion: 1, params: { amount: 0.7 } },
+    ])
+    await waitFor(() => expect(screen.getByTestId('input-chain-device-1-presets-name').textContent).toBe('Tight'))
+    // Repeat's list is not where it went.
+    expect(made.effectPresets('repeat')).toEqual([])
+    expect(screen.getByTestId(`${CELL}-name`).getAttribute('title')).toContain('of 3')
+  })
+
+  it('adds an effect on a saved preset from the Add effect list, by its values', async () => {
+    const made = new MadeLibrary()
+    made.saveEffectPreset({ name: 'Soft slap', deviceId: 'repeat', deviceVersion: 1, params: { amount: 0.33 } })
+    const { live } = await withRepeatOnMic(made)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    fireEvent.click(screen.getByTestId('pick-row-repeat'))
+    const mine = screen.getByTestId('pick-preset-soft-slap')
+    expect(mine.hasAttribute('data-yours')).toBe(true)
+    expect(screen.getByTestId('pick-preset-dub').hasAttribute('data-yours')).toBe(false)
+    // The saved one leads the names.
+    expect(mine.compareDocumentPosition(screen.getByTestId('pick-preset-slap')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(mine)
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add on Soft slap to Mic')
+    await press(search(), 'Enter')
+    await waitFor(() => expect(mic(live).map((d) => d.id)).toEqual(['repeat', 'repeat']))
+    expect(mic(live)[1].getParam('amount')).toBeCloseTo(0.33)
+    expect(screen.getByTestId('input-chain-device-1-presets-name').textContent).toBe('Soft slap')
+    expect(JSON.stringify(live.arbiter.score)).not.toContain('Soft slap')
+    // One undo takes the effect off again.
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(mic(live)).toHaveLength(1)
+  })
+
+  it('swaps an effect for another on a preset that was saved for it', async () => {
+    const made = new MadeLibrary()
+    made.saveEffectPreset({ name: 'Tight', deviceId: 'qwert', deviceVersion: 1, params: { amount: 0.7 } })
+    const { live } = await withRepeatOnMic(made)
+    fireEvent.click(screen.getByTestId('input-chain-swap-0'))
+    type(search(), 'qwert')
+    fireEvent.click(screen.getByTestId('pick-preset-tight'))
+    await press(search(), 'Enter')
+    await waitFor(() => expect(mic(live).map((d) => d.id)).toEqual(['qwert']))
+    expect(amountOf(live)).toBeCloseTo(0.7)
+    expect(JSON.stringify(live.arbiter.score)).not.toContain('Tight')
+  })
+
+  it('plays a saved preset by its values, in the list and before the effect is added', async () => {
+    const made = new MadeLibrary()
+    made.saveEffectPreset({ name: 'Soft slap', deviceId: 'tape-echo', deviceVersion: 1, params: { amount: 0.33 } })
+    const preview: EffectPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    // A preview renders the library's own effects: this one goes by the id of one of them.
+    await withRepeatOnMic(made, preview, 'tape-echo')
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    fireEvent.click(screen.getByTestId(`${CELL}-play-soft-slap`))
+    const heard = expect.objectContaining({
+      id: 'effect-preset:tape-echo:Soft slap',
+      name: 'Repeat · Soft slap',
+      effects: [{ deviceId: 'tape-echo', params: { amount: 0.33 } }],
+    })
+    expect(preview.play).toHaveBeenLastCalledWith(heard)
+    await press(screen.getByTestId(`${CELL}-search`), 'Escape')
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    fireEvent.click(screen.getByTestId('pick-row-tape-echo'))
+    fireEvent.click(screen.getByTestId('pick-preset-soft-slap'))
+    fireEvent.click(screen.getByTestId('pick-preset-play'))
+    expect(preview.play).toHaveBeenCalledTimes(2)
+    expect(preview.play).toHaveBeenLastCalledWith(heard)
+  })
+
+  it('says what the save cell, its field and a saved row do', async () => {
+    const missing = () => undescribedControls(document.body)
+    const said = (testId: string) =>
+      screen.getByTestId(testId).closest('[data-lm-info]')?.getAttribute('data-lm-info') ?? ''
+    const { live } = await withRepeatOnMic()
+    expect(missing()).toEqual([])
+    fireEvent.click(screen.getByTestId(SAVE))
+    expect(missing()).toEqual([])
+    expect(said(`${SAVE}-name`)).toMatch(/always load what they came with/)
+    expect(said(`${SAVE}-action`)).toMatch(/Key: Enter\./)
+    type(nameField(), 'Dub')
+    expect(missing()).toEqual([])
+    expect(said(`${SAVE}-action`)).toMatch(/^Held/)
+    expect(said(`${SAVE}-action`)).not.toMatch(/Key: Enter/)
+    await turn(live, 0.33)
+    type(nameField(), 'Soft slap')
+    await press(nameField(), 'Enter')
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    expect(missing()).toEqual([])
+    expect(said(`${CELL}-row-soft-slap`)).toMatch(/You saved this one/)
+    expect(said(`${CELL}-delete-soft-slap`)).toMatch(/for good/)
+    type(screen.getByTestId(`${CELL}-search`), 'soft')
+    expect(missing()).toEqual([])
   })
 })
 
