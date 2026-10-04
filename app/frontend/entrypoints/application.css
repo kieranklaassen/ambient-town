@@ -393,8 +393,8 @@
     outline-offset: -2px;
   }
 
-  /* On a control that is lit the accent's ring would be lost in the fill, as it is in Record's red while a take runs: there it is the ink the control's words have. */
-  .workstation-shell :is(.al-cell--on, .al-record--on, .al-chord--on, .al-pick-chip--on, .al-add[data-open] .al-add__cell, .al-strip--selected > .al-strip__name):focus-visible {
+  /* On a control that is lit the accent's ring would be lost in the fill, as it is in Record's red while a take runs: there it is the ink the control's words have. So it is on a soloed cell, gold in every theme, and on a key of the keyboard, which is light or dark whatever the theme's accent is. */
+  .workstation-shell :is(.al-cell--on, .al-cell--solo, .al-key, .al-record--on, .al-chord--on, .al-pick-chip--on, .al-add[data-open] .al-add__cell, .al-strip--selected > .al-strip__name):focus-visible {
     outline-color: currentColor;
   }
 
@@ -3042,6 +3042,11 @@
   outline-offset: -1px;
 }
 
+/* A key's ring is the ink of its letter, and on the key's own edge that ink is lost against what is beside the key (a dark ring round a light key on a dark panel). It stands further in, with the key on both its sides. */
+.al-bottom:not(.al-deck) .al-key:focus-visible {
+  outline-offset: -3px;
+}
+
 /*
   The Mix: its side column and every channel are blocks on the bar's ground,
   a gap between them and an edge all round, so no two faders share a line.
@@ -3075,6 +3080,34 @@
 /* The grip a block of the chain is carried by, in the muted ink for the same reason. */
 .al-chain .lm-chain__handle {
   color: var(--lm-muted);
+}
+
+/*
+  Under a finger the keys are a piano, and a black key lies over the two white
+  keys beside it. Held back by fading (a key the scale lock moves, or any key
+  before audio starts) it let them and the line between them show through.
+  There it stays solid: it is veiled in the panel's colour by as much as it
+  was faded, and its letter fades as it did.
+*/
+@media (pointer: coarse) {
+  .al-key--black:is(.al-key--moved, :disabled) {
+    --al-key-veil: color-mix(in srgb, var(--lm-panel) 40%, transparent);
+
+    opacity: 1;
+    background-image: linear-gradient(var(--al-key-veil), var(--al-key-veil));
+  }
+
+  .al-key--black:disabled {
+    --al-key-veil: color-mix(in srgb, var(--lm-panel) 60%, transparent);
+  }
+
+  .al-key--black.al-key--moved > span {
+    filter: opacity(0.6);
+  }
+
+  .al-key--black:disabled > span {
+    filter: opacity(0.4);
+  }
 }
 
 .al-mix-side {
@@ -3207,6 +3240,19 @@
 
 .al-strip__foot > .al-strip__db {
   border-block-start: 0;
+  padding-inline: 1px;
+}
+
+/*
+  A level of −10 dB or under and the peak beside it are thirteen figures and a
+  space: the whole 78px of a strip, so the level touched both edges of its
+  cell and the peak stood a pixel over the strip's own edge. The gap before
+  the unit is half a space wherever a strip writes its level, and at the foot
+  the level has a pixel clear on each side.
+*/
+.al-strip__db,
+.al-strip__value {
+  word-spacing: -3px;
 }
 
 .al-strip__peak {
@@ -4139,6 +4185,8 @@
 .al-deck .al-deck__back {
   flex: 0 0 60px;
   inline-size: auto;
+  /* As tall as the head's other cells, over the head's own rule: a pixel taller, its foot and the foot of its ring were cut. */
+  block-size: auto;
   border-block-end: 0;
   border-inline-end: 1px solid var(--lm-border);
 }
@@ -4146,6 +4194,7 @@
 .al-deck .al-deck__title {
   flex: 0 0 80px;
   inline-size: auto;
+  block-size: auto;
   border-block-end: 0;
 }
 
@@ -4326,6 +4375,8 @@
   align-content: start;
   min-block-size: 0;
   overflow-y: auto;
+  /* The list scrolls down to a pad the keyboard comes to as far as the ring's inner edge, which left the ring's foot under the list's own: a pixel more shows it. */
+  scroll-padding-block-end: 1px;
   scrollbar-width: thin;
   scrollbar-color: var(--lm-dim) transparent;
 }
@@ -4500,6 +4551,12 @@
 /* The ring is that ink too, and stands a step further in than the mark, with the fill on both its sides. */
 .al-deck .al-pad.al-cell--here:focus-visible:not([data-sel]) {
   outline-color: var(--lm-bg);
+  outline-offset: -3px;
+}
+
+/* The mark is an outline and so is the ring, so on the picked pad the ring could not be told from the mark. With the keyboard on it the mark is two pixels, the second one inward. */
+.al-deck .al-pad[data-sel]:focus-visible {
+  outline-width: 2px;
   outline-offset: -3px;
 }
 
@@ -4964,6 +5021,11 @@
     inline-size: 40px !important;
     block-size: 40px !important;
     padding: 6px;
+  }
+
+  /* The row cuts what stands outside it, and its first knob is at the row's edge: that side of the knob's ring was lost. Here the ring stands inside the knob's cell, clear of the drawing. */
+  .al-deck .al-deck__knobs .lm-knob__control:focus-visible {
+    outline-offset: -1px;
   }
 }
 
