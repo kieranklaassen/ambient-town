@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { DeviceFrame, Fader, Knob, infoText, type ControlUnit } from '@kieranklaassen/live-mix/react'
 
@@ -99,6 +99,12 @@ export default function ReverbControls({ enabled, settings, onChange }: DeviceCo
   // restored on power-on. Knobs are locked while bypassed so the remembered
   // value cannot go stale.
   const bypassedMixRef = useRef(settings.mix)
+  // Off lasts while Mix stays at the 0 it was driven to. A mix that comes back
+  // from somewhere else (an undo, a mapped knob, another piece) has the reverb
+  // in the sound again: it shows as on, and its knobs turn.
+  useEffect(() => {
+    if (settings.mix !== 0) setPowered(true)
+  }, [settings.mix])
 
   function handlePowerChange(next: boolean) {
     setPowered(next)

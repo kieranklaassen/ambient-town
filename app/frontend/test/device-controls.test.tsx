@@ -181,6 +181,39 @@ describe('ReverbControls (kit Knob + DeviceFrame)', () => {
     expect(valueOf('reverb-mix')).toBe(0.6)
   })
 
+  it('is on again when the mix comes back from somewhere else: an undo, a mapped knob, another piece', () => {
+    const { rerender } = render(
+      <ReverbControls enabled settings={{ ...DEFAULT_REVERB_SETTINGS, mix: 0.6 }} onChange={() => {}} />,
+    )
+    const show = (mix: number, onChange = vi.fn()) => {
+      rerender(<ReverbControls enabled settings={{ ...DEFAULT_REVERB_SETTINGS, mix }} onChange={onChange} />)
+      return onChange
+    }
+    fireEvent.click(screen.getByTestId('device-reverb-power'))
+    show(0)
+    expect(screen.getByTestId('device-reverb').getAttribute('data-powered')).toBe('false')
+    expect(slider('reverb-mix').disabled).toBe(true)
+
+    // The switch-off is undone: the reverb is in the mix, so it shows as on and its knobs turn.
+    show(0.6)
+    expect(screen.getByTestId('device-reverb').getAttribute('data-powered')).toBe('true')
+    expect(slider('reverb-mix').disabled).toBe(false)
+    expect(slider('reverb-decay').disabled).toBe(false)
+
+    // A mix turned down to nothing by its knob is not a reverb switched off.
+    show(0)
+    expect(screen.getByTestId('device-reverb').getAttribute('data-powered')).toBe('true')
+    expect(slider('reverb-mix').disabled).toBe(false)
+
+    // Off and on again remembers the mix it has now, not the one from before.
+    const onChange = show(0.4)
+    fireEvent.click(screen.getByTestId('device-reverb-power'))
+    expect(onChange).toHaveBeenLastCalledWith('mix', 0)
+    show(0, onChange)
+    fireEvent.click(screen.getByTestId('device-reverb-power'))
+    expect(onChange).toHaveBeenLastCalledWith('mix', 0.4)
+  })
+
   it('says in the info view what every control does, on, bypassed and before audio has started', () => {
     const { container } = render(<Harness />)
     expect(undescribedControls(container)).toEqual([])

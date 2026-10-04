@@ -131,6 +131,24 @@ describe('made sounds', () => {
     expect(library.removeSound(7)).toBe(false)
   })
 
+  it('takes an id for a sound that is still being rendered, and takes it back only while it is the last', () => {
+    const library = new MadeLibrary()
+    // Two sounds started one after the other, neither kept yet: each has its own id.
+    const one = library.claimSampleId()
+    const other = library.claimSampleId()
+    expect([one, other]).toEqual([MADE_SAMPLE_ID_BASE, MADE_SAMPLE_ID_BASE + 1])
+    // The first was refused while the second still renders: its id stays out of use.
+    library.releaseSampleId(one)
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 2)
+    // The last one taken goes back, and is the next sound's.
+    library.releaseSampleId(other)
+    expect(library.claimSampleId()).toBe(MADE_SAMPLE_ID_BASE + 1)
+    // One a sound was kept under does not go back.
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE + 1))
+    library.releaseSampleId(MADE_SAMPLE_ID_BASE + 1)
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 2)
+  })
+
   it('never gives a deleted sound’s id to the next one', () => {
     const library = new MadeLibrary()
     library.saveSound(sound(library.nextSampleId()))

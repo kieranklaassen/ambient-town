@@ -641,6 +641,35 @@ describe('delete_patch', () => {
     expect((await ok(host, 'save_preset', WARM_SINE)).patchId).toBe('made-warm-sine')
   })
 
+  it('leaves a made preset or chain deleted while its replacement was being tried deleted', async () => {
+    const host = createTestHost()
+    await ok(host, 'save_preset', WARM_SINE)
+    await ok(host, 'save_chain', DUB_WASH)
+    for (const [tool, id, replacement] of [
+      ['save_preset', 'made-warm-sine', WARM_SINE],
+      ['save_chain', 'made-dub-wash', DUB_WASH],
+    ] as const) {
+      // The trial of the replacement is held until the row's × has taken the patch away.
+      let trying!: () => void
+      const reached = new Promise<void>((resolve) => (trying = resolve))
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      host.renderTrial = () => {
+        trying()
+        return held.then(() => tone(1))
+      }
+      const saving = runTool(host, tool, { ...replacement, id, name: 'Another' }, 'script')
+      await reached
+      host.made.removePatch(id)
+      release()
+
+      const outcome = await saving
+      expect(ids(await ok(host, 'list_patches', { made: true }))).not.toContain(id)
+      expect(outcome.ok ? 'kept' : outcome.error).toContain('was deleted while its replacement was tried, so nothing was kept.')
+    }
+    expect((await ok(host, 'list_patches', { made: true })).total).toBe(0)
+  })
+
   it('refuses the factory ones', async () => {
     const host = createTestHost()
     expect(await refused(host, 'delete_patch', { patchId: 'sine-halo' })).toBe(

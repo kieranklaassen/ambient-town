@@ -16,6 +16,13 @@ import {
 /** A clip can never be trimmed shorter than this — below it there is nothing to grab. */
 export const MIN_CLIP_SEC = 0.05
 
+/**
+ * Two things on the timeline that lie no further into each other than this
+ * only touch. Beats in seconds leave float dust: at 100 bpm a stroke painted
+ * up to a beat can end a hair past where the next one starts on it.
+ */
+export const TOUCH_SLACK_SEC = 1e-6
+
 export interface ClipFades {
   fadeInSec: number
   fadeOutSec: number
@@ -139,6 +146,21 @@ function withClampedFades(clip: SampleRegion): SampleRegion {
   return { ...clip, fadeInSec, fadeOutSec }
 }
 
+/**
+ * Where in the source a stroke enters once `intoSec` is cut off its start. One
+ * that repeats enters where the repeat had got to, and at the top of the pass
+ * when less than the shortest pass is left of this one. A cut on a repeat lands
+ * a hair short of it as often as on it (beats in seconds leave float dust), and
+ * entered there the pass would run on past the end of the source.
+ */
+function sourceEntrySec(clip: SampleRegion, intoSec: number): number {
+  const pass = passLengthSec(clip)
+  if (pass == null) return clip.offsetSec
+  const into = intoSec % pass
+  if (isClipLooping(clip) && pass - into < MIN_CLIP_SEC) return clip.offsetSec
+  return clip.offsetSec + into
+}
+
 /** Slides the clip along the timeline, keeping it whole and inside the loop. */
 export function moveClip(
   clip: SampleRegion,
@@ -152,7 +174,9 @@ export function moveClip(
 
 /**
  * Drags the left edge: the clip's start moves and playback enters the source
- * later, while the right edge stays where it is.
+ * later, while the right edge stays where it is. Dragged in past a repeat, a
+ * stroke that repeats enters where the repeat had got to, as a piece an erase
+ * leaves does.
  */
 export function trimClipStart(clip: SampleRegion, deltaSec: number): SampleRegion {
   if (!isClipTrimmable(clip)) return clip
@@ -165,7 +189,7 @@ export function trimClipStart(clip: SampleRegion, deltaSec: number): SampleRegio
   return withClampedFades({
     ...clip,
     startSec: clip.startSec + applied,
-    offsetSec: clip.offsetSec + applied,
+    offsetSec: applied > 0 ? sourceEntrySec(clip, applied) : clip.offsetSec + applied,
     durationSec: clip.durationSec - applied,
   })
 }
@@ -375,9 +399,9 @@ export function eraseSpan(clip: SampleRegion, fromSec: number, toSec: number): S
   const end = clipEndSec(clip)
   const from = Math.max(start, Math.min(fromSec, toSec))
   const to = Math.min(end, Math.max(fromSec, toSec))
-  if (to <= from) return [clip]
+  // A span that only touches the stroke takes nothing off it, and no fade either.
+  if (to - from <= TOUCH_SLACK_SEC) return [clip]
 
-  const pass = passLengthSec(clip)
   const pieces: SampleRegion[] = []
   const keep = (pieceStart: number, pieceEnd: number, first: boolean) => {
     const durationSec = pieceEnd - pieceStart
@@ -389,7 +413,7 @@ export function eraseSpan(clip: SampleRegion, fromSec: number, toSec: number): S
         id: first ? clip.id : createRegionId(),
         startSec: pieceStart,
         durationSec,
-        offsetSec: clip.offsetSec + (pass == null ? 0 : into % pass),
+        offsetSec: sourceEntrySec(clip, into),
         fadeInSec: pieceStart === start ? clip.fadeInSec : 0,
         fadeOutSec: pieceEnd === end ? clip.fadeOutSec : 0,
         automation: sliceAutomation(
@@ -448,6 +472,7 @@ export function duplicateClip(
   loopLengthSec: number = LOOP_LENGTH_SEC,
 ): SampleRegion {
   const after = clipEndSec(clip)
-  const startSec = after + clip.durationSec <= loopLengthSec ? after : 0
+  // Room up to the very end of the loop is room: the lengths added up can land a hair past it.
+  const startSec = after + clip.durationSec <= loopLengthSec + FIELD_END_SLACK_SEC ? after : 0
   return { ...clip, id: createRegionId(), startSec }
 }

@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import HistoryControls from '@/pages/live/history-controls'
+import { shortcutLabel } from '@/pages/live/keymap'
 import { MAC_APP_INFO, macAppDownload, type DesktopApp } from '@/pages/live/mac-app-link'
 import { SCHEMES, type Scheme } from '@/pages/live/scheme-switch'
 import type { AgentKeyStatus } from '@/agent/desktop'
@@ -360,6 +361,16 @@ describe('SettingsMenu', () => {
       expect(handler, testId).toHaveBeenCalledTimes(1)
       expect(screen.queryByTestId('settings-panel'), testId).toBeNull()
     }
+  })
+
+  it('prints on the Keyboard shortcuts row the key that opens the sheet, as the keymap has it', () => {
+    const { toggle } = setup()
+    fireEvent.click(toggle)
+    const row = screen.getByTestId('settings-shortcuts')
+    // A bare ? shows and hides the info view; the sheet is on the key the row's own info text names.
+    expect(row.querySelector('kbd')!.textContent).toBe(shortcutLabel('overlay.shortcuts'))
+    expect(row.querySelector('kbd')!.textContent).not.toBe(shortcutLabel('view.info'))
+    expect(row.getAttribute('data-lm-info')).toContain(`Key: ${row.querySelector('kbd')!.textContent}.`)
   })
 
   it('says in the info view what every control does', () => {

@@ -97,6 +97,17 @@ function mount(storage: ReturnType<typeof memoryStorage> | null = null, agentOpe
           onPointerMove={panes.moveAgentDrag}
           onPointerUp={panes.endDrag}
         />
+        {panes.layout.infoCols > 0 && (
+          // The info view's corner is on the page only while the layout gives it columns, and its divider with it.
+          <PaneSplitter
+            orientation="horizontal"
+            label="Resize devices"
+            testId="pane-splitter-info"
+            onPointerDown={panes.startDeviceDrag}
+            onPointerMove={panes.moveDeviceDrag}
+            onPointerUp={panes.endDrag}
+          />
+        )}
       </main>
     )
   }
@@ -389,5 +400,38 @@ describe('the info view', () => {
     expect(storage.items.get(INFO_VIEW_STORAGE_KEY)).toBe('off')
     cleanup()
     expect(mount(storage).panes.infoView).toBe(false)
+  })
+
+  it('ends the drag of its divider when the bar folds under it and the corner goes', () => {
+    const shell = mount()
+    const corner = screen.getByTestId('pane-splitter-info')
+    fireEvent.pointerDown(corner, { pointerId: 1, clientY: 0 })
+    expect(shell.panes.dragging).toBe(true)
+    // Down to the bar's last row: the bar folds, and beside a folded bar there is no corner.
+    fireEvent.pointerMove(corner, { pointerId: 1, clientY: SHELL.height - (1 + STATUS_ROWS) * 20 })
+    expect(shell.panes.barOpen).toBe(false)
+    expect(screen.queryByTestId('pane-splitter-info')).toBeNull()
+    // No pointer up reaches a divider that is off the page: the drag is over where the divider went.
+    expect(shell.panes.dragging).toBe(false)
+    // The same pointer over the bar's own divider, nothing pressed, opens and sizes nothing.
+    fireEvent.pointerMove(screen.getByTestId('pane-splitter-devices'), {
+      pointerId: 1,
+      clientY: SHELL.height - (9 + STATUS_ROWS) * 20,
+    })
+    expect(shell.panes.barOpen).toBe(false)
+  })
+
+  it('leaves a drag of the bar’s own divider on while the bar is folded, to be dragged open again', () => {
+    const shell = mount()
+    const divider = screen.getByTestId('pane-splitter-devices')
+    fireEvent.pointerDown(divider, { pointerId: 1, clientY: 0 })
+    fireEvent.pointerMove(divider, { pointerId: 1, clientY: SHELL.height - (1 + STATUS_ROWS) * 20 })
+    expect(shell.panes.barOpen).toBe(false)
+    expect(shell.panes.dragging).toBe(true)
+    fireEvent.pointerMove(divider, { pointerId: 1, clientY: SHELL.height - (9 + STATUS_ROWS) * 20 })
+    expect(shell.panes.barOpen).toBe(true)
+    expect(shell.rows).toBe(9)
+    fireEvent.pointerUp(divider, { pointerId: 1 })
+    expect(shell.panes.dragging).toBe(false)
   })
 })

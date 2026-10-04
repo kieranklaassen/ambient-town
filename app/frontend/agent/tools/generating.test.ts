@@ -139,6 +139,46 @@ describe('generate_sound', () => {
     expect(first.name).not.toBe(moved.name)
   })
 
+  it('leaves a sound deleted while another was rendered for its place deleted', async () => {
+    const host = createTestHost()
+    await ok(host, 'generate_sound', { kind: 'oneshot', seed: 3, chord: 1 })
+    // The render of the one for its place is held until the sound has been deleted.
+    let rendering!: () => void
+    const reached = new Promise<void>((resolve) => (rendering = resolve))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    host.renderMade = () => {
+      rendering()
+      return held.then(() => ({ sampleRate: 48_000, channels: [new Float32Array(4_800).fill(0.5)] }))
+    }
+    const another = runTool(host, 'generate_sound', { soundId: FIRST, seed: 4, brush: true }, 'script')
+    await reached
+    host.removeMadeSound(FIRST)
+    release()
+
+    const outcome = await another
+    expect((await ok(host, 'list_sounds', { source: 'made' })).sounds).toEqual([])
+    expect(host.made.sound(FIRST)).toBeUndefined()
+    expect(host.state().brush).toBeNull()
+    expect(outcome.ok ? 'made' : outcome.error).toContain('was deleted while it rendered')
+  })
+
+  it('gives two sounds made at the same time a number each, so both are kept', async () => {
+    const { host, engine } = await audioHost()
+    // The Generate row is pressed while another sound is still rendering (the hand's New, a sketch, an agent).
+    const [hit, pad] = await Promise.all([
+      ok(host, 'generate_sound', { kind: 'oneshot', seed: 3, chord: 1 }),
+      ok(host, 'generate_sound', { kind: 'pad', seed: 4, chord: 1 }),
+    ])
+    expect([hit.soundId, pad.soundId]).toEqual([FIRST, FIRST + 1])
+    expect(host.made.snapshot.sounds.map((sound) => sound.generated!.kind)).toEqual(['oneshot', 'pad'])
+    // Each has the audio of its own recipe.
+    expect(engine.sample(FIRST)?.durationSec).toBe(hit.durationSec)
+    expect(engine.sample(FIRST + 1)?.durationSec).toBe(pad.durationSec)
+    expect(hit.name).not.toBe(pad.name)
+    expect(host.made.nextSampleId()).toBe(FIRST + 2)
+  })
+
   it('refuses to put one in the place of a sound that was not generated', async () => {
     const host = createTestHost()
     await ok(host, 'create_sound', {

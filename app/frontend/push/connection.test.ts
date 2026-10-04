@@ -76,6 +76,31 @@ describe('connecting a Push', () => {
     expect(push.pad(0, 0).color).not.toBe(0)
   })
 
+  it('does not take up the ports that are still there while the cable is coming out', async () => {
+    const { connection, push, asked } = await rig()
+    await connection.connect()
+    expect(connection.status().port).toBe('live')
+    // A browser says one port at a time that it has gone, in no promised order: here the two the device was on
+    // go first, and for a moment the other two are still listed as there.
+    const access = push.midiAccess()
+    const [liveIn, userIn] = [...access.inputs.values()]
+    const [liveOut, userOut] = [...access.outputs.values()]
+    const listeners = (push as unknown as { stateListeners: Set<(event: unknown) => void> }).stateListeners
+    for (const port of [liveIn, liveOut, userIn, userOut]) {
+      ;(port as { state: string }).state = 'disconnected'
+      for (const listener of [...listeners]) listener({ port })
+    }
+    await settle()
+    expect(connection.status()).toMatchObject({ midi: 'off', model: null })
+    expect(connection.status().error).toMatch(/unplugged/)
+    expect(asked).toHaveLength(1)
+    // Back in, it is taken up afresh, on the port it had.
+    push.plug()
+    await settle()
+    expect(connection.status()).toMatchObject({ midi: 'on', port: 'live', error: null })
+    expect(push.pad(0, 0).color).not.toBe(0)
+  })
+
   it('lets go of a Push that failed while it was taken up, so the next try has it to itself', async () => {
     const { connection, push, host } = await rig()
     const state = host.state

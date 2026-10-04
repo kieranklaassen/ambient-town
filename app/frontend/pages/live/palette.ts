@@ -252,8 +252,10 @@ interface Typed {
   stem: string | null
 }
 
+/** The words typed, in whatever script: a word in one no name here is written in is a word all the same, and finds nothing. */
 function typedWords(query: string): Typed[] {
-  return wordsOf(query).map((typed) => ({ typed, stem: searchWords(typed)[0] ?? null }))
+  const words = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  return words.map((typed) => ({ typed, stem: searchWords(typed)[0] ?? null }))
 }
 
 interface Match {
@@ -293,7 +295,7 @@ function matchOf(result: PaletteResult, typed: readonly Typed[], order: number):
  * elsewhere, a command goes above a place that matches as well, and then a
  * word nearer the front goes first. A command that reads the typing as its
  * own (`typed`) goes above them all. With nothing typed the answer is the
- * commands, in the order given.
+ * commands, in the order given; typing with no word in it finds nothing.
  */
 export function searchPalette(
   query: string,
@@ -311,7 +313,11 @@ export function searchPalette(
     if (answer) answered.push({ kind: 'command', command: { ...command, fill: undefined, disabled: undefined, ...answer } })
     else all.push({ kind: 'command', command })
   }
-  if (typed.length === 0) return limit === undefined ? all : all.slice(0, limit)
+  if (typed.length === 0) {
+    // Marks with no word among them (a "?") are something typed, and no command's name.
+    if (query.trim() !== '') return []
+    return limit === undefined ? all : all.slice(0, limit)
+  }
   for (const place of places) all.push({ kind: 'place', place })
 
   const matches: Match[] = []

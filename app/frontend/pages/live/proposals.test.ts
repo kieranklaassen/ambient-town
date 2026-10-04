@@ -250,6 +250,21 @@ describe('proposalsUnderErase', () => {
     expect(proposalsUnderErase(waiting, 0, 4, 8)).toEqual([])
     expect(proposalsUnderErase(waiting, 3, 0, 16)).toEqual([])
   })
+
+  it('leaves a ghost that lies only a hair into the drag: beats in seconds leave float dust', () => {
+    // At 100 bpm a beat is 0.6 s, and no two sums of beats need agree to the last digit.
+    const beat = 0.6
+    // Proposed over beats 3 to 18, a ghost ends at 10.8 s; beat 18 is 10.799999999999999.
+    const before = proposal({ startSec: 3 * beat, durationSec: 18 * beat - 3 * beat, row: 0, rows: 1 })
+    expect(before.stroke.startSec + before.stroke.durationSec).toBeGreaterThan(18 * beat)
+    expect(proposalsUnderErase([before], 0, 18 * beat, 20 * beat)).toEqual([])
+    // One that starts at 12.599999999999998, where a stroke over beats 7 to 21 ends; beat 21 is 12.6.
+    const after = proposal({ startSec: 7 * beat + (21 * beat - 7 * beat), row: 0, rows: 1 })
+    expect(after.stroke.startSec).toBeLessThan(21 * beat)
+    expect(proposalsUnderErase([after], 0, 19 * beat, 21 * beat)).toEqual([])
+    // A hundredth of a second into either and the eraser is across it.
+    expect(proposalsUnderErase([before, after], 0, 18 * beat - 0.01, 21 * beat + 0.01)).toEqual([before, after])
+  })
 })
 
 describe('what the toolbar says', () => {

@@ -130,8 +130,22 @@ export function renderJobKey(job: RenderJob): string | null {
   }
 }
 
-/** Renders a job, here: on the page's own thread, or inside a worker. */
+/**
+ * Renders a job, here: on the page's own thread, or inside a worker. A job
+ * that cannot even be started (a made sound that has lost the sound it was
+ * made from) fails as a render does, in the promise. Thrown, it would leave
+ * a worker as that worker's own failure, and the pool (render-pool.ts) would
+ * take the worker for dead and never settle the job.
+ */
 export function runRenderJob(job: RenderJob, context: FactoryRenderContext): Promise<PlanarAudio> {
+  try {
+    return startRenderJob(job, context)
+  } catch (failure) {
+    return Promise.reject(failure)
+  }
+}
+
+function startRenderJob(job: RenderJob, context: FactoryRenderContext): Promise<PlanarAudio> {
   switch (job.kind) {
     case 'sound': {
       const sound = soundOf(job)

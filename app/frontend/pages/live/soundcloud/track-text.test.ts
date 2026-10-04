@@ -9,6 +9,7 @@ import {
   TAG_COUNT_LIMIT,
   TAG_LIMIT,
   TITLE_LIMIT,
+  cut,
   pieceFacts,
   textFromFacts,
   type TextPiece,
@@ -162,6 +163,16 @@ describe('the text written from the facts', () => {
     const text = textFromFacts(pieceFacts(piece({ sounds })))
     expect(text.description.length).toBeLessThanOrEqual(DESCRIPTION_LIMIT)
   })
+
+  it('never cuts through the middle of an emoji: half of one is no character', () => {
+    // An emoji is two units long. The title is cut at 99, between the two.
+    const name = `${'a'.repeat(98)}\u{1F327} and the rest`
+    const text = textFromFacts(pieceFacts(piece({ sessionName: name })))
+    expect(text.title).toBe(`${'a'.repeat(98)}…`)
+    expect(cut(`${'a'.repeat(8)}\u{1F327}\u{1F327}`, 10)).toBe(`${'a'.repeat(8)}…`)
+    // One that fits whole stays.
+    expect(cut(`${'a'.repeat(7)}\u{1F327}\u{1F327}`, 10)).toBe(`${'a'.repeat(7)}\u{1F327}…`)
+  })
 })
 
 describe('the tags', () => {
@@ -194,5 +205,14 @@ describe('the tags', () => {
     )
     expect(tags).toContain('rain close mic 02')
     expect(tags).toContain('e flat major')
+  })
+
+  it('are never cut through the middle of a letter that is two units long', () => {
+    // A name in letters from beyond the first plane: the thirtieth unit is the first half of one.
+    const { tags } = textFromFacts(
+      pieceFacts(piece({ sounds: [{ name: `${'x'.repeat(29)}\u{1D51E}\u{1D51F}`, strokes: 1 }] })),
+    )
+    expect(tags).toContain('x'.repeat(29))
+    expect(tags.join(' ')).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
   })
 })

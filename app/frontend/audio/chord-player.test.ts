@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { ChordPlayer, timelineSeconds } from './chord-player'
 import { DEFAULT_CHORDS, chordParameters, type ChordSetup } from './chords'
 import { voiceChords } from './lilt/music'
+import { DEFAULT_BPM, setFieldTempo } from './tempo'
 
 const C_MAJOR = { root: 0, scale: 'major' } as const
 
@@ -325,6 +326,34 @@ describe('ChordPlayer', () => {
     advance(0.01)
     expect(events).toEqual([...offs(voiceChords(moved)[0]), ...ons(voiceChords(home)[0])])
     expect(asked.at(-1)).toBe(2)
+  })
+
+  it('keeps its beat off the timeline when the tempo moves, as the timeline does', () => {
+    const p = { ...parameters(), gate: 90 }
+    const chords = voiceChords(p)
+    const { events, steps, rounds, player, advance } = rig(p)
+    try {
+      player.start()
+      // Three seconds at 120: six beats, half way through the second chord.
+      advance(3)
+      expect(events).toEqual([...ons(chords[0]), ...offs(chords[0]), ...ons(chords[1])])
+      // Half the tempo: the chord goes on sounding, and has two beats left, at a second each.
+      setFieldTempo(60)
+      advance(1.5)
+      expect(events).toEqual([...ons(chords[0]), ...offs(chords[0]), ...ons(chords[1])])
+      expect(player.progress).toBeCloseTo(0.875, 2)
+      advance(0.6)
+      expect(events.slice(-chords[2].length)).toEqual(ons(chords[2]))
+      expect(steps).toEqual([0, 1, 2])
+      // A little faster, as a Link session nudges it: nothing is struck again.
+      events.length = 0
+      setFieldTempo(61)
+      advance(0.1)
+      expect(events).toEqual([])
+      expect(rounds).toEqual([0])
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
   })
 
   it('does not replay what it missed after the page slept', () => {

@@ -762,7 +762,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Every key and MIDI note reaches the instrument through this router, which
   // snaps it to the scale lock and holds it while the latch is on. A null
   // gain becomes the level the instrument under the keys wants, or a chord
-  // note's share of it.
+  // note's share of it. It is told which instrument that is: a new one takes
+  // notes before the graph has caught up and the page hands over to it.
   const [noteRouter] = useState(
     () =>
       new NoteRouter({
@@ -771,6 +772,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           engine?.noteOn(noteId, frequency, gain ?? engine.keyGain * share)
         },
         noteOff: (noteId) => engineRef.current?.noteOff(noteId),
+        instrument: () => engineRef.current?.synth.device ?? null,
       }),
   )
   const [latch, setLatch] = useState(false)
