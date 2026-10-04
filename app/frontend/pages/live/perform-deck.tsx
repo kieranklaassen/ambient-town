@@ -31,6 +31,7 @@ import {
   PERFORM_SCENE_ACTION,
   performDialMacro,
 } from './map-targets'
+import { asideTarget, moreAside } from './perform-aside'
 import {
   ENERGY_DIAL,
   PERFORM_DIALS,
@@ -116,6 +117,68 @@ interface PerformDeckProps {
   onLeave: () => void
 }
 
+/**
+ * The deck's row of blocks and the arrow at each end of it. The arrows are there while the row is longer than
+ * the bar is wide, and each can be pressed while there is more its way. Read from the row as it scrolls and as
+ * its blocks change, and written straight to the elements: a scroll is not a render.
+ */
+function useAside() {
+  const well = useRef<HTMLDivElement | null>(null)
+  const row = useRef<HTMLDivElement | null>(null)
+  const before = useRef<HTMLButtonElement | null>(null)
+  const after = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    const box = well.current
+    const body = row.current
+    if (!box || !body) return
+    const read = () => {
+      const view = { at: body.scrollLeft, size: body.clientWidth, full: body.scrollWidth }
+      // Against the well, not the row: the arrows take their room from the row, and a row that fits without them has none.
+      box.toggleAttribute('data-more', view.full > box.clientWidth + 1)
+      const more = moreAside(view)
+      if (before.current) before.current.disabled = !more.before
+      if (after.current) after.current.disabled = !more.after
+    }
+    read()
+    body.addEventListener('scroll', read, { passive: true })
+    // No layout to watch where there is none to read (a test's document).
+    if (typeof ResizeObserver === 'undefined') return () => body.removeEventListener('scroll', read)
+    const sizes = new ResizeObserver(read)
+    const watch = () => {
+      sizes.disconnect()
+      sizes.observe(box)
+      sizes.observe(body)
+      for (const block of body.children) sizes.observe(block)
+    }
+    // Edit puts other blocks in the row, and a scene picked puts its own.
+    const blocks = new MutationObserver(watch)
+    blocks.observe(body, { childList: true })
+    watch()
+    return () => {
+      body.removeEventListener('scroll', read)
+      sizes.disconnect()
+      blocks.disconnect()
+    }
+  }, [])
+
+  /** Turns the page: towards the row's end (1) or its start (-1). */
+  const turn = (way: 1 | -1) => {
+    const body = row.current
+    if (!body) return
+    const spans = Array.from(body.children, (block) => {
+      const start = (block as HTMLElement).offsetLeft
+      return { start, end: start + (block as HTMLElement).offsetWidth }
+    })
+    const left = asideTarget(spans, { at: body.scrollLeft, size: body.clientWidth, full: body.scrollWidth }, way)
+    const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (typeof body.scrollTo === 'function') body.scrollTo({ left, behavior: calm ? 'auto' : 'smooth' })
+    else body.scrollLeft = left
+  }
+
+  return { well, row, before, after, turn }
+}
+
 function usePerformState(rig: PerformRig): PerformSnapshot {
   return useSyncExternalStore(rig.subscribe, () => rig.snapshot)
 }
@@ -180,6 +243,7 @@ export default function PerformDeck({
   const state = usePerformState(rig)
   const clock = useValue(rig.clock)
   const hit = useFlash(rig)
+  const aside = useAside()
   const { set } = state
   const [editing, setEditing] = useState(false)
   const [pickedId, setPickedId] = useState<string | null>(null)
@@ -417,255 +481,287 @@ export default function PerformDeck({
           Reset
         </button>
       </div>
-      <div className={open ? 'al-deck__body' : 'hidden'} hidden={!open}>
-        <div className="al-deck__block al-deck__scenes">
-          <h3 className="al-deck__label">
-            Scenes
-            <span>{editing ? 'press to pick' : lands}</span>
-          </h3>
-          <div className="al-deck__grid" role="radiogroup" aria-label="Scenes">
-            {set.scenes.map((scene, index) => {
-              const here = state.scene === scene.id
-              const next = state.queued === scene.id
-              const sel = editing && picked?.id === scene.id
-              const then = followWords(scene, set)
-              return (
-                <button
-                  key={scene.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={editing ? sel : here}
-                  onClick={() => pressScene(scene)}
-                  className={`al-cell al-pad ${here ? 'al-cell--on al-cell--here' : ''}`}
-                  data-testid={`perform-scene-${index + 1}`}
-                  data-map-target={index < PERFORM_PLACES ? `${PERFORM_SCENE_ACTION}${index + 1}` : undefined}
-                  data-here={here ? '' : undefined}
-                  data-next={next ? '' : undefined}
-                  data-sel={sel ? '' : undefined}
-                  {...infoProps(
-                    `Scene ${index + 1}: ${scene.name}`,
-                    infoText(
-                      editing
-                        ? 'A press picks this scene for the blocks at the right.'
-                        : here
-                          ? 'The music is in this scene. A press sets it again, which undoes what was moved by hand since.'
-                          : next
-                            ? 'Waiting for its line. A press calls it off.'
-                            : `Goes to this scene ${lands}, ${morphWords(morphOf(scene, set))}.`,
-                      'The dots are the sounds: filled for one the scene brings in, hollow for one it takes out, faint for one it leaves as it is.',
-                      then && `Then: ${then}.`,
-                    ),
-                  )}
-                >
-                  <span className="al-pad__top">
-                    <span className="al-pad__n">{index + 1}</span>
-                    <span className="truncate">{scene.name}</span>
-                  </span>
-                  <span className="al-pad__dots" aria-hidden="true">
-                    {sceneDots(scene, sounds).map((dot) => (
-                      <i
-                        key={dot.track}
-                        data-stand={dot.stand}
-                        style={{ color: dot.colour === null ? 'var(--lm-muted)' : `var(--lm-brush-${dot.colour})` }}
-                      />
-                    ))}
-                  </span>
-                  <span className="al-pad__sub truncate">{then}</span>
-                </button>
-              )
-            })}
-            <button
-              type="button"
-              onClick={capture}
-              aria-label="Capture a scene"
-              className="al-cell al-pad al-pad--empty"
-              data-testid="perform-scene-add"
-              {...infoProps(
-                'Capture a scene',
-                'Keeps what is sounding now as a new scene, here at the end of the row. Set the sounds and the dials as the scene should be, then press.',
-              )}
-            >
-              +
-            </button>
-          </div>
-        </div>
-        {editing && picked ? (
-          <SceneEditor
-            key={picked.id}
-            set={set}
-            scene={picked}
-            index={set.scenes.findIndex((scene) => scene.id === picked.id)}
-            sounds={sounds}
-            state={state}
-            rig={rig}
-            onChange={change}
-            onPick={setPickedId}
-            onGo={onGo}
-          />
-        ) : (
-          <>
-            <div className="al-deck__block al-deck__sounds">
-              <h3 className="al-deck__label">
-                Sounds in
-                <span>{lands}</span>
-              </h3>
-              <div className="al-deck__grid al-deck__grid--two">
-                {cells.map((cell) => {
-                  const pressed = cell.stand === 'in' || cell.stand === 'coming' || cell.stand === 'low'
-                  return (
-                    <button
-                      key={cell.track}
-                      type="button"
-                      aria-pressed={pressed}
-                      onClick={() => rig.toggle(cell.track)}
-                      className={`al-cell al-pad al-pad--row ${pressed ? 'al-cell--on' : ''}`}
-                      data-testid={`perform-sound-${cell.sampleId ?? 'keys'}`}
-                      data-stand={cell.stand}
-                      {...infoProps(
-                        cell.name,
-                        infoText(
-                          cell.sampleId === null
-                            ? 'The keys: the chords and what is played on the instrument.'
-                            : 'A painted sound of the piece: all its strokes.',
-                          {
-                            in: `It is in. A press takes it out ${lands}.`,
-                            out: `It is out: its strokes are drawn faint and nothing of it is heard. A press brings it in ${lands}.`,
-                            coming: 'It is waiting to come in. A press calls that off.',
-                            going: 'It is waiting to go out. A press calls that off.',
-                            low: 'The scene has it in, and the Energy dial is holding it down. Turn Energy up to hear it.',
-                          }[cell.stand],
-                          'Its fader in the Mix stays where it is: the piece is not changed.',
-                        ),
-                      )}
-                    >
-                      <i
-                        className="al-pad__dot"
-                        aria-hidden="true"
-                        data-in={isIn(cell.level) ? '' : undefined}
-                        style={{
-                          color: cell.colour === null ? 'var(--lm-muted)' : `var(--lm-brush-${cell.colour})`,
-                        }}
-                      />
-                      {cell.kind && <SoundIcon kind={cell.kind} className="shrink-0" />}
-                      <span className="al-pad__name min-w-0 flex-1">{cell.name}</span>
-                      <span className="al-pad__sub">{cell.word}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-            <div className="al-deck__block al-deck__dials">
-              <h3 className="al-deck__label">Dials</h3>
-              <div className="al-deck__dialrow">
-                <DialPad rig={rig} state={state} />
-                <div className="al-deck__knobs">
-                  {PERFORM_DIALS.map((dial) => (
-                    <div key={dial.id} data-map-macro={performDialMacro(dial.id)} aria-label={`${dial.name} dial`}>
-                      <Knob
-                        label={dial.name}
-                        value={Math.round((state.dials[dial.id] ?? dial.rest) * 100)}
-                        defaultValue={dial.rest * 100}
-                        min={0}
-                        max={100}
-                        step={1}
-                        size={28}
-                        hideValue
-                        bipolar={dial.rest === 0.5}
-                        info={infoText(DIAL_INFO[dial.id], 'A scene can set it. A double click puts it back at rest.')}
-                        onChange={(value) => rig.dial(dial.id, value / 100)}
-                        data-testid={`perform-dial-${dial.id}`}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </>
-        )}
-        <div className="al-deck__block al-deck__cues">
-          <h3 className="al-deck__label">
-            Cues
-            <span>{lineWords(set.cueQuantize)}</span>
-          </h3>
-          <div className="al-deck__grid">
-            {set.cues.map((cue, index) => {
-              const look = cueLook(cue)
-              return (
-                <div key={cue.id} className="al-pad__pair">
+      <div ref={aside.well} className={open ? 'al-deck__well' : 'hidden'} hidden={!open}>
+        <button
+          ref={aside.before}
+          type="button"
+          tabIndex={-1}
+          aria-label="Show what is to the left"
+          onClick={() => aside.turn(-1)}
+          className="al-cell al-deck__edge"
+          data-testid="perform-more-before"
+          {...infoProps(
+            'More to the left',
+            'The bar holds more than fits across it. A press turns back a page, to what is to the left of here; a swipe to the side, or the wheel with Shift held, does the same. Dim where the row starts.',
+          )}
+        >
+          ‹
+        </button>
+        <div ref={aside.row} className="al-deck__body">
+          <div className="al-deck__block al-deck__scenes">
+            <h3 className="al-deck__label">
+              Scenes
+              <span>{editing ? 'press to pick' : lands}</span>
+            </h3>
+            <div className="al-deck__grid" role="radiogroup" aria-label="Scenes">
+              {set.scenes.map((scene, index) => {
+                const here = state.scene === scene.id
+                const next = state.queued === scene.id
+                const sel = editing && picked?.id === scene.id
+                const then = followWords(scene, set)
+                return (
                   <button
+                    key={scene.id}
                     type="button"
-                    onClick={() => onCue(cue)}
-                    disabled={!look.known}
-                    className="al-cell al-pad"
-                    data-testid={`perform-cue-${index + 1}`}
-                    data-map-target={index < PERFORM_PLACES ? `${PERFORM_CUE_ACTION}${index + 1}` : undefined}
-                    data-hit={hit.has(cue.id) ? '' : undefined}
+                    role="radio"
+                    aria-checked={editing ? sel : here}
+                    onClick={() => pressScene(scene)}
+                    className={`al-cell al-pad ${here ? 'al-cell--on al-cell--here' : ''}`}
+                    data-testid={`perform-scene-${index + 1}`}
+                    data-map-target={index < PERFORM_PLACES ? `${PERFORM_SCENE_ACTION}${index + 1}` : undefined}
+                    data-here={here ? '' : undefined}
+                    data-next={next ? '' : undefined}
+                    data-sel={sel ? '' : undefined}
                     {...infoProps(
-                      `Cue ${index + 1}: ${cue.name}`,
-                      look.known
-                        ? `Plays ${look.name} once, ${lineWords(cue.quantize ?? set.cueQuantize)}, through the same effects as the painted sounds. Each press is a voice of its own. A game plays it by this name.`
-                        : 'Its sound is not among the ones the page lists now, so it cannot be played here.',
+                      `Scene ${index + 1}: ${scene.name}`,
+                      infoText(
+                        editing
+                          ? 'A press picks this scene for the blocks at the right.'
+                          : here
+                            ? 'The music is in this scene. A press sets it again, which undoes what was moved by hand since.'
+                            : next
+                              ? 'Waiting for its line. A press calls it off.'
+                              : `Goes to this scene ${lands}, ${morphWords(morphOf(scene, set))}.`,
+                        'The dots are the sounds: filled for one the scene brings in, hollow for one it takes out, faint for one it leaves as it is.',
+                        then && `Then: ${then}.`,
+                      ),
                     )}
                   >
                     <span className="al-pad__top">
-                      {look.kind && <SoundIcon kind={look.kind} className="shrink-0" />}
-                      <span className="al-pad__name min-w-0">{cue.name}</span>
+                      <span className="al-pad__n">{index + 1}</span>
+                      <span className="truncate">{scene.name}</span>
                     </span>
+                    <span className="al-pad__dots" aria-hidden="true">
+                      {sceneDots(scene, sounds).map((dot) => (
+                        <i
+                          key={dot.track}
+                          data-stand={dot.stand}
+                          style={{ color: dot.colour === null ? 'var(--lm-muted)' : `var(--lm-brush-${dot.colour})` }}
+                        />
+                      ))}
+                    </span>
+                    <span className="al-pad__sub truncate">{then}</span>
                   </button>
-                  {editing && (
+                )
+              })}
+              <button
+                type="button"
+                onClick={capture}
+                aria-label="Capture a scene"
+                className="al-cell al-pad al-pad--empty"
+                data-testid="perform-scene-add"
+                {...infoProps(
+                  'Capture a scene',
+                  'Keeps what is sounding now as a new scene, here at the end of the row. Set the sounds and the dials as the scene should be, then press.',
+                )}
+              >
+                +
+              </button>
+            </div>
+          </div>
+          {editing && picked ? (
+            <SceneEditor
+              key={picked.id}
+              set={set}
+              scene={picked}
+              index={set.scenes.findIndex((scene) => scene.id === picked.id)}
+              sounds={sounds}
+              state={state}
+              rig={rig}
+              onChange={change}
+              onPick={setPickedId}
+              onGo={onGo}
+            />
+          ) : (
+            <>
+              <div className="al-deck__block al-deck__sounds">
+                <h3 className="al-deck__label">
+                  Sounds in
+                  <span>{lands}</span>
+                </h3>
+                <div className="al-deck__grid al-deck__grid--two">
+                  {cells.map((cell) => {
+                    const pressed = cell.stand === 'in' || cell.stand === 'coming' || cell.stand === 'low'
+                    return (
+                      <button
+                        key={cell.track}
+                        type="button"
+                        aria-pressed={pressed}
+                        onClick={() => rig.toggle(cell.track)}
+                        className={`al-cell al-pad al-pad--row ${pressed ? 'al-cell--on' : ''}`}
+                        data-testid={`perform-sound-${cell.sampleId ?? 'keys'}`}
+                        data-stand={cell.stand}
+                        {...infoProps(
+                          cell.name,
+                          infoText(
+                            cell.sampleId === null
+                              ? 'The keys: the chords and what is played on the instrument.'
+                              : 'A painted sound of the piece: all its strokes.',
+                            {
+                              in: `It is in. A press takes it out ${lands}.`,
+                              out: `It is out: its strokes are drawn faint and nothing of it is heard. A press brings it in ${lands}.`,
+                              coming: 'It is waiting to come in. A press calls that off.',
+                              going: 'It is waiting to go out. A press calls that off.',
+                              low: 'The scene has it in, and the Energy dial is holding it down. Turn Energy up to hear it.',
+                            }[cell.stand],
+                            'Its fader in the Mix stays where it is: the piece is not changed.',
+                          ),
+                        )}
+                      >
+                        <i
+                          className="al-pad__dot"
+                          aria-hidden="true"
+                          data-in={isIn(cell.level) ? '' : undefined}
+                          style={{
+                            color: cell.colour === null ? 'var(--lm-muted)' : `var(--lm-brush-${cell.colour})`,
+                          }}
+                        />
+                        {cell.kind && <SoundIcon kind={cell.kind} className="shrink-0" />}
+                        <span className="al-pad__name min-w-0 flex-1">{cell.name}</span>
+                        <span className="al-pad__sub">{cell.word}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div className="al-deck__block al-deck__dials">
+                <h3 className="al-deck__label">Dials</h3>
+                <div className="al-deck__dialrow">
+                  <DialPad rig={rig} state={state} />
+                  <div className="al-deck__knobs">
+                    {PERFORM_DIALS.map((dial) => (
+                      <div key={dial.id} data-map-macro={performDialMacro(dial.id)} aria-label={`${dial.name} dial`}>
+                        <Knob
+                          label={dial.name}
+                          value={Math.round((state.dials[dial.id] ?? dial.rest) * 100)}
+                          defaultValue={dial.rest * 100}
+                          min={0}
+                          max={100}
+                          step={1}
+                          size={28}
+                          hideValue
+                          bipolar={dial.rest === 0.5}
+                          info={infoText(DIAL_INFO[dial.id], 'A scene can set it. A double click puts it back at rest.')}
+                          onChange={(value) => rig.dial(dial.id, value / 100)}
+                          data-testid={`perform-dial-${dial.id}`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+          <div className="al-deck__block al-deck__cues">
+            <h3 className="al-deck__label">
+              Cues
+              <span>{lineWords(set.cueQuantize)}</span>
+            </h3>
+            <div className="al-deck__grid">
+              {set.cues.map((cue, index) => {
+                const look = cueLook(cue)
+                return (
+                  <div key={cue.id} className="al-pad__pair">
                     <button
                       type="button"
-                      aria-label={`Take the cue ${cue.name} away`}
-                      onClick={() => change(withoutCue(set, cue.id), 'Remove cue')}
-                      className="al-cell al-pad__x"
-                      data-testid={`perform-cue-remove-${index + 1}`}
+                      onClick={() => onCue(cue)}
+                      disabled={!look.known}
+                      className="al-cell al-pad"
+                      data-testid={`perform-cue-${index + 1}`}
+                      data-map-target={index < PERFORM_PLACES ? `${PERFORM_CUE_ACTION}${index + 1}` : undefined}
+                      data-hit={hit.has(cue.id) ? '' : undefined}
                       {...infoProps(
-                        'Take the cue away',
-                        `Takes ${cue.name} out of the cues. The sound itself stays where it was. One undo step.`,
+                        `Cue ${index + 1}: ${cue.name}`,
+                        look.known
+                          ? `Plays ${look.name} once, ${lineWords(cue.quantize ?? set.cueQuantize)}, through the same effects as the painted sounds. Each press is a voice of its own. A game plays it by this name.`
+                          : 'Its sound is not among the ones the page lists now, so it cannot be played here.',
                       )}
                     >
-                      ×
+                      <span className="al-pad__top">
+                        {look.kind && <SoundIcon kind={look.kind} className="shrink-0" />}
+                        <span className="al-pad__name min-w-0">{cue.name}</span>
+                      </span>
                     </button>
-                  )}
+                    {editing && (
+                      <button
+                        type="button"
+                        aria-label={`Take the cue ${cue.name} away`}
+                        onClick={() => change(withoutCue(set, cue.id), 'Remove cue')}
+                        className="al-cell al-pad__x"
+                        data-testid={`perform-cue-remove-${index + 1}`}
+                        {...infoProps(
+                          'Take the cue away',
+                          `Takes ${cue.name} out of the cues. The sound itself stays where it was. One undo step.`,
+                        )}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+              <button
+                type="button"
+                onClick={addCue}
+                disabled={!brush}
+                aria-label="Add a cue"
+                className="al-cell al-pad al-pad--empty"
+                data-testid="perform-cue-add"
+                {...infoProps(
+                  'Add a cue',
+                  brush
+                    ? `Makes ${brush.name}, the sample in hand, a cue: a pad that plays it once on the next beat. One undo step.`
+                    : 'Makes the sample in hand a cue. Pick one as the brush first.',
+                )}
+              >
+                +
+              </button>
+            </div>
+          </div>
+          {narrow && (
+            <div className="al-deck__block al-deck__form al-deck__moves" data-testid="perform-options">
+              <h3 className="al-deck__label">How moves land</h3>
+              <div className="al-deck__field al-deck__field--choice">
+                <span id="perform-go-label">Go on</span>
+                <div className="al-deck__row" role="radiogroup" aria-labelledby="perform-go-label">
+                  {goCells}
                 </div>
-              )
-            })}
-            <button
-              type="button"
-              onClick={addCue}
-              disabled={!brush}
-              aria-label="Add a cue"
-              className="al-cell al-pad al-pad--empty"
-              data-testid="perform-cue-add"
-              {...infoProps(
-                'Add a cue',
-                brush
-                  ? `Makes ${brush.name}, the sample in hand, a cue: a pad that plays it once on the next beat. One undo step.`
-                  : 'Makes the sample in hand a cue. Pick one as the brush first.',
-              )}
-            >
-              +
-            </button>
-          </div>
+              </div>
+              <div className="al-deck__field al-deck__field--choice">
+                <span id="perform-morph-label">Morph over</span>
+                <div className="al-deck__row" role="radiogroup" aria-labelledby="perform-morph-label">
+                  {morphCells}
+                </div>
+              </div>
+              <div className="al-deck__acts">{followCell}</div>
+            </div>
+          )}
         </div>
-        {narrow && (
-          <div className="al-deck__block al-deck__form al-deck__moves" data-testid="perform-options">
-            <h3 className="al-deck__label">How moves land</h3>
-            <div className="al-deck__field al-deck__field--choice">
-              <span id="perform-go-label">Go on</span>
-              <div className="al-deck__row" role="radiogroup" aria-labelledby="perform-go-label">
-                {goCells}
-              </div>
-            </div>
-            <div className="al-deck__field al-deck__field--choice">
-              <span id="perform-morph-label">Morph over</span>
-              <div className="al-deck__row" role="radiogroup" aria-labelledby="perform-morph-label">
-                {morphCells}
-              </div>
-            </div>
-            <div className="al-deck__acts">{followCell}</div>
-          </div>
-        )}
+        <button
+          ref={aside.after}
+          type="button"
+          tabIndex={-1}
+          aria-label="Show what is to the right"
+          onClick={() => aside.turn(1)}
+          className="al-cell al-deck__edge"
+          data-testid="perform-more-after"
+          {...infoProps(
+            'More to the right',
+            'The bar holds more than fits across it. A press turns the page, to the first block that is cut here or out of sight to the right; a swipe to the side, or the wheel with Shift held, does the same. Dim where the row ends.',
+          )}
+        >
+          ›
+        </button>
       </div>
     </section>
   )
