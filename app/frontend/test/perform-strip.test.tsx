@@ -468,20 +468,23 @@ describe('the dials as bars', () => {
     strip()
     const fill = (id: string) => cell(`dial-${id}`).querySelector<HTMLElement>('.al-stage__fill')!.style
     const thumb = (id: string) => cell(`dial-${id}`).querySelector<HTMLElement>('.al-stage__thumb')!.style
+    // The mark stands where the dial does, and whole inside the bar: a pixel in from an end, where half of it lay outside.
+    const at = (percent: number) => `clamp(1px, ${percent}%, calc(100% - 1px))`
     expect([fill('energy').insetInlineStart, fill('energy').inlineSize]).toEqual(['0%', '100%'])
+    expect(thumb('energy').insetInlineStart).toBe(at(100))
     // At rest there is nothing of Tone to fill, and its rest is marked.
     expect([fill('tone').insetInlineStart, fill('tone').inlineSize]).toEqual(['50%', '0%'])
     expect(cell('dial-tone').querySelector('.al-stage__rest')).toBeTruthy()
     expect(cell('dial-energy').querySelector('.al-stage__rest')).toBeNull()
     fireEvent.pointerDown(bar('energy'), along(0.25))
     expect([fill('energy').insetInlineStart, fill('energy').inlineSize]).toEqual(['0%', '25%'])
-    expect(thumb('energy').insetInlineStart).toBe('25%')
+    expect(thumb('energy').insetInlineStart).toBe(at(25))
     // Down from the middle, and up from it.
     fireEvent.pointerDown(bar('tone'), along(0.25))
     expect([fill('tone').insetInlineStart, fill('tone').inlineSize]).toEqual(['25%', '25%'])
     fireEvent.pointerDown(bar('space'), along(0.75))
     expect([fill('space').insetInlineStart, fill('space').inlineSize]).toEqual(['50%', '25%'])
-    expect(thumb('space').insetInlineStart).toBe('75%')
+    expect(thumb('space').insetInlineStart).toBe(at(75))
   })
 
   it('takes no press on a bar that has no size yet', () => {
