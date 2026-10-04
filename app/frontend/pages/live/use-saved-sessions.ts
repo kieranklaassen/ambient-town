@@ -383,8 +383,16 @@ export function useSavedSessions({
       target: SessionServer,
       serialized: string,
       name: string,
-      { id, revision, carried }: { id?: number; revision?: number | null; carried?: Carried } = {},
+      {
+        id,
+        revision,
+        carried,
+        field = fieldRef.current,
+      }: { id?: number; revision?: number | null; carried?: Carried; field?: number } = {},
     ): Promise<SavedSummary> => {
+      // Which of two saves stays is asked of the session this save is of, and of no other: once
+      // another has taken the field, neither the question nor its being settled is that one's.
+      const onField = () => fieldRef.current === field
       // The audio of its takes goes first: the session is saved once the account has it.
       const kept = await keepTakes(target, takesRef.current, takesIn(parseScore(serialized), made))
       // So do the audio files of its Local and Library sounds, as they are. One that cannot be read
@@ -402,12 +410,12 @@ export function useSavedSessions({
           ...packed,
         })
       } catch (error) {
-        if (error instanceof SessionConflict) setNewer({ theirs: error.theirs, mine: true })
+        if (error instanceof SessionConflict && onField()) setNewer({ theirs: error.theirs, mine: true })
         // Deleted from the account meanwhile (in another browser): it is saved afresh.
         if (!(error instanceof ServerError && error.status === 404 && id !== undefined)) throw error
         saved = await target.save({ name, ...packed })
       }
-      setNewer(null)
+      if (onField()) setNewer(null)
       setSessions((listed) => [saved, ...listed.filter((entry) => entry.id !== saved.id)])
       return saved
     },
@@ -475,7 +483,7 @@ export function useSavedSessions({
         const over = options.copy || current?.id == null ? undefined : current.id
         // A sound that cannot be read here keeps the audio the session's own file has for it.
         const carried = await carriedForFile(serialized, current?.file ?? null)
-        const saved = await push(target, serialized, wanted, { id: over, revision: current?.revision, carried })
+        const saved = await push(target, serialized, wanted, { id: over, revision: current?.revision, carried, field })
         // Another session took the field while the request was out: the account has this save, and the field is not it.
         if (fieldRef.current !== field) return saved
         setSilent(NO_SILENT_SOUNDS)
@@ -624,13 +632,14 @@ export function useSavedSessions({
           const listed = await refresh().catch(() => sessionsRef.current)
           const theirs = listed.find((entry) => entry.name === (sessionName(fileName) ?? UNTITLED))
           if (theirs) {
-            setNewer({ theirs, mine: true, named: true })
+            // Asked of this session only: a file opened meanwhile is not the one of that name.
+            if (fieldRef.current === field) setNewer({ theirs, mine: true, named: true })
             return { account: 'newer' }
           }
         }
         // The account keeps the name it has for it: two machines may call their files differently.
         const name = sessionsRef.current.find((entry) => entry.id === id)?.name ?? sessionName(fileName) ?? UNTITLED
-        const saved = await push(server, serialized, name, { id: id ?? undefined, revision, carried })
+        const saved = await push(server, serialized, name, { id: id ?? undefined, revision, carried, field })
         const now = linkNow()
         // Edits made while the request was out stay marked.
         if (now) relink({ ...now, id: saved.id, revision: saved.revision, behind: false })

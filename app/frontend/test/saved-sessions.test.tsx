@@ -3070,6 +3070,68 @@ describe('another session takes the field while a save is out', () => {
   })
 })
 
+describe('another session takes the field while a save meets a question', () => {
+  const PLACE = '/music/Rain study.ambient'
+  const OTHER = '/music/Dusk.ambient'
+
+  it('asks nothing of a new session started meanwhile, when the save meets a newer save in the account', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+    // Saved from another machine meanwhile.
+    const other = new Arrangement()
+    other.commit([stroke('a'), stroke('elsewhere')], 'Paint')
+    await server.save({ id: 1, revision: 0, name: 'Rain study', ...packSession(other.serialize(), new MadeLibrary()) })
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    // The person starts a new session while the request is out.
+    const save = server.save.bind(server)
+    vi.spyOn(server, 'save').mockImplementationOnce(async (draft) => {
+      page.sessions.startNew()
+      return save(draft)
+    })
+    await refusal(() => page.sessions.save())
+    expect(strokesOf(kept.get(1)!.score)).toEqual(['a', 'elsewhere'])
+    // Which of the two stays is a question about a session that is not on the field: it is not asked of the new one.
+    expect(page.sessions.current).toBeNull()
+    expect(page.sessions.newer).toBeNull()
+  })
+
+  it('asks nothing of a file opened meanwhile, when the account has a session of the saved file’s name', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true })
+    await settle()
+    // One of this name is in the account already, saved from another machine.
+    const other = new Arrangement()
+    other.commit([stroke('theirs')], 'Paint')
+    await account.server.save({ name: 'Rain study', ...packSession(other.serialize(), new MadeLibrary()) })
+    // Another session, in a file of its own and in no account.
+    act(() => page.arrangement.commit([stroke('dusk')], 'Paint'))
+    disk.pick(OTHER)
+    await act(async () => void (await page.sessions.saveFile()))
+    // The one this is about: on a file, and going to the account for the first time.
+    act(() => page.sessions.startNew())
+    act(() => page.arrangement.commit([stroke('mine')], 'Paint'))
+    disk.pick(PLACE)
+
+    // The other file is opened while the account is asked what it has.
+    const list = account.server.list.bind(account.server)
+    vi.spyOn(account.server, 'list').mockImplementationOnce(async () => {
+      await page.sessions.openFile(OTHER)
+      return list()
+    })
+    await act(async () => void (await page.sessions.saveFile({ account: true })))
+    expect(page.sessions.current).toMatchObject({ id: null, file: OTHER, name: 'Dusk' })
+    // The account's session of that name is not this file's: nothing is asked, and "keep mine" has nothing to go over.
+    expect(page.sessions.newer).toBeNull()
+    await act(async () => void (await page.sessions.settle('mine')))
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['theirs'])
+    expect(page.sessions.current).toMatchObject({ id: null, file: OTHER, name: 'Dusk' })
+  })
+})
+
 describe('Save, pressed again before the first save has landed', () => {
   it('saves over the first save, and asks nothing about a newer save', async () => {
     const { server, kept } = fakeServer()

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 
 import { csrfToken } from './saved-sessions'
 
@@ -86,6 +86,21 @@ export function railsAccountKeyServer(send: typeof fetch = (input, init) => fetc
   }
 }
 
+/**
+ * What the page was served, less what was one person's: whose key the agent
+ * asks with when it is an account's own, how that key ends, and the agent it
+ * made available. The server's own key is nobody's and stays.
+ */
+function ofNobody(served: ServedAgent): ServedAgent {
+  const { key } = served
+  if (!key || (key.source !== 'account' && key.hint === null && !key.unreadable)) return served
+  return {
+    ...served,
+    available: served.available && key.source !== 'account',
+    key: { source: key.source === 'server' ? 'server' : null, hint: null },
+  }
+}
+
 interface UseAccountKeyOptions {
   /** The agent as the page was served it; undefined in the static build and the desktop app, which have no server. */
   served: ServedAgent | undefined
@@ -115,14 +130,22 @@ export function useAccountKey({ served, server, signedIn }: UseAccountKeyOptions
   // Counts the asks: an answer that comes back after a later one was asked is stale.
   const asks = useRef(0)
 
-  // Served again (a sign-in, a sign-out): the props are the newer word. And what the server
-  // answered one person is not the next one's, should the page not be served again in between.
-  useEffect(() => {
+  // What the page was served and who was signed in, as last seen here. Served again (a sign-in,
+  // a sign-out): the props are the newer word. And what the server answered one person is not the
+  // next one's, should the page not be served again in between. Taken in while rendering, not
+  // after: nothing of the person before reaches the screen, not for one frame.
+  const [seen, setSeen] = useState({ served, signedIn })
+  // The served word that is still about the person before: who is signed in has changed since
+  // the page was served. It is the page's own sign-in that is quicker than the page served again.
+  const [before, setBefore] = useState<ServedAgent | null>(null)
+  if (seen.served !== served || seen.signedIn !== signedIn) {
     asks.current += 1
+    setSeen({ served, signedIn })
+    setBefore(seen.served === served ? (served ?? null) : null)
     setAnswered(null)
     setBusy(false)
     setNote(null)
-  }, [served, signedIn])
+  }
 
   const ask = useCallback((request: () => Promise<ServedAgent>): Promise<boolean> => {
     const mine = ++asks.current
@@ -144,7 +167,10 @@ export function useAccountKey({ served, server, signedIn }: UseAccountKeyOptions
       })
   }, [])
 
-  const agent = answered ?? served
+  const agent = useMemo(
+    () => answered ?? (served && served === before ? ofNobody(served) : served),
+    [answered, before, served],
+  )
   const status = signedIn ? (agent?.key ?? null) : null
   const key = useMemo<AccountKey | null>(
     () =>

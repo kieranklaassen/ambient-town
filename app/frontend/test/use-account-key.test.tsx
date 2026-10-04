@@ -9,6 +9,7 @@
 // a page, and `entrypoints/` files are Vite entries.
 
 import { act, cleanup, renderHook } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -167,6 +168,64 @@ describe('useAccountKey', () => {
     rerender({ signedIn: true })
     expect(result.current.key?.status).toEqual({ source: null, hint: null })
     expect(result.current.agent).toBe(NONE)
+  })
+
+  it('does not show the next person the key the page was served with for the last one, until it is served again', () => {
+    const rails = server()
+    const { result, rerender } = renderHook(
+      ({ served, signedIn }) => useAccountKey({ served, server: rails, signedIn }),
+      { initialProps: { served: OWN, signedIn: true } },
+    )
+    expect(result.current.key?.status).toEqual({ source: 'account', hint: '…0005' })
+
+    // Signed out, and someone else signs in before the page has been served again.
+    rerender({ served: OWN, signedIn: false })
+    expect(result.current.key).toBeNull()
+    rerender({ served: OWN, signedIn: true })
+    // Whose key it was and how it ends was the last person's, and so was the agent it made available.
+    expect(result.current.key?.status).toEqual({ source: null, hint: null })
+    expect(result.current.agent).toEqual({ available: false, model: 'claude-test', key: { source: null, hint: null } })
+
+    // Served again, for the one who is signed in now.
+    const theirs: ServedAgent = { available: true, model: 'claude-test', key: { source: 'account', hint: '…0007' } }
+    rerender({ served: theirs, signedIn: true })
+    expect(result.current.key?.status).toEqual({ source: 'account', hint: '…0007' })
+    expect(result.current.agent).toBe(theirs)
+  })
+
+  it('keeps what the page was served of the server’s own key, which is nobody’s, across a sign-in', () => {
+    const { result, rerender } = renderHook(
+      ({ signedIn }) => useAccountKey({ served: SERVERS, server: server(), signedIn }),
+      { initialProps: { signedIn: false } },
+    )
+    rerender({ signedIn: true })
+    expect(result.current.key?.status).toEqual({ source: 'server', hint: null })
+    expect(result.current.agent).toBe(SERVERS)
+  })
+
+  it('never puts the last answer on the screen once the page is served again, not for one frame', async () => {
+    const rails = server()
+    // What reached the screen: the key's ending at each commit.
+    const shown: (string | null)[] = []
+    const { result, rerender } = renderHook(
+      ({ served }) => {
+        const held = useAccountKey({ served, server: rails, signedIn: true })
+        const hint = held.key?.status.hint ?? null
+        useLayoutEffect(() => void shown.push(hint))
+        return held
+      },
+      { initialProps: { served: NONE } },
+    )
+    await act(async () => {
+      await result.current.key!.keep(KEY)
+    })
+    expect(shown.at(-1)).toBe('…0005')
+
+    // The page is served again, for someone else who signed in in another tab.
+    shown.length = 0
+    rerender({ served: SERVERS })
+    expect(shown.length).toBeGreaterThan(0)
+    expect(shown).not.toContain('…0005')
   })
 })
 
