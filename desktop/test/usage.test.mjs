@@ -80,11 +80,19 @@ describe('UsageMeter', () => {
     const first = await meter.read([], process.pid, started)
     assert.ok(first.host)
     assert.equal(first.host.cpu, null)
-    // Keep this process busy for a while: it is the one being read.
+    // Keep this process busy for a while: it is the one being read. On a
+    // machine with more to do than cores it gets less than a whole one, so the
+    // reading is held against what the process itself says it was given.
+    const before = process.cpuUsage()
     while (Date.now() - started < 400) Math.sqrt(Math.random())
-    const second = await meter.read([], process.pid, Date.now())
+    const ended = Date.now()
+    const second = await meter.read([], process.pid, ended)
+    const used = process.cpuUsage(before)
+    const given = (used.user + used.system) / 1000 / (ended - started)
     assert.ok(second.host)
-    assert.ok(second.host.cpu > 0.5 && second.host.cpu < 1.6, `share of a core: ${second.host.cpu}`)
+    assert.ok(given > 0.05, `this process was given ${given} of a core`)
+    const share = second.host.cpu
+    assert.ok(Math.abs(share - given) < 0.35 && share < 1.6, `share of a core: ${share}, given ${given}`)
     assert.ok(second.host.memoryBytes > 10 * 1024 * 1024)
     // A process that is gone reads as no host.
     assert.equal((await meter.read([], 2 ** 30, Date.now())).host, null)

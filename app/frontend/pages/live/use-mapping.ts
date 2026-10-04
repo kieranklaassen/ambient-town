@@ -189,6 +189,8 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
   const takeKey = useCallback(
     (event: KeyboardEvent): boolean => {
       if (isTypingTarget(event.target)) return false
+      // A sheet or a panel open over the page has the keys, in a map mode too: its Esc closes it, not the mode under it.
+      if (blockedRef.current) return false
       const kind = modeRef.current
       if (kind !== null) {
         if (event.key === 'Escape') {
@@ -210,7 +212,6 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
         if (!event.repeat) map('key', { kind: 'key', code }, picked)
         return true
       }
-      if (blockedRef.current) return false
       const code = mappableKeyCode(event)
       if (code === null) return false
       const press = triggerEvent({ kind: 'key', code }, true)

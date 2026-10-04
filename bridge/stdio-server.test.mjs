@@ -141,6 +141,52 @@ describe('with the bridge running', () => {
     await stdio.end()
   })
 
+  it('is named among the connected agents when it started before the app did', async () => {
+    const stateDir = test.tempDir()
+    const stdio = agent({ stateDir })
+    // The agent starts with the app closed, and is answered here: no bridge hears its initialize.
+    stdio.send(initialize)
+    await stdio.read()
+    const bridge = await test.bridge({ stateDir, pingMs: 10 })
+    const page = await test.page(bridge)
+    await page.sayHello(TOOLS)
+    expect(page.hello.agents).toEqual([])
+
+    stdio.send(call)
+    // A call slow enough that the answer's headers leave before the page has answered.
+    const request = await page.answerNext(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      return { ok: true, result: 'Tempo is 90.' }
+    })
+    expect(request.params.agent).toBe('Claude Code')
+    expect((await stdio.read()).result.content[0].text).toBe('Tempo is 90.')
+    // Settings names it from its first call on, once, and lets it go when it leaves.
+    expect(await page.next('agents')).toEqual({ agents: [{ name: 'Claude Code', version: null }] })
+    stdio.send(call)
+    await page.answerNext(() => ({ ok: true, result: 'Tempo is 90.' }))
+    await stdio.read()
+    await stdio.end()
+    expect(await page.next('agents')).toEqual({ agents: [] })
+  })
+
+  it('is still named after the bridge came back', async () => {
+    const stateDir = test.tempDir()
+    const first = await test.bridge({ stateDir })
+    const stdio = agent({ stateDir })
+    stdio.send(initialize)
+    await stdio.read()
+    await first.close()
+    const second = await test.bridge({ stateDir })
+    const page = await test.page(second)
+    await page.sayHello(TOOLS)
+    stdio.send(call)
+    await page.answerNext(() => ({ ok: true, result: 'Still here.' }))
+    await stdio.read()
+    expect(await page.next('agents')).toEqual({ agents: [{ name: 'Claude Code', version: null }] })
+    await stdio.end()
+    expect(await page.next('agents')).toEqual({ agents: [] })
+  })
+
   it('says so when the bridge will not have its token', async () => {
     const stateDir = test.tempDir()
     await test.bridge({ stateDir })
@@ -198,6 +244,25 @@ describe('with no bridge', () => {
     expect(stdio.requests).toHaveLength(3)
     expect(stdio.logs).toHaveLength(1)
     await stdio.end()
+  })
+
+  it('answers an empty batch as the bridge does', async () => {
+    const stateDir = test.tempDir()
+    const bridge = await test.bridge({ stateDir })
+    const online = agent({ stateDir })
+    online.send([])
+    const fromBridge = await online.read()
+    expect(fromBridge).toEqual({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } })
+    await online.end()
+    await bridge.close()
+
+    const offline = agent({ stateDir })
+    offline.send([])
+    offline.send(list)
+    // The first line back is for the batch, not for what came after it.
+    expect(await offline.read()).toEqual(fromBridge)
+    expect((await offline.read()).id).toBe(2)
+    await offline.end()
   })
 
   it('answers a batch as one line', async () => {

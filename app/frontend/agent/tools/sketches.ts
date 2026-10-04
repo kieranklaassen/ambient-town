@@ -107,7 +107,8 @@ export async function fillSketchWith(host: AgentHost, sketchId: string, soundId:
   host.fillSketch(sketch.id, stroke)
   await host.settle()
   const filled = host.arrangement.strokes.find((entry) => entry.id === sketch.id) ?? stroke
-  const short = filled.durationSec < sketch.durationSec - 1e-6
+  // Shorter by less than the tools round seconds to, it was made as long as the sketch is listed: that is not ending early.
+  const short = filled.durationSec < sketch.durationSec - 1e-3
   return {
     filled: describeIn(host)(filled),
     ...(short
@@ -149,7 +150,7 @@ export const sketchTools: AgentTool[] = [
         words: string('What it should sound like, as far as you can say: the person sees it in the question and can change it.', {
           maxLength: SKETCH_WORDS_MAX,
         }),
-        snap: boolean(`Snap the start and the length to the ${SNAP_SEC}-second grid (default true).`),
+        snap: boolean('Snap the start and the length to the beat (default true).'),
       },
       ['startSec', 'durationSec'],
     ),
@@ -239,7 +240,8 @@ export const sketchTools: AgentTool[] = [
     run: async (args: { sketchIds?: string[] }, host) => {
       const open = host.sketches.snapshot.open
       if (open.length === 0) fail('No sketches are on the field.')
-      const ids = args.sketchIds ?? open.map((sketch) => sketch.id)
+      // Named twice, a sketch is still one.
+      const ids = [...new Set(args.sketchIds ?? open.map((sketch) => sketch.id))]
       for (const id of ids) findSketch(host, id)
       host.dropSketches(ids)
       await host.settle()

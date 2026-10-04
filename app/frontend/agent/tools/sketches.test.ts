@@ -1,13 +1,17 @@
 // The sketch tools: a sound drawn on the field before it exists, read, filled
 // and let go, by an agent as by the person.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { MAX_SKETCHES } from '@/pages/live/sketches'
 
 import { runTool, type ToolCaller } from '../run'
 import { createTestHost, type TestHost } from '../testing'
+import { agentTool } from './index'
 import { fillSketchWith } from './sketches'
+
+// A pad is rendered for each fill: seconds alone, more than the default allows on a busy machine.
+vi.setConfig({ testTimeout: 30_000 })
 
 // A tool's result is plain JSON; a test reads into it where it asserts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -79,6 +83,17 @@ describe('sketch_sound', () => {
     expect(last.startSec).toBe(30.3)
     expect(last.endSec).toBe(32)
     expect(last.row).toBe(9)
+  })
+
+  it('says the grid it snaps to: the beat, which is half a second at one tempo only', async () => {
+    const host = createTestHost()
+    const { snap } = agentTool('sketch_sound')!.input.properties as Record<string, { description: string }>
+    expect(snap.description).toBe('Snap the start and the length to the beat (default true).')
+    // At 60 bpm a beat is a second: 2.5 s is between two, and is not left there.
+    host.arrangement.setTempo(60)
+    const { sketched } = await call(host, 'sketch_sound', { startSec: 2.5, durationSec: 2 })
+    expect(sketched.startSec).toBe(3)
+    host.arrangement.setTempo(120)
   })
 
   it('refuses a line it cannot draw, a place past the loop and a full field', async () => {
@@ -202,6 +217,23 @@ describe('fill_sketch', () => {
     expect(stroke.automation[stroke.automation.length - 1][1]).toBeGreaterThan(0.5)
   })
 
+  it('takes a sound made as long as the sketch is listed for one that fills it', async () => {
+    const host = createTestHost()
+    // Four beats at 72 bpm are 3.3333… s, and the tools hand seconds over to three places.
+    const { sketched } = await call(host, 'sketch_sound', { startSec: 0, durationSec: 10 / 3, snap: false })
+    expect(sketched.durationSec).toBe(3.333)
+    const sound = await call(host, 'create_sound', {
+      name: 'Two sines',
+      durationSec: sketched.durationSec,
+      instrument: { deviceId: 'sine' },
+      notes: [{ note: 60, atSec: 0, durSec: 1 }],
+    })
+    const result = await call(host, 'fill_sketch', { sketchId: sketched.sketchId, soundId: sound.soundId })
+    // A third of a millisecond is the rounding, not a sound that ended early: nothing is said of it.
+    expect(result.note).toBeUndefined()
+    expect(result.filled.durationSec).toBe(3.333)
+  })
+
   it('refuses a sketch that is not there and a sound that is not', async () => {
     const host = createTestHost()
     const { sketched } = await call(host, 'sketch_sound', { startSec: 0, durationSec: 4 })
@@ -225,6 +257,13 @@ describe('drop_sketches', () => {
     expect(await call(host, 'drop_sketches')).toEqual({ dropped: 2, sketches: 0 })
     expect(await refusal(host, 'drop_sketches')).toMatch(/No sketches are on the field/)
     expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('counts a sketch that is named twice once', async () => {
+    const host = createTestHost()
+    const one = (await call(host, 'sketch_sound', { startSec: 0, durationSec: 4 })).sketched.sketchId
+    await call(host, 'sketch_sound', { startSec: 8, durationSec: 4 })
+    expect(await call(host, 'drop_sketches', { sketchIds: [one, one] })).toEqual({ dropped: 1, sketches: 1 })
   })
 })
 

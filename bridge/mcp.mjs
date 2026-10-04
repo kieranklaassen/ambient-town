@@ -79,7 +79,16 @@ export function createMcp({ backend, version = '1' }) {
 
   async function call(params, context) {
     try {
-      const args = isObject(params.arguments) ? params.arguments : {}
+      // No arguments are an empty object. Anything else that is not an object is refused: run
+      // with {} in its place, a tool would do what it does by default and say it went well.
+      const args = params.arguments ?? {}
+      if (!isObject(args)) {
+        return toolResult({
+          ok: false,
+          error:
+            'The arguments of a tool call are a JSON object, and these were not one. Send the object itself, not its JSON as text: "arguments": {"bpm": 90}.',
+        })
+      }
       return toolResult(await backend.call(params.name, args, context))
     } catch (error) {
       // The model should read why, so this is a result and not a JSON-RPC error.

@@ -714,9 +714,10 @@ export const performTools: AgentTool[] = [
         }
         // As Duplicate on the deck names it: "Night 2", or the next number no scene has,
         // whatever its capitals, since a scene is gone to by its name.
-        const lower = scene.name.toLowerCase()
-        const taken = set.scenes.map((other) => other.name.trim().toLowerCase())
-        const copyName = `${scene.name}${freeName(taken, lower).slice(lower.length)}`
+        const copyName = freeName(
+          set.scenes.map((other) => other.name.trim()),
+          scene.name,
+        )
         const copy = { ...scene, id: sceneIdFor(set, copyName), name: copyName }
         writeSet(host, moveScene(withScene(set, copy), copy.id, index + 1), 'Duplicate scene')
         await host.settle()

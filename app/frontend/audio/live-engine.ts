@@ -1320,6 +1320,11 @@ export class LiveEngine {
     return this.performSpaceValue
   }
 
+  /** Where the graph has the Space dial: behind `performSpace` while a morph, or Reset, takes the mix there. */
+  get performSpaceOnGraph(): number {
+    return this.spaceOnGraph
+  }
+
   /** The master reverb's mix as the arrangement has it, wherever the Space dial has the graph's. */
   get composedReverbMix(): number {
     return this.plateValues.mix
