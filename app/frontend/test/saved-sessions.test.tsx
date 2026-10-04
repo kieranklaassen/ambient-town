@@ -2251,6 +2251,24 @@ describe('a session in a file and in the account, in the desktop app', () => {
     expect(page.sessions.newer).toBeNull()
   })
 
+  it('leaves a new session started while the newer save is on its way, and asks nothing of it', async () => {
+    const { account, page } = await kept()
+    await savedElsewhere(account)
+    const open = account.server.open.bind(account.server)
+    vi.spyOn(account.server, 'open').mockImplementationOnce(async (id) => {
+      page.sessions.startNew()
+      page.arrangement.commit([stroke('new')], 'Paint')
+      return open(id)
+    })
+
+    let did: unknown
+    await act(async () => void (did = await page.sessions.sync({ pull: true })))
+    expect(strokeIds(page.arrangement)).toEqual(['new'])
+    expect(page.sessions.current).toBeNull()
+    expect(page.sessions.newer).toBeNull()
+    expect(did).toBeNull()
+  })
+
   describe('when the account already has a session of the file’s name', () => {
     /** A file here that was never in the account, and one of its name saved to the account from another machine. */
     async function sameName() {
@@ -3101,6 +3119,59 @@ describe('another session takes the field while a save is out', () => {
     // The new session is on no file: the next Save does not go over that one either.
     expect(page.sessions.current).toBeNull()
     expect(said).toMatchObject({ message: 'The session was not saved: another took its place on the field first.' })
+  })
+})
+
+describe('another session takes the field while one is being opened', () => {
+  const PLACE = '/music/Rain study.ambient'
+  const NOT_OPENED = 'The session was not opened: another took its place on the field first.'
+
+  it('leaves a new session started meanwhile on the field, when the one from the account arrives', async () => {
+    const { server } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('one')], 'Paint')
+    await act(async () => void (await page.sessions.save('One')))
+
+    // The person gives up waiting, starts a new session and paints on it; then the answer comes.
+    const open = server.open.bind(server)
+    vi.spyOn(server, 'open').mockImplementationOnce(async (id) => {
+      page.sessions.startNew()
+      page.arrangement.commit([stroke('new')], 'Paint')
+      return open(id)
+    })
+    let said: unknown = null
+    await act(async () => void (await page.sessions.open(1).catch((error: unknown) => (said = error))))
+    expect(page.arrangement.strokes.map((each) => each.id)).toEqual(['new'])
+    expect(page.sessions.current).toBeNull()
+    expect(page.sessions.unsaved).toBe(true)
+    expect(said).toMatchObject({ message: NOT_OPENED })
+  })
+
+  it('leaves a new session started meanwhile on the field, when the one from a file has been read', async () => {
+    const TAKE = takeSampleId(1)
+    const disk = fakeDisk()
+    const theirs = memoryTakeShelf([{ number: 1, audio: tone(0.25, -0.5) }], 'theirs')
+    const writer = setup({ files: disk.files, takes: theirs.shelf })
+    act(() => writer.arrangement.commit([stroke('take', TAKE, takeUrl(TAKE))], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await writer.sessions.saveFile()))
+    writer.unmount()
+    cleanup()
+
+    // Another app, where the file's take is taken in while the person starts a new session.
+    const mine = memoryTakeShelf()
+    const page = setup({ files: disk.files, takes: mine.shelf })
+    const adopt = mine.shelf.adopt.bind(mine.shelf)
+    vi.spyOn(mine.shelf, 'adopt').mockImplementationOnce(async (take, audio) => {
+      page.sessions.startNew()
+      page.arrangement.commit([stroke('new')], 'Paint')
+      return adopt(take, audio)
+    })
+    let said: unknown = null
+    await act(async () => void (await page.sessions.openFile(PLACE).catch((error: unknown) => (said = error))))
+    expect(page.arrangement.strokes.map((each) => each.id)).toEqual(['new'])
+    expect(page.sessions.current).toBeNull()
+    expect(said).toMatchObject({ message: NOT_OPENED })
   })
 })
 
