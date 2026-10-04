@@ -917,9 +917,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     audioKey: (sampleId) => sampleLoadingRef.current?.audioKey(sampleId) ?? null,
   })
 
-  // An effect picked in the browser's Effects list goes after the effects of the channel shown, and the bottom bar turns to that chain to show it.
+  // An effect picked in the browser's Effects list goes after the effects of
+  // the channel shown, and the bottom bar turns to that chain to show it: at
+  // once, not once the effect is there, so a hosted plug-in that takes its
+  // time to make still has its plate followed into view (`useRevealAdded`).
   async function addBrowserEffect(effect: PatchDevice) {
-    if (await factory.addEffect(effect)) showChain(deviceChannel)
+    showChain(deviceChannel)
+    await factory.addEffect(effect)
   }
 
   const failedLoadsRef = useRef(new Set<string>())
