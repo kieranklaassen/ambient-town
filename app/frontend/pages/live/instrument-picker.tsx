@@ -562,9 +562,16 @@ function LoadedBlock({
     setQuery(value)
     // A new search starts at its best answer: an instrument found by name, else the first preset found.
     const next = soundResults({ instruments, query: value, filter, shownId: null, loadedId: device.id, starred, recent })
-    setShownId(next.shown?.id ?? null)
+    // One that finds nothing has no answer to start at: the cursor goes back
+    // to what plays, as when the picker opens, and Return there loads nothing.
+    const found = next.left[0]?.match ?? false
+    setShownId(found ? (next.shown?.id ?? null) : device.id)
     setPresetCursor(null)
-    setPane(value.trim() !== '' && !next.left[0]?.byName && next.own.length + next.others.length > 0 ? 'right' : 'left')
+    setPane(
+      found && value.trim() !== '' && !next.left[0]?.byName && next.own.length + next.others.length > 0
+        ? 'right'
+        : 'left',
+    )
   }
 
   function loadInstrument(instrument: PickInstrument, keepOpen: boolean) {

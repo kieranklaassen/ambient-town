@@ -1873,6 +1873,26 @@ describe('The instrument and preset picker', () => {
     expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(['device:bell'])
   })
 
+  it('leaves the cursor on what plays when a search finds nothing, so return loads nothing', async () => {
+    const { live } = await withInstruments()
+    const onPick = vi.fn()
+    render(<Keys live={live} onPick={onPick} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    type(soundSearch(), 'zzzz')
+    // Nothing answers, so there is no best answer to go to: not the first instrument of the list.
+    expect(screen.getByTestId('instrument-pad').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('instrument-sine').getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Pad is on Keys')
+    await press(soundSearch(), 'Enter')
+    expect(onPick).not.toHaveBeenCalled()
+    expect(live.instrumentId).toBe('pad')
+    // The rest stay listed under No match, and one of them can still be shown and loaded by hand.
+    fireEvent.click(screen.getByTestId('instrument-bell'))
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell onto Keys')
+    await press(soundSearch(), 'Enter')
+    expect(onPick).toHaveBeenCalledWith('bell')
+  })
+
   it('finds a preset in another instrument, and one return swaps the instrument and puts the preset on', async () => {
     const { live } = await withInstruments()
     const onPick = vi.fn()
