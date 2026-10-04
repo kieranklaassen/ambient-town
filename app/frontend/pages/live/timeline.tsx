@@ -1385,6 +1385,10 @@ export default function Timeline({
     const previousZoom = viewZoomRef.current
     viewZoomRef.current = zoom
     if (!view || !lane || previousZoom === zoom) return
+    // The scale stands still while the end of the brace is held, under a zoom
+    // key as under the wheel: the pane stays where it is, and is laid out at
+    // the new zoom around the end once that is let go.
+    if (lengthDraggingRef.current) return
     const viewPx = view.clientWidth
     viewPxRef.current = viewPx
     const pointed = anchorRef.current

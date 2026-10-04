@@ -371,6 +371,28 @@ describe('The loop brace on the ruler', () => {
     }
   })
 
+  it('leaves the pane where it is when a key zooms while the end is held: the zoom waits for the end to be let go', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    try {
+      const { props, view } = timeline({ bars: 16, zoom: 4 })
+      const pane = screen.getByTestId('timeline-view')
+      pane.scrollLeft = 1000
+      fireEvent.scroll(pane)
+      const end = screen.getByTestId('loop-brace-end')
+      fireEvent.pointerDown(end, { button: 0, pointerId: 1, clientX: 700 })
+      fireEvent.pointerMove(end, { pointerId: 1, clientX: 600 })
+      expect(props.onGestureStart).toHaveBeenCalledTimes(1)
+      expect(pane.scrollLeft).toBe(1000)
+      // The zoom key, with the button still down: the page hands the field its new zoom.
+      view.rerender(<Timeline {...props} zoom={8} />)
+      expect(pane.scrollLeft).toBe(1000)
+      fireEvent.pointerUp(end, { pointerId: 1, clientX: 600 })
+      expect(props.onGestureEnd).toHaveBeenCalledTimes(1)
+    } finally {
+      width.mockRestore()
+    }
+  })
+
   it('makes following wait where the end is let go, zoomed in, as after a scroll', () => {
     const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
     try {
