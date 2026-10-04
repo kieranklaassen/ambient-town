@@ -727,6 +727,18 @@ describe('set_control', () => {
     expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
   })
 
+  it('writes nothing for a monitor value between the two that lands where the switch stands', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'set_control', { controlId: 'input.monitor', value: 0.7 })
+    expect((await ok(host, 'get_state')).liveInput.monitor).toBe(true)
+    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+
+    await ok(host, 'set_control', { controlId: 'input.monitor', value: 0.2 })
+    await ok(host, 'set_control', { controlId: 'input.monitor', value: 0.4 })
+    expect((await ok(host, 'get_state')).liveInput.monitor).toBe(false)
+    expect(await ok(host, 'undo')).toMatchObject({ undone: 1, canUndo: false })
+  })
+
   it('leaves the sounds\' rows alone', async () => {
     const { host } = await audioHost()
     await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5 })
