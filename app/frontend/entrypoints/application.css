@@ -393,8 +393,8 @@
     outline-offset: -2px;
   }
 
-  /* On a control that is lit the accent's ring would be lost in the fill, as it is in Record's red while a take runs: there it is the ink the control's words have. So it is on a soloed cell, gold in every theme, and on a key of the keyboard, which is light or dark whatever the theme's accent is. */
-  .workstation-shell :is(.al-cell--on, .al-cell--solo, .al-key, .al-record--on, .al-chord--on, .al-pick-chip--on, .al-add[data-open] .al-add__cell, .al-strip--selected > .al-strip__name):focus-visible {
+  /* On a control that is lit the accent's ring would be lost in the fill, as it is in Record's red while a take runs: there it is the ink the control's words have. So it is on a soloed cell, gold in every theme, and on a key of the keyboard, which is light or dark whatever the theme's accent is. A picker's action is filled with the accent whenever it can be pressed. */
+  .workstation-shell :is(.al-cell--on, .al-cell--solo, .al-key, .al-record--on, .al-chord--on, .al-pick-chip--on, .al-pick__action, .al-add[data-open] .al-add__cell, .al-strip--selected > .al-strip__name):focus-visible {
     outline-color: currentColor;
   }
 
@@ -2452,21 +2452,11 @@
     color: var(--lm-bg);
   }
 
-  /* The swap and save cells among an effect's tools. While the list or the name field of one is open the effect keeps its tools in sight, and the cell is lit as a pressed one is. */
-  .workstation-shell .lm-plate:has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools {
-    display: flex;
-  }
-
+  /* The swap and save cells among an effect's tools. What they are while a list or a name field is open stands after this layer. */
   .workstation-shell .lm-plate__tools :is(.al-swap, .al-save) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-  }
-
-  .workstation-shell .lm-plate__tools :is(.al-swap, .al-save)[aria-expanded='true'],
-  .workstation-shell .lm-plate__tools :is(.al-swap, .al-save)[aria-expanded='true']:hover {
-    background: var(--lm-accent);
-    color: var(--lm-bg);
   }
 
   /* A preset the person saved, among the names of the ones an effect came with. */
@@ -2636,6 +2626,28 @@
   stand in a row of their own above the foot (the kit's), so the plate's name
   stays whole and the preset cell keeps the room the name leaves it.
 */
+
+/*
+  While the list of a swap cell or the name field of a save cell is open the
+  effect keeps its tools in sight, and the cell is lit as a pressed one is.
+  Unlayered: the kit hides a plate's tools and colours their cells outside any
+  layer, so in the layer above these two never held, and the tools went as
+  soon as the pointer left the plate for the panel. A plate with a display
+  stands its tools two abreast, as the kit does.
+*/
+.workstation-shell .lm-plate:has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools {
+  display: flex;
+}
+
+.workstation-shell .lm-plate--display:has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools--above {
+  display: grid;
+}
+
+.workstation-shell .lm-plate__tools :is(.al-swap, .al-save)[aria-expanded='true'],
+.workstation-shell .lm-plate__tools :is(.al-swap, .al-save)[aria-expanded='true']:hover {
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+}
 
 /* ---- end of the pickers ---- */
 
@@ -3514,9 +3526,12 @@
 
 /*
   A lit command is read whole, as a lit place is: a name the row cannot hold on one line (a phone, and the tempo's
-  rows, which say a sentence) takes as many as it needs. Each line is a grid row, laid as an open row's are.
+  rows, which say a sentence) takes as many as it needs. Each line is a grid row, laid as an open row's are. So is
+  a command there is nothing for with the arrows on it: its name may be the reason itself, and on a phone the row
+  cut it ("The tempo goes from 40 to 240 bpm: 500 i").
 */
-.al-palette__row--on[data-kind='command'] > .al-palette__t {
+.al-palette__row--on[data-kind='command'] > .al-palette__t,
+.al-palette__row--at[data-kind='command'] > .al-palette__t {
   margin-block-start: -1px;
   line-height: 20px;
   white-space: normal;
