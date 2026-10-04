@@ -188,18 +188,31 @@ export interface Entry extends Numbered {
   kind: 'entry'
   epoch: string
   seq: number
+  /**
+   * The sequence the piece is at before this entry. It is not always `seq`
+   * less one: what the main station keeps to itself (a plug-in's state) has a
+   * number too. An entry applies to a piece held at `after` and to no other.
+   */
+  after: number
   /** The operation, as the arrangement applies it. The publisher and follower say what it is. */
   op: unknown
   /** What kind of entry it is in the history. Not `kind`, which is the message's. */
   entryKind: string
   label: string | null
-  /** The remote's operation this entry is the answer to, by its station and the `n` it sent it under. */
-  echo: { station: string; n: number } | null
+  /** The remote's operation this entry is the answer to, by its station, its run and the `n` it sent it under. */
+  echo: { station: string; run: string; n: number } | null
 }
 
-/** A remote to its main station: what it holds, when it knows it has missed something. */
+/**
+ * A remote to its main station: what it holds, when it knows it has missed
+ * something or does not know which of its edits arrived. The answer is what
+ * it has not got, and then a `no` for the last of its run's operations dealt
+ * with (0 for none).
+ */
 export interface Need {
   kind: 'need'
+  /** The run it asks under: the `no` that ends the answer names it. */
+  run: string
   epoch: string | null
   seq: number
 }
@@ -217,15 +230,32 @@ export interface Op extends Numbered {
   /** The gesture it is part of. The follower says what names one. */
   gesture: string | null
   label: string | null
-  /** How far it moves the length of the piece, in beats. */
-  beatsDelta: number
+  /**
+   * What the edit did to the beats of the piece: the entries it set and the
+   * ones it took out, or null when it left them alone. The main station
+   * merges these into its own when the edit was made on an older piece.
+   */
+  beats: { set: Record<string, unknown>; removed: string[] } | null
+  /** Whether a person or an agent made it, as in `call`. */
+  by: 'person' | 'agent'
 }
 
-/** The main station to one remote: an operation it did not apply. */
+/**
+ * The main station to one remote: an operation it did not apply. It deals
+ * with a remote's operations in the order they were sent, so this also says
+ * that nothing sent before `n` is still on its way: what has not come back as
+ * an entry by `seq` did not land. The answer to a `need` ends with one for
+ * the last operation dealt with, so a remote can tell which of its edits to
+ * send again after its line was down.
+ */
 export interface No {
   kind: 'no'
-  /** The `n` of the `op` refused. */
+  /** The run of the remote the `op` was sent under, and its `n`. */
+  run: string
   n: number
+  /** The epoch and the sequence the piece was at when this was said. */
+  epoch: string
+  seq: number
   why: string
 }
 
