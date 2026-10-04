@@ -26,6 +26,13 @@ describe('pick-prefs', () => {
     expect(sampleKey(-3, 'rain.wav')).toBe('sample:local:rain.wav')
   })
 
+  it('keys a preset by the name it is kept under, however its spaces were typed', () => {
+    expect(presetKey('repeat', ' My  echo ')).toBe('preset:repeat:My echo')
+    // A star set under an older spelling of one name is read back under that name.
+    const storage = memoryStorage({ [STARRED_STORAGE_KEY]: JSON.stringify(['preset:repeat:My  echo']) })
+    expect([...createPickPrefs(storage).getSnapshot().starred]).toEqual([presetKey('repeat', 'My echo')])
+  })
+
   it('stars and unstars, tells its listeners and keeps the stars in storage', () => {
     const storage = memoryStorage()
     const prefs = createPickPrefs(storage)
