@@ -362,6 +362,10 @@ async function begin(): Promise<void> {
   player.on('cue', ({ time, now }) => {
     rang = due(time, now)
   })
+  // A scene that holds Tone puts it where the scene has it: the height is said again, so it stays the walk's.
+  player.on('scene', () => {
+    toneSent = -1
+  })
   if (player.state) took(player.state)
 }
 

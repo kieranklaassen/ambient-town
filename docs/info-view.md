@@ -1,6 +1,6 @@
 # The info view
 
-The box in the bottom left corner says what the control under the pointer is and does, as the Info View of Ableton Live does. **?** shows and hides it, as does **Info** in the top bar and the × in the box; the choice is kept in the browser (`ambient-live.info-view`). An agent turns it on and off with `set_layout { infoView }`.
+The box in the bottom left corner says what the control under the pointer is and does, as the Info View of Ableton Live does. **?** shows and hides it, as does **Info** in the status bar (in the top bar's menu on a small screen) and the × in the box; the choice is kept in the browser (`ambient-live.info-view`). An agent turns it on and off with `set_layout { infoView }`.
 
 It takes the corner under the browser, as wide as the browser up to 14 cells, and as tall as the bottom bar. The bottom bar starts to its right.
 

@@ -48,6 +48,20 @@ describe('runTool', () => {
     expect(outcome.error).toContain('find_tools finds one by what it does')
   })
 
+  it('refuses a name that is not text, and does not throw on it', async () => {
+    const seen: ToolActivity[] = []
+    const stop = onToolActivity((activity) => seen.push(activity))
+    // What a script may hand `window.ambientLive.call` by mistake: the call as one object, or nothing.
+    for (const name of [undefined, null, 42, { name: 'get_state' }]) {
+      const outcome = await runTool(createTestHost(), name as unknown as string, {}, 'script')
+      expect(outcome).toEqual({ ok: false, error: expect.stringContaining('takes the name of a tool, as text') })
+    }
+    stop()
+    // The window lists the call like any other, under a name it can write.
+    expect(seen).toHaveLength(4)
+    for (const activity of seen) expect(typeof activity.tool).toBe('string')
+  })
+
   it('says the app is still opening while there is no host', async () => {
     const run = vi.spyOn(tool('set_theme'), 'run')
     const outcome = await runTool(null, 'set_theme', { theme: 'paper' }, 'script')

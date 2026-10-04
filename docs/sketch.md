@@ -106,8 +106,11 @@ was made. The agent cannot hear: it reads how the sound measured.
 
 Without a model (the static build, no key, signed out) the question says so,
 and the words pick a kind of generated sound instead (`sketchKind`): a hit, a
-phrase, a texture, a drone or a pad, by the first word that names one
-("bell", "rain", "drone"), or by the shape of the sketch when none does. The
+phrase, a texture, a drone or a pad. The kinds are tried in that order and the
+first one that a word names is taken ("bell", "rain", "drone"), wherever in the
+words it stands: "a soft bell" is a hit, though "soft" names a pad. A word in
+the plural counts where no word names a kind as it stands ("bells"), and only
+whole words count. When none names a kind the shape of the sketch decides. The
 sound is generated in the key of the piece from a fresh seed, as the
 browser's Generate row does, and fills the sketch.
 

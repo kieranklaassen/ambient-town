@@ -21,6 +21,7 @@ import { findInfo } from '@kieranklaassen/live-mix/react'
 
 import type { SendTurn, TurnReply, TurnRequest, WireMessage, WireToolCall } from '@/agent/chat'
 import { createTestHost, type TestHost } from '@/agent/testing'
+import { agentTool } from '@/agent/tools'
 import type { PaintTool } from '@/pages/live/paint-tools'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
 import { NO_MODEL_LINE } from '@/pages/live/sketch-stroke'
@@ -686,6 +687,53 @@ describe('Sketch: filled by the agent', () => {
     expect(long).toContain('They drew it level')
     expect(long).toContain('make one that loops')
     expect(long).not.toContain('Give it durationSec')
+  })
+
+  it('asks for a sound that fills the sketch: none shorter than it, and none shorter than a sound can be', () => {
+    const page = createTestHost()
+    const sketch = page.sketches.add({ startSec: 0, durationSec: 4, row: 5, rows: 2, levels: [] })!
+    const asked = (durationSec: number) =>
+      Number(/Give it durationSec ([\d.]+),/.exec(sketchBrief({ ...sketch, durationSec }, { bpm: 72, key: 'C major' }))![1])
+    expect(asked(4)).toBe(4)
+    // Four beats at 72 bpm are 3.3333… s: rounded down, the sound would end before the sketch does.
+    expect(asked(10 / 3)).toBe(3.34)
+    // Drawn off the grid, a sketch can be shorter than create_sound renders: the shortest it does is asked for.
+    const shortest = (agentTool('create_sound')!.input.properties as Record<string, { minimum: number }>).durationSec.minimum
+    expect(asked(0.1)).toBe(shortest)
+  })
+
+  it('is filled whole by a sound made as long as the brief asks, where a beat is no round number of seconds', async () => {
+    let view!: ReturnType<typeof field>
+    const { send, requests } = fakeSend(
+      (request) =>
+        calls(
+          '',
+          call('c1', 'create_sound', {
+            name: 'Two sines',
+            durationSec: Number(/Give it durationSec ([\d.]+),/.exec(content(request))![1]),
+            instrument: { deviceId: 'sine' },
+            notes: [{ note: 60, atSec: 0, durSec: 1 }],
+          }),
+        ),
+      (request) =>
+        calls(
+          '',
+          call('c2', 'use_tool', {
+            name: 'fill_sketch',
+            arguments: { sketchId: sketches(view.page)[0].id, soundId: lastResult(request).soundId },
+          }),
+        ),
+      says('Two sines are in the sketch.'),
+    )
+    view = field({ server: MODEL, send })
+    // Four beats at 72 bpm: 3.3333… s.
+    act(() => void view.page.sketches.add({ startSec: 0, durationSec: 10 / 3, row: 5, rows: 2, levels: [] }))
+    write('two sines')
+    enter()
+    await eventually(() => expect(requests).toHaveLength(3))
+    // The stroke is as long as the sketch was, and the agent is not told that its sound ended early.
+    expect(view.page.arrangement.snapshot.strokes[0].durationSec).toBeCloseTo(10 / 3, 9)
+    expect(lastResult(requests[2]).note).toBeUndefined()
   })
 
   it('fills the sketch itself with what the agent made, when the agent did not put it there', async () => {

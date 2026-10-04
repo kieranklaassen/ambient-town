@@ -201,7 +201,11 @@ export function useClipTransport({
       // length are where they had slid to.
       const elapsedSec = wall.elapsed()
       const counted = wall.pass()
-      const wasPlaying = wall.state === 'playing'
+      // Read before the wall clock is stopped: its stop is heard as a Stop, which puts
+      // the playhead at the start and the state at stopped, and neither was asked for.
+      const state = transportRef.current
+      const sec = playhead.get()
+      const passStart = playhead.passStart()
       wall.stop()
       const target = engine.engine.transport
       target.setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
@@ -210,10 +214,14 @@ export function useClipTransport({
       wall.setRate(1)
       target.seekElapsed(elapsedSec)
       target.setPass(counted)
-      if (wasPlaying) target.start()
-      else if (transportRef.current === 'paused') target.pause()
+      if (state === 'playing') target.start()
+      else if (state === 'paused') target.pause()
+      // The page goes on showing what it showed: the engine's own word comes once it is listened to.
+      transportRef.current = state
+      setTransport(state)
+      playhead.set(sec, passStart)
     },
-    [loopEnabled],
+    [loopEnabled, playhead],
   )
 
   /** Drops every clip start still in the queue and re-derives it from the anchor. */

@@ -121,6 +121,11 @@ describe('map_control', () => {
     )
     expect(await refusal(host, 'map_control', { control: MARKER_3, key: 'Escape' })).toMatch(/not a key that can be mapped/)
     expect(await refusal(host, 'map_control', { control: MARKER_3, key: 'Ctrl+K' })).toMatch(/not a key that can be mapped/)
+    // A word that is no key's code would be a mapping no press can reach, and "constructor" one with a function for a name.
+    for (const key of ['space', 'f5', 'constructor', 'toString']) {
+      expect(await refusal(host, 'map_control', { control: MARKER_3, key })).toMatch(/not a key that can be mapped/)
+    }
+    expect((await call(host, 'get_map')).keys).toEqual([])
     expect(await refusal(host, 'map_control', { control: MARKER_3, kind: 'cc' })).toMatch(/needs a number/)
     expect(await refusal(host, 'map_control', { control: 'action:ui:nowhere', key: 'q' })).toMatch(
       /No control "action:ui:nowhere"/,
