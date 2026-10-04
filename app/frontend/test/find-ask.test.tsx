@@ -95,7 +95,7 @@ function Harness({ page, server, send, expose }: HarnessProps) {
     (listener) => page.arrangement.onChange(listener),
     () => page.arrangement.snapshot,
   )
-  const findAsk = useFindAsk({ agent: agent.window, undoSteps: page.arrangement.undoSteps })
+  const findAsk = useFindAsk({ agent: agent.window, editMark: page.arrangement.editMark })
   expose(agent, findAsk)
   const [open, setOpen] = useState(false)
   return (
