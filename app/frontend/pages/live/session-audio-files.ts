@@ -415,11 +415,11 @@ function idsNamedBy(saved: { score: unknown; made: readonly unknown[] }): number
  * each under the take's sample id, with the take's url, and no longer marked
  * as a file of the local folder.
  *
- * A sound's number by itself is its source's id, what its clips name and
- * what a cue plays (`meta.perform`, perform.ts), and only those are
- * renumbered: a small number is too easily something else (a marker called
- * "7"). With `brush-` before it, it is in the names of its track, the trim
- * on that track and the level lane, wherever they are referred to.
+ * A sound's number by itself is its source's id and what its clips name, and
+ * only those are renumbered: a small number is too easily something else (a
+ * marker called "7"). With `brush-` before it, it is in the names of its
+ * track, the trim on that track and the level lane, wherever they are
+ * referred to.
  */
 function soundsAsTakes(score: unknown, takes: ReadonlyMap<number, number>): unknown {
   if (!isRecord(score)) return score
@@ -433,7 +433,7 @@ function soundsAsTakes(score: unknown, takes: ReadonlyMap<number, number>): unkn
   }
   const renamed = (value: unknown, key?: string): unknown => {
     if (typeof value === 'string') {
-      const take = key === 'sourceId' || key === 'sample' ? sources.get(value) : undefined
+      const take = key === 'sourceId' ? sources.get(value) : undefined
       return take === undefined ? (names.get(value) ?? value) : sampleSourceId(take)
     }
     if (Array.isArray(value)) return value.map((inner) => renamed(inner))

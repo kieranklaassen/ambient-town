@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { decodeWav, emptyPerformSet, encodeWav, parseScore, readWavInfo, type PlanarAudio } from '@kieranklaassen/live-mix'
+import { decodeWav, encodeWav, parseScore, readWavInfo, type PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { brushLaneId, brushTrackName, brushTrimId } from '@/audio/arrangement-score'
 import { UnreadableAudio } from '@/audio/audio-file'
@@ -370,33 +370,6 @@ describe('bringing carried files in as takes', () => {
     ])
     // A marker that happens to be called by the Library sound's number keeps its name.
     expect(opened.snapshot.markers.map((marker) => marker.name)).toEqual(['7'])
-  })
-
-  it('has a cue of a carried sound play the take, and leaves one that names something else', async () => {
-    const arrangement = new Arrangement()
-    arrangement.commit([kick(), rain()], 'Paint')
-    arrangement.setPerform(
-      {
-        ...emptyPerformSet(),
-        cues: [
-          { id: 'kick', name: 'Kick', sample: String(LOCAL) },
-          { id: 'rain', name: 'Rain', sample: String(LIBRARY) },
-          { id: 'bell', name: 'Bell', sample: 'bell' },
-        ],
-      },
-      'Add cues',
-    )
-    const file = fileOf(arrangement, [entry(LOCAL, 'kick-uid', 'drums/kick.wav'), entry(LIBRARY, 'rain-uid')], {
-      'kick-uid': bytesOf(16, 8),
-      'rain-uid': MP3,
-    })
-    const brought = await adoptSoundFiles(file, memoryTakeShelf().shelf, decodeBytes)
-    const opened = new Arrangement(unpackSession(brought, new MadeLibrary(), brought.moved))
-    expect(opened.snapshot.perform.cues.map((cue) => cue.sample)).toEqual([
-      String(takeSampleId(1)),
-      String(takeSampleId(2)),
-      'bell',
-    ])
   })
 
   it('uses the take that is already here when the same file is opened again', async () => {
