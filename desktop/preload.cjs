@@ -40,10 +40,16 @@ if (desktop) {
     // on this machine. The key never comes here: `key` answers with where it
     // came from and how it ends, for `status`, `look` (look again),
     // `automatic` and `manual` (whether the shell looks by itself),
-    // `clipboard` (keep the key that was copied) and `forget`. `model` picks
-    // the model asked, by its name, and answers as `key` does. `turn` is one
-    // request to the model under an id of the page's choosing, and `stop`
-    // ends the one with that id.
+    // `clipboard` (keep the key that was copied) and `forget`. Signed in, the
+    // account can keep that key for the agent on the website, and the shell
+    // sends it: `account` asks the server what the account keeps, `send`
+    // gives it the key in use, `forget-account` has it forget, and
+    // `clipboard` sends the key it kept as well. Every answer says in
+    // `account` whether the account keeps a key and how it ends, as far as
+    // the shell has asked, and in `accountFailed` why the account did not do
+    // what was asked. `model` picks the model asked, by its name, and answers
+    // as `key` does. `turn` is one request to the model under an id of the
+    // page's choosing, and `stop` ends the one with that id.
     agent: {
       key: (action) => ipcRenderer.invoke('ambient-live:agent-key', action),
       model: (id) => ipcRenderer.invoke('ambient-live:agent-model', id),

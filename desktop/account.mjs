@@ -15,6 +15,13 @@
 // keychain: an app that is rebuilt often would be asked for it at every
 // build. The password is sent once and kept nowhere.
 //
+// One more thing goes to that server, and only when the shell sends it: the
+// API key the app's agent runs on, which the account then keeps, so the agent
+// on the website can ask its model with it (`agentKey`, `keepAgentKey`,
+// `forgetAgentKey`). Those are the shell's to call and not on the page's
+// list. The key goes in that one request and is kept nowhere here, and the
+// server never hands it back: it says whether it keeps one and how it ends.
+//
 // Nothing here knows Electron: `fetch` is handed in, so the same class runs
 // in a test against a server of the test's own.
 
@@ -25,10 +32,13 @@ import { join } from 'node:path'
 /** Where the account is, unless the shell is told otherwise (`AMBIENT_LIVE_SERVER`). */
 export const DEFAULT_SERVER = 'https://ambient.town'
 export const ACCOUNT_FILE = 'account.json'
-/** How long the server gets to answer a question about who is signed in. */
+/** How long the server gets to answer a question about who is signed in, or about the key the account keeps. */
 const LOOK_TIMEOUT_MS = 8000
 
 const NOT_SIGNED_IN = 'Sign in to save sessions and open them again.'
+const NOT_SIGNED_IN_FOR_KEY = 'Sign in to keep an API key with the account.'
+/** Where the account keeps an API key of its own. The shell asks there; the page cannot. */
+const AGENT_KEY_PATH = '/agent/key'
 
 /** What the page may ask the server for: the saved sessions, their takes and their audio files. */
 const ALLOWED = [
@@ -280,5 +290,64 @@ export class Account {
     // The sign-in was ended somewhere else: signed out here too, so the page says so.
     if (response.status === 401) this.#write({ email: null, token: null, seen: true })
     return { status: response.status, type: response.headers.get('content-type') ?? '', body: bytes }
+  }
+
+  /**
+   * One question of the shell's about the API key the account keeps. Answers
+   * `{ kept, hint }`: whether the account keeps a key of its own, and how
+   * that key ends. Or `{ error, status }` with what the server said, `status`
+   * 0 when it could not be reached, and a 401 of its own making when nobody
+   * is signed in. The key is in the request's body and nowhere else: not in
+   * an answer, and not in what is said when something goes wrong.
+   */
+  async #askAboutAgentKey(method, json) {
+    if (!this.#kept.token) return { error: NOT_SIGNED_IN_FOR_KEY, status: 401 }
+    const name = serverName(this.#server)
+    let response
+    try {
+      response = await this.#send(method, AGENT_KEY_PATH, {
+        headers: { ...this.#bearer(), ...(json === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        ...(json === undefined ? {} : { body: JSON.stringify(json) }),
+        timeoutMs: LOOK_TIMEOUT_MS,
+      })
+    } catch {
+      return { error: `${name} could not be reached.`, status: 0 }
+    }
+    const answer = await response.json().catch(() => null)
+    // The sign-in was ended somewhere else: signed out here too, as for a request of the page's.
+    if (response.status === 401) this.#write({ email: null, token: null, seen: true })
+    if (!response.ok) {
+      const said = typeof answer?.error === 'string' ? answer.error : `${name} answered ${response.status}.`
+      return { error: said, status: response.status }
+    }
+    // An answer that says nothing is not taken for "keeps none": after a key was sent, that would be a guess.
+    if (answer === null || typeof answer !== 'object') {
+      return { error: `${name} did not say whether the account keeps a key.`, status: 502 }
+    }
+    // No `key` at all is a server whose model is not Anthropic's: the account keeps none there.
+    const hint = typeof answer.key?.hint === 'string' ? answer.key.hint : null
+    return { kept: hint !== null, hint }
+  }
+
+  /** Whether the account keeps an API key of its own, and how it ends. For the shell, not the page. */
+  agentKey() {
+    return this.#askAboutAgentKey('GET')
+  }
+
+  /**
+   * Gives the account `apiKey` to keep, in place of any it kept. The server
+   * may refuse it (a 422), and its sentence says why. For the shell, which
+   * sends the key the app is using and nothing else.
+   */
+  keepAgentKey(apiKey) {
+    if (typeof apiKey !== 'string' || apiKey === '') {
+      return Promise.resolve({ error: 'There was no API key to send.', status: 422 })
+    }
+    return this.#askAboutAgentKey('POST', { api_key: apiKey })
+  }
+
+  /** Has the account forget the API key it keeps. For the shell, not the page. */
+  forgetAgentKey() {
+    return this.#askAboutAgentKey('DELETE')
   }
 }

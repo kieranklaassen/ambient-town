@@ -51,8 +51,9 @@ class Soundcloud::Draft
   class Failed < StandardError; end
 
   # Both as the page sent them: the facts of the piece, and the text the panel holds now.
-  def initialize(facts:, text:)
-    @facts, @text = facts, text
+  # `user` is who asks: the model is asked with their account's key when it keeps one.
+  def initialize(facts:, text:, user: nil)
+    @facts, @text, @agent = facts, text, Agent.for(user)
   end
 
   # The model's title, description and tags, kept to the limits the panel and SoundCloud have.
@@ -74,11 +75,11 @@ class Soundcloud::Draft
     def reply
       chat.ask(piece).content.to_s # one completion
     rescue RubyLLM::Error, Faraday::Error => error
-      raise Failed, "The model provider could not answer: #{Agent.redact(error.message).truncate(500)}"
+      raise Failed, "The model provider could not answer: #{@agent.redact(error.message).truncate(500)}"
     end
 
     def chat
-      Agent.chat.tap do |chat|
+      @agent.chat.tap do |chat|
         chat.with_instructions INSTRUCTIONS
         chat.with_schema ANSWER_SCHEMA
         chat.with_max_output_tokens [ chat.model.max_output_tokens, MAX_OUTPUT_TOKENS ].compact.min

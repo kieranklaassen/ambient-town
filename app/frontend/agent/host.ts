@@ -62,6 +62,7 @@ import type { SampleInfo } from '@/pages/live/timeline'
 import type { FollowState } from '@/pages/live/timeline-view'
 import type { LinkCell, TransportState } from '@/pages/live/transport'
 import type { AgentPane, StripView } from '@/pages/live/workstation-layout'
+import type { AccountKeyStatus } from '@/pages/live/use-account-key'
 import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
@@ -355,6 +356,14 @@ export interface AgentPageState {
    * anywhere but the desktop app, where the key is the server's or there is no chat.
    */
   agentKey: AgentKeyStatus | 'looking' | null
+  /**
+   * Whose API key the agent on the site asks its model with, for the person
+   * signed in: their account's own, kept encrypted on the server, or the
+   * server's. How the account's own ends, never the key. Null with nobody
+   * signed in, where no server is behind the page, and where the server's
+   * model takes no key of a person's own.
+   */
+  accountKey: AccountKeyStatus | null
   /**
    * Where the Mac app is downloaded: the address of the site's page for it,
    * as the site gave it. Null where the site has no app to download, in the

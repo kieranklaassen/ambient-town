@@ -26,7 +26,12 @@ class Agent::Turn
   # The provider would not, or could not, answer. The message is fit to show the person.
   class Failed < StandardError; end
 
-  attr_accessor :context, :tools, :messages
+  # The one refusal the person can do something about themselves.
+  OWN_KEY_REFUSED = "Anthropic did not accept the API key kept with your account. It may have been revoked: " \
+    "look in the Claude Console, or put in another under Agent key in Settings."
+
+  # `user` is who asks: the model is asked with their account's key when it keeps one.
+  attr_accessor :context, :tools, :messages, :user
 
   validates :messages, presence: true
   validate :context_is_text, :tools_are_well_formed, :messages_are_well_formed
@@ -35,13 +40,23 @@ class Agent::Turn
     answer = chat.generate # one completion; the tool calls in it come back unrun
 
     { message: message_from(answer), usage: usage_of(answer), model: Agent.model, finish_reason: answer.finish_reason }
+  rescue RubyLLM::UnauthorizedError => error
+    raise Failed, agent.source == "account" ? OWN_KEY_REFUSED : could_not_answer(error)
   rescue RubyLLM::Error, Faraday::Error => error
-    raise Failed, "The model provider could not answer: #{Agent.redact(error.message).truncate(500)}"
+    raise Failed, could_not_answer(error)
   end
 
   private
+    def agent
+      @agent ||= Agent.for(user)
+    end
+
+    def could_not_answer(error)
+      "The model provider could not answer: #{agent.redact(error.message).truncate(500)}"
+    end
+
     def chat
-      Agent.chat.tap do |chat|
+      agent.chat.tap do |chat|
         # The tools, the preamble and the guide are the same on every turn, so the provider may cache
         # up to the guide's end; and the conversation grows by a few messages a step, so what was
         # sent before is read from the cache too.

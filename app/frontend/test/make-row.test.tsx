@@ -483,6 +483,14 @@ describe('Make: when it cannot be used', () => {
     )
     noKeyHere.unmount()
     expect(makeUnavailable({ available: false, model: '', key: 'looking' })).toBe('Looking for an API key on this computer…')
+    // The site, signed in, with a key nowhere: the account can be given one.
+    expect(
+      makeUnavailable({
+        available: false,
+        model: 'claude-test',
+        ownKey: { status: { source: null, hint: null }, busy: false, note: null, keep: async () => true, forget: async () => {} },
+      }),
+    ).toBe('Making in words needs the agent, and it has no API key yet. Agent key, in Settings, takes one of your own.')
     expect(
       makeUnavailable({ available: true, model: 'claude-test', key: { ...none, available: true, source: 'shell', hint: '…0001' } }),
     ).toBeNull()

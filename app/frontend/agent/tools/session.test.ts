@@ -729,6 +729,43 @@ describe('set_agent_key', () => {
     expect(await call(host, 'set_agent_key')).toEqual({ desktop: true, looking: true })
   })
 
+  it('says on the site whose key the signed-in account’s agent asks with, and never the key', async () => {
+    const host = createTestHost()
+    host.page.accountKey = { source: 'account', hint: '…0001' }
+    const own = await call(host, 'set_agent_key')
+    expect(own).toMatchObject({ desktop: false, account: { source: 'account', hint: '…0001' } })
+    expect(own.note).toContain('the API key this account keeps')
+
+    host.page.accountKey = { source: 'server', hint: null }
+    const servers = await call(host, 'set_agent_key')
+    expect(servers.account).toEqual({ source: 'server' })
+    expect(servers.note).toContain('the server\'s key')
+
+    host.page.accountKey = { source: null, hint: null }
+    const neither = await call(host, 'set_agent_key')
+    expect(neither.account).toEqual({ source: null })
+    expect(neither.note).toContain('presses Keep')
+
+    host.page.accountKey = { source: 'server', hint: '…0001', unreadable: true }
+    const unreadable = await call(host, 'set_agent_key')
+    expect(unreadable.account).toEqual({ source: 'server', hint: '…0001', unreadable: true })
+    expect(unreadable.note).toContain('can no longer read')
+
+    // Looking is the desktop app's: on the site there is nothing to switch.
+    expect(await refusal(host, 'set_agent_key', { lookAgain: true })).toMatch(/Nothing was changed\.$/)
+  })
+
+  it('says in the desktop app whether the signed-in account keeps a key', async () => {
+    const host = createTestHost()
+    host.page.agentKey = { ...none, available: true, source: 'given', hint: '…0001', account: { kept: true, hint: '…0001' } }
+    expect((await call(host, 'set_agent_key')).account).toEqual({ kept: true, hint: '…0001' })
+    host.page.agentKey = { ...none, account: { kept: false, hint: null } }
+    expect((await call(host, 'set_agent_key')).account).toEqual({ kept: false })
+    // Signed out, or the account not asked yet: nothing is said of it.
+    host.page.agentKey = { ...none, account: null }
+    expect((await call(host, 'set_agent_key')).account).toBeUndefined()
+  })
+
   it('switches the looking off and on, and looks again', async () => {
     const host = createTestHost()
     host.page.agentKey = none

@@ -11,6 +11,7 @@ import { PLUGIN_SPACE, START_SPACES, keyName } from '@/audio/piece-start'
 import { NOTE_NAMES } from '@/audio/play-tools'
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import { SESSION_NAME_LENGTH, type SavedSummary } from '@/pages/live/saved-sessions'
+import type { AccountKeyStatus } from '@/pages/live/use-account-key'
 import type { SessionFile } from '@/pages/live/use-saved-sessions'
 import { SCHEMES } from '@/pages/live/scheme-switch'
 import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
@@ -130,12 +131,41 @@ const KEY_FOUND: Record<KeySource, string> = {
 }
 
 const NO_KEY_HERE =
-  'This is not the desktop app, so the app holds no key: in the Rails app the model\'s key is the server\'s (ANTHROPIC_API_KEY), and the static build in a browser has no chat.'
+  'This is not the desktop app, so the app holds no key: in the Rails app the model is asked with the API key the signed-in person\'s account keeps (given under Agent key in Settings) or else the server\'s (ANTHROPIC_API_KEY), and the static build in a browser has no chat.'
 
-/** The agent window's key in the desktop app as the settings panel shows it. Never the key: where it came from and how it ends. */
+/** Whose key the agent on the site asks with, in a sentence. */
+function accountKeyNote(key: AccountKeyStatus): string {
+  if (key.unreadable) {
+    return 'The account keeps an API key the server can no longer read. The person pastes it again under Agent key in Settings and presses Keep.'
+  }
+  if (key.source === 'account') {
+    return 'The agent on the site asks its model with the API key this account keeps, encrypted on the server. Forget key under Agent key in Settings takes it away; both are the person\'s own presses.'
+  }
+  if (key.source === 'server') {
+    return 'The agent on the site asks its model with the server\'s key. The person can paste an API key of their own under Agent key in Settings, and it is used for their account in its place.'
+  }
+  return 'Neither this account nor the server has an API key, so the agent on the site cannot talk. The person pastes an Anthropic API key of their own under Agent key in Settings, or in the agent window, and presses Keep.'
+}
+
+/**
+ * The agent's key as the settings panel shows it: in the desktop app where the
+ * app found its own, on the site whose key the signed-in account's agent asks
+ * with. Never the key: where it came from and how it ends.
+ */
 export function describeAgentKey(host: AgentHost) {
-  const key = host.state().agentKey
-  if (key === null) return { desktop: false, note: NO_KEY_HERE }
+  const { agentKey: key, accountKey } = host.state()
+  if (key === null) {
+    if (accountKey === null) return { desktop: false, note: NO_KEY_HERE }
+    return {
+      desktop: false,
+      account: {
+        source: accountKey.source,
+        ...(accountKey.hint ? { hint: accountKey.hint } : {}),
+        ...(accountKey.unreadable ? { unreadable: true } : {}),
+      },
+      note: accountKeyNote(accountKey),
+    }
+  }
   if (key === 'looking') return { desktop: true, looking: true }
   return {
     desktop: true,
@@ -144,6 +174,8 @@ export function describeAgentKey(host: AgentHost) {
     ...(key.source ? { source: key.source, found: KEY_FOUND[key.source], hint: key.hint } : {}),
     passed: key.passed,
     model: key.model,
+    // Signed in to the account: whether its server keeps a key for the agent on the site.
+    ...(key.account ? { account: key.account.kept ? { kept: true, hint: key.account.hint } : { kept: false } } : {}),
     ...(key.available
       ? {}
       : {
@@ -706,7 +738,7 @@ export const sessionTools: AgentTool[] = [
     name: 'set_agent_key',
     title: 'Find the agent window\'s key',
     description:
-      'The API key the agent window of the desktop app asks its model with: Agent key in the settings panel. The app looks for one on the person\'s computer so that nothing has to be set up: ANTHROPIC_API_KEY where the app was started and in their login shell, then the env of Claude Code\'s settings; a key the person gave the app comes first. automatic switches that looking on (true) or off (false); lookAgain looks once more, for after the person has set a key somewhere. With neither, the answer only reports: whether there is a key (available), where it came from (source, found), how it ends (hint: its last four characters and never more), the model it asks, and what was seen and left alone (passed: "login" is a Claude Code login, which is for Claude Code only and is never used; "gateway" a key for a gateway; "admin" an admin key). No tool reads the key or is handed one: giving the app a key from the clipboard, and having it forget that key, are the person\'s own presses in Settings. Anywhere but the desktop app this changes nothing and says where the key is instead.',
+      'The API key the agent asks its model with: Agent key in the settings panel. In the desktop app the app looks for one on the person\'s computer so that nothing has to be set up: ANTHROPIC_API_KEY where the app was started and in their login shell, then the env of Claude Code\'s settings; a key the person gave the app comes first. automatic switches that looking on (true) or off (false); lookAgain looks once more, for after the person has set a key somewhere. With neither, the answer only reports: whether there is a key (available), where it came from (source, found), how it ends (hint: its last four characters and never more), the model it asks, and what was seen and left alone (passed: "login" is a Claude Code login, which is for Claude Code only and is never used; "gateway" a key for a gateway; "admin" an admin key). On the site, signed in, the answer says under account whose key the agent asks with: the account\'s own, which the server keeps encrypted (source "account", with how it ends), or the server\'s (source "server"); in the desktop app, signed in, account says whether the account keeps one (kept). No tool reads the key or is handed one: pasting a key for the account to keep, giving the app one from the clipboard, sending the app\'s key to the account, and having either forget its key, are the person\'s own presses in Settings. Anywhere but the desktop app automatic and lookAgain change nothing and the answer says where the key is instead.',
     area: 'session',
     input: object({
       automatic: boolean('Have the app look for a key on this computer (true), or look nowhere and use only a key the person gave it (false).'),

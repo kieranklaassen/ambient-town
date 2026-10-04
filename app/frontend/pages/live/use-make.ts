@@ -89,6 +89,8 @@ export function makeUnavailable(server: AgentServer | null): string | null {
   // The desktop app, which finds the key itself: Settings is where one is given.
   if (server?.key === 'looking') return 'Looking for an API key on this computer…'
   if (server?.key) return 'Making in words needs the agent, and the app has no API key yet. Agent key, in Settings, takes one.'
+  // The site, signed in: the account can keep a key of the person's own.
+  if (server?.ownKey) return 'Making in words needs the agent, and it has no API key yet. Agent key, in Settings, takes one of your own.'
   if (server) return 'Making in words needs the agent, and it has no model key yet. Agent, in the top bar, says what to set.'
   return 'Making in words needs the agent’s model, and this build runs without it.'
 }

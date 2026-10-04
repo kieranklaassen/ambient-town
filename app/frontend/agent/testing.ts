@@ -341,6 +341,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     outsideAgent: { on: false, status: 'off', agents: [], commands: null, desktop: false },
     // A browser tab: the key is no business of the page's.
     agentKey: null,
+    // Nobody signed in, so no account to keep a key with.
+    accountKey: null,
     // A site with no Mac app to download, as the static build is.
     desktopApp: null,
   }

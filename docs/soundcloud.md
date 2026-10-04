@@ -32,7 +32,7 @@ While auto-login is on in development, the SoundCloud endpoints answer only to a
 Both are made in the page from the piece, so they work with no server and no SoundCloud app.
 
 - **Title, Description, Tags** start as text written from facts about the piece: its key and chords, the instrument and preset, the sounds on the field and their strokes, its length, passes and seed (`app/frontend/pages/live/soundcloud/track-text.ts`). Every field is yours to edit, and a field you typed in is left alone when the piece changes.
-- **Draft** asks the model the agent uses (`ANTHROPIC_API_KEY`) for better text from the same facts. It replaces every field, yours included, because you pressed it. Without a key, or when the model fails, the text stays and the panel says so. A draft stands for the piece it was written for: change the piece and the fields you have not typed in follow the facts again. A line under the fields says who wrote the text.
+- **Draft** asks the model the agent uses (with your account's own API key, or else `ANTHROPIC_API_KEY`) for better text from the same facts. It replaces every field, yours included, because you pressed it. Without a key, or when the model fails, the text stays and the panel says so. A draft stands for the piece it was written for: change the piece and the fields you have not typed in follow the facts again. A line under the fields says who wrote the text.
 - **The cover** is drawn in code from the piece (`cover-art.ts`): its strokes where they sit in time and in the room, in the colours of the current theme, with the title on it. The same piece gives the same cover. **Another** draws a different one, and **Download cover** saves it as a 1400 px JPEG. **Copy** puts the text on the clipboard.
 
 ## Uploading

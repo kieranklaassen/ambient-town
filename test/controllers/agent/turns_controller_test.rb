@@ -7,6 +7,9 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
                    input_schema: { type: "object", required: %w[ name ], additionalProperties: false,
                                    properties: { name: { type: "string" }, colour: { enum: [ "amber", nil ], default: nil } } } }.freeze
 
+  # Made up: nothing here reaches Anthropic.
+  OWN_KEY = "sk-ant-api03-made-up-for-the-tests-0001"
+
   setup { sign_in_as users(:owner) }
 
   test "create answers with the model's message and the tool calls it wants run" do
@@ -107,11 +110,67 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "create says which key to set when there is none" do
+  test "create says where a key can be put when there is none" do
     post_turn messages: [ { role: "user", content: "hi" } ]
 
     assert_response :service_unavailable
-    assert_match "ANTHROPIC_API_KEY", response.parsed_body["error"]
+    assert_equal "The agent has no API key. Put in one of your own under Agent key in Settings, " \
+      "or set ANTHROPIC_API_KEY in the server's environment and restart it.", response.parsed_body["error"]
+  end
+
+  test "create asks with the key the account keeps, on a server that has none" do
+    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+
+    with_fake_anthropic(api_key: nil) do |fake|
+      fake.reply_with FakeAnthropic.text("Hello.")
+
+      post_turn messages: [ { role: "user", content: "hi" } ]
+
+      assert_response :success
+      assert_equal "Hello.", response.parsed_body.dig("message", "content")
+      assert_equal [ OWN_KEY ], fake.api_keys
+    end
+  end
+
+  test "create asks with the account's key before the server's, and another account's turn with the server's" do
+    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+
+    with_fake_anthropic(api_key: "the-servers-key") do |fake|
+      fake.reply_with FakeAnthropic.text("Hello."), FakeAnthropic.text("Hello.")
+
+      post_turn messages: [ { role: "user", content: "hi" } ]
+      sign_in_as users(:other)
+      post_turn messages: [ { role: "user", content: "hi" } ]
+
+      assert_equal [ OWN_KEY, "the-servers-key" ], fake.api_keys
+    end
+  end
+
+  test "create says so in words the person can act on when Anthropic refuses the account's key" do
+    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+
+    with_fake_anthropic(api_key: nil) do |fake|
+      fake.reply_with FakeAnthropic.error(401, "invalid x-api-key #{OWN_KEY}", type: "authentication_error")
+
+      post_turn messages: [ { role: "user", content: "hi" } ]
+
+      assert_response :bad_gateway
+      assert_equal Agent::Turn::OWN_KEY_REFUSED, response.parsed_body["error"]
+      assert_no_match "made-up", response.body
+    end
+  end
+
+  test "create leaves the account's key out of whatever else the provider says" do
+    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+
+    with_fake_anthropic(api_key: nil) do |fake|
+      fake.reply_with FakeAnthropic.error(400, "the key #{OWN_KEY} may not do that", type: "invalid_request_error")
+
+      post_turn messages: [ { role: "user", content: "hi" } ]
+
+      assert_response :bad_gateway
+      assert_equal "The model provider could not answer: the key [key] may not do that", response.parsed_body["error"]
+    end
   end
 
   test "create rejects a request with nothing to answer" do

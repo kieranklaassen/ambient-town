@@ -188,8 +188,16 @@ API key at platform.claude.com, copy it, and press **Use key on clipboard**:
 that is the whole of the set-up, and it leaves Claude Code on your
 subscription, which exporting `ANTHROPIC_API_KEY` in the shell does not.
 
-The key stays in the app's main process and goes to Anthropic, nowhere else.
-The page is told its source and its last four characters. `docs/agent-native.md`
+Signed in to the account (below, under **What is saved**), the key the app
+holds can be kept with the account as well, so the agent on the website asks
+with it: in the same rows, **Use key on clipboard** sends the key there too,
+**Send key to account** sends the one in use, and **Forget account's key**
+has the account forget its key and leaves the app's own. The server stores it
+encrypted and never hands it back: it says that it keeps one and how it ends.
+
+The key stays in the app's main process and goes to Anthropic and, when you
+send it there, to your account, nowhere else. The page is never handed the
+key: it is told its source and its last four characters. `docs/agent-native.md`
 has the rest.
 
 ## Keys

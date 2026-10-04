@@ -76,7 +76,7 @@ answers to. `OWNER_EMAIL` is what you sign in with.
 | `RAILS_MASTER_KEY` | Read from `config/master.key`, the one made under New credentials. |
 | `OWNER_PASSWORD` | The password you sign in with. Read once, when the owner account is created. |
 | `EARLY_ACCESS_PASSWORD` | Optional. One password in front of the whole site; unset, the site opens for anyone who has the address. |
-| `ANTHROPIC_API_KEY` | Optional. The key for the agent's chat; unset, the chat says it has no key. |
+| `ANTHROPIC_API_KEY` | Optional. The server's key for the agent's chat, used for anyone signed in whose account keeps none of its own. Unset, each person pastes their own API key in the agent window (it is kept encrypted with their account, under keys derived from the Rails secret, so it needs nothing else set here). |
 | `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET` | Optional. The SoundCloud app that Upload goes through; unset, the Upload panel says which to add. Register the app with the redirect address `https://ambient.town/soundcloud/callback` (`docs/soundcloud.md`). |
 
 Both local files are ignored by Git. Never commit registry tokens, the Rails

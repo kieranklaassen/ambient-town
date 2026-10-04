@@ -16,7 +16,9 @@ import type { AgentKeyStatus, KeyPassed } from '@/agent/desktop'
 import type { ToolActivity, ToolCaller } from '@/agent/run'
 import { AGENT_TOOLS, TOOL_AREAS } from '@/agent/tools'
 
+import AccountKeyField from './account-key-field'
 import { keysLine } from './info-keys'
+import type { AccountKey } from './use-account-key'
 import type { AgentProgress, AgentWindowModel, TranscriptEntry } from './use-agent'
 import { WORKSTATION_CELL } from './workstation-layout'
 
@@ -346,14 +348,31 @@ export function missingKeyWords(key: AgentKeyStatus | 'looking'): string[] {
   ]
 }
 
+/** What stands over the field a key is pasted into: that there is none yet, or that the one kept is lost. */
+export function ownKeyWords(key: Pick<AccountKey, 'status'>): string {
+  const kept = 'It is kept encrypted with your account and is not shown again.'
+  return key.status.unreadable
+    ? `The API key kept with your account can no longer be read. Paste it again below and press Keep. ${kept}`
+    : `The agent has no API key yet. Paste an Anthropic API key of your own below and press Keep. ${kept} A key is made in the Claude Console (platform.claude.com).`
+}
+
 /** Why the chat cannot run here, and what works all the same. */
 function Unavailable({ model }: { model: AgentWindowModel }) {
   const outside =
     'An agent outside this page (Codex, a browser assistant) can still work every control: through WebMCP, and through window.ambientLive.'
+  // Signed in to the Rails app with no key anywhere: the account can be given one of its own, here.
+  const ownKey = model.server?.signedOut ? undefined : model.server?.ownKey
+  const note = 'border-b border-al-border px-1.5 py-1.5 text-[10px] leading-[1.45] text-al-muted'
+  const onTheServer = model.server && (
+    <>
+      Set <span className="font-mono text-al-text">ANTHROPIC_API_KEY</span> in the server’s environment and restart it
+      (the model is {model.server.model}).
+    </>
+  )
   return (
     <>
       <div
-        className="border-b border-al-border px-1.5 py-1.5 text-[10px] leading-[1.45] text-al-muted"
+        className={note}
         data-testid="agent-unavailable"
         {...infoProps(
           'Chat not available',
@@ -361,7 +380,9 @@ function Unavailable({ model }: { model: AgentWindowModel }) {
             ? 'The chat needs you signed in: its model is reached through your account. An agent outside the page can use every control all the same.'
             : model.server?.key
               ? 'The chat asks its model with an API key from this computer, and the app has none. Agent key in Settings shows where it looked and takes a key from the clipboard. An agent outside the app can use every control all the same.'
-              : 'Why the chat cannot run here, and what works all the same: an agent outside the page can use every control.',
+              : ownKey
+                ? 'The chat asks its model with an API key, and neither your account nor the server has one. Paste a key of your own in the row below, or under Agent key in Settings. An agent outside the page can use every control all the same.'
+                : 'Why the chat cannot run here, and what works all the same: an agent outside the page can use every control.',
         )}
       >
         {model.server?.signedOut ? (
@@ -372,16 +393,43 @@ function Unavailable({ model }: { model: AgentWindowModel }) {
               {words}
             </p>
           ))
+        ) : ownKey ? (
+          <p data-testid="agent-own-key-ask">{ownKeyWords(ownKey)}</p>
         ) : model.server ? (
-          <p>
-            The agent has no API key yet. Set <span className="font-mono text-al-text">ANTHROPIC_API_KEY</span> in the
-            server’s environment and restart it (the model is {model.server.model}).
-          </p>
+          <p>The agent has no API key yet. {onTheServer}</p>
         ) : (
           <p>The chat needs the full app and a model key, and this build runs without them.</p>
         )}
-        <p className="mt-1">{outside}</p>
+        {!ownKey && <p className="mt-1">{outside}</p>}
       </div>
+      {ownKey && (
+        <>
+          <AccountKeyField accountKey={ownKey} testId="agent-own-key" />
+          {ownKey.note && (
+            <p
+              className="border-b border-al-border px-1.5 pt-0.5 pb-px text-[10px] leading-4 text-al-danger"
+              role="alert"
+              data-testid="agent-own-key-note"
+              {...infoProps('Key not kept', 'Why the server did not keep what was pasted. Nothing was changed: paste an API key and press Keep again.')}
+            >
+              {ownKey.note}
+            </p>
+          )}
+          <div
+            className={note}
+            {...infoProps(
+              'Other ways',
+              'Whoever runs the server can give it a key of its own, which every account without one then uses. And an agent outside the page needs no key here at all.',
+            )}
+          >
+            <p>
+              Whoever runs the server can give it a key instead: <span className="font-mono text-al-text">ANTHROPIC_API_KEY</span>{' '}
+              in its environment, and a restart (the model is {model.server?.model}).
+            </p>
+            <p className="mt-1">{outside}</p>
+          </div>
+        </>
+      )}
       <Group
         title="Works from outside"
         count={AGENT_TOOLS.length}

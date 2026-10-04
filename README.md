@@ -239,13 +239,15 @@ The window's chat needs a key (next section) and something to ask the model with
 
 The agent's tools live in the browser and run there. The Rails app's part is one endpoint, `POST /agent/turns` (`app/models/agent/turn.rb`): it takes the conversation so far and the browser's tool definitions, asks a language model for the next message through [RubyLLM](https://rubyllm.com), and hands back that message with the tool calls it wants run. It runs no tool and stores nothing. The three SoundCloud tools are the one case where a tool's work leaves the browser: they ask the Rails app's SoundCloud endpoints exactly as the Upload panel does ([`docs/soundcloud.md`](docs/soundcloud.md)).
 
-The key is yours to supply and is never committed. Without one the app works as before and the endpoint answers 503, naming the variable to set.
+The key is yours to supply and is never committed. Without one the app works as before and the endpoint answers 503, saying how to give it one.
+
+There are two places for it. The server's own is `ANTHROPIC_API_KEY`, below. And a signed-in person can give their account a key of their own: the agent window offers a field for it when there is none, and **Settings**, **Agent key** shows whose key is in use and has **Forget key**. It goes to `POST /agent/key`, is stored encrypted with the account (`Agent::Key`), is used for that account in place of the server's, and is never sent back to the browser: the page is told its last four characters. The desktop app, signed in, sends the key it holds with **Send key to account**. [`docs/agent-native.md`](docs/agent-native.md#a-key-of-your-own-kept-with-your-account) has the whole of it.
 
 On your own machine nothing has to be set if an Anthropic API key is already there. The desktop app looks for one and asks the model itself: a key you gave it (**Settings**, **Agent key**, **Use key on clipboard**), `ANTHROPIC_API_KEY` where it was started or in your login shell, then the `env` of Claude Code's settings. `bin/dev` reads the key given to the desktop app and Claude Code's settings when it has none of its own. The model is picked there too: **Settings**, **Agent key**, **Model** offers Sonnet 5.5, Opus 5.5, Fable 5.1 and Haiku 4.5, and `bin/dev` asks the one picked unless `AMBIENT_LIVE_AGENT_MODEL` is set. A Claude Code login is not used: Anthropic keeps it for Claude Code, so it takes an API key from the Claude Console. [`docs/agent-native.md`](docs/agent-native.md#a-key-that-is-already-on-the-machine) has the whole of it.
 
 | Variable | What it sets |
 |---|---|
-| `ANTHROPIC_API_KEY` | The key for the default model. `anthropic: { api_key: }` in the Rails credentials works too. |
+| `ANTHROPIC_API_KEY` | The server's key for the default model, used for anyone whose account keeps none of its own. `anthropic: { api_key: }` in the Rails credentials works too. |
 | `AMBIENT_LIVE_AGENT_MODEL` | The model, `claude-sonnet-5-5` unless set. A model from OpenAI or Gemini switches provider and needs `OPENAI_API_KEY` or `GEMINI_API_KEY` instead. |
 | `AMBIENT_LIVE_AGENT_PROVIDER` | The provider, only for a model whose name does not start with `claude`, `gpt` or `gemini` and that RubyLLM's registry does not list. |
 | `ANTHROPIC_API_BASE` | Another host that speaks Anthropic's API, such as the fake below. |

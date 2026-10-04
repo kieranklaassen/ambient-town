@@ -1770,12 +1770,16 @@ describe(
  * The account's server, as much of it as the app asks: one owner who signs in
  * at `/device` for a token, and saved sessions that count their saves and
  * refuse one that started from an older count. `saveElsewhere` is another
- * machine saving a session of the account.
+ * machine saving a session of the account. And the one API key the account
+ * keeps for the agent, of which it says how it ends and never the key.
  */
 async function standInAccount({ email, password }) {
   const tokens = new Set()
   const sessions = new Map()
   const asked = []
+  /** Every API key the app sent, oldest first, and the one the account keeps now. */
+  const keys = []
+  let agentKey = null
   let made = 0
   const summary = (kept) => ({ id: kept.id, name: kept.name, updated_at: kept.updatedAt, revision: kept.revision })
   const keep = (id, sent, revision) => {
@@ -1820,6 +1824,12 @@ async function standInAccount({ email, password }) {
       }
       if (url === '/takes') return answer(200, { takes: [] })
       if (url === '/sound_files') return answer(200, { sound_files: [] })
+      if (url === '/agent/key') {
+        if (method === 'POST') keys.push((agentKey = sent.api_key))
+        if (method === 'DELETE') agentKey = null
+        const kept = agentKey ? { source: 'account', hint: `…${agentKey.slice(-4)}` } : { source: null, hint: null }
+        return answer(method === 'POST' ? 201 : 200, { available: agentKey !== null, model: 'claude-test', key: kept })
+      }
       if (url === '/arrangements') {
         if (method === 'POST') return answer(201, summary(keep((made += 1), sent, 0)))
         return answer(200, { arrangements: [...sessions.values()].map(summary) })
@@ -1848,6 +1858,8 @@ async function standInAccount({ email, password }) {
     asked,
     tokens,
     sessions,
+    keys,
+    agentKey: () => agentKey,
     saveElsewhere: (id, score) => keep(id, { ...sessions.get(id), score }, sessions.get(id).revision + 1),
     close() {
       server.closeAllConnections()
@@ -2112,6 +2124,131 @@ describe(
     })
 
     it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and the key its account keeps',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    const GIVEN = 'sk-ant-api03-made-up-for-the-tests-0004'
+    const OWNER = { email: 'owner@example.com', password: 'the test’s own password' }
+    let model
+    let account
+    let home
+    let app
+    let page
+    let problems
+    let clipboardBefore
+
+    const keyLine = () => page.getByTestId('agent-key-status')
+    const accountLine = () => page.getByTestId('agent-key-account')
+    const openSettings = async () => {
+      if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      await keyLine().waitFor()
+    }
+    const closeSettings = async () => {
+      if ((await page.getByTestId('settings-panel').count()) > 0) await page.keyboard.press('Escape')
+      await page.getByTestId('settings-panel').waitFor({ state: 'detached' })
+    }
+    /** Everything the page holds that a key could have got into. */
+    const pageHolds = () =>
+      page.evaluate(() => document.documentElement.outerHTML + JSON.stringify({ ...localStorage }))
+    const askedForKey = () => account.asked.filter((line) => line.endsWith(' /agent/key'))
+
+    before(async () => {
+      model = await standInModel()
+      account = await standInAccount(OWNER)
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      ;({ app, page, problems } = await launch(home, { ...keyless(home, model), AMBIENT_LIVE_SERVER: account.url }))
+      clipboardBefore = await app.evaluate(({ clipboard }) => clipboard.readText())
+      await page.getByTestId('save-state').waitFor()
+    })
+
+    after(async () => {
+      await app?.evaluate(({ clipboard }, text) => clipboard.writeText(text), clipboardBefore ?? '')
+      await app?.close()
+      model?.close()
+      account?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('says nothing of an account, and asks its server nothing about a key, while nobody is signed in', async () => {
+      await openSettings()
+      await keyLine().filter({ hasText: 'No API key found on this computer.' }).waitFor({ timeout: 20000 })
+      assert.equal(await accountLine().count(), 0)
+      assert.equal(await page.getByTestId('agent-key-send').count(), 0)
+      assert.deepEqual(askedForKey(), [])
+      await closeSettings()
+    })
+
+    it('asks what the account keeps once signed in, and has nothing to send while the app has no key', async () => {
+      await page.getByTestId('session-menu').click()
+      await page.getByTestId('session-sign-in').click()
+      await page.getByTestId('sign-in-email').fill(OWNER.email)
+      await page.getByTestId('sign-in-password').fill(OWNER.password)
+      await page.getByTestId('sign-in-submit').click()
+      await page.getByTestId('sign-in-email').waitFor({ state: 'detached' })
+
+      await openSettings()
+      await accountLine().filter({ hasText: 'Your account keeps no key.' }).waitFor()
+      assert.equal(await page.getByTestId('agent-key-send').isDisabled(), true)
+      assert.equal(await page.getByTestId('agent-key-forget-account').count(), 0)
+      assert.deepEqual(askedForKey(), ['GET /agent/key'])
+    })
+
+    it('gives the account the key that was copied, when the app keeps it', async () => {
+      await app.evaluate(({ clipboard }, key) => clipboard.writeText(key), GIVEN)
+      await openSettings()
+      await page.getByTestId('agent-key-clipboard').click()
+      await keyLine().filter({ hasText: 'Using the key you gave · …0004' }).waitFor()
+      await accountLine().filter({ hasText: 'Your account keeps a key · …0004' }).waitFor()
+      assert.deepEqual(account.keys, [GIVEN])
+      assert.deepEqual(askedForKey().slice(1), ['POST /agent/key'])
+      // The shell sent it: the page was told how it ends, and nothing more of it.
+      assert.equal((await pageHolds()).includes(GIVEN), false)
+      const report = await page.evaluate(() => globalThis.ambientLive.call('set_agent_key'))
+      assert.deepEqual(report.result.account, { kept: true, hint: '…0004' })
+      assert.equal(JSON.stringify(report).includes(GIVEN), false)
+    })
+
+    it('has the account forget its key and leaves the app’s own, then sends it again', async () => {
+      await openSettings()
+      await page.getByTestId('agent-key-forget-account').click()
+      await accountLine().filter({ hasText: 'Your account keeps no key.' }).waitFor()
+      assert.equal(account.agentKey(), null)
+      assert.equal(await keyLine().textContent(), 'Using the key you gave · …0004')
+      assert.equal(JSON.parse(readFileSync(join(home, '.ambient-live', 'agent.json'), 'utf8')).key, GIVEN)
+      assert.equal(await page.getByTestId('agent-key-forget-account').count(), 0)
+
+      await page.getByTestId('agent-key-send').click()
+      await accountLine().filter({ hasText: 'Your account keeps a key · …0004' }).waitFor()
+      assert.deepEqual(account.keys, [GIVEN, GIVEN])
+      assert.equal(account.agentKey(), GIVEN)
+    })
+
+    it('forgets the app’s own key without touching the account’s', async () => {
+      await openSettings()
+      await page.getByTestId('agent-key-forget').click()
+      await keyLine().filter({ hasText: 'No API key found on this computer.' }).waitFor()
+      assert.equal(account.agentKey(), GIVEN)
+      assert.equal(await accountLine().textContent(), 'Your account keeps a key · …0004')
+      assert.equal(await page.getByTestId('agent-key-send').isDisabled(), true)
+    })
+
+    it('shows nothing of the account’s key once signed out', async () => {
+      await closeSettings()
+      await page.getByTestId('session-menu').click()
+      await page.getByTestId('session-sign-out').click()
+      await page.waitForFunction(() => globalThis.ambientLive.state().session.account === null)
+      await openSettings()
+      assert.equal(await accountLine().count(), 0)
+      assert.equal(await page.getByTestId('agent-key-forget-account').count(), 0)
+      // The account still keeps it: signing out is not forgetting.
+      assert.equal(account.agentKey(), GIVEN)
+      await closeSettings()
       assert.deepEqual(problems, [])
     })
   },

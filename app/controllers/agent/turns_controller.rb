@@ -10,7 +10,7 @@ class Agent::TurnsController < ApplicationController
   rescue_from(Agent::Turn::Failed) { |error| render_error error.message, :bad_gateway }
 
   def create
-    turn = Agent::Turn.new(turn_params)
+    turn = Agent::Turn.new(**turn_params, user: Current.user)
 
     if turn.valid?
       render json: turn.reply
@@ -23,7 +23,7 @@ class Agent::TurnsController < ApplicationController
     # Read as sent: params would drop the nulls from lists inside the tools' JSON Schemas.
     def turn_params
       body = JSON.parse(request.raw_post)
-      body.is_a?(Hash) ? body.slice("context", "tools", "messages") : {}
+      body.is_a?(Hash) ? body.slice("context", "tools", "messages").symbolize_keys : {}
     rescue JSON::ParserError
       {}
     end

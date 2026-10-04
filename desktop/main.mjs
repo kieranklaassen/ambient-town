@@ -20,7 +20,9 @@
 //
 // And it is where the agent window's model is asked from, since there is no
 // server here to do it: with an API key found on this machine (`agent-key.mjs`),
-// in a request the page never sees the key of (`agent-turn.mjs`).
+// in a request the page never sees the key of (`agent-turn.mjs`). Signed in,
+// the same key can be sent to the person's account, which keeps it for the
+// agent on the website (`account-key.mjs`): from here too, not from the page.
 //
 // A session is saved to a file on disk and opened from one here
 // (`session-files.mjs`): the shell shows the system's dialogs, writes and
@@ -48,6 +50,7 @@ import {
 import { pluginHostBinaryPath, startPluginHost } from '@kieranklaassen/live-mix/native/shell'
 
 import { startBridge } from '../bridge/server.mjs'
+import { AccountKey } from './account-key.mjs'
 import { Account } from './account.mjs'
 import { AgentKey } from './agent-key.mjs'
 import { chooseModel, modelNow } from './agent-model.mjs'
@@ -346,8 +349,10 @@ const account =
         server: process.env.AMBIENT_LIVE_SERVER,
         // Chromium's own network: the system's proxy and certificates.
         fetch: (input, init) => net.fetch(input, init),
-        // The File menu has the account's items for who is signed in now.
+        // The File menu has the account's items for who is signed in now, and
+        // what was known of the key an account keeps was about who was signed in before.
         onChange: () => {
+          accountKey.clear()
           if (app.isReady()) setMenu()
         },
       })
@@ -532,22 +537,63 @@ function holdCloseForPage(window) {
 
 const usage = new UsageMeter()
 
-/** The key the agent window's model is asked with. It is held here and goes to Anthropic, nowhere else. */
+/**
+ * The key the agent window's model is asked with. It is held here and goes to
+ * Anthropic, and to the person's own account when they send it there; never
+ * to the page.
+ */
 const agentKey = new AgentKey()
+/**
+ * The key the signed-in account keeps on its server for the agent on the
+ * website: whether it keeps one, sending it the one above, having it forget
+ * (`account-key.mjs`). What is known of it is dropped when who is signed in
+ * changes (the account's `onChange`, above).
+ */
+const accountKey = new AccountKey({ account, agentKey })
 /** The requests to the model that are under way, by the id the page gave each, so Stop can end one. */
 const agentTurns = new Map()
 
 /**
  * `change`, then what the page may know: where the key came from, how it
- * ends, the model it asks and the models there are to pick from.
+ * ends, the model it asks and the models there are to pick from, and in
+ * `account` what is known of the key the signed-in account keeps (whether it
+ * keeps one and how that ends; null while nobody has asked the server).
  */
 async function agentAnswer(change) {
   try {
-    return { ...(await change()), ...modelNow() }
+    return { ...(await change()), ...modelNow(), account: accountKey.status() }
   } catch (error) {
     // The app's own folder could not be written, most likely.
-    return { ...(await agentKey.status()), ...modelNow(), failed: error instanceof Error ? error.message : String(error) }
+    return {
+      ...(await agentKey.status()),
+      ...modelNow(),
+      account: accountKey.status(),
+      failed: error instanceof Error ? error.message : String(error),
+    }
   }
+}
+
+/**
+ * Something asked of the account about its key, then the app's own key as
+ * `status` answers it, with `accountFailed` saying why when the account did
+ * not do what was asked.
+ */
+async function withAccountKey(ask) {
+  const { accountFailed } = await ask()
+  return { ...(await agentKey.status()), ...(accountFailed ? { accountFailed } : {}) }
+}
+
+/**
+ * Keeps the key that was copied as the app's own. Signed in, the account is
+ * given it too, so the agent on the website has the key the app has. Read
+ * here and not in the page, so the key is never in the page at all.
+ */
+async function keepCopiedKey() {
+  const given = await agentKey.give(await clipboard.readText())
+  if (given.refused !== null || !account?.status().account) return given
+  // Kept on this computer either way: `accountFailed` says when the account could not be given it.
+  const { accountFailed } = await accountKey.send()
+  return { ...given, ...(accountFailed ? { accountFailed } : {}) }
 }
 
 function agentKeyAnswer(action) {
@@ -556,9 +602,13 @@ function agentKeyAnswer(action) {
     look: () => agentKey.look(),
     automatic: () => agentKey.setAutomatic(true),
     manual: () => agentKey.setAutomatic(false),
-    // Read here and not in the page, so the key is never in the page at all.
-    clipboard: async () => agentKey.give(await clipboard.readText()),
+    clipboard: keepCopiedKey,
+    // The app's own key only: what the account keeps is its own to forget (`forget-account`).
     forget: () => agentKey.forget(),
+    // The key the signed-in account keeps: what the server says of it, giving it the key in use, having it forget.
+    account: () => withAccountKey(() => accountKey.look()),
+    send: () => withAccountKey(() => accountKey.send()),
+    'forget-account': () => withAccountKey(() => accountKey.forget()),
   }
   return Object.hasOwn(answers, action) ? agentAnswer(answers[action]) : null
 }

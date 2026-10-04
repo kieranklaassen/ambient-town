@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import AccountKeyField, { accountKeyLine, accountKeyLineInfo } from './account-key-field'
 import AudioRows, { type AudioSettings } from './audio-settings'
 import { DISPLAY_SIZES, type DisplaySize } from './display-size'
 import { keyLine } from './info-keys'
@@ -16,7 +17,8 @@ import type { LinkAudioState } from '@/audio/link-sync'
 import { HOST_REBUILD_COMMAND } from './live-input-settings'
 import MacAppLink, { type DesktopApp } from './mac-app-link'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
-import type { KeyPassed, KeySource } from '@/agent/desktop'
+import type { AccountKeyKept, KeyPassed, KeySource } from '@/agent/desktop'
+import type { AccountKey } from './use-account-key'
 import type { AgentKey } from './use-agent-key'
 import type { OutsideAgent } from './use-outside-agent'
 
@@ -82,6 +84,8 @@ interface SettingsMenuProps {
   outsideAgent: OutsideAgent
   /** The API key the agent window runs on; left out where the app does not hold it (anywhere but the desktop app). */
   agentKey?: AgentKey
+  /** The account's own API key for the agent, in the Rails app with someone signed in; left out anywhere else. */
+  accountKey?: AccountKey
   /** There is at least one stroke to take off the field. */
   canClear: boolean
   onClear: () => void
@@ -370,22 +374,91 @@ function agentModelInfo(status: AgentKey['status']): string {
   )
 }
 
+/** What the signed-in account keeps for the agent on the site, in a line. */
+export function accountKeptLine(account: AccountKeyKept | null): string {
+  if (!account) return 'Your account has not said what it keeps.'
+  return account.kept ? `Your account keeps a key · ${account.hint ?? ''}` : 'Your account keeps no key.'
+}
+
+/** The same at more length, for the info view. */
+function accountKeptInfo(account: AccountKeyKept | null): string {
+  if (!account) {
+    return 'The app has asked the server of your account whether it keeps an API key, and has no answer yet: it may be off the network. Send key to account asks again.'
+  }
+  return account.kept
+    ? 'Your account keeps an API key on its server, encrypted, and the agent on the site asks with it. Only its last four characters are shown. It need not be the key the app uses on this computer.'
+    : 'Your account keeps no API key, so the agent on the site runs on the server’s own key, if it has one. Send key to account gives it the one the app is using.'
+}
+
 /**
- * The agent window's key, in the desktop app: whether the app looks for one
- * on this computer, where the one in use came from, a key of the person's
- * own from the clipboard, and the model asked with it. The key itself is
- * never here; the shell holds it.
+ * The account's own key for the agent, in the Rails app: whose key the agent
+ * asks with, a field to paste one's own into, and having it forgotten. The
+ * key goes to the server once and is never here again.
  */
-function AgentKeyRows({ agentKey }: { agentKey: AgentKey }) {
-  const { status } = agentKey
-  const automatic = status?.automatic ?? true
+function AccountKeyRows({ accountKey }: { accountKey: AccountKey }) {
   return (
     <>
       <p
         className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
           'Agent key',
-          'The Anthropic API key the agent window asks its model with. The app looks for one on this computer so that nothing has to be set up, and the key never leaves it except to ask Anthropic for an answer.',
+          'The Anthropic API key the agent asks its model with. Your account can keep one of your own, which comes before the server’s. It is kept encrypted on the server and never sent back to the page.',
+        )}
+      >
+        Agent key
+      </p>
+      <p
+        className={`flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] ${accountKey.note ? 'text-al-danger' : 'text-al-muted'}`}
+        role="status"
+        data-testid="account-key-status"
+        data-source={accountKey.status.source ?? ''}
+        {...infoProps(
+          'Agent key',
+          accountKey.note
+            ? 'Why the server did not keep what was pasted. Nothing was changed.'
+            : accountKeyLineInfo(accountKey),
+        )}
+      >
+        {accountKeyLine(accountKey)}
+      </p>
+      <AccountKeyField accountKey={accountKey} testId="account-key" />
+      {accountKey.status.hint !== null && (
+        <button
+          type="button"
+          onClick={accountKey.forget}
+          disabled={accountKey.busy}
+          className="al-tab w-full"
+          title="Have your account forget the API key it keeps"
+          data-testid="account-key-forget"
+          {...infoProps(
+            'Forget key',
+            'Has your account forget the API key it keeps. The agent is back on the server’s own key, if the server has one.',
+          )}
+        >
+          Forget key
+        </button>
+      )}
+    </>
+  )
+}
+
+/**
+ * The agent window's key, in the desktop app: whether the app looks for one
+ * on this computer, where the one in use came from, a key of the person's
+ * own from the clipboard, what the signed-in account keeps of it, and the
+ * model asked with it. The key itself is never here; the shell holds it.
+ */
+function AgentKeyRows({ agentKey, signedIn }: { agentKey: AgentKey; signedIn: boolean }) {
+  const { status } = agentKey
+  const automatic = status?.automatic ?? true
+  const account = signedIn ? (status?.account ?? null) : null
+  return (
+    <>
+      <p
+        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        {...infoProps(
+          'Agent key',
+          'The Anthropic API key the agent window asks its model with. The app looks for one on this computer so that nothing has to be set up. The key leaves it to ask Anthropic for an answer and, when you send it there, for your own account to keep; it goes nowhere else.',
         )}
       >
         Agent key
@@ -457,7 +530,10 @@ function AgentKeyRows({ agentKey }: { agentKey: AgentKey }) {
         data-testid="agent-key-clipboard"
         {...infoProps(
           'Use key on clipboard',
-          'Keeps the API key you have copied as the app’s own and uses it ahead of any it finds. The app reads the clipboard itself, so the key is never on the page; it is kept in ~/.ambient-live/agent.json, which only your user can read.',
+          infoText(
+            'Keeps the API key you have copied as the app’s own and uses it ahead of any it finds. The app reads the clipboard itself, so the key is never on the page; it is kept in ~/.ambient-live/agent.json, which only your user can read.',
+            signedIn && 'You are signed in, so it is sent to your account as well, where it is kept encrypted for the agent on the site.',
+          ),
         )}
       >
         Use key on clipboard
@@ -477,6 +553,51 @@ function AgentKeyRows({ agentKey }: { agentKey: AgentKey }) {
         >
           Forget given key
         </button>
+      )}
+      {signedIn && (
+        <>
+          <p
+            className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+            role="status"
+            data-testid="agent-key-account"
+            data-kept={account?.kept ?? ''}
+            {...infoProps('Key in your account', accountKeptInfo(account))}
+          >
+            {accountKeptLine(account)}
+          </p>
+          <button
+            type="button"
+            onClick={agentKey.sendToAccount}
+            disabled={agentKey.busy || !status?.available}
+            className="al-tab w-full"
+            title="Give your account the API key the app is using"
+            data-testid="agent-key-send"
+            {...infoProps(
+              'Send key to account',
+              status?.available
+                ? 'Gives your account the API key the app is using, in place of any it keeps. The app sends it itself, so the key is never on the page; the server keeps it encrypted and never sends it back. The agent on the site then asks with it.'
+                : 'The app has no API key to send. Use key on clipboard gives it one.',
+            )}
+          >
+            Send key to account
+          </button>
+          {account?.kept && (
+            <button
+              type="button"
+              onClick={agentKey.forgetAccountKey}
+              disabled={agentKey.busy}
+              className="al-tab w-full"
+              title="Have your account forget the API key it keeps"
+              data-testid="agent-key-forget-account"
+              {...infoProps(
+                'Forget account’s key',
+                'Has your account forget the API key it keeps on the server. The key the app uses on this computer stays as it is.',
+              )}
+            >
+              Forget account’s key
+            </button>
+          )}
+        </>
       )}
       <div className="al-bar flex h-5 border-b border-al-border">
         <span
@@ -521,6 +642,7 @@ export default function SettingsMenu({
   desktopApp = null,
   outsideAgent,
   agentKey,
+  accountKey,
   canClear,
   onClear,
   account = null,
@@ -586,13 +708,13 @@ export default function SettingsMenu({
 
   // Tab and the arrows walk the rows and stay in the panel; Escape is the page's own dismiss key.
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    // In a list of devices the arrows pick a device; Tab still moves on.
-    if (event.target instanceof HTMLSelectElement && event.key !== 'Tab') return
+    // In a list of devices the arrows pick a device, and in a field they move through what is typed; Tab still moves on.
+    if ((event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) && event.key !== 'Tab') return
     // The way to the Mac app is a link, and a row like the others. One selector and not a list of three:
     // the tests' DOM hands a list back kind by kind, and the rows are walked in the order they are drawn.
     const rows = [
       ...event.currentTarget.querySelectorAll<HTMLElement>(
-        ':is(button:not(:disabled), select:not(:disabled), a[href])',
+        ':is(button:not(:disabled), select:not(:disabled), input:not(:disabled), a[href])',
       ),
     ]
     const next = panelFocusStep(
@@ -774,7 +896,8 @@ export default function SettingsMenu({
               />
             )}
             <OutsideAgentRows agent={outsideAgent} />
-            {agentKey && <AgentKeyRows agentKey={agentKey} />}
+            {agentKey && <AgentKeyRows agentKey={agentKey} signedIn={account !== null} />}
+            {accountKey && <AccountKeyRows accountKey={accountKey} />}
             <button
               type="button"
               onClick={() => run(onClear)}

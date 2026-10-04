@@ -16,6 +16,8 @@ import { onToolActivity, type ToolActivity } from '@/agent/run'
 import { agentTool } from '@/agent/tools'
 import { exposeTools } from '@/agent/webmcp'
 
+import type { AccountKey } from './use-account-key'
+
 /**
  * What stands behind the agent window's model: the Rails app, or in the
  * desktop app its shell with a key found on this machine (`use-agent-key.ts`).
@@ -29,6 +31,12 @@ export interface AgentServer {
   signedOut?: boolean
   /** The desktop app: the key its shell found, or that it is still looking. Left out in the Rails app. */
   key?: AgentKeyStatus | 'looking'
+  /**
+   * The Rails app, signed in: whose key the model is asked with, and the way
+   * to give the account one of its own (`use-account-key.ts`). Left out in
+   * the desktop app, signed out, and where the model takes no such key.
+   */
+  ownKey?: AccountKey
 }
 
 type EntryContent =

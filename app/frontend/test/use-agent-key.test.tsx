@@ -36,7 +36,7 @@ function shell(first: AgentKeyStatus = NONE) {
   const answers = new Map<AgentKeyAction, AgentKeyAnswer>()
   const key = vi.fn<DesktopAgent['key']>((action) => {
     const answer = answers.get(action) ?? stands
-    const { refused: _refused, failed: _failed, ...status } = answer
+    const { refused: _refused, failed: _failed, accountFailed: _accountFailed, ...status } = answer
     stands = status
     return Promise.resolve(answer)
   })
@@ -132,6 +132,69 @@ describe('useAgentKey', () => {
     expect(result.current.key?.note).toBeNull()
   })
 
+  it('asks what the account keeps once someone is signed in, and says nothing of how that went', async () => {
+    const { agent, key, answers } = shell(FOUND)
+    answers.set('account', { ...FOUND, account: { kept: true, hint: '…0009' } })
+    const { result, rerender } = renderHook(({ signedIn }) => useAgentKey(() => agent, signedIn), {
+      initialProps: { signedIn: false },
+    })
+    await waitFor(() => expect(result.current.key?.status).toEqual(FOUND))
+    // Signed out, the account is nobody's to ask about.
+    expect(key).not.toHaveBeenCalledWith('account')
+
+    rerender({ signedIn: true })
+    await waitFor(() => expect(result.current.key?.status?.account).toEqual({ kept: true, hint: '…0009' }))
+    expect(key.mock.calls.filter(([action]) => action === 'account')).toHaveLength(1)
+    expect(result.current.key?.note).toBeNull()
+
+    // Signed out again: what the account kept is not shown, whatever the shell still holds.
+    rerender({ signedIn: false })
+    expect(result.current.key?.status?.account).toBeNull()
+    expect(result.current.server?.available).toBe(true)
+  })
+
+  it('leaves the line of the last press alone when the account could not be asked', async () => {
+    const { agent, answers } = shell()
+    answers.set('clipboard', { ...NONE, refused: 'nothing' })
+    answers.set('account', { ...NONE, account: null, accountFailed: 'ambient.town could not be reached.' })
+    const { result, rerender } = renderHook(({ signedIn }) => useAgentKey(() => agent, signedIn), {
+      initialProps: { signedIn: false },
+    })
+    await waitFor(() => expect(result.current.key?.status).not.toBeNull())
+    await act(() => result.current.key!.useClipboard())
+    const said = result.current.key?.note
+    expect(said).toMatch(/^No API key on the clipboard/)
+
+    rerender({ signedIn: true })
+    await waitFor(() => expect(result.current.key?.busy).toBe(false))
+    expect(result.current.key?.note).toBe(said)
+  })
+
+  it('has the shell send its key to the account and has the account forget it, and says when the account did not', async () => {
+    const { agent, key, answers } = shell(FOUND)
+    const { result } = renderHook(() => useAgentKey(() => agent, true))
+    await waitFor(() => expect(key).toHaveBeenCalledWith('account'))
+    await waitFor(() => expect(result.current.key?.busy).toBe(false))
+
+    answers.set('send', { ...FOUND, account: { kept: true, hint: '…0001' } })
+    await act(() => result.current.key!.sendToAccount())
+    expect(key).toHaveBeenLastCalledWith('send')
+    expect(result.current.key?.status?.account).toEqual({ kept: true, hint: '…0001' })
+    expect(result.current.key?.note).toBeNull()
+
+    answers.set('forget-account', { ...FOUND, account: { kept: true, hint: '…0001' }, accountFailed: 'ambient.town answered 500.' })
+    await act(() => result.current.key!.forgetAccountKey())
+    expect(key).toHaveBeenLastCalledWith('forget-account')
+    expect(result.current.key?.note).toBe('Your account: ambient.town answered 500.')
+    // The shell's word on the account is kept; why it failed is the note's alone.
+    expect(result.current.key?.status).toEqual({ ...FOUND, account: { kept: true, hint: '…0001' } })
+
+    answers.set('forget-account', { ...FOUND, account: { kept: false, hint: null } })
+    await act(() => result.current.key!.forgetAccountKey())
+    expect(result.current.key?.status?.account).toEqual({ kept: false, hint: null })
+    expect(result.current.key?.note).toBeNull()
+  })
+
   it('says so when the shell does not answer', async () => {
     const agent: DesktopAgent = {
       key: () => Promise.reject(new Error('gone')),
@@ -156,5 +219,11 @@ describe('refusalNote', () => {
     expect(refusalNote({ failed: 'EACCES: permission denied' })).toBe(
       'The app could not keep that: EACCES: permission denied',
     )
+    // The app kept the key and the account did not: the account's sentence, said as the account's.
+    expect(refusalNote({ refused: null, accountFailed: 'Sign in to keep an API key with the account.' })).toBe(
+      'Your account: Sign in to keep an API key with the account.',
+    )
+    // What the app itself refused comes first: nothing was sent then.
+    expect(refusalNote({ refused: 'login', accountFailed: 'never said' })).toMatch(/^That is a Claude Code login/)
   })
 })

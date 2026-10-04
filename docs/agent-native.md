@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-225 things a person can do: 216 an agent can do too, through 150 tools, and 9 only a person can.
+226 things a person can do: 217 an agent can do too, through 150 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -102,8 +102,9 @@ agent that would rather search than read.
 ## Setting up the model
 
 In the Rails app the agent window talks to a model through the server, with
-[RubyLLM](https://rubyllm.com). The key is server configuration and is never
-committed.
+[RubyLLM](https://rubyllm.com). The key it asks with is the signed-in
+account's own when the account keeps one (next section), and the server's
+otherwise. The server's is server configuration and is never committed.
 
 | Variable | What it sets |
 |---|---|
@@ -111,10 +112,43 @@ committed.
 | `AMBIENT_LIVE_AGENT_MODEL` | The model; `claude-sonnet-5-5` unless set. A `gpt-…` or `gemini-…` model switches provider and needs `OPENAI_API_KEY` or `GEMINI_API_KEY` instead. In the desktop app a model picked in **Settings** comes before it. |
 | `AMBIENT_LIVE_AGENT_PROVIDER` | Only for a model RubyLLM cannot place by its name. |
 
-Without a key the app works as before, the window says which variable to set,
+Without a key the app works as before, the window says how to give it one,
 and `POST /agent/turns` answers 503. The README has the same table and a
 stand-in provider (`test/support/fake_anthropic.rb`) for trying the window
 with no key.
+
+### A key of your own, kept with your account
+
+A server need not have a key for its agent to answer. Signed in, a person
+pastes an Anthropic API key of their own: in the agent window, which offers
+the field when neither they nor the server has a key, or under **Settings**,
+**Agent key**, which also says whose key is in use and has **Forget key**.
+The agent window, **Make** and SoundCloud's **Draft** then ask with that key
+for that account, in place of the server's; signed out, only the server's
+counts.
+
+| Request | What it does |
+|---|---|
+| `GET /agent/key` | Whose key the agent asks with: `{ available, model, key: { source, hint } }`. `source` is `account`, `server` or null; `hint` is the last four characters of the account's own. |
+| `POST /agent/key` with `api_key` | Keeps the key with the account, in place of any it had. 422 with a sentence when it is not an API key. |
+| `DELETE /agent/key` | Has the account forget its key. |
+
+The key is stored encrypted (`Agent::Key`, Active Record Encryption, under
+keys derived from the server's `secret_key_base`, as SoundCloud's tokens
+are), one per account, and deleted with the account. It is never sent back:
+no answer, page prop or log carries it, and what an error from the provider
+quotes of it is cut out before the page sees the sentence. A server whose
+secret has changed can no longer read what it kept; the page then says so
+and the key is pasted again. A Claude Code login (`sk-ant-oat…`) and an
+admin key are refused with a sentence, as the desktop app passes them over.
+Where the server's model is not Anthropic's, an account can keep no key and
+`key` is null.
+
+The desktop app sends its own key to the account when asked to: signed in,
+**Use key on clipboard** keeps the key in the app and sends it to the
+account, **Send key to account** sends the one the app is using, and
+**Forget account's key** takes it away there. The shell does the sending
+(`desktop/account-key.mjs`); the page never holds the key.
 
 ### A key that is already on the machine
 
@@ -141,7 +175,7 @@ key or is handed one.
 The Rails app in development (`bin/dev`) reads the first and the last of these
 when it has no key of its own (`Agent::LocalKey`); what the shell exports is
 in its environment already. Nowhere else: a deployed server has the key it was
-given.
+given, and the keys its accounts keep.
 
 **The model is picked in the same place.** **Model**, under **Agent key**,
 offers Sonnet 5.5, Opus 5.5, Fable 5.1 and Haiku 4.5
@@ -171,7 +205,8 @@ with that variable set, Claude Code asks to use the key in place of the
 subscription.
 
 The key stays in the shell's process. It goes to Anthropic in the request's
-header and nowhere else: the page is told the source and the last four
+header and, when the person sends it there, to their account on the server,
+and nowhere else: the page is told the source and the last four
 characters, so the key is in no saved session, no browser storage and no log.
 `ANTHROPIC_API_BASE`, set where the app is started, names another host that
 speaks Anthropic's API and is sent the key instead; the tests point it at a
@@ -289,7 +324,8 @@ message.
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
 | Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | Settings menu, Agent key (desktop app) | `set_agent_key` | The answer says where the key was found and how it ends, never the key. A Claude Code login is passed over: it is for Claude Code only. |
 | Pick the model the desktop app's agent window and Make ask | Settings menu, Agent key, Model (desktop app) | `set_agent_model` | The next message goes to the model picked; the choice is kept on the computer, beside the key. |
-| Give the desktop app an API key of your own from the clipboard, and have it forget that key | Settings menu, Agent key: Use key on clipboard, Forget given key | Person only | A key is a credential, the person's to give and to take away, as a login is. No tool is handed a key or reads one. |
+| See whose API key the agent on the site asks its model with: your account's own or the server's | Settings menu, Agent key (the site, signed in); the agent window, where neither has one | `set_agent_key` | The answer says under account whose key it is and how the account's own ends, never the key. In the desktop app, signed in, it says whether the account keeps one. |
+| Give your account an API key of your own for the agent on the site, or the desktop app one from the clipboard; send the app's key to your account; have either forget its key | Settings menu, Agent key: the field and Keep, Forget key (the site, signed in); Use key on clipboard, Send key to account, Forget given key, Forget account’s key (desktop app); the agent window, where the site has no key | Person only | A key is a credential, the person's to give and to take away, as a login is. No tool is handed a key or reads one. The site keeps the account's key encrypted and never sends it back. |
 | Sign in and out | Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out; in the desktop app, File, Sign in and Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane and the settings menu, bring the piece's settings up in the row over the field, and on a small screen open the top bar's menu | Header, Agent; status bar, Settings; Mod+, opens the settings; the row over the field, Piece; top bar, Menu | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
