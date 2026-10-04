@@ -2371,6 +2371,8 @@ describe('the workstation’s own controls', () => {
     arrangement.setControl('reverb.decay', 0.7)
     arrangement.setControl('master.gain', 0.8)
     arrangement.setControl('input.monitor', 1)
+    // Nearer on than off is on, where the switch is.
+    arrangement.setControl('input.monitor', 0.7)
     expect(arrangement.snapshot.canUndo).toBe(false)
     arrangement.setControl('reverb.decay', 4)
     arrangement.setControl('clips.pan', -3, Date.now() + CONTROL_TURN_MS * 4)
