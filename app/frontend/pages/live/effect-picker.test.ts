@@ -76,8 +76,8 @@ describe('findEffects', () => {
 
   it('finds by name first, best first, and by kind', () => {
     const { named } = findEffects(ROWS, 'tape')
-    // The names that start with the word lead, in the list's order.
-    expect(ids(named).slice(0, 3)).toEqual(['tape-echo', 'tape-loop', 'tape'])
+    // The name that is the word leads, then the names that start with it, in the list's order.
+    expect(ids(named).slice(0, 3)).toEqual(['tape', 'tape-echo', 'tape-loop'])
     const reverbs = ids(ROWS.filter((row) => row.kind === 'Reverb'))
     expect(ids(findEffects(ROWS, 'reverb').named).sort()).toEqual([...reverbs].sort())
   })

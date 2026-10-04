@@ -46,4 +46,36 @@ describe('pick-search', () => {
     ])
     expect(searchRows(rows, '')).toEqual(rows)
   })
+
+  it('puts the name that is the query before one that only starts with it', () => {
+    const rows = [{ name: 'Chorused' }, { name: 'Slow chorus' }, { name: 'Chorus' }, { name: 'chorus  ' }]
+    expect(searchRows(rows, 'Chorus').map((row) => row.name)).toEqual(['Chorus', 'chorus  ', 'Chorused', 'Slow chorus'])
+    // Two words: the whole name, whatever the spaces between them.
+    const two = [{ name: 'Tape Echo wide' }, { name: 'Tape  Echo' }]
+    expect(searchRows(two, 'tape echo').map((row) => row.name)).toEqual(['Tape  Echo', 'Tape Echo wide'])
+  })
+
+  it('puts a row that stands alone before one under another, where they answer alike', () => {
+    const rows = [
+      { name: 'Chorused', nested: true },
+      { name: 'Chord Delay' },
+      { name: 'Chorale', nested: true },
+      { name: 'Chorus' },
+      { name: 'Deep chorus' },
+    ]
+    expect(searchRows(rows, 'chor').map((row) => row.name)).toEqual([
+      'Chord Delay',
+      'Chorus',
+      'Chorused',
+      'Chorale',
+      'Deep chorus',
+    ])
+    // A better score still leads: a nested name that starts with the word, before a lone one that only holds it.
+    expect(searchRows([{ name: 'Deep chorus' }, { name: 'Chorused', nested: true }], 'chorus').map((row) => row.name)).toEqual([
+      'Chorused',
+      'Deep chorus',
+    ])
+    // With nothing typed the list is as it stands.
+    expect(searchRows(rows, '  ')).toEqual(rows)
+  })
 })

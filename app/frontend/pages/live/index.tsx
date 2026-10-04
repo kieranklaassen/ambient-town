@@ -115,7 +115,7 @@ import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
 import { revokeLocalSampleUrls } from './local-folder'
-import { MadeLibrary, madeSampleItem } from './made-library'
+import { MadeLibrary, followOtherTabs, madeSampleItem } from './made-library'
 import MapOverlay from './map-overlay'
 import MapPanel from './map-panel'
 import {
@@ -170,7 +170,7 @@ import { installNumberDrag } from './number-drag'
 import InfoPane from './info-pane'
 import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
-import { SavedEffectPresetsProvider, moveOffShippedNames } from './saved-effect-presets'
+import { SavedEffectPresetsProvider, fittedEffectPreset, moveOffShippedNames, moveStar } from './saved-effect-presets'
 import { railsSessionServer, type Account } from './saved-sessions'
 import { findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, {
@@ -429,9 +429,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [made] = useState(() => {
     const library = new MadeLibrary(browserStorage())
     // A preset the person saved under a name its effect has taken since keeps its settings, under a free name.
-    moveOffShippedNames(library, describeFactoryDevice)
+    moveOffShippedNames(library, describeFactoryDevice, moveStar)
     return library
   })
+  // Another tab of the app keeps the same list: what it saves and deletes is taken up here as it happens.
+  useEffect(() => followOtherTabs(made, window), [made])
   const madeLibrary = useSyncExternalStore(
     useCallback((listener: () => void) => made.onChange(listener), [made]),
     () => made.snapshot,
@@ -915,7 +917,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     audioKey: (sampleId) => sampleLoadingRef.current?.audioKey(sampleId) ?? null,
   })
 
-  // An effect picked in the browser's Effects list goes after the effects of the channel shown, and the bottom bar turns to that chain to show it.
+  // An effect picked in the browser's Effects list goes after the effects of
+  // the channel shown, and the bottom bar turns to that chain to show it: once
+  // it is there, so an effect that was refused or could not be made leaves the
+  // bar as it was. The chain brings it into view however long it took to make
+  // (`useRevealAdded` goes by the piece's own word that an effect was added).
   async function addBrowserEffect(effect: PatchDevice) {
     if (await factory.addEffect(effect)) showChain(deviceChannel)
   }
@@ -1817,7 +1823,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         const device = describeFactoryDevice(key.slice(0, at))
         if (at <= 0 || !device) return
         const name = key.slice(at + 1)
-        factory.warmChain(effectPresetPatch(device, name, made.effectPreset(device.id, name)?.params), urgency)
+        const own = made.effectPreset(device.id, name)
+        factory.warmChain(effectPresetPatch(device, name, own && fittedEffectPreset(own).params), urgency)
       },
       device: (key) => warmDevice(key),
     },
@@ -2803,7 +2810,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         toggleActiveSolo()
         return
       case 'device.swap':
-        pressSwapCell()
+        // With no chain in sight the key brings the chain up first, and then is about its last effect.
+        if (!pressSwapCell() && !layout.focus && (!barOpen || stripView !== 'chain')) {
+          showChain(deviceChannel)
+          requestAnimationFrame(() => pressSwapCell())
+        }
         return
       case 'chord.nudgeDown':
         chords.tools.onNudge(-1)
@@ -4430,6 +4441,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               preview={factory.preview}
               error={factory.error}
               onAdd={(effect) => void addBrowserEffect(effect)}
+              // A chain that is folded away or under the mix cannot be dropped on: it comes up as the row is carried off.
+              // A frame later, so the drag has begun before the page is laid out anew.
+              onCarry={() => {
+                if (!layout.focus && (!barOpen || stripView !== 'chain')) {
+                  requestAnimationFrame(() => showChain(deviceChannel))
+                }
+              }}
               onPreview={factory.previewChain}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}

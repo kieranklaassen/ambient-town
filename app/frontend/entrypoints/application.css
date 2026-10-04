@@ -310,15 +310,18 @@
 
 /*
   The swap and save cells among those tools. While the list or the name field
-  of one is open the effect keeps its tools in sight, laid out as the kit lays
-  them (a row, or two abreast on a plate with a display), and the cell is lit
-  as a pressed one is. Unlayered, like the rules above: the kit hides the
-  tools and inks their cells outside the layers, and a layered rule lost to it.
+  of one is open the effect keeps its tools in sight, wherever the pointer and
+  the focus have gone (the panel hangs off that cell), laid out as the kit
+  lays them (a row, or two abreast on a plate with a display and on a plain
+  one), and the cell is lit as a pressed one is. Unlayered, like the rules
+  above: the kit hides the tools and inks their cells outside the layers, and
+  a layered rule lost to it.
 */
 .workstation-shell .lm-plate:has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools {
   display: flex;
 }
 
+.workstation-shell .lm-plate--plain:has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools--above,
 .workstation-shell .lm-plate--display:has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools--above {
   display: grid;
 }
@@ -327,6 +330,16 @@
 .workstation-shell .lm-plate__tools :is(.al-swap, .al-save)[aria-expanded='true']:hover {
   background: var(--lm-accent);
   color: var(--lm-bg);
+}
+
+/*
+  A knob of a chain turns by a drag up or down, and the kit keeps every touch
+  on it for that. The bar they stand in scrolls sideways, and on a phone a
+  plate is mostly knobs: a swipe along the bar that happens to start on one
+  moves the bar, as one between two knobs does, and turns nothing.
+*/
+.workstation-shell .lm-chain__item .lm-knob__control {
+  touch-action: pan-x;
 }
 
 /*

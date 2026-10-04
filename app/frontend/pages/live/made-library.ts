@@ -141,9 +141,24 @@ function currentEffectPreset(preset: MadeEffectPreset): MadeEffectPreset {
   return deviceId === preset.deviceId ? preset : { ...preset, deviceId }
 }
 
-/** Two names of presets of one effect are the same name whatever their case and the space around them. */
+/** A preset's name as it is kept: no space around it, and one space where several were typed. */
+export function effectPresetName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ')
+}
+
+/** Two names of presets of one effect are the same name whatever their case and however their spaces were typed. */
 export function sameEffectPresetName(a: string, b: string): boolean {
-  return a.trim().toLowerCase() === b.trim().toLowerCase()
+  return effectPresetName(a).toLowerCase() === effectPresetName(b).toLowerCase()
+}
+
+/** The saved effect presets with each name of an effect once: the one saved first stays, as a name finds only that one. */
+function onePerName(presets: readonly MadeEffectPreset[]): MadeEffectPreset[] {
+  return presets.filter(
+    (preset, index) =>
+      presets.findIndex(
+        (entry) => entry.deviceId === preset.deviceId && sameEffectPresetName(entry.name, preset.name),
+      ) === index,
+  )
 }
 
 /** A sound's recipe with its devices under their ids of today; the same object when none was renamed. */
@@ -185,7 +200,7 @@ export function readMadeLibrary(storage: StorageLike | null): MadeLibrarySnapsho
         (entry): entry is MadeChain => isPatch(entry) && entry.instrument === undefined,
       ).map(withCurrentPatchIds),
       // A library kept before effects could be saved has no such list.
-      effects: readList(saved.effects, isMadeEffectPreset).map(currentEffectPreset),
+      effects: onePerName(readList(saved.effects, isMadeEffectPreset).map(currentEffectPreset)),
     }
   } catch {
     return EMPTY
@@ -225,14 +240,40 @@ export class MadeLibrary {
   private readonly listeners = new Set<() => void>()
   /** False once a write to storage failed: what is made then lasts for this visit only. */
   saved = true
+  /**
+   * The effect preset saved last in this visit, for a plate to name where two
+   * presets put the knobs in the same place: a copy saved under a new name is
+   * the one the effect is on.
+   */
+  lastEffectSaved: MadeEffectPreset | null = null
 
   constructor(private readonly storage: StorageLike | null = null) {
     this.value = readMadeLibrary(storage)
-    const stored = readSaved(storage)?.nextSampleId
-    this.nextId = this.value.sounds.reduce(
+    this.nextId = this.nextIdFrom(MADE_SAMPLE_ID_BASE)
+  }
+
+  /** One past the highest sample id storage knows of, and never under `floor`. */
+  private nextIdFrom(floor: number): number {
+    const stored = readSaved(this.storage)?.nextSampleId
+    return this.value.sounds.reduce(
       (next, sound) => Math.max(next, sound.sampleId + 1),
-      isNumber(stored) && isMadeSampleId(stored) ? stored : MADE_SAMPLE_ID_BASE,
+      Math.max(floor, isNumber(stored) && isMadeSampleId(stored) ? stored : MADE_SAMPLE_ID_BASE),
     )
+  }
+
+  /**
+   * Takes up what storage holds now: another tab of the app wrote to it. Left
+   * alone once a write of this tab failed, as what was made here since is in
+   * no storage to read back.
+   */
+  reload(): void {
+    if (!this.saved) return
+    this.value = readMadeLibrary(this.storage)
+    this.nextId = this.nextIdFrom(this.nextId)
+    if (this.lastEffectSaved && !this.value.effects.some((preset) => samePreset(preset, this.lastEffectSaved!))) {
+      this.lastEffectSaved = null
+    }
+    for (const listener of [...this.listeners]) listener()
   }
 
   get snapshot(): MadeLibrarySnapshot {
@@ -317,18 +358,21 @@ export class MadeLibrary {
    * caller's to check (`effectPresetNameFault`): this list knows no effect.
    */
   saveEffectPreset(preset: MadeEffectPreset): void {
-    const kept: MadeEffectPreset = { ...preset, name: preset.name.trim(), params: { ...preset.params } }
+    const kept: MadeEffectPreset = { ...preset, name: effectPresetName(preset.name), params: { ...preset.params } }
     const at = this.value.effects.findIndex(
       (entry) => entry.deviceId === kept.deviceId && sameEffectPresetName(entry.name, kept.name),
     )
     const effects =
       at < 0 ? [...this.value.effects, kept] : this.value.effects.map((entry, index) => (index === at ? kept : entry))
+    this.lastEffectSaved = kept
     this.commit({ ...this.value, effects })
   }
 
   removeEffectPreset(deviceId: string, name: string): boolean {
     const gone = this.effectPreset(deviceId, name)
     if (!gone) return false
+    // Not the same object once another tab's write was read back under that name.
+    if (this.lastEffectSaved && samePreset(this.lastEffectSaved, gone)) this.lastEffectSaved = null
     this.commit({ ...this.value, effects: this.value.effects.filter((preset) => preset !== gone) })
     return true
   }
@@ -347,4 +391,29 @@ export class MadeLibrary {
     }
     for (const listener of [...this.listeners]) listener()
   }
+}
+
+function samePreset(a: MadeEffectPreset, b: MadeEffectPreset): boolean {
+  return a.deviceId === b.deviceId && sameEffectPresetName(a.name, b.name)
+}
+
+/** What tells of a write to storage from another tab: the window. */
+interface StorageEvents {
+  addEventListener(type: 'storage', listener: (event: { key: string | null }) => void): void
+  removeEventListener(type: 'storage', listener: (event: { key: string | null }) => void): void
+}
+
+/**
+ * Keeps a library in step with the other tabs of the app: each writes the
+ * whole of what it knows, so a tab that did not hear of another's save would
+ * write over it with its next one. A storage event comes only from another
+ * tab, with the key that was written, or none when everything was cleared.
+ * Returns what stops it.
+ */
+export function followOtherTabs(made: MadeLibrary, events: StorageEvents): () => void {
+  const heard = (event: { key: string | null }) => {
+    if (event.key === MADE_LIBRARY_KEY || event.key === null) made.reload()
+  }
+  events.addEventListener('storage', heard)
+  return () => events.removeEventListener('storage', heard)
 }
