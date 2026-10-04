@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-235 things a person can do: 226 an agent can do too, through 153 tools, and 9 only a person can.
+236 things a person can do: 227 an agent can do too, through 153 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -396,6 +396,7 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Browse factory, made, library and local sounds, with kind, tempo and length | Browser, Samples | `list_sounds`, `get_sound` | A file that was tried and could not be read is marked unreadable on its row; both tools give the reason under unreadable. |
+| Narrow the factory sounds to one pack, to the factory bank or to every pack, and read what a pack is | Browser, Samples, Factory: the Pack bar under the search | `list_packs`, `list_sounds` | Which pack the bar is on is the person's view, kept in the browser. The agent reads the packs with list_packs and one pack's sounds with list_sounds and pack. The packs' sounds are fetched after the page is up; any tool call waits for them. One is rendered the first time it is played or painted with, as audition_sound, set_brush and add_strokes do, and kept. |
 | Search the samples, and narrow them to one kind | Browser, Samples: search field (Mod+F, Escape clears); kind cells under it | `list_sounds` | The agent searches with query, source and kind. What the field holds and which kind cell is lit are the person's view. |
 | Show only the samples in the piece, the ones picked lately, or the starred | Browser, Samples: chips under the search (In this piece, All, Recent, Starred) | `list_sounds`, `get_picks` | Which chip is lit is the person's view. list_sounds gives each sound's strokes, so the ones in the piece are those with any. |
 | Star a sample, and take the star off | Sample row, the star at its end | `set_starred` | The key is sample:<id>, or sample:local:<file name> for a local file. |
@@ -694,7 +695,7 @@ message.
 | Tool | What it does | |
 | --- | --- | --- |
 | `list_patches` | List presets and chains | reads only |
-| `list_packs` | List the preset packs | reads only |
+| `list_packs` | List the packs | reads only |
 | `get_patch` | Read a preset or chain | reads only |
 | `load_preset` | Load a preset | needs audio |
 | `load_chain` | Load a chain | needs audio |
