@@ -445,6 +445,12 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         description: 'Find: type a few letters of anything the app does, and Enter does it or says where it is done',
         own: true,
       },
+      {
+        keys: 'Mod+Enter',
+        description:
+          'In Find: hand what is typed to the agent, whatever row is lit. Enter does the same on Ask the agent, which is lit when no command has that name',
+        own: true,
+      },
       { keys: 'Esc', description: 'Dismiss overlays / blur active control' },
     ],
   },

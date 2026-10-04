@@ -13,7 +13,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import CommandPalette from '@/pages/live/command-palette'
 import { shortcutLabel, type ShortcutAction } from '@/pages/live/keymap'
-import { palettePlaces, shortcutCommands, type PaletteCommand, type PalettePlace } from '@/pages/live/palette'
+import {
+  palettePlaces,
+  shortcutCommands,
+  type PaletteAsk,
+  type PaletteCommand,
+  type PalettePlace,
+} from '@/pages/live/palette'
 import { useLiveShortcuts } from '@/pages/live/use-live-shortcuts'
 import { usePaletteCommands, type PaletteActions } from '@/pages/live/use-palette-commands'
 
@@ -307,6 +313,125 @@ describe('CommandPalette', () => {
   })
 })
 
+describe('CommandPalette with a way to the agent', () => {
+  function openWith(ask: PaletteAsk, list: PaletteCommand[] = commands()) {
+    const onClose = vi.fn()
+    const view = render(<CommandPalette open onClose={onClose} commands={list} places={PLACES} ask={ask} />)
+    return { ...view, onClose }
+  }
+  const askRow = () => rows().find((row) => row.dataset.kind === 'ask')
+
+  it('has no row for it until something is typed, and says in its field that words are taken', () => {
+    const { container } = openWith({ held: null, send: vi.fn() })
+    expect(askRow()).toBeUndefined()
+    expect(field().placeholder).toBe('Find anything by name, or say what you want')
+    expect(resolveInfo(field(), document.body)?.text).toContain('What no command does goes to the agent')
+    type('   ')
+    expect(askRow()).toBeUndefined()
+    expect(rows()).toHaveLength(5)
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('hands over what matches nothing on Enter, as typed, and closes', () => {
+    const send = vi.fn()
+    const { onClose, container } = openWith({ held: null, send })
+    type('  make everything   darker ')
+    expect(rows()).toHaveLength(1)
+    expect(lit()).toEqual([askRow()])
+    expect(titleOf(askRow()!)).toBe('Ask the agent: “make everything darker”')
+    expect(askRow()!.querySelector('.al-palette__w')?.textContent).toBe('Agent')
+    expect(askRow()!.getAttribute('aria-disabled')).toBeNull()
+    expect(field().getAttribute('aria-activedescendant')).toBe(askRow()!.id)
+    expect(resolveInfo(askRow()!, document.body)).toMatchObject({
+      title: 'Ask the agent',
+      text: expect.stringMatching(/^Hands what you typed to the agent.*The agent’s window stays as it is/s),
+    })
+    expect(undescribedControls(container)).toEqual([])
+    press('Enter')
+    expect(send.mock.calls).toEqual([['make everything darker']])
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('hands over on a press of its row, with commands found before it', () => {
+    const send = vi.fn()
+    const run = vi.fn()
+    const { onClose } = openWith({ held: null, send }, commands(run))
+    type('zoom')
+    expect(rows().map((row) => row.dataset.kind)).toEqual(['command', 'ask'])
+    fireEvent.click(askRow()!)
+    expect(send.mock.calls).toEqual([['zoom']])
+    expect(run).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('leads the list, lit, where only places have that name: Enter hands the words over, and a place is still read', () => {
+    const send = vi.fn()
+    const { onClose, container } = openWith({ held: null, send })
+    // A sentence shares its words with a row that says where a thing is done.
+    type('fade the stroke out')
+    expect(rows().map((row) => row.dataset.kind)).toEqual(['ask', 'place'])
+    expect(lit()).toEqual([askRow()])
+    expect(askRow()!.querySelector('kbd')?.textContent).toBe('Enter')
+    expect(screen.getByTestId('command-palette-foot').textContent).toBe(
+      '1 of 7 shown. Enter hands the words to the agent.',
+    )
+    expect(undescribedControls(container)).toEqual([])
+    // The place under it is opened out once it is lit, and Enter does nothing to it.
+    press('ArrowDown')
+    expect(rows()[1].className).toContain('al-palette__row--open')
+    press('Enter')
+    expect(send).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    press('ArrowUp')
+    press('Enter')
+    expect(send.mock.calls).toEqual([['fade the stroke out']])
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps to the end of the list where the agent cannot be asked', () => {
+    openWith({ held: 'This build runs without the agent’s model.', send: vi.fn() })
+    type('fade the stroke out')
+    expect(rows().map((row) => row.dataset.kind)).toEqual(['place', 'ask'])
+    expect(lit()).toEqual([rows()[0]])
+    expect(askRow()!.getAttribute('aria-disabled')).toBe('true')
+    // Not lit, its reason is one line cut short; lit, it is read whole.
+    expect(askRow()!.className).not.toContain('al-palette__row--open')
+    press('End')
+    expect(askRow()!.className).toContain('al-palette__row--open')
+    // A lit row is one Enter does: this one is marked as where the arrows are, and not lit.
+    expect(askRow()!.getAttribute('aria-selected')).toBe('true')
+    expect(askRow()!.className).toContain('al-palette__row--at')
+    expect(askRow()!.className).not.toContain('al-palette__row--on')
+  })
+
+  it('goes where something can be done about it when the agent is out of reach and there is such a place', () => {
+    const send = vi.fn()
+    const way = vi.fn()
+    const { onClose } = openWith({
+      held: 'The agent has no API key yet. Agent key, in Settings, takes one.',
+      way: { label: 'Enter opens the settings', run: way },
+      send,
+    })
+    type('make everything darker')
+    expect(askRow()!.getAttribute('aria-disabled')).toBeNull()
+    // Enter does something here, so the row is lit as any other.
+    expect(askRow()!.className).toContain('al-palette__row--on')
+    expect(askRow()!.querySelector('.al-palette__w')?.textContent).toBe(
+      'The agent has no API key yet. Agent key, in Settings, takes one.',
+    )
+    expect(screen.getByTestId('command-palette-foot').textContent).toBe(
+      'No command by that name. Enter opens the settings.',
+    )
+    expect(resolveInfo(askRow()!, document.body)?.text).toBe(
+      'The agent has no API key yet. Agent key, in Settings, takes one.\nEnter opens the settings.',
+    )
+    press('Enter')
+    expect(way).toHaveBeenCalledTimes(1)
+    expect(send).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('usePaletteCommands', () => {
   function actions(over: Partial<PaletteActions> = {}): PaletteActions {
     return {
@@ -320,6 +445,7 @@ describe('usePaletteCommands', () => {
       onExportPanel: vi.fn(),
       onUploadPanel: vi.fn(),
       onAgent: vi.fn(),
+      onStopAgent: vi.fn(),
       onFocus: vi.fn(),
       onDeal: vi.fn(),
       onScatter: vi.fn(),
@@ -327,6 +453,7 @@ describe('usePaletteCommands', () => {
       onStripView: vi.fn(),
       loopEnabled: true,
       strokeSelected: true,
+      agentBusy: true,
       ...over,
     }
   }
@@ -374,6 +501,7 @@ describe('usePaletteCommands', () => {
       'Show or hide the export panel',
       'Show or hide the upload panel',
       'Show or hide the agent',
+      'Stop the agent',
       'Focus mode on or off',
       'Deal the hand: five other sounds',
       'Scatter the hand onto the field',
@@ -399,6 +527,7 @@ describe('usePaletteCommands', () => {
     byTitle(list, 'Show or hide the export panel').run()
     byTitle(list, 'Show or hide the upload panel').run()
     byTitle(list, 'Show or hide the agent').run()
+    byTitle(list, 'Stop the agent').run()
     byTitle(list, 'Focus mode on or off').run()
     byTitle(list, 'Deal the hand: five other sounds').run()
     byTitle(list, 'Scatter the hand onto the field').run()
@@ -415,6 +544,7 @@ describe('usePaletteCommands', () => {
     expect(page.onExportPanel).toHaveBeenCalledTimes(1)
     expect(page.onUploadPanel).toHaveBeenCalledTimes(1)
     expect(page.onAgent).toHaveBeenCalledTimes(1)
+    expect(page.onStopAgent).toHaveBeenCalledTimes(1)
     expect(vi.mocked(page.onStripView).mock.calls).toEqual([['mix'], ['chain']])
   })
 
@@ -432,7 +562,7 @@ describe('usePaletteCommands', () => {
     expect(second.onReseed).toHaveBeenCalledTimes(1)
   })
 
-  it('dims what there is nothing for: the stroke\'s own with none selected, Realign with the loop off', () => {
+  it('dims what there is nothing for: the stroke\'s own with none selected, Realign with the loop off, Stop with the agent at rest', () => {
     const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), {
       initialProps: actions(),
     })
@@ -453,5 +583,7 @@ describe('usePaletteCommands', () => {
       'Realign: 8 hours',
       'Realign: never',
     ])
+    rerender(actions({ agentBusy: false }))
+    expect(off(result.current)).toEqual(['Stop the agent'])
   })
 })

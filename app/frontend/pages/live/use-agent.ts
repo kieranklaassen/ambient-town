@@ -39,6 +39,29 @@ export interface AgentServer {
   ownKey?: AccountKey
 }
 
+/**
+ * Why the agent's model cannot be asked. `signed-out`: it is reached through
+ * the account and nobody is signed in. `looking`: the desktop app is still
+ * looking for a key. `no-key-here`: the desktop app found none. `no-own-key`:
+ * the site, where neither the account nor the server has one and the account
+ * can keep one. `no-key`: a server without one that takes none from an
+ * account. `no-model`: a build with nothing to reach a model through.
+ */
+export type AgentOut = 'signed-out' | 'looking' | 'no-key-here' | 'no-own-key' | 'no-key' | 'no-model'
+
+/** What stands between a control and the agent's model, or null where it can be asked. */
+export function agentOut(server: AgentServer | null): AgentOut | null {
+  if (server?.available) return null
+  if (!server) return 'no-model'
+  if (server.signedOut) return 'signed-out'
+  // The desktop app, which finds the key itself: Settings is where one is given.
+  if (server.key === 'looking') return 'looking'
+  if (server.key) return 'no-key-here'
+  // The site, signed in: the account can keep a key of the person's own.
+  if (server.ownKey) return 'no-own-key'
+  return 'no-key'
+}
+
 type EntryContent =
   | { kind: 'person'; text: string }
   | { kind: 'agent'; text: string }

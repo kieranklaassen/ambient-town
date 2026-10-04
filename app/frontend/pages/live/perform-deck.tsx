@@ -373,7 +373,7 @@ export default function PerformDeck({
           >
             <span className="min-w-0 flex-1 truncate">Perform · {line}</span>
           </button>
-          {onOpenChange && <BarFoldCell open={false} onOpenChange={onOpenChange} className="border-l border-r-0" />}
+          {onOpenChange && <BarFoldCell open={false} onOpenChange={onOpenChange} className="al-deck__fold border-l border-r-0" />}
         </div>
       )}
       <div className={open ? 'al-deck__head' : 'hidden'} hidden={!open} data-testid="perform-head">
@@ -404,7 +404,7 @@ export default function PerformDeck({
         >
           Perform
         </h2>
-        {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} className="border-l" />}
+        {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} className="al-deck__fold border-l" />}
         {/* How moves land. In a bar too narrow for one row these have a row of their own under it. */}
         {!narrow && (
           <div className="al-deck__options" data-testid="perform-options">

@@ -416,7 +416,7 @@ function DialSlider({ rig, dial, value, onName }: DialSliderProps) {
           style={{ insetInlineStart: `${from * 100}%`, inlineSize: `${Math.max(0, to - from) * 100}%` }}
         />
         {middle && <i className="al-stage__rest" aria-hidden="true" />}
-        <i className="al-stage__thumb" aria-hidden="true" style={{ insetInlineStart: `${value * 100}%` }} />
+        <i className="al-stage__thumb" aria-hidden="true" style={{ insetInlineStart: `clamp(1px, ${value * 100}%, calc(100% - 1px))` }} />
         {!onName && name}
       </div>
     </div>

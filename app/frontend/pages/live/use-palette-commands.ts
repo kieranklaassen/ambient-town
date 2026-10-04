@@ -21,6 +21,8 @@ export interface PaletteActions {
   onExportPanel: () => void
   onUploadPanel: () => void
   onAgent: () => void
+  /** Stops the agent where it is, whatever handed it the work: its window, Find, the Make row, a sketch. */
+  onStopAgent: () => void
   onStripView: (view: 'mix' | 'chain') => void
   /** Focus mode on or off, and the hand's three cells. */
   onFocus: () => void
@@ -31,6 +33,8 @@ export interface PaletteActions {
   loopEnabled: boolean
   /** A stroke is selected: muting, reversing, copying and cutting are about it. */
   strokeSelected: boolean
+  /** The agent is at work: there is something to stop. */
+  agentBusy: boolean
 }
 
 /** The shortcuts that do nothing without a stroke selected. */
@@ -45,7 +49,7 @@ const NEEDS_STROKE: ReadonlySet<string> = new Set(['stroke.mute', 'stroke.revers
 export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   const latest = useRef(actions)
   latest.current = actions
-  const { loopEnabled, strokeSelected } = actions
+  const { loopEnabled, strokeSelected, agentBusy } = actions
 
   return useMemo(() => {
     const now = () => latest.current
@@ -118,6 +122,14 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         run: () => now().onAgent(),
       },
       {
+        id: 'agent.stop',
+        title: 'Stop the agent',
+        group: 'Agent',
+        words: 'halt cancel end working',
+        disabled: !agentBusy,
+        run: () => now().onStopAgent(),
+      },
+      {
         id: 'focus.toggle',
         title: 'Focus mode on or off',
         group: 'View',
@@ -162,5 +174,5 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
       },
     ]
     return [...shortcuts, ...settings]
-  }, [loopEnabled, strokeSelected])
+  }, [loopEnabled, strokeSelected, agentBusy])
 }
