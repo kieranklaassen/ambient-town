@@ -3424,3 +3424,39 @@ describe('Save to the file, asked for again before the first save has landed', (
     expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, revision: 2, behind: false })
   })
 })
+
+describe('a session the account has under one name and a file under another', () => {
+  it('keeps its name in the account when its file is saved before the list of sessions was read', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const storage = memoryStorage()
+    const first = setup({ server: account.server, files: disk.files, account: OWNER, storage, menu: true })
+    await settle()
+    act(() => first.arrangement.commit([stroke('a')], 'Paint'))
+    await act(async () => void (await first.sessions.save('Morning')))
+    disk.pick('/music/Dawn.ambient')
+    await act(async () => void (await first.sessions.saveFile()))
+    expect(first.sessions.current).toMatchObject({ id: 1, file: '/music/Dawn.ambient', name: 'Dawn' })
+    expect(account.kept.get(1)!.name).toBe('Morning')
+    first.unmount()
+    cleanup()
+
+    // The app is opened again while the account cannot be reached: the list of its sessions is not read.
+    account.state.down = true
+    const page = setup({
+      server: account.server,
+      files: disk.files,
+      account: OWNER,
+      storage,
+      arrangement: first.arrangement,
+      menu: true,
+    })
+    await settle()
+    account.state.down = false
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    await act(async () => void (await page.sessions.saveFile()))
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'b'])
+    // The account keeps the name it has for it.
+    expect(account.kept.get(1)!.name).toBe('Morning')
+  })
+})

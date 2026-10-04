@@ -653,7 +653,12 @@ export function useSavedSessions({
           }
         }
         // The account keeps the name it has for it: two machines may call their files differently.
-        const name = sessionsRef.current.find((entry) => entry.id === id)?.name ?? sessionName(fileName) ?? UNTITLED
+        // A list that was not read yet (the app opened while the account was away) is read for it now.
+        const nameThere = (listed: readonly SavedSummary[]) => listed.find((entry) => entry.id === id)?.name
+        const there =
+          nameThere(sessionsRef.current) ??
+          (id === null ? undefined : nameThere(await refresh().catch(() => sessionsRef.current)))
+        const name = there ?? sessionName(fileName) ?? UNTITLED
         const saved = await push(server, serialized, name, { id: id ?? undefined, revision, carried, field })
         const now = linkNow()
         // Edits made while the request was out stay marked.
