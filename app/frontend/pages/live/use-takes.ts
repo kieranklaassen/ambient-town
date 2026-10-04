@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { PlanarAudio } from '@kieranklaassen/live-mix'
+import type { PerformCue, PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { newTakeUid, openTakeStore, type TakeStore, type TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, nextTakeSampleId, takeUrl } from '@/audio/takes'
+import { cueSampleId } from './perform-view'
 import type { SampleItem } from './sample-library'
 
 /** A recorded take as the browser lists it: a sample like any other, with its length known. */
@@ -22,15 +23,22 @@ function takeItem(summary: TakeSummary): TakeItem {
 
 /**
  * The takes this browser names, whether or not it has their audio: the ones
- * the piece has a sound for, and the ones a made sound is made from.
+ * the piece has a sound for, the ones its cues play, and the ones a made
+ * sound is made from.
  */
 export function takesNamed(
   sounds: readonly { sampleId: number }[],
   made: readonly { source: number | null }[],
+  cues: readonly PerformCue[] = [],
 ): number[] {
   const named = new Set<number>()
   for (const { sampleId } of sounds) if (isTakeSampleId(sampleId)) named.add(sampleId)
   for (const { source } of made) if (source !== null && isTakeSampleId(source)) named.add(source)
+  // A cue's sound need not be on the field: it names the take by its number alone.
+  for (const cue of cues) {
+    const sampleId = cueSampleId(cue)
+    if (sampleId !== null && isTakeSampleId(sampleId)) named.add(sampleId)
+  }
   return [...named]
 }
 

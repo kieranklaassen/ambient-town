@@ -637,6 +637,9 @@ describe('keeping the audio files in the account', () => {
     // Another machine gave the number to a sound of its own.
     expect(savedBefore(missing, [{ ...kickEntry, name: 'snare.wav' }])).toEqual([])
     expect(savedBefore(missing, [null, 7, { sampleId: LOCAL }])).toEqual([])
+    // One the score has no name for (a made sound is made from it) has only its number to be known by.
+    expect(savedBefore([{ sampleId: LOCAL, name: null, url: '' }], [rainEntry, kickEntry])).toEqual([kickEntry])
+    expect(savedBefore([{ sampleId: -9, name: null, url: '' }], [rainEntry, kickEntry])).toEqual([])
   })
 
   it('takes from an earlier copy the bytes of a sound that cannot be read now', () => {

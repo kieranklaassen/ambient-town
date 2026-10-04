@@ -130,6 +130,17 @@ describe('a take that is named here without its audio', () => {
     expect(takesNamed([], [])).toEqual([])
   })
 
+  it('is found behind a cue whose sound is on no stroke', () => {
+    const cue = (id: string, sample: string) => ({ id, name: id, sample })
+    const cues = [cue('a', String(takeSampleId(3))), cue('b', '7'), cue('c', 'bell'), cue('d', String(takeSampleId(2)))]
+    expect(takesNamed([{ sampleId: takeSampleId(2) }], [{ source: takeSampleId(5) }], cues)).toEqual([
+      takeSampleId(2),
+      takeSampleId(5),
+      takeSampleId(3),
+    ])
+    expect(takesNamed([], [], cues)).toEqual([takeSampleId(3), takeSampleId(2)])
+  })
+
   it('keeps its number: what is recorded, kept or opened next gets another', async () => {
     // The piece has strokes of Take 2 and a made sound is made from Take 4;
     // this browser has the audio of neither, only its own Take 1.

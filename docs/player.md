@@ -137,10 +137,11 @@ score, the scenes and cues, the recipes of made sounds, the audio of recorded
 takes and the audio files of Local and Library sounds on the field. Factory
 and generated sounds are made again in the player, from their names.
 
-A cue's sound travels with the file when it is also painted on the field. A
-cue that plays a made sound, a take, or a Local or Library sound which is
-nowhere on the field is not carried: the player lists it under `silent` and
-plays the rest. (Factory and generated sounds need no carrying.)
+A cue's sound travels with the file as a painted sound's does, whether or not
+it is also on the field. A file saved before that was so carries a cue's made
+sound, take, Local or Library sound only when the sound is painted too: the
+player lists such a cue's sound under `silent` and plays the rest. Saving the
+piece again puts it in.
 
 ## What is not played
 

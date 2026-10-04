@@ -25,7 +25,14 @@
 // Factory, generated and made sounds are not files: they are rendered again
 // from what the session says of them, and are never carried.
 
-import { decodeWav, planarFromAudioBuffer, readWavInfo, type PlanarAudio, type Score } from '@kieranklaassen/live-mix'
+import {
+  PERFORM_META_KEY,
+  decodeWav,
+  planarFromAudioBuffer,
+  readWavInfo,
+  type PlanarAudio,
+  type Score,
+} from '@kieranklaassen/live-mix'
 
 import { brushLaneId, brushTrackName, brushTrimId, sampleSourceId } from '@/audio/arrangement-score'
 import { audioExtension, audioExtensionOf, audioTypeOf, decodeAudioFile } from '@/audio/audio-file'
@@ -35,7 +42,15 @@ import { nextTakeSampleId, takeUrl } from '@/audio/takes'
 import { soundsOf } from './arrangement'
 import type { MadeLibrary } from './made-library'
 import { isAllowedSampleUrl } from './sample-drag'
-import { isRecord, madeSoundsIn, type SessionServer, type TakeShelf } from './saved-sessions'
+import {
+  cueSoundIds,
+  cuesIn,
+  isRecord,
+  madeSoundsIn,
+  savedCueSound,
+  type SessionServer,
+  type TakeShelf,
+} from './saved-sessions'
 import { crc32 } from './zip'
 
 /**
@@ -193,7 +208,11 @@ export const browserSoundFiles: SoundFileHost = {
 /** A sound whose audio file a session file is to carry, as the score has it. */
 export interface SoundToCarry {
   sampleId: number
-  /** What the score calls it; null for one it has no sound for (a made sound is made from it). */
+  /**
+   * What the score calls it, and for a sound it has none for, what the cue that plays it is called; null
+   * where neither says (a made sound is made from it). A later save knows the sound again by this
+   * (`savedBefore`), so it is read from the score alone and never from what is listed today.
+   */
   name: string | null
   /** Where the score says its audio was first fetched from; empty for a Local sound. */
   url: string
@@ -201,18 +220,29 @@ export interface SoundToCarry {
 
 /**
  * The Local and Library sounds a score needs the audio files of: the ones a
- * stroke uses, and the ones its made sounds are made from.
+ * stroke uses, the ones a cue plays, and the ones its made sounds are made
+ * from.
  */
 export function soundFilesIn(score: Score, made: MadeLibrary): SoundToCarry[] {
   const sounds = soundsOf(score)
   const wanted = new Set<number>()
   for (const sound of sounds) if (sound.strokes > 0 && isFileSampleId(sound.sampleId)) wanted.add(sound.sampleId)
+  // A cue's sound need not be on the field: the score then has no name for it, and the cue has.
+  const cueNames = new Map<number, string>()
+  for (const cue of cuesIn(score)) {
+    const sampleId = savedCueSound(cue)
+    if (sampleId === null || !isFileSampleId(sampleId)) continue
+    wanted.add(sampleId)
+    if (!cueNames.has(sampleId) && isRecord(cue) && typeof cue.name === 'string' && cue.name !== '') {
+      cueNames.set(sampleId, cue.name)
+    }
+  }
   for (const recipe of madeSoundsIn(score, made)) {
     if (recipe.source !== null && isFileSampleId(recipe.source)) wanted.add(recipe.source)
   }
   return [...wanted].map((sampleId) => {
     const sound = sounds.find((entry) => entry.sampleId === sampleId)
-    return { sampleId, name: sound?.name ?? null, url: sound?.url ?? '' }
+    return { sampleId, name: sound?.name ?? cueNames.get(sampleId) ?? null, url: sound?.url ?? '' }
   })
 }
 
@@ -242,13 +272,10 @@ export async function readSoundFiles(
     if (fetched.bytes.byteLength === 0) continue
     const bytes = new Uint8Array(fetched.bytes)
     const name = sound.name ?? listed?.name ?? `Sample ${sound.sampleId}`
-    files.push({
-      sampleId: sound.sampleId,
-      uid: await soundFileUid(bytes),
-      name,
-      type: soundFileType(name, fetched.type),
-      bytes,
-    })
+    // A cue may be called anything: where its name says nothing of the kind of file, the name it is listed under may.
+    const said = soundFileType(name, fetched.type)
+    const type = said === '' || said === 'application/octet-stream' ? soundFileType(listed?.name ?? name, fetched.type) : said
+    files.push({ sampleId: sound.sampleId, uid: await soundFileUid(bytes), name, type, bytes })
   }
   return files
 }
@@ -265,13 +292,19 @@ export function soundsWithoutFile(
  * What an earlier save of the session says of sounds that cannot be read
  * now: `before` is that save's `files`. A sound is known again by its number
  * and its name together, since another machine's save may have given the
- * number to a sound of its own.
+ * number to a sound of its own. One with no name to go by (a sound a made
+ * sound is made from, on no stroke and behind no cue) is known by its number
+ * alone: the first save wrote it down under the name it was listed by, which
+ * a later one cannot read, and losing its file is worse than the odd chance
+ * of another machine's.
  */
 export function savedBefore(missing: readonly SoundToCarry[], before: readonly unknown[]): SavedSoundFile[] {
   return missing.flatMap((sound) => {
     const entry = before.find(
       (saved): saved is SavedSoundFile =>
-        isSavedSoundFile(saved) && saved.sampleId === sound.sampleId && saved.name === sound.name,
+        isSavedSoundFile(saved) &&
+        saved.sampleId === sound.sampleId &&
+        (sound.name === null || saved.name === sound.name),
     )
     return entry ? [entry] : []
   })
@@ -402,6 +435,8 @@ function idsNamedBy(saved: { score: unknown; made: readonly unknown[] }): number
   for (const source of sources) {
     if (isRecord(source) && typeof source.id === 'string') ids.push(Number(source.id))
   }
+  // The sounds its cues play, which need not be among the sources.
+  if (isRecord(saved.score)) ids.push(...cueSoundIds(saved.score as { meta?: Record<string, unknown> }))
   for (const recipe of saved.made) {
     if (!isRecord(recipe)) continue
     if (typeof recipe.sampleId === 'number') ids.push(recipe.sampleId)
@@ -448,8 +483,22 @@ function soundsAsTakes(score: unknown, takes: ReadonlyMap<number, number>): unkn
     const { local: _local, ...meta } = isRecord(source.meta) ? source.meta : {}
     return { ...source, id: sampleSourceId(take), url: takeUrl(take), meta }
   }
+  // A cue names its sound by the number alone, under `sample`: the same sound, now a take.
+  const asCue = (cue: unknown): unknown => {
+    const take = isRecord(cue) && typeof cue.sample === 'string' ? sources.get(cue.sample) : undefined
+    return isRecord(cue) && take !== undefined ? { ...cue, sample: sampleSourceId(take) } : cue
+  }
   const out = renamed(score) as Record<string, unknown>
-  return { ...out, sources: Array.isArray(out.sources) ? out.sources.map(asTake) : out.sources }
+  const set = isRecord(out.meta) ? out.meta[PERFORM_META_KEY] : undefined
+  const meta =
+    isRecord(out.meta) && isRecord(set) && Array.isArray(set.cues)
+      ? { ...out.meta, [PERFORM_META_KEY]: { ...set, cues: set.cues.map(asCue) } }
+      : out.meta
+  return {
+    ...out,
+    ...(meta === undefined ? {} : { meta }),
+    sources: Array.isArray(out.sources) ? out.sources.map(asTake) : out.sources,
+  }
 }
 
 /**

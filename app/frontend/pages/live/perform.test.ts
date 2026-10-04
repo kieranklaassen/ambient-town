@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   DIAL_RIDE_LAYER,
   MAX_RIDE,
+  RIDE_ARRIVAL_TIME_CONSTANT,
   SCENE_RIDE_LAYER,
   createEngine,
   emptyPerformSet,
@@ -83,6 +84,13 @@ function rigOf(set: PerformSet = twoScenes(), tracks: readonly string[] = TRACKS
   return rig
 }
 
+/** What a ride was told the last time it was moved: its approach, then its arrival when it has one. */
+function lastWord(param: MockAudioParam | null) {
+  const events = param?.events ?? []
+  const from = events.map((event) => event.method).lastIndexOf('cancelScheduledValues')
+  return events.slice(from + 1).filter((event) => event.method === 'setTargetAtTime')
+}
+
 /** An engine with a track for each sound, and what a rig plays on of it. */
 function sound(tracks: readonly string[] = TRACKS) {
   const ctx = createMockContext({ sampleRate: 48_000, currentTime: START })
@@ -117,7 +125,9 @@ function sound(tracks: readonly string[] = TRACKS) {
     /** A track's ride on a layer, as the graph was told. */
     ride,
     /** The last approach a ride was given: [value, at, timeConstant]. */
-    approach: (track: string, layer?: string) => ride(track, layer)?.lastEvent('setTargetAtTime')?.args,
+    approach: (track: string, layer?: string) => lastWord(ride(track, layer))[0]?.args,
+    /** The short approach that closes it when its morph ends, when it has one: [value, at, timeConstant]. */
+    arrival: (track: string, layer?: string) => lastWord(ride(track, layer))[1]?.args,
   }
 }
 
@@ -878,7 +888,7 @@ describe('a rig when the sound comes on', () => {
   it('reads the field’s tempo whenever a line is looked for', () => {
     let bpm = 60
     const rig = rigOf(twoScenes(), TRACKS, () => bpm)
-    const { host, engine, advance, approach } = sound()
+    const { host, engine, advance, approach, arrival } = sound()
     rig.attach(host)
     engine.transport.start()
     advance(0.5)
@@ -887,6 +897,8 @@ describe('a rig when the sound comes on', () => {
     expect(rig.clock.get().queuedInBeats).toBe(4)
     advance(3.4)
     expect(approach(BED)).toEqual([0.5, START + 4, 2])
+    // When the morph ends the sound is where the scene has it, not 2% short of it.
+    expect(arrival(BED)).toEqual([0.5, START + 12, RIDE_ARRIVAL_TIME_CONSTANT])
 
     // The tempo doubles: the next bar line is two seconds on from this one, at 4 beats to the 2 s.
     bpm = 120

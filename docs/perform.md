@@ -25,12 +25,12 @@ nothing about the strokes changes.
 
 The ride is an approach and not a ramp (live-mix, `MORPH_TIME_CONSTANTS`):
 from the line the move waited for, a sound going out falls 35 dB in the
-length of the morph and goes on falling at that rate. With Morph over at 2
-bars and 120 bpm that is 35 dB down four seconds after the bar line and 69
-dB down after eight; at 60 bpm, half as fast. So a meter read just after
-"every sound out" still shows the sounds on their way out, and the reverb's
-tail after them. Morph over at Cut takes a sound out in a few hundredths of a
-second.
+length of the morph, and when the morph ends it is taken the rest of the way
+at once, so a tenth of a second later it is out. With Morph over at 2 bars
+and 120 bpm that is four seconds after the bar line; at 60 bpm, eight. What
+is heard after that is the reverb's tail of what had already sounded. A sound
+coming in is whole when its morph ends in the same way. Morph over at Cut
+takes a sound out in a few hundredths of a second.
 
 ## In the whole app: the deck
 
@@ -141,6 +141,9 @@ Under a finger the Draw and Perform tab is two cells tall.
 - An **export** is the piece as composed. What is being performed is not in
   the file: not a sound that is out, and not where Space or Tone stand.
 - A scene that names a sound the piece no longer has skips it.
+- A cue's sound is saved with the piece as a painted sound's is, whether or
+  not it is also on the field: the recipe of a made sound, the audio of a
+  recorded take, and in a file the audio of a Local or Library sound.
 
 ## Keys and controllers
 
