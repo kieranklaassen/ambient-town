@@ -1291,8 +1291,9 @@ export default function Timeline({
     // Only the end going away can leave a drag without it.
   }, [braceEnd])
   const lengthView = lengthDrag.view
+  const lengthDragging = lengthView !== null
   const lengthDraggingRef = useRef(false)
-  lengthDraggingRef.current = lengthView !== null
+  lengthDraggingRef.current = lengthDragging
   // How wide the loop is drawn: what the pane measured, or while the end is dragged, its bars at the scale the drag began at.
   const loopPx = lengthView ? fieldBeats * lengthView.pxPerBeat : size.width
   // A piece made shorter cuts a sketch at its end, and one that starts past it is not on the field, as with a
@@ -1383,15 +1384,16 @@ export default function Timeline({
   // (not a frame later, with the strokes drawn at the old scale) and keep
   // what was looked at where it was.
   useLayoutEffect(() => {
+    // The scale stands still while the end of the brace is held, under a zoom
+    // key as under the wheel: the pane stays where it is, and is laid out at
+    // the new zoom around the end once that is let go. Until then the zoom is
+    // not one that has been laid out, so letting go brings this back to it.
+    if (lengthDragging) return
     const view = viewRef.current
     const lane = roomRef.current
     const previousZoom = viewZoomRef.current
     viewZoomRef.current = zoom
     if (!view || !lane || previousZoom === zoom) return
-    // The scale stands still while the end of the brace is held, under a zoom
-    // key as under the wheel: the pane stays where it is, and is laid out at
-    // the new zoom around the end once that is let go.
-    if (lengthDraggingRef.current) return
     const viewPx = view.clientWidth
     viewPxRef.current = viewPx
     const pointed = anchorRef.current
@@ -1418,7 +1420,7 @@ export default function Timeline({
       contentPx,
     })
     if (pointed && leaves !== null) holdFollowForScroll()
-  }, [zoom])
+  }, [zoom, lengthDragging])
 
   // Ctrl/Cmd and the wheel (a pinch on a trackpad) zoom around the pointer.
   // The field has no rows to scroll through, so zoomed in a plain wheel moves
@@ -1469,7 +1471,6 @@ export default function Timeline({
   }, [])
 
   const pxPerSec = loopPx > 0 ? loopPx / LOOP_LENGTH_SEC : 0
-  const lengthDragging = lengthView !== null
 
   // A piece made shorter zooms in less far: the zoom comes back to what it
   // allows, before anything is painted at a zoom the piece has no room for.
