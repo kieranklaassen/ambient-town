@@ -1275,6 +1275,14 @@
     background: var(--lm-sunken);
   }
 
+  /* A stroke with a line drawn on it names the line too, at the line's own
+     height, and on a short stroke that word lands on the stroke's name. The
+     name is the one that says which sound this is, so it stands over the
+     other: the kit draws them the other way round, by their order alone. */
+  .lm-stroke__tag {
+    z-index: 1;
+  }
+
   .al-proposed-stroke[data-hot='true'] {
     outline: 1px solid var(--lm-accent);
     outline-offset: 1px;
@@ -2118,9 +2126,11 @@
   /* The channel is not carried off with that text: a wrap takes whatever does
      not fit, and on a narrow line the name's seven tenths and the channel
      together are wider than the line. The name is held to what leaves room
-     for "on Strokes", the longest of the channels, and the two gaps. */
+     for "on Strokes", the longest of the channels at 40px, and the two gaps
+     of 4px: more than that cuts "Ambient Compressor" in the narrowest list
+     with room left over beside it. */
   .al-row__line--yields > .al-list__name {
-    max-inline-size: min(70%, 100% - 56px);
+    max-inline-size: min(70%, 100% - 48px);
   }
 
   /* One effect of a chain, named on its row; the arrow between two is the
