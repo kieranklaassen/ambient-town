@@ -148,10 +148,11 @@ describe('kit themes behind the schemes', () => {
     const unlayered = (selector: string) =>
       new RegExp(`\\n${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)?.[1]
     expect(unlayered(`.workstation-shell .lm-plate:has(${open}) .lm-plate__tools`)).toMatch(/display: flex;/)
-    // A plate with a display stands its tools two abreast, and keeps them so while they are held in sight.
-    expect(unlayered(`.workstation-shell .lm-plate--display:has(${open}) .lm-plate__tools--above`)).toMatch(
-      /display: grid;/,
-    )
+    // A plate with a display, and a plain one (all knobs, like the Rack), stands its tools two abreast,
+    // and keeps them so while they are held in sight: the same kinds of plate the kit lays out that way.
+    const abreast = ':is(.lm-plate--display, .lm-plate--plain)'
+    expect(kitCss).toContain(`\n${abreast} .lm-plate__tools--above {`)
+    expect(unlayered(`.workstation-shell ${abreast}:has(${open}) .lm-plate__tools--above`)).toMatch(/display: grid;/)
     const lit = unlayered(`.workstation-shell .lm-plate__tools ${open}:hover`)
     expect(lit).toMatch(/background: var\(--lm-accent\);/)
     expect(lit).toMatch(/color: var\(--lm-bg\);/)

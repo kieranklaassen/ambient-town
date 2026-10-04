@@ -311,7 +311,8 @@
 /*
   The swap and save cells among those tools. While the list or the name field
   of one is open the effect keeps its tools in sight, laid out as the kit lays
-  them (a row, or two abreast on a plate with a display), and the cell is lit
+  them (a row over a picture; two abreast on a plate with a display and on a
+  plain one, which is all knobs, like the Rack), and the cell is lit
   as a pressed one is. Unlayered, like the rules above: the kit hides the
   tools and inks their cells outside the layers, and a layered rule lost to it.
 */
@@ -319,7 +320,7 @@
   display: flex;
 }
 
-.workstation-shell .lm-plate--display:has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools--above {
+.workstation-shell :is(.lm-plate--display, .lm-plate--plain):has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools--above {
   display: grid;
 }
 
