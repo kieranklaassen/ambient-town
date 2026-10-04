@@ -640,7 +640,7 @@ function bareKey(event: KeyEventDescriptor): boolean {
  * The letter a key types, lower-cased. With Alt held, or on a layout without
  * Latin letters, the key types something else and its place names it.
  */
-function letterOf(event: KeyEventDescriptor): string | null {
+export function letterOf(event: Pick<KeyEventDescriptor, 'key' | 'code'>): string | null {
   if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase()
   const placed = /^Key([A-Z])$/.exec(event.code)
   return placed ? placed[1].toLowerCase() : null

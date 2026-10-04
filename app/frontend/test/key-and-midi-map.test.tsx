@@ -218,6 +218,31 @@ describe('Key Map mode', () => {
     expect(storage.getItem(MAP_LABELS_STORAGE_KEY)).toContain('Bridge')
   })
 
+  it('takes the keys from a field that had them when a control is picked, so the key is the control\'s and is not typed', () => {
+    const { model, keys } = setup()
+    const field = document.createElement('input')
+    document.body.append(field)
+    try {
+      act(() => model().toggle('key'))
+      // A field clicked in the mode has the keys, and the click that picks a control does not move them: the box keeps the press.
+      field.focus()
+      expect(document.activeElement).toBe(field)
+      act(() => model().select(LOOP))
+      // The key goes where the keys are, as in a browser.
+      const event = press('KeyQ')
+      ;(document.activeElement ?? document.body).dispatchEvent(event)
+      let taken = false
+      act(() => {
+        taken = model().takeKey(event)
+      })
+      expect(taken).toBe(true)
+      expect(keys.table).toHaveLength(1)
+      expect(keys.table[0]).toMatchObject({ source: { kind: 'key', code: 'KeyQ' }, target: LOOP.target })
+    } finally {
+      field.remove()
+    }
+  })
+
   it('does not do what a mapped key does while the mode is on', () => {
     const { model, done } = setup()
     act(() => model().toggle('key'))
@@ -523,6 +548,38 @@ describe('the boxes over the page', () => {
     // With Shift held, a finger's press reaches the control as a mouse's does.
     fireEvent.touchStart(loop, { shiftKey: true })
     expect(heard).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the end of a press to the control that had its start: one that was down before the mode, or went down with Shift', () => {
+    const onSelect = vi.fn()
+    const { rerender } = render(<Page />)
+    const fader = screen.getByTestId('mixer-strip-7-fader')
+    const ended = vi.fn()
+    for (const type of ['pointerup', 'mouseup']) fader.addEventListener(type, ended)
+    // A fader is being dragged, and the mode comes on by its key.
+    rerender(
+      <>
+        <Page />
+        <MapOverlay kind="midi" table={[]} selectedKey={null} waiting={false} live={null} onSelect={onSelect} />
+      </>,
+    )
+    // The release is the fader's: kept from it, the fader would go on following the pointer with no button down.
+    expect(fireEvent.pointerUp(fader, { pointerId: 1 })).toBe(true)
+    expect(fireEvent.mouseUp(fader)).toBe(true)
+    expect(ended).toHaveBeenCalledTimes(2)
+    // A press that goes down in the mode is the mode's from its start to its end.
+    fireEvent.pointerDown(fader, { pointerId: 1 })
+    fireEvent.mouseDown(fader)
+    expect(fireEvent.pointerUp(fader, { pointerId: 1 })).toBe(false)
+    expect(fireEvent.mouseUp(fader)).toBe(false)
+    expect(ended).toHaveBeenCalledTimes(2)
+    // Shift works the control as usual, to the end of the press: Shift may come up before the button does.
+    fireEvent.pointerDown(fader, { pointerId: 1, shiftKey: true })
+    fireEvent.mouseDown(fader, { shiftKey: true })
+    expect(fireEvent.pointerUp(fader, { pointerId: 1 })).toBe(true)
+    expect(fireEvent.mouseUp(fader)).toBe(true)
+    expect(ended).toHaveBeenCalledTimes(4)
+    expect(onSelect).not.toHaveBeenCalled()
   })
 
   it('lets go of the page when the mode ends', () => {

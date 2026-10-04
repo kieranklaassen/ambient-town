@@ -16,10 +16,12 @@ import type { BounceNotes } from '@/audio/bounce-notes'
 import type { LiveEngine } from '@/audio/live-engine'
 import { measureLoudness, type Loudness } from '@/audio/loudness'
 import { encodeMp3 } from '@/audio/mp3'
-import { strokesOf } from './arrangement'
+import { soundsOf, strokesOf } from './arrangement'
 import { EXPORT_MIME, exportFileName, type ExportFile, type ExportResult } from './export-file'
 import { fadeInFor, formatFiles, type ExportSettings } from './export-settings'
 import { strokeCentreRow } from './paint-depth'
+import { NO_FAULTS, type SampleFaults } from './sample-faults'
+import { unreadSoundsNote } from './session-audio-files'
 
 export type ExportPhase = 'rendering' | 'measuring' | 'encoding'
 
@@ -54,6 +56,11 @@ export interface ExportDeps {
  * Renders what `live` plays as `settings` ask and writes the files. Nothing
  * is saved here: the files come back with their bytes, for the page to hand
  * to the browser, keep for another save, or send somewhere else.
+ *
+ * `faults` is why each sound that could not be read has no audio
+ * (sample-faults.ts). Such a sound will not load, so the export does not
+ * wait for it: its strokes are silent in the files, as they are in the
+ * piece, and the result says which and why.
  */
 export async function runExport(
   live: LiveEngine,
@@ -61,6 +68,7 @@ export async function runExport(
   notes: BounceNotes,
   onProgress: (progress: ExportProgress) => void = () => {},
   deps: ExportDeps = {},
+  faults: SampleFaults = NO_FAULTS,
 ): Promise<ExportResult> {
   const now = deps.now ?? (() => performance.now())
   const started = now()
@@ -93,6 +101,7 @@ export async function runExport(
         }
       : {}),
     notes,
+    gone: (sampleId) => faults.has(sampleId),
     onProgress: (progress) => {
       renderedSec = progress.renderedSec
       totalSec = progress.totalSec
@@ -104,6 +113,14 @@ export async function runExport(
   tell('measuring', 0)
   const loudness = await (deps.measure ?? measureLoudness)(rendered.audio, {
     onProgress: (fraction) => tell('measuring', fraction),
+  })
+
+  // The sounds left silent, each under the name the piece has it by, with the reason its row in the browser gives.
+  const named = rendered.silent.length > 0 ? soundsOf(live.document.score) : []
+  const silent = rendered.silent.flatMap((sampleId) => {
+    const why = faults.get(sampleId)
+    const name = named.find((sound) => sound.sampleId === sampleId)?.name ?? `Sample ${sampleId}`
+    return why === undefined ? [] : [{ name, why }]
   })
 
   const at = (deps.date ?? (() => new Date()))()
@@ -143,5 +160,6 @@ export async function runExport(
     integratedLufs: loudness.integratedLufs,
     tookMs: now() - started,
     at,
+    silentNote: unreadSoundsNote(silent),
   }
 }

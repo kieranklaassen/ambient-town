@@ -13,6 +13,13 @@ describe('what the page may ask for', () => {
     }
   })
 
+  it('has the whole screen and writing to the clipboard: Shift+F, and the Copy rows of Settings', () => {
+    // Electron asks for both by these names, and the page's own ask is left unanswered or refused without them.
+    for (const permission of ['fullscreen', 'clipboard-sanitized-write']) {
+      assert.equal(permits(permission, {}), true, permission)
+    }
+  })
+
   it('reads a folder the person picked, which is how the Local tab lists its files', () => {
     // What Electron says when the page opens a folder with the system's dialog.
     const asked = { fileAccessType: 'readable', filePath: '/Users/someone/Music/Samples', isDirectory: true, isMainFrame: true }

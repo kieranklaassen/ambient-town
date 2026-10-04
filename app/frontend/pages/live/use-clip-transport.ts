@@ -240,7 +240,15 @@ export function useClipTransport({
         case 'playing':
           onPlayRef.current?.()
           // In a Link session the session starts it, on its bar.
-          if (!linkRef?.current?.play(target)) target.start()
+          if (!linkRef?.current?.play(target)) {
+            target.start()
+            // Started at the end of a piece that does not loop, it is ended at once, and
+            // has said so: the page shows what the transport is, not what was asked of it.
+            if (target.state !== 'playing') {
+              transportRef.current = target.state
+              return
+            }
+          }
           break
         case 'paused':
           target.pause()

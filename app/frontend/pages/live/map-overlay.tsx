@@ -17,7 +17,8 @@ import {
 // given a key or a controller, with what it has written in it. The boxes are
 // only drawn; the page under them is what is pressed. While the mode is on,
 // a press on a control picks it and never reaches it. Shift and a press does
-// reach it, so a tab can be switched without leaving the mode.
+// reach it, so a tab can be switched without leaving the mode; and so does
+// the end of a press that was already down when the mode came on.
 //
 // The control is picked at the click a press ends in, whatever made the
 // press: a mouse, a pen, a finger, Return on a focused button. So a finger's
@@ -125,8 +126,22 @@ export default function MapOverlay({ kind, table, selectedKey, waiting, live, on
   // A press on a control picks it. Taken before the page hears of it, so the control does nothing.
   useEffect(() => {
     const spotOf = (event: Event) => ((event as MouseEvent | TouchEvent).shiftKey ? null : mapSpotAt(event.target, live))
+    // The presses the mode took as they went down. A press ends where it
+    // began: one that is the control's own (it was down before the mode came
+    // on, or went down with Shift) has its release left to the control too,
+    // which would otherwise stay held: a fader following the pointer with no
+    // button down.
+    const taken = new Set<string>()
+    const pressOf = (event: Event) =>
+      event.type.startsWith('mouse') ? 'mouse' : `pointer:${(event as PointerEvent).pointerId}`
     const take = (event: Event) => {
       const spot = spotOf(event)
+      if (event.type === 'pointerdown' || event.type === 'mousedown') {
+        if (spot) taken.add(pressOf(event))
+        else taken.delete(pressOf(event))
+      } else if (event.type === 'pointerup' || event.type === 'mouseup') {
+        if (!taken.delete(pressOf(event))) return
+      }
       if (!spot) return
       event.preventDefault()
       event.stopPropagation()

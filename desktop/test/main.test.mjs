@@ -1,0 +1,153 @@
+// The shell itself (main.mjs), with a stand-in for Electron (electron-stand-in.mjs)
+// and for Anthropic's API on this machine: what the page's requests to the model
+// and a second launch do to it while it is still starting, and how it quits. The
+// bridge it starts is the real one, on a port of its own. No key here is real and
+// nothing leaves the machine.
+
+import assert from 'node:assert/strict'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { register } from 'node:module'
+import { join } from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
+
+// main.mjs imports `electron`, which outside Electron is only the path of its program.
+const standIn = new URL('./electron-stand-in.mjs', import.meta.url).href
+register(
+  `data:text/javascript,${encodeURIComponent(
+    `export const resolve = (specifier, context, next) =>
+       specifier === 'electron' ? { url: ${JSON.stringify(standIn)}, shortCircuit: true } : next(specifier, context)`,
+  )}`,
+)
+
+const KEY = 'sk-ant-api03-made-up-for-the-tests-0001'
+
+let electron
+/** The requests the stand-in model holds, oldest first: each is answered when the test says. */
+let held
+let server
+
+before(async () => {
+  electron = await import('./electron-stand-in.mjs')
+  server = createServer((request, response) => {
+    request.resume()
+    request.on('end', () => {
+      held.push((said) => {
+        response.writeHead(200, { 'Content-Type': 'application/json' })
+        response.end(
+          JSON.stringify({
+            id: 'msg_1',
+            type: 'message',
+            role: 'assistant',
+            model: 'claude-sonnet-5-5',
+            content: [{ type: 'text', text: said }],
+            stop_reason: 'end_turn',
+            usage: { input_tokens: 1, output_tokens: 1 },
+          }),
+        )
+      })
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  held = []
+
+  // The app's own key, given to it: with one, it looks nowhere else on this machine.
+  const home = join(electron.userDir, 'home')
+  mkdirSync(home, { recursive: true })
+  writeFileSync(join(home, 'agent.json'), JSON.stringify({ version: 1, automatic: false, key: KEY }))
+  process.env.AMBIENT_LIVE_HOME = home
+  process.env.ANTHROPIC_API_BASE = `http://127.0.0.1:${server.address().port}`
+  // No account to ask.
+  process.env.AMBIENT_LIVE_SERVER = ''
+  delete process.env.AMBIENT_LIVE_AGENT_MODEL
+  // A page to find, no plug-in host to start, and any free port for the bridge.
+  const site = join(electron.userDir, 'site')
+  mkdirSync(site)
+  writeFileSync(join(site, 'index.html'), '<!doctype html>')
+  process.env.AMBIENT_LIVE_SITE = site
+  process.env.AMBIENT_LIVE_PLUGIN_HOST = join(electron.userDir, 'no-host')
+  process.env.AMBIENT_LIVE_BRIDGE_PORT = '0'
+
+  await import('../main.mjs')
+})
+after(() => {
+  server.closeAllConnections()
+  server.close()
+  rmSync(electron.userDir, { recursive: true, force: true })
+})
+
+/** Resolves once the stand-in model holds `count` requests. */
+async function untilHeld(count) {
+  for (let tries = 0; held.length < count; tries += 1) {
+    assert.ok(tries < 1000, `the model was asked ${held.length} times, not ${count}`)
+    await wait(10)
+  }
+}
+
+/** What `asking` settles to, or `late` when it has not in a few seconds: a request that is stopped answers at once. */
+const soon = (asking) => Promise.race([asking, wait(3000, 'late')])
+
+const REQUEST = { context: 'The guide.', tools: [], messages: [{ role: 'user', content: 'Something slow.' }] }
+
+describe('a request to the model', () => {
+  it('is stopped by its id', async () => {
+    const asked = electron.invoke('ambient-live:agent-turn', 'turn-7', REQUEST)
+    await untilHeld(1)
+    electron.send('ambient-live:agent-stop', 'turn-7')
+    assert.deepEqual(await soon(asked), { stopped: true })
+    held.length = 0
+  })
+
+  it('is still stopped by its id after one a reloaded page left behind under the same id has ended', async () => {
+    // A page counts its requests from one, so the page after a reload asks under the ids the page before it used.
+    const before = electron.invoke('ambient-live:agent-turn', 'turn-1', REQUEST)
+    await untilHeld(1)
+    const after = electron.invoke('ambient-live:agent-turn', 'turn-1', REQUEST)
+    await untilHeld(2)
+
+    // The first one is answered: nobody is there to hear it, and it is over.
+    held[0]('Done.')
+    assert.equal((await before).reply.message.content, 'Done.')
+
+    // Stop, in the page that is there.
+    electron.send('ambient-live:agent-stop', 'turn-1')
+    const answer = await soon(after)
+    if (answer === 'late') held[1]('Never asked for.')
+    assert.deepEqual(answer, { stopped: true })
+  })
+})
+
+describe('a second launch with a session file', () => {
+  it('has the app open the file once its window is there, when it was still starting', async () => {
+    assert.deepEqual(electron.BrowserWindow.getAllWindows(), [])
+    const file = join(electron.userDir, 'Evening.ambient')
+    writeFileSync(file, 'a session')
+    // The page asks for a file the app was opened with when it is there; none yet.
+    assert.equal(await electron.invoke('ambient-live:session-pending'), null)
+
+    electron.app.emit('second-instance', {}, [process.execPath, file])
+
+    assert.equal(await electron.invoke('ambient-live:session-pending'), file)
+    // Once: a reload does not open it again.
+    assert.equal(await electron.invoke('ambient-live:session-pending'), null)
+  })
+})
+
+describe('quitting', () => {
+  it('ends the app when what it stops first takes no time: no plug-in host, and nobody on the bridge', async () => {
+    electron.app.becomeReady()
+    for (let tries = 0; electron.BrowserWindow.getAllWindows().length === 0; tries += 1) {
+      assert.ok(tries < 500, 'the app made no window')
+      await wait(10)
+    }
+
+    electron.app.quit()
+
+    for (let tries = 0; !electron.app.gone; tries += 1) {
+      assert.ok(tries < 300, 'the window is closed and the app is still running')
+      await wait(10)
+    }
+    assert.deepEqual(electron.BrowserWindow.getAllWindows(), [])
+  })
+})

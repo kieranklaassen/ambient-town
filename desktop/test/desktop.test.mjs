@@ -1100,7 +1100,10 @@ describe(
       // The browser's Make row asks the same agent, so it waits on the same key.
       await page.getByTestId('browser-tab-made').click()
       assert.equal(await page.getByTestId('make').getAttribute('data-state'), 'unavailable')
-      assert.match(await page.getByTestId('make-line').textContent(), /Agent key, in Settings, takes one\./)
+      // Held, the row is one dim line: the whole sentence is its tooltip, and there is nothing to press.
+      assert.match(await page.getByTestId('make').getAttribute('title'), /Agent key, in Settings, takes one\./)
+      assert.equal(await page.getByTestId('make-words').isDisabled(), true)
+      assert.equal(await page.getByTestId('make-start').count(), 0)
     })
 
     it('does not keep what is no API key: a Claude Code login on the clipboard', async () => {

@@ -14,12 +14,12 @@ import { levelDb } from '@/audio/loudness'
 import { MP3_BITRATE_KBPS, mp3SampleRate } from '@/audio/mp3'
 import { MAX_EXPORT_PASSES, clampExportPasses, maxExportPasses } from '@/audio/passes'
 import {
+  exportWarning,
   formatDb,
   formatDuration,
   formatFileSize,
   formatLufs,
   formatTook,
-  levelWarning,
   type ExportFile,
   type ExportResult,
 } from './export-file'
@@ -319,7 +319,7 @@ export default function ExportPanel({
   const mostPasses = maxExportPasses()
   const percent = Math.round((progress?.fraction ?? 0) * 100)
   const kinds = formatFiles(settings.format)
-  const warning = result ? levelWarning(result) : null
+  const warning = result ? exportWarning(result) : null
 
   const cellInfo = exporting
     ? 'An export is running. The bar shows how far it is; the files are saved when it is done. Press to see the panel.'

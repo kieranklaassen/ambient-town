@@ -557,9 +557,17 @@ export function useKeep(options: UseKeepOptions) {
         takeIds.current.add(sampleId)
         const name = `${KEEP_SOURCE_LABELS[channel]} ${takeNumber(sampleId) ?? ''}`.trim()
         const url = takeUrl(sampleId)
-        const loaded = await engine.adoptSample(sampleId, phrase.audio)
+        const loaded = await engine.adoptSample(sampleId, phrase.audio).catch((failure: unknown) => {
+          // Nothing was made of it: its number goes back, as a recorded layer's does.
+          takeIds.current.delete(sampleId)
+          throw failure
+        })
         const swapped = left()
-        if (swapped) return swapped
+        if (swapped) {
+          // No take is made for the session that left either.
+          takeIds.current.delete(sampleId)
+          return swapped
+        }
         const stored = compactTake(phrase.audio)
         onTake(
           {

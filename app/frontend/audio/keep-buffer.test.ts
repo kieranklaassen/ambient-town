@@ -632,6 +632,19 @@ describe('KeepBuffer', () => {
     expect(await buffer.keepAll()).toEqual([])
   })
 
+  it('answers a Keep at once when it was pointed at another channel that very moment', async () => {
+    const { buffer, context, advance, play } = rig({ latencySec: 0.02 })
+    play(1, 60, 1, 2)
+    advance(58)
+    buffer.reset()
+    // Nothing of the new channel is in hand, and the capture has nothing to send with its answer.
+    const pressedAt = context.currentTime
+    expect(await buffer.keepAll()).toEqual([])
+    // What is waited for is what is on its way in, not all the time the audio has run.
+    expect(context.currentTime - pressedAt).toBeLessThan(0.1)
+    expect(buffer.busy).toBe(false)
+  })
+
   it('hears nothing of the last channel that was still on its way in', async () => {
     const { buffer, context, advance, sound, ghosts, late } = rig()
     advance(2)

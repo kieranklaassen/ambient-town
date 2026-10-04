@@ -381,6 +381,23 @@ describe('a Link channel as the live input', () => {
     expect(remembered().deviceId).toBe('mic')
   })
 
+  it('gives way to a device that is picked again while the browser is still opening it', async () => {
+    const { getUserMedia, stream } = browserWithMicrophone()
+    const { input, link, engine, remembered } = openHook({ stored: { deviceId: MAIN_ID } })
+    act(() => void input().enable())
+    await link.says({ status: 'waiting' })
+    // The microphone, the channel again, and the microphone after all, before the browser has answered.
+    act(() => input().setDevice('mic'))
+    act(() => input().setDevice(MAIN_ID))
+    act(() => input().setDevice('mic'))
+    await act(async () => {})
+    expect(link.listeners.map((listener) => listener.stopped)).toEqual([true, true])
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+    expect(engine.liveInputStream).toBe(stream)
+    expect(input().capture).toMatchObject({ enabled: true, busy: false, kind: 'device', deviceLabel: 'Built-in Microphone' })
+    expect(remembered().deviceId).toBe('mic')
+  })
+
   it('moves from a waited-for channel to another one, which is on from the start', async () => {
     const { input, link, engine } = openHook({ link: { channels: [AUDIO] }, stored: { deviceId: MAIN_ID } })
     act(() => void input().enable())
