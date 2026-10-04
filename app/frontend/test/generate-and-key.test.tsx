@@ -271,7 +271,10 @@ describe('useGenerate', () => {
       error: null,
     })
     expect(hook.result.current.shift()).toBe(0)
-    expect(hook.result.current.factoryItems).toEqual(FACTORY_SAMPLE_ITEMS)
+    // The bank's sounds head the list; the packs' follow once they have arrived (sample-browser-packs.test.tsx).
+    expect(hook.result.current.bankItems).toEqual(FACTORY_SAMPLE_ITEMS)
+    expect(hook.result.current.factoryItems.slice(0, FACTORY_SAMPLE_ITEMS.length)).toEqual(FACTORY_SAMPLE_ITEMS)
+    expect(hook.result.current.factoryItems.slice(FACTORY_SAMPLE_ITEMS.length).every((item) => item.pack !== undefined)).toBe(true)
 
     setKey(E_MINOR)
     expect(hook.result.current.controls.keyName).toBe('E minor')
