@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-234 things a person can do: 225 an agent can do too, through 153 tools, and 9 only a person can.
+235 things a person can do: 226 an agent can do too, through 153 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -501,6 +501,7 @@ message.
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
 | Turn an effect's knobs, bypass it | Effect panel | `update_effect` |  |
+| Drag a point on an effect's display: an EQ band, a filter's cutoff, a compressor's threshold | Effect panel, the display on the plate; the wheel over a band sets its width, a double click puts the point back | `update_effect` | A point sets the same parameters as the knobs, and one drag is one undo step. The agent sets them by name. What the display draws while the sound plays is for the eye; of that the agent has, from get_mix, how many dB a strip's EQ, compressor or limiter is taking off. |
 | Pick one of an effect's own presets; step to the next one and the one before | Effect panel, the preset's name and ‹ ›; a row of the list the name opens | `update_effect` | The agent names the preset; get_device lists them in the order the cells step through. |
 | Hear an effect's preset before loading it or adding the effect | An effect's preset list, a row's play cell; Add effect picker, the play cell beside Presets | `audition_effect_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Reorder effects | Effect panel ◂ ▸; drag its title bar | `move_effect` |  |
