@@ -178,6 +178,26 @@ describe('getting to Perform', () => {
     expect(script.settings).toMatchObject({ pads: 'notes', page: 'device' })
   })
 
+  it('still leaves to the page from before it after a look at another page and back: Scale, pressed twice', async () => {
+    const made = await createPushRig({ library: [RAIN, SEA] })
+    rigs.push(made)
+    const { push, script } = made
+    push.tap('mix')
+    push.tap('session')
+    push.tap('session')
+    expect(script.settings).toMatchObject({ pads: 'perform', page: 'perform' })
+    // A look at the key, and back: Perform did not take the display over from Scale.
+    push.tap('scale')
+    expect(script.settings).toMatchObject({ pads: 'perform', page: 'scale' })
+    push.tap('scale')
+    expect(script.settings).toMatchObject({ pads: 'perform', page: 'perform' })
+    push.tap('session')
+    expect(script.settings).toMatchObject({ pads: 'field', page: 'mix' })
+    // Scale then shows the key again, and not Perform over the pads of the field.
+    push.tap('scale')
+    expect(script.settings).toMatchObject({ pads: 'field', page: 'scale' })
+  })
+
   it('leaves the Piece page where it still is: Session display on a Push 3, and the Piece button of Setup', async () => {
     const three = await rig({ model: 3 })
     three.push.tap('sessionDisplay')

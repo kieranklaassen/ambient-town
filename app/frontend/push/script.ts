@@ -699,8 +699,15 @@ export class PushScript {
 
   /** Goes to a page, or back from it when it is the one that shows. */
   private toggle(to: PushPage): void {
-    if (this.settingsValue.page === to) this.set({ page: this.pageBefore === to ? 'device' : this.pageBefore })
-    else this.set({ page: to })
+    if (this.settingsValue.page !== to) {
+      this.set({ page: to })
+      return
+    }
+    // Back to Perform from a look at this page is not Perform taking the display over from it:
+    // the page Perform leaves to stays the one from before it.
+    const before = this.pageBeforePerform
+    this.set({ page: this.pageBefore === to ? 'device' : this.pageBefore })
+    this.pageBeforePerform = before
   }
 
   /** Selects a stroke and names it on the display: from the device, the name is how one knows which it is. */
