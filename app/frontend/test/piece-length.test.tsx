@@ -419,6 +419,35 @@ describe('The loop brace on the ruler', () => {
     }
   })
 
+  it('lets go of an end that focus mode takes away while it is held, and has it to take hold of again afterwards', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    try {
+      const { props, view } = timeline({ bars: 64, zoom: 64 })
+      const end = screen.getByTestId('loop-brace-end')
+      fireEvent.pointerDown(end, { button: 0, pointerId: 1, clientX: 800 })
+      fireEvent.pointerMove(end, { pointerId: 1, clientX: 700 })
+      expect(props.onGestureStart).toHaveBeenCalledTimes(1)
+      view.rerender(<Timeline {...props} bars={40} />)
+      // Focus mode from its key, with the button still down: the brace has no end there, so no pointer is let go of it.
+      view.rerender(<Timeline {...props} bars={40} focus />)
+      expect(screen.queryByTestId('loop-brace-end')).toBeNull()
+      // The edit ends, and the field is fitted to the piece again, as when the end is let go.
+      expect(props.onGestureEnd).toHaveBeenCalledTimes(1)
+      expect(props.onZoomChange).toHaveBeenLastCalledWith(40)
+
+      // Out of focus mode the end is there again, and takes a new press.
+      view.rerender(<Timeline {...props} bars={40} />)
+      const again = screen.getByTestId('loop-brace-end')
+      fireEvent.pointerDown(again, { button: 0, pointerId: 1, clientX: 800 })
+      fireEvent.pointerMove(again, { pointerId: 1, clientX: 700 })
+      expect(props.onGestureStart).toHaveBeenCalledTimes(2)
+      fireEvent.pointerUp(again, { pointerId: 1, clientX: 700 })
+      expect(props.onGestureEnd).toHaveBeenCalledTimes(2)
+    } finally {
+      width.mockRestore()
+    }
+  })
+
   it('has no end to take hold of where the length cannot be changed', () => {
     timeline({ onBarsChange: undefined })
     expect(screen.getByTestId('loop-brace')).toBeTruthy()
@@ -601,6 +630,32 @@ describe('Dragging the end of the brace', () => {
     expect(calls.onBarsChange).toHaveBeenLastCalledWith(MAX_BARS)
     expect(pane.scrollLeft).toBeGreaterThan(12500 - PANE_PX)
     act(() => handle().onPointerUp(pointer(2000)))
+  })
+
+  it('stops scrolling on, and ends the edit, when it is let go of because its handle is gone', () => {
+    vi.useFakeTimers()
+    const { pane, calls, hook, pointer, handle } = setup()
+    act(() => handle().onPointerDown(pointer(798)))
+    act(() => handle().onPointerMove(pointer(900)))
+    act(() => vi.advanceTimersByTime(100))
+    expect(pane.scrollLeft).toBe(64 * 2)
+    expect(calls.onBarsChange).toHaveBeenLastCalledWith(19)
+    // The handle is taken away with the pointer still at the edge: nothing will say the button came up.
+    act(() => hook.result.current.letGo())
+    act(() => vi.advanceTimersByTime(500))
+    expect(pane.scrollLeft).toBe(64 * 2)
+    expect(calls.onBarsChange).toHaveBeenLastCalledWith(19)
+    expect(calls.onGestureEnd).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.view).toBeNull()
+    // Let go of twice, or with nothing held, it does nothing more.
+    act(() => hook.result.current.letGo())
+    expect(calls.onGestureEnd).toHaveBeenCalledTimes(1)
+    // And the next press on the end is a drag of its own.
+    act(() => handle().onPointerDown(pointer(798)))
+    act(() => handle().onPointerMove(pointer(600)))
+    expect(calls.onGestureStart).toHaveBeenCalledTimes(2)
+    act(() => handle().onPointerUp(pointer(600)))
+    expect(calls.onGestureEnd).toHaveBeenCalledTimes(2)
   })
 
   it('takes only the pointer that pressed it, and only the main button', () => {

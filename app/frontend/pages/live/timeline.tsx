@@ -1279,6 +1279,14 @@ export default function Timeline({
       scroll.set(scrollLeft)
     },
   })
+  // The end of the brace is there to drag where the length can be changed, out of focus mode.
+  const braceEnd = onBarsChange !== undefined && !focus
+  // Taken away while it is held (focus mode from its key, with the button
+  // down), it has nothing left for the pointer to be let go of: the drag ends here.
+  useEffect(() => {
+    if (!braceEnd) lengthDrag.letGo()
+    // Only the end going away can leave a drag without it.
+  }, [braceEnd])
   const lengthView = lengthDrag.view
   const lengthDraggingRef = useRef(false)
   lengthDraggingRef.current = lengthView !== null
@@ -2527,7 +2535,7 @@ export default function Timeline({
                   data-bars={bars}
                 />
               </div>
-              {onBarsChange && !focus && (
+              {braceEnd && (
                 <div
                   role="slider"
                   tabIndex={0}

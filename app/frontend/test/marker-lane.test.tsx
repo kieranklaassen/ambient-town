@@ -265,6 +265,22 @@ describe('a marker whose button goes while it is held', () => {
     }
   })
 
+  it('ends the move when the lane itself is taken away, as focus mode takes it, and none for a marker only pressed', () => {
+    const { calls, view } = lane()
+    const marker = screen.getByTestId('marker-1')
+    fireEvent.pointerDown(marker, { pointerId: 1, button: 0, clientX: x(4) })
+    fireEvent.pointerMove(marker, { pointerId: 1, clientX: x(9) })
+    expect(calls.onMoveStart).toHaveBeenCalledTimes(1)
+    view.unmount()
+    expect(calls.onMoveEnd).toHaveBeenCalledTimes(1)
+    expect(calls.onJump).not.toHaveBeenCalled()
+
+    const pressed = lane()
+    fireEvent.pointerDown(screen.getByTestId('marker-1'), { pointerId: 1, button: 0, clientX: x(4) })
+    pressed.view.unmount()
+    expect(pressed.calls.onMoveEnd).not.toHaveBeenCalled()
+  })
+
   it('ends no move for a marker that was only pressed, nor while the held marker is still there', () => {
     const { calls, view } = lane()
     const marker = screen.getByTestId('marker-1')

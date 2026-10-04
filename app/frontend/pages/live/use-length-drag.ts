@@ -132,22 +132,35 @@ export function useLengthDrag(options: UseLengthDragOptions) {
     follow(drag)
   }
 
-  function finish(event: ReactPointerEvent<HTMLElement>) {
+  /** Ends the drag where it is: the piece stays as long as the drag made it. */
+  function letGo() {
     const drag = dragRef.current
-    if (!drag || drag.pointerId !== event.pointerId) return
+    if (!drag) return
     dragRef.current = null
     if (drag.timer != null) clearInterval(drag.timer)
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId)
-    }
     if (!drag.moved) return
     latest.current.onGestureEnd()
     setView(null)
   }
 
+  function finish(event: ReactPointerEvent<HTMLElement>) {
+    if (dragRef.current?.pointerId !== event.pointerId) return
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    letGo()
+  }
+
   return {
     /** Set while the end is being dragged: the timeline is laid out by it. */
     view,
+    /**
+     * For a handle that is taken away while it is held (focus mode has no
+     * brace): no pointer is let go of it there, so whoever takes it away ends
+     * the drag here. Otherwise the timer would scroll on at the pane's edge,
+     * the edit would stay open, and the handle would take no press again.
+     */
+    letGo,
     handleProps: {
       onPointerDown(event: ReactPointerEvent<HTMLElement>) {
         const { viewRef, bars, pxPerBeat, onBarsChange } = latest.current
