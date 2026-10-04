@@ -113,6 +113,12 @@ export const MAX_MESSAGES = 160
 export const MAX_REQUEST_CHARS = 600_000
 /** One tool result; a longer one is cut and says so. */
 export const MAX_RESULT_CHARS = 48_000
+/**
+ * How long Stop waits for the tool that runs. Most take milliseconds and one that renders a
+ * sound a second or two, so they finish and say what they did; one that waits for the person
+ * (list_proposals with waitSec) takes minutes, and Stop does not wait with it.
+ */
+export const STOP_GRACE_MS = 3_000
 
 export type ChatEvent =
   /** Words from the model, with or without tool calls after them. */
@@ -136,12 +142,43 @@ export interface AgentChatOptions {
   host: () => AgentHost | null
   send?: SendTurn
   maxSteps?: number
+  stopGraceMs?: number
 }
 
 function resultText(outcome: ToolOutcome): string {
   const text = JSON.stringify(outcome.ok ? (outcome.result ?? null) : { error: outcome.error })
   if (text.length <= MAX_RESULT_CHARS) return text
   return `${text.slice(0, MAX_RESULT_CHARS)}\n[The result was cut here: it was ${text.length} characters. Ask for less at a time: filter, or name what you need.]`
+}
+
+const notRun = (why: string) => JSON.stringify({ error: `Not run: ${why}` })
+
+/**
+ * A tool's result, or once the person has pressed Stop and the tool is still
+ * at it a moment later, a line that says so. A tool cannot be called off, so
+ * it is left to finish by itself and what it brings back is not kept.
+ */
+function unlessStopped(result: Promise<string>, signal: AbortSignal, graceMs: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let grace: ReturnType<typeof setTimeout> | undefined
+    const stop = () => {
+      grace = setTimeout(
+        () =>
+          resolve(
+            JSON.stringify({
+              error:
+                'The person pressed Stop while this ran. It was not called off and may still take effect: look at what it did before calling it again.',
+            }),
+          ),
+        graceMs,
+      )
+    }
+    signal.addEventListener('abort', stop, { once: true })
+    result.then(resolve, reject).finally(() => {
+      signal.removeEventListener('abort', stop)
+      clearTimeout(grace)
+    })
+  })
 }
 
 /**
@@ -162,11 +199,13 @@ export class AgentChat {
   private readonly host: () => AgentHost | null
   private readonly send: SendTurn
   private readonly maxSteps: number
+  private readonly stopGraceMs: number
 
   constructor(options: AgentChatOptions) {
     this.host = options.host
     this.send = options.send ?? sendTurn
     this.maxSteps = options.maxSteps ?? MAX_STEPS
+    this.stopGraceMs = options.stopGraceMs ?? STOP_GRACE_MS
   }
 
   /** The conversation as it is sent. */
@@ -228,14 +267,24 @@ export class AgentChat {
       const text = reply.message.content?.trim()
       if (text) onEvent({ type: 'text', text })
       const calls = reply.message.tool_calls ?? []
-      if (calls.length === 0) return reply.finish_reason === 'max_tokens' ? 'cut-short' : 'answered'
+      const cutShort = reply.finish_reason === 'max_tokens'
+      if (calls.length === 0) return cutShort ? 'cut-short' : 'answered'
+      // A call cut off at the length limit is half a call, with arguments that stop where the
+      // answer did: none of that message's calls is run. Each still gets a result, as below.
+      if (cutShort) {
+        const content = notRun(
+          'the message that asked for this was cut off at the model’s length limit, so its arguments may not be whole. Call it again, in a shorter message.',
+        )
+        for (const call of calls) this.history.push({ role: 'tool', tool_call_id: call.id, content })
+        return 'cut-short'
+      }
       // The window shows the tool that runs: for use_tool, the one it names.
       onEvent({ type: 'calls', calls: calls.map((call) => ({ ...call, ...toolOf(call) })) })
       // Every call gets a result, or the next request is one the provider refuses.
       for (const call of calls) {
         const content = signal.aborted
-          ? JSON.stringify({ error: 'Not run: the person pressed Stop.' })
-          : resultText(await runWindowCall(this.host(), call))
+          ? notRun('the person pressed Stop.')
+          : await unlessStopped(runWindowCall(this.host(), call).then(resultText), signal, this.stopGraceMs)
         if (conversation !== this.conversation) return 'stopped'
         this.history.push({ role: 'tool', tool_call_id: call.id, content })
       }

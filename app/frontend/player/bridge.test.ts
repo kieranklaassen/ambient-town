@@ -405,6 +405,26 @@ describe('who the player listens to', () => {
     ])
   })
 
+  // A call this player knows, with something that is not an object where its arguments go: the reason
+  // names the arguments, not the call.
+  it('refuses a call it knows whose arguments it cannot read, and says that is why', async () => {
+    const { send, host } = stage()
+    host.posted.length = 0
+    send({ [PLAYER_TAG]: PLAYER_VERSION, id: 42, call: 'state', args: null })
+    send({ [PLAYER_TAG]: PLAYER_VERSION, id: 43, call: 'stop', args: ['now'] })
+    await settle()
+    const replies = host.answers()
+    expect(replies.map((reply) => [reply.id, reply.ok])).toEqual([
+      [42, false],
+      [43, false],
+    ])
+    for (const reply of replies) {
+      const error = reply.ok ? '' : reply.error
+      expect(error).not.toContain('does not know')
+      expect(error).toContain('arguments')
+    }
+  })
+
   it('answers nobody when no page holds it, and still does what its own page asks', async () => {
     const town = pieceOf()
     const { bridge, send, host, open } = stage({ held: false, pieces: [town] })

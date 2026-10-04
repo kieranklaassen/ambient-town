@@ -14,6 +14,7 @@ import type { LaunchQuantize, PerformEvent, TransportState } from '@kieranklaass
 import { isIn, type PerformRig } from '@/pages/live/perform'
 
 import {
+  PLAYER_CALLS,
   PLAYER_VERSION,
   answer,
   eventMessage,
@@ -409,9 +410,15 @@ export function startBridge(options: BridgeOptions): Bridge {
     const origin = message.origin === '' || message.origin === 'null' ? '*' : message.origin
     const asked = readRequest(message.data)
     if (!asked) {
-      // A call this player does not know (a newer client's) is refused, so nobody waits on it for ever.
+      // A call this player does not know (a newer client's) is refused, so nobody waits on it for ever. So is
+      // one it knows that came with arguments it cannot read, and it is told which of the two it was.
       const stranger = readStranger(message.data)
-      if (stranger) host.postMessage(refusal(stranger.id, `This player does not know "${stranger.call}".`), origin)
+      if (!stranger) return
+      const known = (PLAYER_CALLS as readonly string[]).includes(stranger.call)
+      const why = known
+        ? `"${stranger.call}" takes its arguments as an object, like { }.`
+        : `This player does not know "${stranger.call}".`
+      host.postMessage(refusal(stranger.id, why), origin)
       return
     }
     hostOrigin = origin

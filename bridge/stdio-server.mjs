@@ -40,6 +40,11 @@ export function serveStdio({ input, output, stateDir, fetch: request = globalThi
   const write = (value) => output.write(`${JSON.stringify(value)}\n`)
 
   async function answerOffline(messages, batch) {
+    // An empty batch is answered as the bridge answers it.
+    if (batch && messages.length === 0) {
+      write(rpcError(null, -32600, 'Invalid Request'))
+      return
+    }
     const answers = []
     for (const message of messages) {
       const answer = await offline.handle(message, {})

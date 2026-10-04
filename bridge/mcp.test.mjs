@@ -106,6 +106,21 @@ describe('the other methods', () => {
     expect(seen).toEqual([['get_arrangement', {}, context]])
   })
 
+  it('does not run a call whose arguments are not an object as one with none', async () => {
+    const seen = []
+    const mcp = mcpOver({ call: async (...given) => (seen.push(given), { ok: true, result: 'ok' }) })
+    // The object as JSON text, a list, a number: with {} in their place, undo would take a step back and say it went well.
+    for (const sent of ['{"steps":3}', [{ steps: 3 }], 3, true]) {
+      const { result } = await mcp.handle(request('tools/call', { name: 'undo', arguments: sent }))
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toMatch(/arguments of a tool call are a JSON object/)
+    }
+    expect(seen).toEqual([])
+    // None at all is still an empty object.
+    await mcp.handle(request('tools/call', { name: 'undo', arguments: null }))
+    expect(seen).toEqual([['undo', {}, {}]])
+  })
+
   it('returns a refusal as an error the model reads', async () => {
     const mcp = mcpOver({ call: async () => ({ ok: false, error: NOT_OPEN }) })
     expect((await mcp.handle(request('tools/call', { name: 'set_tempo' }))).result).toEqual({

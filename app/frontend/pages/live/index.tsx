@@ -2296,6 +2296,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     sketchFill.drop(sketches.snapshot.open.map((sketch) => sketch.id))
     // And so was what was played and not kept: the ghosts go, and a Keep that waits keeps nothing.
     keep.clear()
+    // The hand's last throw was onto the piece that is leaving. Undo steps are numbered from the start again
+    // in the new one, so Scatter would take a step of this piece for that throw and take it back.
+    lastThrowRef.current = null
     setSelectedId(null)
     setPickedMarkerId(null)
     setRenamingMarkerId(null)
@@ -3013,13 +3016,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // What the bar has to say about the last press, over the field's edge; it goes by itself.
   const [handSay, setHandSay] = useState<string | null>(null)
   const handSayTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  function sayOfHand(line: string) {
+  // The undo step of the throw the line speaks of, while it speaks of one: see below.
+  const saidThrowRef = useRef<number | null>(null)
+  function sayOfHand(line: string | null) {
     if (handSayTimer.current !== null) clearTimeout(handSayTimer.current)
+    saidThrowRef.current = null
     setHandSay(line)
-    handSayTimer.current = setTimeout(() => {
-      handSayTimer.current = null
-      setHandSay(null)
-    }, HAND_SAY_MS)
+    handSayTimer.current =
+      line === null
+        ? null
+        : setTimeout(() => {
+            handSayTimer.current = null
+            saidThrowRef.current = null
+            setHandSay(null)
+          }, HAND_SAY_MS)
   }
   useEffect(
     () => () => {
@@ -3027,19 +3037,31 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
     [],
   )
+  // A throw that was undone is on the field no longer, whoever undid it: the line that said it was scattered goes with it.
+  useEffect(
+    () =>
+      arrangement.onChange(() => {
+        const step = saidThrowRef.current
+        if (step !== null && !arrangement.undoSteps.includes(step)) sayOfHand(null)
+      }),
+    [arrangement],
+  )
 
   // In focus mode the brush is the hand's: the picked slot's sound, or the one Any has come to.
   // (Read off the store, which `handState` keeps this render in step with.)
   const handBrush = focus.on && handState ? hand.brush() : null
   const handBrushId = handBrush?.id ?? null
-  useEffect(() => {
-    if (!handBrush || brushPick?.id === handBrush.id) return
-    setBrushSample(handBrush)
-    colourSample(handBrush.id)
-    void ensureSampleLoaded(handBrush.id, handBrush.url).catch(() => {
+  function takeHandBrush(sound: HandSound) {
+    if (brushPick?.id === sound.id) return
+    setBrushSample(sound)
+    colourSample(sound.id)
+    void ensureSampleLoaded(sound.id, sound.url).catch(() => {
       // Unreachable sample: it can still be painted, at a placeholder length.
     })
-    // Only the hand moving on changes the brush: one picked some other way meanwhile stays.
+  }
+  useEffect(() => {
+    if (handBrush) takeHandBrush(handBrush)
+    // Only the hand moving on changes the brush: one picked some other way meanwhile stays, until the hand is pressed.
   }, [handBrushId])
 
   // Entering it is picking up the brush: the page that was selecting is now drawing.
@@ -3064,12 +3086,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       setTool('paint')
       setSelectedId(null)
       const next = hand.brush()
+      // The press makes it the brush, also where the hand's own sound has not changed and the brush was taken elsewhere.
+      if (next) takeHandBrush(next)
       sayOfHand(next ? `Any: each stroke is the next sound of the hand. Next, ${next.name}` : 'The hand is empty')
       return
     }
     const sound = hand.sound(pick)
     if (!sound) return
     hand.pick(pick)
+    takeHandBrush(sound)
     setTool('paint')
     setSelectedId(null)
     if (playingSampleId === sound.id || readingSampleId === sound.id) stopSample()
@@ -3151,6 +3176,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     arrangement.commit([...arrangement.strokes, ...laid], 'Scatter the hand')
     const step = lastOf(arrangement.undoSteps)
     lastThrowRef.current = step === undefined || before.includes(step) ? null : { step, before, nth: throwNumber }
+    saidThrowRef.current = lastThrowRef.current?.step ?? null
     setSelectedId(null)
     if (transportRef.current !== 'playing') playFromStart()
     return { laid, again, throw: throwNumber }
@@ -4300,7 +4326,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           </button>
           {/* The Rails app's own cell: the desktop app signs in under File, since its top bar has no room for one. */}
           {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
-          {layout.menuBar && settingsCell}
+          {/* Where there is no status bar to hold it: a small screen, and focus mode, where its key still opens the panel. */}
+          {layout.statusRows === 0 && settingsCell}
           {/* As at the right end of Ableton Live's control bar: the computer keyboard, Key, MIDI, then the load. */}
           {!layout.menuBar && mapCells}
           {!layout.menuBar && perfCell}

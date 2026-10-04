@@ -189,6 +189,10 @@ export class Sketches {
 export interface SketchTrace {
   stepSec: number
   samples: Map<number, number>
+  /** The step the pointer was at last. */
+  last?: number
+  /** The step the drag began at. */
+  first?: number
 }
 
 export function createSketchTrace(stepSec: number): SketchTrace {
@@ -198,7 +202,21 @@ export function createSketchTrace(stepSec: number): SketchTrace {
 /** The pointer was at `sec`, `yPx` down the field; going back over a place draws it again. */
 export function traceSketch(trace: SketchTrace, sec: number, yPx: number): void {
   if (!Number.isFinite(sec) || !Number.isFinite(yPx)) return
-  trace.samples.set(Math.round(sec / trace.stepSec), yPx)
+  const step = Math.round(sec / trace.stepSec)
+  // A fast pointer is seen at a few places only: what it passed over between them is drawn again too,
+  // so nothing of an earlier pass is left standing among what this one draws.
+  const from = trace.last ?? step
+  for (let passed = Math.min(from, step) + 1; passed < Math.max(from, step); passed += 1) trace.samples.delete(passed)
+  // The sketch runs from where the drag began to where the pointer is. Further out is where it had
+  // been and came back from: left standing, the place it turned at would end the line and top the box.
+  const first = (trace.first ??= step)
+  const low = Math.min(first, step)
+  const high = Math.max(first, step)
+  if (from < low || from > high) {
+    for (const drawn of trace.samples.keys()) if (drawn < low || drawn > high) trace.samples.delete(drawn)
+  }
+  trace.samples.set(step, yPx)
+  trace.last = step
 }
 
 const unit = (value: number) => Math.min(1, Math.max(0, value))
@@ -215,9 +233,17 @@ const LEVEL_SLACK_MOST = 0.12
  */
 export function drawnSketch(trace: SketchTrace, span: PaintedSpan, rowPx: number = ROW_PX): DrawnSketch {
   const endSec = span.startSec + span.durationSec
-  const along = [...trace.samples.entries()]
+  const traced = [...trace.samples.entries()]
     .map(([step, y]) => ({ sec: step * trace.stepSec, y }))
     .sort((a, b) => a.sec - b.sec)
+  // Of what lies outside the span only the nearest counts on each side: where the drag began and where the
+  // pointer is, each of which the span was snapped from. (The trace holds nothing further out than those two.)
+  // What was drawn inside the span has the last word at its ends.
+  const along = [
+    ...traced.filter(({ sec }) => sec < span.startSec).slice(-1),
+    ...traced.filter(({ sec }) => sec > endSec).slice(0, 1),
+    ...traced.filter(({ sec }) => sec >= span.startSec && sec <= endSec),
+  ]
   // What lies outside the span was drawn before it was snapped: it counts at the span's nearer end.
   const points = along.map(({ sec, y }) => ({
     t: span.durationSec > 0 ? unit((Math.min(endSec, Math.max(span.startSec, sec)) - span.startSec) / span.durationSec) : 0,
@@ -367,6 +393,11 @@ const KIND_WORDS: readonly (readonly [GeneratedKind, readonly string[]])[] = [
   ['pad', ['pad', 'warm', 'soft', 'strings', 'string', 'choir', 'swell', 'chord', 'lush', 'wash', 'glow', 'haze']],
 ]
 
+/** The first kind one of these words names, in the order above. */
+function kindNamed(said: readonly string[]): GeneratedKind | undefined {
+  return KIND_WORDS.find(([, names]) => said.some((word) => names.includes(word)))?.[0]
+}
+
 /**
  * The kind of generated sound a sketch gets where no model reads its words:
  * the first kind one of the words names, or else what its shape suggests. A
@@ -374,10 +405,11 @@ const KIND_WORDS: readonly (readonly [GeneratedKind, readonly string[]])[] = [
  * a long level one a drone, and anything else a pad.
  */
 export function sketchKind(words: string, sketch: DrawnSketch, bpm: number): GeneratedKind {
-  const said = words.toLowerCase().match(/[a-z]+/g) ?? []
-  for (const [kind, names] of KIND_WORDS) {
-    if (said.some((word) => names.includes(word))) return kind
-  }
+  // Whole words in any script: a part of one names nothing.
+  const said = words.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? []
+  // Where no word names a kind as it stands, one in the plural names what it does in the singular: "bells".
+  const named = kindNamed(said) ?? kindNamed(said.filter((word) => word.endsWith('s')).map((word) => word.slice(0, -1)))
+  if (named) return named
   const beats = sketch.durationSec / beatSecAt(bpm)
   const shape = sketchShape(sketch.levels)
   if (shape === 'wavers') return 'melodic'

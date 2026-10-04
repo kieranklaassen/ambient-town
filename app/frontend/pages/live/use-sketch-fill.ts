@@ -31,6 +31,8 @@ import { madeBy, makeUnavailable, nothingMade, stepWords } from './use-make'
 
 /** The longest sound create_sound renders, in seconds: a longer sketch is filled with a loop. */
 const LONGEST_SOUND_SEC = 60
+/** The shortest it renders: a shorter sketch is filled with the start of one that long. */
+const SHORTEST_SOUND_SEC = 0.25
 
 export interface SketchFill {
   /** The sketches on the field, as they stand. */
@@ -46,6 +48,11 @@ export interface SketchFill {
 }
 
 const rounded = (value: number, places = 2) => Math.round(value * 10 ** places) / 10 ** places
+/**
+ * How long a sound for a sketch is asked to be: to two places and never under the sketch's own length, since a
+ * sound that ends a moment before the sketch does ends the stroke there (`sketchStroke`).
+ */
+const soundSec = (durationSec: number) => Math.max(SHORTEST_SOUND_SEC, Math.ceil(durationSec * 100 - 1e-6) / 100)
 
 /** The words as the conversation shows them: which sketch, what was drawn, and what the person said of it. */
 export function sketchMessage(sketch: Sketch, bpm: number): string {
@@ -65,7 +72,7 @@ export function sketchBrief(sketch: Sketch, { bpm, key }: { bpm: number; key: st
   const length =
     durationSec > LONGEST_SOUND_SEC
       ? `The sketch is longer than a sound can be rendered, so make one that loops (loop true, skipSec of a few seconds) of about ${LONGEST_SOUND_SEC / 2} seconds.`
-      : `Give it durationSec ${rounded(durationSec)}, so that it fills the sketch once; something sustained may loop instead (loop true, skipSec of a few seconds).`
+      : `Give it durationSec ${soundSec(durationSec)}, so that it fills the sketch once; something sustained may loop instead (loop true, skipSec of a few seconds).`
   return [
     `This came from a sketch on the paint field: the person drew where a sound that does not exist yet should be, and wrote what it should sound like. The sketch has the id "${id}". It starts at ${rounded(startSec)} s (${sketchPlace(startSec, bpm)}) and is ${rounded(durationSec)} s long (${sketchLength(durationSec, bpm)}) at ${bpmLabel(bpm)} bpm, on rows ${row} to ${row + rows - 1} of ${ROOM_ROWS} (a lower row sounds further away). The key of the piece is ${key}.`,
     line,

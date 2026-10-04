@@ -389,11 +389,12 @@ export interface KeyPress {
  * The key a press is, as a mapping names it (`Digit1`, `KeyQ`, `F5`: where
  * it sits, so the same key on every layout), or null when the press is not
  * one that can be mapped: a held modifier makes it a shortcut of the app's
- * or the browser's.
+ * or the browser's. Every key's code starts with a capital, so a word that
+ * does not ("space", as a tool may be told) is no key and is not mapped.
  */
 export function mappableKeyCode(press: KeyPress): string | null {
   if (press.metaKey || press.ctrlKey || press.altKey || press.shiftKey) return null
-  if (!/^[A-Za-z0-9]{1,32}$/.test(press.code) || UNMAPPABLE_KEYS.has(press.code)) return null
+  if (!/^[A-Z][A-Za-z0-9]{0,31}$/.test(press.code) || UNMAPPABLE_KEYS.has(press.code)) return null
   return press.code
 }
 

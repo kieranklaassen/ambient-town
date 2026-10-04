@@ -60,6 +60,9 @@ function plain(value: unknown): unknown {
 
 /** A name that is no tool's, answered with the tools it may have meant and how to find one. */
 function noSuchTool(name: string): string {
+  if (!name) {
+    return 'A call takes the name of a tool, as text: "get_state". find_tools finds one by what it does, and with no arguments lists them all.'
+  }
   const near = searchTools(name.replace(/[_.-]+/g, ' '), AGENT_TOOLS)
     .slice(0, 5)
     .map((tool) => tool.name)
@@ -108,6 +111,8 @@ export async function runTool(
   caller: ToolCaller,
   agent: string | null = null,
 ): Promise<ToolOutcome> {
+  // A script may hand over anything for the name. What is not text names no tool.
+  if (typeof name !== 'string') name = ''
   const tool = agentTool(name)
   const before = new Set(host?.arrangement.undoSteps)
   const outcome = await attempt(host, tool, name, args, { caller, agent })

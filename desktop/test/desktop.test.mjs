@@ -423,13 +423,15 @@ describe('Ambient Town desktop', { skip }, () => {
     await cell.click()
     await page.locator('[data-testid="transport-link"][data-link="on"]').waitFor()
 
-    // Alone in the session, the field's tempo is the session's.
-    await page.getByTestId('tempo').fill('96')
+    // Alone in the session, the field's tempo is the session's. The tempo has
+    // no cell of its own on the page: it is set as Find and the agent set it.
+    const setTempo = (bpm) => page.evaluate((to) => globalThis.ambientLive.call('set_tempo', { bpm: to }), bpm)
+    assert.equal((await setTempo(96)).ok, true)
     await page.waitForFunction(async () => {
       const answer = await globalThis.ambientLive.call('set_link', {})
       return answer.ok && answer.result.link.sessionBpm === 96
     })
-    await page.getByTestId('tempo').fill('120')
+    assert.equal((await setTempo(120)).ok, true)
 
     await cell.click()
     await page.locator('[data-testid="transport-link"][data-link="off"]').waitFor()

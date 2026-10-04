@@ -7,7 +7,7 @@
 import { clipEndSec } from '@/pages/live/timeline-clips'
 import type { AnsweredProposal, Proposal } from '@/pages/live/proposals'
 import { MAX_WAITING } from '@/pages/live/proposals'
-import { SNAP_SEC, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
+import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import type { AgentHost, SoundEntry } from '../host'
 import { agentName, boolean, choice, fail, integer, list, object, string, type AgentTool } from '../tool'
@@ -85,7 +85,7 @@ export const proposalTools: AgentTool[] = [
           { minItems: 1, maxItems: MAX_WAITING },
         ),
         note: { ...NOTE, description: `${NOTE.description} For every stroke of this call that has no note of its own.` },
-        snap: boolean(`Snap starts and lengths to the ${SNAP_SEC}-second grid (default true).`),
+        snap: boolean('Snap starts and lengths to the beat (default true).'),
       },
       ['strokes'],
     ),

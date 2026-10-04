@@ -10,6 +10,8 @@ class Soundcloud::CallbacksControllerTest < ActionDispatch::IntegrationTest
 
   test "a callback with the state the connect began with stores the account and tells the app's tab" do
     with_fake_soundcloud do |fake|
+      # The grant runs out a number of seconds from when it was made: on a busy machine a clock that runs is a second on.
+      freeze_time
       post soundcloud_connection_path
       verifier = session[:soundcloud_verifier]
       callback = approve_on_soundcloud(response.location)

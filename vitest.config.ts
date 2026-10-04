@@ -13,5 +13,8 @@ export default defineConfig({
     include: ['app/frontend/**/*.test.{ts,tsx}', 'standalone/**/*.test.ts', 'bridge/**/*.test.mjs'],
     // A new piece is the plain one under test, not one drawn by chance.
     setupFiles: ['app/frontend/test/setup.ts'],
+    // Many tests render audio or a whole page: seconds when run alone, and past
+    // vitest's own 5 s when the machine is busy. One that hangs still fails.
+    testTimeout: 30_000,
   },
 })

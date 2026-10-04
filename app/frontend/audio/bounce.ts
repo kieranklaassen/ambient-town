@@ -14,15 +14,25 @@
 // strokes the piece's seed gives that pass (a stroke with a chance sits some
 // out, `audio/passes.ts`), and the chords drift from round to round as they
 // do live. So the file is the piece from its first pass on, the same every
-// time it is exported with that seed.
+// time it is exported with that seed: the same strokes at the same frames.
+// The samples are the same to within two steps of 24 bits, and not always to
+// the bit: where three sounds or more reach one node at once, a browser sums
+// them in an order of its own from render to render, and floats summed in
+// another order round another way. One or two sounds most often give the
+// same bytes; the README's Export section has the rarer second cause (a voice
+// that ends still moving is taken out of the render at a block the page picks).
 //
 // A bounce has one of two shapes. A one shot starts on the first pass and
 // rings out after the last. A loop is a file to be played round and round:
 // the last pass is rendered once more in front of the first and not written
 // (more than one where a stroke from before it still sounds in it,
 // `loopLeadPasses`), so what it leaves ringing lies under the start of the
-// file, and the file ends on the loop's edge without a tail. Played on repeat, its end runs into
-// its start as the piece does when it comes round.
+// file, and the file ends on the loop's edge without a tail. Its last 20 ms
+// cross onto the last of that lead-in (`keepLoop`), which is what its first
+// frame follows in the render: what runs on by itself (the reverb's
+// modulation, a chorus) is at another turn there than at the file's end, and
+// cut as it was the join was a step. Played on repeat, its end runs into its
+// start as the piece does when it comes round.
 //
 // A third shape is a one shot with another ending. A fade-out starts on the
 // first pass too, and after the last the piece plays on, into the passes
@@ -288,8 +298,9 @@ function instrumentState(live: LiveEngine, states: PluginStates): InstrumentStat
 export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): MixState {
   const master = live.engine.master
   const plate = deviceState(live.plate)
-  // A performance is not the piece: with the Space dial turned, the mix goes in as composed.
-  if (live.performSpace !== PERFORM_SPACE_REST) plate.params.mix = live.composedReverbMix
+  // A performance is not the piece: with the Space dial turned, the mix goes in as composed. By where the
+  // graph has the dial: on its way back to rest the dial reads at rest and the plate is not there yet.
+  if (live.performSpaceOnGraph !== PERFORM_SPACE_REST) plate.params.mix = live.composedReverbMix
   return {
     sampleRate: live.context.sampleRate,
     masterLevel: master.targetLevel,
@@ -1218,15 +1229,35 @@ export async function renderBounce(
 }
 
 /**
+ * How long a loop's end takes to cross onto the end of its lead-in. The two
+ * are the same strokes heard at another turn of whatever runs on by itself
+ * (the reverb's modulation, a chorus), so for the ear they are one sound, and
+ * for the samples they are not.
+ */
+export const LOOP_JOIN_SEC = 0.02
+
+/**
  * A loop's part of its render: the passes after the lead-in, to the frame.
- * Nothing is trimmed or faded, since the last frame is followed by the first
- * when the file is played round.
+ * Nothing is trimmed, since the last frame is followed by the first when the
+ * file is played round. For that to be the piece coming round and not a step,
+ * the file's last `LOOP_JOIN_SEC` cross onto the last of the lead-in, which is
+ * what the render has in front of the file's first frame: the last frame of
+ * the file is the one its first follows there. Everything before the join is
+ * the render as it is.
  */
 export function keepLoop(audio: PlanarAudio, leadSec: number, lengthSec: number): PlanarAudio {
   const { sampleRate } = audio
   const from = Math.round(leadSec * sampleRate)
   const to = from + Math.round(lengthSec * sampleRate)
-  return { channels: audio.channels.map((channel) => channel.subarray(from, to)), sampleRate }
+  const join = Math.min(from, to - from, Math.round(LOOP_JOIN_SEC * sampleRate))
+  const channels = audio.channels.map((channel) => {
+    for (let i = 0; i < join; i += 1) {
+      const end = fadeGain((i + 1) / join)
+      channel[to - join + i] = channel[to - join + i] * end + channel[from - join + i] * (1 - end)
+    }
+    return channel.subarray(from, to)
+  })
+  return { channels, sampleRate }
 }
 
 /**

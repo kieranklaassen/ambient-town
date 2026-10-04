@@ -8,6 +8,7 @@ import { DIAL_RIDE_LAYER, SCENE_RIDE_LAYER, emptyPerformSet, type PerformSet } f
 import { MockAudioBuffer, type MockAudioNode } from '@kieranklaassen/live-mix/testing'
 
 import { createAudioTestHost } from '@/agent/testing-engine'
+import { captureMix } from '@/audio/bounce'
 import { reverbOf } from '@/audio/live-controls'
 import { PERFORM_SPACE_WET, performedMix, type LiveEngine } from '@/audio/live-engine'
 import { TONE_REST } from '@/audio/tone-stage'
@@ -218,6 +219,27 @@ describe('a performance on the app’s engine', () => {
     expect(engine.toneStage.tone).toBe(TONE_REST)
     // The performance is kept for the next engine all the same.
     expect(rig.snapshot).toMatchObject({ scene: 'night', live: false, dials: { space: 1, tone: 0.2 } })
+  })
+
+  // Reset takes half a second, and a scene that puts Space back takes its morph: the dial reads at rest
+  // from the start of that, while the plate's mix is still where the performance had it.
+  it('hands a bounce the reverb as the piece has it while Space is still on its way back to rest', async () => {
+    const { context, engine, rig } = await performing()
+    const composed = reverbOf(engine.document.score).mix
+    rig.go('night')
+    context.advanceClock(60)
+    await vi.waitFor(() => expect(engine.plate.getParam('mix')).toBe(Math.max(composed, PERFORM_SPACE_WET)))
+    expect(captureMix(engine).plate.params.mix).toBe(composed)
+
+    rig.reset(2)
+    expect(engine.performSpace).toBe(0.5)
+    expect(engine.plate.getParam('mix')).not.toBe(composed)
+    expect(captureMix(engine).plate.params.mix).toBe(composed)
+    // Part of the way back it is still not the piece's, and the bounce still gets the piece's.
+    context.advanceClock(1)
+    await vi.waitFor(() => expect(engine.plate.getParam('mix')).toBeLessThan(Math.max(composed, PERFORM_SPACE_WET)))
+    expect(engine.plate.getParam('mix')).toBeGreaterThan(composed)
+    expect(captureMix(engine).plate.params.mix).toBe(composed)
   })
 
   it('plays a sound of the hand as a cue into the bus the painted sounds share', async () => {

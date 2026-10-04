@@ -171,6 +171,14 @@ export function startBridge(options = {}) {
           return sessionId
         },
         call(name, args, context) {
+          // An agent whose initialize this bridge never heard (it started while the app was closed,
+          // or the bridge has started again since) says who it is in a header: it is connected too.
+          if (!sessions.has(context.sessionId) && typeof context.clientName === 'string') {
+            context.sessionId ??= randomUUID()
+            sessions.set(context.sessionId, { name: context.clientName, version: null })
+            log(`agent connected: ${context.clientName}`)
+            tellAgents()
+          }
           const agent = sessions.get(context.sessionId)?.name ?? context.clientName ?? null
           log(`call ${name} from ${agent ?? 'an unnamed agent'}`)
           const page = currentPage()
@@ -237,12 +245,15 @@ export function startBridge(options = {}) {
       const answers = []
       try {
         for (const message of batch ? messages : [messages]) {
-          const answer = await mcp.handle(message, context)
-          if (answer) answers.push(answer)
-          // `initialize` made a session; the agent is told which in a header.
+          const answering = mcp.handle(message, context)
+          // `initialize` made a session, or a first call did; the agent is told which in a header.
+          // Either makes it before it waits for anything, and it is said before the wait too: the
+          // headers of a call that waits long are sent by the keep-alive.
           if (context.sessionId !== given && !response.headersSent) {
             response.setHeader('Mcp-Session-Id', context.sessionId)
           }
+          const answer = await answering
+          if (answer) answers.push(answer)
         }
       } finally {
         clearInterval(keepAlive)
