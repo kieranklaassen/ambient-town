@@ -132,8 +132,10 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
     // was watched or when its channel came up under the mix.
     let away = bar.hidden
     let putAway: number | null = null
-    // When the bar came back from under the mix, while its blocks are still to come.
-    let backAt: number | null = null
+    // Back from under the mix with its blocks still to come, and the edit that
+    // turned it to the chain, if one did.
+    let back = false
+    let carriedAt: number | null = null
     let waiting: HTMLElement[] = []
     let editedAt = Number.NEGATIVE_INFINITY
     let settling: ReturnType<typeof setTimeout> | undefined
@@ -164,17 +166,31 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
         before = now
         away = bar.hidden
         putAway = null
-        backAt = null
+        back = false
+        carriedAt = null
         waiting = []
         return
       }
-      if (bar.hidden && !away) {
+      if (bar.hidden) {
+        if (!away) putAway = before.length
         away = true
-        putAway = before.length
+        back = false
+        carriedAt = null
+      } else if (away && !back) {
+        back = true
+        const since = performance.now() - editedAt
+        carriedAt = since >= 0 && since <= CARRIED_MS ? editedAt : null
       }
-      if (bar.hidden) backAt = null
-      else if (away && backAt === null) backAt = performance.now()
-      if (!addsBlock(records)) {
+      const added = addsBlock(records)
+      // Back with nothing to wait for: a chain that had no blocks, or one never
+      // drawn that no edit brought up. It is as it shows, and what joins it
+      // from here on is told as on any chain in sight.
+      if (away && back && !added && (putAway === null ? carriedAt === null : putAway === 0)) {
+        away = false
+        putAway = null
+        before = now
+      }
+      if (!added) {
         // Taken out for good, unless it is on its way back: what is here is the chain once nothing follows.
         // Under the mix nothing is here, and nothing was taken out.
         if (!away) {
@@ -187,12 +203,18 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
       const edited = performance.now() - editedAt <= EDIT_SHOWS_MS
       let shown: HTMLElement[] = []
       if (away) {
-        const carried = backAt !== null && backAt >= editedAt && backAt - editedAt <= CARRIED_MS
-        const added = (putAway === null ? carried : now.length === putAway + 1) ? lastAdded(now) : undefined
-        if (edited && added) shown = [added]
+        const joined =
+          putAway === null
+            ? carriedAt !== null && performance.now() - carriedAt <= EDIT_SHOWS_MS
+            : edited && now.length === putAway + 1
+        const last = joined ? lastAdded(now) : undefined
+        if (last) shown = [last]
+        // A chain with no effects that an edit of another kind brought up: its first is told as on any chain.
+        else if (edited && back && putAway === null) shown = blocksToReveal(before, now, inHand)
         away = false
         putAway = null
-        backAt = null
+        back = false
+        carriedAt = null
       } else if (edited) {
         shown = blocksToReveal(before, now, inHand)
       }

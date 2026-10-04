@@ -263,6 +263,57 @@ describe('useRevealAdded', () => {
     expect(bar.scrollLeft).toBe(878)
   })
 
+  it('shows the first effect of a chain that was opened with none, the page having started on the mix', async () => {
+    const { bar, chain, block, settle, edit } = setup(true)
+    // The chain is opened by hand and has no effects: nothing is drawn, and nothing is waited for.
+    bar.hidden = false
+    await settle()
+    edit()
+    chain.append(block(1900, 2150))
+    await settle()
+    expect(bar.scrollLeft).toBe(878)
+  })
+
+  it('tells an effect put in the middle of a chain that was opened by hand from the mix it started on', async () => {
+    const { bar, chain, block, settle, edit } = setup(true)
+    bar.hidden = false
+    const first = block(300, 550)
+    const last = block(1900, 2150)
+    chain.append(first, last)
+    await settle()
+    edit()
+    first.after(block(2200, 2450))
+    await settle()
+    // The new one, not the chain's last.
+    expect(bar.scrollLeft).toBe(1178)
+  })
+
+  it('shows the first effect of a chain with none that an edit of another kind brought up', async () => {
+    const { bar, chain, block, settle, edit } = setup(true)
+    edit()
+    bar.hidden = false
+    await settle()
+    // No block came with it. Long after, the chain gets its first effect.
+    const then = performance.now()
+    vi.spyOn(performance, 'now').mockReturnValue(then + 60_000)
+    edit()
+    chain.append(block(1900, 2150))
+    await settle()
+    expect(bar.scrollLeft).toBe(878)
+  })
+
+  it('shows the first effect of a chain that went under the mix with none and came back', async () => {
+    const { bar, chain, block, settle, edit } = setup()
+    bar.hidden = true
+    await settle()
+    bar.hidden = false
+    await settle()
+    edit()
+    chain.append(block(1900, 2150))
+    await settle()
+    expect(bar.scrollLeft).toBe(878)
+  })
+
   it('shows the one in front of the limiter when that chain is the master\'s', async () => {
     const { bar, chain, block, settle, edit } = setup()
     const limiter = (left: number, right: number) => {
