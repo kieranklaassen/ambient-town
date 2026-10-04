@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { cursorStep, pickerPlace } from './picker'
+import { PICKER_PHONE_WIDTH, cursorStep, pickerPlace } from './picker'
 
 const viewport = { width: 1440, height: 900 }
 
@@ -33,6 +33,20 @@ describe('pickerPlace', () => {
     expect(
       pickerPlace({ anchor: { left: 0, right: 100 }, barTop: 250, size: { width: 560, height: 340 }, viewport: { width: 400, height: 300 }, align: 'end' }),
     ).toEqual({ left: 0, top: 0, width: 400, height: 300 })
+  })
+
+  it('fills a phone\u2019s width, however narrow the panel is, and keeps its own width from there up', () => {
+    const narrow = { width: 300, height: 340 }
+    // The preset list of an effect is 300 wide: on a phone it does not hang off its cell with a strip of the page beside it.
+    expect(
+      pickerPlace({ anchor: { left: 12, right: 120 }, barTop: 500, size: narrow, viewport: { width: 320, height: 640 }, align: 'start' }),
+    ).toEqual({ left: 0, top: 160, width: 320, height: 340 })
+    expect(
+      pickerPlace({ anchor: { left: 200, right: 300 }, barTop: 500, size: narrow, viewport: { width: PICKER_PHONE_WIDTH - 1, height: 640 }, align: 'end' }),
+    ).toMatchObject({ left: 0, width: PICKER_PHONE_WIDTH - 1 })
+    expect(
+      pickerPlace({ anchor: { left: 100, right: 200 }, barTop: 500, size: narrow, viewport: { width: PICKER_PHONE_WIDTH, height: 640 }, align: 'start' }),
+    ).toMatchObject({ left: 100, width: 300 })
   })
 })
 

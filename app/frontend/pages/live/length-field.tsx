@@ -95,7 +95,7 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, onChange, onDupli
           ),
         )}
       >
-        <span className="whitespace-nowrap">Length</span>
+        <span className="pr-1 whitespace-nowrap">Length</span>
         <input
           type="text"
           inputMode="decimal"
@@ -133,7 +133,7 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, onChange, onDupli
           data-testid="length-field"
           data-bars={bars}
         />
-        <span className="pr-0.5 font-mono text-[10px] text-al-dim">s</span>
+        <span className="font-mono text-[10px] text-al-dim">s</span>
       </label>
       <button
         type="button"

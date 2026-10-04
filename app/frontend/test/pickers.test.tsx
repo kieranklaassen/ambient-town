@@ -1806,6 +1806,15 @@ describe('The instrument and preset picker', () => {
     expect(screen.getByTestId('sound-on-row').textContent).toContain('Pad')
     expect(screen.getByTestId('sound-action').textContent).toBe('Pad is on Keys')
     expect((screen.getByTestId('sound-action') as HTMLButtonElement).disabled).toBe(true)
+    // Beside the action, the keys in a sentence; a phone's panel has room for the end of it only, and shows one of the two.
+    const hints = [...screen.getByTestId('sound-action').parentElement!.querySelectorAll('p span')].map((span) => [
+      span.textContent,
+      span.className,
+    ])
+    expect(hints).toEqual([
+      ['Type to search instruments and their presets together. Up and down move, return loads.', 'truncate @max-[479px]:hidden'],
+      ['Return loads', 'hidden truncate @max-[479px]:inline'],
+    ])
     await press(soundSearch(), 'Escape')
     expect(document.activeElement).toBe(name)
 

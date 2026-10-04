@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
 import { DeviceFrame, infoProps, infoText, type MeterSource } from '@kieranklaassen/live-mix/react'
@@ -6,6 +6,7 @@ import { DeviceFrame, infoProps, infoText, type MeterSource } from '@kieranklaas
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
+import { useEdgeScroll } from './effect-drag'
 import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
 import { keysLine } from './info-keys'
@@ -340,6 +341,9 @@ export default function DeviceStrip({
     if (id !== PLUGINS_TAB.id) setChannel(id)
   }
   const [ownView, setOwnView] = useState<StripView>(DEFAULT_STRIP_VIEW)
+  // An effect carried from the browser to the bar's edge scrolls the chain, so a place out of sight can be dropped on.
+  const chainBar = useRef<HTMLDivElement>(null)
+  useEdgeScroll(chainBar)
   const view = shownView ?? ownView
   const setView = (next: StripView) => {
     setOwnView(next)
@@ -588,6 +592,7 @@ export default function DeviceStrip({
           role="region"
           id="device-chain"
           aria-label={shown === PLUGINS_TAB.id ? PLUGINS_TAB.label : `${shownLabel} chain`}
+          ref={chainBar}
           hidden={view !== 'chain'}
           className={`al-chain min-w-0 flex-1 overflow-x-auto ${view === 'chain' ? 'flex' : 'hidden'}`}
           style={{ '--lm-rack-rows': knobRows(bodyRows) } as CSSProperties}

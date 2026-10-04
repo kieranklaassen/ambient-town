@@ -111,10 +111,13 @@ export function progressWords(progress: AgentProgress | null): string {
   return progress.done === 0 ? 'Thinking' : `Step ${progress.done} done, thinking`
 }
 
-/** The square before a step: filled when it is done, red when it failed, hollow while it runs. */
+/**
+ * The square before a step: filled when it is done, red when it failed, hollow while it runs. It keeps to the
+ * middle of its row, whose words, in two sizes and two faces, stand on one baseline.
+ */
 function StepMark({ state }: { state: 'done' | 'failed' | 'running' }) {
   const look = { done: 'bg-al-accent', failed: 'bg-al-danger', running: 'ring-1 ring-inset ring-al-accent' }[state]
-  return <span aria-hidden="true" className={`size-1.5 shrink-0 ${look}`} />
+  return <span aria-hidden="true" className={`size-1.5 shrink-0 self-center ${look}`} />
 }
 
 /** A step's left edge: under the words of the conversation, or at the pane's edge where there are none. */
@@ -146,7 +149,7 @@ function ToolRow({ activity, model, flush }: ToolRowProps) {
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           title="What was asked and what came back"
-          className={`flex min-w-0 flex-1 cursor-pointer select-none items-center gap-1.5 pr-1.5 text-left text-al-muted hover:bg-al-raised hover:text-al-text ${stepInset(flush)}`}
+          className={`flex min-w-0 flex-1 cursor-pointer select-none items-baseline gap-1.5 pr-1.5 text-left leading-[19px] text-al-muted hover:bg-al-raised hover:text-al-text ${stepInset(flush)}`}
           {...infoProps(
             'Step',
             outcome.ok
@@ -739,7 +742,7 @@ export default function AgentWindow({
         {canTalk && model.entries.map((entry) => <Entry key={entry.id} entry={entry} model={model} flush={false} />)}
         {running && (
           <p
-            className="flex h-5 items-center gap-1.5 border-b border-al-line pr-1.5 pl-12 text-[10px]"
+            className="flex h-5 items-baseline gap-1.5 border-b border-al-line pr-1.5 pl-12 text-[10px] leading-[19px]"
             data-testid="agent-tool-running"
             data-tool={running.tool}
             {...infoProps(

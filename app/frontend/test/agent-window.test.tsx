@@ -515,6 +515,23 @@ describe('AgentWindow', () => {
     expect(screen.getByTestId('agent-busy').textContent).toBe('Step 5')
   })
 
+  it('stands the words of a step on one baseline, the step that runs now too', () => {
+    show({
+      busy: true,
+      progress: { done: 1, running: { tool: 'create_sound', title: 'Make a sound', arguments: { name: 'Harbour bells' } } },
+      entries: [{ id: 1, kind: 'tool', activity: activity({ caller: 'script' }) }],
+    })
+    // The name, what it was given and who asked are in two sizes and two faces: centred, each sat at its own height.
+    const rows = [screen.getByTestId('agent-tool-row').querySelector('button')!, screen.getByTestId('agent-tool-running')]
+    for (const row of rows) {
+      expect(row.className).toContain('items-baseline')
+      expect(row.className).toContain('leading-[19px]')
+      expect(row.className).not.toContain('items-center')
+      // The square is not a word: it keeps to the middle of the row.
+      expect(row.querySelector('[aria-hidden="true"]')!.className).toContain('self-center')
+    }
+  })
+
   it('offers Undo on a step the history can still take back, and says how far it reaches', () => {
     const painted = activity({ id: 1, tool: 'add_strokes', title: 'Paint strokes', steps: [4] })
     const later = activity({ id: 2, tool: 'add_strokes', title: 'Paint strokes', steps: [5] })
