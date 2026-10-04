@@ -7,8 +7,9 @@ rides on top of the piece and is never written to it. **Reset** gives the
 piece back exactly as it was composed.
 
 The same runtime plays a piece inside a game or another page: the library's
-`Performer` (live-mix, `docs/perform.md` there). The app is where the set is
-made; this page is about the app.
+`Performer` (live-mix, `docs/perform.md` there), in the set player
+([player.md](player.md)). The app is where the set is made; this page is about
+the app.
 
 ## The three things
 

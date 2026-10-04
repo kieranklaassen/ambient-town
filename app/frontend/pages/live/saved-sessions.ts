@@ -17,6 +17,7 @@
 // made sounds and takes are brought into the browser that opens it.
 
 import {
+  PERFORM_META_KEY,
   decodeWav,
   parseScore,
   sameJson,
@@ -360,6 +361,21 @@ export function savedWhen(updatedAt: string, now: Date = new Date()): string {
 }
 
 // Made sounds travel with the session ------------------------------------------------
+
+/**
+ * The sounds the piece's cues play (`meta.perform`, perform.ts), as far as a
+ * cue names a sound by its number. A cue's sound need not be on the field.
+ */
+export function cueSoundIds(score: { meta?: Record<string, unknown> }): number[] {
+  const set = score.meta?.[PERFORM_META_KEY]
+  const cues = isRecord(set) && Array.isArray(set.cues) ? set.cues : []
+  return cues
+    .flatMap((cue: unknown) =>
+      // `|| 0`: "-0" is the sound 0, not a number of its own.
+      isRecord(cue) && typeof cue.sample === 'string' && /^-?\d+$/.test(cue.sample) ? [Number(cue.sample) || 0] : [],
+    )
+    .filter((id) => Number.isSafeInteger(id))
+}
 
 function soundIds(score: Score): number[] {
   return score.sources.map((source) => Number(source.id)).filter((id) => Number.isSafeInteger(id))

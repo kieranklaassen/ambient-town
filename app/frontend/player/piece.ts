@@ -1,0 +1,271 @@
+// A piece made in Ambient Town, opened to be played and performed with no
+// page around it: what the set player (`bridge.ts`, `standalone/player.ts`)
+// plays for a game or another site.
+//
+// It is the app's own way from a `.ambient` file to sound (`session-file.ts`,
+// `saved-sessions.ts`, the arrangement, `LiveEngine`, the sample loader) with
+// two things different. Nothing is kept: the takes a file carries go on a
+// shelf in memory, its recipes in a library with no storage, and renders are
+// made again each visit, so the browser of whoever plays the game is left as
+// it was. And nothing is edited: the piece is as it was saved, and the
+// performance rides on top of it (`pages/live/perform.ts`).
+//
+// Not played here, as they are not when the app opens a piece either: the
+// chord loop until it is started, and what ages as the loop turns.
+
+import { createEngine } from '@kieranklaassen/live-mix'
+
+import { factorySample } from '@/audio/factory-sounds'
+import { factoryShift } from '@/audio/generated-sounds'
+import { LIVE_ENGINE_OPTIONS, LiveEngine } from '@/audio/live-engine'
+import { isMadeSampleId, madeSoundUrl } from '@/audio/made-sounds'
+import { createRenderRunner } from '@/audio/render-pool'
+import { NullRenderStore } from '@/audio/render-store'
+import { Renders } from '@/audio/renders'
+import { SampleLoader, predictedBudgetBytes } from '@/audio/sample-loader'
+import { isTakeSampleId, takeUrl } from '@/audio/takes'
+import { Warmer } from '@/audio/warmer'
+import { Arrangement, soundsOf } from '@/pages/live/arrangement'
+import { MadeLibrary } from '@/pages/live/made-library'
+import { PerformRig, followPiece, soundTrack } from '@/pages/live/perform'
+import { rigEngineOf } from '@/pages/live/perform-engine'
+import { isAllowedSampleUrl } from '@/pages/live/sample-drag'
+import {
+  cueSoundIds,
+  fetchTakes,
+  isReadableSession,
+  takesFromFile,
+  takesNamedBy,
+  unpackSession,
+} from '@/pages/live/saved-sessions'
+import { adoptSoundFiles, decodeSoundFile } from '@/pages/live/session-audio-files'
+import { readSessionFile } from '@/pages/live/session-file'
+
+import type { PlayedPiece } from './bridge'
+import { cuesWithTheirSounds } from './carried-cues'
+import { memoryShelf } from './shelf'
+import { workerClock } from './worker-clock'
+
+/** A sound of the piece that has no audio here, and why, in words for whoever put the piece in their page. */
+export interface SilentSound {
+  name: string
+  why: string
+}
+
+export interface OpenedPiece {
+  /** What the piece was saved as. */
+  readonly name: string
+  readonly arrangement: Arrangement
+  readonly live: LiveEngine
+  /** The performance: scenes, the sounds that are in, the dials and the cues. */
+  readonly rig: PerformRig
+  /** The sounds that could not be had. The rest of the piece plays without them. */
+  readonly silent: readonly SilentSound[]
+  /** How loud the piece is in the host's mix, 0 to 1, on top of its own Master. */
+  setVolume(value: number): void
+  /** Stops the piece and lets go of everything it holds, the audio context with it. */
+  close(): Promise<void>
+}
+
+export interface OpenPieceOptions {
+  /** Fetches a sound that is a file somewhere; the browser's own `fetch` unless given. */
+  fetch?: (url: string) => Promise<ArrayBuffer>
+}
+
+async function fetchBytes(url: string): Promise<ArrayBuffer> {
+  // Nothing of the person's sign-in goes with it: the player plays for whichever page holds it.
+  const response = await fetch(url, { credentials: 'omit' })
+  if (!response.ok) throw new Error(`The file could not be fetched (${response.status}).`)
+  return response.arrayBuffer()
+}
+
+/**
+ * Opens the bytes of a `.ambient` file: reads it, builds the engine on a new
+ * audio context, loads every sound a stroke or a cue plays, and stands a rig
+ * on it. The context starts suspended where the browser wants a press first;
+ * `live.context.resume()` from that press starts the sound.
+ *
+ * Throws what to tell the person when the file is not a piece this build can
+ * play. A sound that cannot be had does not stop the piece: it is in `silent`.
+ */
+export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {}): Promise<OpenedPiece> {
+  const file = await readSessionFile(bytes)
+  if (!isReadableSession(file)) throw new Error('This file is not a piece this player can read.')
+
+  const context = LiveEngine.openContext()
+  const closers: (() => void | Promise<void>)[] = []
+  const closeAll = async () => {
+    for (const close of closers.reverse()) await close()
+    closers.length = 0
+  }
+  try {
+    // What the file carries, onto a shelf and into a library that nothing outlives.
+    const shelf = memoryShelf()
+    const made = new MadeLibrary(null)
+    const moved = await fetchTakes(takesFromFile(file), shelf, file.takes, takesNamedBy(file))
+    const brought = await adoptSoundFiles(file, shelf, (audio) => decodeSoundFile(audio, context), moved)
+    // A cue goes with its sound to the take the sound's file became, as the strokes have.
+    const score = cuesWithTheirSounds(file.score, brought.score)
+    const arrangement = new Arrangement(unpackSession({ ...brought, score }, made, brought.moved))
+
+    // The engine keeps time from a worker, so a frame nobody sees is not slowed down.
+    const clock = workerClock()
+    if (clock) closers.push(() => clock.dispose())
+    const engine = createEngine({
+      context,
+      ...LIVE_ENGINE_OPTIONS,
+      ...(clock ? { setIntervalFn: clock.setIntervalFn, clearIntervalFn: clock.clearIntervalFn } : {}),
+    })
+    const live = await LiveEngine.build(engine, {}, arrangement.document)
+    let closed = false
+    closers.push(async () => {
+      closed = true
+      await live.close()
+    })
+    if (live.unplayable !== null) throw new Error('This piece was saved by a version this player cannot play.')
+
+    // The sounds: rendered or decoded here, each time, and kept nowhere.
+    const runner = createRenderRunner()
+    closers.push(() => runner.dispose())
+    const warmer = new Warmer({ lanes: () => runner.lanes })
+    closers.push(() => warmer.dispose())
+    const renders = new Renders({
+      runner,
+      store: Promise.resolve(new NullRenderStore()),
+      warmer,
+      sampleRate: context.sampleRate,
+    })
+    const sounds = soundsOf(arrangement.score)
+    const named = new Map(sounds.map((sound) => [sound.sampleId, sound]))
+    const urlOf = (sampleId: number): string | null => {
+      const url = named.get(sampleId)?.url
+      if (url) return url
+      const factory = factorySample(sampleId)
+      if (factory) return factory.url
+      if (isMadeSampleId(sampleId)) return made.sound(sampleId) ? madeSoundUrl(sampleId) : null
+      return isTakeSampleId(sampleId) ? takeUrl(sampleId) : null
+    }
+    const shift = factoryShift(arrangement.snapshot.key)
+    const deviceMemory = (navigator as { deviceMemory?: number }).deviceMemory
+    const loader = new SampleLoader(
+      {
+        engine: () => (closed ? null : live),
+        renders: () => renders,
+        allowed: isAllowedSampleUrl,
+        made: (sampleId) => made.sound(sampleId),
+        sampleUrl: urlOf,
+        takeAudio: (sampleId) => shelf.audio(sampleId),
+        fetch: options.fetch ?? fetchBytes,
+        loaded: () => {},
+        // Everything loaded here is the piece's: none of it is let go.
+        inUse: () => true,
+        spare: () => Promise.resolve(),
+        factoryShift: () => shift,
+        factoryShiftOf: () => undefined,
+        factoryRendered: () => {},
+      },
+      { budgetBytes: predictedBudgetBytes(deviceMemory) },
+    )
+
+    const silent: SilentSound[] = brought.unread.map(({ name, why }) => ({ name, why }))
+    const quiet = new Set(silent.map((sound) => sound.name))
+    const wanted = new Set([
+      ...sounds.filter((sound) => sound.strokes > 0).map((sound) => sound.sampleId),
+      ...cueSoundIds(arrangement.score),
+    ])
+    const cueNames = new Map(
+      arrangement.snapshot.perform.cues.map((cue) => [cue.sample, cue.name] as const),
+    )
+    await Promise.all(
+      [...wanted].map(async (sampleId) => {
+        const name = named.get(sampleId)?.name ?? cueNames.get(String(sampleId)) ?? `Sound ${sampleId}`
+        const miss = (why: string) => {
+          if (!quiet.has(name)) silent.push({ name, why })
+          quiet.add(name)
+        }
+        const url = urlOf(sampleId)
+        if (url === null) return miss('Its audio is not with the piece.')
+        try {
+          const loaded = await loader.load(sampleId, url)
+          if (loaded) arrangement.sourceLoaded(sampleId, loaded.durationSec)
+          else miss('Its audio is somewhere this player cannot fetch it from.')
+        } catch (failure) {
+          miss(failure instanceof Error && failure.message ? failure.message : 'Its audio could not be read.')
+        }
+      }),
+    )
+    live.engine.scheduler.refresh()
+    await live.whenRendered()
+
+    // The performance, on the piece as it was saved.
+    const rig = new PerformRig(arrangement.snapshot.perform, {
+      bpm: () => arrangement.bpm,
+      seed: () => arrangement.snapshot.seed,
+    })
+    closers.push(() => rig.dispose())
+    closers.push(followPiece(rig, arrangement))
+    rig.attach(rigEngineOf(live))
+
+    let volume = 1
+    const applyVolume = () => live.setMasterGain(arrangement.snapshot.controls['master.gain'] * volume)
+    closers.push(
+      live.onRendered(() => {
+        rig.refresh()
+        // A render puts the Master where the piece has it: the host's volume goes back on top.
+        if (volume !== 1) applyVolume()
+      }),
+    )
+
+    return {
+      name: file.name,
+      arrangement,
+      live,
+      rig,
+      silent,
+      setVolume(value) {
+        volume = Math.min(1, Math.max(0, Number.isFinite(value) ? value : 1))
+        applyVolume()
+      },
+      close: closeAll,
+    }
+  } catch (failure) {
+    await closeAll()
+    // With no engine made yet there is still a context to give back.
+    if (context.state !== 'closed') await context.close().catch(() => {})
+    throw failure
+  }
+}
+
+/** An open piece as the bridge plays it (`bridge.ts`). */
+export function playedPiece(opened: OpenedPiece): PlayedPiece {
+  const { arrangement, live, rig } = opened
+  const context = live.context
+  const transport = live.engine.transport
+  return {
+    name: opened.name,
+    rig,
+    silent: opened.silent,
+    bpm: () => arrangement.bpm,
+    sounds: () =>
+      arrangement.snapshot.sounds
+        .filter((sound) => sound.strokes > 0)
+        .map((sound) => ({ track: soundTrack(sound.sampleId), name: sound.name })),
+    now: () => context.currentTime,
+    soundOn: () => context.state === 'running',
+    resume: () => context.resume(),
+    onSound(listener) {
+      context.addEventListener('statechange', listener)
+      return () => context.removeEventListener('statechange', listener)
+    },
+    transport: {
+      get state() {
+        return transport.state
+      },
+      start: (at) => transport.start(at),
+      stop: () => transport.stop(),
+      onChange: (listener) => transport.onChange(() => listener()),
+    },
+    setVolume: (value) => opened.setVolume(value),
+    close: () => opened.close(),
+  }
+}

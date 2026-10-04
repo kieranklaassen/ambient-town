@@ -19,7 +19,8 @@
   "scripts": {
     "check": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json",
     "test": "vitest run",
-    "standalone": "vite build -c vite.standalone.config.ts",
+    "standalone": "vite build -c vite.standalone.config.ts && npm run player:client",
+    "player:client": "vite build -c vite.player-client.config.ts",
     "standalone:preview": "vite preview -c vite.standalone.config.ts",
     "desktop:host": "node node_modules/@kieranklaassen/live-mix/native/host/build.mjs --out desktop/build/host",
     "desktop:install": "npm --prefix desktop install",
