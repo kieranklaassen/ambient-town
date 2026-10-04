@@ -14,6 +14,7 @@ import {
   controlTargetKey,
   encodeWav,
   type Author,
+  type PatchDevice,
   type PerformCue,
   type PlanarAudio,
   type Score,
@@ -248,6 +249,8 @@ import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
 import { useLink } from './use-link'
 import { useFactory } from './use-factory'
+import EffectBrowser from './effect-browser'
+import { pressSwapCell } from './effect-picker'
 import { effectPresetPatch } from './effect-presets'
 import { devicePresetPatch } from './instrument-presets'
 import { useSampleLoader, type SampleLoading } from './use-sample-loader'
@@ -903,6 +906,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     renders: () => sampleLoadingRef.current?.renders() ?? null,
     audioKey: (sampleId) => sampleLoadingRef.current?.audioKey(sampleId) ?? null,
   })
+
+  // An effect picked in the browser's Effects list goes after the effects of the channel shown, and the bottom bar turns to that chain to show it.
+  async function addBrowserEffect(effect: PatchDevice) {
+    if (await factory.addEffect(effect)) showChain(deviceChannel)
+  }
 
   const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
@@ -2778,6 +2786,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       case 'mixer.solo':
         toggleActiveSolo()
         return
+      case 'device.swap':
+        pressSwapCell()
+        return
       case 'chord.nudgeDown':
         chords.tools.onNudge(-1)
         return
@@ -4360,6 +4371,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               made={madeLibrary.chains}
               onDelete={(chain) => made.removePatch(chain.id)}
               reveal={madeInWords?.kind === 'effect' ? String(madeInWords.id) : null}
+              previewMode={previewMode}
+              onPreviewModeChange={changePreviewMode}
+            />
+          }
+          effects={
+            <EffectBrowser
+              enabled={started}
+              registry={started ? (engineRef.current?.engine.devices ?? null) : null}
+              channel={deviceChannel}
+              onChannelChange={setDeviceChannel}
+              sound={activeSound}
+              onChannel={factory.effectsOn[deviceChannel]}
+              preview={factory.preview}
+              error={factory.error}
+              onAdd={(effect) => void addBrowserEffect(effect)}
+              onPreview={factory.previewChain}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />

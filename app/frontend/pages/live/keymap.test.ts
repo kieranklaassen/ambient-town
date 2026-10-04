@@ -223,6 +223,22 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN', metaKey: true }))).toBe('session.new')
   })
 
+  it("swaps an effect on Q, either way round: Live's Hot-Swap key", () => {
+    for (const computerKeys of [true, false]) {
+      expect(resolveShortcutAction(event({ key: 'q', code: 'KeyQ', computerKeys }))).toBe('device.swap')
+    }
+    expect(shortcutKeys('device.swap')).toBe('Q')
+    // Q is no note key, so nothing played is lost to it.
+    expect(isNoteKey('q')).toBe(false)
+    // The list it opens has a search field, which the letter must not land in.
+    expect(shouldPreventDefault('device.swap')).toBe(true)
+    // Typed into a field it is a letter, and under a dialog it is nothing.
+    expect(resolveShortcutAction(event({ key: 'q', code: 'KeyQ', typing: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'q', code: 'KeyQ', overlayOpen: true }))).toBeNull()
+    // Quit stays the browser's and the desktop app's.
+    expect(resolveShortcutAction(event({ key: 'q', code: 'KeyQ', metaKey: true }))).toBeNull()
+  })
+
   it('takes B for draw mode whatever the computer keyboard does', () => {
     for (const computerKeys of [true, false]) {
       expect(resolveShortcutAction(event({ key: 'b', code: 'KeyB', computerKeys }))).toBe('tool.drawMode')
@@ -728,6 +744,7 @@ describe('SHORTCUT_HELP', () => {
       'nudge.left',
       'nudge.right',
       'mixer.solo',
+      'device.swap',
       'history.undo',
       'history.redo',
       'session.new',

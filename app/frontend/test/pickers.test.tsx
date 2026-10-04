@@ -9,7 +9,7 @@
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -22,7 +22,8 @@ import { standInFor } from '@/agent/testing-engine'
 import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from '@/pages/live/device-strip'
-import EffectChain, { CHANNEL_FITS } from '@/pages/live/effect-picker'
+import { EFFECT_DRAG_MIME, type EffectDragPayload } from '@/pages/live/effect-drag'
+import EffectChain, { CHANNEL_FITS, pressSwapCell } from '@/pages/live/effect-picker'
 import type { EffectPreview } from '@/pages/live/effect-presets'
 import type { PresetPreview } from '@/pages/live/instrument-picker'
 import InstrumentRack from '@/pages/live/instrument-rack'
@@ -559,6 +560,387 @@ describe('The Add effect picker', () => {
   })
 })
 
+// The swap cell and what is dragged in ------------------------------------------------
+
+/** The Keys chain with these effects on it, in this order. */
+async function keysWith(...ids: string[]) {
+  const made = await withEffects()
+  for (const deviceId of ids) await made.live.addEffect('instrument', { deviceId })
+  return made
+}
+
+const keysChain = (live: LiveEngine) => live.synth.strip.inserts.map((device) => device.id)
+const swapCell = (index: number, chain = 'instrument') =>
+  screen.getByTestId(`${chain}-chain-swap-${index}`) as HTMLButtonElement
+
+describe('The swap cell on an effect', () => {
+  it('stands among each effect\'s tools, and opens the list aimed at that effect', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const cell = swapCell(0)
+    expect(cell.getAttribute('aria-label')).toBe('Swap Repeat for another effect')
+    expect(cell.getAttribute('title')).toBe('Swap Repeat for another effect (Q)')
+    expect(swapCell(1).getAttribute('aria-label')).toBe('Swap Fuzz for another effect')
+    // Among the tools of its plate, in front of the cell that takes the effect off.
+    expect(cell.closest('.lm-plate__tools')).not.toBeNull()
+    expect(findInfo(cell)?.entry.title).toBe('Swap effect')
+    expect(findInfo(cell)?.entry.text).toContain('takes its place in the Keys chain')
+    expect(findInfo(cell)?.entry.text).toContain('Q')
+
+    fireEvent.click(cell)
+    expect(cell.getAttribute('aria-expanded')).toBe('true')
+    expect(swapCell(1).getAttribute('aria-expanded')).toBe('false')
+    // The Add effect cell is not what opened it.
+    expect(screen.getByTestId('instrument-chain-add').getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('dialog', { name: 'Swap Repeat for another effect' })).toBeTruthy()
+    expect(document.activeElement).toBe(search())
+    type(search(), 'qwert')
+    expect(screen.getByTestId('pick-action').textContent).toBe('Swap in for Repeat')
+    expect(findInfo(screen.getByTestId('pick-action'))?.entry.text).toContain('in the place of Repeat')
+    // One place, so nothing to keep the list open for: no line about Shift and Return.
+    expect(screen.getByTestId('pick-detail').textContent).not.toContain('keeps this open')
+  })
+
+  it('puts the picked effect in that place on Return, and one undo brings the old one back as it was', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    // A knob turned, as the kit writes it: into the piece.
+    await act(async () => {
+      live.arbiter.apply({
+        type: 'device.setParams',
+        device: live.arbiter.deviceIdFor(live.synth.strip.inserts[0])!,
+        params: { amount: 0.9 },
+      })
+      await live.whenRendered()
+    })
+    expect(live.synth.strip.inserts[0].getParam('amount')).toBe(0.9)
+    fireEvent.click(swapCell(0))
+    type(search(), 'qwert')
+    await press(search(), 'Enter')
+    expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
+    await waitFor(() => expect(keysChain(live)).toEqual(['qwert', 'fuzz']))
+    const saved = () =>
+      live.document.score.tracks.find((track) => track.id === 'synth')!.strip.inserts.map((device) => device.deviceId)
+    expect(saved()).toEqual(['qwert', 'fuzz'])
+    // The cell of the effect now there is not lit: the list is closed.
+    expect(swapCell(0).getAttribute('aria-label')).toBe('Swap Qwert for another effect')
+    expect(swapCell(0).getAttribute('aria-expanded')).toBe('false')
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
+    expect(live.synth.strip.inserts[0].getParam('amount')).toBe(0.9)
+  })
+
+  it('swaps in on a preset picked for it, by the action or a double-click', async () => {
+    const { live } = await keysWith('fuzz', 'qwert')
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(swapCell(1))
+    type(search(), 'repeat')
+    fireEvent.click(screen.getByTestId('pick-preset-dub'))
+    expect(screen.getByTestId('pick-action').textContent).toBe('Swap in on Dub for Qwert')
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('pick-action'))
+    })
+    await waitFor(() => expect(keysChain(live)).toEqual(['fuzz', 'repeat']))
+    expect(live.synth.strip.inserts[1].getParam('amount')).toBe(0.8)
+    // A double-click on a row swaps it in as it starts.
+    fireEvent.click(swapCell(0))
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByTestId('pick-row-qwert'))
+    })
+    await waitFor(() => expect(keysChain(live)).toEqual(['qwert', 'repeat']))
+    expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
+  })
+
+  it('leaves the effect where it is on Escape, on a press outside and on a second press of the cell', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const cell = swapCell(1)
+    fireEvent.click(cell)
+    await press(search(), 'Escape')
+    expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
+    expect(cell.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(cell)
+    fireEvent.click(cell)
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
+    fireEvent.click(cell)
+    expect(cell.getAttribute('title')).toBe('Leave Fuzz where it is')
+    fireEvent.click(cell)
+    expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
+    // From one effect's list to another's, with no close between: the list is aimed at the second.
+    fireEvent.click(swapCell(0))
+    fireEvent.click(swapCell(1))
+    expect(screen.getByRole('dialog', { name: 'Swap Fuzz for another effect' })).toBeTruthy()
+    expect(swapCell(0).getAttribute('aria-expanded')).toBe('false')
+    await press(search(), 'Escape')
+    expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
+    expect(live.document.canUndo).toBe(true)
+    // Nothing but the two adds is in the history.
+    live.document.undo()
+    live.document.undo()
+    expect(live.document.canUndo).toBe(false)
+  })
+
+  it('hangs the list off the effect a second swap is aimed at', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    // A page wide enough for the list to stand over either cell, and the two cells apart on it.
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1440 })
+    const at = (cell: HTMLElement, left: number) => {
+      cell.getBoundingClientRect = () => ({ left, right: left + 20, top: 700, bottom: 720, width: 20, height: 20 }) as DOMRect
+    }
+    at(swapCell(0), 300)
+    at(swapCell(1), 700)
+    try {
+      const panel = () => screen.getByTestId('instrument-chain-add-panel')
+      fireEvent.click(swapCell(0))
+      const first = panel().style.left
+      fireEvent.click(swapCell(1))
+      expect(screen.getByRole('dialog', { name: 'Swap Fuzz for another effect' })).toBeTruthy()
+      // The list is over the effect it will write over, 400 pixels on.
+      expect(parseFloat(panel().style.left) - parseFloat(first)).toBe(400)
+      // And back, with the key or the cell.
+      fireEvent.click(swapCell(0))
+      expect(panel().style.left).toBe(first)
+    } finally {
+      delete (document.documentElement as { clientWidth?: number }).clientWidth
+    }
+  })
+
+  it('closes when the effect it is aimed at leaves the chain', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(swapCell(1))
+    expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(keysChain(live)).toEqual(['repeat'])
+    await waitFor(() => expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull())
+  })
+
+  it('goes with the key to the effect the focus is in, else to the last, and not to the master\'s limiter', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    const { unmount } = render(<Chain live={live} channel="instrument" />)
+    await act(async () => {
+      expect(pressSwapCell()).toBe(true)
+    })
+    expect(screen.getByRole('dialog', { name: 'Swap Fuzz for another effect' })).toBeTruthy()
+    await press(search(), 'Escape')
+    // With the focus on a control of the first effect, the key is for that one.
+    const first = screen.getByTestId('instrument-chain-item-0')
+    const knob = first.querySelector<HTMLElement>('[tabindex="0"], button, input')!
+    knob.focus()
+    expect(first.contains(document.activeElement)).toBe(true)
+    await act(async () => {
+      pressSwapCell()
+    })
+    expect(screen.getByRole('dialog', { name: 'Swap Repeat for another effect' })).toBeTruthy()
+    unmount()
+
+    // On the master the limiter is last, and the key takes the effect in front of it.
+    await act(async () => {
+      await live.addEffect('master', { deviceId: 'qwert' })
+    })
+    render(<Chain live={live} channel="master" />)
+    const ids = live.engine.master.inserts.slice(MASTER_PINNED_INSERTS).map((device) => device.id)
+    expect(ids).toEqual(['qwert', MASTER_LIMITER])
+    expect(swapCell(1, 'master').dataset.effectSwap).toBe('limiter')
+    await act(async () => {
+      pressSwapCell()
+    })
+    expect(screen.getByRole('dialog', { name: 'Swap Qwert for another effect' })).toBeTruthy()
+    await press(search(), 'Escape')
+    // Its own cell still swaps the limiter, for whoever means to.
+    fireEvent.click(swapCell(1, 'master'))
+    expect(screen.getByRole('dialog', { name: 'Swap Ambient Limiter for another effect' })).toBeTruthy()
+  })
+
+  it('does nothing on the key where no chain with an effect shows', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    expect(pressSwapCell()).toBe(false)
+    expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
+  })
+
+  it('describes every control of the chain and of the list it opens', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    const { container } = render(<Chain live={live} channel="instrument" />)
+    expect(undescribedControls(container)).toEqual([])
+    fireEvent.click(swapCell(0))
+    type(search(), 'repeat')
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+})
+
+/** What a drag out of the browser's Effects tab carries, as the page reads it while the drag is over it and when it is let go. */
+function carrying(payload: EffectDragPayload | null, type = EFFECT_DRAG_MIME) {
+  return {
+    types: [type, 'text/plain'],
+    getData: (asked: string) => (asked === type && payload ? JSON.stringify(payload) : asked === 'text/plain' ? 'x' : ''),
+    dropEffect: 'none',
+  }
+}
+
+/** A drag event at a point over an element: jsdom has no DragEvent, so the point is put on the event by hand. */
+function drag(
+  kind: 'dragOver' | 'dragLeave' | 'drop',
+  target: Element,
+  dataTransfer: ReturnType<typeof carrying>,
+  clientX = 0,
+  relatedTarget: Element | null = null,
+) {
+  const event = createEvent[kind](target, { dataTransfer })
+  Object.defineProperty(event, 'clientX', { value: clientX })
+  Object.defineProperty(event, 'relatedTarget', { value: relatedTarget })
+  let let_through = true
+  act(() => {
+    let_through = fireEvent(target, event)
+  })
+  // False when the page took the event: a chain that takes a drag says so by preventing its default.
+  return !let_through
+}
+
+/** jsdom lays nothing out: each effect of the chain is given 100 px in a row from the chain's left edge. */
+function layOutChain(chain: string) {
+  const items = [...screen.getByTestId(`${chain}-chain`).querySelectorAll<HTMLElement>('.lm-chain__item')]
+  items.forEach((item, index) => {
+    item.getBoundingClientRect = () =>
+      ({ left: index * 100, right: (index + 1) * 100, top: 0, bottom: 40, width: 100, height: 40 }) as DOMRect
+  })
+  return items
+}
+
+describe('An effect dragged onto a chain', () => {
+  it('marks the gap it is over and lands there, as one step undo takes back', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const [first, second] = layOutChain('instrument')
+    const zone = screen.getByTestId('instrument-chain-zone')
+    const carried = carrying({ deviceId: 'qwert', name: 'Qwert' })
+    expect(screen.queryByTestId('instrument-chain-marker')).toBeNull()
+    // Past the middle of the first effect: the gap between the two.
+    expect(drag('dragOver', first, carried, 60)).toBe(true)
+    expect(carried.dropEffect).toBe('copy')
+    expect(zone.dataset.receiving).toBe('true')
+    expect(screen.getByTestId('instrument-chain-marker').style.left).toBe('100px')
+    // Short of it: in front of the first.
+    drag('dragOver', first, carried, 40)
+    expect(screen.getByTestId('instrument-chain-marker').style.left).toBe('0px')
+    drag('dragOver', second, carried, 110)
+    expect(drag('drop', second, carried, 110)).toBe(true)
+    expect(screen.queryByTestId('instrument-chain-marker')).toBeNull()
+    expect(zone.dataset.receiving).toBeUndefined()
+    await waitFor(() => expect(keysChain(live)).toEqual(['repeat', 'qwert', 'fuzz']))
+    // It is what was added last, for the Recent chip of the lists.
+    expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(['device:qwert'])
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
+  })
+
+  it('lands on the preset its row was, or on the knob values it carries', async () => {
+    const { live } = await keysWith('fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const [only] = layOutChain('instrument')
+    drag('drop', only, carrying({ deviceId: 'repeat', preset: 'Dub', name: 'Dub' }), 10)
+    await waitFor(() => expect(keysChain(live)).toEqual(['repeat', 'fuzz']))
+    expect(live.synth.strip.inserts[0].getParam('amount')).toBe(0.8)
+    layOutChain('instrument')
+    drag('drop', screen.getByTestId('instrument-chain-item-1'), carrying({ deviceId: 'qwert', params: { amount: 0.3 }, name: 'Mine' }), 190)
+    await waitFor(() => expect(keysChain(live)).toEqual(['repeat', 'fuzz', 'qwert']))
+    expect(live.synth.strip.inserts[2].getParam('amount')).toBe(0.3)
+  })
+
+  it('lights the Add effect cell, which takes it at the end, and takes it anywhere on an empty chain', async () => {
+    const { live } = await keysWith('repeat')
+    const { unmount } = render(<Chain live={live} channel="instrument" />)
+    layOutChain('instrument')
+    const block = screen.getByTestId('instrument-chain-add-block')
+    const carried = carrying({ deviceId: 'fuzz', name: 'Fuzz' })
+    expect(drag('dragOver', screen.getByTestId('instrument-chain-add'), carried, 5)).toBe(true)
+    expect(block.dataset.receiving).toBe('true')
+    // The cell says where it lands: no marker in the chain.
+    expect(screen.queryByTestId('instrument-chain-marker')).toBeNull()
+    drag('drop', screen.getByTestId('instrument-chain-add'), carried, 5)
+    expect(block.dataset.receiving).toBeUndefined()
+    await waitFor(() => expect(keysChain(live)).toEqual(['repeat', 'fuzz']))
+    unmount()
+
+    render(<Chain live={live} channel="input" />)
+    const empty = screen.getByTestId('input-chain-zone')
+    expect(drag('dragOver', screen.getByTestId('input-chain'), carried, 0)).toBe(true)
+    expect(screen.getByTestId('input-chain-add-block').dataset.receiving).toBe('true')
+    drag('drop', screen.getByTestId('input-chain'), carried, 0)
+    await waitFor(() => expect(live.input.strip.inserts.map((device) => device.id)).toEqual(['fuzz']))
+    expect(empty.dataset.receiving).toBeUndefined()
+  })
+
+  it('lands in front of the master\'s limiter when let go after it', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="master" />)
+    const [limiter] = layOutChain('master')
+    const carried = carrying({ deviceId: 'qwert', name: 'Qwert' })
+    // Past the limiter's middle would be after it: the marker stays in front.
+    drag('dragOver', limiter, carried, 90)
+    expect(screen.getByTestId('master-chain-marker').style.left).toBe('0px')
+    drag('drop', limiter, carried, 90)
+    const shown = () => live.engine.master.inserts.slice(MASTER_PINNED_INSERTS).map((device) => device.id)
+    await waitFor(() => expect(shown()).toEqual(['qwert', MASTER_LIMITER]))
+  })
+
+  it('takes nothing that is not an effect of its list, and lets other drags pass', async () => {
+    const { live, ctx } = await keysWith('repeat')
+    registerFake(live, ctx, 'pad', 'Pad', 'instrument')
+    render(<Chain live={live} channel="instrument" />)
+    const [only] = layOutChain('instrument')
+    const zone = screen.getByTestId('instrument-chain-zone')
+    // A sample on its way to the field is not for the chain: no marker, and the event is left alone.
+    const sample = carrying(null, 'application/x-ambient-sample')
+    expect(drag('dragOver', only, sample, 60)).toBe(false)
+    expect(zone.dataset.receiving).toBeUndefined()
+    expect(drag('drop', only, sample, 60)).toBe(false)
+    // An instrument, a device the registry does not know, and text that is no effect land nowhere.
+    drag('drop', only, carrying({ deviceId: 'pad', name: 'Pad' }), 60)
+    drag('drop', only, carrying({ deviceId: 'no-such-thing', name: 'Nothing' }), 60)
+    drag('drop', only, carrying(null), 60)
+    await act(async () => {
+      await live.whenRendered()
+    })
+    expect(keysChain(live)).toEqual(['repeat'])
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
+  })
+
+  it('lets the place go when the drag leaves the chain or is called off', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const [first, second] = layOutChain('instrument')
+    const zone = screen.getByTestId('instrument-chain-zone')
+    const carried = carrying({ deviceId: 'qwert', name: 'Qwert' })
+    drag('dragOver', first, carried, 60)
+    // From one effect of the chain to the next is no leave.
+    drag('dragLeave', first, carried, 100, second)
+    expect(zone.dataset.receiving).toBe('true')
+    drag('dragLeave', second, carried, 300, document.body)
+    expect(zone.dataset.receiving).toBeUndefined()
+    expect(screen.queryByTestId('instrument-chain-marker')).toBeNull()
+    // Escape during the drag sends no leave: the drag's end anywhere clears the place.
+    drag('dragOver', first, carried, 60)
+    expect(zone.dataset.receiving).toBe('true')
+    act(() => {
+      window.dispatchEvent(new Event('dragend'))
+    })
+    expect(zone.dataset.receiving).toBeUndefined()
+    expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
+  })
+})
+
 // The instrument and preset picker -------------------------------------------------
 
 const PAD_PRESETS = { Soft: { amount: 0.2 }, Loud: { amount: 0.9 }, Quux: { amount: 0.6 } }
@@ -729,6 +1111,29 @@ describe('Adding an effect on one of its presets', () => {
     fireEvent.click(screen.getByTestId('input-chain-add'))
     fireEvent.click(screen.getByTestId('pick-row-repeat'))
     expect(screen.queryByTestId('pick-preset-play')).toBeNull()
+  })
+
+  it('adds the effect on the preset being heard when return is pressed on its play cell', async () => {
+    const { live, ctx } = await withEffects()
+    registerFake(live, ctx, 'tape-echo', 'Tape Echo', 'delay', { presets: { Slap: { amount: 0.2 } } })
+    const preview: EffectPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    render(<Chain live={live} channel="input" preview={preview} />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    fireEvent.click(screen.getByTestId('pick-row-tape-echo'))
+    fireEvent.click(screen.getByTestId('pick-preset-slap'))
+    const play = screen.getByTestId('pick-preset-play')
+    // A press with the mouse leaves the focus on the cell.
+    play.focus()
+    fireEvent.click(play)
+    expect(preview.play).toHaveBeenCalledTimes(1)
+    // Return is the picker's there, not a second press of the cell.
+    await act(async () => {
+      expect(fireEvent.keyDown(play, { key: 'Enter' })).toBe(false)
+    })
+    expect(preview.play).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(mic(live).map((d) => d.id)).toEqual(['tape-echo']))
+    expect(mic(live)[0].getParam('amount')).toBeCloseTo(0.2)
+    expect(screen.queryByTestId('input-chain-add-panel')).toBeNull()
   })
 })
 
@@ -914,6 +1319,39 @@ describe('The preset cell on an effect', () => {
       fireEvent.doubleClick(screen.getByTestId(`${cell}-row-slap`))
     })
     expect(preview.stop).toHaveBeenCalledTimes(2)
+  })
+
+  it('puts the cursor on the preset whose play cell is pressed, and return there loads what is heard', async () => {
+    const preview: EffectPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    const { live } = await withEffectOnMic(preview, 'tape-echo')
+    const cell = 'input-chain-device-0-presets'
+    fireEvent.click(screen.getByTestId(`${cell}-name`))
+    expect(screen.getByTestId(`${cell}-row-dub`).getAttribute('aria-selected')).toBe('false')
+    const play = screen.getByTestId(`${cell}-play-dub`)
+    play.focus()
+    fireEvent.click(play)
+    expect(screen.getByTestId(`${cell}-row-dub`).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId(`${cell}-action`).textContent).toBe('Load Dub')
+    expect(amountOf(live)).toBeCloseTo(0.5)
+    // Return on the cell is the list's: it loads, and does not press the cell a second time.
+    vi.mocked(preview.stop).mockClear()
+    await act(async () => {
+      expect(fireEvent.keyDown(play, { key: 'Enter' })).toBe(false)
+    })
+    await waitFor(() => expect(amountOf(live)).toBeCloseTo(0.8))
+    expect(preview.play).toHaveBeenCalledTimes(1)
+    expect(preview.stop).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId(`${cell}-picker`)).toBeNull()
+    expect(label()).toBe('Dub')
+  })
+
+  it('leaves return on a star or a chip of the list to that cell', async () => {
+    const { live } = await withEffectOnMic()
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    expect(fireEvent.keyDown(screen.getByTestId(`${CELL}-star-dub`), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(screen.getByTestId(`${CELL}-filter-starred`), { key: 'Enter' })).toBe(true)
+    expect(amountOf(live)).toBeCloseTo(0.5)
+    expect(screen.getByTestId(`${CELL}-picker`)).toBeTruthy()
   })
 
   it('has no play cells where there is no preview, or for an effect a preview cannot render', async () => {
@@ -1191,6 +1629,26 @@ describe('The instrument and preset picker', () => {
     expect(screen.getByTestId('preset-play-pad-loud').getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(screen.getByTestId('preset-play-pad-loud'))
     expect(preview.stop).toHaveBeenCalled()
+  })
+
+  it('puts the cursor on the preset whose play cell is pressed, and return there loads what is heard', async () => {
+    const { live } = await withInstruments()
+    const preview: PresetPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    render(<Keys live={live} preview={preview} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    const play = screen.getByTestId('preset-play-pad-loud')
+    play.focus()
+    fireEvent.click(play)
+    expect(screen.getByTestId('preset-row-pad-loud').getAttribute('aria-selected')).toBe('true')
+    expect(amount(live)).toBeCloseTo(0.5)
+    await act(async () => {
+      expect(fireEvent.keyDown(play, { key: 'Enter' })).toBe(false)
+    })
+    // The preset is on, the preview is stopped and the panel is closed; the cell was not pressed again.
+    await waitFor(() => expect(amount(live)).toBeCloseTo(0.9))
+    expect(preview.play).toHaveBeenCalledTimes(1)
+    expect(preview.stop).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('sound-picker')).toBeNull()
   })
 
   it('stops the preview when an instrument or a preset is loaded', async () => {
