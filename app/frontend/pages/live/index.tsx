@@ -2463,6 +2463,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     sketchFill.drop(sketches.snapshot.open.map((sketch) => sketch.id))
     // And so was what was played and not kept: the ghosts go, and a Keep that waits keeps nothing.
     keep.clear()
+    // A recording is over by now, and its last layer may still be on its way to the field: it is not laid on this one.
+    recording.clear()
     // The hand's last throw was onto the piece that is leaving. Undo steps are numbered from the start again
     // in the new one, so Scatter would take a step of this piece for that throw and take it back.
     lastThrowRef.current = null

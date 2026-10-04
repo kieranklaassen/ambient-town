@@ -136,6 +136,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
   const passesRef = useRef(new Map<number, RecordingStroke>())
   // The takes this recording has laid down so far: the layers a fade lowers.
   const layersRef = useRef(new Set<number>())
+  // Counts the sessions this page has held: a layer recorded in one does not land in the next.
+  const sessionRef = useRef(0)
 
   const move = useCallback((next: RecordingState) => {
     stateRef.current = next
@@ -236,6 +238,9 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         return
       }
       const { sampleId, name } = stroke
+      // The recording is over while its last layer is still on its way here, so New and Open go through then.
+      const session = sessionRef.current
+      const left = () => sessionRef.current !== session
       // A layer a tempo change moved lands on another stretch of the loop than
       // the one its stroke was drawn on: its line is found again there, so it
       // does not share one with a stroke it now overlaps.
@@ -261,6 +266,12 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         // The engine holds the take as it is stored: see Keep, which says why.
         const kept = compactTake(audio)
         const loaded = await engine.adoptSample(sampleId, kept)
+        if (left()) {
+          // No take is made for the session that left, as Keep makes none, and nothing is laid on the one that came.
+          bridge?.stop()
+          optionsRef.current.takeIds.current.delete(sampleId)
+          return
+        }
         made = true
         onTake(
           {
@@ -297,6 +308,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
             layer.durationSec,
             takePlace(region, arrangement.snapshot.depth),
           )
+        }
+        if (left()) {
+          // The take is made, and listed: its stroke was for the session that left.
+          bridge?.stop()
+          return
         }
         // One step: the new layer on the field, and the ones under it a little further off.
         const fade = layerFadeOps(arrangement, layersRef.current, optionsRef.current.layerFadeDb())
@@ -418,6 +434,14 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     }
   }, [clearError, fail, move])
 
+  /**
+   * The session was replaced (New, or a saved one opened): a layer still on
+   * its way to the field belonged to the one that left, and is not laid.
+   */
+  const clear = useCallback(() => {
+    sessionRef.current += 1
+  }, [])
+
   /** Ends the take here. The loop plays on, with the take in it. */
   const stop = useCallback(async () => {
     if (stateRef.current !== 'recording') return
@@ -439,7 +463,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     [],
   )
 
-  return { state, strokes, error, fault, toggle, start, stop, clearError, clearInputFault }
+  return { state, strokes, error, fault, toggle, start, stop, clear, clearError, clearInputFault }
 }
 
 export type LiveRecording = ReturnType<typeof useLiveRecording>
