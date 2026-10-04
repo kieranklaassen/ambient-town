@@ -68,12 +68,23 @@ export function useTakes(named: readonly number[] = []) {
     return storeRef.current
   }, [])
 
-  /** Reads the stored takes into what this tab knows of them: their numbers, and what the list shows. */
+  /**
+   * Reads the stored takes into what this tab knows of them: their numbers, and
+   * what the list shows. `again` is a read after the first, back at this tab. A
+   * number held here with nothing behind it (the piece names a take whose audio
+   * is not here) that is in the store by then was given out by another tab,
+   * which could not know it was held: that is the other tab's recording, not
+   * what the piece names, and it is not taken in.
+   */
   const read = useCallback(
-    (): Promise<void> =>
+    (again = false): Promise<void> =>
       store()
         .then(async (opened) => {
-          const listed = (await opened.list()).filter((take) => !deletedRef.current.has(take.id))
+          const listed = (await opened.list()).filter(
+            (take) =>
+              !deletedRef.current.has(take.id) &&
+              !(again && idsRef.current.has(take.id) && !summariesRef.current.has(take.id)),
+          )
           for (const take of listed) {
             idsRef.current.add(take.id)
             // A take recorded while the list was being read is already here.
@@ -108,7 +119,7 @@ export function useTakes(named: readonly number[] = []) {
   useEffect(() => {
     const look = () => {
       if (document.visibilityState === 'hidden') return
-      listedRef.current = (listedRef.current ?? Promise.resolve()).then(read)
+      listedRef.current = ready().then(() => read(true))
     }
     window.addEventListener('focus', look)
     document.addEventListener('visibilitychange', look)
@@ -116,7 +127,7 @@ export function useTakes(named: readonly number[] = []) {
       window.removeEventListener('focus', look)
       document.removeEventListener('visibilitychange', look)
     }
-  }, [read])
+  }, [read, ready])
 
   // A take that is named here is in use even with nothing behind it (a session
   // opened without its audio, a made sound whose take is gone). The store does
@@ -126,9 +137,18 @@ export function useTakes(named: readonly number[] = []) {
     for (const id of named) idsRef.current.add(id)
   }, [named])
 
+  /**
+   * The audio of a take this tab knows. A number that is only held here has
+   * none, whatever another tab has since kept under it: what names it stays silent.
+   */
   const audio = useCallback(
-    async (id: number): Promise<PlanarAudio | null> => unkeptRef.current.get(id) ?? (await store()).audio(id),
-    [store],
+    async (id: number): Promise<PlanarAudio | null> => {
+      const unkept = unkeptRef.current.get(id)
+      if (unkept) return unkept
+      await ready()
+      return summariesRef.current.has(id) ? (await store()).audio(id) : null
+    },
+    [ready, store],
   )
 
   /** Lists a take at once and writes it to the store behind that. */

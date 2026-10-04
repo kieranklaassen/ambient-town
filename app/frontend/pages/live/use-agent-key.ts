@@ -75,12 +75,17 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent, 
   const [note, setNote] = useState<string | null>(null)
   // Counts the asks: an answer that comes back after a later one was asked is stale.
   const asks = useRef(0)
+  // Counts the changes of who is signed in: what an answer asked before one says of an
+  // account is about the last person, and is not held for the next to be shown as theirs.
+  const person = useRef({ signedIn, changes: 0 })
+  if (person.current.signedIn !== signedIn) person.current = { signedIn, changes: person.current.changes + 1 }
 
   // `quiet` is for what nobody pressed: it leaves the line under the switch as it is, whatever comes of it.
   const ask = useCallback(
     (request: (agent: DesktopAgent) => Promise<AgentKeyAnswer | null>, quiet = false): Promise<void> => {
       if (!agent) return Promise.resolve()
       const mine = ++asks.current
+      const whose = person.current.changes
       setBusy(true)
       if (!quiet) setNote(null)
       return request(agent)
@@ -88,7 +93,7 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent, 
           (answer) => {
             if (mine !== asks.current || !answer) return
             const { refused, failed, accountFailed, ...next } = answer
-            setStatus(next)
+            setStatus(whose === person.current.changes || !next.account ? next : { ...next, account: null })
             if (!quiet) setNote(refusalNote({ refused, failed, accountFailed }))
           },
           () => {

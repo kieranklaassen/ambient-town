@@ -169,6 +169,37 @@ describe('useAgentKey', () => {
     expect(result.current.key?.status?.account ?? null).toBeNull()
   })
 
+  it('drops what an answer asked for the last person says of their account, when it comes after they signed out', async () => {
+    const { agent, key, answers } = shell(FOUND)
+    const theirs = { ...FOUND, account: { kept: true, hint: '…0009' } }
+    answers.set('account', theirs)
+    const { result, rerender } = renderHook(({ signedIn }) => useAgentKey(() => agent, signedIn), {
+      initialProps: { signedIn: true },
+    })
+    await waitFor(() => expect(result.current.key?.status?.account).toEqual({ kept: true, hint: '…0009' }))
+    await waitFor(() => expect(result.current.key?.busy).toBe(false))
+
+    // Look again is pressed, and the shell is still looking when they sign out.
+    let answer: (answer: AgentKeyAnswer) => void = () => {}
+    key.mockImplementationOnce(() => new Promise<AgentKeyAnswer>((resolve) => (answer = resolve)))
+    let pressed = Promise.resolve()
+    act(() => void (pressed = result.current.key!.lookAgain()))
+    rerender({ signedIn: false })
+    await act(async () => {
+      answer({ ...theirs, hint: '…0002' })
+      await pressed
+    })
+    // What the shell said of its own key holds; what it said of that account does not.
+    expect(result.current.key?.status?.hint).toBe('…0002')
+    expect(result.current.key?.busy).toBe(false)
+
+    // Someone else signs in, and their account's server takes its time to say what it keeps.
+    key.mockImplementation(() => new Promise(() => {}))
+    rerender({ signedIn: true })
+    expect(key).toHaveBeenLastCalledWith('account')
+    expect(result.current.key?.status?.account ?? null).toBeNull()
+  })
+
   it('leaves the line of the last press alone when the account could not be asked', async () => {
     const { agent, key, answers } = shell()
     answers.set('clipboard', { ...NONE, refused: 'nothing' })
