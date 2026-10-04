@@ -533,7 +533,7 @@ export default function PerformDeck({
                         }}
                       />
                       {cell.kind && <SoundIcon kind={cell.kind} className="shrink-0" />}
-                      <span className="min-w-0 flex-1 truncate">{cell.name}</span>
+                      <span className="al-pad__name min-w-0 flex-1">{cell.name}</span>
                       <span className="al-pad__sub">{cell.word}</span>
                     </button>
                   )
@@ -595,7 +595,7 @@ export default function PerformDeck({
                   >
                     <span className="al-pad__top">
                       {look.kind && <SoundIcon kind={look.kind} className="shrink-0" />}
-                      <span className="truncate">{cue.name}</span>
+                      <span className="al-pad__name min-w-0">{cue.name}</span>
                     </span>
                   </button>
                   {editing && (
@@ -969,7 +969,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
                   style={{ color: sound.colour === null ? 'var(--lm-muted)' : `var(--lm-brush-${sound.colour})` }}
                 />
                 {sound.kind && <SoundIcon kind={sound.kind} className="shrink-0" />}
-                <span className="min-w-0 flex-1 truncate">{sound.name}</span>
+                <span className="al-pad__name min-w-0 flex-1">{sound.name}</span>
                 <span className="al-pad__sub">{{ in: 'In', out: 'Out', leaves: 'Leaves' }[stand]}</span>
               </button>
             )

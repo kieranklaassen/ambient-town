@@ -3353,13 +3353,13 @@
 }
 
 /*
-  One row with little to spare (an iPad on its side, a small window): a name
-  that does not fit on one line has two, as on a narrow screen, so it is read
-  whole where one line showed nine letters of it. Under 1100 px the cells
+  Under 1340 px (an iPad either way up, a small window) a name that does not
+  fit on one line has two, so it is read whole where one line showed nine
+  letters of it on an iPad on its side. Under 1100 px the cells
   with a word give the slots what they have over their word, and the sounds
   ask for what keeps the row whole down to 1000 px (564 and 436).
 */
-@container hand (1000px <= width < 1340px) {
+@container hand (width < 1340px) {
   .al-hand__sound {
     gap: 1px;
   }
@@ -3413,24 +3413,54 @@
   flex: 1 1 26px;
 }
 
-/* On a narrow screen Play and Any give way to the slots, and a slot has room for an icon and two short lines of its name. */
+/* On a narrow screen Play and Any give way to the slots, and a slot has room for an icon and three short lines of its name. */
 .al-hand[data-compact] .al-hand__square {
   flex-basis: 30px;
 }
 
 .al-hand[data-compact] .al-hand__sound {
-  gap: 2px;
+  gap: 1px;
   padding: 0 2px;
+}
+
+/* The icon's row is no taller than the icon, so a name of three words has its three lines in the cell's 36 px. */
+.al-hand[data-compact] .al-hand__kind {
+  block-size: 8px;
+  line-height: 8px;
 }
 
 .al-hand[data-compact] .al-hand__name {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
+  /* Room under the last line for a letter's tail, taken from no one. */
+  margin-block-end: -2px;
+  padding-block-end: 2px;
   font-size: 9px;
-  line-height: 10px;
+  line-height: 9px;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/*
+  A phone's slot is 45 px of name and less, and the longest word of a factory
+  name ("Vibraphone") is 45 px at 9 px: the letters are a little smaller where
+  the bar is narrower, so a word is never broken in two.
+*/
+@container hand (width < 330px) {
+  .al-hand[data-compact] .al-hand__name {
+    font-size: 8.5px;
+  }
+}
+
+@container hand (width < 300px) {
+  .al-hand[data-compact] .al-hand__sound {
+    padding-inline: 1px;
+  }
+
+  .al-hand[data-compact] .al-hand__name {
+    font-size: 8px;
+  }
 }
 
 /* What the bar has to say stands on its top edge, over the field's last row, and is never in the way of a stroke. */
@@ -3831,6 +3861,17 @@
   opacity: 0.3;
 }
 
+/* A sound's name in a pad two rows of text tall: a name that does not fit on one line has two, so it is read whole. */
+.al-pad__name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 12px;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
 .al-pad__sub {
   flex: none;
   min-block-size: 10px;
@@ -4079,6 +4120,31 @@
   }
 }
 
+/*
+  Under 1340 px the cues had 36 px for a name (an iPad on its side showed
+  "Synth horn…" and broke "Handpan" in two). The scenes scroll and the dials
+  are read by their fill, so those two give the cues their room.
+*/
+@container hand (1000px <= width < 1340px) {
+  .al-stage > .al-hand__sounds {
+    flex: 1 1 280px;
+  }
+
+  .al-stage > .al-hand__acts {
+    flex: 2.5 1 700px;
+  }
+
+  .al-stage > .al-hand__acts > .al-stage__dials {
+    flex: 2 1 204px;
+  }
+
+  /* A dial at rest has its mark in the middle: the name ends before it. */
+  .al-stage__track > .al-stage__dialname {
+    font-size: 8px;
+    letter-spacing: 0.04em;
+  }
+}
+
 .al-stage__scenes {
   overflow-x: auto;
   scrollbar-width: none;
@@ -4107,23 +4173,25 @@
 }
 
 .al-stage__none {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   flex: 1 1 0;
   align-self: center;
   min-inline-size: 0;
   margin: 0;
-  padding: 0 10px;
+  padding: 0 8px;
   overflow: hidden;
   color: var(--lm-dim);
   font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 11px;
 }
 
 .al-hand .al-stage__cues {
   flex: 5 1 380px;
 }
 
-/* A cue: its kind's icon, and its name on two short lines beside it. */
+/* A cue: its kind's icon, and its name on up to three short lines beside it. */
 .al-hand .al-stage__cue {
   flex: 1 1 60px;
   flex-direction: row;
@@ -4136,12 +4204,12 @@
 .al-stage__cue > .al-hand__name {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   min-inline-size: 0;
   font-size: 10px;
   line-height: 11px;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 /* A cue that was just asked for. */
