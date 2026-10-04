@@ -96,8 +96,19 @@ export interface StationFacts {
   /** `STATION_COMPAT` of its build. */
   compat: number
   build: string
+  /**
+   * How many times it has said something of itself to all, within its run:
+   * a `hello`, a `claim` or a `yield`. Each of those carries the count it was
+   * given, and a `here` the count of the last, so a station that hears two of
+   * them out of order keeps what the later one said.
+   */
+  rev: number
   plays: boolean
-  /** The server's time of the claim it holds, or null when it holds none. */
+  /**
+   * The server's time of the claim it holds. Null when it holds none, and
+   * when it plays and has not heard that time yet: a `hello` then takes the
+   * server's stamp on itself, as a `claim` does.
+   */
   claimedAt: number | null
   engineReady: boolean
   /** The packs it can play, by id. */
@@ -119,6 +130,9 @@ export interface Here extends StationFacts {
 /** A station that plays, to all. */
 export interface Claim {
   kind: 'claim'
+  /** Its run, and its count of what it has said of itself, as in `hello`. */
+  run: string
+  rev: number
   /** The claim time it kept from before, or null to take the server's stamp on this message. */
   claimedAt: number | null
 }
@@ -126,6 +140,9 @@ export interface Claim {
 /** A station entering control mode, to all: it gives its claim up. */
 export interface Yield {
   kind: 'yield'
+  /** Its run, and its count of what it has said of itself, as in `hello`. */
+  run: string
+  rev: number
 }
 
 /** The server, to all: the socket this message is stamped with closed. The station and the socket are the stamp's `from` and `sock`. */
