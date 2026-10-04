@@ -692,6 +692,8 @@ export function useSoundcloud({
         // Rails has all of it: the file is let go, and what happens next is Rails' to say.
         heldRef.current = null
         letGo(held.picked)
+        // A status read still on its way was asked before Rails had it all: it knows the upload before this one, or less of this one.
+        readsRef.current += 1
         show({ kind: 'publishing' }, false)
         await follow(server, transfer.uid)
       } catch (error) {
@@ -725,6 +727,8 @@ export function useSoundcloud({
     show({ kind: 'publishing' }, true)
     try {
       const again = await asking(() => server.retry(failed.uid, textRef.current, sharingRef.current))
+      // A status read still on its way is older than this: it has the upload as failed.
+      readsRef.current += 1
       remember(again)
       setSharing('private')
       show(stageOf(again), false)

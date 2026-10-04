@@ -1060,6 +1060,65 @@ describe('the latest upload, on a page that did not send it', () => {
   })
 })
 
+describe('a status that was read before the page handed an upload to the server', () => {
+  const NEXT = 'https://soundcloud.com/kieran/low-tide-2'
+
+  /** The server's status, read as it stands when asked and held back until `deliver` is called. */
+  function slowStatus(fake: Fake) {
+    const waiting: (() => void)[] = []
+    const { status } = fake.server
+    fake.server.status = async () => {
+      const answer = await status()
+      await new Promise<void>((resolve) => waiting.push(resolve))
+      return answer
+    }
+    return { deliver: () => waiting.splice(0).forEach((resolve) => resolve()) }
+  }
+
+  it('is no news of the upload: the page goes on reading its own to the end', async () => {
+    const fake = fakeServer({ latest: kept({ permalinkUrl: LINK }) })
+    const page = await setup({ fake })
+    expect(page.soundcloud.stage).toEqual({ kind: 'done' })
+
+    // The tab comes to the front, and the answer is slow: it knows only the upload before this one.
+    const slow = slowStatus(fake)
+    await doing(() => window.dispatchEvent(new Event('focus')))
+    await doing(() => page.soundcloud.upload())
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+    const { uid } = fake.created[0]
+
+    await doing(() => slow.deliver())
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+    expect(page.soundcloud.latest?.uid).toBe(uid)
+
+    fake.state.job = [{ status: 'sending' }, { status: 'done', permalinkUrl: NEXT }]
+    await run(60_000)
+    expect(page.soundcloud.stage).toEqual({ kind: 'done' })
+    expect(page.soundcloud.latest).toMatchObject({ uid, permalinkUrl: NEXT })
+  })
+
+  it('does not bring back Send again for an upload that is being sent again', async () => {
+    const error = 'SoundCloud could not be reached.'
+    const fake = fakeServer({ latest: kept({ status: 'failed', error, canRetry: true }) })
+    const page = await setup({ fake })
+    expect(page.soundcloud.canRetry).toBe(true)
+
+    const slow = slowStatus(fake)
+    await doing(() => window.dispatchEvent(new Event('focus')))
+    await doing(() => page.soundcloud.retry())
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+
+    await doing(() => slow.deliver())
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+    expect(page.soundcloud.canRetry).toBe(false)
+
+    fake.state.job = [{ status: 'done', permalinkUrl: NEXT }]
+    await run(60_000)
+    expect(page.soundcloud.stage).toEqual({ kind: 'done' })
+    expect(page.soundcloud.latest?.permalinkUrl).toBe(NEXT)
+  })
+})
+
 describe('a sign-in that lapses while the audio goes up', () => {
   it('shows the page signed out and keeps the render: signed in again, Upload carries on without rendering', async () => {
     const fake = fakeServer()
