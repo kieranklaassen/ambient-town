@@ -41,31 +41,32 @@ function variantNamed(id: unknown): number | null {
 
 /**
  * The piece as it is saved: every clip on its sound, the variant it plays in
- * its paint, and no source for a variant.
+ * its paint, and no source for a variant. A clip is left on its variant only
+ * where the piece has no source for the sound to name instead, and then the
+ * variant's source stays with it.
  */
 export function withVariantsSaved(score: Score): Score {
-  const playsVariant = score.tracks.some((track) => track.kind === 'audio' && track.clips.some((clip) => variantNamed(clip.sourceId) !== null))
-  if (!playsVariant && !score.sources.some((source) => variantNamed(source.id) !== null)) return score
-  return {
-    ...score,
-    sources: score.sources.filter((source) => variantNamed(source.id) === null),
-    tracks: score.tracks.map((track) => {
-      if (track.kind !== 'audio') return track
+  const sounds = new Set(score.sources.map((source) => source.id))
+  const tracks = score.tracks.map((track) => {
+    if (track.kind !== 'audio') return track
+    let written = false
+    const clips = track.clips.map((clip) => {
+      const variant = variantNamed(clip.sourceId)
+      const sound = variant === null ? null : variantSoundSampleId(variant)
+      if (variant === null || sound === null || !sounds.has(sampleSourceId(sound))) return clip
+      written = true
       return {
-        ...track,
-        clips: track.clips.map((clip) => {
-          const variant = variantNamed(clip.sourceId)
-          const sound = variant === null ? null : variantSoundSampleId(variant)
-          if (variant === null || sound === null) return clip
-          return {
-            ...clip,
-            sourceId: sampleSourceId(sound),
-            meta: { ...clip.meta, paint: { ...paintOf(clip), [PAINT_VARIANT]: sampleSourceId(variant) } },
-          }
-        }),
+        ...clip,
+        sourceId: sampleSourceId(sound),
+        meta: { ...clip.meta, paint: { ...paintOf(clip), [PAINT_VARIANT]: sampleSourceId(variant) } },
       }
-    }),
-  }
+    })
+    return written ? { ...track, clips } : track
+  })
+  const played = new Set(tracks.flatMap((track) => (track.kind === 'audio' ? track.clips.map((clip) => clip.sourceId) : [])))
+  const sources = score.sources.filter((source) => played.has(source.id) || variantNamed(source.id) === null)
+  const same = sources.length === score.sources.length && tracks.every((track, index) => track === score.tracks[index])
+  return same ? score : { ...score, sources, tracks }
 }
 
 /**
@@ -76,15 +77,15 @@ export function withVariantsSaved(score: Score): Score {
  * sound as listed.
  */
 export function withVariantsHeld(score: Score): Score {
-  let changed = false
   const sources: ScoreSource[] = [...score.sources]
   const known = new Set(sources.map((source) => source.id))
   const tracks = score.tracks.map((track) => {
     if (track.kind !== 'audio') return track
+    let read = false
     const clips = track.clips.map((clip) => {
       const paint = paintOf(clip)
       if (!paint || !(PAINT_VARIANT in paint)) return clip
-      changed = true
+      read = true
       const { [PAINT_VARIANT]: named, ...rest } = paint
       const plain: Clip = { ...clip, meta: { ...clip.meta, paint: rest } }
       const sampleId = variantNamed(named)
@@ -105,7 +106,7 @@ export function withVariantsHeld(score: Score): Score {
       }
       return { ...plain, sourceId: id }
     })
-    return { ...track, clips }
+    return read ? { ...track, clips } : track
   })
-  return changed ? { ...score, sources, tracks } : score
+  return tracks.every((track, index) => track === score.tracks[index]) ? score : { ...score, sources, tracks }
 }
