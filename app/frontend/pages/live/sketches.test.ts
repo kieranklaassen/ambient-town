@@ -178,6 +178,31 @@ describe('drawnSketch', () => {
     expect(sketchShape(drawn.levels)).toBe('dips')
   })
 
+  it('draws again all that a fast pointer passes over, not only the places it is seen at', () => {
+    // Across at one height, step by step; then back in one move and across again in one move, lower.
+    const trace = traced([[2, 100], [3, 100], [4, 100], [5, 100], [6, 100]])
+    traceSketch(trace, 2, 160)
+    traceSketch(trace, 6, 160)
+    // Nothing of the first pass is left standing between the two: a level sound, where the pointer was last.
+    expect(drawnSketch(trace, span)).toEqual({ ...span, row: 8, rows: 2, levels: [] })
+  })
+
+  it('ends where the pointer came back to, not where it had been further out', () => {
+    // Out to 10 s and up to row 5, then back to 6 s and down again: the sketch ends at 6 s.
+    const trace = traced([[2, 300], [4, 260], [6, 220], [8, 180], [10, 100]])
+    traceSketch(trace, 8, 280)
+    traceSketch(trace, 6, 300)
+    const drawn = drawnSketch(trace, span)
+    // The box is around the line that is in it, and the line ends as low as the pointer did.
+    expect(drawn).toMatchObject({ ...span, row: 13, rows: 3 })
+    expect(drawn.levels).toEqual([[0, 0.33], [0.5, 1], [1, 0.33]])
+    // The same drawn the other way: out to the left past its start and back.
+    const back = traced([[10, 300], [8, 260], [6, 220], [4, 180], [2, 100]])
+    traceSketch(back, 4, 280)
+    traceSketch(back, 6, 300)
+    expect(drawnSketch(back, { startSec: 6, durationSec: 4 })).toMatchObject({ row: 13, rows: 3, levels: [[0, 0.33], [0.5, 1], [1, 0.33]] })
+  })
+
   it('keeps no more points than a level line should have', () => {
     const wobble: [number, number][] = []
     for (let step = 0; step <= 200; step += 1) wobble.push([2 + step * 0.02, 100 + 30 * Math.sin(step / 3)])
@@ -292,6 +317,26 @@ describe('sketchKind', () => {
     expect(sketchKind('warm strings', short, 120)).toBe('pad')
     // A word inside another names nothing: "notebook" is no note.
     expect(sketchKind('notebook', long, 120)).toBe('drone')
+  })
+
+  it('takes a kind named in the plural, where no word names one as it stands', () => {
+    expect(sketchKind('distant bells', long, 120)).toBe('oneshot')
+    expect(sketchKind('Two drones', short, 120)).toBe('drone')
+    expect(sketchKind('pads', short, 120)).toBe('pad')
+    // A word that names a kind as it stands has the say: wind chimes are weather, and "notes" is a phrase.
+    expect(sketchKind('wind chimes', long, 120)).toBe('texture')
+    expect(sketchKind('a few notes', long, 120)).toBe('melodic')
+    // A word that only ends in s is no plural: "glass" names nothing, and the shape decides.
+    expect(sketchKind('glass', long, 120)).toBe('drone')
+  })
+
+  it('takes no part of a word for a word, in any script', () => {
+    // "pingüino" is no ping and "détone" no tone: the shape decides.
+    expect(sketchKind('pingüino', long, 120)).toBe('drone')
+    expect(sketchKind('détone', short, 120)).toBe('oneshot')
+    expect(sketchKind('de\u0301tone', short, 120)).toBe('oneshot')
+    // Words of another language that name nothing here, numbers and marks: the shape decides, and nothing throws.
+    expect(sketchKind('雨の音 808 !!! ¿?', long, 120)).toBe('drone')
   })
 
   it('goes by the shape where the words name none', () => {
