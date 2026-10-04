@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import {
   FACTORY_CHAIN_CATEGORIES,
@@ -159,6 +159,8 @@ interface PresetBrowserProps extends PreviewModeProps {
   onDelete?: (preset: PresetPatch) => void
   /** The preset just made, by id: the list picks it. */
   reveal?: string | null
+  /** The row that makes a new preset in words: it heads the list, where what it makes is kept. */
+  make?: ReactNode
 }
 
 /** Instrument presets: the picked one loads, instrument and effects, onto the Keys channel. */
@@ -175,6 +177,7 @@ export function PresetBrowser({
   made = NONE_MADE,
   onDelete,
   reveal,
+  make,
   previewMode,
   onPreviewModeChange,
 }: PresetBrowserProps) {
@@ -230,6 +233,7 @@ export function PresetBrowser({
       made={madeRows}
       onDelete={onDelete}
       reveal={reveal}
+      head={make}
       categories={FACTORY_PRESET_CATEGORIES}
       enabled={enabled}
       canLoad={canLoad}
@@ -434,6 +438,8 @@ interface ChainBrowserProps extends PreviewModeProps {
   onDelete?: (chain: ChainPatch) => void
   /** The chain just made, by id: the list picks it. */
   reveal?: string | null
+  /** The row that makes a new chain in words: it heads the list, where what it makes is kept. */
+  make?: ReactNode
 }
 
 /** Effect chains: the picked one replaces the effects of the channel lit in the Onto bar. */
@@ -451,6 +457,7 @@ export function ChainBrowser({
   made = NONE_MADE,
   onDelete,
   reveal,
+  make,
   previewMode,
   onPreviewModeChange,
 }: ChainBrowserProps) {
@@ -488,6 +495,7 @@ export function ChainBrowser({
       made={madeRows}
       onDelete={onDelete}
       reveal={reveal}
+      head={make}
       categories={FACTORY_CHAIN_CATEGORIES}
       enabled={enabled}
       canLoad={!needsSound}

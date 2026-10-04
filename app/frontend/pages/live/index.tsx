@@ -539,6 +539,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The browser's Make row: a few words, and the agent makes a sample, an instrument preset or an effect preset.
   const [madeInWords, setMadeInWords] = useState<MadeThing | null>(null)
   const make = useMake({ agent: agent.window, mode: browserView.mode, onMade: setMadeInWords })
+  // One row, at the head of whichever list shows: it makes what that list keeps.
+  const makeRow = <MakeRow make={make} />
   // Its list picks what was made once: on another list it is let go, so coming back picks nothing.
   useEffect(() => setMadeInWords(null), [browserView.mode])
   // Sketches: sounds drawn on the field before they exist. Held beside the
@@ -4362,7 +4364,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           factorySamples={factoryItems}
           madeSamples={madeSamples}
           generate={generate.controls}
-          make={<MakeRow make={make} />}
+          make={makeRow}
           makeReady={make.unavailable === null}
           madeInUse={madeInUse}
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
@@ -4389,6 +4391,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               made={madeLibrary.presets}
               onDelete={(preset) => made.removePatch(preset.id)}
               reveal={madeInWords?.kind === 'instrument' ? String(madeInWords.id) : null}
+              make={makeRow}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />
@@ -4408,6 +4411,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               made={madeLibrary.chains}
               onDelete={(chain) => made.removePatch(chain.id)}
               reveal={madeInWords?.kind === 'effect' ? String(madeInWords.id) : null}
+              make={makeRow}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />

@@ -79,7 +79,7 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
 /** What the info view says of each source of samples, on its tab. */
 const TAB_INFO: Record<BrowserTab, string> = {
   factory: 'Lists the sounds that ship with the app, under their kind. Each is rendered in the page the first time it is used.',
-  made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from Make or its own pane, and the ones generated with the row of kinds. They are painted with, played and deleted like any other.',
+  made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with the row of kinds. They are painted with, played and deleted like any other.',
   library: 'Lists the samples uploaded to your library on the server. The row under the tabs uploads an audio file.',
   local: 'Lists audio files from a folder on this computer, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF. Open the folder again on a later visit to get them back.',
   takes: 'Lists what you recorded from the live input, newest last, kept in this browser. A take is painted with like any sample and can be saved as a WAV file.',
@@ -104,8 +104,8 @@ interface MadeWays {
 
 /** What the empty Made list says: it points only at what can be used, so not at Make while Make is held. */
 export function emptyMadeHint({ make, generate }: MadeWays): string {
-  if (make && generate) return `${EMPTY_LIST_HINTS.made} Say what you want in Make, above, or press a kind for a new sound in the key of the piece.`
-  if (make) return `${EMPTY_LIST_HINTS.made} Say what you want in Make, above.`
+  if (make && generate) return `${EMPTY_LIST_HINTS.made} Say what you want in New sound, above, or press a kind for a new sound in the key of the piece.`
+  if (make) return `${EMPTY_LIST_HINTS.made} Say what you want in New sound, above.`
   if (generate) return `${EMPTY_LIST_HINTS.made} Press a kind above for a new sound in the key of the piece.`
   return EMPTY_LIST_HINTS.made
 }
@@ -114,9 +114,9 @@ export function emptyMadeHint({ make, generate }: MadeWays): string {
 function emptyMadeInfo({ make, generate }: MadeWays): string {
   const how =
     make && generate
-      ? 'Say what you want in Make, above, such as a slow glassy pad in D, or press a kind for a new one in the key of the piece. It is listed here to paint with.'
+      ? 'Say what you want in New sound, above, such as a slow glassy pad in D, or press a kind for a new one in the key of the piece. It is listed here to paint with.'
       : make
-        ? 'Say what you want in Make, above, such as a slow glassy pad in D. It is listed here to paint with.'
+        ? 'Say what you want in New sound, above, such as a slow glassy pad in D. It is listed here to paint with.'
         : generate
           ? 'Press a kind in the row above for a new one in the key of the piece. It is listed here to paint with.'
           : 'What an agent makes is listed here to paint with.'
@@ -166,7 +166,7 @@ interface SampleBrowserProps extends PreviewModeProps {
   madeSamples?: readonly FactorySampleItem[]
   /** Left out, nothing is generated from the pane. */
   generate?: GenerateControls
-  /** The Make row: it heads the Made tab, and the preset and chain lists, where what it makes is kept. */
+  /** The Make row of the Made tab, where the sounds it makes are kept. The preset and chain lists are given theirs. */
   make?: ReactNode
   /** The Make row can be used now: the agent behind it is there. An empty Made list points at it only then. */
   makeReady?: boolean
@@ -510,7 +510,6 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           ))}
         </div>
       )}
-      {(mode === 'presets' || mode === 'chains') && make}
       {mode === 'presets' && presets}
       {mode === 'chains' && chains}
       {mode === 'effects' && effects}
