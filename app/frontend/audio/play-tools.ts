@@ -83,12 +83,24 @@ export function snapToScale(note: number, lock: ScaleLock | null): number {
 export interface NoteSink {
   noteOn(noteId: number, frequency: number, gain: number | null, share: number): void
   noteOff(noteId: number): void
+  /**
+   * What plays the notes now, where the sink can say; null while nothing
+   * does. An instrument can be swapped a moment before the router is told
+   * (`handOver`): with this it sees the swap at the next note.
+   */
+  instrument?(): unknown
 }
 
 /** A note the latch holds, and what it was played at. */
 export interface LatchedNote {
   note: number
   gain: number | null
+}
+
+/** What an instrument that left was holding and the next has yet to be given: latched notes, and the app's own. */
+interface Owed {
+  latched: Set<number>
+  started: Set<number>
 }
 
 /**
@@ -112,6 +124,10 @@ export class NoteRouter {
   private readonly pedals = new Set<string>()
   /** Notes whose keys came up under the sustain pedal, and how many presses of each it still holds. */
   private readonly sustained = new Map<number, number>()
+  /** The instrument the notes were on at the last change, as the sink names it; null before it named one. */
+  private playing: unknown = null
+  /** Set between a swap seen at a note and the hand-over the page then asks for. */
+  private owed: Owed | null = null
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly sink: NoteSink) {}
@@ -151,7 +167,9 @@ export class NoteRouter {
       this.pedals.add(source)
       return
     }
-    if (this.pedals.delete(source) && this.pedals.size === 0) this.releaseSustained()
+    this.change(() => {
+      if (this.pedals.delete(source) && this.pedals.size === 0) this.releaseSustained()
+    })
   }
 
   /** The notes the latch is holding. */
@@ -175,6 +193,10 @@ export class NoteRouter {
   }
 
   press(source: string, note: number, gain: number | null): void {
+    this.change(() => this.pressed(source, note, gain))
+  }
+
+  private pressed(source: string, note: number, gain: number | null): void {
     const sounding = snapToScale(note, this.lockValue)
     const key = `${source}:${note}`
     const stack = this.presses.get(key) ?? []
@@ -193,7 +215,7 @@ export class NoteRouter {
     const held = this.latchedGains.has(note) ? note : sounding
     if (this.latchedGains.has(held)) {
       this.latchedGains.delete(held)
-      this.drop(held)
+      if (!this.owed?.latched.delete(held)) this.drop(held)
     } else {
       this.latchedGains.set(sounding, gain)
       this.hold(sounding, gain)
@@ -202,10 +224,12 @@ export class NoteRouter {
   }
 
   release(source: string, note: number): void {
-    const sounding = this.take(source, note)
-    if (sounding === null) return
-    if (this.sustain) this.sustained.set(sounding, (this.sustained.get(sounding) ?? 0) + 1)
-    else this.drop(sounding)
+    this.change(() => {
+      const sounding = this.take(source, note)
+      if (sounding === null) return
+      if (this.sustain) this.sustained.set(sounding, (this.sustained.get(sounding) ?? 0) + 1)
+      else this.drop(sounding)
+    })
   }
 
   /**
@@ -214,8 +238,10 @@ export class NoteRouter {
    * held stays held.
    */
   cut(source: string, note: number): void {
-    const sounding = this.take(source, note)
-    if (sounding !== null) this.drop(sounding)
+    this.change(() => {
+      const sounding = this.take(source, note)
+      if (sounding !== null) this.drop(sounding)
+    })
   }
 
   /** Forgets the newest press of a key and says what it started; null when there is nothing to end. */
@@ -240,9 +266,11 @@ export class NoteRouter {
 
   releaseLatched(): void {
     if (this.latchedGains.size === 0) return
-    const notes = [...this.latchedGains.keys()]
-    this.latchedGains.clear()
-    for (const note of notes) this.drop(note)
+    this.change(() => {
+      const notes = [...this.latchedGains.keys()]
+      this.latchedGains.clear()
+      for (const note of notes) if (!this.owed?.latched.delete(note)) this.drop(note)
+    })
     this.notify()
   }
 
@@ -252,14 +280,18 @@ export class NoteRouter {
    * `share` is its level as a part of a key press's, on whatever instrument plays.
    */
   start(note: number, share: number): void {
-    if (this.started.has(note)) return
-    this.started.set(note, share)
-    this.hold(note, null, share)
+    this.change(() => {
+      if (this.started.has(note)) return
+      this.started.set(note, share)
+      this.hold(note, null, share)
+    })
   }
 
   /** Ends a note `start` began. */
   stop(note: number): void {
-    if (this.started.delete(note)) this.drop(note)
+    this.change(() => {
+      if (this.started.delete(note) && !this.owed?.started.delete(note)) this.drop(note)
+    })
   }
 
   /**
@@ -269,11 +301,47 @@ export class NoteRouter {
    * drone or a chord can be held while trying sounds.
    */
   handOver(): void {
+    const now = this.sink.instrument?.() ?? null
+    // Seen at a note since the swap: what the old one held was forgotten then.
+    if (now === null || now !== this.playing) {
+      this.playing = now
+      this.forget()
+    }
+    const owed = this.owed
+    this.owed = null
+    if (!owed) return
+    for (const note of owed.latched) {
+      const gain = this.latchedGains.get(note)
+      if (gain !== undefined) this.hold(note, gain)
+    }
+    for (const note of owed.started) {
+      const share = this.started.get(note)
+      if (share !== undefined) this.hold(note, null, share)
+    }
+  }
+
+  /**
+   * One change of what is held. The page learns of a swapped instrument when
+   * the graph has caught up, and the new one takes notes before that: a key
+   * pressed on it in between must not be forgotten when the page says so. So
+   * where the sink names the instrument, a change that finds another one
+   * forgets what the old one held before it is made. What the latch and the
+   * app held is owed to the new instrument until `handOver`, as before.
+   */
+  private change(action: () => void): void {
+    const now = this.sink.instrument?.() ?? null
+    const swapped = this.playing !== null && now !== null && now !== this.playing
+    if (this.sink.instrument) this.playing = now
+    if (swapped) this.forget()
+    action()
+  }
+
+  /** Forgets what the instrument that left was holding, and notes what the next is owed. */
+  private forget(): void {
     this.presses.clear()
     this.holders.clear()
     this.sustained.clear()
-    for (const [note, gain] of this.latchedGains) this.hold(note, gain)
-    for (const [note, share] of this.started) this.hold(note, null, share)
+    this.owed = { latched: new Set(this.latchedGains.keys()), started: new Set(this.started.keys()) }
   }
 
   private hold(note: number, gain: number | null, share = 1): void {
