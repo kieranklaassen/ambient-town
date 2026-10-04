@@ -328,8 +328,8 @@
   display: flex;
 }
 
-/* On a plate with a display the tools stand two abreast. */
-.workstation-shell .lm-plate--display:has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools--above {
+/* On a plate with a display, and on a plain one, the tools stand two abreast. */
+.workstation-shell :is(.lm-plate--display, .lm-plate--plain):has(:is(.al-swap, .al-save)[aria-expanded='true']) .lm-plate__tools--above {
   display: grid;
 }
 
