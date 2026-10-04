@@ -368,25 +368,23 @@ export function cuesIn(score: { meta?: Record<string, unknown> }): unknown[] {
   return isRecord(set) && Array.isArray(set.cues) ? set.cues : []
 }
 
-/** The sound a cue plays, where it names one by its number; null where it does not. */
-export function cueSampleId(cue: unknown): number | null {
+/**
+ * The sound a cue plays as it is written in a score, where it names one by its number; null where it does
+ * not. (`perform-view.ts` has the same for a cue of the set the page holds.)
+ */
+export function savedCueSound(cue: unknown): number | null {
   if (!isRecord(cue) || typeof cue.sample !== 'string' || !/^-?\d+$/.test(cue.sample)) return null
   // `|| 0`: "-0" is the sound 0, not a number of its own.
   const id = Number(cue.sample) || 0
   return Number.isSafeInteger(id) ? id : null
 }
 
-/** The sounds these cues play. A cue's sound need not be on the field. */
-export function cueSoundsOf(cues: readonly unknown[]): number[] {
-  return cues.flatMap((cue) => {
-    const id = cueSampleId(cue)
+/** The sounds the piece's cues play. A cue's sound need not be on the field. */
+export function cueSoundIds(score: { meta?: Record<string, unknown> }): number[] {
+  return cuesIn(score).flatMap((cue) => {
+    const id = savedCueSound(cue)
     return id === null ? [] : [id]
   })
-}
-
-/** The sounds the piece's cues play. */
-export function cueSoundIds(score: { meta?: Record<string, unknown> }): number[] {
-  return cueSoundsOf(cuesIn(score))
 }
 
 /** Every sound the piece needs to sound: the ones it has a source for, and the ones its cues play. */

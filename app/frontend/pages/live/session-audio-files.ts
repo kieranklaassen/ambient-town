@@ -43,11 +43,11 @@ import { soundsOf } from './arrangement'
 import type { MadeLibrary } from './made-library'
 import { isAllowedSampleUrl } from './sample-drag'
 import {
-  cueSampleId,
   cueSoundIds,
   cuesIn,
   isRecord,
   madeSoundsIn,
+  savedCueSound,
   type SessionServer,
   type TakeShelf,
 } from './saved-sessions'
@@ -230,7 +230,7 @@ export function soundFilesIn(score: Score, made: MadeLibrary): SoundToCarry[] {
   // A cue's sound need not be on the field: the score then has no name for it, and the cue has.
   const cueNames = new Map<number, string>()
   for (const cue of cuesIn(score)) {
-    const sampleId = cueSampleId(cue)
+    const sampleId = savedCueSound(cue)
     if (sampleId === null || !isFileSampleId(sampleId)) continue
     wanted.add(sampleId)
     if (!cueNames.has(sampleId) && isRecord(cue) && typeof cue.name === 'string' && cue.name !== '') {
@@ -292,13 +292,19 @@ export function soundsWithoutFile(
  * What an earlier save of the session says of sounds that cannot be read
  * now: `before` is that save's `files`. A sound is known again by its number
  * and its name together, since another machine's save may have given the
- * number to a sound of its own.
+ * number to a sound of its own. One with no name to go by (a sound a made
+ * sound is made from, on no stroke and behind no cue) is known by its number
+ * alone: the first save wrote it down under the name it was listed by, which
+ * a later one cannot read, and losing its file is worse than the odd chance
+ * of another machine's.
  */
 export function savedBefore(missing: readonly SoundToCarry[], before: readonly unknown[]): SavedSoundFile[] {
   return missing.flatMap((sound) => {
     const entry = before.find(
       (saved): saved is SavedSoundFile =>
-        isSavedSoundFile(saved) && saved.sampleId === sound.sampleId && saved.name === sound.name,
+        isSavedSoundFile(saved) &&
+        saved.sampleId === sound.sampleId &&
+        (sound.name === null || saved.name === sound.name),
     )
     return entry ? [entry] : []
   })
