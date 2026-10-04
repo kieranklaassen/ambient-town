@@ -633,6 +633,15 @@ describe('set_perform_options', () => {
 })
 
 describe('cues', () => {
+  it('names a cue after a long sound name without cutting a character in two', async () => {
+    // Thirty-nine letters, then a character of two units: the fortieth unit is its first half.
+    const long = `${'a'.repeat(39)}\u{1F327} at the window.wav`
+    const host = createTestHost({ library: [{ id: 5, name: long, url: '/samples/long.wav' }] })
+    const perform = await call(host, 'add_cue', { soundId: 5 })
+    expect(perform.added.name).toBe('a'.repeat(39))
+    expect(host.arrangement.snapshot.perform.cues[0].name).toBe('a'.repeat(39))
+  })
+
   it('makes a sound a cue and takes it away, each one undo step', async () => {
     const host = createTestHost()
     const hit = host.state().sounds.find((sound) => sound.kind === 'oneshot')!

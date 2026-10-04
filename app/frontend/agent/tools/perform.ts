@@ -50,6 +50,7 @@ import {
   type DeckSound,
   type SoundStand,
 } from '@/pages/live/perform-view'
+import { startOf } from '@/pages/live/soundcloud/track-text'
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
@@ -605,7 +606,8 @@ export const performTools: AgentTool[] = [
       await host.settle()
       const sound = findSound(host, args.soundId)
       const set = host.arrangement.snapshot.perform
-      const name = nameFor(args.name ?? sound.name.slice(0, NAME_LENGTH), 'cue', set.cues)
+      // A sound's name may be longer than a cue's: its start, with no character cut in two.
+      const name = nameFor(args.name ?? startOf(sound.name, NAME_LENGTH), 'cue', set.cues)
       const cue: PerformCue = { id: cueIdFor(set, name), name, sample: String(sound.id) }
       writeSet(host, withCue(set, cue), 'Add cue')
       await host.settle()
