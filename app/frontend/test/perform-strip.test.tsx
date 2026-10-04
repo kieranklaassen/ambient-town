@@ -349,6 +349,41 @@ describe('scenes on the perform bar', () => {
   })
 })
 
+describe('more scenes than the row shows', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('brings the scene the music goes to into sight, and moves nothing for one that shows already', () => {
+    const names = ['Dawn', 'Mist', 'Ford', 'Mill', 'Noon', 'Lane', 'Dusk', 'Lamp', 'Rain', 'Night']
+    const { rig } = strip({ set: { scenes: names.map((name) => scene(name.toLowerCase(), name)) } })
+    // jsdom lays nothing out: the row shows 400px of its scenes, each 72px wide, and says where it was asked to go.
+    const row = screen.getByRole('radiogroup', { name: 'Scenes' })
+    const box = (left: number, width: number) =>
+      ({ left, right: left + width, top: 0, bottom: 40, width, height: 40, x: left, y: 0 }) as DOMRect
+    Object.defineProperty(row, 'clientWidth', { configurable: true, get: () => 400 })
+    Object.defineProperty(row, 'clientHeight', { configurable: true, get: () => 40 })
+    const plain = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === row) return box(60, 400)
+      if (this.parentElement === row) return box(60 + [...row.children].indexOf(this) * 72 - row.scrollLeft, 72)
+      return plain.call(this)
+    })
+    const scrollTo = vi.fn((to: ScrollToOptions) => {
+      row.scrollLeft = to.left ?? 0
+    })
+    row.scrollTo = scrollTo as unknown as typeof row.scrollTo
+    // No press on its cell: a key, a follow rule or the agent goes there.
+    act(() => void rig.go('night', { quantize: 'none', morphBars: 0 }))
+    expect(checked('scene-10')).toBe(true)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 320, behavior: 'smooth' })
+    act(() => void rig.go('lamp', { quantize: 'none', morphBars: 0 }))
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+    act(() => void rig.go('mist', { quantize: 'none', morphBars: 0 }))
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 72, behavior: 'smooth' })
+  })
+})
+
 describe('the hand as cues', () => {
   it('plays the sound of the cell that is pressed', () => {
     const { props } = strip()
