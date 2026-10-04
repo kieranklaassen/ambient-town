@@ -210,7 +210,7 @@ interface PenStroke {
 type Waiting =
   | { kind: 'paint'; region: SampleRegion; anchorSec: number; overId: string | null }
   | { kind: 'keep'; proposalId: string }
-  | { kind: 'automate'; clipId: string; x: number; y: number; bounds: DOMRect }
+  | { kind: 'automate'; clipId: string; x: number; y: number; bounds: DOMRect; element: HTMLElement }
 
 type Gesture =
   /**
@@ -283,6 +283,8 @@ type Gesture =
       before: SampleRegion
       index: number
       bounds: DOMRect
+      /** The stroke as it is drawn, for where it is now: the loop can move along or zoom under a point that is held. */
+      element: HTMLElement
       /** The point as it stood when the press took hold of it, and what the pointer stood for then. */
       origin: AutomationPoint
       grab: AutomationPoint
@@ -1671,7 +1673,15 @@ export default function Timeline({
   function beginAutomate(
     pointerId: number,
     clipId: string,
-    press: { x: number; y: number; bounds: DOMRect; originX: number; originY: number; altKey: boolean },
+    press: {
+      x: number
+      y: number
+      bounds: DOMRect
+      element: HTMLElement
+      originX: number
+      originY: number
+      altKey: boolean
+    },
   ): boolean {
     const clip = regionsRef.current.find((region) => region.id === clipId)
     if (!clip) return false
@@ -1701,6 +1711,7 @@ export default function Timeline({
       before: clip,
       index,
       bounds,
+      element: press.element,
       origin,
       grab,
       originX: press.originX,
@@ -1745,7 +1756,8 @@ export default function Timeline({
     } else if (what.kind === 'keep') {
       beginKeep(pointerId, what.proposalId)
     } else {
-      beginAutomate(pointerId, what.clipId, { x: what.x, y: what.y, bounds: what.bounds, originX, originY, altKey: false })
+      const { x, y, bounds, element } = what
+      beginAutomate(pointerId, what.clipId, { x, y, bounds, element, originX, originY, altKey: false })
     }
     // The pointer was the field's while it waited: with nothing begun after all, the field lets go of it.
     if (!gestureRef.current) letGoOfField(pointerId)
@@ -1867,10 +1879,18 @@ export default function Timeline({
       const x = event.clientX - bounds.left
       const y = event.clientY - bounds.top
       if (kind === 'touch') {
-        waitAlone(event, { kind: 'automate', clipId: pressed.id, x, y, bounds })
+        waitAlone(event, { kind: 'automate', clipId: pressed.id, x, y, bounds, element: pressed.element })
         return
       }
-      const press = { x, y, bounds, originX: event.clientX, originY: event.clientY, altKey: event.altKey }
+      const press = {
+        x,
+        y,
+        bounds,
+        element: pressed.element,
+        originX: event.clientX,
+        originY: event.clientY,
+        altKey: event.altKey,
+      }
       if (!beginAutomate(event.pointerId, pressed.id, press)) return
       capture(event)
       event.preventDefault()
@@ -2075,12 +2095,10 @@ export default function Timeline({
     }
     const clip = regionsRef.current.find((region) => region.id === gesture.clipId)
     if (!clip) return
-    const pointer = automationAt(
-      event.clientX - gesture.bounds.left,
-      event.clientY - gesture.bounds.top,
-      gesture.bounds.width,
-      gesture.bounds.height,
-    )
+    // Where the stroke is drawn now, not where it was pressed: the wheel or a zoom can have moved it under the pointer.
+    const drawn = gesture.element.getBoundingClientRect()
+    const bounds = drawn.width > 0 ? drawn : gesture.bounds
+    const pointer = automationAt(event.clientX - bounds.left, event.clientY - bounds.top, bounds.width, bounds.height)
     const [t, value] = dragAutomationPoint(gesture.origin, gesture.grab, pointer)
     onClipChange(moveAutomationPoint(clip, gesture.index, t, value))
   }

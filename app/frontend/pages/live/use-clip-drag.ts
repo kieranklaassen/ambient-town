@@ -391,6 +391,9 @@ interface ClipDragSession {
   origin: SampleRegion
   originClientX: number
   originClientY: number
+  /** Where the field was on the screen when the press landed, and how it was drawn then. */
+  laneLeft: number
+  laneTop: number
   secondsPerPixel: number
   /** How tall a row of the field was drawn when the press landed. */
   rowPx: number
@@ -527,6 +530,8 @@ export function useClipDrag({
         origin: clip,
         originClientX: event.clientX,
         originClientY: event.clientY,
+        laneLeft: lane?.left ?? 0,
+        laneTop: lane?.top ?? 0,
         secondsPerPixel: perPixel,
         // The field is the whole room, so its height is every row's.
         rowPx: (lane?.height ?? 0) > 0 ? (lane?.height ?? 0) / ROOM_ROWS : ROW_PX,
@@ -545,8 +550,21 @@ export function useClipDrag({
     (event: ReactPointerEvent<HTMLElement>) => {
       const session = sessionRef.current
       if (!session || session.pointerId !== event.pointerId) return
-      const deltaSec = (event.clientX - session.originClientX) * session.secondsPerPixel
-      const deltaYPx = event.clientY - session.originClientY
+      // The field can move under a stroke that is held: the wheel carries the
+      // loop along, a zoom draws it at another scale. So the drag is measured
+      // from where the place that was pressed is on the screen now, at the
+      // scale the field has now. With the field where it was that is the
+      // press itself, to the last bit.
+      const lane = laneRef.current?.getBoundingClientRect()
+      const perPixel = lane && lane.width > 0 ? secondsPerPixel(lane.width, loopLengthSec) : session.secondsPerPixel
+      const pressedPx = session.originClientX - session.laneLeft
+      const carriedXPx =
+        lane && perPixel > 0
+          ? lane.left - session.laneLeft + pressedPx * (session.secondsPerPixel / perPixel - 1)
+          : 0
+      const carriedYPx = lane ? lane.top - session.laneTop : 0
+      const deltaSec = (event.clientX - session.originClientX - carriedXPx) * perPixel
+      const deltaYPx = event.clientY - session.originClientY - carriedYPx
       const deltaRows = Math.round(deltaYPx / session.rowPx)
       if (deltaSec !== 0 || deltaRows !== 0 || (session.target === 'gain' && deltaYPx !== 0)) {
         draggedRef.current = true
@@ -559,7 +577,7 @@ export function useClipDrag({
       })
       place(session, next, carriesCopy(session.target, session.origin, next, event))
     },
-    [inHand, loopLengthSec, place],
+    [inHand, laneRef, loopLengthSec, place],
   )
 
   const onPointerUp = useCallback(

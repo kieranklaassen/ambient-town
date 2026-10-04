@@ -9,6 +9,10 @@
 // tapped together undo and three redo, and so that such a tap leaves nothing
 // behind, a finger's own press waits a moment before it changes anything.
 //
+// The field here scrolls and zooms as the page's does, so this is also where
+// a stroke, or a point of its line, is held while the wheel or a zoom moves
+// the loop under it: it stays under the pointer.
+//
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page.
 
@@ -1287,6 +1291,89 @@ describe('A finger on a stroke', () => {
     fireEvent.pointerMove(element, { ...MOUSE, clientX: at + 50, clientY: 90 })
     fireEvent.pointerUp(element, { ...MOUSE, clientX: at + 50, clientY: 90 })
     expect(onField[0]).toMatchObject({ startSec: 6, durationSec: 6 })
+  })
+})
+
+describe('A stroke held while the loop moves under it', () => {
+  const MOUSE = { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1 }
+  const view = () => screen.getByTestId('timeline-view')
+  /** The second of the loop that is under a place on the screen, as the field is drawn now. */
+  const secondAt = (clientX: number) => (clientX + scrolled()) / (PX_PER_SEC * zoomNow)
+
+  it('stays under the pointer when the wheel carries the loop along', () => {
+    const clip = stroke()
+    // Zoomed in twice the stroke is drawn from 200 to 600 px: it is taken hold of 2 s in.
+    field({ pencil: false, initial: [clip], zoom: 2 })
+    fireEvent.pointerDown(drawn(clip.id), { ...MOUSE, clientX: 300, clientY: 90 })
+    fireEvent.pointerMove(drawn(clip.id), { ...MOUSE, clientX: 400, clientY: 90 })
+    expect(onField[0].startSec).toBe(6)
+    // The wheel moves the loop 200 px along, 4 s of it, with the button still down.
+    fireEvent.wheel(view(), { deltaY: 200 })
+    expect(scrolled()).toBe(200)
+    expect(secondAt(400)).toBe(12)
+    // The hand moves a hair, and the stroke is under it: 2 s of it before the pointer.
+    fireEvent.pointerMove(drawn(clip.id), { ...MOUSE, clientX: 401, clientY: 90 })
+    expect(onField[0].startSec).toBe(10)
+    fireEvent.pointerUp(drawn(clip.id), { ...MOUSE, buttons: 0, clientX: 401, clientY: 90 })
+    expect(onField[0]).toMatchObject({ startSec: 10, durationSec: 8, row: 3 })
+  })
+
+  it('goes as far as the pointer does after a zoom, not as far as it would have gone before', () => {
+    const clip = stroke()
+    field({ pencil: false, initial: [clip] })
+    // Taken hold of 2 s in, and moved 2 s on.
+    fireEvent.pointerDown(drawn(clip.id), { ...MOUSE, clientX: 150, clientY: 90 })
+    fireEvent.pointerMove(drawn(clip.id), { ...MOUSE, clientX: 200, clientY: 90 })
+    expect(onField[0].startSec).toBe(6)
+    // Ctrl and the wheel zoom in about twice on the place pointed at, with the button still down.
+    fireEvent.wheel(view(), { deltaY: -139, ctrlKey: true, clientX: 200, clientY: 90 })
+    expect(zoomNow).toBeCloseTo(2, 1)
+    expect(secondAt(200)).toBeCloseTo(8, 5)
+    // 100 px on is 2 s on at this zoom, and the stroke goes that far.
+    fireEvent.pointerMove(drawn(clip.id), { ...MOUSE, clientX: 300, clientY: 90 })
+    expect(secondAt(300)).toBeCloseTo(10, 1)
+    expect(onField[0].startSec).toBe(8)
+    fireEvent.pointerUp(drawn(clip.id), { ...MOUSE, buttons: 0, clientX: 300, clientY: 90 })
+    expect(onField[0]).toMatchObject({ startSec: 8, durationSec: 8, row: 3 })
+  })
+
+  it('has its end where the pointer is when it is trimmed across a zoom', () => {
+    const clip = stroke()
+    field({ pencil: false, initial: [clip] })
+    // The strip at its end, at 12 s, drawn in to 11 s.
+    fireEvent.pointerDown(drawn(clip.id), { ...MOUSE, clientX: 297, clientY: 90 })
+    fireEvent.pointerMove(drawn(clip.id), { ...MOUSE, clientX: 272, clientY: 90 })
+    expect(onField[0].durationSec).toBe(7)
+    fireEvent.wheel(view(), { deltaY: -139, ctrlKey: true, clientX: 272, clientY: 90 })
+    expect(zoomNow).toBeCloseTo(2, 1)
+    // 100 px back is 2 s back at this zoom: the end is at 9 s.
+    fireEvent.pointerMove(drawn(clip.id), { ...MOUSE, clientX: 172, clientY: 90 })
+    expect(secondAt(172)).toBeCloseTo(8.9, 1)
+    expect(onField[0]).toMatchObject({ startSec: 4, durationSec: 5 })
+    fireEvent.pointerUp(drawn(clip.id), { ...MOUSE, buttons: 0, clientX: 172, clientY: 90 })
+  })
+})
+
+describe('A point of a stroke held while the loop moves under it', () => {
+  const MOUSE = { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1 }
+
+  it('stays under the pointer when the wheel carries the loop along', () => {
+    const clip = stroke()
+    // Zoomed in twice the stroke is 400 px wide, from 200 px: its line runs over the 388 px between its rounded ends.
+    field({ tool: 'automate', pencil: false, initial: [clip], zoom: 2 })
+    const along = (clientX: number) => (clientX + scrolled() - 200 - 6) / 388
+    fireEvent.pointerDown(drawn(clip.id), { ...MOUSE, clientX: 300, clientY: 80 })
+    fireEvent.pointerMove(drawn(clip.id), { ...MOUSE, clientX: 400, clientY: 80 })
+    expect(onField[0].automation).toHaveLength(1)
+    expect(onField[0].automation[0][0]).toBeCloseTo(along(400), 5)
+    expect(along(400)).toBeCloseTo(0.5, 5)
+    // The wheel moves the loop 100 px along with the button still down: the pointer is further along the stroke.
+    fireEvent.wheel(screen.getByTestId('timeline-view'), { deltaY: 100 })
+    expect(scrolled()).toBe(100)
+    fireEvent.pointerMove(drawn(clip.id), { ...MOUSE, clientX: 401, clientY: 80 })
+    expect(along(401)).toBeCloseTo(0.76, 2)
+    expect(onField[0].automation[0][0]).toBeCloseTo(along(401), 5)
+    fireEvent.pointerUp(drawn(clip.id), { ...MOUSE, buttons: 0, clientX: 401, clientY: 80 })
   })
 })
 
