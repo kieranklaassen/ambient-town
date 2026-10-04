@@ -182,7 +182,7 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
           {note}
           {!saved.kept && fault === null && ' This browser is not keeping what is made: it lasts until the page closes.'}
         </p>
-        <div className="flex h-5 shrink-0 items-stretch justify-end border-t border-al-rule bg-al-panel">
+        <div className="al-pick__foot flex h-5 shrink-0 items-stretch justify-end border-t border-al-rule bg-al-panel">
           <ActionCell
             onClick={save}
             disabled={fault !== null}

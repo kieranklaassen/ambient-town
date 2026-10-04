@@ -552,12 +552,12 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
             </p>
           )}
         </div>
-        <div className="flex h-5 shrink-0 items-stretch justify-between border-t border-al-rule bg-al-panel">
+        <div className="al-pick__foot flex h-5 shrink-0 items-stretch justify-between border-t border-al-rule bg-al-panel">
           <p
             className="flex min-w-0 items-center px-1.5 text-[9px] text-al-dim"
             {...infoProps(
               'Keys of the list',
-              'Up and Down move the cursor. Return loads the preset it is on and closes the list; with Shift held the list stays open, to try one after another. A letter typed anywhere goes to the search, and Escape closes the list.',
+              'Up and Down move the cursor. Return loads the preset it is on and closes the list; with Shift held the list stays open, to try one after another. A letter typed anywhere goes to the search, Tab goes round the controls of the list, and Escape closes the list.',
             )}
           >
             <span className="truncate">Up and down move, return loads.</span>

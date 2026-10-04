@@ -68,6 +68,24 @@ export function cursorStep(at: number, delta: number, count: number): number {
   return Math.max(0, Math.min(count - 1, at + delta))
 }
 
+/**
+ * What Tab stops on inside a panel, in the order it goes: the controls that
+ * can be pressed and are not put away.
+ */
+export function tabStops(panel: HTMLElement): HTMLElement[] {
+  return [
+    ...panel.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]',
+    ),
+  ].filter(
+    (control) =>
+      control.tabIndex >= 0 &&
+      control.closest('[hidden], [inert]') === null &&
+      // jsdom lays nothing out and has no checkVisibility: there every control counts.
+      (control.checkVisibility?.() ?? true),
+  )
+}
+
 /** A tooltip as a paragraph of the info view: with its full stop. */
 const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
 
@@ -103,7 +121,9 @@ interface PickerPanelProps {
  * hangs out of it), fixed above the bar. Escape and a press outside close
  * it; the arrows and return are the picker's, wherever in the panel the
  * focus is (a chip or a star keeps its own return, a play cell does not),
- * and a letter typed anywhere goes to the search field.
+ * and a letter typed anywhere goes to the search field. Tab stays in the
+ * panel while it is open: past its last control it goes to its first, and
+ * back from the first to the last, so the keys never go to the page under it.
  */
 export function PickerPanel({
   open,
@@ -219,6 +239,18 @@ export function PickerPanel({
         event.preventDefault()
         onEnter(event.shiftKey)
         return
+      case 'Tab': {
+        const stops = panelRef.current ? tabStops(panelRef.current) : []
+        const first = stops[0]
+        const last = stops[stops.length - 1]
+        const edge = event.shiftKey ? first : last
+        // Anywhere else in the panel Tab goes on as it does; from what is no stop (a row pressed) it starts over.
+        if (!first || !last || (target !== edge && stops.includes(target))) return
+        event.preventDefault()
+        const next = event.shiftKey ? last : first
+        next.focus()
+        return
+      }
     }
     // A letter typed with the focus on a chip still lands in the search field:
     // the chip took the press, so the letter is held back here and handed to
@@ -253,7 +285,7 @@ export function PickerPanel({
       {...(info ??
         infoProps(
           label,
-          'A list to search and pick from, open above the bottom bar. A letter typed anywhere in it goes to the search, Up and Down move the cursor and Return does what the cell at its foot says. Escape or a press outside closes it.',
+          'A list to search and pick from, open above the bottom bar. A letter typed anywhere in it goes to the search, Up and Down move the cursor and Return does what the cell at its foot says. Tab goes round its controls, and Escape or a press outside closes it.',
         ))}
     >
       {children}
