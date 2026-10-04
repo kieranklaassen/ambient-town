@@ -13,6 +13,7 @@ import {
 import {
   MASTER_OWNER,
   createPatchDevice,
+  findDevice,
   findStripHost,
   scoreDeviceFromPatch,
   type Device,
@@ -424,15 +425,12 @@ function useAddEffect(
       const index =
         at === undefined ? addedEffectIndex(arbiter.score, owner) : pinnedInScore(arbiter, host, pinned) + at
       const before = host.inserts.length
-      arbiter.apply({
-        type: 'device.add',
-        owner,
-        device: scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect),
-        ...(index !== undefined ? { index } : {}),
-      })
+      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect)
+      arbiter.apply({ type: 'device.add', owner, device: fresh, ...(index !== undefined ? { index } : {}) })
       if (!live) return
       await live.whenRendered()
-      if (host.inserts.length <= before) {
+      // Undone while it was being made, it is in no piece to be missing from.
+      if (host.inserts.length <= before && findDevice(arbiter.score, fresh.id)) {
         const name = registry.get(id)?.name ?? id
         setError(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
       }
@@ -470,14 +468,12 @@ function useAddEffect(
     const scored = arbiter?.deviceIdFor(old)
     if (arbiter && scored !== undefined) {
       // One edit: the new effect takes the place, and one undo brings the old one back as it was.
-      arbiter.apply({
-        type: 'device.replace',
-        id: scored,
-        device: scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect),
-      })
+      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect)
+      arbiter.apply({ type: 'device.replace', id: scored, device: fresh })
       if (!live) return
       await live.whenRendered()
-      if (host.inserts[place]?.id !== id) {
+      // Undone while it was being made, the old one is back and nothing is missing.
+      if (host.inserts[place]?.id !== id && findDevice(arbiter.score, fresh.id)) {
         setError(`${name} could not be loaded here, so it makes no sound. Undo brings back what it took the place of.`)
       }
       return

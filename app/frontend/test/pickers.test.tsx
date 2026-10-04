@@ -476,6 +476,22 @@ describe('The Add effect picker', () => {
     expect(live.document.canUndo).toBe(false)
   })
 
+  it('says nothing of an effect that was undone before the engine had made it', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="input" />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    type(search(), 'repeat')
+    // Return, and undo while the effect is still being made: the piece no longer holds it once the chain is drawn.
+    await act(async () => {
+      fireEvent.keyDown(search(), { key: 'Enter' })
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(live.input.strip.inserts).toEqual([])
+    expect(live.document.score.tracks.find((track) => track.id === 'input')!.strip.inserts).toEqual([])
+    expect(screen.queryByTestId('input-chain-add-error')).toBeNull()
+  })
+
   it('closes on escape with the focus back on the cell, and on a press outside', async () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="instrument" />)
@@ -755,6 +771,21 @@ describe('The swap cell on an effect', () => {
     })
     expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
     expect(live.synth.strip.inserts[0].getParam('amount')).toBe(0.9)
+  })
+
+  it('says nothing of a swap that was undone before the engine had made the new effect', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(swapCell(0))
+    type(search(), 'qwert')
+    await act(async () => {
+      fireEvent.keyDown(search(), { key: 'Enter' })
+      live.document.undo()
+      await live.whenRendered()
+    })
+    // Repeat is back where it was, and nothing failed to load.
+    expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
   })
 
   it('swaps in on a preset picked for it, by the action or a double-click', async () => {
