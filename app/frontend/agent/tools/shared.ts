@@ -18,6 +18,7 @@ import {
   type PresetPatch,
 } from '@/audio/factory'
 import { packPresets } from '@/audio/factory-packs'
+import { factorySample } from '@/audio/factory-sounds'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
 import { describeStart, keyName, sizeWord, startSpace, type PieceStart } from '@/audio/piece-start'
@@ -96,6 +97,12 @@ export function findSound(host: AgentHost, soundId: number): SoundEntry {
   if (known) {
     const source = isTakeSampleId(soundId) ? 'take' : isMadeSampleId(soundId) ? 'made' : known.local ? 'local' : 'library'
     return { id: soundId, name: known.name, url: known.url, source }
+  }
+  // A pack's sound that arrived this moment, before the page has listed it: it is a factory sound all the same.
+  const packed = factorySample(soundId)
+  if (packed) {
+    const { name, url, sound } = packed
+    return { id: soundId, name, url, source: 'factory', kind: sound.kind, durationSec: sound.durationSec, description: sound.description, pack: sound.pack }
   }
   return fail(`There is no sound ${soundId}. Call list_sounds for the ids there are.`)
 }

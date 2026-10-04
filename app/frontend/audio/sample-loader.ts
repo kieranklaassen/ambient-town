@@ -19,9 +19,9 @@ import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { UnreadableAudio } from './audio-file'
 import { planarFromSample } from './factory'
-import { factorySoundFromUrl } from './factory-sounds'
+import { factorySoundFromUrl, factorySoundKnown, isFactoryUrl } from './factory-sounds'
 import { madeSampleIdFromUrl, type MadeSound } from './made-sounds'
-import { renderJobKey, type JobAudio, type RenderJob } from './render-jobs'
+import { renderJobKey, soundJob, type JobAudio, type RenderJob } from './render-jobs'
 import type { SoundLook } from './render-store'
 import { NotInBackground, type Renders } from './renders'
 import type { SoundReader } from './sound-look'
@@ -201,7 +201,7 @@ export class SampleLoader {
     if (sound) {
       // The audio in the engine may still be the one for the key before: it is named by what it is.
       const transpose = this.host.factoryShiftOf(sampleId) ?? this.host.factoryShift()
-      return renderJobKey({ kind: 'sound', soundId: sound.id, transpose })
+      return renderJobKey(soundJob(sound, transpose))
     }
     const recipe = this.recipeAt(sampleId, url)
     if (!recipe) return null
@@ -220,7 +220,7 @@ export class SampleLoader {
   /** The render behind a sound that is rendered from a recipe alone: a factory sound, or a made sound that is not made from another. */
   private plainJob(sampleId: number, url: string): RenderJob | null {
     const sound = factorySoundFromUrl(url)
-    if (sound) return { kind: 'sound', soundId: sound.id, transpose: this.host.factoryShift() }
+    if (sound) return soundJob(sound, this.host.factoryShift())
     const recipe = this.recipeAt(sampleId, url)
     return recipe && recipe.source === null ? { kind: 'made', recipe } : null
   }
@@ -301,6 +301,11 @@ export class SampleLoader {
     await Promise.resolve()
     const renders = this.host.renders()
     if (!renders) return null
+
+    // A pack's sound may be asked for before the packs have arrived (a piece
+    // that uses one, opened as the page starts): it waits for them. One that
+    // nothing knows by then names no sound, and nothing is ever fetched for it.
+    if (isFactoryUrl(url) && !factorySoundFromUrl(url) && !(await factorySoundKnown(url))) return null
 
     // A made sound may be made from another sound: that one is loaded first.
     const madeId = madeSampleIdFromUrl(url)

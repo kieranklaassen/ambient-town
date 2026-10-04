@@ -12,8 +12,11 @@ Three things do it:
    audio is kept in the browser, so the next visit reads it back instead of
    rendering it again.
 2. **Everything likely is made ready in the background.** Once audio runs,
-   every factory sound is rendered (or read back) and loaded while the
-   machine is calm. What a list shows is rendered and kept.
+   every sound of the factory bank is rendered (or read back) and loaded
+   while the machine is calm. What a list shows is rendered and kept. The
+   packs' sounds are the exception: there are thousands, so one is made
+   ready when the pointer or the arrow keys reach it, not before (see
+   "The packs' sounds" below).
 3. **What is about to be asked for goes first.** The row under the pointer,
    the rows the pointer is heading for, the rows beside it while a list is
    gone through slowly, and the rows an arrow key is walking towards.
@@ -79,7 +82,8 @@ the desktop app, a real Mac.
 | `audio/renders.ts` | A job's audio, read back or rendered, through the three above |
 | `audio/sample-loader.ts` | A sound into the engine, asked for or predicted, within a memory budget |
 | `pages/live/warm-intent.ts`, `use-warm-intent.ts` | The prediction: pointer, arrow keys, what is on screen |
-| `pages/live/use-sample-loader.ts` | The page's loader, and the factory sounds made ready at start |
+| `pages/live/use-sample-loader.ts` | The page's loader, and the factory bank made ready at start |
+| `audio/factory-sounds.ts` | The factory sounds as samples: the bank at once, the packs' once fetched |
 | `pages/live/warm-devices.ts` | Device modules compiled ahead |
 
 (All under `app/frontend/`.)
@@ -152,7 +156,7 @@ The kinds there are, and who prepares them (`pages/live/index.tsx`, at
 
 | `data-warm` | Prepared by |
 | --- | --- |
-| `sample:<sample id>` | `preloadSample(id, url, urgency)`: the sound is loaded into the engine |
+| `sample:<sample id>` | `preloadSample(id, url, urgency)`: the sound is loaded into the engine (a pack's sound on `near` only) |
 | `preset:<preset id>` | `factory.warmPreset`: the preview is rendered |
 | `chain:<chain id>` | `factory.warmChain`: the preview is rendered |
 | `device-preset:<device id>:<preset name>` | the same, for an instrument on one of its own presets |
@@ -181,6 +185,46 @@ no dropout since the last look and the engine under 60 % of real time
 (`CALM_LOAD`), read from the same figures as the CPU cell
 (`docs/performance-meter.md`). Background work therefore never takes the
 audio thread's time, and stops while a heavy session plays.
+
+## The packs' sounds
+
+Each pack of presets also has a hundred sounds, which are its presets played
+(live-mix, `docs/factory.md`). They are listed in the Factory tab after the
+bank's hundred, with a Pack bar to narrow the list to one pack. What holds
+for the bank does not scale to them, so they differ in four ways:
+
+- **Their recipes are a script of their own.** `audio/factory-sounds.ts`
+  knows the bank from the first line that runs and the packs' sounds once
+  `loadSoundPacks()` has fetched them, which the page asks for when it is up
+  and idle, beside the packs' presets. The script the page starts with does
+  not carry them. A piece may name one before it has arrived (it is saved by
+  sample id and `factory:` url like any factory sound): the loader waits for
+  the packs before it takes a factory name for missing
+  (`factorySoundKnown`), and loads nothing for a name that is no sound.
+- **None is rendered at start.** Opening the app renders and keeps the
+  bank's hundred and nothing else, as before.
+- **Being on screen is not a reason to render one.** The handler for
+  `sample:` passes `idle` over for a pack's sound, so scrolling through
+  2,600 rows renders nothing. `near` stands: the pointer on a row, the rows
+  beside it while the list is gone through, the rows an arrow key walks
+  towards. So does `now`: Play, the brush, a drop, Return, a piece that uses
+  it. What is rendered is kept in the store like any other render, inside
+  the same budgets.
+- **Its render job brings its recipe.** A `sound` job names a sound of the
+  bank by id, and the worker finds it in its own copy of the bank. A worker
+  never fetches the packs, so the job for a pack's sound carries the recipe
+  (`soundJob` in `audio/render-jobs.ts`), and its key is made from that
+  recipe. The job and the key of a bank sound are what they were, so no
+  render kept before there were packs goes by another name.
+
+The list draws its first 200 rows and the rest as the view nears them
+(`staged-rows.tsx`, the numbers of the preset lists), and a factory row is
+drawn again only when what it shows has changed (`SteadyRow` in
+`sample-browser.tsx`): with every row drawn, one row starting to play would
+otherwise draw 2,600.
+
+Focus mode's hand deals from the bank and the made sounds only, since a deal
+should play at once; a pack's sound can be put in a slot by the agent.
 
 ## Memory
 
