@@ -12,10 +12,14 @@
 // stroke takes the variant of its sound that the fewest strokes play, one at
 // the setting Vary is at now where there is one.
 //
-// Rendering one takes a moment, and a stroke is heard as it is laid. So the
-// next variant of the brush's sound is made ready ahead (`nextVariant`), and
-// a stroke takes it only if it is there (`variantForStroke`): laid sooner, it
-// takes one the piece already has, or the sound as it is listed. Nothing waits.
+// A stroke plays the next variant of its sound, at the amounts Vary is at as
+// it is laid (`variantToLay`). Rendering one takes a moment, so the next of
+// the brush's sound is made ready ahead (`nextVariant`) and is there when the
+// stroke comes. A stroke laid sooner (at once after the amounts changed or the
+// brush was picked, or faster than variants render) takes its variant all the
+// same and has its audio a moment later, as a stroke of a sound still being
+// read does: it is never given the amounts Vary was at before, or a variant
+// that was laid a moment ago, for being quick.
 //
 // Pure, so the choice is tested without audio; `index.tsx` holds what is
 // being made ready and asks the loader for it.
@@ -149,21 +153,17 @@ export function nextVariant(
 }
 
 /**
- * The variant a stroke of `sampleId` laid now plays, or undefined for the
- * sound as it is listed (always, with every kind at 0). `prepared` is the
- * variant that was made ready for it, taken when its audio is there (`ready`)
- * and no stroke of that sound plays it yet, so strokes laid together and
- * counted as they go do not all take the one that was ready. Otherwise one
- * the piece already has of that sound and whose audio is there: one at these
- * amounts before any other, the one the fewest strokes play, the earliest of
- * those.
+ * The variant of `sampleId` a new stroke shares once the piece may hold no
+ * more of them, or undefined where it has none of that sound (and always
+ * with every kind at 0): one at these amounts before any other, the one the
+ * fewest strokes play, the earliest of those. `usable` leaves out a variant
+ * whose audio cannot be had.
  */
-export function variantForStroke(
+export function variantToShare(
   strokes: readonly SampleRegion[],
   sampleId: number,
-  prepared: number | undefined,
-  ready: (variant: number) => boolean,
   amounts: VaryAmounts,
+  usable: (variant: number) => boolean = () => true,
 ): number | undefined {
   const kept = clampVaryAmounts(amounts)
   if (!variesAtAll(kept)) return undefined
@@ -172,10 +172,9 @@ export function variantForStroke(
     if (stroke.sampleId !== sampleId || stroke.variant === undefined) continue
     plays.set(stroke.variant, (plays.get(stroke.variant) ?? 0) + 1)
   }
-  if (prepared !== undefined && !plays.has(prepared) && ready(prepared)) return prepared
   let least: { variant: number; count: number; asSet: boolean } | undefined
   for (const [variant, count] of plays) {
-    if (!ready(variant)) continue
+    if (!usable(variant)) continue
     const of = variantOf(variant)
     const asSet = of !== null && sameVary(of.amounts, kept)
     if (least === undefined || (asSet && !least.asSet) || (asSet === least.asSet && count < least.count)) {
@@ -202,20 +201,24 @@ export function soundsAhead(brush: number | null, hand: readonly number[] = []):
 }
 
 /**
- * The variant a stroke plays that is laid with no hand on it (an agent's):
- * the next one of its sound while the piece may hold more, then one it has.
- * Its audio may still have to be rendered; whoever lays the stroke can wait
- * for that. Undefined with every kind at 0 and for a sound that is not a
- * factory sound.
+ * The variant a new stroke of `sampleId` plays: the next one of its sound at
+ * these amounts while the piece may hold more, then one it has. Its audio may
+ * still have to be rendered: a stroke laid by hand has it a moment later, and
+ * an agent that lays one can wait for it. Undefined, for the sound as it is
+ * listed, with every kind at 0 and for a sound that is not a factory sound.
+ * `lost` names a variant whose audio could not be had: none such is taken.
  */
 export function variantToLay(
   strokes: readonly SampleRegion[],
   sampleId: number,
   pieceSeed: number,
   amounts: VaryAmounts,
+  lost: (variant: number) => boolean = () => false,
 ): number | undefined {
   if (!variesAtAll(clampVaryAmounts(amounts)) || isVariantSampleId(sampleId)) return undefined
   const sound = factorySample(sampleId)?.sound
   if (!sound) return undefined
-  return nextVariant(strokes, sound, pieceSeed, amounts) ?? variantForStroke(strokes, sampleId, undefined, () => true, amounts)
+  const next = nextVariant(strokes, sound, pieceSeed, amounts)
+  if (next !== null && !lost(next)) return next
+  return variantToShare(strokes, sampleId, amounts, (variant) => !lost(variant))
 }

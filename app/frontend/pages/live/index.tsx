@@ -56,7 +56,6 @@ import {
   loadSoundPacks,
   variantOf,
   variantUrl,
-  variesAtAll,
   type VaryAmounts,
 } from '@/audio/factory-sounds'
 import { soundJob } from '@/audio/render-jobs'
@@ -286,7 +285,7 @@ import { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
-import { keepVary, nextVariant, soundsAhead, storedVary, variantForStroke } from './stroke-variants'
+import { keepVary, nextVariant, soundsAhead, storedVary, variantToLay } from './stroke-variants'
 import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
 import { useFocusMode } from './use-focus-mode'
@@ -1845,8 +1844,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const offeredStrokes = () => proposals.snapshot.waiting.map((proposal) => proposal.stroke)
 
   // Every stroke of a factory sound plays a variant of it (stroke-variants.ts).
-  // The next one of a sound is made ready ahead, since a stroke is heard as it
-  // is laid: for the brush, in focus mode for every sound of the hand, since a
+  // The next one of a sound is made ready ahead, so its audio is there as the
+  // stroke is laid: for the brush, in focus mode for every sound of the hand, since a
   // throw lays strokes of any of them, for a sound being dragged, and after each stroke.
   function prepareVariant(sampleId: number) {
     const sample = isVariantSampleId(sampleId) ? undefined : factorySample(sampleId)
@@ -1861,16 +1860,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     preloadSample(next, variantUrl(sample.url, variant), 'near')
   }
 
-  /** The variant a stroke of this sound laid now plays: one whose audio is here, or none. Nothing waits. */
+  /**
+   * The variant a stroke of this sound laid now plays: the next of its sound at the amounts Vary is at, or one the
+   * piece has once it holds as many as it may. Made ready ahead, its audio is here; laid sooner, the stroke has it a
+   * moment later (the piece's variants are loaded below), as a stroke of a sound still being read does.
+   */
   function takeVariant(sampleId: number, among: readonly SampleRegion[] = arrangement.strokes): number | undefined {
-    if (!variesAtAll(varyRef.current) || !factorySample(sampleId)) return undefined
-    return variantForStroke(
-      [...among, ...offeredStrokes()],
-      sampleId,
-      preparedVariantsRef.current.get(sampleId),
-      (variant) => engineRef.current?.sample(variant) !== undefined,
-      varyRef.current,
-    )
+    return variantToLay([...among, ...offeredStrokes()], sampleId, arrangement.snapshot.seed, varyRef.current, (variant) => {
+      // One whose audio could not be made is not given to another stroke.
+      for (const attempt of failedLoadsRef.current) if (attempt.startsWith(`${variant} `)) return true
+      return false
+    })
   }
 
   /** A new stroke as it is laid: with its variant, unless it came with one. */

@@ -11,9 +11,9 @@ import {
   nextVariant,
   soundsAhead,
   storedVary,
-  variantForStroke,
   variantSeed,
   variantToLay,
+  variantToShare,
   variantsInUse,
 } from './stroke-variants'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
@@ -155,64 +155,46 @@ describe('the variant made ready for the next stroke', () => {
   })
 })
 
-describe('the variant a stroke laid now plays', () => {
-  const prepared = variantSampleId(pad.sound, 11, AT(25))
-  const here = (...ids: number[]) => (variant: number) => ids.includes(variant)
+describe('the variant a stroke shares once the piece holds as many as it may', () => {
+  const only = (...ids: number[]) => (variant: number) => ids.includes(variant)
 
-  it('is the one made ready, when its audio is there', () => {
-    expect(variantForStroke([], pad.id, prepared, here(prepared), AT(25))).toBe(prepared)
-  })
-
-  it('is not the one made ready where a stroke of that sound plays it already', () => {
-    // Strokes thrown together are counted as they are laid, so the second of a sound takes its own.
-    const other = variantSampleId(pad.sound, 3, AT(25))
-    const laid = [stroke(pad, prepared), stroke(pad, prepared), stroke(pad, other)]
-    expect(variantForStroke(laid, pad.id, prepared, here(prepared, other), AT(25))).toBe(other)
-  })
-
-  it('is the sound as it is listed when nothing is ready and the piece has no variant of it', () => {
-    expect(variantForStroke([], pad.id, prepared, here(), AT(25))).toBeUndefined()
-    expect(variantForStroke([], pad.id, undefined, here(), AT(25))).toBeUndefined()
+  it('is none where the piece has no variant of the sound', () => {
+    expect(variantToShare([], pad.id, AT(25))).toBeUndefined()
     // Another sound's variants are no use to it.
     const other = variantSampleId(bell.sound, 3, AT(25))
-    expect(variantForStroke([stroke(bell, other)], pad.id, undefined, here(other), AT(25))).toBeUndefined()
+    expect(variantToShare([stroke(bell, other)], pad.id, AT(25))).toBeUndefined()
   })
 
-  it('is always the sound as it is listed at an amount of 0', () => {
+  it('is always none at an amount of 0', () => {
     const had = variantSampleId(pad.sound, 3, AT(25))
-    expect(variantForStroke([stroke(pad, had)], pad.id, prepared, here(prepared, had), AT(0))).toBeUndefined()
+    expect(variantToShare([stroke(pad, had)], pad.id, AT(0))).toBeUndefined()
   })
 
-  it('is otherwise the variant of its sound the fewest strokes play, of those whose audio is there', () => {
+  it('is the variant of its sound the fewest strokes play, of those whose audio can be had', () => {
     const [a, b, c] = [1, 2, 3].map((seed) => variantSampleId(pad.sound, seed, AT(25)))
     const laid = [stroke(pad, a), stroke(pad, a), stroke(pad, b), stroke(pad, c), stroke(pad, c), stroke(pad)]
-    expect(variantForStroke(laid, pad.id, prepared, here(a, b, c), AT(25))).toBe(b)
-    expect(variantForStroke(laid, pad.id, prepared, here(a, c), AT(25))).toBe(a)
-    expect(variantForStroke(laid, pad.id, prepared, here(), AT(25))).toBeUndefined()
+    expect(variantToShare(laid, pad.id, AT(25))).toBe(b)
+    expect(variantToShare(laid, pad.id, AT(25), only(a, c))).toBe(a)
+    expect(variantToShare(laid, pad.id, AT(25), only())).toBeUndefined()
   })
 
-  it('gives the one made ready to the first of several strokes laid at once, and shares the others out', () => {
-    // A throw of the hand: each stroke is asked for with the ones before it, and nothing new is made ready in between.
+  it('shares them out among several strokes laid at once', () => {
+    // A throw of the hand: each stroke is asked for with the ones before it.
     const [a, b] = [1, 2].map((seed) => variantSampleId(pad.sound, seed, AT(25)))
-    const laid = [stroke(pad, a), stroke(pad, b), stroke(pad, b)]
-    const thrown = [...laid]
-    for (let n = 0; n < 4; n += 1) {
-      thrown.push(stroke(pad, variantForStroke(thrown, pad.id, prepared, here(prepared, a, b), AT(25))))
-    }
-    expect(thrown.slice(laid.length).map((each) => each.variant)).toEqual([prepared, a, prepared, a])
-    // With nothing else of the sound in the piece the one made ready is all there is: it is shared, not waited for.
-    const alone = [stroke(pad, variantForStroke([], pad.id, prepared, here(prepared), AT(25)))]
-    expect(variantForStroke(alone, pad.id, prepared, here(prepared), AT(25))).toBe(prepared)
+    const thrown = [stroke(pad, a), stroke(pad, b), stroke(pad, b)]
+    for (let n = 0; n < 4; n += 1) thrown.push(stroke(pad, variantToShare(thrown, pad.id, AT(25))))
+    expect(thrown.slice(3).map((each) => each.variant)).toEqual([a, a, b, a])
   })
 
   it('takes one at the setting Vary is at now before one at another', () => {
     const near = variantSampleId(pad.sound, 1, AT(25))
     const far = variantSampleId(pad.sound, 2, AT(80))
     const laid = [stroke(pad, near), stroke(pad, far), stroke(pad, far)]
-    expect(variantForStroke(laid, pad.id, undefined, here(near, far), AT(80))).toBe(far)
-    expect(variantForStroke(laid, pad.id, undefined, here(near, far), AT(25))).toBe(near)
-    expect(variantForStroke(laid, pad.id, undefined, here(near, far), AT(50))).toBe(near)    // Another kind turned up is another setting: neither is at it, so the one fewer strokes play.
-    expect(variantForStroke(laid, pad.id, undefined, here(near, far), { ...AT(80), chords: 5 })).toBe(near)
+    expect(variantToShare(laid, pad.id, AT(80))).toBe(far)
+    expect(variantToShare(laid, pad.id, AT(25))).toBe(near)
+    expect(variantToShare(laid, pad.id, AT(50))).toBe(near)
+    // Another kind turned up is another setting: neither is at it, so the one fewer strokes play.
+    expect(variantToShare(laid, pad.id, { ...AT(80), chords: 5 })).toBe(near)
   })
 })
 
@@ -259,6 +241,27 @@ describe('the variant of a stroke laid with no hand on it', () => {
     }
     expect(again(SEED)).toBe(again(SEED))
     expect(again(SEED)).not.toBe(again(SEED + 1))
+  })
+
+  it('is at the amounts Vary is at as the stroke is laid, whatever the piece has at other amounts', () => {
+    // The amounts were turned up and a stroke laid at once: it is not given one of the six the piece has at the earlier amounts.
+    const laid: SampleRegion[] = []
+    for (let n = 0; n < 6; n += 1) laid.push(stroke(pad, variantToLay(laid, pad.id, SEED, AT(60))))
+    const after = { ...AT(50), chords: 100 }
+    for (let n = 0; n < 3; n += 1) laid.push(stroke(pad, variantToLay(laid, pad.id, SEED, after)))
+    expect(laid.slice(6).map((each) => variantOf(each.variant!)?.amounts)).toEqual([after, after, after])
+    expect(new Set(laid.map((each) => each.variant)).size).toBe(9)
+  })
+
+  it('is not one whose audio could not be had: the next stroke shares one the piece has, or is the sound as listed', () => {
+    const next = variantToLay([], pad.id, SEED, AT(25))!
+    expect(variantToLay([], pad.id, SEED, AT(25), (variant) => variant === next)).toBeUndefined()
+    const had = variantSampleId(pad.sound, 700, AT(25))
+    const laid = [stroke(pad, had)]
+    const second = variantToLay(laid, pad.id, SEED, AT(25))!
+    expect(second).not.toBe(had)
+    expect(variantToLay(laid, pad.id, SEED, AT(25), (variant) => variant === second)).toBe(had)
+    expect(variantToLay(laid, pad.id, SEED, AT(25), () => true)).toBeUndefined()
   })
 
   it('is none at an amount of 0, for a sound that is not a factory sound, and for a variant itself', () => {
