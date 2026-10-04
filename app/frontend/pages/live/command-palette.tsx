@@ -277,16 +277,18 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
               },
             }
             if (result.kind === 'ask') {
-              // Held with nothing to do about it, Enter leaves it alone, as it does a command there is nothing for.
+              // Held with nothing to do about it, Enter leaves it alone, as it does a command there is nothing for:
+              // with the arrows on it the row is marked and read whole, and not lit as a row Enter does.
               const off = held !== null && !ask?.way
+              const mark = !on ? '' : off ? 'al-palette__row--at' : 'al-palette__row--on'
               return (
                 <li
                   key="ask"
                   {...row}
                   aria-disabled={off || undefined}
-                  className={`al-palette__row al-palette__row--ask ${on ? 'al-palette__row--on' : ''} ${
+                  className={`al-palette__row al-palette__row--ask ${mark} ${
                     held !== null ? `al-palette__row--held ${on ? 'al-palette__row--open' : ''}` : ''
-                  }`}
+                  } ${off ? 'al-palette__row--none' : ''}`}
                   {...infoProps(
                     'Ask the agent',
                     held === null
