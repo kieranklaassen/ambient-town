@@ -286,7 +286,7 @@ import { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
-import { keepVary, nextVariant, storedVary, variantForStroke } from './stroke-variants'
+import { keepVary, nextVariant, soundsAhead, storedVary, variantForStroke } from './stroke-variants'
 import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
 import { useFocusMode } from './use-focus-mode'
@@ -1872,12 +1872,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     return variant === undefined ? stroke : { ...stroke, variant }
   }
 
+  // In focus mode the whole hand is about to be laid, not the brush alone: Scatter throws all of it at once, and Any takes its sounds in turn.
+  const handAhead = focus.on ? handState.ids.filter((id) => id !== null).join(' ') : ''
   useEffect(() => {
     if (!started) return
     preparedVariantsRef.current.clear()
-    if (brushSample) prepareVariant(brushSample.id)
+    for (const sampleId of soundsAhead(brushSample?.id ?? null, handAhead === '' ? [] : handAhead.split(' ').map(Number))) {
+      prepareVariant(sampleId)
+    }
     // The seed and the amounts decide which variant is next; the strokes are read when it is asked for.
-  }, [started, brushSample?.id, vary, seed])
+  }, [started, brushSample?.id, vary, seed, handAhead])
 
   // The variants a piece's strokes play are loaded as its sounds are: a saved piece, an undo, a paste.
   const pieceVariantIds = [...pieceVariants.keys()].join(' ')
@@ -3321,10 +3325,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       [...arrangement.strokes],
     )
     arrangement.commit(thrown, 'Scatter the hand')
-    // What was made ready went to the throw: the next stroke of those sounds gets another.
-    for (const sampleId of new Set(laid.map((stroke) => stroke.sampleId))) {
-      if (preparedVariantsRef.current.has(sampleId)) prepareVariant(sampleId)
-    }
+    // What was made ready went to the throw: the next stroke of each sound thrown gets another, as after any stroke.
+    for (const sampleId of new Set(laid.map((stroke) => stroke.sampleId))) prepareVariant(sampleId)
     const step = lastOf(arrangement.undoSteps)
     lastThrowRef.current = step === undefined || before.includes(step) ? null : { step, before, nth: throwNumber }
     saidThrowRef.current = lastThrowRef.current?.step ?? null

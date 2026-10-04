@@ -9,6 +9,7 @@ import {
   VARY_STORAGE_KEY,
   keepVary,
   nextVariant,
+  soundsAhead,
   storedVary,
   variantForStroke,
   variantSeed,
@@ -212,6 +213,27 @@ describe('the variant a stroke laid now plays', () => {
     expect(variantForStroke(laid, pad.id, undefined, here(near, far), AT(25))).toBe(near)
     expect(variantForStroke(laid, pad.id, undefined, here(near, far), AT(50))).toBe(near)    // Another kind turned up is another setting: neither is at it, so the one fewer strokes play.
     expect(variantForStroke(laid, pad.id, undefined, here(near, far), { ...AT(80), chords: 5 })).toBe(near)
+  })
+})
+
+describe('the sounds a variant is made ready for ahead', () => {
+  const made = 2_000_000_001
+  const variant = variantSampleId(pad.id, VARIANT_SEEDS[0], DEFAULT_VARY)
+
+  it('are the brush alone where there is no hand', () => {
+    expect(soundsAhead(pad.id)).toEqual([pad.id])
+    expect(soundsAhead(null)).toEqual([])
+  })
+
+  it('are the brush first and then the rest of the hand, each once', () => {
+    expect(soundsAhead(bell.id, [pad.id, bell.id])).toEqual([bell.id, pad.id])
+    // Any has no sound of its own before its first stroke: the hand is all there is.
+    expect(soundsAhead(null, [pad.id, bell.id])).toEqual([pad.id, bell.id])
+  })
+
+  it('leave out what does not vary: a made sound, a file, a variant itself', () => {
+    expect(soundsAhead(made, [pad.id, -3, made])).toEqual([pad.id])
+    expect(soundsAhead(variant, [bell.id])).toEqual([bell.id])
   })
 })
 

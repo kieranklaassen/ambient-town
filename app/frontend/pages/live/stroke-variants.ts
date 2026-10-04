@@ -186,6 +186,22 @@ export function variantForStroke(
 }
 
 /**
+ * The sounds whose next variant is made ready before any stroke of them is
+ * laid: the brush first, then the rest of the hand where there is one (focus
+ * mode throws all of it at once, and Any takes its sounds in turn). Each
+ * once, and only the sounds that vary: a made sound, a file or a take is
+ * laid as it is.
+ */
+export function soundsAhead(brush: number | null, hand: readonly number[] = []): number[] {
+  const ahead: number[] = []
+  for (const sampleId of brush === null ? hand : [brush, ...hand]) {
+    if (ahead.includes(sampleId) || isVariantSampleId(sampleId) || !factorySample(sampleId)) continue
+    ahead.push(sampleId)
+  }
+  return ahead
+}
+
+/**
  * The variant a stroke plays that is laid with no hand on it (an agent's):
  * the next one of its sound while the piece may hold more, then one it has.
  * Its audio may still have to be rendered; whoever lays the stroke can wait

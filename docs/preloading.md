@@ -238,12 +238,15 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
 - **A stroke never waits for one.** The next variant of the brush's sound is
   rendered ahead, when the brush is picked and again each time a stroke takes
   the one that was ready. A stroke laid before the next is ready takes a
-  variant the piece already has, or the sound as it is listed.
+  variant the piece already has, or the sound as it is listed. In focus mode
+  the same is done for every sound of the hand, since Scatter lays all five
+  at once and Any takes them in turn: five made ready, not one.
 - **A piece holds a pool, not one for every stroke.** Eight of one sound at
   one setting of Vary and 48 in all; past that a new stroke shares the
   variant fewest strokes play.
 - **Nothing is rendered for a variant no stroke took** beyond the one made
-  ready ahead, and none at all with every kind at 0.
+  ready ahead for the brush (and for each sound of the hand in focus mode),
+  and none at all with every kind at 0.
 - **A key change renders each variant in use once more**, as it does the
   sounds of the piece.
 
