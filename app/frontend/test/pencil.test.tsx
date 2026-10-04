@@ -166,6 +166,7 @@ function Field({
   zoom: initialZoom,
   played,
   follow,
+  playing,
   playheadSec,
   spies,
 }: {
@@ -175,6 +176,7 @@ function Field({
   zoom: number
   played: readonly KeepGhostStroke[]
   follow: boolean
+  playing: boolean
   playheadSec: number
   spies: Spies
 }) {
@@ -207,7 +209,7 @@ function Field({
         zoom={zoom}
         onZoomChange={setZoom}
         follow={follow && !held}
-        playing={false}
+        playing={playing}
         onFollowHold={(why) => {
           spies.onFollowHold(why)
           setHeld(true)
@@ -252,6 +254,7 @@ function field({
   zoom = 1,
   played = [],
   follow = false,
+  playing = false,
   playheadSec = 0,
 }: {
   initial?: readonly SampleRegion[]
@@ -260,6 +263,7 @@ function field({
   zoom?: number
   played?: readonly KeepGhostStroke[]
   follow?: boolean
+  playing?: boolean
   playheadSec?: number
 } = {}) {
   const spies: Spies = {
@@ -284,6 +288,7 @@ function field({
       zoom={zoom}
       played={played}
       follow={follow}
+      playing={playing}
       playheadSec={playheadSec}
       spies={spies}
     />,
@@ -815,6 +820,36 @@ describe('Two fingers', () => {
     expect(scrolled()).toBe(400)
     expect(spies.onFollowHold).toHaveBeenCalledWith('scroll')
     lift(surface, 200, 600)
+    expect(scrolled()).toBe(400)
+  })
+
+  it('spread wide on the spot in one frame while the piece plays and is followed: following goes on, about the playhead', () => {
+    // The playhead is at second 12; the fingers are about second 16.
+    const { spies, surface } = field({ pencil: false, follow: true, playing: true, playheadSec: 12 })
+    land(surface, 300, 500)
+    // Each tells of its move in turn. After the first alone the place between them is 50 px to the left:
+    // read then, they were a hand moving along. Read at the frame, they are where they were, twice as far apart.
+    spread(surface, 200, 600)
+    expect(zoomed()).toBe(2)
+    expect(spies.onFollowHold).not.toHaveBeenCalled()
+    // The view is still the playhead's, which following holds in the middle of the pane (600 px along, less 400):
+    // held by the fingers, second 16 would be there (400).
+    expect(scrolled()).toBe(200)
+    lift(surface, 200, 600)
+    expect(spies.onFollowHold).not.toHaveBeenCalled()
+  })
+
+  it('are read as they lift, when no frame came since they moved', () => {
+    const { surface } = field({ pencil: false })
+    land(surface, 300, 500)
+    clock += 16
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 200, clientY: 100 })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: 600, clientY: 100 })
+    lift(surface, 200, 600)
+    expect(zoomed()).toBe(1)
+    // Where they were when they lifted is what the next frame draws.
+    frame()
+    expect(zoomed()).toBe(2)
     expect(scrolled()).toBe(400)
   })
 
