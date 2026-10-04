@@ -248,12 +248,19 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
   from the ones the strokes play. When those change by an undo, strokes
   removed or another piece opened, what was made ready is looked at again,
   so the next stroke takes what the piece as it stands would.
+- **A ghost and a filled sketch have theirs too.** A stroke an agent
+  proposes is given its variant when it is proposed and its audio is
+  rendered then, so the ghost that is kept is the stroke that was offered
+  and is heard at once; the ghosts count with the strokes when the next
+  variant is chosen. A sketch filled with a factory sound (the hand's, in
+  focus mode, or an agent's `fill_sketch`) waits for its variant as it
+  waits for the sound to be read.
 - **A piece holds a pool, not one for every stroke.** Eight of one sound at
   one setting of Vary and 48 in all; past that a new stroke shares the
   variant fewest strokes play.
 - **Nothing is rendered for a variant no stroke took** beyond the one made
-  ready ahead for the brush (and for each sound of the hand in focus mode),
-  and none at all with every kind at 0.
+  ready ahead for the brush (and for each sound of the hand in focus mode)
+  and the ones of ghosts that wait, and none at all with every kind at 0.
 - **A key change renders each variant in use once more**, as it does the
   sounds of the piece.
 

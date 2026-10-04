@@ -1844,7 +1844,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   function prepareVariant(sampleId: number) {
     const sample = isVariantSampleId(sampleId) ? undefined : factorySample(sampleId)
     if (!sample) return
-    const next = nextVariant(arrangement.strokes, sample.sound, arrangement.snapshot.seed, varyRef.current)
+    // The ghosts count as the strokes do: one of a factory sound came with its variant (agent/tools/proposals.ts),
+    // and a stroke painted before it is kept should not be the same one.
+    const laid = [...arrangement.strokes, ...proposals.snapshot.waiting.map((proposal) => proposal.stroke)]
+    const next = nextVariant(laid, sample.sound, arrangement.snapshot.seed, varyRef.current)
     const variant = next === null ? null : variantOf(next)
     if (next === null || !variant) {
       preparedVariantsRef.current.delete(sampleId)
@@ -1887,14 +1890,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // The variants a piece's strokes play are loaded as its sounds are: a saved piece, an undo, a paste.
   const pieceVariantIds = [...pieceVariants.keys()].join(' ')
-  // Which variant is next follows from the ones the strokes play. When those change by another way than a stroke
-  // laid here (an undo, strokes removed, another piece opened), what was made ready is looked at again, so the
-  // next stroke takes what the piece as it stands would, and a piece that is full takes none.
+  const ghostVariantIds = proposed.flatMap((proposal) => proposal.stroke.variant ?? []).join(' ')
+  // Which variant is next follows from the ones the strokes and the ghosts play. When those change by another way
+  // than a stroke laid here (an undo, strokes removed, another piece opened, a ghost proposed or dropped), what was
+  // made ready is looked at again, so the next stroke takes what the piece as it stands would, and a piece that is
+  // full takes none.
   useEffect(() => {
     if (!started) return
     // The brush and the hand too: a piece that was full made nothing ready, and may have room again.
     for (const sampleId of new Set([...aheadNow(), ...preparedVariantsRef.current.keys()])) prepareVariant(sampleId)
-  }, [started, pieceVariantIds])
+  }, [started, pieceVariantIds, ghostVariantIds])
   useEffect(() => {
     if (!started) return
     for (const [variant, url] of pieceVariantsRef.current) {
@@ -2290,7 +2295,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /**
    * Proposed strokes become strokes: what painting over the ghosts does, and
-   * Keep all. However many are kept at once, they are one undo step.
+   * Keep all. However many are kept at once, they are one undo step. A ghost
+   * of a factory sound has had its variant since it was proposed, and its
+   * audio with it: it is laid as it is.
    */
   const keepProposals = useCallback(
     (ids: readonly string[], by: ProposalAnswerer = 'person') => {
@@ -2314,7 +2321,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /**
    * A sketch is filled: it goes, and the stroke of its new sound stands where
-   * it was drawn, selected. One undo step; the sketch itself was none.
+   * it was drawn, selected. One undo step; the sketch itself was none. Whoever
+   * fills it says which variant of a factory sound it plays (`fillSketchWith`).
    */
   const fillSketch = useCallback(
     (sketchId: string, stroke: SampleRegion) => {

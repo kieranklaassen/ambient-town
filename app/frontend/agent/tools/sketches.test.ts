@@ -160,6 +160,30 @@ describe('fill_sketch', () => {
     expect(openIds(host)).toEqual([])
   })
 
+  it('fills with a variant of a factory sound as far as Vary says, and with a made sound as it is', async () => {
+    const host = createTestHost()
+    const { sounds } = await call(host, 'list_sounds', { source: 'factory' })
+    const pad = (sounds as Row[]).find((sound) => sound.durationSec >= 8)!
+    const sketch = async (startSec: number) => (await call(host, 'sketch_sound', { startSec, durationSec: 4 })).sketched.sketchId
+    const fill = async (sketchId: string, soundId: number) => (await call(host, 'fill_sketch', { sketchId, soundId })).filled
+
+    // Every kind at 0: the sound as listed.
+    expect((await fill(await sketch(0), pad.soundId)).variant).toBeUndefined()
+
+    await call(host, 'set_brush', { vary: { chords: 20, touch: 30 } })
+    const first = await fill(await sketch(8), pad.soundId)
+    const second = await fill(await sketch(16), pad.soundId)
+    expect(first.variant).toMatchObject({ chords: 20, speed: 0, pattern: 0, touch: 30 })
+    expect(second.variant.seed).not.toBe(first.variant.seed)
+    const held = host.arrangement.snapshot.strokes.find((stroke) => stroke.id === first.strokeId)!
+    expect(held.sampleId).toBe(pad.soundId)
+    expect(held.variant).toBeDefined()
+
+    // A made sound is audio, not a recipe.
+    const made = await call(host, 'generate_sound', { kind: 'pad', seed: 5, chord: 1 })
+    expect((await fill(await sketch(24), made.soundId)).variant).toBeUndefined()
+  })
+
   it('fills what a shorter piece has left of the sketch, and nothing of one past its end', async () => {
     const host = createTestHost()
     const across = await call(host, 'sketch_sound', { startSec: 4, durationSec: 8, levels: [[0, 0], [1, 1]] })

@@ -360,6 +360,44 @@ describe('the person’s answer on the field', () => {
   })
 })
 
+describe('ghosts that vary from their sound', () => {
+  it('gives each ghost of a factory sound a variant of its own, which is the one it plays once kept', async () => {
+    const { host, long, short } = await setup()
+    await call(host, 'set_brush', { vary: { chords: 20, touch: 30 } })
+    const [painted] = (await call(host, 'add_strokes', { strokes: [{ soundId: long.soundId, startSec: 24, durationSec: 4 }] })).painted
+    const [a, b] = await propose(host, [
+      { soundId: long.soundId, startSec: 0, durationSec: 4 },
+      { soundId: long.soundId, startSec: 8, durationSec: 4 },
+    ])
+    // A second call counts the ghosts that wait, as it counts the strokes.
+    const [c, d] = await propose(host, [
+      { soundId: long.soundId, startSec: 16, durationSec: 4 },
+      { soundId: short.soundId, startSec: 0 },
+    ])
+    for (const ghost of [a, b, c, d]) expect(ghost.variant).toMatchObject({ chords: 20, speed: 0, pattern: 0, touch: 30 })
+    expect(new Set([painted, a, b, c].map((stroke) => stroke.variant.seed)).size).toBe(4)
+    expect((await call(host, 'list_proposals')).waiting.map((ghost: Row) => ghost.variant)).toEqual([a, b, c, d].map((ghost) => ghost.variant))
+
+    // Kept by an agent or painted over by the person, with Vary anywhere by then: the stroke is the ghost.
+    await call(host, 'set_brush', { vary: { chords: 0, touch: 0 } })
+    const { kept } = await call(host, 'resolve_proposals', { answer: 'keep', proposalIds: [a.proposalId] })
+    expect(kept[0].variant).toEqual(a.variant)
+    host.keepProposals([b.proposalId], 'person')
+    const { strokes } = await call(host, 'list_strokes')
+    const held = new Map((strokes as Row[]).map((stroke) => [stroke.strokeId, stroke]))
+    expect(held.get(b.proposalId)?.variant).toEqual(b.variant)
+    // One strip for the sound, not one for each variant.
+    expect(host.arrangement.snapshot.sounds.map((sound) => sound.sampleId)).toEqual([long.soundId])
+  })
+
+  it('proposes every sound as it is listed while every kind of Vary is at 0', async () => {
+    const { host, long } = await setup()
+    const [ghost] = await propose(host, [{ soundId: long.soundId, startSec: 0, durationSec: 4 }])
+    expect(ghost.variant).toBeUndefined()
+    expect(host.proposals.snapshot.waiting[0].stroke.variant).toBeUndefined()
+  })
+})
+
 describe('set_outside_agent', () => {
   it('reports the bridge as the settings panel shows it', async () => {
     const { host } = await setup()

@@ -172,6 +172,22 @@ function describeVariant(stroke: SampleRegion) {
 }
 
 /**
+ * Waits until the variants these strokes play have their audio: a stroke an
+ * agent lays, a ghost it proposes and a sketch it fills are there when they
+ * can sound. One that cannot be rendered is left to the page, as a sound is.
+ */
+export async function variantsRendered(host: AgentHost, strokes: readonly Pick<SampleRegion, 'variant' | 'url'>[]): Promise<void> {
+  if (!host.engine()) return
+  const wanted = new Map(strokes.flatMap((stroke) => (stroke.variant === undefined ? [] : [[stroke.variant, stroke]] as const)))
+  await Promise.all(
+    [...wanted].map(([variant, stroke]) => {
+      const which = variantOf(variant)
+      return which ? host.loadSample(variant, variantUrl(stroke.url, which)).catch(() => null) : null
+    }),
+  )
+}
+
+/**
  * What a stroke left to chance does: on the pass that is playing, and on the
  * first passes of the piece. `pass` is the pass its sound is on, which for a
  * sound whose lane has a length of its own is that lane's.
@@ -384,15 +400,7 @@ export const strokeTools: AgentTool[] = [
       // Only once every stroke is good: a call that is refused leaves no mixer strip behind.
       for (const sound of sounds.values()) host.ensureSound(sound.id, sound.name, sound.url)
       // The variants are rendered before the strokes are there, so none is laid silent into a loop that is playing.
-      if (host.engine()) {
-        const wanted = new Map(painted.flatMap((stroke) => (stroke.variant === undefined ? [] : [[stroke.variant, stroke]] as const)))
-        await Promise.all(
-          [...wanted].map(([variant, stroke]) => {
-            const which = variantOf(variant)
-            return which ? host.loadSample(variant, variantUrl(stroke.url, which)).catch(() => null) : null
-          }),
-        )
-      }
+      await variantsRendered(host, painted)
       host.arrangement.commit([...host.arrangement.strokes, ...painted], painted.length === 1 ? 'Paint stroke' : 'Paint strokes')
       if (args.select) host.select(painted[painted.length - 1].id)
       await host.settle()
