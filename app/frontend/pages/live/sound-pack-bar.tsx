@@ -117,8 +117,8 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
           {failed && stuck ? (
             <span
               className="-mt-px px-1.5 leading-5"
-              data-testid="sound-packs-stuck"
-              {...infoProps('Reload for the packs', 'The sounds of the packs did not arrive, and asking again did not bring them: this browser does not ask twice for a file that failed. Reloading the page fetches them; the piece on the field is kept. The factory bank is here meanwhile.')}
+              data-testid="sound-packs-reload"
+              {...infoProps('Reload for the packs', 'The sounds of the packs did not arrive, and a press did not fetch them: a browser that failed to load them once does not ask again until the page is loaded anew. Reload the page to fetch them. The factory bank is here meanwhile.')}
             >
               The packs did not arrive. Reload the page to fetch them.
             </span>

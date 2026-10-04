@@ -186,13 +186,13 @@ describe('the Pack bar of the Factory tab', () => {
     fireEvent.click(retry)
     expect(fetch).toHaveBeenCalledTimes(2)
     expect((await screen.findByTestId('sound-packs-retry')).textContent).toBe('The packs did not arrive. Press to fetch them again.')
-    expect(screen.queryByTestId('sound-packs-stuck')).toBeNull()
+    expect(screen.queryByTestId('sound-packs-reload')).toBeNull()
     // Online, a press that fails too is a browser that does not ask twice for a file that failed: the line
     // says what does fetch them, and offers no press that does nothing.
     online.mockReturnValue(true)
     fireEvent.click(screen.getByTestId('sound-packs-retry'))
     expect(fetch).toHaveBeenCalledTimes(3)
-    expect((await screen.findByTestId('sound-packs-stuck')).textContent).toBe('The packs did not arrive. Reload the page to fetch them.')
+    expect((await screen.findByTestId('sound-packs-reload')).textContent).toBe('The packs did not arrive. Reload the page to fetch them.')
     expect(screen.queryByTestId('sound-packs-retry')).toBeNull()
     expect(undescribedControls(failed.container)).toEqual([])
     online.mockRestore()
