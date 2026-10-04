@@ -337,6 +337,70 @@ describe('useClipTransport', () => {
     }
   })
 
+  describe('what was done before audio started, once it has', () => {
+    /** An engine whose transport is a real one, on the fake clock. */
+    function engineOnTheClock() {
+      const transport = new Transport({
+        now: () => performance.now() / 1000,
+        loop: { enabled: true, lengthSec: LOOP_LENGTH_SEC },
+      })
+      return { engine: { setSpeed: () => true, engine: { transport } } as unknown as LiveEngine, transport }
+    }
+
+    it('keeps the playhead where it was put while the engine was still being built', () => {
+      vi.useFakeTimers({ toFake: ['performance', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+      const engineRef = { current: null as LiveEngine | null }
+      const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+      act(() => hook.result.current.locate(8))
+      expect(hook.result.current.playhead.get()).toBe(8)
+
+      const { engine, transport } = engineOnTheClock()
+      act(() => hook.result.current.adoptEngine(engine))
+      // The engine's timeline is there, and so is the playhead the page draws and steps from.
+      expect(transport.position().positionSec).toBeCloseTo(8, 5)
+      expect(hook.result.current.playhead.get()).toBe(8)
+      expect(hook.result.current.transport).toBe('stopped')
+      hook.unmount()
+    })
+
+    it('is still playing, and shown playing, when Play was pressed before the engine was there', () => {
+      vi.useFakeTimers({ toFake: ['performance', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+      const engineRef = { current: null as LiveEngine | null }
+      const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+      act(() => hook.result.current.changeTransport('playing'))
+      act(() => void vi.advanceTimersByTime(2000))
+
+      const { engine, transport } = engineOnTheClock()
+      act(() => hook.result.current.adoptEngine(engine))
+      expect(transport.state).toBe('playing')
+      expect(hook.result.current.transport).toBe('playing')
+      expect(hook.result.current.playhead.get()).toBeCloseTo(2, 1)
+      hook.unmount()
+    })
+
+    it('is still paused where it was paused', () => {
+      vi.useFakeTimers({ toFake: ['performance', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+      const engineRef = { current: null as LiveEngine | null }
+      const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+      act(() => hook.result.current.changeTransport('playing'))
+      act(() => void vi.advanceTimersByTime(3000))
+      act(() => hook.result.current.changeTransport('paused'))
+      const at = hook.result.current.playhead.get()
+      expect(at).toBeCloseTo(3, 1)
+
+      const { engine, transport } = engineOnTheClock()
+      act(() => hook.result.current.adoptEngine(engine))
+      expect(transport.position().positionSec).toBeCloseTo(3, 1)
+      expect(hook.result.current.transport).toBe('paused')
+      expect(hook.result.current.playhead.get()).toBe(at)
+      // And Play goes on from there.
+      engineRef.current = engine
+      act(() => hook.result.current.changeTransport('playing'))
+      expect(transport.anchor?.positionSec).toBeCloseTo(3, 1)
+      hook.unmount()
+    })
+  })
+
   it('keeps the playhead and where it was put on their beats when the tempo changes', async () => {
     const engineRef = { current: null as LiveEngine | null }
     const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))

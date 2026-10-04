@@ -317,6 +317,25 @@ describe('a mapped key, out of the mode', () => {
     expect(done).toEqual(['marker.jump.2'])
   })
 
+  it('leaves Esc and the keys to a sheet that is open over the mode', () => {
+    const { model, keys, hook } = setup()
+    act(() => model().toggle('key'))
+    act(() => model().select(MARKER_2))
+    // The settings, or the sheet of keys, opened over the map: Esc closes that, and a letter is not a mapping.
+    hook.rerender({ blocked: true })
+    expect(model().takeKey(press('Escape'))).toBe(false)
+    expect(model().mode).toBe('key')
+    expect(model().takeKey(press('Digit2'))).toBe(false)
+    expect(keys.table).toHaveLength(0)
+    hook.rerender({ blocked: false })
+    let taken = false
+    act(() => {
+      taken = model().takeKey(press('Escape'))
+    })
+    expect(taken).toBe(true)
+    expect(model().mode).toBeNull()
+  })
+
   it('is its shortcut again once the mapping is removed', () => {
     const { model } = mapped()
     act(() => model().unmap('key', MARKER_2.target))
