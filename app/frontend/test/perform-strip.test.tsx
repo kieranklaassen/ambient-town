@@ -349,6 +349,41 @@ describe('scenes on the perform bar', () => {
   })
 })
 
+describe('more scenes than the row shows', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('brings the scene the music goes to into sight, and moves nothing for one that shows already', () => {
+    const names = ['Dawn', 'Mist', 'Ford', 'Mill', 'Noon', 'Lane', 'Dusk', 'Lamp', 'Rain', 'Night']
+    const { rig } = strip({ set: { scenes: names.map((name) => scene(name.toLowerCase(), name)) } })
+    // jsdom lays nothing out: the row shows 400px of its scenes, each 72px wide, and says where it was asked to go.
+    const row = screen.getByRole('radiogroup', { name: 'Scenes' })
+    const box = (left: number, width: number) =>
+      ({ left, right: left + width, top: 0, bottom: 40, width, height: 40, x: left, y: 0 }) as DOMRect
+    Object.defineProperty(row, 'clientWidth', { configurable: true, get: () => 400 })
+    Object.defineProperty(row, 'clientHeight', { configurable: true, get: () => 40 })
+    const plain = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === row) return box(60, 400)
+      if (this.parentElement === row) return box(60 + [...row.children].indexOf(this) * 72 - row.scrollLeft, 72)
+      return plain.call(this)
+    })
+    const scrollTo = vi.fn((to: ScrollToOptions) => {
+      row.scrollLeft = to.left ?? 0
+    })
+    row.scrollTo = scrollTo as unknown as typeof row.scrollTo
+    // No press on its cell: a key, a follow rule or the agent goes there.
+    act(() => void rig.go('night', { quantize: 'none', morphBars: 0 }))
+    expect(checked('scene-10')).toBe(true)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 320, behavior: 'smooth' })
+    act(() => void rig.go('lamp', { quantize: 'none', morphBars: 0 }))
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+    act(() => void rig.go('mist', { quantize: 'none', morphBars: 0 }))
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 72, behavior: 'smooth' })
+  })
+})
+
 describe('the hand as cues', () => {
   it('plays the sound of the cell that is pressed', () => {
     const { props } = strip()
@@ -468,20 +503,23 @@ describe('the dials as bars', () => {
     strip()
     const fill = (id: string) => cell(`dial-${id}`).querySelector<HTMLElement>('.al-stage__fill')!.style
     const thumb = (id: string) => cell(`dial-${id}`).querySelector<HTMLElement>('.al-stage__thumb')!.style
+    // The mark stands where the dial does, and whole inside the bar: a pixel in from an end, where half of it lay outside.
+    const at = (percent: number) => `clamp(1px, ${percent}%, calc(100% - 1px))`
     expect([fill('energy').insetInlineStart, fill('energy').inlineSize]).toEqual(['0%', '100%'])
+    expect(thumb('energy').insetInlineStart).toBe(at(100))
     // At rest there is nothing of Tone to fill, and its rest is marked.
     expect([fill('tone').insetInlineStart, fill('tone').inlineSize]).toEqual(['50%', '0%'])
     expect(cell('dial-tone').querySelector('.al-stage__rest')).toBeTruthy()
     expect(cell('dial-energy').querySelector('.al-stage__rest')).toBeNull()
     fireEvent.pointerDown(bar('energy'), along(0.25))
     expect([fill('energy').insetInlineStart, fill('energy').inlineSize]).toEqual(['0%', '25%'])
-    expect(thumb('energy').insetInlineStart).toBe('25%')
+    expect(thumb('energy').insetInlineStart).toBe(at(25))
     // Down from the middle, and up from it.
     fireEvent.pointerDown(bar('tone'), along(0.25))
     expect([fill('tone').insetInlineStart, fill('tone').inlineSize]).toEqual(['25%', '25%'])
     fireEvent.pointerDown(bar('space'), along(0.75))
     expect([fill('space').insetInlineStart, fill('space').inlineSize]).toEqual(['50%', '25%'])
-    expect(thumb('space').insetInlineStart).toBe('75%')
+    expect(thumb('space').insetInlineStart).toBe(at(75))
   })
 
   it('takes no press on a bar that has no size yet', () => {

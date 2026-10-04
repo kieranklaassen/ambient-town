@@ -11,7 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { onToolActivity, type ToolActivity } from '@/agent/run'
 
 import type { BrowserMode } from './sample-browser'
-import type { AgentServer, AgentWindowModel, SendResult } from './use-agent'
+import { agentOut, type AgentOut, type AgentServer, type AgentWindowModel, type SendResult } from './use-agent'
 
 /** What the Make row makes. */
 export type MakeKind = 'sample' | 'instrument' | 'effect'
@@ -82,17 +82,19 @@ export function makeBrief(kind: MakeKind): string {
   return BRIEFS[kind]
 }
 
+const UNAVAILABLE: Record<AgentOut, string> = {
+  'signed-out': 'Sign in to make things in words: the agent’s model is reached through your account.',
+  looking: 'Looking for an API key on this computer…',
+  'no-key-here': 'Making in words needs the agent, and the app has no API key yet. Agent key, in Settings, takes one.',
+  'no-own-key': 'Making in words needs the agent, and it has no API key yet. Agent key, in Settings, takes one of your own.',
+  'no-key': 'Making in words needs the agent, and it has no model key yet. Agent, in the top bar, says what to set.',
+  'no-model': 'Making in words needs the agent’s model, and this build runs without it.',
+}
+
 /** Why nothing can be made in words here, or null when the agent can be talked to. */
 export function makeUnavailable(server: AgentServer | null): string | null {
-  if (server?.available) return null
-  if (server?.signedOut) return 'Sign in to make things in words: the agent’s model is reached through your account.'
-  // The desktop app, which finds the key itself: Settings is where one is given.
-  if (server?.key === 'looking') return 'Looking for an API key on this computer…'
-  if (server?.key) return 'Making in words needs the agent, and the app has no API key yet. Agent key, in Settings, takes one.'
-  // The site, signed in: the account can keep a key of the person's own.
-  if (server?.ownKey) return 'Making in words needs the agent, and it has no API key yet. Agent key, in Settings, takes one of your own.'
-  if (server) return 'Making in words needs the agent, and it has no model key yet. Agent, in the top bar, says what to set.'
-  return 'Making in words needs the agent’s model, and this build runs without it.'
+  const out = agentOut(server)
+  return out && UNAVAILABLE[out]
 }
 
 const SOUND_TOOLS = new Set(['create_sound', 'update_sound', 'generate_sound'])

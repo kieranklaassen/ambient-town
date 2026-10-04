@@ -23,6 +23,7 @@ import {
 } from '@kieranklaassen/live-mix'
 import { Knob, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { bringIntoSight, showsSomeOf } from './in-sight'
 import { keyLine } from './info-keys'
 import {
   PERFORM_CUE_ACTION,
@@ -255,6 +256,27 @@ export default function PerformDeck({
     null
   const cells = soundCells(state, sounds)
 
+  // The scene the list keeps in sight when it changes: in Edit the one that is picked, else the one that waits
+  // for its line or the one the music is in. A key, a follow rule, the Push or the agent gets there with no press
+  // on its pad, and with more scenes than the list shows it was out of sight.
+  const scenesList = useRef<HTMLDivElement | null>(null)
+  const sightId = editing ? picked?.id : (state.queued ?? state.scene)
+  const sightAt = set.scenes.findIndex((scene) => scene.id === sightId)
+  useEffect(() => {
+    const list = scenesList.current
+    const pad = list?.children[sightAt]
+    if (!list || !(pad instanceof HTMLElement)) return
+    bringIntoSight(list, pad)
+    // Stacked (under 720px the stylesheet stands the blocks in a column), the list is as tall as its scenes and
+    // the whole deck scrolls down instead. It follows the scene only while the scenes are what it shows: someone
+    // down at the dials or the cues is left there. Side by side the body is the row of blocks, which is never
+    // moved from here, whatever sticks out of it: only the column is, and only up and down.
+    const body = aside.row.current
+    if (body && getComputedStyle(body).flexDirection === 'column' && showsSomeOf(body, list))
+      bringIntoSight(body, pad, 'down')
+    // Edit and a narrow bar lay the list out anew, in fewer columns, which moves the scene as well.
+  }, [sightId, sightAt, open, editing, narrow])
+
   const change = (next: PerformSet, label: string) => onSetChange(storableSet(next), label)
 
   function capture() {
@@ -373,7 +395,7 @@ export default function PerformDeck({
           >
             <span className="min-w-0 flex-1 truncate">Perform · {line}</span>
           </button>
-          {onOpenChange && <BarFoldCell open={false} onOpenChange={onOpenChange} className="border-l border-r-0" />}
+          {onOpenChange && <BarFoldCell open={false} onOpenChange={onOpenChange} className="al-deck__fold border-l border-r-0" />}
         </div>
       )}
       <div className={open ? 'al-deck__head' : 'hidden'} hidden={!open} data-testid="perform-head">
@@ -404,7 +426,7 @@ export default function PerformDeck({
         >
           Perform
         </h2>
-        {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} className="border-l" />}
+        {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} className="al-deck__fold border-l" />}
         {/* How moves land. In a bar too narrow for one row these have a row of their own under it. */}
         {!narrow && (
           <div className="al-deck__options" data-testid="perform-options">
@@ -503,7 +525,7 @@ export default function PerformDeck({
               Scenes
               <span>{editing ? 'press to pick' : lands}</span>
             </h3>
-            <div className="al-deck__grid" role="radiogroup" aria-label="Scenes">
+            <div ref={scenesList} className="al-deck__grid" role="radiogroup" aria-label="Scenes">
               {set.scenes.map((scene, index) => {
                 const here = state.scene === scene.id
                 const next = state.queued === scene.id

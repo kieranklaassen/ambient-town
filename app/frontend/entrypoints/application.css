@@ -3131,19 +3131,155 @@
   white-space: normal;
 }
 
+/* The foot is one row where the list is wide enough for it, and takes another where it is not (a phone). */
 .al-palette__foot {
-  display: flex;
   flex: none;
-  align-items: center;
-  block-size: 20px;
+  min-block-size: 20px;
   padding: 0 10px;
-  overflow: hidden;
   color: var(--lm-muted);
   font-size: 10px;
-  white-space: nowrap;
+  line-height: 20px;
+}
+
+/* The row that hands what is typed to the agent. Held, its name steps back and the reason is what is read. */
+.al-palette__row--held .al-palette__t {
+  color: var(--lm-muted);
+}
+
+/* On one line, the reason has most of the row; read whole, it has all of it. */
+.al-palette__row--held:not(.al-palette__row--open) .al-palette__w {
+  max-inline-size: 70%;
+}
+
+/* Held with something Enter can do about it (the settings, for a key), it is lit as any row Enter does. */
+.al-palette__row--held.al-palette__row--on .al-palette__t {
+  color: inherit;
+  opacity: 0.75;
+}
+
+.al-palette__row--held.al-palette__row--on .al-palette__w {
+  opacity: 1;
+}
+
+/*
+  Held with nothing to do about it, it is never lit: a lit row is one Enter
+  does. Under the pointer it stays as it is, and with the arrows on it it has
+  the ground a row has under the pointer and a bar of the accent at its start,
+  with the reason in the text's own colour.
+*/
+.al-palette__row--none:hover {
+  background: transparent;
+}
+
+.al-palette__row--none.al-palette__row--at,
+.al-palette__row--none.al-palette__row--at:hover {
+  background: var(--lm-raised);
+  box-shadow: inset 2px 0 0 var(--lm-accent);
+}
+
+.al-palette__row--none.al-palette__row--at .al-palette__w {
+  color: var(--lm-text);
 }
 
 /* ---- end of Find ---- */
+
+/*
+  What the agent is doing with words Find handed it (`agent-line.tsx`): a
+  line where the status bar has its hint, with Stop while it works and Undo
+  after. Where there is no status bar it is one of the top bar's notes.
+*/
+.al-agent-line {
+  display: flex;
+  flex: 1 1 0;
+  align-items: stretch;
+  min-inline-size: 0;
+}
+
+.al-agent-line > .al-cell {
+  align-self: stretch;
+}
+
+.al-agent-line > .al-agent-line__say {
+  flex: 1 1 0;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 6px;
+  color: var(--lm-text);
+  font-size: 10px;
+}
+
+.al-agent-line__dot {
+  flex: none;
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: var(--lm-muted);
+}
+
+.al-agent-line__who {
+  flex: none;
+  color: var(--lm-muted);
+}
+
+.al-agent-line__text {
+  min-inline-size: 0;
+  overflow: hidden;
+  /* The cell's line is as tall as its letters, which would cut the tails off them here. */
+  line-height: 20px;
+  text-overflow: ellipsis;
+}
+
+.al-agent-line[data-state='working'] .al-agent-line__dot,
+.al-agent-line[data-state='done'] .al-agent-line__dot {
+  background: var(--lm-accent);
+}
+
+.al-agent-line[data-state='failed'] .al-agent-line__dot {
+  background: var(--lm-danger);
+}
+
+.al-agent-line[data-state='working'] .al-agent-line__dot {
+  animation: al-agent-working 1s ease-in-out infinite;
+}
+
+/* Done, the line lights once as it lands: something in the piece has changed. */
+.al-agent-line[data-state='done'] > .al-agent-line__say {
+  animation: al-agent-landed 1.6s ease-out 1;
+}
+
+@keyframes al-agent-working {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes al-agent-landed {
+  from {
+    background-color: color-mix(in srgb, var(--lm-accent) 55%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .al-agent-line[data-state='working'] .al-agent-line__dot,
+  .al-agent-line[data-state='done'] > .al-agent-line__say {
+    animation: none;
+  }
+}
+
+/* Among the notes it is as wide as its words, up to the room there is, and takes presses as a note with cells does. */
+.al-agent-line--note {
+  flex: 0 1 auto;
+  max-inline-size: 100%;
+  pointer-events: auto;
+}
+
+.al-agent-line--note > .al-agent-line__say {
+  flex: 0 1 auto;
+}
+
+.al-hand__notes > .al-agent-line--note {
+  padding: 0;
+}
 
 /*
   Focus mode's one bar, under the field: the hand (`focus-strip.tsx`). It is
@@ -3376,6 +3512,11 @@
     margin-inline-start: 0;
   }
 
+  /* The perform bar's second row starts with the cues, a group and not a cell: it starts where the first row does. */
+  .al-stage > .al-hand__acts > :first-child {
+    margin-inline-start: 0;
+  }
+
   .al-hand__act,
   .al-hand__tool,
   .al-hand__glyph {
@@ -3590,6 +3731,16 @@
 .al-deck__head > .al-cell,
 .al-deck__options > .al-cell {
   padding: 0 10px;
+}
+
+/*
+  The cell that folds the bar is one cell wide and its arrow is whole (the
+  head's padding left the arrow no room), and the rule before it is the
+  border's, not the ink's, as the Mix's is.
+*/
+.al-deck .al-deck__fold {
+  padding: 0;
+  border-inline-start-color: var(--lm-border);
 }
 
 /*
@@ -3875,6 +4026,11 @@
   box-shadow: none;
 }
 
+/* A cue holds its name alone: in the pad's middle, where the + beside it is. */
+.al-deck__cues .al-pad:not(.al-pad--empty) {
+  justify-content: center;
+}
+
 .al-pad__top {
   display: flex;
   align-items: center;
@@ -3917,7 +4073,8 @@
   background: currentColor;
 }
 
-.al-pad__dots > i[data-stand='leaves'] {
+.al-pad__dots > i[data-stand='leaves'],
+.al-deck .al-pad--row[data-stand='leaves'] .al-pad__dot {
   opacity: 0.3;
 }
 
@@ -3930,6 +4087,11 @@
   line-height: 12px;
   white-space: normal;
   overflow-wrap: break-word;
+}
+
+/* In a row the word beside the name can take half the pad ("Going out"): three lines, which the pad's 40px hold, keep the name whole. */
+.al-deck .al-pad--row .al-pad__name {
+  -webkit-line-clamp: 3;
 }
 
 .al-pad__sub {
@@ -3969,10 +4131,28 @@
     inset 0 -3px 0 var(--lm-shade-in);
 }
 
+/* The head and the grids clip what stands outside a cell, so the ring of the keyboard's place is drawn inside it, as a field's is. */
+.al-deck .al-cell:focus-visible,
+.al-deck .al-back:focus-visible,
+.al-deck .al-door:focus-visible {
+  outline-offset: -1px;
+}
+
 /* Picked for the editor. */
 .al-deck .al-pad[data-sel] {
   outline: 1px solid var(--lm-text);
   outline-offset: -2px;
+}
+
+/* On the fill of the scene the music is in, the mark is the ink its name has there: the text's is lost on it. */
+.al-deck .al-pad.al-cell--here[data-sel] {
+  outline-color: var(--lm-bg);
+}
+
+/* The ring is that ink too, and stands a step further in than the mark, with the fill on both its sides. */
+.al-deck .al-pad.al-cell--here:focus-visible:not([data-sel]) {
+  outline-color: var(--lm-bg);
+  outline-offset: -3px;
 }
 
 /* A cue that was just asked for. */
@@ -3990,6 +4170,11 @@
     ),
     var(--lm-panel);
   color: var(--lm-text);
+}
+
+/* On the tint the dim ink of its word is too near its ground to read. */
+.al-deck .al-pad--row.al-cell--on .al-pad__sub {
+  color: var(--lm-muted);
 }
 
 .al-deck .al-pad--row[data-stand='out'],
@@ -4119,15 +4304,39 @@
   block-size: auto;
 }
 
+/* A number here is the app's number field: its small mono figures, and none of the browser's arrows over them. */
 .al-deck__field > .al-field.al-deck__value {
   flex: 0 0 52px;
+  appearance: textfield;
+  font-family: var(--font-mono);
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
   text-align: end;
 }
 
+.al-deck__value::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+/* What cannot be changed now steps back: a dial the scene leaves, the rule of a scene that never hands over. */
+.al-deck .al-field:disabled {
+  color: var(--lm-dim);
+}
+
+/* A scene's name can be longer than the list that picks it is wide. */
+.al-deck__select {
+  text-overflow: ellipsis;
+}
+
+/* A switch beside a number is a cell with both its edges, so where it ends is seen, on or off. */
 .al-deck__field > .al-cell {
   flex: 0 0 60px;
   border-inline-start: 1px solid var(--lm-border);
+}
+
+/* Never closes its row, as the rows under it are closed. */
+.al-deck__then > .al-deck__field > .al-cell {
+  flex-grow: 1;
   border-inline-end: 0;
 }
 
@@ -4336,6 +4545,7 @@
 
     .al-deck__sets > .al-deck__field > .al-cell {
       flex: 1 0 60px;
+      border-inline-end: 0;
     }
 
     /* What follows: after how long and where to, and where to the rest of the time beside them. */
@@ -4521,6 +4731,11 @@
 
 .al-hand[data-compact] .al-stage__scene {
   flex-basis: 54px;
+}
+
+/* A scene's cell is wider than a phone's slot of the hand, so its name is not made smaller for a narrow bar: its three lines fit as they are. */
+.al-stage[data-compact] .al-stage__scene .al-hand__name {
+  font-size: 9px;
 }
 
 .al-stage__n {
