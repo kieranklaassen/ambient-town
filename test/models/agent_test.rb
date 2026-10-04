@@ -139,6 +139,26 @@ class AgentTest < ActiveSupport::TestCase
     end
   end
 
+  test "says what the person can do when Anthropic turns their account's own key away, and only then" do
+    refused = RubyLLM::UnauthorizedError.new("invalid x-api-key #{OWN_KEY}")
+
+    with_ruby_llm(anthropic_api_key: "sk-ant-secret") do
+      # Nobody's own key: the provider's words, without the server's.
+      assert_equal "The model provider could not answer: invalid x-api-key [key]",
+        agent(users(:owner)).could_not_answer(RubyLLM::UnauthorizedError.new("invalid x-api-key sk-ant-secret"))
+
+      Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+
+      assert_equal Agent::Access::OWN_KEY_REFUSED, agent(users(:owner)).could_not_answer(refused)
+      # Any other refusal is the provider's to explain, and still without the key.
+      assert_equal "The model provider could not answer: [key] may not do that",
+        agent(users(:owner)).could_not_answer(RubyLLM::BadRequestError.new("#{OWN_KEY} may not do that"))
+      # Signed out, the server's key was the one asked with, so it is the server's to mend.
+      assert_equal "The model provider could not answer: invalid x-api-key [key]",
+        agent.could_not_answer(RubyLLM::UnauthorizedError.new("invalid x-api-key sk-ant-secret"))
+    end
+  end
+
   test "redacts the account's own key as it does the server's" do
     Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
 

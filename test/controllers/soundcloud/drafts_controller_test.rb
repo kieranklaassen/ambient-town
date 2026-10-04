@@ -96,6 +96,20 @@ class Soundcloud::DraftsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "create says so in words the person can act on when Anthropic refuses the account's key" do
+    Agent::Key.keep(user: users(:owner), api_key: "sk-ant-api03-made-up-for-the-tests-0001")
+
+    with_fake_anthropic(api_key: nil) do |fake|
+      fake.reply_with FakeAnthropic.error(401, "invalid x-api-key sk-ant-api03-made-up-for-the-tests-0001", type: "authentication_error")
+
+      post_draft
+
+      assert_response :bad_gateway
+      assert_equal Agent::Access::OWN_KEY_REFUSED, response.parsed_body["error"]
+      assert_no_match "made-up", response.body
+    end
+  end
+
   test "create answers in JSON, not with a redirect to the login page, when signed out" do
     sign_out
 

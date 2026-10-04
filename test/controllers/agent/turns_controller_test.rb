@@ -155,7 +155,7 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
       post_turn messages: [ { role: "user", content: "hi" } ]
 
       assert_response :bad_gateway
-      assert_equal Agent::Turn::OWN_KEY_REFUSED, response.parsed_body["error"]
+      assert_equal Agent::Access::OWN_KEY_REFUSED, response.parsed_body["error"]
       assert_no_match "made-up", response.body
     end
   end

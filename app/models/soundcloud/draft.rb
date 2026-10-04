@@ -75,7 +75,7 @@ class Soundcloud::Draft
     def reply
       chat.ask(piece).content.to_s # one completion
     rescue RubyLLM::Error, Faraday::Error => error
-      raise Failed, "The model provider could not answer: #{@agent.redact(error.message).truncate(500)}"
+      raise Failed, @agent.could_not_answer(error)
     end
 
     def chat

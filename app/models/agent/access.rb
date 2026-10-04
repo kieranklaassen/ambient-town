@@ -2,6 +2,10 @@
 # asked with. An account may keep an Anthropic API key of its own (Agent::Key), and that one
 # comes before the server's. With nobody signed in the server's is all there is.
 class Agent::Access
+  # The one refusal the person can do something about themselves.
+  OWN_KEY_REFUSED = "Anthropic did not accept the API key kept with your account. It may have been revoked: " \
+    "look in the Claude Console, or put in another under Agent key in Settings."
+
   def initialize(user)
     @user = user
   end
@@ -20,6 +24,17 @@ class Agent::Access
   # Providers sometimes repeat the key they were sent. What leaves the server never does.
   def redact(text)
     secrets.reduce(text.to_s) { |redacted, secret| redacted.gsub(secret, "[key]") }
+  end
+
+  # Why the provider gave no answer, in a sentence fit to show the person: its own words without
+  # the key, except where it turned the account's own key away. That the person can mend, so
+  # they are told how, whatever asked: the chat, Make or a draft.
+  def could_not_answer(error)
+    if error.is_a?(RubyLLM::UnauthorizedError) && source == "account"
+      OWN_KEY_REFUSED
+    else
+      "The model provider could not answer: #{redact(error.message).truncate(500)}"
+    end
   end
 
   # Whose key the model is asked with: the account's own, the server's, or nil for nobody's.
