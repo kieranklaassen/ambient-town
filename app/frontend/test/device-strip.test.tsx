@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useEffect, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, type DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
 import { STOCK_WASM_DEVICES, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
@@ -2645,6 +2645,31 @@ describe('The mix', () => {
 
     fireEvent.keyDown(fader(7, 'pan'), { key: 'ArrowLeft' })
     await waitFor(() => expect(track.pan).toBeCloseTo(-0.01, 5))
+  })
+
+  it('lets go of a fader that leaves the page in the middle of a move, so nothing holds it for good', async () => {
+    const { live, channels } = await mixOf(RAIN)
+    const { rerender } = render(<Strip live={live} view="mix" mix={{ channels }} />)
+    const inHand = () =>
+      live.arbiter
+        .holds()
+        .filter((hold) => hold.touching)
+        .map((hold) => hold.target)
+
+    // A key nudges the fader and the pan: each is in hand until a moment after its last press.
+    fireEvent.keyDown(fader(7), { key: 'ArrowDown' })
+    fireEvent.keyDown(fader(7, 'pan'), { key: 'ArrowLeft' })
+    expect(inHand()).toEqual(['strip:brush-7:level', 'strip:brush-7:pan'])
+    // Before that moment is over the chain opens (a strip's door, the mixer's key, an agent), and the strip is gone.
+    rerender(<Strip live={live} view="chain" mix={{ channels }} />)
+    expect(screen.queryByTestId('mixer-strip-7')).toBeNull()
+    expect(inHand()).toEqual([])
+    // So once the hold has run out an agent's edit of the fader is made.
+    const edit = live.arbiter.apply(
+      { type: 'strip.set', owner: 'brush-7', param: 'level', value: 0.5 },
+      { author: AGENT_AUTHOR, atMs: Date.now() + 10_000 },
+    )
+    expect(edit.outcome).toBe('applied')
   })
 
   it('hands the keys’, the mic’s and the Master’s level and pan to the page, which keeps them', async () => {

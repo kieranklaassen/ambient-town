@@ -2,7 +2,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useState,
   useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
@@ -34,6 +36,7 @@ import {
   levelToFaderDb,
   normalizeValue,
   useInserts,
+  useMaybeArbiter,
   useMeter,
   useStrip,
   useStripMeter,
@@ -572,6 +575,29 @@ function OfStrip({
   return <>{children(useStrip(strip))}</>
 }
 
+/**
+ * Which of a strip's faders are in hand. A fader that leaves the page in the
+ * middle of a move (its chain opened by a key or by an agent, another channel
+ * picked beside a chain) never says it was let go, and the arrangement would
+ * hold it against an agent's edits from then on: what is still in hand is let
+ * go as the strip goes.
+ */
+function useInHand(owner: string): Set<'level' | 'pan'> {
+  const arbiter = useMaybeArbiter()
+  const [inHand] = useState(() => new Set<'level' | 'pan'>())
+  useEffect(
+    () => () => {
+      if (!arbiter || inHand.size === 0) return
+      for (const param of inHand) arbiter.release({ kind: 'strip', owner, param })
+      inHand.clear()
+      // As a fader's own release does: the next edit is its own undo step.
+      arbiter.endGesture()
+    },
+    [arbiter, owner, inHand],
+  )
+  return inHand
+}
+
 /** Everything one brush laid down: its strokes' level, pan, mute and solo, saved and undone with them. */
 function SoundStrip({
   live,
@@ -587,6 +613,7 @@ function SoundStrip({
   onOpenChain: () => void
 }) {
   const s = useStrip(channel.track.strip)
+  const inHand = useInHand(s.name)
   const meter = useStripMeter(channel.track.strip)
   return (
     <Strip
@@ -608,8 +635,14 @@ function SoundStrip({
       pan={{
         value: s.pan,
         onChange: (pan) => s.setPan(pan),
-        onStart: () => s.touch('pan'),
-        onEnd: () => s.release('pan'),
+        onStart: () => {
+          inHand.add('pan')
+          s.touch('pan')
+        },
+        onEnd: () => {
+          inHand.delete('pan')
+          s.release('pan')
+        },
       }}
       mute={{ on: s.mute, onChange: (mute) => s.setMute(mute) }}
       solo={{ on: s.solo, onChange: (solo) => s.setSolo(solo) }}
@@ -626,8 +659,14 @@ function SoundStrip({
       }
       level={s.level}
       onLevelChange={(level) => s.setLevel(level)}
-      onLevelStart={() => s.touch('level')}
-      onLevelEnd={() => s.release('level')}
+      onLevelStart={() => {
+        inHand.add('level')
+        s.touch('level')
+      }}
+      onLevelEnd={() => {
+        inHand.delete('level')
+        s.release('level')
+      }}
       meter={meter}
       // The first insert is the strokes' own level trim, not an effect.
       effects={s.inserts.length - BRUSH_PINNED_INSERTS}
