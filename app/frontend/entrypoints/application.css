@@ -3381,6 +3381,11 @@
   opacity: 0.45;
 }
 
+/* With the arrows on it, a row Enter leaves alone is read, not dimmed: it is not lit (a lit row is one Enter does), and at 45% on the fill its words were 2 to 1. */
+.al-palette__row--off.al-palette__row--at > * {
+  opacity: 1;
+}
+
 .al-palette__t,
 .al-palette__w {
   overflow: hidden;
