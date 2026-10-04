@@ -3,7 +3,7 @@
 import { renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { blocksToReveal, revealScroll, useRevealAdded } from './chain-reveal'
+import { blocksToReveal, revealScroll, useRevealAdded, type Edit } from './chain-reveal'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -104,9 +104,9 @@ describe('useRevealAdded', () => {
         }
       },
     )
-    const heard = new Set<() => void>()
+    const heard = new Set<(edit?: Edit) => void>()
     const edits = {
-      onChange: (listener: () => void) => {
+      onChange: (listener: (edit?: Edit) => void) => {
         heard.add(listener)
         return () => void heard.delete(listener)
       },
@@ -126,8 +126,8 @@ describe('useRevealAdded', () => {
       block,
       settle,
       hook,
-      /** The piece is edited: what the bar does next shows it. */
-      edit: () => heard.forEach((listener) => listener()),
+      /** The piece is edited: what the bar does next shows it. An effect is added, unless another operation is named. */
+      edit: (type = 'device.add') => heard.forEach((listener) => listener({ entry: { op: { type } } })),
       listening: () => heard.size,
       resize: (left: number, right: number) => {
         box = rect(left, right)
@@ -238,29 +238,35 @@ describe('useRevealAdded', () => {
     expect(bar.scrollLeft).toBe(878)
   })
 
-  it('stays where it is when a chain is first drawn some time after an edit: a fader moved in the mix', async () => {
+  it('stays where it is when a chain is first drawn right after an edit of another kind: a fader moved in the mix', async () => {
     const { bar, chain, block, settle, edit } = setup(true)
-    edit()
-    // A second later a hand opens the chain: the edit did not turn the bar to it.
-    const then = performance.now()
-    vi.spyOn(performance, 'now').mockReturnValue(then + 1000)
+    edit('strip.set')
     bar.hidden = false
     chain.append(block(300, 550), block(1900, 2150))
     await settle()
     expect(bar.scrollLeft).toBe(0)
   })
 
-  it('shows an effect of a chain never drawn whose blocks come a moment after the bar turned to it', async () => {
-    // A slow effect: the bar is back in the frame after the edit, the blocks later.
+  it('shows an effect of a chain never drawn that took its time to make: the bar turns to the chain once it is there', async () => {
     const { bar, chain, block, settle, edit } = setup(true)
     edit()
-    bar.hidden = false
-    await settle()
     const then = performance.now()
     vi.spyOn(performance, 'now').mockReturnValue(then + 2000)
+    bar.hidden = false
     chain.append(block(300, 550), block(1900, 2150))
     await settle()
     expect(bar.scrollLeft).toBe(878)
+  })
+
+  it('stays where it is when a chain is first drawn long after an effect was added somewhere', async () => {
+    const { bar, chain, block, settle, edit } = setup(true)
+    edit()
+    const then = performance.now()
+    vi.spyOn(performance, 'now').mockReturnValue(then + 60_000)
+    bar.hidden = false
+    chain.append(block(300, 550), block(1900, 2150))
+    await settle()
+    expect(bar.scrollLeft).toBe(0)
   })
 
   it('shows the first effect of a chain that was opened with none, the page having started on the mix', async () => {
@@ -288,7 +294,7 @@ describe('useRevealAdded', () => {
     expect(bar.scrollLeft).toBe(1178)
   })
 
-  it('shows the first effect of a chain with none that an edit of another kind brought up', async () => {
+  it('shows the first effect of a chain with none that was opened right after an effect went onto another', async () => {
     const { bar, chain, block, settle, edit } = setup(true)
     edit()
     bar.hidden = false

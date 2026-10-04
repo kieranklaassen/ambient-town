@@ -918,12 +918,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   })
 
   // An effect picked in the browser's Effects list goes after the effects of
-  // the channel shown, and the bottom bar turns to that chain to show it: at
-  // once, not once the effect is there, so a hosted plug-in that takes its
-  // time to make still has its plate followed into view (`useRevealAdded`).
+  // the channel shown, and the bottom bar turns to that chain to show it: once
+  // it is there, so an effect that was refused or could not be made leaves the
+  // bar as it was. The chain brings it into view however long it took to make
+  // (`useRevealAdded` goes by the piece's own word that an effect was added).
   async function addBrowserEffect(effect: PatchDevice) {
-    showChain(deviceChannel)
-    await factory.addEffect(effect)
+    if (await factory.addEffect(effect)) showChain(deviceChannel)
   }
 
   const failedLoadsRef = useRef(new Set<string>())
