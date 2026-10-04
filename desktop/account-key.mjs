@@ -18,6 +18,7 @@ import { kindOf } from './agent-key.mjs'
 
 const NO_ACCOUNT = 'The app has no account to keep an API key with.'
 const NO_KEY = 'The app has no API key to send.'
+const NOT_THEIRS = 'Who is signed in changed before the account was asked. Nothing was sent or changed there.'
 
 /** The API key the signed-in account keeps on its server, as far as the shell has asked. */
 export class AccountKey {
@@ -51,20 +52,27 @@ export class AccountKey {
   /**
    * `ask`, then `{ account }`, what is known after it, with why it came to
    * nothing in `accountFailed` when it did. One at a time, in the order
-   * asked: what is known is then what the server said last.
+   * asked: what is known is then what the server said last. It is asked for
+   * whoever is signed in when it is asked: one that waited its turn while
+   * someone signed out or in is not sent at all, so a key never goes to the
+   * account of the next person. `ask` is handed `theirs`, which says whether
+   * that person is still the one signed in, for an ask that waits on
+   * something of its own before it goes to the server.
    */
   #ask(ask) {
     if (!this.#account) return Promise.resolve({ account: null, accountFailed: NO_ACCOUNT })
+    const cleared = this.#cleared
+    const theirs = () => cleared === this.#cleared
     const asking = this.#turn.then(async () => {
-      const cleared = this.#cleared
-      const answer = await ask(this.#account)
+      if (!theirs()) return { account: this.#known, accountFailed: NOT_THEIRS }
+      const answer = await ask(this.#account, theirs)
       if (typeof answer.error === 'string') {
         // The server no longer knows the sign-in, so nobody is signed in here either.
         if (answer.status === 401) this.clear()
         return { account: this.#known, accountFailed: answer.error }
       }
       // Someone signed out or in while the server was asked: the answer is about who was signed in then.
-      if (cleared === this.#cleared) this.#known = { kept: answer.kept, hint: answer.hint }
+      if (theirs()) this.#known = { kept: answer.kept, hint: answer.hint }
       return { account: this.#known }
     })
     this.#turn = asking.catch(() => {})
@@ -79,10 +87,14 @@ export class AccountKey {
 
   /** Gives the account the key the app is using, in place of any it kept. Refuses when the app holds none. */
   send() {
-    return this.#ask(async (account) => {
+    return this.#ask(async (account, theirs) => {
       const key = await this.#agentKey.key()
       // Only ever an API key. A login token cannot come from `AgentKey`, and would stop here if it did.
       if (kindOf(key) !== 'key') return { error: NO_KEY, status: 422 }
+      // Finding the key can take seconds. Whoever signed in meanwhile did not ask for it: the request
+      // goes with the sign-in of the moment it is made, so it is not made. Nothing waits between
+      // this look and that moment.
+      if (!theirs()) return { error: NOT_THEIRS, status: 409 }
       return account.keepAgentKey(key)
     })
   }

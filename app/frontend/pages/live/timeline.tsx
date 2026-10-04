@@ -133,7 +133,14 @@ import { barSecAt, clockText, pieceSec, secondsShort, secondsWords } from './tim
 import { LENGTH_SHIFT_STEP, useLengthDrag } from './use-length-drag'
 import type { KeepChannel, KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
-import { createValueStore, useValue, useValueSelector, type ReadableValue, type ValueStore } from './value-store'
+import {
+  createValueStore,
+  useValue,
+  useValueSelector,
+  useValueSelectorAtOnce,
+  type ReadableValue,
+  type ValueStore,
+} from './value-store'
 
 export type { TransportState } from './transport'
 
@@ -1430,7 +1437,8 @@ export default function Timeline({
 
   // Following's own move. Nothing is read back from the pane: on a frame that
   // would lay the page out a second time. The scroll event that follows says
-  // where the pane really is, to the fraction of a pixel.
+  // where the pane really is, to the fraction of a pixel, and knows a pane
+  // that stopped at its own end from a hand on it.
   function followViewTo(px: number, fromPx: number) {
     const view = viewRef.current
     if (!view || px === fromPx) return
@@ -1490,9 +1498,14 @@ export default function Timeline({
   function handleViewScroll() {
     const view = viewRef.current
     if (!view) return
-    scroll.set(view.scrollLeft)
-    const own = Math.abs(view.scrollLeft - ownScrollRef.current) < 1
-    ownScrollRef.current = view.scrollLeft
+    const at = view.scrollLeft
+    // Following asked for more than the pane has: stopping at its own last
+    // pixel is still following's move. Only then is the pane asked how long it is.
+    const own =
+      Math.abs(at - ownScrollRef.current) < 1 ||
+      (ownScrollRef.current > at && at >= view.scrollWidth - view.clientWidth - 1)
+    scroll.set(at)
+    ownScrollRef.current = at
     if (!own) holdFollowForScroll()
   }
 
@@ -2312,11 +2325,11 @@ export default function Timeline({
   // pane or more of what is in view are drawn; the others stand in their
   // places as empty boxes, and are drawn before the view reaches them. The
   // field hears of the scroll a pane at a time, not a pixel at a time, and
-  // draws the strokes of a new pane a moment after the scroll: so the start
-  // of the loop, where a view that follows lands when the loop comes round,
-  // is always drawn.
+  // draws the strokes of a new pane in the frame of the scroll, before it is
+  // painted: a jump lands on strokes, not on boxes. The start of the loop,
+  // where a view that follows lands when the loop comes round, is always drawn.
   const strokePanePx = lengthView || zoom <= ZOOM_MIN || size.width <= 0 ? 0 : size.width / zoom
-  const paneAt = useValueSelector(scroll, (scrollPx) => (strokePanePx > 0 ? Math.floor(scrollPx / strokePanePx) : 0))
+  const paneAt = useValueSelectorAtOnce(scroll, (scrollPx) => (strokePanePx > 0 ? Math.floor(scrollPx / strokePanePx) : 0))
   const drawnFromPx = strokePanePx > 0 ? (paneAt - STROKE_PANES_BEFORE) * strokePanePx : Number.NEGATIVE_INFINITY
   const drawnToPx = strokePanePx > 0 ? (paneAt + 1 + STROKE_PANES_AFTER) * strokePanePx : Number.POSITIVE_INFINITY
   const startToPx = strokePanePx > 0 ? (1 + STROKE_PANES_AFTER) * strokePanePx : 0
@@ -2924,11 +2937,13 @@ interface TimeMarksProps {
  * The times marked for the part of the loop in and beside the pane. A long
  * piece zoomed far in has thousands of marks: only those of the page the pane
  * is on and the one on either side are made, and they are made again when the
- * scroll crosses onto another page, not as it moves. On the last pages the
- * start of the loop is made too: that is where following lands next.
+ * scroll crosses onto another page, not as it moves: in that frame, before it
+ * is painted, so a jump far along the loop lands on a ruler with its marks. On
+ * the last pages the start of the loop is made too: that is where following
+ * lands next.
  */
 function useTimeMarks({ scroll, scale, loopSec, pxPerSec, panePx }: TimeMarksProps): number[] {
-  const page = useValueSelector(scroll, (scrollPx) => (panePx > 0 ? Math.floor(scrollPx / panePx) : 0))
+  const page = useValueSelectorAtOnce(scroll, (scrollPx) => (panePx > 0 ? Math.floor(scrollPx / panePx) : 0))
   if (!(panePx > 0) || !(pxPerSec > 0)) return rulerMarks(scale, loopSec)
   return rulerMarksAround(scale, loopSec, page, panePx / pxPerSec)
 }

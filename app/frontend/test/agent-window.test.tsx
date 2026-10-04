@@ -7,7 +7,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ToolActivity } from '@/agent/run'
@@ -192,8 +192,11 @@ describe('AgentWindow', () => {
     expect(said.textContent).toBe('That is a Claude Code login, not an API key. It is not used here.')
     const field = screen.getByTestId('agent-own-key') as HTMLInputElement
     fireEvent.change(field, { target: { value: 'sk-ant-oat01-made-up' } })
-    fireEvent.submit(field.closest('form')!)
-    await vi.waitFor(() => expect(key.keep).toHaveBeenCalledTimes(1))
+    // Until the server's answer is in and the page has drawn again: only then could the field have been emptied.
+    await act(async () => {
+      fireEvent.submit(field.closest('form')!)
+    })
+    expect(key.keep).toHaveBeenCalledTimes(1)
     expect(field.value).toBe('sk-ant-oat01-made-up')
     expect(undescribedControls(container)).toEqual([])
   })

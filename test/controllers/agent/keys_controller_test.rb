@@ -197,6 +197,70 @@ class Agent::KeysControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "api_key" => "[FILTERED]" }, filter.filter("api_key" => KEY))
   end
 
+  # No action takes an account from the request: whoever is signed in is the only account there is.
+  test "an account named in the request is not the one given a key, shown or made to forget" do
+    other = users(:other)
+    Agent::Key.keep(user: other, api_key: ANOTHER)
+
+    post agent_key_path, params: { api_key: KEY, user_id: other.id, user: { id: other.id } }, as: :json
+    assert_response :created
+    assert_equal "…0001", response.parsed_body.dig("key", "hint")
+    assert_equal KEY, @user.reload.agent_key.api_key
+    assert_equal ANOTHER, other.reload.agent_key.api_key
+
+    get agent_key_path, params: { user_id: other.id }
+    assert_equal "…0001", response.parsed_body.dig("key", "hint")
+
+    delete agent_key_path, params: { user_id: other.id }
+    assert_response :success
+    assert_nil @user.reload.agent_key
+    assert_equal ANOTHER, other.reload.agent_key.api_key
+  end
+
+  # What a person may paste by mistake in place of the key alone. None is kept, none is used.
+  test "create keeps nothing that is a key with something around or inside it, nor Claude Code's own credentials" do
+    [
+      "sk-ant-api03-made-up-\nfor-the-tests-0001",
+      "sk-ant-api03-made-up-for-the-tests-0001\nsk-ant-api03-made-up-for-the-tests-0002",
+      "ANTHROPIC_API_KEY=#{KEY}",
+      "export ANTHROPIC_API_KEY=#{KEY}",
+      "Bearer #{KEY}",
+      "\"#{KEY}\"",
+      "x-api-key: #{KEY}",
+      "{\"claudeAiOauth\":{\"accessToken\":\"sk-ant-oat01-made-up-for-the-tests-0003\",\"refreshToken\":\"sk-ant-ort01-made-up-for-the-tests-0004\"}}"
+    ].each do |pasted|
+      assert_no_difference -> { Agent::Key.count } do
+        post agent_key_path, params: { api_key: pasted }, as: :json
+      end
+
+      assert_response :unprocessable_entity, "expected #{pasted.inspect} not to be kept"
+      assert_equal "That is not an Anthropic API key. One starts with sk-ant-.", response.parsed_body["error"]
+      assert_no_match "made-up", response.body
+    end
+  end
+
+  # The whole of what Rails writes down for the request, at the level the tests log at (debug,
+  # so the SQL and its values too): the parameters, the row written, the answer.
+  test "neither a key that is kept nor one that is refused is written to the log" do
+    written = StringIO.new
+    listening = ActiveSupport::Logger.new(written)
+    Rails.logger.broadcast_to listening
+
+    begin
+      post agent_key_path, params: { api_key: KEY }, as: :json
+      assert_response :created
+      post agent_key_path, params: { api_key: "sk-ant-oat01-made-up-for-the-tests-0003" }, as: :json
+      assert_response :unprocessable_entity
+      get agent_key_path
+      delete agent_key_path
+    ensure
+      Rails.logger.stop_broadcasting_to listening
+    end
+
+    assert_match "agent/key", written.string, "the log was not being read: this would pass for the wrong reason"
+    assert_no_match "made-up", written.string
+  end
+
   private
     def bearer(token)
       { "Authorization" => "Bearer #{token}" }

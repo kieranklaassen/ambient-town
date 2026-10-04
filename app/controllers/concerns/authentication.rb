@@ -26,9 +26,12 @@ module Authentication
     end
 
     # The email address and password of a sign-in. One that leaves either out is a wrong sign-in, which
-    # the person is told in words: `authenticate_by` raises for a key that is not there.
+    # the person is told in words: `authenticate_by` raises for a key that is not there. It raises
+    # too for one that is not text, as a number in a JSON body is, and bcrypt for a NUL in one: either
+    # is no credential, and stands as one left out.
     def credentials
       params.permit(:email_address, :password).with_defaults(email_address: "", password: "")
+        .transform_values { |given| given.is_a?(String) && given.exclude?("\0") ? given : "" }
     end
 
     def find_session_by_cookie

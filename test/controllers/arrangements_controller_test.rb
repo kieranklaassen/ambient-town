@@ -63,6 +63,26 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
+  test "of two saves under one name at once, the second is told the name is taken, not answered with an error page" do
+    taken = save_arrangement("Dusk")
+    other = save_arrangement("Dawn")
+
+    with_the_name_not_seen_to_be_taken do
+      assert_no_difference -> { Arrangement.count } do
+        post arrangements_path, params: { name: "Dusk", score: SCORE }, as: :json
+      end
+      assert_response :unprocessable_entity
+      assert_equal "Name is already the name of a saved session", response.parsed_body["error"]
+
+      patch arrangement_path(other), params: { name: "Dusk", score: SCORE }, as: :json
+      assert_response :unprocessable_entity
+      assert_equal "Name is already the name of a saved session", response.parsed_body["error"]
+    end
+
+    assert_equal "Dawn", other.reload.name
+    assert_equal "Dusk", taken.reload.name
+  end
+
   test "create refuses a body that is not JSON" do
     post arrangements_path, params: "not json", headers: { "Content-Type" => "application/json" }
 
@@ -104,6 +124,19 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal 2, response.parsed_body["revision"]
     assert_equal theirs, arrangement.reload.score
+  end
+
+  test "update that names a revision no save could have is answered as one saved over, not with an error page" do
+    arrangement = save_arrangement("Dusk")
+
+    [ 2**63, 2**70 ].each do |revision|
+      patch arrangement_path(arrangement), params: { name: "Dusk", score: SCORE.merge("bpm" => 90), made: [], revision: revision }, as: :json
+
+      assert_response :conflict
+      assert_equal 0, response.parsed_body["current"]["revision"]
+    end
+
+    assert_equal SCORE, arrangement.reload.score
   end
 
   test "update that names no revision goes in whatever was saved since" do
@@ -223,6 +256,26 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [], arrangement.reload.files
   end
 
+  test "update with no score in it is refused, and the session keeps its audio files" do
+    uid = "9f86d081884c7d659a2feaa0c55ad015"
+    post sound_files_path, params: { uid: uid, audio: fixture_file_upload("tone.wav", "audio/wav") }
+    arrangement = save_arrangement("Dusk")
+    files = [ { "sampleId" => -1, "uid" => uid, "name" => "Rain.mp3" } ]
+    arrangement.update!(files: files)
+    SoundFile.update_all(created_at: 2.hours.ago)
+
+    [ "{}", "[]", { name: "Dusk", made: [] }.to_json ].each do |body|
+      patch arrangement_path(arrangement), params: body, headers: { "Content-Type" => "application/json" }
+
+      assert_response :unprocessable_entity, "expected #{body} to be refused"
+      assert_equal "Score must be an arrangement", response.parsed_body["error"]
+    end
+
+    assert_equal files, arrangement.reload.files
+    assert_equal 1, arrangement.lock_version, "nothing was saved, so the revision stays"
+    assert @user.sound_files.exists?(uid: uid), "the audio went with a save that saved nothing"
+  end
+
   test "a session too large for the account is refused in words" do
     stub_const(ArrangementsController, :MAX_BODY_SIZE, 64) do
       post arrangements_path, params: { name: "Dusk", score: SCORE.merge("pad" => "x" * 100) }, as: :json
@@ -235,5 +288,15 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
   private
     def save_arrangement(name, user: @user, score: SCORE, made: [])
       user.arrangements.create!(name: name, score: score, made: made)
+    end
+
+    # As when another save took the name after this one looked for it and before it was written:
+    # the look finds nothing, and the index on the table is what refuses the second.
+    def with_the_name_not_seen_to_be_taken
+      look = Arrangement.validators_on(:name).grep(ActiveRecord::Validations::UniquenessValidator).sole
+      look.define_singleton_method(:validate_each) { |*| }
+      yield
+    ensure
+      look.singleton_class.send(:remove_method, :validate_each)
     end
 end

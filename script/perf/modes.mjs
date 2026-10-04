@@ -5,6 +5,7 @@
 //   PERF_ONLY=mix,paint node script/perf/modes.mjs
 //   PERF_BARS=256 a long piece; PERF_REST=1 the piece stopped;
 //   PERF_SCALE=2 a high-density screen
+//   PERF_DISPLAYS=ambient-comp,parametric-eq,tremolo the effects of the `displays` part
 //
 // One page, the piece of piece.mjs, each part watched for PERF_SECONDS (8).
 // The gestures made with fingers (`pinch`) have a second page of their own,
@@ -36,6 +37,12 @@ const LAYOUTS = {
   focus_perform: { focus: true, focusBar: 'perform' },
   focus_mixer: { focus: true, focusBar: 'hand', mixer: true },
 }
+
+// The `displays` part: the instrument's chain open with these effects added
+// to it, each with a display that draws on every frame while the piece plays.
+// Read it against `chain`, the same chain without them. They are taken off
+// again before the gestures.
+const DISPLAYS = (process.env.PERF_DISPLAYS ?? 'ambient-comp,parametric-eq,tremolo').split(',').filter(Boolean)
 
 const KEPT = [
   'main_percent',
@@ -85,6 +92,27 @@ async function visit({ touch }) {
     await sleep(1500)
     out[name] = figures(await watch(app, SECONDS))
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` })
+  }
+  if (!touch && wanted('displays')) {
+    for (const deviceId of DISPLAYS) await call('add_effect', { channel: 'instrument', deviceId })
+    await call('set_layout', LAYOUTS.chain)
+    await sleep(500)
+    // The chain is longer than the bar is wide: along to its end, where the added effects stand. A display only draws in sight.
+    const inSight = await page.evaluate(() => {
+      const displays = [...document.querySelectorAll('canvas')]
+      displays.at(-1)?.scrollIntoView({ inline: 'end', block: 'nearest' })
+      return displays.filter((display) => {
+        const box = display.getBoundingClientRect()
+        return box.width > 0 && box.right > 0 && box.left < window.innerWidth && box.bottom > 0 && box.top < window.innerHeight
+      }).length
+    })
+    await sleep(1000)
+    out.displays = { ...figures(await watch(app, SECONDS)), displays_in_sight: inSight }
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/displays.png` })
+    const { effects } = await call('get_channel', { channel: 'instrument' })
+    for (let index = effects.length - 1; index >= effects.length - DISPLAYS.length; index -= 1) {
+      await call('remove_effect', { channel: 'instrument', index })
+    }
   }
   await call('set_layout', AS_OPENED)
   await sleep(1000)
