@@ -713,7 +713,8 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    max-inline-size: 96px;
+    /* A name ends where the loop does, with the dots a cut name has: never narrower than a number. */
+    max-inline-size: min(96px, max(18px, 100% - var(--al-marker-at, 0%)));
     padding: 0 3px 0 0;
     border: 0;
     border-inline-start: 1px solid currentColor;
@@ -742,6 +743,8 @@
   .al-marker-name {
     position: absolute;
     inset-block: 0;
+    /* Where its marker stands, and by the end of the loop as far back as shows the whole field. */
+    left: max(0px, min(var(--al-marker-at, 0%), 100% - 96px));
     inline-size: 96px;
     padding: 0 3px;
     border: 1px solid var(--lm-accent);

@@ -182,6 +182,20 @@ describe('the marker lane', () => {
     fireEvent.blur(field)
     expect(calls.onRename).toHaveBeenCalledWith('a', 'Intro')
   })
+
+  it('says where each marker stands, so the styles can end a name and keep the name field inside the loop', () => {
+    const { view } = lane({ renamingId: 'a' })
+    // The lane cuts what would pass the end of the loop: the pane never scrolls past it for a marker's name.
+    expect(screen.getByTestId('marker-lane').className).toContain('overflow-x-clip')
+    const marker = screen.getByTestId('marker-2')
+    expect(marker.style.left).toBe('50%')
+    expect(marker.style.getPropertyValue('--al-marker-at')).toBe('50%')
+    // The field is placed by the styles from the same figure, not at the marker whatever room there is.
+    const field = screen.getByTestId('marker-name-field')
+    expect(field.style.left).toBe('')
+    expect(field.style.getPropertyValue('--al-marker-at')).toBe('12.5%')
+    view.unmount()
+  })
 })
 
 describe('the Set cell', () => {
