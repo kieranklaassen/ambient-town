@@ -121,9 +121,9 @@ export function PickerPanel({
 }: PickerPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<(PickerPlace & { host: HTMLElement }) | null>(null)
-  // A swap aimed at another effect moves the cell under an open panel: the
-  // place follows the cell itself, not the ref that holds it.
-  const anchor = anchorRef.current
+  // A swap aimed at another effect puts another cell under an open panel: the
+  // place is taken again when the cell is another one, not only when the panel opens.
+  const aimedAt = anchorRef.current
 
   useLayoutEffect(() => {
     if (!open) {
@@ -131,6 +131,8 @@ export function PickerPanel({
       return
     }
     const measure = () => {
+      // Read here, not above: a cell drawn in the same pass as the panel is in the ref by now.
+      const anchor = anchorRef.current
       if (!anchor) return
       // Outside the shell (a test renders the strip alone) the page itself hosts the panel.
       const host = anchor.closest<HTMLElement>('[data-lm-theme]') ?? document.body
@@ -158,7 +160,7 @@ export function PickerPanel({
       window.removeEventListener('resize', measure)
       window.removeEventListener('scroll', measure, true)
     }
-  }, [open, anchor, width, height, align])
+  }, [open, anchorRef, aimedAt, width, height, align])
 
   const shown = place !== null
 

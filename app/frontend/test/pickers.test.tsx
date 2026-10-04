@@ -684,6 +684,32 @@ describe('The swap cell on an effect', () => {
     expect(live.document.canUndo).toBe(false)
   })
 
+  it('hangs the list off the effect a second swap is aimed at', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    // A page wide enough for the list to stand over either cell, and the two cells apart on it.
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1440 })
+    const at = (cell: HTMLElement, left: number) => {
+      cell.getBoundingClientRect = () => ({ left, right: left + 20, top: 700, bottom: 720, width: 20, height: 20 }) as DOMRect
+    }
+    at(swapCell(0), 300)
+    at(swapCell(1), 700)
+    try {
+      const panel = () => screen.getByTestId('instrument-chain-add-panel')
+      fireEvent.click(swapCell(0))
+      const first = panel().style.left
+      fireEvent.click(swapCell(1))
+      expect(screen.getByRole('dialog', { name: 'Swap Fuzz for another effect' })).toBeTruthy()
+      // The list is over the effect it will write over, 400 pixels on.
+      expect(parseFloat(panel().style.left) - parseFloat(first)).toBe(400)
+      // And back, with the key or the cell.
+      fireEvent.click(swapCell(0))
+      expect(panel().style.left).toBe(first)
+    } finally {
+      delete (document.documentElement as { clientWidth?: number }).clientWidth
+    }
+  })
+
   it('closes when the effect it is aimed at leaves the chain', async () => {
     const { live } = await keysWith('repeat', 'fuzz')
     render(<Chain live={live} channel="instrument" />)
