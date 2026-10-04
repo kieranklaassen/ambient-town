@@ -323,6 +323,23 @@ describe('Following the playhead', () => {
     expect(onFollowHold).toHaveBeenCalledExactlyOnceWith('scroll')
   })
 
+  it('takes a pane that stops at its own end for its own move, and a hand on the pane for a hand', () => {
+    // The loop is 3200 px to the timeline, and the pane lets it scroll ten short of that.
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(3190)
+    const { playhead, onFollowHold } = timeline({ zoom: 4, follow: true, playing: true })
+    // Near the end the view is asked to the loop's last pane.
+    act(() => playhead.set(31))
+    expect(view().scrollLeft).toBe(2400)
+    // The browser stops it at what the pane has, and says so.
+    view().scrollLeft = 2390
+    fireEvent.scroll(view())
+    expect(onFollowHold).not.toHaveBeenCalled()
+    // A hand that moves it from there is still a hand.
+    view().scrollLeft = 1000
+    fireEvent.scroll(view())
+    expect(onFollowHold).toHaveBeenCalledExactlyOnceWith('scroll')
+  })
+
   it('leaves the pane alone when following is off, and measures nothing while the whole loop is in it', () => {
     const off = timeline({ zoom: 2 })
     act(() => off.playhead.set(24))

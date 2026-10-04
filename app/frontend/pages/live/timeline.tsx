@@ -1427,15 +1427,16 @@ export default function Timeline({
     scroll.set(view.scrollLeft)
   }, [lengthDragging])
 
-  // Following's own move. What the pane took is what is kept, not what was
-  // asked of it: near the end of the loop the ask can be past the pane's own
-  // last pixel, and the clamp that follows must not read as a hand on it.
+  // Following's own move. Nothing is read back from the pane: on a frame that
+  // would lay the page out a second time. The scroll event that follows says
+  // where the pane really is, to the fraction of a pixel, and knows a pane
+  // that stopped at its own end from a hand on it.
   function followViewTo(px: number, fromPx: number) {
     const view = viewRef.current
     if (!view || px === fromPx) return
     view.scrollLeft = px
-    ownScrollRef.current = view.scrollLeft
-    scroll.set(view.scrollLeft)
+    ownScrollRef.current = px
+    scroll.set(px)
   }
 
   // Following. Stopped, the view goes to a playhead that is out of sight.
@@ -1489,9 +1490,14 @@ export default function Timeline({
   function handleViewScroll() {
     const view = viewRef.current
     if (!view) return
-    scroll.set(view.scrollLeft)
-    const own = Math.abs(view.scrollLeft - ownScrollRef.current) < 1
-    ownScrollRef.current = view.scrollLeft
+    const at = view.scrollLeft
+    // Following asked for more than the pane has: stopping at its own last
+    // pixel is still following's move. Only then is the pane asked how long it is.
+    const own =
+      Math.abs(at - ownScrollRef.current) < 1 ||
+      (ownScrollRef.current > at && at >= view.scrollWidth - view.clientWidth - 1)
+    scroll.set(at)
+    ownScrollRef.current = at
     if (!own) holdFollowForScroll()
   }
 
