@@ -687,6 +687,32 @@ describe('bounce', () => {
     expect(offline).toHaveLength(0)
   })
 
+  it('leaves a sound that is known to be gone silent, as it is live, and still waits for one that is on its way', async () => {
+    const { live } = await build()
+    await live.loadSample(9, new ArrayBuffer(4))
+    // Sound 7 has a stroke and no audio: a take this browser no longer keeps, say.
+    await paint(live, clip('a', 7), clip('b', 9, 1))
+    // Told nothing of it, the render takes it to be loading.
+    await expect(bounce(live, { devices, createContext })).rejects.toThrow(/still loading/)
+    expect(offline).toHaveLength(0)
+
+    const gone = (sampleId: number) => sampleId === 7
+    const result = await bounce(live, { devices, createContext, gone })
+    expect(result.silent).toEqual([7])
+    // Only the sound with audio is played. The silent stroke is still on the timeline: the file is no shorter for it.
+    const [ctx] = offline
+    expect(ctx.sources.map((source) => source.startCalls.calls[0]?.[0])).toEqual([1])
+    expect(result.arrangementSec).toBe(3)
+    // A piece with nothing in it to be silent says so with an empty list.
+    await edit(live, { type: 'clip.remove', track: brushTrackName(7), id: 'a' })
+    expect((await bounce(live, { devices, createContext, gone })).silent).toEqual([])
+
+    // A second sound without audio, which nobody knows to be gone, is on its way.
+    await paint(live, clip('a', 7), clip('c', 11, 2))
+    await expect(bounce(live, { devices, createContext, gone })).rejects.toThrow(/still loading/)
+    expect(offline).toHaveLength(2)
+  })
+
   it('writes a 24-bit WAV that ends where the tail does', async () => {
     const { live } = await build()
     await arrange(live)
