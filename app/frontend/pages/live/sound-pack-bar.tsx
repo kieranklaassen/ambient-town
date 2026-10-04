@@ -56,9 +56,16 @@ interface SoundPackBarProps {
 
 export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFetch }: SoundPackBarProps) {
   const [failed, setFailed] = useState(false)
-  const fetch = () => {
+  // A press that failed too, with the page online: some browsers do not ask twice for a script that did not
+  // load, and give the same failure without going to the network. Only a reload fetches the packs then, so the
+  // line says that and stops offering a press that does nothing. Offline, a press is still what there is to try.
+  const [stuck, setStuck] = useState(false)
+  const fetch = (pressed = false) => {
     setFailed(false)
-    onFetch().catch(() => setFailed(true))
+    onFetch().catch(() => {
+      setFailed(true)
+      if (pressed && (typeof navigator === 'undefined' || navigator.onLine !== false)) setStuck(true)
+    })
   }
   // The packs are fetched when the page is up (index.tsx); a list that opens before that, or after a fetch that failed, asks again.
   useEffect(() => {
@@ -107,10 +114,18 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
       {waiting && value !== BANK_ONLY && (
         // The words of a fetch that failed are what says a press mends it, so where the pane is too narrow for them on one row they take a second: the line's rule is the first pixel of its first row.
         <p className="flex min-h-5 items-center border-t border-al-line text-[10px] text-al-dim" data-testid="sound-packs-waiting">
-          {failed ? (
+          {failed && stuck ? (
+            <span
+              className="-mt-px px-1.5 leading-5"
+              data-testid="sound-packs-stuck"
+              {...infoProps('Reload for the packs', 'The sounds of the packs did not arrive, and asking again did not bring them: this browser does not ask twice for a file that failed. Reloading the page fetches them; the piece on the field is kept. The factory bank is here meanwhile.')}
+            >
+              The packs did not arrive. Reload the page to fetch them.
+            </span>
+          ) : failed ? (
             <button
               type="button"
-              onClick={fetch}
+              onClick={() => fetch(true)}
               className="al-cell min-w-0 flex-1 justify-start self-stretch border-r-0 px-1.5 text-left whitespace-normal"
               data-testid="sound-packs-retry"
               {...infoProps('Fetch the packs', 'The sounds of the packs did not arrive, as when the page is offline. A press fetches them again. The factory bank is here meanwhile.')}
