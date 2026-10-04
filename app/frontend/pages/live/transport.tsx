@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
@@ -6,7 +6,7 @@ import { tapeLabel, tapeReach } from '@/audio/tape'
 import { keyLine } from './info-keys'
 import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, bpmLabel, loopLengthAt } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
-import { usePlayheadSelector, type PlayheadStore } from './playhead-store'
+import type { PlayheadStore } from './playhead-store'
 import RecordNote from './record-note'
 import { ZOOM_MIN, stepZoom, zoomLabel, zoomMax, type FollowState } from './timeline-view'
 import {
@@ -813,7 +813,36 @@ function KeepButton({ keep: shown, enabled, onKeep }: { keep: KeepShown; enabled
 
 const readoutOf = (sec: number) => sec.toFixed(2).padStart(5, '0')
 
-/** The playhead's seconds in the readout: this alone is rendered again as the playhead moves, when the hundredth changes. */
+/**
+ * The playhead's seconds in the readout. They change with every hundredth
+ * while the transport plays, so they are written to the page as the playhead
+ * moves, with no render, into a cell that is as wide as its figures and is
+ * laid out and painted by itself: counting on lays out nothing else in the bar.
+ */
 function PlayheadSeconds({ playhead }: { playhead: PlayheadStore }) {
-  return <span className="text-al-control-value">{usePlayheadSelector(playhead, readoutOf)}</span>
+  const cellRef = useRef<HTMLSpanElement>(null)
+  const figuresRef = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const cell = cellRef.current
+    const figures = figuresRef.current
+    if (!cell || !figures) return
+    let shown = ''
+    const move = () => {
+      const next = readoutOf(playhead.get())
+      if (next === shown) return
+      // The cell is as wide as this many figures: every figure of the bar's type is as wide as a nought.
+      if (next.length !== shown.length) cell.dataset.figures = next.replace(/\d/g, '0')
+      shown = next
+      // The same text node, with new figures in it.
+      if (figures.firstChild) figures.firstChild.nodeValue = next
+      else figures.textContent = next
+    }
+    move()
+    return playhead.subscribe(move)
+  }, [playhead])
+  return (
+    <span ref={cellRef} className="al-ticking text-al-control-value">
+      <span ref={figuresRef} />
+    </span>
+  )
 }

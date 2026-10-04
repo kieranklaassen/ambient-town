@@ -802,6 +802,33 @@
     white-space: nowrap;
   }
 
+  /* The playhead, on the ruler and down the field. It moves on every frame
+     while the transport plays: as a layer of its own, moved by a transform, it
+     is put in its new place without the field under it being painted again. */
+  .al-playhead {
+    will-change: transform;
+  }
+
+  /* Figures that count on many times a second (the playhead's seconds). The
+     cell takes its width from as many noughts as it has figures, and the
+     figures lie over it, laid out and painted by themselves: a new figure
+     lays out nothing around the cell. */
+  .al-ticking {
+    position: relative;
+  }
+
+  .al-ticking::before {
+    content: attr(data-figures);
+    visibility: hidden;
+  }
+
+  .al-ticking > span {
+    position: absolute;
+    inset: 0;
+    /* Not paint: the last figure's edge reaches a hair past the cell. */
+    contain: layout size;
+  }
+
   /* The pane the loop is seen through. Zoomed in it scrolls sideways, with a
      wheel, a trackpad or by following the playhead; a bar under the field
      would take a row from it, so the ruler's top edge shows the place instead. */

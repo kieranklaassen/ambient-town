@@ -5,16 +5,13 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 import {
   DEFAULT_FOLLOW,
   DEFAULT_ZOOM,
-  FOLLOW_GLIDE_MS,
   FOLLOW_STORAGE_KEY,
   ZOOM_MAX,
   ZOOM_MIN,
   ZOOM_STORAGE_KEY,
   centredScroll,
   clampZoom,
-  followPlaying,
   followScroll,
-  glideLeft,
   heldInPane,
   readStoredFollow,
   readStoredZoom,
@@ -30,7 +27,6 @@ import {
   wheelZoom,
   zoomAnchor,
   zoomLabel,
-  type Following,
   zoomMax,
 } from './timeline-view'
 
@@ -172,14 +168,20 @@ describe('following a playhead that stands still', () => {
     expect(followScroll({ ...view, scrollLeft: 800, playheadPx: 1200 })).toBeNull()
   })
 
-  it('turns the page when the playhead runs off the right, a little way in from the left', () => {
-    expect(followScroll({ ...view, scrollLeft: 0, playheadPx: 800 })).toBe(720)
-    expect(followScroll({ ...view, scrollLeft: 720, playheadPx: 1520 })).toBe(1440)
+  it('goes to a playhead off the right and puts it in the middle, where playing holds it', () => {
+    expect(followScroll({ ...view, scrollLeft: 0, playheadPx: 800 })).toBe(400)
+    expect(followScroll({ ...view, scrollLeft: 400, playheadPx: 1520 })).toBe(1120)
+    // Play from there moves nothing: the view is already where a playing one is held.
+    expect(centredScroll({ ...view, playheadPx: 1520 })).toBe(1120)
   })
 
   it('comes back when the loop comes round or the playhead is put behind the view', () => {
     expect(followScroll({ ...view, scrollLeft: 2400, playheadPx: 0 })).toBe(0)
-    expect(followScroll({ ...view, scrollLeft: 2400, playheadPx: 1000 })).toBe(920)
+    expect(followScroll({ ...view, scrollLeft: 2400, playheadPx: 1000 })).toBe(600)
+  })
+
+  it('has nowhere to go for a playhead on the pixel past the pane at the end of the loop', () => {
+    expect(followScroll({ ...view, scrollLeft: 2400, playheadPx: 3200 })).toBeNull()
   })
 
   it('stops at the end of the loop', () => {
@@ -195,8 +197,6 @@ describe('following a playhead that stands still', () => {
 describe('following while it plays', () => {
   // 3200 px of loop in an 800 px pane: 100 px a second, the middle 400 px in.
   const view = { viewPx: 800, contentPx: 3200 }
-  const pxPerSec = 100
-  const held = (scrollLeft: number): Following => ({ scrollLeft, centred: true, glide: null })
 
   it('holds the playhead in the middle of the view', () => {
     expect(centredScroll({ ...view, playheadPx: 1000 })).toBe(600)
@@ -213,67 +213,25 @@ describe('following while it plays', () => {
 
   it('has nothing to do when the whole loop is in view', () => {
     expect(centredScroll({ viewPx: 800, contentPx: 800, playheadPx: 500 })).toBeNull()
-    expect(followPlaying({ viewPx: 800, contentPx: 800, scrollLeft: 0, playheadPx: 500 }, 25, 0, null)).toBeNull()
   })
 
   it('moves the view by exactly what the playhead moved, frame after frame', () => {
-    let following = held(600)
     for (const playheadPx of [1002, 1003, 1005, 1007]) {
-      const next = followPlaying({ ...view, scrollLeft: following.scrollLeft, playheadPx }, pxPerSec, 0, following)
-      expect(next).toEqual(held(playheadPx - 400))
-      following = next as Following
+      expect(centredScroll({ ...view, playheadPx })).toBe(playheadPx - 400)
     }
   })
 
   it('leaves the view at the start of the loop until the playhead reaches the middle', () => {
-    expect(followPlaying({ ...view, scrollLeft: 0, playheadPx: 120 }, pxPerSec, 0, null)).toEqual(held(0))
-    expect(followPlaying({ ...view, scrollLeft: 0, playheadPx: 400 }, pxPerSec, 0, held(0))).toEqual(held(0))
-    expect(followPlaying({ ...view, scrollLeft: 0, playheadPx: 402 }, pxPerSec, 0, held(0))).toEqual(held(2))
+    expect(centredScroll({ ...view, playheadPx: 120 })).toBe(0)
+    expect(centredScroll({ ...view, playheadPx: 400 })).toBe(0)
+    expect(centredScroll({ ...view, playheadPx: 402 })).toBe(2)
   })
 
-  it('goes at once to a playhead that is out of view: the loop coming round, a jump', () => {
-    expect(followPlaying({ ...view, scrollLeft: 2400, playheadPx: 3 }, pxPerSec, 0, held(2400))).toEqual(held(0))
-    expect(followPlaying({ ...view, scrollLeft: 0, playheadPx: 2000 }, pxPerSec, 0, held(0))).toEqual(held(1600))
-  })
-
-  it('glides a playhead elsewhere in view to the middle, starting and ending gently', () => {
-    // Picked up with the playhead 300 px right of the middle.
-    const start = followPlaying({ ...view, scrollLeft: 300, playheadPx: 1000 }, pxPerSec, 1000, null)
-    expect(start).toEqual({ scrollLeft: 300, centred: false, glide: { gapPx: 300, atMs: 1000 } })
-    // Halfway through, half the gap is closed, on top of what the playhead played on.
-    const half = followPlaying({ ...view, scrollLeft: 300, playheadPx: 1015 }, pxPerSec, 1150, start)
-    expect(half).toEqual({ scrollLeft: 465, centred: false, glide: { gapPx: 300, atMs: 1000 } })
-    const end = followPlaying({ ...view, scrollLeft: 465, playheadPx: 1030 }, pxPerSec, 1000 + FOLLOW_GLIDE_MS, half)
-    expect(end).toEqual(held(630))
-  })
-
-  it('glides the other way for a playhead left of the middle', () => {
-    const start = followPlaying({ ...view, scrollLeft: 900, playheadPx: 1000 }, pxPerSec, 0, null)
-    expect(start?.glide).toEqual({ gapPx: -300, atMs: 0 })
-    const half = followPlaying({ ...view, scrollLeft: 900, playheadPx: 1000 }, pxPerSec, FOLLOW_GLIDE_MS / 2, start)
-    expect(half?.scrollLeft).toBe(750)
-  })
-
-  it('glides after a click a little way from the middle, however lately it was holding', () => {
-    const next = followPlaying({ ...view, scrollLeft: 600, playheadPx: 1100 }, pxPerSec, 50, held(600))
-    expect(next).toEqual({ scrollLeft: 600, centred: false, glide: { gapPx: 100, atMs: 50 } })
-    const back = followPlaying({ ...view, scrollLeft: 600, playheadPx: 950 }, pxPerSec, 50, held(600))
-    expect(back?.glide).toEqual({ gapPx: -50, atMs: 50 })
-  })
-
-  it('starts afresh when something else moved the view, a zoom or a pane resized', () => {
-    const gliding: Following = { scrollLeft: 465, centred: false, glide: { gapPx: 300, atMs: 1000 } }
-    const next = followPlaying({ ...view, scrollLeft: 700, playheadPx: 1000 }, pxPerSec, 1150, gliding)
-    expect(next).toEqual({ scrollLeft: 700, centred: false, glide: { gapPx: -100, atMs: 1150 } })
-  })
-
-  it('closes a gap along an ease that is flat at both ends', () => {
-    expect(glideLeft(200, 0)).toBe(200)
-    expect(glideLeft(200, FOLLOW_GLIDE_MS / 2)).toBe(100)
-    expect(glideLeft(200, FOLLOW_GLIDE_MS)).toBe(0)
-    expect(glideLeft(200, FOLLOW_GLIDE_MS * 3)).toBe(0)
-    expect(glideLeft(200, FOLLOW_GLIDE_MS * 0.05)).toBeGreaterThan(198)
-    expect(glideLeft(200, FOLLOW_GLIDE_MS * 0.95)).toBeLessThan(2)
+  it('is at once where it belongs from anywhere, with nothing eased: Play, a click, the loop coming round', () => {
+    // Where the view was is not asked: the answer is the same from 300 px, from 900 px and from the end of the loop.
+    expect(centredScroll({ ...view, playheadPx: 1000 })).toBe(600)
+    expect(centredScroll({ ...view, playheadPx: 3 })).toBe(0)
+    expect(centredScroll({ ...view, playheadPx: 2000 })).toBe(1600)
   })
 })
 

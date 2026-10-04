@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -69,7 +70,7 @@ import {
   type PressureTrace,
   type Scratch,
 } from './pen-input'
-import { usePlayheadSec, usePlayheadSelector, type PlayheadStore } from './playhead-store'
+import { usePlayheadSelector, type PlayheadStore } from './playhead-store'
 import ProposedStroke from './proposed-stroke'
 import { proposalAt, proposalHint, proposalsUnderErase, type Proposal } from './proposals'
 import { carriesEffect } from './effect-drag'
@@ -87,7 +88,7 @@ import {
   type SketchTrace,
 } from './sketches'
 import StrokeHandles, { AutomationGuide, HANDLE_INFO, LEVEL_POINT_INFO } from './stroke-handles'
-import TimelineClip from './timeline-clip'
+import TimelineClip, { strokeSize } from './timeline-clip'
 import {
   addAutomationPoint,
   crossfadedEdges,
@@ -112,7 +113,7 @@ import {
 } from './timeline-model'
 import {
   ZOOM_MIN,
-  followPlaying,
+  centredScroll,
   followScroll,
   heldInPane,
   pinchZoom,
@@ -123,7 +124,6 @@ import {
   wheelZoom,
   zoomAnchor,
   zoomMax,
-  type Following,
   type RulerScale,
   type ZoomAnchor,
 } from './timeline-view'
@@ -633,6 +633,15 @@ interface TimelineProps {
 
 const NO_RECORDING: readonly RecordingStroke[] = []
 const NO_LANE_PLAYHEADS: readonly LanePlayhead[] = []
+/** For this long after a hand takes the view, following leaves it alone: by then it has been rendered as waiting. */
+const HAND_SCROLL_MS = 100
+/**
+ * How many panes of strokes are drawn on either side of the pane in view,
+ * counted from the pane's width the view began in: more after, the way the
+ * loop runs, so that a stroke is drawn well before following reaches it.
+ */
+const STROKE_PANES_BEFORE = 1
+const STROKE_PANES_AFTER = 2
 const NO_PROPOSALS: readonly Proposal[] = []
 const NO_SKETCHES: readonly Sketch[] = []
 const NO_SKETCH = () => {}
@@ -734,8 +743,25 @@ export default function Timeline({
   // The playhead is being held in the middle: a zoom keeps it there.
   const centringRef = useRef(false)
   centringRef.current = follow && playing
-  // What following left behind last frame, while it plays.
-  const followingRef = useRef<Following | null>(null)
+  // How wide the pane is, as last measured: following goes by it on every frame, and asks the page nothing then.
+  const viewPxRef = useRef(0)
+  // The same to the fraction of a pixel, which the loop's width at a zoom is worked out from.
+  const paneWidthRef = useRef(0)
+  // When a hand last took the view, on the frame clock.
+  const handScrollAtRef = useRef(Number.NEGATIVE_INFINITY)
+  // Following waits, as rendered: whatever asked it to has been heard.
+  if (!follow) handScrollAtRef.current = Number.NEGATIVE_INFINITY
+  const wasPlayingRef = useRef(playing)
+
+  /**
+   * A hand has taken the view (a scroll, a pinch, a zoom on a place pointed
+   * at): following is asked to wait. Until that has been rendered it leaves
+   * the view alone, on the frames in between too.
+   */
+  function holdFollowForScroll() {
+    handScrollAtRef.current = performance.now()
+    onFollowHoldRef.current('scroll')
+  }
   const gestureRef = useRef<Gesture | null>(null)
   const regionsRef = useRef(regions)
   regionsRef.current = regions
@@ -782,6 +808,16 @@ export default function Timeline({
     // Only the proposals changing can orphan it.
   }, [proposals])
   const [size, setSize] = useState({ width: 0, height: 0 })
+  // A new zoom makes the loop that many panes wide. It is drawn that wide in
+  // the render that brings the zoom, and measured once it is laid out: the
+  // measuring seldom finds another width, and then the field is drawn once
+  // for a step of the zoom and not twice.
+  const [sizedZoom, setSizedZoom] = useState(zoom)
+  if (sizedZoom !== zoom) {
+    setSizedZoom(zoom)
+    const loopPx = Math.round(paneWidthRef.current * zoom)
+    if (loopPx > 0 && size.width > 0 && size.width !== loopPx) setSize({ width: loopPx, height: size.height })
+  }
   // The sketch under the pointer as it is drawn. It changes with every move of
   // the pointer, so it is kept out of this component's state and drawn by the
   // one thing that shows it.
@@ -1021,7 +1057,7 @@ export default function Timeline({
     if (moved && !pinch.held && next > ZOOM_MIN) {
       // Moved along by hand: following waits there, as after a scroll.
       pinch.held = true
-      onFollowHold('scroll')
+      holdFollowForScroll()
     }
     // While the view runs along with the playhead a pinch on the spot zooms around the playhead, as the wheel does.
     const anchor = centringRef.current && !pinch.held ? null : { sec: pinch.anchorSec, viewPx: midPx }
@@ -1178,7 +1214,7 @@ export default function Timeline({
       heldEndRef.current = view ? heldInPane(loopPxRef.current - view.scrollLeft, view.clientWidth) : null
       // Zoomed in, the end let go is a place looked at by hand: following
       // waits there, as after a scroll, and does not turn back to the playhead.
-      if (zoomRef.current > ZOOM_MIN) onFollowHold('scroll')
+      if (zoomRef.current > ZOOM_MIN) holdFollowForScroll()
       onGestureEnd()
     },
     onHold: () => onFollowHold('edit'),
@@ -1250,6 +1286,8 @@ export default function Timeline({
       // A pane made narrower can push the scroll back by itself; that is no hand on it.
       const view = viewRef.current
       if (view) {
+        viewPxRef.current = view.clientWidth
+        paneWidthRef.current = view.getBoundingClientRect().width
         ownScrollRef.current = view.scrollLeft
         scroll.set(view.scrollLeft)
       }
@@ -1258,6 +1296,8 @@ export default function Timeline({
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(room)
+    // The pane itself too: zoomed in, a pane made wider leaves the loop inside it as wide as it was.
+    if (viewRef.current) observer.observe(viewRef.current)
     return () => observer.disconnect()
   }, [])
 
@@ -1271,14 +1311,20 @@ export default function Timeline({
     viewZoomRef.current = zoom
     if (!view || !lane || previousZoom === zoom) return
     const viewPx = view.clientWidth
+    viewPxRef.current = viewPx
     const pointed = anchorRef.current
     const anchor =
       pointed ??
       zoomAnchor(playhead.get(), (viewPx * previousZoom) / LOOP_LENGTH_SEC, ownScrollRef.current, viewPx)
     anchorRef.current = null
     const contentPx = lane.clientWidth
+    const contentHeight = lane.clientHeight
     const scale = contentPx / LOOP_LENGTH_SEC
-    setSize({ width: contentPx, height: lane.clientHeight })
+    setSize((previous) =>
+      previous.width === contentPx && previous.height === contentHeight
+        ? previous
+        : { width: contentPx, height: contentHeight },
+    )
     scrollViewTo(scrollForAnchor(anchor, scale, viewPx, contentPx))
     // Zooming in on a place pointed at is looking there by hand: where
     // following would leave it for the playhead, following waits, as after a scroll.
@@ -1289,7 +1335,7 @@ export default function Timeline({
       viewPx,
       contentPx,
     })
-    if (pointed && leaves !== null) onFollowHoldRef.current('scroll')
+    if (pointed && leaves !== null) holdFollowForScroll()
   }, [zoom])
 
   // Ctrl/Cmd and the wheel (a pinch on a trackpad) zoom around the pointer.
@@ -1381,45 +1427,72 @@ export default function Timeline({
     scroll.set(view.scrollLeft)
   }, [lengthDragging])
 
-  // Following. Stopped, the view goes to a playhead that is out of sight.
-  // Playing, it holds the playhead in the middle and the loop runs past.
-  // (`FollowPlayhead` calls this as the playhead moves, so that its moving
-  // does not render the timeline again.)
-  const followPlayhead = (playheadSec: number) => {
+  // Following's own move. Nothing is read back from the pane: on a frame that
+  // would lay the page out a second time. The scroll event that follows says
+  // where the pane really is, to the fraction of a pixel.
+  function followViewTo(px: number, fromPx: number) {
     const view = viewRef.current
-    if (!follow || !playing || !view || pxPerSec <= 0 || lengthDragging) followingRef.current = null
+    if (!view || px === fromPx) return
+    view.scrollLeft = px
+    ownScrollRef.current = px
+    scroll.set(px)
+  }
+
+  // Following. Stopped, the view goes to a playhead that is out of sight.
+  // Playing, it holds the playhead in the middle and the loop runs past; it
+  // is put there at once, on Play as on any frame, and on Stop it goes where
+  // Play will hold the playhead, so that the next Play moves nothing.
+  // `onFrame` is the playhead moving, told by its store outside any render:
+  // every frame while the transport plays. It goes by what was last measured
+  // then, and asks the page nothing.
+  const followPlayhead = (onFrame: boolean, stopped = false) => {
+    const view = viewRef.current
     // The pane is the drag's while the end of the brace is held.
     if (!follow || !view || pxPerSec <= 0 || lengthDragging) return
     // The whole loop is in the pane: there is nowhere to go, and nothing to measure on every frame to find that out.
     if (zoom <= ZOOM_MIN) return
-    // Just laid out at another zoom: this runs again once the new width is known.
-    if (roomRef.current?.clientWidth !== size.width) return
+    // A hand on the pane a moment ago: the render that makes following wait is on its way.
+    if (performance.now() - handScrollAtRef.current < HAND_SCROLL_MS) return
+    let scrollLeft = ownScrollRef.current
+    if (!onFrame) {
+      // Just laid out at another zoom: this runs again once the new width is known.
+      if (roomRef.current?.clientWidth !== size.width) return
+      scrollLeft = view.scrollLeft
+      // Moved by hand since this last looked: the scroll event that makes following wait is on its way.
+      if (playing && Math.abs(scrollLeft - ownScrollRef.current) >= 1) return
+      viewPxRef.current = view.clientWidth
+    }
     const extent = {
-      playheadPx: Math.round(playheadSec * pxPerSec),
-      scrollLeft: view.scrollLeft,
-      viewPx: view.clientWidth,
+      // On a whole pixel, as the playhead is drawn.
+      playheadPx: Math.round(playhead.get() * pxPerSec),
+      scrollLeft,
+      viewPx: viewPxRef.current,
       contentPx: size.width,
     }
-    if (!playing) {
-      const next = followScroll(extent)
-      if (next !== null) scrollViewTo(next)
-      return
-    }
-    // Moved by hand since this last looked: the scroll event that makes following wait is on its way.
-    if (Math.abs(view.scrollLeft - ownScrollRef.current) >= 1) return
-    const next = followPlaying(extent, pxPerSec, performance.now(), followingRef.current)
-    if (next === null) return
-    scrollViewTo(next.scrollLeft)
-    followingRef.current = { ...next, scrollLeft: view.scrollLeft }
+    const next = playing || stopped ? centredScroll(extent) : followScroll(extent)
+    if (next !== null) followViewTo(next, scrollLeft)
   }
+  const followRef = useRef(followPlayhead)
+  followRef.current = followPlayhead
+
+  // The playhead moved: the view goes with it in the same turn, before the
+  // frame is drawn, and the timeline is not rendered for it.
+  useLayoutEffect(() => playhead.subscribe(() => followRef.current(true)), [playhead])
+
+  // What following goes by besides the playhead: it looks again when one of these is another.
+  useLayoutEffect(() => {
+    const stopped = wasPlayingRef.current && !playing
+    wasPlayingRef.current = playing
+    followPlayhead(false, stopped)
+  }, [follow, playing, pxPerSec, size.width, lengthDragging])
 
   function handleViewScroll() {
     const view = viewRef.current
     if (!view) return
     scroll.set(view.scrollLeft)
-    if (Math.abs(view.scrollLeft - ownScrollRef.current) < 1) return
+    const own = Math.abs(view.scrollLeft - ownScrollRef.current) < 1
     ownScrollRef.current = view.scrollLeft
-    onFollowHold('scroll')
+    if (!own) holdFollowForScroll()
   }
 
   // The ruler counts time, at round seconds: its labels stand where the
@@ -1857,7 +1930,7 @@ export default function Timeline({
     if (gesture.kind === 'tap') {
       // Zoomed in, a finger that drags the open field moves the loop along under it.
       if (zoomRef.current <= ZOOM_MIN || Math.abs(event.clientX - gesture.originX) <= TAP_SLOP_PX) return
-      onFollowHold('scroll')
+      holdFollowForScroll()
       capture(event)
       gestureRef.current = { kind: 'pan', pointerId: gesture.pointerId, lastX: event.clientX }
       return
@@ -2206,6 +2279,47 @@ export default function Timeline({
     }
   }
 
+  // The strokes are given handlers that stay the same from one render to the
+  // next and call what this render defined: a stroke with nothing new to show
+  // is not rendered again because the field was.
+  const strokeHandlersRef = useRef({
+    down: handleStrokePointerDown,
+    move: handleStrokePointerMove,
+    up: handleStrokePointerUp,
+    cancel: handleStrokePointerCancel,
+    doubleClick: handleStrokeDoubleClick,
+  })
+  strokeHandlersRef.current = {
+    down: handleStrokePointerDown,
+    move: handleStrokePointerMove,
+    up: handleStrokePointerUp,
+    cancel: handleStrokePointerCancel,
+    doubleClick: handleStrokeDoubleClick,
+  }
+  const [strokeHandlers] = useState(() => ({
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>, clip: SampleRegion, fades: ClipFades) =>
+      strokeHandlersRef.current.down(event, clip, fades),
+    onPointerMove: (event: ReactPointerEvent<HTMLElement>, clip: SampleRegion, fades: ClipFades) =>
+      strokeHandlersRef.current.move(event, clip, fades),
+    onPointerUp: (event: ReactPointerEvent<HTMLElement>) => strokeHandlersRef.current.up(event),
+    onPointerCancel: (event: ReactPointerEvent<HTMLElement>) => strokeHandlersRef.current.cancel(event),
+    onDoubleClick: (event: ReactMouseEvent<HTMLElement>, clip: SampleRegion, fades: ClipFades) =>
+      strokeHandlersRef.current.doubleClick(event, clip, fades),
+  }))
+
+  // Zoomed in, most of the loop is out of the pane. Only the strokes within a
+  // pane or more of what is in view are drawn; the others stand in their
+  // places as empty boxes, and are drawn before the view reaches them. The
+  // field hears of the scroll a pane at a time, not a pixel at a time, and
+  // draws the strokes of a new pane a moment after the scroll: so the start
+  // of the loop, where a view that follows lands when the loop comes round,
+  // is always drawn.
+  const strokePanePx = lengthView || zoom <= ZOOM_MIN || size.width <= 0 ? 0 : size.width / zoom
+  const paneAt = useValueSelector(scroll, (scrollPx) => (strokePanePx > 0 ? Math.floor(scrollPx / strokePanePx) : 0))
+  const drawnFromPx = strokePanePx > 0 ? (paneAt - STROKE_PANES_BEFORE) * strokePanePx : Number.NEGATIVE_INFINITY
+  const drawnToPx = strokePanePx > 0 ? (paneAt + 1 + STROKE_PANES_AFTER) * strokePanePx : Number.POSITIVE_INFINITY
+  const startToPx = strokePanePx > 0 ? (1 + STROKE_PANES_AFTER) * strokePanePx : 0
+
   const hoverPart = (clipId: string) => (hover?.clipId === clipId ? hover.part : null)
   const fieldCursor =
     tool === 'paint' && hotProposal !== null
@@ -2417,42 +2531,48 @@ export default function Timeline({
                     </EmptyFieldHint>
                   )}
                   {pxPerSec > 0 &&
-                    regions.map((region) => (
-                      <TimelineClip
-                        key={region.id}
-                        clip={region}
-                        fades={clipFades.get(region.id) ?? region}
-                        crossfade={crossfaded.fadeIn.has(region.id) || crossfaded.fadeOut.has(region.id)}
-                        peaks={sampleInfo.get(region.sampleId)?.peaks ?? null}
-                        analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
-                        brush={brushColours.get(region.sampleId) ?? 1}
-                        pxPerSec={pxPerSec}
-                        rowPx={rowPx}
-                        selected={region.id === selectedId}
-                        sitsOut={sittingOut?.has(region.id) ?? false}
-                        cursor={
-                          // The stroke a copy is carried from holds the pointer, and the copy is under it.
-                          clipDrag.copyOf !== null && (region.id === clipDrag.copyOf || region.id === selectedId)
-                            ? 'copy'
-                            : strokeCursor(
-                                tool,
-                                hoverPart(region.id),
-                                region.id === selectedId ? clipDrag.dragTarget : null,
-                              )
-                        }
-                        onPointerDown={handleStrokePointerDown}
-                        onPointerMove={handleStrokePointerMove}
-                        onPointerUp={handleStrokePointerUp}
-                        onPointerCancel={handleStrokePointerCancel}
-                        onDoubleClick={handleStrokeDoubleClick}
-                        {...(overEntry
-                          ? { info: overEntry.text, infoTitle: overEntry.title }
-                          : strokeInfo(tool, hoverPart(region.id), {
-                              hasBrush: brush !== null,
-                              trimmable: isClipTrimmable(region),
-                            }))}
-                      />
-                    ))}
+                    regions.map((region) => {
+                      // (The stroke in hand and the one under the pointer are always drawn: their handles measure them.)
+                      const leftPx = region.startSec * pxPerSec
+                      const drawn =
+                        region.id === selectedId ||
+                        region.id === hover?.clipId ||
+                        leftPx < startToPx ||
+                        (leftPx < drawnToPx && leftPx + strokeSize(region, pxPerSec, rowPx).width > drawnFromPx)
+                      if (!drawn) return <StrokePlace key={region.id} clip={region} pxPerSec={pxPerSec} rowPx={rowPx} />
+                      return (
+                        <TimelineClip
+                          key={region.id}
+                          clip={region}
+                          fades={clipFades.get(region.id) ?? region}
+                          crossfade={crossfaded.fadeIn.has(region.id) || crossfaded.fadeOut.has(region.id)}
+                          peaks={sampleInfo.get(region.sampleId)?.peaks ?? null}
+                          analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
+                          brush={brushColours.get(region.sampleId) ?? 1}
+                          pxPerSec={pxPerSec}
+                          rowPx={rowPx}
+                          selected={region.id === selectedId}
+                          sitsOut={sittingOut?.has(region.id) ?? false}
+                          cursor={
+                            // The stroke a copy is carried from holds the pointer, and the copy is under it.
+                            clipDrag.copyOf !== null && (region.id === clipDrag.copyOf || region.id === selectedId)
+                              ? 'copy'
+                              : strokeCursor(
+                                  tool,
+                                  hoverPart(region.id),
+                                  region.id === selectedId ? clipDrag.dragTarget : null,
+                                )
+                          }
+                          {...strokeHandlers}
+                          {...(overEntry
+                            ? { info: overEntry.text, infoTitle: overEntry.title }
+                            : strokeInfo(tool, hoverPart(region.id), {
+                                hasBrush: brush !== null,
+                                trimmable: isClipTrimmable(region),
+                              }))}
+                        />
+                      )
+                    })}
                   {pxPerSec > 0 &&
                     (tool === 'select' || handSelects) &&
                     regions
@@ -2650,18 +2770,40 @@ export default function Timeline({
           />
         </FloatingStroke>
       )}
-      <FollowPlayhead
-        playhead={playhead}
-        onMove={followPlayhead}
-        follow={follow}
-        playing={playing}
-        pxPerSec={pxPerSec}
-        loopPx={size.width}
-        lengthDragging={lengthDragging}
-      />
     </section>
   )
 }
+
+/**
+ * A stroke far out of the pane: its place on the field and nothing drawn in
+ * it. It answers to the same names as a drawn stroke, so what counts the
+ * strokes on the field or asks where one is finds it.
+ */
+const StrokePlace = memo(function StrokePlace({
+  clip,
+  pxPerSec,
+  rowPx,
+}: {
+  clip: SampleRegion
+  pxPerSec: number
+  rowPx: number
+}) {
+  return (
+    <div
+      aria-hidden="true"
+      data-region={clip.id}
+      data-testid="timeline-clip"
+      data-out-of-view=""
+      style={{
+        position: 'absolute',
+        left: clip.startSec * pxPerSec,
+        top: clip.row * rowPx,
+        zIndex: 1,
+        ...strokeSize(clip, pxPerSec, rowPx),
+      }}
+    />
+  )
+})
 
 /** The sketch under the pointer while it is drawn. It listens for the drawing itself, which changes with every move. */
 function DrawingSketch({
@@ -2719,15 +2861,23 @@ function EmptyFieldHint({
   )
 }
 
-/** The part of the loop that is in the pane, on the line that stands for the whole loop. It listens for the scroll as the hint does. */
+/**
+ * The part of the loop that is in the pane, on the line that stands for the
+ * whole loop. It listens for the scroll itself and moves its line on the page:
+ * following a playhead scrolls on every frame, and that renders nothing.
+ */
 function ViewWindow({ scroll, contentPx, zoom }: { scroll: ValueStore<number>; contentPx: number; zoom: number }) {
-  const scrollPx = useValue(scroll)
-  return (
-    <div
-      className="absolute inset-y-0 bg-al-muted"
-      style={{ left: `${(scrollPx / contentPx) * 100}%`, width: `${100 / zoom}%` }}
-    />
-  )
+  const lineRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const line = lineRef.current
+    if (!line) return
+    const move = () => {
+      line.style.left = `${(scroll.get() / contentPx) * 100}%`
+    }
+    move()
+    return scroll.subscribe(move)
+  }, [scroll, contentPx])
+  return <div ref={lineRef} className="absolute inset-y-0 bg-al-muted" style={{ width: `${100 / zoom}%` }} />
 }
 
 /**
@@ -2750,34 +2900,6 @@ function PlayedGhosts({
   return useValue(played).map((ghost) => (
     <KeepGhost key={ghost.key} ghost={ghost} pxPerSec={pxPerSec} rowPx={rowPx} pressable={pressable} onKeep={onKeep} />
   ))
-}
-
-interface FollowPlayheadProps {
-  playhead: PlayheadStore
-  /** Has the view follow the playhead to where it now is. */
-  onMove: (playheadSec: number) => void
-  // What following goes by besides the playhead: it looks again when one of these is another.
-  follow: boolean
-  playing: boolean
-  pxPerSec: number
-  loopPx: number
-  lengthDragging: boolean
-}
-
-/**
- * Has the timeline's view follow the playhead. It draws nothing: it is a
- * component of its own so that the playhead's moving, on every frame while
- * the transport plays, renders this and not the timeline. The view is moved
- * once the playhead is drawn where it now is, in the same turn, as it was
- * when the timeline did this itself.
- */
-function FollowPlayhead({ playhead, onMove, follow, playing, pxPerSec, loopPx, lengthDragging }: FollowPlayheadProps) {
-  const playheadSec = usePlayheadSec(playhead)
-  useLayoutEffect(() => {
-    onMove(playheadSec)
-    // Only the playhead and what following goes by: the callback is the timeline's as it was last rendered.
-  }, [follow, playing, playheadSec, pxPerSec, loopPx, lengthDragging])
-  return null
 }
 
 interface PlayheadsProps {
@@ -2869,18 +2991,57 @@ function FieldTimeLines(props: TimeMarksProps) {
   )
 }
 
-const elapsedOf = (_sec: number, elapsedSec: number) => elapsedSec
+/**
+ * Puts what it is the ref of where the playhead is, on every move of it and
+ * with no render: the playhead moves on every frame while the transport
+ * plays. It is moved by a transform, to a whole pixel as the scroll is
+ * (followed, the playhead stands still to the pixel), and is a layer of its
+ * own: its moving lays nothing out and paints nothing under it.
+ */
+function usePlayheadMark(playhead: PlayheadStore, pxPerSec: number) {
+  const markRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const mark = markRef.current
+    if (!mark) return
+    let shownPx = Number.NaN
+    const move = () => {
+      const px = Math.round(playhead.get() * pxPerSec)
+      if (px === shownPx) return
+      shownPx = px
+      mark.style.transform = `translateX(${px}px)`
+    }
+    move()
+    return playhead.subscribe(move)
+  }, [playhead, pxPerSec])
+  return markRef
+}
+
+/**
+ * The playheads of the sounds that loop at a length of their own, as they
+ * stand now. Rendered again only when one of them is on another pixel, comes
+ * or goes: with no such sound, never.
+ */
+function useLanePlayheads({ playhead, lanePlayheads, pxPerSec }: PlayheadsProps): readonly LanePlayhead[] {
+  usePlayheadSelector(playhead, (_sec, elapsedSec) => {
+    const heads = lanePlayheads?.(elapsedSec) ?? NO_LANE_PLAYHEADS
+    return heads.length === 0
+      ? ''
+      : heads.map((head) => `${head.sampleId}:${head.colour}:${Math.round(head.positionSec * pxPerSec)}`).join(' ')
+  })
+  return lanePlayheads?.(playhead.elapsed()) ?? NO_LANE_PLAYHEADS
+}
 
 /**
  * The playheads on the ruler: one for each sound that loops at a length of
  * its own, and the playhead itself. They are a component of their own
- * because they move on every frame while the transport plays: this is what
- * is rendered again then, and the timeline around it is not.
+ * because they move on every frame while the transport plays: the timeline
+ * around them is not rendered then, and the playhead itself is moved on the
+ * page with no render at all.
  */
-function RulerPlayheads({ playhead, lanePlayheads, pxPerSec }: PlayheadsProps) {
-  const playheadSec = usePlayheadSec(playhead)
-  const elapsedSec = usePlayheadSelector(playhead, elapsedOf)
-  const heads = lanePlayheads?.(elapsedSec) ?? NO_LANE_PLAYHEADS
+function RulerPlayheads(props: PlayheadsProps) {
+  const { playhead, pxPerSec } = props
+  const heads = useLanePlayheads(props)
+  const markRef = usePlayheadMark(playhead, pxPerSec)
   return (
     <>
       {heads.map((head) => (
@@ -2894,20 +3055,19 @@ function RulerPlayheads({ playhead, lanePlayheads, pxPerSec }: PlayheadsProps) {
         />
       ))}
       <div
-        className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-playhead"
-        // On a whole pixel, as the scroll is: followed, the playhead stands still to the pixel.
-        style={{ left: Math.round(playheadSec * pxPerSec) }}
+        ref={markRef}
+        className="al-playhead pointer-events-none absolute bottom-0 left-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-playhead"
         {...PLAYHEAD_INFO}
       />
     </>
   )
 }
 
-/** The same playheads down the field, as lines: rendered again on every frame for the same reason. */
-function FieldPlayheads({ playhead, lanePlayheads, pxPerSec }: PlayheadsProps) {
-  const playheadSec = usePlayheadSec(playhead)
-  const elapsedSec = usePlayheadSelector(playhead, elapsedOf)
-  const heads = lanePlayheads?.(elapsedSec) ?? NO_LANE_PLAYHEADS
+/** The same playheads down the field, as lines: moved on every frame for the same reason. */
+function FieldPlayheads(props: PlayheadsProps) {
+  const { playhead, pxPerSec } = props
+  const heads = useLanePlayheads(props)
+  const markRef = usePlayheadMark(playhead, pxPerSec)
   return (
     <>
       {heads.map((head) => (
@@ -2925,9 +3085,9 @@ function FieldPlayheads({ playhead, lanePlayheads, pxPerSec }: PlayheadsProps) {
         />
       ))}
       <div
+        ref={markRef}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead"
-        style={{ left: Math.round(playheadSec * pxPerSec) }}
+        className="al-playhead pointer-events-none absolute inset-y-0 left-0 z-10 w-px bg-al-playhead"
         data-testid="playhead"
         {...PLAYHEAD_INFO}
       />
