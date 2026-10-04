@@ -13,5 +13,8 @@ production:
   connects_to:
     database:
       writing: cable
-  polling_interval: 0.1.seconds
-  message_retention: 1.day
+  # Every message between two stations waits for the next poll: 10 ms on average
+  # at this interval, for 50 small indexed reads a second while the process lives.
+  polling_interval: 0.02.seconds
+  # Nothing replays an old message: a station that comes back asks the others.
+  message_retention: 10.minutes
