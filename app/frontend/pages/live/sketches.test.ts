@@ -172,8 +172,10 @@ describe('drawnSketch', () => {
   })
 
   it('draws a place again when the pointer goes back over it', () => {
+    // Across at one height, back to the middle and lower, and out to the end again.
     const trace = traced([[2, 100], [4, 100], [6, 100]])
     traceSketch(trace, 4, 160)
+    traceSketch(trace, 6, 100)
     const drawn = drawnSketch(trace, span)
     expect(sketchShape(drawn.levels)).toBe('dips')
   })
@@ -200,6 +202,20 @@ describe('drawnSketch', () => {
     const back = traced([[10, 300], [8, 260], [6, 220], [4, 180], [2, 100]])
     traceSketch(back, 4, 280)
     traceSketch(back, 6, 300)
+    expect(drawnSketch(back, { startSec: 6, durationSec: 4 })).toMatchObject({ row: 13, rows: 3, levels: [[0, 0.33], [0.5, 1], [1, 0.33]] })
+  })
+
+  it('ends where the pointer came back to in one move, short of the snapped end', () => {
+    // Out to 10 s and up to row 5, then seen next at 5 s and low: nothing between was seen on the way back.
+    const trace = traced([[2, 300], [4, 260], [6, 220], [8, 180], [10, 100]])
+    traceSketch(trace, 5, 300)
+    // The far point is where the pointer had been: it is neither the top of the box nor the line's end.
+    const drawn = drawnSketch(trace, span)
+    expect(drawn).toMatchObject({ ...span, row: 13, rows: 3 })
+    expect(drawn.levels).toEqual([[0, 0.33], [0.5, 1], [1, 0.33]])
+    // And the other way: out to the left past its start, and back in one move.
+    const back = traced([[10, 300], [8, 260], [6, 220], [4, 180], [2, 100]])
+    traceSketch(back, 7, 300)
     expect(drawnSketch(back, { startSec: 6, durationSec: 4 })).toMatchObject({ row: 13, rows: 3, levels: [[0, 0.33], [0.5, 1], [1, 0.33]] })
   })
 

@@ -191,6 +191,8 @@ export interface SketchTrace {
   samples: Map<number, number>
   /** The step the pointer was at last. */
   last?: number
+  /** The step the drag began at. */
+  first?: number
 }
 
 export function createSketchTrace(stepSec: number): SketchTrace {
@@ -205,6 +207,14 @@ export function traceSketch(trace: SketchTrace, sec: number, yPx: number): void 
   // so nothing of an earlier pass is left standing among what this one draws.
   const from = trace.last ?? step
   for (let passed = Math.min(from, step) + 1; passed < Math.max(from, step); passed += 1) trace.samples.delete(passed)
+  // The sketch runs from where the drag began to where the pointer is. Further out is where it had
+  // been and came back from: left standing, the place it turned at would end the line and top the box.
+  const first = (trace.first ??= step)
+  const low = Math.min(first, step)
+  const high = Math.max(first, step)
+  if (from < low || from > high) {
+    for (const drawn of trace.samples.keys()) if (drawn < low || drawn > high) trace.samples.delete(drawn)
+  }
   trace.samples.set(step, yPx)
   trace.last = step
 }
