@@ -7,6 +7,12 @@
 // back is the same server the page knows, so saving, opening and the takes of
 // a session work as they do in a browser, and a session saved in one opens in
 // the other.
+//
+// One thing the page does ask that server itself: its socket to the account's
+// other stations (`station/cable.ts`). The shell says where the cable is
+// (`cable`) and the page opens the socket there as a page of the site would,
+// with no sign-in of its own to give: the shell adds it to the handshake as it
+// leaves.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -40,6 +46,12 @@ export interface DesktopAccount {
   signIn(email: string, password: string): Promise<{ account: Account } | { error: string; status: number } | null>
   signOut(): Promise<AccountStatus | null>
   request(request: ShellRequest): Promise<ShellAnswer | null>
+  /**
+   * Where the account's server takes a station's socket (`wss://…/cable`), or
+   * null while nobody is signed in. It changes with who is signed in, so it is
+   * asked again after signing in or out.
+   */
+  cable(): Promise<string | null>
 }
 
 /** The shell's account, in a desktop app that has a server to ask; null anywhere else. */
@@ -51,7 +63,8 @@ export function findDesktopAccount(): DesktopAccount | null {
     typeof candidate.look === 'function' &&
     typeof candidate.signIn === 'function' &&
     typeof candidate.signOut === 'function' &&
-    typeof candidate.request === 'function'
+    typeof candidate.request === 'function' &&
+    typeof candidate.cable === 'function'
     ? (candidate as DesktopAccount)
     : null
 }

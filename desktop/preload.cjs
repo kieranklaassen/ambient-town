@@ -5,7 +5,8 @@
 // It also lets the page finish its last save before the window closes,
 // ask the agent window's model through the shell, which holds the key, and
 // save a session to a file on disk and open one, in a place the person picks,
-// and sign in to the account and ask it for saved sessions.
+// and sign in to the account, ask it for saved sessions, and learn where its
+// cable is, for the page's line to the account's other stations.
 // CommonJS because a sandboxed preload script cannot be a module.
 
 const { contextBridge, ipcRenderer } = require('electron')
@@ -75,7 +76,10 @@ if (desktop) {
     // `status`. `request` is one request for saved sessions or the audio of
     // their takes (`method`, `path`, and `json` or `form`) and answers
     // `{ status, type, body }`. The shell adds the sign-in: the token never
-    // comes here, and nothing else on the server can be asked for.
+    // comes here, and nothing else on the server can be asked for. `cable`
+    // answers where the page opens its socket to the account's other stations
+    // (`wss://…/cable`), or null while nobody is signed in. The page opens
+    // that socket itself, and the shell adds the sign-in to its handshake.
     ...(desktop.account
       ? {
           account: {
@@ -84,6 +88,7 @@ if (desktop) {
             signIn: (email, password) => ipcRenderer.invoke('ambient-live:account-sign-in', email, password),
             signOut: () => ipcRenderer.invoke('ambient-live:account', 'sign-out'),
             request: (request) => ipcRenderer.invoke('ambient-live:account-request', request),
+            cable: () => ipcRenderer.invoke('ambient-live:account', 'cable'),
           },
         }
       : {}),

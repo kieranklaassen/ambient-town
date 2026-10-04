@@ -1,7 +1,8 @@
 // The shell itself (main.mjs), with a stand-in for Electron (electron-stand-in.mjs)
 // and for Anthropic's API on this machine: what the page's requests to the model
-// and a second launch do to it while it is still starting, and how it quits. The
-// bridge it starts is the real one, on a port of its own. No key here is real and
+// and a second launch do to it while it is still starting, what it adds to the
+// page's socket to the account's cable, and how it quits. The bridge it starts
+// is the real one, on a port of its own. No key or token here is real and
 // nothing leaves the machine.
 
 import assert from 'node:assert/strict'
@@ -22,6 +23,9 @@ register(
 )
 
 const KEY = 'sk-ant-api03-made-up-for-the-tests-0001'
+/** The account's server, which nothing here reaches, and the sign-in an earlier launch left for it. */
+const SERVER = 'https://account.example'
+const TOKEN = 'made-up-token-of-an-earlier-launch'
 
 let electron
 /** The requests the stand-in model holds, oldest first: each is answered when the test says. */
@@ -58,8 +62,14 @@ before(async () => {
   writeFileSync(join(home, 'agent.json'), JSON.stringify({ version: 1, automatic: false, key: KEY }))
   process.env.AMBIENT_LIVE_HOME = home
   process.env.ANTHROPIC_API_BASE = `http://127.0.0.1:${server.address().port}`
-  // No account to ask.
-  process.env.AMBIENT_LIVE_SERVER = ''
+  // An account someone signed in to at an earlier launch: its server is never asked here.
+  const kept = electron.app.getPath('userData')
+  mkdirSync(kept, { recursive: true })
+  writeFileSync(
+    join(kept, 'account.json'),
+    JSON.stringify({ version: 1, server: SERVER, seen: true, email: 'owner@example.com', token: TOKEN }),
+  )
+  process.env.AMBIENT_LIVE_SERVER = SERVER
   delete process.env.AMBIENT_LIVE_AGENT_MODEL
   // A page to find, no plug-in host to start, and any free port for the bridge.
   const site = join(electron.userDir, 'site')
@@ -134,13 +144,52 @@ describe('a second launch with a session file', () => {
   })
 })
 
+/** The app is ready and has made its window. */
+async function untilWindow() {
+  electron.app.becomeReady()
+  for (let tries = 0; electron.BrowserWindow.getAllWindows().length === 0; tries += 1) {
+    assert.ok(tries < 500, 'the app made no window')
+    await wait(10)
+  }
+}
+
+describe('the page’s socket to the account’s cable', () => {
+  const CABLE = 'wss://account.example/cable'
+  const PAGE = { url: 'app://ambient-live/' }
+  /** The headers a socket's handshake to `url` leaves with, opened from `frame`. */
+  const leaving = (url, frame) => electron.leaving({ url, frame, requestHeaders: { Origin: 'app://ambient-live' } })
+
+  it('is told to the page by its address', async () => {
+    assert.equal(await electron.invoke('ambient-live:account', 'cable'), CABLE)
+  })
+
+  it('leaves with the sign-in added when the app’s own page opened it', async () => {
+    await untilWindow()
+    assert.deepEqual(await leaving(CABLE, PAGE), { Origin: 'app://ambient-live', Authorization: `Bearer ${TOKEN}` })
+    // That address is all the shell asks to see of what leaves.
+    assert.deepEqual(electron.session.defaultSession.watched.filter, { urls: [CABLE] })
+  })
+
+  it('leaves as it came from any other frame, and for any other address', async () => {
+    const asItCame = { Origin: 'app://ambient-live' }
+    for (const frame of [{ url: 'https://elsewhere.example/' }, { url: 'app://elsewhere/' }, { url: 'about:blank' }, null, undefined]) {
+      assert.deepEqual(await leaving(CABLE, frame), asItCame, JSON.stringify(frame))
+    }
+    for (const url of [`${CABLE}?x=1`, `${SERVER}/cable`, 'wss://elsewhere.example/cable']) {
+      assert.deepEqual(await leaving(url, PAGE), asItCame, url)
+    }
+  })
+
+  it('leaves as it came once signed out, and the page is told of no line to open', async () => {
+    assert.equal((await electron.invoke('ambient-live:account', 'sign-out')).account, null)
+    assert.equal(await electron.invoke('ambient-live:account', 'cable'), null)
+    assert.deepEqual(await leaving(CABLE, PAGE), { Origin: 'app://ambient-live' })
+  })
+})
+
 describe('quitting', () => {
   it('ends the app when what it stops first takes no time: no plug-in host, and nobody on the bridge', async () => {
-    electron.app.becomeReady()
-    for (let tries = 0; electron.BrowserWindow.getAllWindows().length === 0; tries += 1) {
-      assert.ok(tries < 500, 'the app made no window')
-      await wait(10)
-    }
+    await untilWindow()
 
     electron.app.quit()
 

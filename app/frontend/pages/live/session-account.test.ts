@@ -36,6 +36,7 @@ function shell(...answers: ({ status: number; type: string; body: Uint8Array } |
       asked.push(request)
       return answers.shift() ?? null
     }),
+    cable: vi.fn(async () => 'wss://ambient.town/cable'),
   }
   return { account, asked }
 }
@@ -50,6 +51,9 @@ describe('the shell\'s account', () => {
     expect(findDesktopAccount()).toBe(account)
     // Half of one is none.
     vi.stubGlobal('ambientLiveDesktop', { account: { status: account.status } })
+    expect(findDesktopAccount()).toBeNull()
+    // Nor is one that cannot say where the account's cable is: a station's line is opened from its answer.
+    vi.stubGlobal('ambientLiveDesktop', { account: { ...account, cable: undefined } })
     expect(findDesktopAccount()).toBeNull()
   })
 })

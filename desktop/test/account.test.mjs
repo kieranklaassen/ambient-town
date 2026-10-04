@@ -546,6 +546,72 @@ describe('the API key the account keeps', () => {
   })
 })
 
+describe('the line to the account’s other stations', () => {
+  /** Signed in at `server` as an earlier launch left it: nothing asks that server. */
+  const signedInAt = (server) => {
+    writeFileSync(
+      join(dir, ACCOUNT_FILE),
+      JSON.stringify({ version: 1, server, seen: true, email: EMAIL, token: 'made-up-token-on-file' }),
+    )
+    return new Account({ dir, server })
+  }
+
+  it('has an address for the page’s socket once someone is signed in, and none before', async () => {
+    const account = make()
+    const address = `${url.replace(/^http/, 'ws')}/cable`
+    assert.equal(account.cable(), null)
+    await account.signIn(EMAIL, PASSWORD)
+    assert.equal(account.cable(), address)
+    await account.signOut()
+    assert.equal(account.cable(), null)
+    // The shell watches that address whoever is signed in.
+    assert.equal(account.cableAddress, address)
+    // Asking for it asked the server nothing.
+    assert.deepEqual(
+      rails.state.asked.map(({ method, path }) => `${method} ${path}`),
+      ['POST /device', 'DELETE /device'],
+    )
+  })
+
+  it('is the server’s own address as a socket’s: secure where the server is', () => {
+    assert.equal(signedInAt('https://account.example').cable(), 'wss://account.example/cable')
+    assert.equal(signedInAt('https://account.example:8443').cable(), 'wss://account.example:8443/cable')
+    assert.equal(signedInAt('http://localhost:3000').cable(), 'ws://localhost:3000/cable')
+  })
+
+  it('adds the sign-in to a socket for that address, and to nothing else', async () => {
+    const account = make()
+    await account.signIn(EMAIL, PASSWORD)
+    const [token] = rails.state.tokens
+    const address = account.cable()
+    assert.deepEqual(account.cableSignIn(address), { Authorization: `Bearer ${token}` })
+    for (const other of [
+      `${address}?x=1`,
+      `${address}/`,
+      `${address}2`,
+      `${address}#x`,
+      // The same place asked as a page asks, and the cable of another server.
+      `${url}/cable`,
+      'ws://elsewhere.example/cable',
+      `${url}/arrangements`,
+      '',
+      undefined,
+    ]) {
+      assert.equal(account.cableSignIn(other), null, String(other))
+    }
+    // What the page is told has no token in it.
+    assert.equal(JSON.stringify([account.status(), account.cable()]).includes(token), false)
+  })
+
+  it('adds nothing while nobody is signed in', async () => {
+    const account = make()
+    assert.equal(account.cableSignIn(account.cableAddress), null)
+    await account.signIn(EMAIL, PASSWORD)
+    await account.signOut()
+    assert.equal(account.cableSignIn(account.cableAddress), null)
+  })
+})
+
 describe('what the menu bar is told', () => {
   it('hears of each change in who is signed in and whether there is a server, once, and of nothing else', async () => {
     const heard = []
