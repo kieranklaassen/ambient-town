@@ -6,28 +6,39 @@
 //   PERF_DIST=/tmp/dist-named node script/perf/profile.mjs
 //
 // PERF_LAYOUT is a JSON object for set_layout before the watch (the mixer,
-// focus mode, the perform deck); PERF_REST=1 profiles the page at rest.
+// focus mode, the perform deck); PERF_GESTURE names one of gestures.mjs to
+// do meanwhile (zoom_wheel, scroll, paint); PERF_REST=1 profiles the page at
+// rest; PERF_BARS a longer piece.
 import { playPiece, restPiece } from './piece.mjs'
+import { gestures } from './gestures.mjs'
 import { open, sleep } from './rig.mjs'
+import { soundsReady } from './watch.mjs'
 
 const SECONDS = Number(process.env.PERF_SECONDS ?? 8)
-const SETTLE_MS = Number(process.env.PERF_SETTLE_MS ?? 12_000)
 const TOP = Number(process.env.PERF_TOP ?? 45)
 const LAYOUT = process.env.PERF_LAYOUT ? JSON.parse(process.env.PERF_LAYOUT) : null
 
 const app = await open()
 const { page, call } = app
 await app.start()
-await playPiece(call)
+const sounds = await playPiece(call)
+await soundsReady(call)
+if (process.env.PERF_BARS) await call('set_length', { bars: Number(process.env.PERF_BARS) })
 if (LAYOUT) await call('set_layout', LAYOUT)
 if (process.env.PERF_REST) await restPiece(call)
-await sleep(SETTLE_MS)
+const gesture = process.env.PERF_GESTURE
+  ? gestures(app, { sounds, seconds: SECONDS, asOpened: { focus: false, barOpen: true, stripView: 'mix' } })[process.env.PERF_GESTURE]
+  : null
+if (process.env.PERF_GESTURE && !gesture) throw new Error(`No gesture is called ${process.env.PERF_GESTURE}.`)
+await sleep(1500)
+const given = await gesture?.before?.()
 
 const session = await page.context().newCDPSession(page)
 await session.send('Profiler.enable')
 await session.send('Profiler.setSamplingInterval', { interval: 200 })
 await session.send('Profiler.start')
-await sleep(SECONDS * 1000)
+if (gesture) await gesture.during(given)
+else await sleep(SECONDS * 1000)
 const { profile } = await session.send('Profiler.stop')
 await app.close()
 
@@ -60,4 +71,4 @@ const top = (map) =>
     .sort((a, b) => b[1] - a[1])
     .slice(0, TOP)
     .map(([name, micros]) => `${String(perSecond(micros)).padStart(8)}  ${name}`)
-console.log(`ms per second of ${process.env.PERF_REST ? 'rest' : 'play'}${LAYOUT ? `, layout ${JSON.stringify(LAYOUT)}` : ''}\n\nself\n${top(self).join('\n')}\n\nwith what it calls\n${top(total).join('\n')}`)
+console.log(`ms per second of ${process.env.PERF_REST ? 'rest' : 'play'}${gesture ? `, ${process.env.PERF_GESTURE}` : ''}${LAYOUT ? `, layout ${JSON.stringify(LAYOUT)}` : ''}\n\nself\n${top(self).join('\n')}\n\nwith what it calls\n${top(total).join('\n')}`)
