@@ -1076,7 +1076,13 @@ export function MixSide({
 }) {
   const strips = useMemo(
     () => [
-      ...channels.map((channel) => channel.track.strip),
+      // Every sound's track, not only the ones with a strip here: a sound soloed and then left with no strokes
+      // keeps its track and its solo, which silences the rest with no strip to show it or to take it off.
+      // `channels` is a new list whenever the graph has changed, which is when a track can have come.
+      ...new Set([
+        ...channels.map((channel) => channel.track.strip),
+        ...(live ? live.brushTracks().map((brush) => brush.track.strip) : []),
+      ]),
       ...(live ? [live.synth.strip, live.input.strip] : []),
     ],
     [channels, live],

@@ -2621,6 +2621,24 @@ describe('The mix', () => {
     expect(live.synth.strip.solo).toBe(true)
   })
 
+  it('counts and clears the solo of a sound whose strokes are gone, which silences the rest with no strip to show it', async () => {
+    const { live, channels } = await mixOf(RAIN, CHOIR)
+    // The rain was soloed and then its last stroke removed: its track stays, its strip leaves the mix.
+    live.arbiter.apply({ type: 'strip.solo', owner: 'brush-7', solo: true })
+    await live.whenRendered()
+    render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: channels.slice(1) }} />)
+    expect(screen.queryByTestId('mixer-strip-7')).toBeNull()
+    // The choir and the keys are silenced by it.
+    expect(strip(9).getAttribute('data-quiet')).toBe('true')
+    expect(strip('keys').getAttribute('data-quiet')).toBe('true')
+
+    expect(screen.getByTestId('mix-soloed').textContent).toBe('1')
+    fireEvent.click(screen.getByTestId('mix-clear-solo'))
+    await waitFor(() => expect(live.brushTrack(7)!.track.strip.solo).toBe(false))
+    await waitFor(() => expect(strip(9).getAttribute('data-quiet')).toBeNull())
+    expect(screen.getByTestId('mix-soloed').textContent).toBe('none')
+  })
+
   it('moves a sound’s fader and pan on its track; a double-click is 0 dB', async () => {
     const { live, channels } = await mixOf(RAIN)
     render(<Strip live={live} view="mix" mix={{ channels }} />)
