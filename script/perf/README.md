@@ -103,7 +103,7 @@ The audio thread's figure comes from Chromium's trace of each render block, so i
 
 ## What modes.mjs watches
 
-One page with the piece playing (or stopped, with `PERF_REST=1`), each layout and then each gesture watched in turn. Each gesture puts back what it changed.
+One page with the piece playing (or stopped, with `PERF_REST=1`), each layout and then each gesture watched in turn, and a second page for the gestures made with fingers. Each gesture puts back what it changed.
 
 | Layout | What is on the page |
 | --- | --- |
@@ -127,7 +127,7 @@ One page with the piece playing (or stopped, with `PERF_REST=1`), each layout an
 | `follow` | Zoomed in to 8 with Follow on, nothing is touched: the loop runs past under the playhead. |
 | `mixer_key` | Presses M about twice a second: the mixer shown and put away. |
 
-The steps of the mouse's gestures wait for the page: one that is slow gets fewer of them in the watched time, and so does less zooming or scrolling in it than one that is fast. `frames_per_s` and the work of a frame say how each kept up; the figures by the second are of unlike amounts of work.
+Each step of the wheel waits for the page to have heard the one before (`zoom_wheel`, `scroll`): a page that is slow gets fewer steps in the watched time, and so does less zooming or scrolling in it than one that is fast. The work of a frame says how each kept up; the figures by the second are then of unlike amounts of work.
 
 ### The pinch
 
