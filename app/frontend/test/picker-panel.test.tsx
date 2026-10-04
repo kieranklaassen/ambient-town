@@ -20,6 +20,8 @@ function open() {
   const onType = vi.fn()
   const onEnter = vi.fn()
   const onPlay = vi.fn()
+  const onClose = vi.fn()
+  const onMove = vi.fn()
   function Panel() {
     const cellRef = useRef<HTMLButtonElement>(null)
     const searchRef = useRef<HTMLInputElement>(null)
@@ -31,14 +33,14 @@ function open() {
         <PickerPanel
           open
           anchorRef={cellRef}
-          onClose={() => {}}
+          onClose={onClose}
           label="Sounds"
           id="sounds"
           width={300}
           height={200}
           searchRef={searchRef}
           onType={onType}
-          onMove={() => {}}
+          onMove={onMove}
           onEnter={onEnter}
           testId="panel"
         >
@@ -50,7 +52,7 @@ function open() {
     )
   }
   render(<Panel />)
-  return { onType, onEnter, onPlay }
+  return { onType, onEnter, onPlay, onClose, onMove }
 }
 
 describe('PickerPanel, a key pressed on a play cell', () => {
@@ -85,5 +87,23 @@ describe('PickerPanel, a key pressed on a play cell', () => {
     expect(onType).not.toHaveBeenCalled()
     expect(onEnter).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(chip)
+  })
+})
+
+describe('PickerPanel, a key pressed while a word is being composed in the search', () => {
+  it('leaves Return, Escape and the arrows to the input method: nothing is picked and the panel stays', () => {
+    const { onEnter, onClose, onMove } = open()
+    const search = screen.getByTestId('search')
+    search.focus()
+    // What a browser sends while an input method is putting a word together.
+    for (const key of ['ArrowDown', 'Enter', 'Escape']) fireEvent.keyDown(search, { key, isComposing: true })
+    expect(onMove).not.toHaveBeenCalled()
+    expect(onEnter).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    // The same keys with no word under way are the panel's.
+    for (const key of ['ArrowDown', 'Enter', 'Escape']) fireEvent.keyDown(search, { key })
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(1)
+    expect(onEnter).toHaveBeenCalledExactlyOnceWith(false)
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })
