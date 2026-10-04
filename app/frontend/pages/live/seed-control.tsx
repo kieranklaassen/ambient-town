@@ -29,7 +29,7 @@ export function SeedControl({ seed, onSeedChange, onNewSeed }: SeedControlProps)
   return (
     <div className="flex items-stretch border-l border-al-border" role="group" aria-label="Seed">
       <label
-        className="flex shrink-0 items-center pl-1.5 text-al-muted"
+        className="flex shrink-0 items-center pl-1 text-al-muted"
         title={`The seed of this piece, ${SEED_MIN} to ${SEED_MAX}: what everything left to chance is drawn from. One seed always plays the same passes; another is another take of the same piece. Saved with the piece.`}
       >
         <span className="pr-1 whitespace-nowrap">Seed</span>

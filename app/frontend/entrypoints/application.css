@@ -393,8 +393,8 @@
     outline-offset: -2px;
   }
 
-  /* On a control that is lit the accent's ring would be lost in the fill: there it is the ink the control's words have. */
-  .workstation-shell :is(.al-cell--on, .al-chord--on, .al-pick-chip--on, .al-add[data-open] .al-add__cell, .al-strip--selected > .al-strip__name):focus-visible {
+  /* On a control that is lit the accent's ring would be lost in the fill, as it is in Record's red while a take runs: there it is the ink the control's words have. */
+  .workstation-shell :is(.al-cell--on, .al-record--on, .al-chord--on, .al-pick-chip--on, .al-add[data-open] .al-add__cell, .al-strip--selected > .al-strip__name):focus-visible {
     outline-color: currentColor;
   }
 
@@ -2856,6 +2856,17 @@
 }
 
 /*
+  A cell filled with the accent, or with Record's red, has its ring in the ink
+  of its words, which is near the bar's own ground. At the edge of the fill its
+  top and its foot ran into the row's gaps and only its sides were left: a
+  pixel further in the fill stands on both sides of it, and it is a ring.
+*/
+:is(.al-top .al-topbar, .al-statusbar, .al-toolbar)
+  :is(.al-cell--here.al-cell--on, .al-cell--on:not([aria-pressed='true'], [aria-expanded='true'], [role]), .al-record--on):focus-visible {
+  outline-offset: -4px;
+}
+
+/*
   The stroke in hand has a bar of its own under the tools. It scrolls
   sideways, so the two pixels of gap at its top and its foot are its own
   edges, not laid over it, and its blocks are bevelled inside them.
@@ -3381,8 +3392,27 @@
   opacity: 0.45;
 }
 
-/* With the arrows on it, a row Enter leaves alone is read, not dimmed: it is not lit (a lit row is one Enter does), and at 45% on the fill its words were 2 to 1. */
-.al-palette__row--off.al-palette__row--at > * {
+/*
+  A command there is nothing for is not lit either, as the agent's row below
+  is not where it cannot be asked: a lit row is one Enter does, and faded on
+  the accent its name was the hardest thing in the list to read. With the
+  arrows on it it has the ground a row has under the pointer and a bar of the
+  accent at its start, and its name is in the text's own colour: it may be
+  the reason itself ("The tempo goes from 40 to 240 bpm").
+*/
+.al-palette__row--off.al-palette__row--at,
+.al-palette__row--off.al-palette__row--at:hover {
+  background: var(--lm-raised);
+  box-shadow: inset 2px 0 0 var(--lm-accent);
+  color: inherit;
+}
+
+.al-palette__row--off.al-palette__row--at > .al-palette__t {
+  opacity: 1;
+}
+
+.al-palette__row--off.al-palette__row--at > .al-palette__w {
+  color: var(--lm-muted);
   opacity: 1;
 }
 

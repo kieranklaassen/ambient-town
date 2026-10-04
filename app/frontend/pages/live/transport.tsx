@@ -329,7 +329,10 @@ export default function Transport({
   const drifting = tape !== undefined && (tape.held || tape.speed !== 1)
   const linkable = link?.status === 'on' || link?.status === 'off'
   // How long the loop is: the piece's length at this tempo, in seconds.
-  const loopLabel = `${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))}s`
+  const loopSec = loopLengthAt(bpm ?? DEFAULT_BPM, bars)
+  const loopLabel = `${formatSeconds(loopSec)}s`
+  // The room the length has, and the drift in its place: six figures, or as many as a long piece's length takes ("626.94s").
+  const loopRoom = { width: `${Math.max(6, loopLabel.length)}ch` }
   return (
     <div className="al-topbar__cells" role="group" aria-label="Transport">
       <button
@@ -555,12 +558,13 @@ export default function Transport({
           'Where the playhead is, in seconds from the start of the loop, and after the slash how long the loop is. A click on the ruler or the open field puts the playhead there.',
         )}
       >
-        <PlayheadSeconds playhead={playhead} />
+        <PlayheadSeconds playhead={playhead} figures={readoutOf(loopSec).length} />
         <span className="px-1 text-al-dim">/</span>
         {drifting ? (
           // In the place of the loop's length, and as wide: how far off speed the tape runs.
           <span
-            className={`w-[6ch] text-right ${tape.locked ? 'text-al-dim' : 'text-al-control-value'}`}
+            className={`text-right ${tape.locked ? 'text-al-dim' : 'text-al-control-value'}`}
+            style={loopRoom}
             data-testid="tape-speed"
             aria-live="off"
             {...infoProps(
@@ -579,7 +583,7 @@ export default function Transport({
           </span>
         ) : tape ? (
           // Room for the drift, so nothing in the bar moves when a hand takes the tape.
-          <span className="w-[6ch] text-right">{loopLabel}</span>
+          <span className="text-right" style={loopRoom}>{loopLabel}</span>
         ) : (
           loopLabel
         )}
@@ -811,15 +815,19 @@ function KeepButton({ keep: shown, enabled, onKeep }: { keep: KeepShown; enabled
   )
 }
 
-const readoutOf = (sec: number) => sec.toFixed(2).padStart(5, '0')
+/** The playhead's seconds as the readout writes them: to the hundredth, with noughts ahead of them up to `figures`. */
+const readoutOf = (sec: number, figures = 5) => sec.toFixed(2).padStart(figures, '0')
 
 /**
  * The playhead's seconds in the readout. They change with every hundredth
  * while the transport plays, so they are written to the page as the playhead
  * moves, with no render, into a cell that is as wide as its figures and is
  * laid out and painted by itself: counting on lays out nothing else in the bar.
+ * `figures` is how many the end of the loop is written with: the seconds are
+ * that wide from the start, so the cells after the readout stay where they are
+ * as the playhead passes 100 seconds.
  */
-function PlayheadSeconds({ playhead }: { playhead: PlayheadStore }) {
+function PlayheadSeconds({ playhead, figures: width }: { playhead: PlayheadStore; figures: number }) {
   const cellRef = useRef<HTMLSpanElement>(null)
   const figuresRef = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
@@ -828,7 +836,7 @@ function PlayheadSeconds({ playhead }: { playhead: PlayheadStore }) {
     if (!cell || !figures) return
     let shown = ''
     const move = () => {
-      const next = readoutOf(playhead.get())
+      const next = readoutOf(playhead.get(), width)
       if (next === shown) return
       // The cell is as wide as this many figures: every figure of the bar's type is as wide as a nought.
       if (next.length !== shown.length) cell.dataset.figures = next.replace(/\d/g, '0')
@@ -839,7 +847,7 @@ function PlayheadSeconds({ playhead }: { playhead: PlayheadStore }) {
     }
     move()
     return playhead.subscribe(move)
-  }, [playhead])
+  }, [playhead, width])
   return (
     <span ref={cellRef} className="al-ticking text-al-control-value">
       <span ref={figuresRef} />
