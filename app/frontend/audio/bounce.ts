@@ -14,7 +14,11 @@
 // strokes the piece's seed gives that pass (a stroke with a chance sits some
 // out, `audio/passes.ts`), and the chords drift from round to round as they
 // do live. So the file is the piece from its first pass on, the same every
-// time it is exported with that seed.
+// time it is exported with that seed: the same strokes at the same frames.
+// The samples are the same to within two steps of 24 bits, and not always to
+// the bit: where three sounds or more reach one node at once, a browser sums
+// them in an order of its own from render to render, and floats summed in
+// another order round another way. One or two sounds give the same bytes.
 //
 // A bounce has one of two shapes. A one shot starts on the first pass and
 // rings out after the last. A loop is a file to be played round and round:
