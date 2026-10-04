@@ -94,11 +94,12 @@ interface PaintToolbarProps {
     lanes: readonly RealignLane[];
   };
   /**
-   * How long the piece is, in bars, and the button that doubles it; left out,
-   * the bar has neither.
+   * How long the piece is, typed in seconds, and the button that doubles it;
+   * left out, the bar has neither. The piece keeps whole bars at its tempo.
    */
   length?: {
     bars: number;
+    bpm: number;
     onChange: (bars: number) => void;
     onDuplicate: () => void;
   };
@@ -798,6 +799,7 @@ export default function PaintToolbar({
       {length && (
         <LengthField
           bars={length.bars}
+          bpm={length.bpm}
           onChange={length.onChange}
           onDuplicate={length.onDuplicate}
         />

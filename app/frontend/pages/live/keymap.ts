@@ -338,7 +338,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       },
       {
         keys: 'Drag the end of the brace on the ruler',
-        description: 'Make the piece longer or shorter, a bar at a time; Bars in the row above types it',
+        description: 'Make the piece longer or shorter, a step at a time; Length in the row above types it in seconds',
       },
       { keys: 'Mod+C', description: 'Copy the selected stroke' },
       { keys: 'Mod+X', description: 'Cut the selected stroke: copy it and take it off the field' },
@@ -350,18 +350,18 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'Delete', description: 'Remove the selected stroke or marker' },
       {
         keys: '← / →',
-        description: 'Nudge the selected stroke or marker one grid step; with none selected, the playhead',
+        description: 'Nudge the selected stroke or marker one step of the snap; with none selected, the playhead',
       },
       {
         keys: 'Mod+drag',
         macKeys: 'Alt+drag',
-        description: 'Drag a copy of a stroke: the stroke stays where it stood, and the copy lands on the beat',
+        description: 'Drag a copy of a stroke: the stroke stays where it stood, and the copy lands on the snap',
       },
       {
         keys: 'Double-click a stroke',
         description: 'Open the effects of its sound in the bottom bar',
       },
-      { keys: 'Alt+drag', macKeys: 'Mod+drag', description: 'Move or trim a stroke off the beat grid' },
+      { keys: 'Alt+drag', macKeys: 'Mod+drag', description: 'Move or trim a stroke freely, off the snap' },
       {
         keys: 'Mod+Z',
         description:

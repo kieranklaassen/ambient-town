@@ -8,6 +8,9 @@
 //              (`agent/coverage.ts`). It cannot be done from a list, so its
 //              row says where in the app it is done.
 //
+// A command can also read what is typed (`typed`): the tempo has no control
+// on the page, so "tempo 96" typed here is a row that sets it.
+//
 // The matrix is what `find_tools` searches for an agent, so a person and an
 // agent look a thing up in the same list.
 //
@@ -34,8 +37,23 @@ export interface PaletteCommand {
   words?: string
   /** It cannot be done as things stand: the row is dimmed and Enter leaves it alone. */
   disabled?: boolean
+  /**
+   * It wants something typed after its name (a number): Enter writes this in
+   * the field for the rest to be typed after, and the list stays open.
+   */
+  fill?: string
+  /**
+   * For a command that reads what is typed, "tempo 96": handed everything in
+   * the field, it answers with the row to show for it, or null when the
+   * typing is not about it and it is found by its words like any other. Its
+   * row then goes first, lit.
+   */
+  typed?: (query: string) => TypedAnswer | null
   run: () => void
 }
+
+/** What a command that reads the typing shows for it: the row's words, and what Enter does. */
+export type TypedAnswer = Pick<PaletteCommand, 'title' | 'disabled' | 'fill' | 'run'>
 
 export interface PalettePlace {
   /** What the person does, in the matrix's words. */
@@ -272,7 +290,8 @@ function matchOf(result: PaletteResult, typed: readonly Typed[], order: number):
  * extra words for a command, of its action, place or note for a place. A
  * word found in what the thing is called counts for more than one found
  * elsewhere, a command goes above a place that matches as well, and then a
- * word nearer the front goes first. With nothing typed the answer is the
+ * word nearer the front goes first. A command that reads the typing as its
+ * own (`typed`) goes above them all. With nothing typed the answer is the
  * commands, in the order given.
  */
 export function searchPalette(
@@ -282,7 +301,15 @@ export function searchPalette(
   limit?: number,
 ): PaletteResult[] {
   const typed = typedWords(query)
-  const all: PaletteResult[] = commands.map((command) => ({ kind: 'command', command }))
+  // What a command makes of the typing itself: its row as it answers, ahead of what the words find.
+  const answered: PaletteResult[] = []
+  const all: PaletteResult[] = []
+  for (const command of commands) {
+    const answer = typed.length > 0 ? command.typed?.(query) : null
+    // The answer says all of what Enter does: the row's own `fill` and `disabled` do not carry over.
+    if (answer) answered.push({ kind: 'command', command: { ...command, fill: undefined, disabled: undefined, ...answer } })
+    else all.push({ kind: 'command', command })
+  }
   if (typed.length === 0) return limit === undefined ? all : all.slice(0, limit)
   for (const place of places) all.push({ kind: 'place', place })
 
@@ -298,6 +325,6 @@ export function searchPalette(
       a.at - b.at ||
       a.order - b.order,
   )
-  const found = matches.map((match) => match.result)
+  const found = [...answered, ...matches.map((match) => match.result)]
   return limit === undefined ? found : found.slice(0, limit)
 }

@@ -17,6 +17,7 @@ import {
 } from '@/audio/chords'
 import type { ScaleLock } from '@/audio/play-tools'
 import { keyLine, keysLine } from './info-keys'
+import { secondsShort } from './time-text'
 import { LIST_FRAME } from './instrument-rack'
 
 /** The chord control's state, as the page holds it and the panel shows it. */
@@ -191,13 +192,15 @@ export default function ChordsPanel({
   const crowded = rows.some((row) => row.some((choice) => (choice.shared ?? 0) > PIPS.length))
   // What the info view says about each setting, on its row and on its field alike.
   const feel = CHORD_FEELS.find(({ id }) => id === setup.feel)
+  // A chord's length in seconds, at the tempo as it is now: read when it is shown.
+  const chordSec = (CHORD_LENGTHS.find(({ value }) => value === setup.length) ?? CHORD_LENGTHS[0]).seconds
   const settingInfo = {
     feel: `The style the four chords are composed and voiced in. ${
       feel ? `${feel.label}: ${feel.description}. ` : ''
     }Choosing a feel brings its own rhythm with it.`,
     rhythm:
-      'Whether each chord sounds for its whole length (Sustain) or is struck again and again: in halves, quarters or eighths of a bar, or on the offbeats.',
-    length: `How long each chord lasts before the next one starts, in bars. At 4 bars each, the four chords take 16 bars to come round.`,
+      'Whether each chord sounds for its whole length (Sustain) or is struck again and again at an even pace: Halves is the slowest, Eighths the fastest, and Offbeats strikes between the pulses.',
+    length: `How long each chord lasts before the next one starts: ${secondsShort(chordSec)} now, so the four chords take ${secondsShort(chordSec * 4)} to come round.`,
     octave: 'How high the chords sit: the octave they are built in, from 2 (low) to 5 (high).',
     colour: `Which notes all four chords are made of: ${colours
       .map(({ label }) => label)
@@ -551,9 +554,9 @@ export default function ChordsPanel({
               data-testid="chords-length"
               {...infoProps('Each chord', settingInfo.length)}
             >
-              {CHORD_LENGTHS.map(({ value, bars }) => (
+              {CHORD_LENGTHS.map(({ value, seconds }) => (
                 <option key={value} value={value}>
-                  {bars === 1 ? '1 bar' : `${bars} bars`}
+                  {secondsShort(seconds)}
                 </option>
               ))}
             </select>
