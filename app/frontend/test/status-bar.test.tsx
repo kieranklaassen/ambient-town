@@ -131,23 +131,27 @@ describe('StatusBar hint', () => {
 })
 
 describe('StatusBar Mix cell', () => {
-  it('asks for the mix in the bottom bar, and is not lit while the chain shows', () => {
+  it('asks for the mix in the bottom bar, names its key, and is not lit while the mix is not on screen', () => {
     const props = bar()
     const cell = screen.getByTestId('mixer-toggle')
     expect(cell.textContent).toBe('Mix')
     expect(cell.getAttribute('aria-pressed')).toBe('false')
     expect(cell.className).not.toContain('al-cell--on')
     expect(infoOf('mixer-toggle')?.text).toMatch(/^Shows the mix in the bottom bar/)
+    // The key is the keymap's, so the cell follows it when it moves.
+    expect(cell.title).toContain(`(${shortcutLabel('view.mixer')})`)
+    expect(infoOf('mixer-toggle')?.text).toContain(`Key: ${shortcutLabel('view.mixer')}.`)
     fireEvent.click(cell)
     expect(props.onMixShownChange).toHaveBeenCalledWith(true)
   })
 
-  it('is lit while the mix shows, and a click brings the chain back', () => {
+  it('is lit while the mix shows, and a click puts the bar back as it was', () => {
     const props = bar({ mixShown: true })
     const cell = screen.getByTestId('mixer-toggle')
     expect(cell.getAttribute('aria-pressed')).toBe('true')
     expect(cell.className).toContain('al-cell--on')
-    expect(infoOf('mixer-toggle')?.text).toMatch(/shows the chain again/)
+    expect(cell.title).toMatch(/^Show the bottom bar as it was before/)
+    expect(infoOf('mixer-toggle')?.text).toMatch(/the bar is as it was before the mix was asked for/)
     fireEvent.click(cell)
     expect(props.onMixShownChange).toHaveBeenCalledWith(false)
   })

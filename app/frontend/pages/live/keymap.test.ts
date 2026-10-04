@@ -190,13 +190,37 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'F2', code: 'F2', typing: true }))).toBeNull()
   })
 
-  it('switches the computer keyboard on M, either way round', () => {
+  it('shows the mixer on a bare M, whatever the computer keyboard does', () => {
     for (const computerKeys of [true, false]) {
-      expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', computerKeys }))).toBe('keyboard.toggle')
+      expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', computerKeys }))).toBe('view.mixer')
     }
-    // Shifted, it is the markers' key and never the switch.
-    expect(resolveShortcutAction(event({ key: 'M', code: 'KeyM', shiftKey: true }))).not.toBe('keyboard.toggle')
+    // By its place on a layout that prints another letter there.
+    expect(resolveShortcutAction(event({ key: 'ь', code: 'KeyM' }))).toBe('view.mixer')
+    // Shifted, it is the markers' key and never the mixer.
+    expect(resolveShortcutAction(event({ key: 'M', code: 'KeyM', shiftKey: true }))).toBe('marker.set')
+    // A field of text keeps the letter, a list keeps it to jump by, and the sheet keeps the page still.
     expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', typing: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', typing: true, textEntry: false }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', overlayOpen: true }))).toBeNull()
+    // Held, it is one press: the mixer does not flicker.
+    expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', repeat: true }))).toBeNull()
+    // Its key is the one the sheet, the Mix cell and the info view name; Live's own still does the same.
+    expect(shortcutKeys('view.mixer')).toBe('M')
+    expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', ctrlKey: true, altKey: true }))).toBe('view.mixer')
+  })
+
+  it('switches the computer keyboard on N, either way round: Live\'s M, moved for the mixer', () => {
+    for (const computerKeys of [true, false]) {
+      expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN', computerKeys }))).toBe('keyboard.toggle')
+    }
+    expect(shortcutKeys('keyboard.toggle')).toBe('N')
+    // N is no note key, so nothing played is lost to the switch.
+    expect(isNoteKey('n')).toBe(false)
+    expect(isNoteKey('m')).toBe(false)
+    expect(resolveShortcutAction(event({ key: 'N', code: 'KeyN', shiftKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN', typing: true }))).toBeNull()
+    // New Live Set keeps its key.
+    expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN', metaKey: true }))).toBe('session.new')
   })
 
   it('takes B for draw mode whatever the computer keyboard does', () => {
@@ -322,7 +346,8 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'o', code: 'KeyO', ctrlKey: true }))).toBe(
       'session.open',
     )
-    expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN' }))).toBeNull()
+    // A bare N is the computer keyboard's switch, not a new session.
+    expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN' }))).toBe('keyboard.toggle')
     // Bare S and Y stay with the synth keys, and a text field keeps its own undo.
     expect(resolveShortcutAction(event({ key: 's', code: 'KeyS' }))).toBeNull()
     expect(

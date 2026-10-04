@@ -272,6 +272,7 @@ import { useRenderCount } from './use-render-count'
 import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
 import { useFocusMode } from './use-focus-mode'
+import { useMixerKey } from './use-mixer-key'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { barIsNarrow, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
 
@@ -684,7 +685,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [followHeld, setFollowHeld] = useState(false)
   // Whether a click on a row of the browser plays it as well as picking it.
   const [previewMode, setPreviewMode] = useState(() => readStoredPreviewMode(browserStorage()))
-  // Whether the computer's letter keys play notes or are shortcuts, as in Live (M).
+  // Whether the computer's letter keys play notes or are shortcuts, as in Live (on N here: M is the mixer).
   const [computerKeys, setComputerKeys] = useState(() => readStoredComputerKeys(browserStorage()))
   // The pencil: on, a pen paints whatever tool is picked and a finger selects, once a pen has been seen.
   const [pencil, setPencil] = useState(() => readStoredPencil(browserStorage()))
@@ -810,6 +811,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setBrowserShown,
     barOpen,
     setBarOpen,
+    focusMixer,
+    setFocusMixer,
     menuOpen,
     setMenuOpen,
     dragging,
@@ -1185,6 +1188,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       known: sampleId !== null && sampleUrl(sampleId) !== null,
     }
   }
+
+  // The mixer on one key (M): the bottom bar open on the mix, or in focus mode brought up under the field.
+  const { shown: mixerShown, show: showMixer } = useMixerKey({
+    layout,
+    stripView,
+    barView,
+    setStripView,
+    barOpen,
+    setBarOpen,
+    focusMixer,
+    setFocusMixer,
+  })
 
   /** Perform in the bottom bar, or the chain or the mix it showed before; in focus mode, the perform bar or the hand. */
   function togglePerform() {
@@ -2600,7 +2615,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         changeZoom(ZOOM_MIN)
         return
       case 'view.mixer':
-        setStripView(stripView === 'mix' ? 'chain' : 'mix')
+        showMixer(!mixerShown)
         return
       case 'view.perform':
         togglePerform()
@@ -2621,7 +2636,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         setBrowserShown(layout.browser === 'hidden')
         return
       case 'view.detail':
-        setBarOpen(!barOpen)
+        // In focus mode the bar has no folded row: there is only the mixer to put away.
+        if (layout.focus) setFocusMixer(false)
+        else setBarOpen(!barOpen)
         return
       case 'transport.record':
         recording.toggle()
@@ -2797,9 +2814,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           setBrowserShown(false)
           return
         }
-        // A field being typed in is left first; with none, Esc is the way out of focus mode.
+        // A field being typed in is left first; with none, Esc puts focus mode's mixer away, and then is the way out of the mode.
         if (focus.on && !isTypingTarget(document.activeElement)) {
-          setFocusMode(false)
+          if (focusMixer) setFocusMixer(false)
+          else setFocusMode(false)
           return
         }
         if (document.activeElement instanceof HTMLElement) {
@@ -3293,6 +3311,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // The rows of the bar's view: across a narrow shell the bar's side is a row of its own over them.
     panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows - layout.barSideRows },
     stripView,
+    mixer: mixerShown,
     agentPane,
     agentCols,
     agentOpen: agent.window.open,
@@ -3475,6 +3494,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setPencil: changePencil,
     setPanes,
     setStripView,
+    showMixer,
     setAgentPane,
     setInfoView,
     setBrowserShown,
@@ -4427,6 +4447,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onProposalPress={hearProposal}
           onProposalHover={setProposalHover}
           focus={layout.focus}
+          // With the mixer up under it in focus mode, the bar is the shell's last pane, not the field.
+          fillsFoot={layout.focus && layout.deviceRows === 0}
           emptyLine={
             layout.focus
               ? brush
@@ -4661,8 +4683,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           </PerformDeck>
         )}
         <DeviceStrip
-          // Put away in focus mode and under the perform deck, and still there: what plays through it goes on playing.
-          className={`relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1${layout.focus || stripView === 'perform' ? ' hidden' : ''}`}
+          // Put away in focus mode (until M brings the mixer up) and under the perform deck, and still there: what plays through it goes on playing.
+          className={`relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1${
+            layout.deviceRows === 0 || (stripView === 'perform' && !layout.focus) ? ' hidden' : ''
+          }`}
           style={paneVars({
             // After the info view while it shows; from the shell's left edge otherwise.
             col: layout.infoCols + 1,
@@ -4672,7 +4696,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           rows={layout.deviceRows}
           fillsFoot={layout.statusRows === 0}
           open={barOpen}
-          onOpenChange={setBarOpen}
+          // In focus mode there is no folded row to leave: the bar goes away whole.
+          onOpenChange={layout.focus ? (open) => setFocusMixer(open) : setBarOpen}
+          foldsAway={layout.focus}
           narrow={layout.narrow}
           enabled={started}
           live={live}
@@ -4797,8 +4823,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onFind={() => setPaletteOpen(true)}
             hint={hint}
             hintIsHover={strokeHover !== null || proposalHover !== null}
-            mixShown={stripView === 'mix'}
-            onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
+            mixShown={mixerShown}
+            onMixShownChange={showMixer}
             performShown={stripView === 'perform'}
             performing={perform.performing}
             onPerformShownChange={togglePerform}

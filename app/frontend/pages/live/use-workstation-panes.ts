@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
@@ -78,9 +78,19 @@ export interface WorkstationPanes {
    */
   browserShown: boolean
   setBrowserShown: (shown: boolean) => void
-  /** Whether the bottom bar is open; folded, it is one row. A small screen (narrow or short) keeps its own choice and starts folded. */
+  /**
+   * Whether the bottom bar is open; folded, it is one row. A small screen (narrow or short) keeps its own choice and starts folded.
+   * In focus mode the bar is put away and this is false, until the mixer is brought up (`focusMixer`).
+   */
   barOpen: boolean
   setBarOpen: (open: boolean) => void
+  /**
+   * In focus mode: whether the mixer is brought up under the field (M). The
+   * bottom bar then has its rows there, on the chain or the mix (`barView`).
+   * It is for the visit, not kept: focus mode starts as the field alone.
+   */
+  focusMixer: boolean
+  setFocusMixer: (shown: boolean) => void
   /** Whether the rest of a one-row top bar is open under it as a menu. */
   menuOpen: boolean
   setMenuOpen: (open: boolean) => void
@@ -135,15 +145,18 @@ export function useWorkstationPanes(
     ...stripPaneOn(readStoredStripView(storage), DEFAULT_STRIP_VIEW),
     rows: DEFAULT_VIEW_ROWS,
   }))
-  const deviceRows = strip.rows[strip.view]
+  // In focus mode the bar is the device strip's alone (the perform deck is the bar on the field's foot there).
+  const deviceRows = strip.rows[focus ? strip.bar : strip.view]
   /** The height of the view that shows; the other view keeps its own. */
-  const setDeviceRows = useCallback((rows: number) => {
-    setStrip((current) =>
-      current.rows[current.view] === rows
-        ? current
-        : { ...current, rows: { ...current.rows, [current.view]: rows } },
-    )
-  }, [])
+  const setDeviceRows = useCallback(
+    (rows: number) => {
+      setStrip((current) => {
+        const view = focus ? current.bar : current.view
+        return current.rows[view] === rows ? current : { ...current, rows: { ...current.rows, [view]: rows } }
+      })
+    },
+    [focus],
+  )
   const setStripView = useCallback(
     (view: StripView) => {
       setStrip((current) => (current.view === view ? current : { ...current, ...stripPaneOn(view, current.bar) }))
@@ -203,6 +216,11 @@ export function useWorkstationPanes(
     },
     [storage, small],
   )
+  const [focusMixer, setFocusMixer] = useState(false)
+  // It belongs to the mode: left with the mixer up, focus mode is the field alone the next time.
+  useEffect(() => {
+    if (!focus) setFocusMixer(false)
+  }, [focus])
   const [menuOpen, setMenuOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
 
@@ -255,6 +273,7 @@ export function useWorkstationPanes(
       browser: browserShown,
       barOpen: barWanted,
       focus,
+      focusMixer,
     },
   )
 
@@ -301,7 +320,13 @@ export function useWorkstationPanes(
       const style = getComputedStyle(shell)
       const foot = shell.getBoundingClientRect().bottom - (Number.parseFloat(style.paddingBottom) || 0)
       // The status bar lies under the bottom bar: the bar's rows are counted from its top.
-      const rows = snapCount(foot - event.clientY, cellPx) - (small ? 0 : STATUS_ROWS)
+      const rows = snapCount(foot - event.clientY, cellPx) - (small || focus ? 0 : STATUS_ROWS)
+      if (focus) {
+        // The mixer under the field in focus mode: dragged down to nothing, it is put away.
+        if (rows < MIN_DEVICE_ROWS) setFocusMixer(false)
+        else setDeviceRows(Math.max(MIN_DEVICE_ROWS, rows - (form.narrow ? BAR_SIDE_ROWS : 0)))
+        return
+      }
       if (rows < MIN_DEVICE_ROWS) {
         if (barWanted) setBarOpen(false)
         return
@@ -310,7 +335,7 @@ export function useWorkstationPanes(
       // What is kept is the view's rows: across a narrow shell the bar's side has a row of its own over them.
       setDeviceRows(Math.max(MIN_DEVICE_ROWS, rows - (form.narrow ? BAR_SIDE_ROWS : 0)))
     },
-    [cellPx, setDeviceRows, barWanted, setBarOpen, form.narrow, small],
+    [cellPx, setDeviceRows, barWanted, setBarOpen, form.narrow, small, focus],
   )
 
   // The agent pane's divider is its left edge: its width is measured from the shell's right.
@@ -363,6 +388,8 @@ export function useWorkstationPanes(
     setBrowserShown,
     barOpen: layout.barOpen,
     setBarOpen,
+    focusMixer: focus && focusMixer,
+    setFocusMixer,
     menuOpen: layout.menuBar && menuOpen,
     setMenuOpen,
     dragging,

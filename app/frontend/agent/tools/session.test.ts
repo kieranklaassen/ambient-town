@@ -99,6 +99,7 @@ describe('get_state', () => {
       previewMode: true,
       infoView: true,
       stripView: 'chain',
+      mixer: false,
       agentPane: 'docked',
       agentCols: 19,
       agentOpen: false,
@@ -413,6 +414,43 @@ describe('set_layout', () => {
     expect(host.page.stripView).toBe('chain')
   })
 
+  it('jumps to the mixer and puts the bar back as it was, as the M key does', async () => {
+    const host = createTestHost()
+    // From a chain: the mixer, and then the chain again.
+    expect((await call(host, 'get_state')).view).toMatchObject({ stripView: 'chain', mixer: false })
+    expect(await call(host, 'set_layout', { mixer: true })).toMatchObject({ stripView: 'mix', mixer: true, barOpen: true })
+    expect(await call(host, 'set_layout', { mixer: true })).toMatchObject({ stripView: 'mix', mixer: true })
+    expect(await call(host, 'set_layout', { mixer: false })).toMatchObject({ stripView: 'chain', mixer: false, barOpen: true })
+    // Put away twice is put away once.
+    expect(await call(host, 'set_layout', { mixer: false })).toMatchObject({ stripView: 'chain', barOpen: true })
+
+    // From a folded bar it opens, and folds again.
+    await call(host, 'set_layout', { barOpen: false })
+    expect(await call(host, 'set_layout', { mixer: true })).toMatchObject({ mixer: true, barOpen: true })
+    expect(await call(host, 'set_layout', { mixer: false })).toMatchObject({ mixer: false, barOpen: false, stripView: 'chain' })
+
+    // From the perform deck it comes back to the deck.
+    await call(host, 'set_layout', { stripView: 'perform' })
+    expect(await call(host, 'set_layout', { mixer: true })).toMatchObject({ stripView: 'mix', mixer: true })
+    expect(await call(host, 'set_layout', { mixer: false })).toMatchObject({ stripView: 'perform', mixer: false })
+
+    // A mixer that was there all along has nothing to go back to: it is folded away.
+    await call(host, 'set_layout', { stripView: 'mix' })
+    expect(await call(host, 'set_layout', { mixer: false })).toMatchObject({ stripView: 'mix', mixer: false, barOpen: false })
+    expect(await refusal(host, 'set_layout', { mixer: 'on' })).toContain('do not fit set_layout')
+  })
+
+  it('brings the mixer up in focus mode and leaves the mode as it was', async () => {
+    const host = createTestHost()
+    // Asked for with the mode in one call: the mode first, then the mixer under the field.
+    expect(await call(host, 'set_layout', { focus: true, mixer: true })).toMatchObject({ focus: true, mixer: true, stripView: 'mix' })
+    expect(await call(host, 'set_layout', { mixer: false })).toMatchObject({ focus: true, mixer: false, stripView: 'chain' })
+    // Left with the mixer up, the bar is on what it showed before, and the next focus mode is the field alone.
+    await call(host, 'set_layout', { mixer: true })
+    expect(await call(host, 'set_layout', { focus: false })).toMatchObject({ focus: false, mixer: false, stripView: 'chain' })
+    expect(await call(host, 'set_layout', { focus: true })).toMatchObject({ focus: true, mixer: false })
+  })
+
   it('keeps a height for each view of the bottom bar', async () => {
     const host = createTestHost()
     // The mix opens taller than the chain: its faders want the room.
@@ -467,6 +505,7 @@ describe('set_layout', () => {
       previewMode: true,
       infoView: true,
       stripView: 'mix',
+      mixer: true,
       agentPane: 'docked',
       agentCols: 19,
       agentOpen: false,

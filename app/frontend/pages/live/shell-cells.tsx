@@ -105,28 +105,41 @@ export function BrowserCell({ place, narrow, onShownChange }: BrowserCellProps) 
 interface BarFoldCellProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /**
+   * Focus mode, where the bar is the mixer brought up under the field: folded
+   * it leaves no row behind, and the mixer's key brings it back.
+   */
+  away?: boolean
   className?: string
 }
 
 /** Folds the bottom bar down to one row and opens it again, as Live's detail view switch does. */
-export function BarFoldCell({ open, onOpenChange, className = '' }: BarFoldCellProps) {
+export function BarFoldCell({ open, onOpenChange, away = false, className = '' }: BarFoldCellProps) {
+  // Away, there is no cell left to open it with: it only ever puts the bar away.
+  const puts = away && open
   return (
     <button
       type="button"
       onClick={() => onOpenChange(!open)}
       aria-expanded={open}
       aria-controls="device-body"
-      aria-label={open ? 'Fold the bottom bar' : 'Open the bottom bar'}
-      title={`${open ? 'Fold the bottom bar down to one row' : 'Open the bottom bar'} (${shortcutLabel('view.detail')})`}
+      aria-label={puts ? 'Put the mixer away' : open ? 'Fold the bottom bar' : 'Open the bottom bar'}
+      title={
+        puts
+          ? `Put the mixer away (${shortcutLabel('view.mixer')})`
+          : `${open ? 'Fold the bottom bar down to one row' : 'Open the bottom bar'} (${shortcutLabel('view.detail')})`
+      }
       className={`al-cell w-5 px-0 ${className}`}
       data-testid="bar-fold"
       {...infoProps(
-        open ? 'Fold the bottom bar' : 'Open the bottom bar',
+        puts ? 'Put the mixer away' : open ? 'Fold the bottom bar' : 'Open the bottom bar',
         infoText(
-          open
-            ? 'Folds the bottom bar down to one row and gives its rows to the field. What plays through it goes on playing.'
-            : 'Opens the bottom bar again: the Mix, or the chain it was showing, at the height it had.',
-          keyLine('view.detail'),
+          puts
+            ? 'Puts the bottom bar away again and gives its rows back to the field: focus mode is as it was. What plays through the bar goes on playing.'
+            : open
+              ? 'Folds the bottom bar down to one row and gives its rows to the field. What plays through it goes on playing.'
+              : 'Opens the bottom bar again: the Mix, or the chain it was showing, at the height it had.',
+          keyLine(puts ? 'view.mixer' : 'view.detail'),
         ),
       )}
     >

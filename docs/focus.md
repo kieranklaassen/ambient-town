@@ -73,12 +73,27 @@ them. The perform bar plays the piece instead of adding to it: scenes to go
 to, the hand's five sounds as cues on the beat, three dials, and a press on
 a stroke takes its sound out and brings it back. See `docs/perform.md`.
 
+## The mixer
+
+**M** brings the mixer up under the field: the bottom bar on the Mix, from
+the left edge to the right, as tall as it was last dragged. The field and
+the bar on its foot keep the rows above it, and everything else stays put
+away. **M** again puts it away, and so do Esc, the fold cell at the head of
+the mixer, and dragging its top edge down to nothing. Focus mode is then as
+it was, and so is the bottom bar for when the mode is left: on the chain or
+the perform deck it showed before, at the height it had.
+
+The field and its bar keep at least ten rows (200 px) over the mixer, so on
+a low screen the mixer is shorter than it was dragged, and where not even two
+rows are left for it (a screen under 240 px tall) it does not come up at all.
+There is no cell for it in the bar: it is the key, Mod+Alt+M, or Find.
+
 ## The key
 
 Full screen and focus mode share one key, as asked: once and twice.
 
 - **Shift+F** always.
-- **F** alone only while the computer keyboard is off (**M**). While it is
+- **F** alone only while the computer keyboard is off (**N**). While it is
   on, F is a note (F3), as in Live, and Shift+F is the key. Live's own F
   (fade handles) has nothing behind it here.
 - Once: full screen, and once more the window again. Twice within 350 ms:

@@ -122,6 +122,11 @@ export interface AgentPageState {
   panes: { browserCols: number; deviceRows: number }
   /** What the bottom bar shows: one channel as a signal chain, or the mixer. */
   stripView: StripView
+  /**
+   * Whether the mixer is on screen: the bottom bar open on the mix, or in
+   * focus mode brought up under the field. What the M key switches.
+   */
+  mixer: boolean
   /** Where the agent sits while it is open: docked at the right of the field, or floating over the page. */
   agentPane: AgentPane
   /** The docked agent pane's width in cells: what it has now, or what it comes back to. */
@@ -450,6 +455,14 @@ export interface AgentHost {
   setPencil(on: boolean): void
   setPanes(panes: { browserCols?: number; deviceRows?: number; agentCols?: number }): void
   setStripView(view: StripView): void
+  /**
+   * The mixer along the bottom, as the M key and the status bar's Mix cell
+   * have it: shown, the bar opens on the mix (in focus mode it comes up
+   * under the field); put away, the bar is as it was before the mixer was
+   * asked for (its chain, the perform deck, or folded), a mixer that was
+   * there all along is folded away, and focus mode is the field alone again.
+   */
+  showMixer(shown: boolean): void
   setAgentPane(pane: AgentPane): void
   setInfoView(shown: boolean): void
   setBrowserShown(shown: boolean): void

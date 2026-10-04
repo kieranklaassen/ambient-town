@@ -84,7 +84,7 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
                         <p className="text-xs text-al-text">{entry.description}</p>
                         {entry.keysOff && (
                           <p className="text-[10px] text-al-dim">
-                            With the computer keyboard off (M){asleep ? ': it is on, so this letter plays a note' : ''}
+                            With the computer keyboard off ({shortcutKeys('keyboard.toggle')}){asleep ? ': it is on, so this letter plays a note' : ''}
                           </p>
                         )}
                         {entry.own && <p className="text-[10px] text-al-dim">The app&apos;s own: Live has no key for this</p>}

@@ -21,6 +21,7 @@ import {
   MAX_HEADER_ROWS,
   INFO_VIEW_STORAGE_KEY,
   MAX_INFO_COLS,
+  MIN_FOCUS_ROWS,
   NARROW_COLS,
   SHORT_ROWS,
   STATUS_ROWS,
@@ -529,6 +530,65 @@ describe('focus mode', () => {
       expect(layout.deviceStart, name).toBe(layout.rowCount + 1)
       expect(layout.statusStart, name).toBe(layout.rowCount + 1)
     }
+  })
+
+  it('gives the mixer its rows under the field when it is brought up, and nothing else a row or a column', () => {
+    const intent = {
+      browserCols: 12,
+      deviceRows: DEFAULT_MIX_ROWS,
+      agentCols: DEFAULT_AGENT_COLS,
+      infoView: true,
+      headerRows: 2,
+      focus: true,
+      focusMixer: true,
+    }
+    const layout = layoutWorkstation(screens.desktop, intent)
+    expect(layout).toMatchObject({
+      focus: true,
+      headerRows: 0,
+      statusRows: 0,
+      infoRows: 0,
+      infoCols: 0,
+      agentCols: 0,
+      browser: 'hidden',
+      barOpen: true,
+      barSideRows: 0,
+      deviceRows: DEFAULT_MIX_ROWS,
+      contentStart: 1,
+      timelineCol: 1,
+    })
+    // The field keeps every column and the rows over the mixer; the mixer runs to the last row.
+    expect(layout.timelineCols).toBe(layout.colCount)
+    expect(layout.contentRows).toBe(layout.rowCount - DEFAULT_MIX_ROWS)
+    expect(layout.deviceStart).toBe(layout.contentRows + 1)
+    expect(layout.deviceStart + layout.deviceRows - 1).toBe(layout.rowCount)
+
+    // Away again, the layout is the field alone, as if the mixer had never been asked for.
+    const { focusMixer: _mixer, ...alone } = intent
+    expect(layoutWorkstation(screens.desktop, { ...intent, focusMixer: false })).toEqual(
+      layoutWorkstation(screens.desktop, alone),
+    )
+    // Out of focus mode the switch says nothing.
+    expect(layoutWorkstation(screens.desktop, { ...intent, focus: false })).toEqual(
+      layoutWorkstation(screens.desktop, { ...alone, focus: false }),
+    )
+  })
+
+  it('leaves the field and the bar on its foot their rows over the mixer, and gives the mixer none where they would not have them', () => {
+    // An iPad on its side has 41 rows: a mixer asked 40 tall is cut to what the field can spare.
+    const tall = layoutWorkstation(screens.ipad, { browserCols: 12, deviceRows: 40, focus: true, focusMixer: true })
+    expect(tall.contentRows).toBe(MIN_FOCUS_ROWS)
+    expect(tall.deviceRows).toBe(tall.rowCount - MIN_FOCUS_ROWS)
+    // Across a phone the bar's side is a row of its own over the strips.
+    const phone = layoutWorkstation(screens.phone, { browserCols: 12, deviceRows: DEFAULT_MIX_ROWS, focus: true, focusMixer: true })
+    expect(phone).toMatchObject({ narrow: true, barOpen: true, barSideRows: BAR_SIDE_ROWS, deviceRows: DEFAULT_MIX_ROWS + BAR_SIDE_ROWS })
+    // A phone on its side has 18 rows: eight for the mixer, less than it asks.
+    const low = layoutWorkstation(screens.phoneOnItsSide, { browserCols: 12, deviceRows: DEFAULT_MIX_ROWS, focus: true, focusMixer: true })
+    expect(low).toMatchObject({ barOpen: true, deviceRows: 18 - MIN_FOCUS_ROWS, contentRows: MIN_FOCUS_ROWS })
+    // Too low for the field, its bar and two rows of mixer: the field keeps the shell.
+    const tiny = layoutWorkstation({ widthPx: 600, heightPx: 220, cellPx: 20 }, { browserCols: 12, deviceRows: DEFAULT_MIX_ROWS, focus: true, focusMixer: true })
+    expect(tiny).toMatchObject({ focus: true, barOpen: false, deviceRows: 0, contentRows: 11 })
+    expect(tiny.deviceStart).toBe(tiny.rowCount + 1)
   })
 
   it('still says what kind of screen it is, for the bar under the field', () => {
