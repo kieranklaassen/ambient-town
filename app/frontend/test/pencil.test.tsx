@@ -246,6 +246,8 @@ function Field({
         onFingerTap={spies.onFingerTap}
         played={playedNow}
         onKeepPlayed={spies.onKeepPlayed}
+        // Sketches are taken only where the Sketch tool is tried: the key that sketches is not these tests'.
+        onSketchDraw={tool === 'sketch' ? () => {} : undefined}
       />
       <output data-testid="selected">{selectedId ?? ''}</output>
     </>
@@ -875,6 +877,54 @@ describe('Two fingers', () => {
       clock += 40
       fireEvent.pointerDown(drawn(clip.id), { ...PALM, clientX: 500, clientY: 100 })
       expect(screen.getByTestId('selected').textContent).toBe('')
+      expect(spies.onFollowResume).not.toHaveBeenCalled()
+      page.unmount()
+    }
+  })
+
+  it('that land with the eraser or the Sketch tool picked give following back with what the first had begun', () => {
+    // Neither tool waits to see whether a finger is alone: its press makes following wait at once.
+    for (const tool of ['erase', 'sketch'] as const) {
+      const { spies, surface, view: page } = field({ tool, pencil: false, follow: true, playing: true, playheadSec: 12 })
+      fireEvent.pointerDown(surface, { ...FINGER, clientX: 300, clientY: 100 })
+      expect(spies.onFollowHold).toHaveBeenCalledWith('edit')
+      // The second makes the two a pinch: what the first began is taken back, and following is as it was.
+      clock += 40
+      fireEvent.pointerDown(surface, { ...PALM, clientX: 500, clientY: 100 })
+      expect(spies.onFollowResume).toHaveBeenCalledTimes(1)
+      // So the spread is about the playhead, as it is with the brush, and nothing makes following wait again.
+      spread(surface, 200, 600)
+      expect(zoomed()).toBe(2)
+      expect(scrolled()).toBe(200)
+      lift(surface, 200, 600)
+      expect(spies.onFollowHold).toHaveBeenCalledTimes(1)
+      expect(spies.onErase).not.toHaveBeenCalled()
+      page.unmount()
+    }
+  })
+
+  it('give following back with the paint of a finger that was on its way before the second landed', () => {
+    const { spies, surface } = field({ tool: 'paint', pencil: false, follow: true, playing: true, playheadSec: 12 })
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 300, clientY: 100 })
+    // Waiting to see whether it is alone, it has made nothing wait yet.
+    expect(spies.onFollowHold).not.toHaveBeenCalled()
+    // It moves off before the second lands: its stroke is laid, and following waits for the edit.
+    clock += 20
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 330, clientY: 100 })
+    expect(spies.onClipAdd).toHaveBeenCalledTimes(1)
+    expect(spies.onFollowHold).toHaveBeenCalledWith('edit')
+    clock += 20
+    fireEvent.pointerDown(surface, { ...PALM, clientX: 500, clientY: 100 })
+    // The stroke goes as if it had not been painted, and following is as it was.
+    expect(onField).toEqual([])
+    expect(spies.onFollowResume).toHaveBeenCalledTimes(1)
+  })
+
+  it('that land with the eraser picked give no following back that the first of them did not take', () => {
+    // Stopped, an edit makes nothing wait; and following that already waits is not this press's to give back.
+    for (const playing of [false, true]) {
+      const { spies, surface, view: page } = field({ tool: 'erase', pencil: false, follow: !playing, playing })
+      land(surface, 300, 500)
       expect(spies.onFollowResume).not.toHaveBeenCalled()
       page.unmount()
     }

@@ -1001,6 +1001,16 @@ export default function Timeline({
     if (hand.followed) onFollowResume?.()
   }
 
+  // The pointer whose edit on the field made following wait while the view ran with the playhead, as a
+  // stroke's press does (`HandDrag`): the eraser, a sketch, the brush once it is on its way.
+  const editFollowedRef = useRef<number | null>(null)
+
+  /** An edit begins on the field under this pointer: following waits. */
+  function holdFollowForEdit(pointerId: number) {
+    editFollowedRef.current = centringRef.current ? pointerId : null
+    onFollowHold('edit')
+  }
+
   /**
    * The pen comes down and takes the field from the hand: what a finger had
    * hold of was a palm resting there, so it goes back as it was.
@@ -1109,6 +1119,9 @@ export default function Timeline({
     if (gesture?.pointerId === pointerId) {
       letGoOfField(pointerId)
       takeBackGesture(gesture)
+      // An edit it had begun took following with it, and gives it back. (One that only waited or looked took none.)
+      const edited = gesture.kind !== 'wait' && gesture.kind !== 'tap' && gesture.kind !== 'pan'
+      if (edited && editFollowedRef.current === pointerId) onFollowResume?.()
     }
     if (clipDrag.pointerId() !== pointerId) return
     const hand = handDragRef.current
@@ -1747,7 +1760,7 @@ export default function Timeline({
     press: { anchorSec: number; originX: number; originY: number; at: number; overId: string | null; pen: PenStroke | null },
     sounding: boolean,
   ) {
-    onFollowHold('edit')
+    holdFollowForEdit(pointerId)
     gestureRef.current = { kind: 'paint', pointerId, id: region.id, ...press, moved: false }
     onGestureStart()
     onClipAdd(region)
@@ -1757,7 +1770,7 @@ export default function Timeline({
 
   /** The brush on a ghost keeps it, and every other ghost the drag passes over. */
   function beginKeep(pointerId: number, proposalId: string) {
-    onFollowHold('edit')
+    holdFollowForEdit(pointerId)
     gestureRef.current = { kind: 'keep', pointerId }
     onGestureStart()
     onProposalKeep?.(proposalId)
@@ -1783,7 +1796,7 @@ export default function Timeline({
     const clip = regionsRef.current.find((region) => region.id === clipId)
     if (!clip) return false
     const { x, y, bounds } = press
-    onFollowHold('edit')
+    holdFollowForEdit(pointerId)
     onSelect(clip.id)
     const existing = automationNodeAt(clip, x, y, bounds.width, bounds.height)
     if (existing >= 0 && press.altKey) {
@@ -1920,7 +1933,7 @@ export default function Timeline({
       (tool === 'sketch' ||
         (kind !== 'touch' && dragSketches(event) && (tool === 'paint' || (tool === 'select' && !pressed))))
     if (sketching) {
-      onFollowHold('edit')
+      holdFollowForEdit(event.pointerId)
       capture(event)
       event.preventDefault()
       const trace = createSketchTrace(pxPerSec > 0 ? SKETCH_STEP_PX / pxPerSec : 0)
@@ -1940,7 +1953,7 @@ export default function Timeline({
     }
 
     if (tool === 'erase') {
-      onFollowHold('edit')
+      holdFollowForEdit(event.pointerId)
       capture(event)
       event.preventDefault()
       gestureRef.current = {
