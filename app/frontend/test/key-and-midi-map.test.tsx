@@ -170,6 +170,9 @@ describe('what can be mapped', () => {
     expect(mappableKeyCode({ code: 'Delete', ...bare })).toBeNull()
     expect(mappableKeyCode({ code: 'ShiftLeft', ...bare })).toBeNull()
     expect(mappableKeyCode({ code: '', ...bare })).toBeNull()
+    // A key's code starts with a capital: a word that does not is no key, whoever wrote it.
+    expect(mappableKeyCode({ code: 'space', ...bare })).toBeNull()
+    expect(mappableKeyCode({ code: 'constructor', ...bare })).toBeNull()
     for (const held of ['metaKey', 'ctrlKey', 'altKey', 'shiftKey'] as const) {
       expect(mappableKeyCode({ code: 'KeyK', ...bare, [held]: true })).toBeNull()
     }

@@ -8,6 +8,7 @@ import {
   MAX_REQUEST_CHARS,
   MAX_RESULT_CHARS,
   MAX_STEPS,
+  STOP_GRACE_MS,
   sendTurn,
   type ChatEvent,
   type SendTurn,
@@ -17,7 +18,7 @@ import {
   type WireToolCall,
 } from './chat'
 import { agentGuide } from './guide'
-import { onToolActivity, toolDefinitions, type ToolActivity } from './run'
+import { onToolActivity, runTool, toolDefinitions, type ToolActivity } from './run'
 import { createTestHost } from './testing'
 import { describeState } from './tools/session'
 import { USE_TOOL, windowTools } from './window-tools'
@@ -446,6 +447,73 @@ describe('AgentChat', () => {
     expect(chat.unanswered).toBe(false)
   })
 
+  it('stops while a tool still waits for the person, and does not wait with it', async () => {
+    const host = createTestHost()
+    const listed = await runTool(host, 'list_sounds', { source: 'factory' }, 'script')
+    if (!listed.ok) throw new Error(listed.error)
+    const [sound] = (listed.result as { sounds: { soundId: number }[] }).sounds
+    const strokes = [{ soundId: sound.soundId, startSec: 0, durationSec: 2 }]
+    const proposed = await runTool(host, 'propose_strokes', { strokes }, 'script')
+    if (!proposed.ok) throw new Error(proposed.error)
+    const waiting = () => host.proposals.snapshot.waiting.map((proposal) => proposal.id)
+    expect(waiting()).toHaveLength(1)
+
+    const controller = new AbortController()
+    const { send, requests } = fakeSend(
+      asks(call('call_1', 'list_proposals', { waitSec: 120 }), call('call_2', 'set_theme', { theme: 'paper' })),
+      says('Still one waiting.'),
+    )
+    const chat = new AgentChat({ host: () => host, send, stopGraceMs: 50 })
+    const asked = chat.ask('What did I keep?', controller.signal, (event) => {
+      // The person presses Stop a moment into the wait.
+      if (event.type === 'calls') setTimeout(() => controller.abort(), 20)
+    })
+    const stillWaiting = new Promise<'still waiting'>((resolve) => setTimeout(() => resolve('still waiting'), 4000))
+    try {
+      await expect(Promise.race([asked, stillWaiting])).resolves.toBe('stopped')
+      // Both calls have a result, and neither says a thing that did not happen.
+      const [left, notRun] = toolResults(chat.messages)
+      expect(left.tool_call_id).toBe('call_1')
+      expect(JSON.parse(left.content).error).toMatch(/pressed Stop while this ran/)
+      expect(notRun).toEqual({
+        role: 'tool',
+        tool_call_id: 'call_2',
+        content: JSON.stringify({ error: 'Not run: the person pressed Stop.' }),
+      })
+      expect(host.page.scheme).toBe('graphite')
+      expect(chat.unanswered).toBe(true)
+    } finally {
+      // The wait the tool is still in ends with the person's answer.
+      host.dropProposals(waiting(), 'person')
+      await asked
+    }
+
+    // What the tool comes back with later is not put into the conversation.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(toolResults(chat.messages)).toHaveLength(2)
+    await expect(chat.resume(never(), noEvents)).resolves.toBe('answered')
+    expect(requests[1].messages.map((message) => message.role)).toEqual(['user', 'assistant', 'tool', 'tool'])
+  })
+
+  it('gives a tool that is nearly done the moment it needs after Stop, and keeps what it says', async () => {
+    expect(STOP_GRACE_MS).toBeGreaterThanOrEqual(1_000)
+    const host = createTestHost()
+    const settle = host.settle
+    // A tool that is still at work when Stop comes, and done well inside the wait Stop allows it.
+    host.settle = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      await settle()
+    }
+    const controller = new AbortController()
+    const { send } = fakeSend(asks(call('call_1', 'set_theme', { theme: 'paper' })), says('Paper it is.'))
+    const chat = new AgentChat({ host: () => host, send })
+    const asked = chat.ask('Brighter', controller.signal, (event) => {
+      if (event.type === 'calls') setTimeout(() => controller.abort(), 5)
+    })
+    await expect(asked).resolves.toBe('stopped')
+    expect(toolResults(chat.messages)).toEqual([{ role: 'tool', tool_call_id: 'call_1', content: '{"theme":"paper"}' }])
+  })
+
   it('rejects with what went wrong, and resume asks again without the person repeating themselves', async () => {
     const failure = new ChatError('The agent has no API key.', 503)
     const { send, requests } = fakeSend(() => Promise.reject(failure), says('Here now.'))
@@ -514,6 +582,38 @@ describe('AgentChat', () => {
     await expect(chat.ask('Tell me everything', never(), noEvents)).resolves.toBe('cut-short')
     expect(chat.messages[1]).toEqual({ role: 'assistant', content: 'It starts with a long' })
     expect(chat.unanswered).toBe(false)
+  })
+
+  it('does not run tool calls that came with an answer cut off at the length limit', async () => {
+    const host = createTestHost()
+    const seen = toolCalls()
+    const events: ChatEvent[] = []
+    // The last call of a message cut off there is half a call: its arguments stop where the answer did.
+    const { send, requests } = fakeSend(
+      {
+        message: {
+          role: 'assistant',
+          content: 'Paper, then back three steps.',
+          tool_calls: [call('call_1', 'set_theme', { theme: 'paper' }), call('call_2', 'undo')],
+        },
+        finish_reason: 'max_tokens',
+      },
+      says('Shorter this time.'),
+    )
+    const chat = new AgentChat({ host: () => host, send })
+
+    await expect(chat.ask('Brighter', never(), (event) => events.push(event))).resolves.toBe('cut-short')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(seen).toEqual([])
+    expect(host.page.scheme).toBe('graphite')
+    expect(events.some((event) => event.type === 'calls')).toBe(false)
+    // Each call still has a result, so the conversation can go on, and the model reads that nothing ran.
+    const results = toolResults(chat.messages)
+    expect(results.map((result) => result.tool_call_id)).toEqual(['call_1', 'call_2'])
+    for (const result of results) expect(JSON.parse(result.content).error).toMatch(/^Not run: .*cut off/)
+
+    await expect(chat.ask('Go on', never(), noEvents)).resolves.toBe('answered')
+    expect(requests[1].messages.map((message) => message.role)).toEqual(['user', 'assistant', 'tool', 'tool', 'user'])
   })
 
   it('takes any other reason for finishing as an answer', async () => {
