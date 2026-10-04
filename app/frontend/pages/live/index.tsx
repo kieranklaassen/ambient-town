@@ -1839,7 +1839,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // Every stroke of a factory sound plays a variant of it (stroke-variants.ts).
   // The next one of a sound is made ready ahead, since a stroke is heard as it
-  // is laid: for the brush, for a sound being dragged, and after each stroke.
+  // is laid: for the brush, in focus mode for every sound of the hand, since a
+  // throw lays strokes of any of them, for a sound being dragged, and after each stroke.
   function prepareVariant(sampleId: number) {
     const sample = isVariantSampleId(sampleId) ? undefined : factorySample(sampleId)
     if (!sample) return
