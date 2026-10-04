@@ -101,6 +101,15 @@ choices has its label over it, and the three knobs stand in a row beside the
 pad. Under 1060px of bar, Go on, Morph over and Follow rules have a row of
 their own under the first.
 
+That leaves a scene's settings two rows of 40px under their label, so on a
+touch screen they stand in columns of two and none of them is a scroll down
+(a third row lay half under the status bar, where a finger on a number did
+nothing): the name over the morph with Update, Duplicate, Delete and the
+moves beside them; the three dials in a row, each its name over its number
+and **Sets**; After over Go to with Or else beside them. Only the lists (the
+scenes, the sounds a scene sets) scroll down; the rest that does not fit is
+a scroll to the side.
+
 On a phone the open bar is eleven rows (220px, 235px at the 125% a phone
 opens at). The deck's first row takes 40px of that and stays put; the 180 to
 190px under it show the scenes and about two rows of the sounds, and the
