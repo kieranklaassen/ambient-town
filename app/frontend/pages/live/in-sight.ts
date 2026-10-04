@@ -21,19 +21,23 @@ export function sightScroll(cell: Stretch, view: Stretch): number {
 /**
  * Scrolls `list`, and nothing around it, so `cell` is whole in it. The row
  * the list stands in and the page stay where they are: someone at the far
- * end of the bar is not pulled back because the music moved on.
+ * end of the bar is not pulled back because the music moved on. With `along`
+ * at `down` the list moves up and down only, and stays where it is sideways.
  */
-export function bringIntoSight(list: HTMLElement, cell: HTMLElement): void {
+export function bringIntoSight(list: HTMLElement, cell: HTMLElement, along: 'both' | 'down' = 'both'): void {
   const outer = list.getBoundingClientRect()
   const inner = cell.getBoundingClientRect()
   const top = sightScroll(
     { start: inner.top - outer.top - list.clientTop + list.scrollTop, size: inner.height },
     { start: list.scrollTop, size: list.clientHeight },
   )
-  const left = sightScroll(
-    { start: inner.left - outer.left - list.clientLeft + list.scrollLeft, size: inner.width },
-    { start: list.scrollLeft, size: list.clientWidth },
-  )
+  const left =
+    along === 'down'
+      ? list.scrollLeft
+      : sightScroll(
+          { start: inner.left - outer.left - list.clientLeft + list.scrollLeft, size: inner.width },
+          { start: list.scrollLeft, size: list.clientWidth },
+        )
   if (Math.abs(top - list.scrollTop) < 1 && Math.abs(left - list.scrollLeft) < 1) return
   const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
   if (typeof list.scrollTo === 'function') list.scrollTo({ top, left, behavior: calm ? 'auto' : 'smooth' })
