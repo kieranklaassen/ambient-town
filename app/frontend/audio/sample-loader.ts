@@ -19,7 +19,14 @@ import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { UnreadableAudio } from './audio-file'
 import { planarFromSample } from './factory'
-import { factorySoundFromUrl, factorySoundKnown, isFactoryUrl } from './factory-sounds'
+import {
+  factorySampleKnown,
+  factorySoundFromUrl,
+  factorySoundKnown,
+  isFactorySampleId,
+  isFactoryUrl,
+  soundPacksArrived,
+} from './factory-sounds'
 import { madeSampleIdFromUrl, type MadeSound } from './made-sounds'
 import { renderJobKey, soundJob, type JobAudio, type RenderJob } from './render-jobs'
 import type { SoundLook } from './render-store'
@@ -328,7 +335,11 @@ export class SampleLoader {
     if (madeId !== null && !recipe) return null
     let source: JobAudio | undefined
     if (recipe && recipe.source !== null) {
-      const sourceUrl = this.host.sampleUrl(recipe.source)
+      // The recipe names its source by id alone, and a pack's sound has no address until the packs
+      // have arrived (a piece that uses the made sound, opened as the page starts): it waits for them.
+      const sourceUrl = this.host.sampleUrl(recipe.source) ?? (await factorySampleKnown(recipe.source))?.url ?? null
+      // While they cannot be fetched the made sound is left unloaded, as the pack's own sound is: rendered with no source it would fail for good.
+      if (sourceUrl === null && isFactorySampleId(recipe.source) && !soundPacksArrived()) return null
       const loaded = sourceUrl ? await this.bring(recipe.source, sourceUrl, entry.urgency, entry.asked) : null
       if (loaded) source = { key: this.audioKey(recipe.source), audio: planarFromSample(loaded.buffer) }
     }

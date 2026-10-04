@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { fakeSoundPacks } from '../test/fake-sound-packs'
+import type { MadeSound } from './made-sounds'
 import type { RenderJob } from './render-jobs'
 import type { RenderRunner } from './render-pool'
 
@@ -52,12 +53,14 @@ async function opened() {
   const renders = new Renders({ runner, store: Promise.resolve(new MemoryRenderStore()), warmer: new Warmer({ lanes: 2 }), sampleRate: 48000 })
   const fetch = vi.fn(async (): Promise<ArrayBuffer> => new ArrayBuffer(FRAMES * 4))
   const rendered = vi.fn()
+  // The recipes of the sounds made in the app: none unless a test makes one.
+  const recipes = new Map<number, MadeSound>()
   const loader = new SampleLoader(
     {
       engine: () => engine,
       renders: () => renders,
       allowed: isAllowedSampleUrl,
-      made: () => undefined,
+      made: (sampleId) => recipes.get(sampleId),
       sampleUrl: (sampleId) => sounds.factorySample(sampleId)?.url ?? null,
       takeAudio: async () => null,
       fetch,
@@ -83,7 +86,25 @@ async function opened() {
     forgetSample: (sampleId: number) => void samples.delete(sampleId),
   }
   const [packed] = fakeSoundPacks(dsp).sounds
-  return { sounds, loader, run, fetch, rendered, engine, packed, isAllowedSampleUrl }
+  return { sounds, loader, run, fetch, rendered, engine, packed, recipes, isAllowedSampleUrl }
+}
+
+/** A sound made in the app from another one: a hall over it. Its recipe names that sound by its sample id alone. */
+function madeFrom(source: number): MadeSound {
+  return {
+    sampleId: 2_000_000_000,
+    name: 'Hall over it',
+    kind: 'pad',
+    description: 'A sound of a pack in a hall, for a test.',
+    patch: { id: 'made-2000000000', name: 'Hall over it', category: 'made', description: '', effects: [{ deviceId: 'hall-reverb' }] },
+    notes: [],
+    source,
+    durationSec: 4,
+    skipSec: 0,
+    loopCrossfadeSec: 0,
+    fadeOutSec: 0.05,
+    peakDb: -6,
+  }
 }
 
 describe('SampleLoader and the packs’ sounds', () => {
@@ -137,5 +158,43 @@ describe('SampleLoader and the packs’ sounds', () => {
     library.offline = false
     expect(await loader.load(sampleId, url)).not.toBeNull()
     expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for the packs when a sound made from a pack’s sound is asked for before they are here, and renders it on that sound', async () => {
+    const { sounds, loader, run, packed, recipes } = await opened()
+    const recipe = madeFrom(sounds.factorySampleId(packed))
+    recipes.set(recipe.sampleId, recipe)
+    // Nothing has an address for the pack's sound yet: the piece names the made sound alone.
+    expect(sounds.factorySample(recipe.source!)).toBeUndefined()
+    expect(await loader.load(recipe.sampleId, `made:${recipe.sampleId}`)).not.toBeNull()
+    expect(library.asked).toBe(1)
+    // The pack's sound first, then the made sound with it to run through its effects.
+    expect(run.mock.calls.map(([job]) => job.kind)).toEqual(['sound', 'made'])
+    expect(run.mock.calls[0][0]).toMatchObject({ soundId: packed.id })
+    expect(run.mock.calls[1][0]).toMatchObject({ recipe, source: { key: expect.stringContaining(packed.id) } })
+  })
+
+  it('leaves a sound made from a pack’s sound unloaded while the packs cannot be fetched, and loads it when they can', async () => {
+    const { sounds, loader, run, packed, recipes } = await opened()
+    const recipe = madeFrom(sounds.factorySampleId(packed))
+    recipes.set(recipe.sampleId, recipe)
+    library.offline = true
+    // Not rendered with nothing to run through its effects, which fails for good: it is asked for again.
+    expect(await loader.load(recipe.sampleId, `made:${recipe.sampleId}`)).toBeNull()
+    expect(run).not.toHaveBeenCalled()
+    library.offline = false
+    expect(await loader.load(recipe.sampleId, `made:${recipe.sampleId}`)).not.toBeNull()
+    expect(run.mock.calls.map(([job]) => job.kind)).toEqual(['sound', 'made'])
+  })
+
+  it('renders a sound made from a sound that is gone as it did, without asking for the packs twice', async () => {
+    const { loader, run, recipes } = await opened()
+    // A source that is no factory sound's id (an upload that was deleted): the packs have nothing to say of it.
+    const recipe = madeFrom(41)
+    recipes.set(recipe.sampleId, recipe)
+    await loader.load(recipe.sampleId, `made:${recipe.sampleId}`)
+    expect(library.asked).toBe(0)
+    expect(run.mock.calls.map(([job]) => job.kind)).toEqual(['made'])
+    expect(run.mock.calls[0][0]).not.toHaveProperty('source')
   })
 })

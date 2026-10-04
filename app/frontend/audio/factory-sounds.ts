@@ -34,12 +34,19 @@ import {
   type VariationKind,
 } from '@kieranklaassen/live-mix/dsp'
 
+import { MADE_SAMPLE_ID_BASE } from './made-sounds'
+
 /**
  * Sample ids at and above this are factory sounds: the base plus the sound's
  * catalogue number, which never changes. Server samples count up from one and
  * local files count down from minus one, so the three never meet.
  */
 export const FACTORY_SAMPLE_ID_BASE = 1_000_000_000
+
+/** True for an id a factory sound has or may have, of the bank or of a pack that is still to arrive: up to where the made sounds begin. A variant's is not one. */
+export function isFactorySampleId(sampleId: number): boolean {
+  return sampleId >= FACTORY_SAMPLE_ID_BASE && sampleId < MADE_SAMPLE_ID_BASE
+}
 
 /** A factory sound's url: nothing is fetched, the sound is rendered when first needed. */
 export const FACTORY_URL_SCHEME = 'factory:'
@@ -336,4 +343,22 @@ export async function factorySoundKnown(url: string): Promise<FactorySound | und
     return undefined
   }
   return factorySoundFromUrl(url)
+}
+
+/**
+ * A factory sound as a sample, by its sample id, once that can be said: for
+ * whoever names a sound by its id alone (the recipe of a sound made from it,
+ * a cue), where a pack's sound has no url until the packs' sounds have
+ * arrived. They are asked for here. Undefined when no factory sound has that
+ * id, or the packs could not be fetched now (the next ask tries again).
+ */
+export async function factorySampleKnown(sampleId: number): Promise<FactorySample | undefined> {
+  const known = factorySample(sampleId)
+  if (known || arrived || !isFactorySampleId(sampleId)) return known
+  try {
+    await loadSoundPacks()
+  } catch {
+    return undefined
+  }
+  return factorySample(sampleId)
 }
