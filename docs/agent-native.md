@@ -758,7 +758,7 @@ message.
 | `remove_effect` | Remove an effect | needs audio |
 | `replace_effect` | Swap an effect for another | needs audio |
 | `save_effect_preset` | Save an effect preset | needs audio |
-| `delete_effect_preset` | Delete a saved effect preset |  |
+| `delete_effect_preset` | Delete a saved effect preset | cannot be undone |
 | `open_device_window` | Open a plug-in's own window | needs audio |
 | `get_plugins` | Read the plug-in host | reads only |
 | `scan_plugins` | Scan for plug-ins |  |

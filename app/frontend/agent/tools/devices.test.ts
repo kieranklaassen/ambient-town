@@ -21,6 +21,7 @@ import { PluginHost } from '@/audio/plugin-host'
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
 
 import type { AgentHost } from '../host'
+import { agentTool } from './index'
 import { runTool } from '../run'
 import { createTestHost } from '../testing'
 import { createAudioTestHost, registerStandIn, standIn, type StandIn } from '../testing-engine'
@@ -1141,6 +1142,12 @@ describe('the presets a person saves from an effect', () => {
     expect(await refused(host, 'audition_effect_preset', { deviceId: 'tape-echo', preset: 'Nope' })).toMatch(
       /^Tape Echo has no preset "Nope"\. It has: Slow tape, /,
     )
+  })
+
+  it('delete_effect_preset is one of the tools an agent must be allowed to run: undo does not bring a preset back', () => {
+    expect(agentTool('delete_effect_preset')?.consequential).toBe(true)
+    // Saving over one of the person's own names is how a preset is changed, and takes no asking.
+    expect(agentTool('save_effect_preset')?.consequential).toBeFalsy()
   })
 
   it('delete_effect_preset takes a saved one away and leaves the effect as it is set', async () => {

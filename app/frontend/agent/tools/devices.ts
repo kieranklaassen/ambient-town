@@ -731,6 +731,8 @@ export const deviceTools: AgentTool[] = [
     description:
       'Deletes a preset the person saved for an effect (save_effect_preset, or the save cell on the effect): the cross on its row in the effect\'s preset list and under the effect in the browser\'s Effects. It is gone for good; undo does not bring it back. An effect that is on it stays as it is set, and a piece that used it keeps its knob values. The presets an effect came with cannot be deleted.',
     area: 'devices',
+    // Gone for good: an agent asks before it runs this, as for every other delete of the made library.
+    consequential: true,
     input: object(
       {
         deviceId: string('The effect the preset is of (list_devices).'),
