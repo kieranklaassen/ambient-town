@@ -226,6 +226,37 @@ otherwise draw 2,600.
 Focus mode's hand deals from the bank and the made sounds only, since a deal
 should play at once; a pack's sound can be put in a slot by the agent.
 
+## Variants of a factory sound
+
+With Vary above 0 in any kind, a stroke of a factory sound plays a variant of
+it (`pages/live/stroke-variants.ts`): the sound's recipe played once more on
+another chord, at another speed, with another pattern or another touch
+(live-mix, `docs/factory.md`). A variant is a sound like any other to the
+loader and the store: a sample id of its own, a `factory:<sound>~<seed>~<amounts>`
+url, a `sound` render job that brings its recipe, a key made from that recipe.
+
+- **A stroke never waits for one.** The next variant of the brush's sound is
+  rendered ahead, when the brush is picked and again each time a stroke takes
+  the one that was ready. A stroke laid before the next is ready takes a
+  variant the piece already has, or the sound as it is listed.
+- **A piece holds a pool, not one for every stroke.** Eight of one sound at
+  one setting of Vary and 48 in all; past that a new stroke shares the
+  variant fewest strokes play.
+- **Nothing is rendered for a variant no stroke took** beyond the one made
+  ready ahead, and none at all with every kind at 0.
+- **A key change renders each variant in use once more**, as it does the
+  sounds of the piece.
+
+Measured in the built page on a four-core cloud machine (`vary-strokes.mjs`
+beside the shared notes): thirty strokes of three sounds drawn by hand, Vary
+as it comes (chords 10, speed 10, pattern 10, touch 25), gave 24 variants,
+81 MB in the render store (3.4 MB each for sounds of 6 to 16 s) and 32 MB
+more held by the engine. From the press to the stroke standing on the field
+took 12 to 21 ms at the median, as with Vary at 0. Twelve strokes laid by
+`add_strokes` came back after 2.9 s, their audio rendered first. Opened
+again, the piece had every stroke on the variant it had and rendered none
+twice.
+
 ## Memory
 
 A sound loaded on a prediction alone is held on trial: predictions together
