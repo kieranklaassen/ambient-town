@@ -707,6 +707,8 @@ function AddEffect({
       else openFor(device, anchor)
     },
     add: (effect, at) => {
+      // What was being heard off to the side stops: the dropped effect is heard on the session instead.
+      preview?.stop()
       prefs.noteRecent(deviceKey(effect.deviceId))
       if (effect.preset !== undefined) prefs.noteRecent(presetKey(effect.deviceId, effect.preset))
       void add(effect, at)
