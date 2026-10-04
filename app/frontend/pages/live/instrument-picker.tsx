@@ -1048,9 +1048,11 @@ function LoadedBlock({
               'Up and Down move the cursor, Left and Right change column. Return loads what the cursor is on and closes the panel; with Shift held the panel stays open. A letter typed anywhere in the panel goes to the search, and Escape closes it.',
             )}
           >
-            <span className="truncate">
+            <span className="truncate @max-[479px]:hidden">
               Type to search instruments and their presets together. Up and down move, return loads.
             </span>
+            {/* A phone has no room for the sentence beside the action: it keeps the part that is about the action. */}
+            <span className="hidden truncate @max-[479px]:inline">Return loads</span>
           </p>
           <ActionCell
             onClick={() => load(false)}

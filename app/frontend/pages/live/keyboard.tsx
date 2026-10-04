@@ -176,7 +176,8 @@ export default function Keyboard({
             onPointerCancel={() => release(sourceId)}
             onPointerLeave={() => release(sourceId)}
             // A finger held on a key is the note, however it drifts: the chain does not scroll under it.
-            className={`flex touch-none flex-col items-center justify-end rounded-[1px] border border-al-border pb-1 text-[10px] transition-colors select-none disabled:opacity-40 ${plays === sounding ? '' : 'opacity-60'} ${keySizeClass(black, compact, lit)}`}
+            // A key the scale lock moves is held back, and so is every key before audio starts. Under a finger a black key is held back without showing what lies under it (`al-key--black`).
+            className={`al-key flex touch-none flex-col items-center justify-end rounded-[1px] border border-al-border pb-1 text-[10px] transition-colors select-none disabled:opacity-40 ${black ? 'al-key--black' : ''} ${plays === sounding ? '' : 'al-key--moved opacity-60'} ${keySizeClass(black, compact, lit)}`}
             {...infoProps(
               keyboardNoteLabel(lit ? sounding : plays),
               infoText(

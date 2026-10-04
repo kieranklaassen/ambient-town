@@ -202,9 +202,11 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
             : `${
                 current?.kind === 'place'
                   ? 'The lit one is done where its row says.'
-                  : current?.kind === 'command' && current.command.fill !== undefined
-                    ? 'Enter writes the lit one in the field, for its number.'
-                    : 'Enter does the lit one.'
+                  : current?.kind === 'command' && current.command.disabled
+                    ? 'Enter leaves this one alone as things stand.'
+                    : current?.kind === 'command' && current.command.fill !== undefined
+                      ? 'Enter writes the lit one in the field, for its number.'
+                      : 'Enter does the lit one.'
               }${words !== null && held === null ? ` ${askKeys} asks the agent.` : ''}`
         }`
 
@@ -338,7 +340,7 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
                 key={`command-${command.id}`}
                 {...row}
                 aria-disabled={command.disabled || undefined}
-                className={`al-palette__row ${on ? 'al-palette__row--on' : ''} ${command.disabled ? 'al-palette__row--off' : ''}`}
+                className={`al-palette__row ${on ? (command.disabled ? 'al-palette__row--at' : 'al-palette__row--on') : ''} ${command.disabled ? 'al-palette__row--off al-palette__row--none' : ''}`}
                 {...infoProps(
                   command.title,
                   infoText(

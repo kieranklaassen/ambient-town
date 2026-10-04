@@ -23,7 +23,7 @@ export default function KeyControl({ scale, onScaleChange }: KeyControlProps) {
       title={title}
       data-testid="master-key"
     >
-      <span className="flex items-center px-1.5 text-[10px] text-al-muted">Key</span>
+      <span className="flex items-center px-1.5 text-al-muted">Key</span>
       <select
         aria-label="Key of the piece"
         value={scale.root}

@@ -1084,7 +1084,7 @@ export default function PaintToolbar({
             "Piece",
             pieceOpen
               ? "Folds away what belongs to the whole piece, and the field takes the rows again."
-              : "Opens what belongs to the whole piece, under the tools: its length in bars, its vibe, the depth of the field, how strokes age and when the sounds realign.",
+              : "Opens what belongs to the whole piece, under the tools: its length, its vibe, the depth of the field, how strokes age and when the sounds realign.",
           )}
         >
           Piece
