@@ -33,6 +33,16 @@ describe('pick-prefs', () => {
     expect([...createPickPrefs(storage).getSnapshot().starred]).toEqual([presetKey('repeat', 'My echo')])
   })
 
+  it('reads a star on a preset of a plug-in back as the key made for it, colons and spaces in its id and all', () => {
+    const plugin = 'vst3:0123:Far  Room'
+    const prefs = createPickPrefs(memoryStorage({ [STARRED_STORAGE_KEY]: JSON.stringify([`preset:${plugin}:My  hall`]) }))
+    expect(prefs.getSnapshot().starred.has(presetKey(plugin, 'My hall'))).toBe(true)
+    // And one kept today is found again after a reload.
+    const storage = memoryStorage()
+    createPickPrefs(storage).setStarred(presetKey(plugin, 'Big'), true)
+    expect(createPickPrefs(storage).getSnapshot().starred.has(presetKey(plugin, 'Big'))).toBe(true)
+  })
+
   it('stars and unstars, tells its listeners and keeps the stars in storage', () => {
     const storage = memoryStorage()
     const prefs = createPickPrefs(storage)

@@ -26,8 +26,14 @@ export const RECENT_STORAGE_KEY = 'ambient-live.recent'
 /** How many picks Recent remembers. */
 export const RECENT_LIMIT = 24
 
+const PRESET = 'preset:'
+
+// A plug-in's id has colons of its own, so a key read back cannot tell the id
+// from the name. The spaces of both are spelt one way, here and there alike.
+const presetTail = (tail: string) => `${PRESET}${effectPresetName(tail)}`
+
 export const deviceKey = (id: string) => `device:${id}`
-export const presetKey = (deviceId: string, preset: string) => `preset:${deviceId}:${effectPresetName(preset)}`
+export const presetKey = (deviceId: string, preset: string) => presetTail(`${deviceId}:${effectPresetName(preset)}`)
 export const soundKey = (id: string) => `sound:${id}`
 export const chainKey = (id: string) => `chain:${id}`
 export const sampleKey = (id: number, name = '') => (id < 0 ? `sample:local:${name}` : `sample:${id}`)
@@ -35,8 +41,7 @@ export const sampleKey = (id: number, name = '') => (id < 0 ? `sample:local:${na
 /** A key read from storage under the id and the spelling of today. */
 function currentKey(key: string): string {
   const moved = currentPickKey(key)
-  const [kind, deviceId, ...rest] = moved.split(':')
-  return kind === 'preset' && deviceId !== undefined ? presetKey(deviceId, rest.join(':')) : moved
+  return moved.startsWith(PRESET) ? presetTail(moved.slice(PRESET.length)) : moved
 }
 
 function readList(storage: StorageLike | null, key: string): string[] {
