@@ -825,7 +825,7 @@ export default function PatchBrowser<T extends Patch>({
           cellTestId={(key) => `${noun}-jump-${key}`}
         />
       )}
-      {head}
+      {head && <div className="al-browser__list-head shrink-0">{head}</div>}
       {error && (
         <p
           className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-danger"
