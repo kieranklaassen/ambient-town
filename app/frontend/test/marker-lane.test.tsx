@@ -4,11 +4,13 @@
 // marker, a double click plays from it or sets one on the open lane, a drag
 // moves it along the grid, and its name is typed where it stands.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { Arrangement } from '@/pages/live/arrangement'
 import { MarkerCorner, MarkerLane, markerTitle, setMarkerTitle, type TimelineMarkers } from '@/pages/live/marker-lane'
-import type { Marker } from '@/pages/live/markers'
+import { moveMarker, type Marker } from '@/pages/live/markers'
 import { undescribedControls } from './info-coverage'
 import { LOOP_LENGTH_SEC } from '@/pages/live/timeline-model'
 
@@ -181,6 +183,99 @@ describe('the marker lane', () => {
     fireEvent.change(field, { target: { value: 'Intro' } })
     fireEvent.blur(field)
     expect(calls.onRename).toHaveBeenCalledWith('a', 'Intro')
+  })
+})
+
+describe('a marker whose button goes while it is held', () => {
+  /** The lane on an arrangement, with the page's own wiring between them for a move. */
+  function LaneOn({ arrangement }: { arrangement: Arrangement }) {
+    const [list, setList] = useState(arrangement.snapshot.markers)
+    const [calls] = useState(handlers)
+    useEffect(() => arrangement.onChange(() => setList(arrangement.snapshot.markers)), [arrangement])
+    return (
+      <MarkerLane
+        {...calls}
+        list={list}
+        selectedId={null}
+        renamingId={null}
+        atPlayhead={null}
+        onMove={(markerId, sec) =>
+          arrangement.setMarkers(moveMarker(arrangement.snapshot.markers, markerId, sec), 'Move marker')
+        }
+        onMoveStart={() => arrangement.beginGesture()}
+        onMoveEnd={() => arrangement.endGesture()}
+      />
+    )
+  }
+
+  it('ends the move when an undo takes the marker away: what is done after it is not all one undo step', () => {
+    const arrangement = new Arrangement()
+    arrangement.setMarkers([{ id: 'a', sec: 4, name: '' }], 'Set marker')
+    render(<LaneOn arrangement={arrangement} />)
+    const marker = screen.getByTestId('marker-1')
+    fireEvent.pointerDown(marker, { pointerId: 1, button: 0, clientX: x(4) })
+    fireEvent.pointerMove(marker, { pointerId: 1, clientX: x(9) })
+    expect(arrangement.snapshot.markers.map((kept) => kept.sec)).toEqual([9])
+    // With the button still down, one undo takes back the move and the next the marker itself.
+    act(() => void arrangement.undo())
+    expect(arrangement.snapshot.markers.map((kept) => kept.sec)).toEqual([4])
+    act(() => void arrangement.undo())
+    expect(screen.queryByTestId('marker-1')).toBeNull()
+    // The button comes up over the open lane: no marker is there to hear it.
+    fireEvent.pointerUp(screen.getByTestId('marker-lane'), { pointerId: 1, clientX: x(9) })
+    // A marker set, the marker moved and the loop switched off, all from the keys: three steps.
+    const before = arrangement.undoSteps.length
+    act(() => arrangement.setMarkers([{ id: 'b', sec: 2, name: '' }], 'Set marker'))
+    act(() => arrangement.setMarkers([{ id: 'b', sec: 3, name: '' }], 'Move marker'))
+    act(() => arrangement.setLoopEnabled(false))
+    expect(arrangement.undoSteps.length - before).toBe(3)
+  })
+
+  it('ends the move once, and jumps nowhere, when the marker is taken away or its name is typed', () => {
+    for (const gone of [{ list: [LIST[1]] }, { renamingId: 'a' }]) {
+      const { calls, view } = lane()
+      const marker = screen.getByTestId('marker-1')
+      fireEvent.pointerDown(marker, { pointerId: 1, button: 0, clientX: x(4) })
+      fireEvent.pointerMove(marker, { pointerId: 1, clientX: x(9) })
+      expect(calls.onMoveStart).toHaveBeenCalledTimes(1)
+      expect(calls.onMoveEnd).not.toHaveBeenCalled()
+      view.rerender(
+        <MarkerLane list={LIST} selectedId="a" renamingId={null} atPlayhead={null} {...calls} {...gone} />,
+      )
+      expect(calls.onMoveEnd).toHaveBeenCalledTimes(1)
+      // And is over: the lane drawn again ends nothing more.
+      view.rerender(<MarkerLane list={[]} selectedId={null} renamingId={null} atPlayhead={null} {...calls} />)
+      expect(calls.onMoveEnd).toHaveBeenCalledTimes(1)
+      expect(calls.onJump).not.toHaveBeenCalled()
+      view.unmount()
+    }
+  })
+
+  it('ends no move for a marker that was only pressed, nor while the held marker is still there', () => {
+    const { calls, view } = lane()
+    const marker = screen.getByTestId('marker-1')
+    fireEvent.pointerDown(marker, { pointerId: 1, button: 0, clientX: x(4) })
+    view.rerender(<MarkerLane list={[LIST[1]]} selectedId="a" renamingId={null} atPlayhead={null} {...calls} />)
+    expect(calls.onMoveEnd).not.toHaveBeenCalled()
+    view.unmount()
+
+    const moved = lane()
+    const held = screen.getByTestId('marker-1')
+    fireEvent.pointerDown(held, { pointerId: 1, button: 0, clientX: x(4) })
+    fireEvent.pointerMove(held, { pointerId: 1, clientX: x(9) })
+    // The move itself draws the lane again, with the marker at its new place.
+    moved.view.rerender(
+      <MarkerLane
+        list={[{ ...LIST[0], sec: 9 }, LIST[1]]}
+        selectedId="a"
+        renamingId={null}
+        atPlayhead={null}
+        {...moved.calls}
+      />,
+    )
+    expect(moved.calls.onMoveEnd).not.toHaveBeenCalled()
+    fireEvent.pointerUp(held, { pointerId: 1, clientX: x(9) })
+    expect(moved.calls.onMoveEnd).toHaveBeenCalledTimes(1)
   })
 })
 

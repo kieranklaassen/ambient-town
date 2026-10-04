@@ -140,7 +140,9 @@ export default function Keyboard({
       if (action !== null) return
 
       // The letter as the shortcuts read it: by its place on a layout that has no Latin letters.
-      const letter = letterOf(event)
+      // A key that types a sign of its own there (the comma where Dvorak has W) is no letter, and plays nothing.
+      const sign = /^[\x21-\x7e]$/.test(event.key) && !/^[a-z]$/i.test(event.key)
+      const letter = sign ? null : letterOf(event)
       const baseNote = letter === null ? undefined : byKey.get(letter)
       if (baseNote === undefined) return
       press(keySource(event), applyKeyboardOctave(baseNote, octaveOffsetRef.current))

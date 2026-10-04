@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { KeepBuffer, KeepGhost } from '@/audio/keep-buffer'
 import type { LiveEngine } from '@/audio/live-engine'
+import { takeSampleId } from '@/audio/takes'
 import type { Arrangement } from './arrangement'
 import { TAKE_ROWS } from './take-rows'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
@@ -71,6 +72,8 @@ async function keeping({
   let renders = 0
   const commit = vi.fn()
   const onTake = vi.fn()
+  // The numbers the takes have, as the page keeps them: one set, whatever is drawn again.
+  const takeIds = { current: new Set<number>() }
   const hook = renderHook(
     ({ strokes, inputOn, recording }) => {
       renders += 1
@@ -82,7 +85,7 @@ async function keeping({
         inputLatencySec: () => 0,
         inputOn,
         recording,
-        takeIds: { current: new Set<number>() },
+        takeIds,
         takesReady: async () => {},
         nextColour: 3,
         ensureSound: vi.fn(),
@@ -96,11 +99,16 @@ async function keeping({
   await act(async () => {})
   return {
     hook,
-    engine: engine as unknown as { holdKeepInput: ReturnType<typeof vi.fn>; keepInputBuffer: ReturnType<typeof vi.fn> },
+    engine: engine as unknown as {
+      holdKeepInput: ReturnType<typeof vi.fn>
+      keepInputBuffer: ReturnType<typeof vi.fn>
+      adoptSample: ReturnType<typeof vi.fn>
+    },
     buffer,
     inputBuffer,
     commit,
     onTake,
+    takeIds,
     says: (ghosts: readonly KeepGhost[], keeping: number | null = null) => onGhost(ghosts, keeping),
     /** What the live input's own buffer says; throws while it has not been made. */
     inputSays: (ghosts: readonly KeepGhost[], keeping: number | null = null) => {
@@ -312,5 +320,51 @@ describe('everything played', () => {
     expect(buffer.clear).toHaveBeenCalledTimes(1)
     expect(inputBuffer.clear).toHaveBeenCalledTimes(1)
     expect(hook.result.current.sections()).toEqual([])
+  })
+})
+
+describe('the number of a take that Keep could not make', () => {
+  it('goes back when the audio would not load, as a recorded layer\'s does: the next take is the first', async () => {
+    const { hook, engine, onTake, takeIds } = await keeping()
+    engine.adoptSample.mockRejectedValueOnce(new Error('Out of memory'))
+    let outcome: Awaited<ReturnType<typeof hook.result.current.keep>> | undefined
+    await act(async () => {
+      outcome = await hook.result.current.keep()
+    })
+    expect(outcome).toEqual({ kept: false, reason: 'Out of memory' })
+    expect(onTake).not.toHaveBeenCalled()
+    expect([...takeIds.current]).toEqual([])
+    await act(async () => {
+      outcome = await hook.result.current.keep()
+    })
+    expect(outcome?.kept && outcome.takes.map((take) => take.name)).toEqual(['Keys 1'])
+    expect([...takeIds.current]).toEqual([takeSampleId(1)])
+  })
+
+  it('goes back when the session is replaced while the audio loads', async () => {
+    const { hook, engine, onTake, takeIds } = await keeping()
+    engine.adoptSample.mockImplementationOnce(async () => {
+      // New is pressed while the engine reads what was played.
+      hook.result.current.clear()
+      return { durationSec: 0.1, peaks: null, analysis: null }
+    })
+    let outcome: Awaited<ReturnType<typeof hook.result.current.keep>> | undefined
+    await act(async () => {
+      outcome = await hook.result.current.keep()
+    })
+    expect(outcome).toEqual({ kept: false, reason: 'The session was replaced, so nothing was kept.' })
+    expect(onTake).not.toHaveBeenCalled()
+    expect([...takeIds.current]).toEqual([])
+  })
+
+  it('stays with a take that was made, though a later one of the same Keep was not', async () => {
+    const { hook, engine, onTake, takeIds } = await keeping({ source: 'played', inputOn: true })
+    engine.adoptSample.mockResolvedValueOnce({ durationSec: 0.1, peaks: null, analysis: null })
+    engine.adoptSample.mockRejectedValueOnce(new Error('Out of memory'))
+    await act(async () => {
+      await hook.result.current.keep()
+    })
+    expect(onTake).toHaveBeenCalledTimes(1)
+    expect([...takeIds.current]).toEqual([takeSampleId(1)])
   })
 })

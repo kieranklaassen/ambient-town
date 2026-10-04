@@ -278,6 +278,8 @@ export default function MidiControls({
               held.pedal = false
               if (!pedalDown()) onSustainRef.current?.(false)
             }
+            // Nor does a pedal that keeps: it counts as up, so its next press as a pedal is one.
+            if (keeps) held?.keeping.delete(message.controller)
             return
           }
           if (keeps) {

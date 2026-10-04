@@ -10,6 +10,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { linkInputId } from '@/audio/link-receive'
 import type { LiveEngine } from '@/audio/live-engine'
 import { INPUT_SETTINGS_KEY } from '@/pages/live/live-input-settings'
 import { useLiveInput } from '@/pages/live/use-live-input'
@@ -121,6 +122,9 @@ async function openOnA() {
   return { ...browser, ...opened }
 }
 
+/** A Link channel as the input's device: a browser tab has no way in from Link, and refuses it. */
+const LINK = linkInputId({ peerName: 'Live', name: 'Main' })
+
 describe('the input device, picked while the browser is opening another', () => {
   it('is the one that plays in once the browser has answered', async () => {
     const { asked, input, playing, remembered } = await openOnA()
@@ -187,6 +191,20 @@ describe('the input device, picked while the browser is opening another', () => 
     expect(playing()).toBe('b')
     expect(input().capture).toMatchObject({ enabled: true, busy: false, deviceId: 'b' })
   })
+
+  it('is let go of when a Link channel is picked in its place, though the channel is refused', async () => {
+    const { asked, stopped } = browserWithSlowDevices()
+    const { engine, input, playing } = openHook()
+    act(() => input().setDevice('a'))
+    act(() => void input().enable())
+    act(() => input().setDevice(LINK))
+    expect(input().capture).toMatchObject({ enabled: false, kind: 'link' })
+    await asked[0]!.open()
+    // The channel was the newest asking: the device given up for it does not come on behind it.
+    expect(engine.enableLiveInput).not.toHaveBeenCalled()
+    expect(playing()).toBeNull()
+    expect(stopped).toEqual(['a'])
+  })
 })
 
 describe('the input, switched off while the browser is opening it', () => {
@@ -205,6 +223,28 @@ describe('the input, switched off while the browser is opening it', () => {
     expect(engine.enableLiveInput).not.toHaveBeenCalled()
     expect(stopped).toEqual(['a'])
     expect(input().capture).toMatchObject({ enabled: false, busy: false, error: null })
+  })
+
+  it('stays off when a Link channel is then asked for and refused', async () => {
+    const { asked, stopped } = browserWithSlowDevices()
+    const { engine, input, playing } = openHook()
+    act(() => input().setDevice('a'))
+    act(() => void input().enable())
+    // Off again while the browser is still asking; then the channel is picked and the input switched on for it.
+    act(() => input().disable())
+    act(() => input().setDevice(LINK))
+    let on: Promise<boolean> = Promise.resolve(true)
+    act(() => {
+      on = input().enable()
+    })
+    expect(await on).toBe(false)
+    expect(input().capture).toMatchObject({ enabled: false, kind: 'link' })
+    // The browser answers for the device that was switched off.
+    await asked[0]!.open()
+    expect(engine.enableLiveInput).not.toHaveBeenCalled()
+    expect(playing()).toBeNull()
+    expect(stopped).toEqual(['a'])
+    expect(input().capture.enabled).toBe(false)
   })
 
   it('comes on after all when it is switched on again before the browser has answered', async () => {

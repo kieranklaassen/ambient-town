@@ -66,6 +66,31 @@ describe('Keyboard under fingers', () => {
     expect(onNoteOff.mock.calls.map(([note]) => note)).toEqual([48])
   })
 
+  it('plays nothing from a sign that sits where a letter does on another Latin layout', () => {
+    const onNoteOn = vi.fn()
+    const onNoteOff = vi.fn()
+    render(<Keyboard enabled onNoteOn={onNoteOn} onNoteOff={onNoteOff} />)
+    // Dvorak: the comma and the full stop are where QWERTY has W and E.
+    fireEvent.keyDown(window, { key: ',', code: 'KeyW' })
+    fireEvent.keyDown(window, { key: '.', code: 'KeyE' })
+    expect(onNoteOn).not.toHaveBeenCalled()
+  })
+
+  it('does not cut a held note when such a sign comes up beside it', () => {
+    const onNoteOn = vi.fn()
+    const onNoteOff = vi.fn()
+    render(<Keyboard enabled onNoteOn={onNoteOn} onNoteOff={onNoteOff} />)
+    // Colemak: P is where QWERTY has R, and the semicolon where QWERTY has P.
+    fireEvent.keyDown(window, { key: 'p', code: 'KeyR' })
+    fireEvent.keyDown(window, { key: ';', code: 'KeyP' })
+    expect(onNoteOn.mock.calls.map(([note]) => note)).toEqual([63])
+    // The semicolon comes up with P still down: P's note is not cut.
+    fireEvent.keyUp(window, { key: ';', code: 'KeyP' })
+    expect(onNoteOff).not.toHaveBeenCalled()
+    fireEvent.keyUp(window, { key: 'p', code: 'KeyR' })
+    expect(onNoteOff.mock.calls.map(([note]) => note)).toEqual([63])
+  })
+
   it('lets a note go when its key comes up typing something else: a modifier went down while it was held', () => {
     const onNoteOn = vi.fn()
     const onNoteOff = vi.fn()

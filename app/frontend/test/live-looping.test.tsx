@@ -640,6 +640,20 @@ describe('useLiveRecording', () => {
     expect(hook.result.current.fault).toBe('start')
   })
 
+  it('says the loop is not running when Play leaves a piece that does not loop standing at its end', async () => {
+    const { hook, looper, changeTransport } = setup({ transport: 'paused' })
+    // Started at its end the transport ends at once, and the page shows it paused as it was.
+    changeTransport.mockImplementationOnce(() => {})
+    // The recorder starts on a transport that plays, and on no other.
+    looper.start.mockReturnValue(false)
+    await act(() => hook.result.current.start())
+    expect(changeTransport).toHaveBeenCalledWith('playing')
+    expect(hook.result.current.state).toBe('idle')
+    // Nobody stopped it: Record says why nothing was recorded.
+    expect(hook.result.current.error).toBe('Recording could not start: the loop is not running.')
+    expect(hook.result.current.fault).toBe('start')
+  })
+
   it('goes back to idle without a word when the loop is stopped while it waits', async () => {
     const { hook, looper, changeTransport } = setup({ loopStarting: () => true })
     looper.start.mockImplementation(() => {

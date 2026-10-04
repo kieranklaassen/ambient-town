@@ -416,8 +416,9 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
       refusalRef.current = null
       const channel = parseLinkInputId(deviceId)
       if (channel) {
-        // The newest asking is the one that counts: a device asked for meanwhile is not wanted now.
-        askedRef.current = null
+        // The newest asking is the one that counts: a device asked for meanwhile is not wanted now,
+        // and one the browser is still opening is let go of when it answers, as when the input is switched off.
+        askedRef.current = busyRef.current ? 'off' : null
         return enableLink(engine, channel)
       }
       if (busyRef.current) {

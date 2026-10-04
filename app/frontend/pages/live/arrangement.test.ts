@@ -2824,6 +2824,25 @@ describe('the length of the piece', () => {
     expect(arrangement.snapshot.markers).toEqual([])
   })
 
+  it('still gives back what the drag cut after a commit under it that changed nothing', () => {
+    const arrangement = painted(3, 14, 20)
+    arrangement.beginGesture()
+    arrangement.setBars(8)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [14, 2],
+    ])
+    // With the end still held, the strokes are committed exactly as they stand: no edit was made.
+    arrangement.commit([...arrangement.strokes], 'Edit strokes')
+    arrangement.setBars(16)
+    arrangement.endGesture()
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [14, 4],
+      [20, 4],
+    ])
+  })
+
   it('keeps what a drag cut off through a tempo change under it, on its beats', () => {
     const arrangement = painted(3, 14, 20)
     arrangement.setMarkers([{ id: 'm', sec: 24, name: '' }], 'Set marker')

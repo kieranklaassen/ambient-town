@@ -97,6 +97,7 @@ function block(
       onNoteOn={(note, _frequency, gain) => played.push(`on ${note} ${gain.toFixed(2)}`)}
       onNoteOff={(note, gone) => played.push(gone ? `cut ${note}` : `off ${note}`)}
       onSustain={(down) => played.push(down ? 'pedal down' : 'pedal up')}
+      onKeep={() => played.push('keep')}
       storage={options.storage}
       hidePort={options.hidePort}
     />
@@ -226,6 +227,31 @@ describe('a MIDI keyboard', () => {
     send(keys, 0xb0, 64, 127)
     send(keys, 0xb0, 64, 0)
     expect(played).toEqual(['pedal down', 'pedal up'])
+  })
+
+  it('keeps again at the next press of a keep pedal that was a control\'s for a while, taken while it was down', async () => {
+    const keys = port('1', 'Keystation 61')
+    midi([keys])
+    const surface = createLiveControlSurface(() => null, { storage: null })
+    render(block({ surface }))
+    await connect()
+    played.length = 0
+    // The middle pedal goes down: Keep.
+    send(keys, 0xb0, 66, 127)
+    expect(played).toEqual(['keep'])
+    // MIDI Map with a control picked, and the foot comes up: the pedal is that control's.
+    const target = { kind: 'action', id: 'marker.set' } as const
+    act(() => surface.beginLearn(target))
+    send(keys, 0xb0, 66, 0)
+    expect(surface.table).toHaveLength(1)
+    send(keys, 0xb0, 66, 127)
+    send(keys, 0xb0, 66, 0)
+    expect(played).toEqual(['keep'])
+    // The mapping is taken away again: the pedal keeps once more, from its first press.
+    act(() => surface.unmap(target))
+    expect(surface.table).toHaveLength(0)
+    send(keys, 0xb0, 66, 127)
+    expect(played).toEqual(['keep', 'keep'])
   })
 
   it('cuts nothing a keyboard holds when another is plugged in or pulled', async () => {

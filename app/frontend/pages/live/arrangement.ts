@@ -1024,13 +1024,14 @@ export class Arrangement {
    * undo step; inside one, every commit until `endGesture` is the same step.
    */
   commit(next: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
-    this.lengthBase = null
     this.touch(this.strokes, next)
     this.prepare(next)
     // `also` rides in the same step: what an edit changes besides the strokes.
     const score = this.document.score
     const changes = [...arrangementOps(score, next), ...also]
     if (changes.length === 0) return
+    // An edit under a held end of the piece: the next length is cut from the piece as this leaves it.
+    this.lengthBase = null
     // And so does clearing out the strokes that have aged away since the last one.
     const ops = [...changes, ...sweepOps(score, beatsFor(score, next, undefined, tempoOf(score)))]
     const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }

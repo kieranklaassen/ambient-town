@@ -1267,6 +1267,17 @@ export default function Timeline({
     // Only the strokes changing can orphan a hover.
   }, [regions])
 
+  // A stroke taken off the field while it is held (an undo took back its paint,
+  // say) has nothing left for the pointer to be let go of: the drag ends here,
+  // and the edit it began with it.
+  useEffect(() => {
+    const held = clipDrag.strokeId()
+    if (held === null || regions.some((region) => region.id === held)) return
+    handDragRef.current = null
+    clipDrag.cancel()
+    // Only the strokes changing can take it away.
+  }, [regions])
+
   function scrollViewTo(px: number) {
     const view = viewRef.current
     if (!view) return

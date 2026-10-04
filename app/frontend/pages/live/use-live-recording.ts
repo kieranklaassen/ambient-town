@@ -392,6 +392,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
       layersRef.current = new Set()
       // Record runs the loop: from where it is paused, or from the top.
       if (transportRef.current !== 'playing') changeTransport('playing')
+      // At the end of a piece that does not loop the transport ends as it is
+      // started. Nobody stopped it, so Record says why nothing is recorded.
+      if (transportRef.current !== 'playing') {
+        throw new Error('Recording could not start: the loop is not running.')
+      }
       // In a Link session the loop starts a moment after Play: the take starts with it.
       const giveUpAt = performance.now() + LOOP_START_WAIT_MS
       while (!looper.start()) {
