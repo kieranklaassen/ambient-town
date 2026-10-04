@@ -121,14 +121,14 @@ One page with the piece playing (or stopped, with `PERF_REST=1`), each layout an
 | `sketch` | The same drags with the Sketch tool. |
 | `hover` | Moves the pointer over the field and the mixer. |
 | `number_drag` | Drags Length up and down: the number moves under the hand, and Esc puts it back before the hand lets go. |
-| `zoom_wheel` | Ctrl and the wheel over the field: 45 steps in, then 45 out, a step a frame. In the piece of 16 bars the zoom is at its limit after about 19 of them, and the rest do nothing. |
+| `zoom_wheel` | Ctrl and the wheel over the field: 45 steps in, then 45 out, sixty a second by the clock. In the piece of 16 bars that is from 1 to about its limit of 16 and back, every second and a half. |
 | `pinch` | Two fingers on the open field, spread and closed without lifting: in to 16 and back out every second and a half. See below. |
 | `zoom_cells` | Presses + four times and − four times, a press every 400 ms. |
 | `scroll` | Zoomed in to 8 with Follow off, the wheel moves along the loop and back. |
 | `follow` | Zoomed in to 8 with Follow on, nothing is touched: the loop runs past under the playhead. |
 | `mixer_key` | Presses M about twice a second: the mixer shown and put away. |
 
-Each step of the wheel waits for the page to have heard the one before (`zoom_wheel`, `scroll`): a page that is slow gets fewer steps in the watched time, and so does less zooming or scrolling in it than one that is fast. The work of a frame says how each kept up; the figures by the second are then of unlike amounts of work.
+The wheel (`zoom_wheel`, `scroll`) and the fingers (`pinch`) move by the clock, sixty steps a second, whether or not the page has answered the step before: two builds are given the same turns in the same time, and a page that is slow hears of several at its next frame.
 
 ### The pinch
 
