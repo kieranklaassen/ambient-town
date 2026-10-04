@@ -377,8 +377,10 @@ export function cueSoundIds(score: { meta?: Record<string, unknown> }): number[]
     .filter((id) => Number.isSafeInteger(id))
 }
 
+/** Every sound the piece needs to sound: the ones it has a source for, and the ones its cues play. */
 function soundIds(score: Score): number[] {
-  return score.sources.map((source) => Number(source.id)).filter((id) => Number.isSafeInteger(id))
+  const ids = score.sources.map((source) => Number(source.id)).filter((id) => Number.isSafeInteger(id))
+  return [...new Set([...ids, ...cueSoundIds(score)])]
 }
 
 /**

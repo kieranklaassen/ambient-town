@@ -42,7 +42,6 @@ import { adoptSoundFiles, decodeSoundFile } from '@/pages/live/session-audio-fil
 import { readSessionFile } from '@/pages/live/session-file'
 
 import type { PlayedPiece } from './bridge'
-import { cuesWithTheirSounds } from './carried-cues'
 import { memoryShelf } from './shelf'
 import { workerClock } from './worker-clock'
 
@@ -104,9 +103,7 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
     const made = new MadeLibrary(null)
     const moved = await fetchTakes(takesFromFile(file), shelf, file.takes, takesNamedBy(file))
     const brought = await adoptSoundFiles(file, shelf, (audio) => decodeSoundFile(audio, context), moved)
-    // A cue goes with its sound to the take the sound's file became, as the strokes have.
-    const score = cuesWithTheirSounds(file.score, brought.score)
-    const arrangement = new Arrangement(unpackSession({ ...brought, score }, made, brought.moved))
+    const arrangement = new Arrangement(unpackSession(brought, made, brought.moved))
 
     // The engine keeps time from a worker, so a frame nobody sees is not slowed down.
     const clock = workerClock()

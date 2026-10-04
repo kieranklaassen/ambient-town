@@ -141,6 +141,9 @@ Under a finger the Draw and Perform tab is two cells tall.
 - An **export** is the piece as composed. What is being performed is not in
   the file: not a sound that is out, and not where Space or Tone stand.
 - A scene that names a sound the piece no longer has skips it.
+- A cue's sound is saved with the piece as a painted sound's is, whether or
+  not it is also on the field: the recipe of a made sound, the audio of a
+  recorded take, and in a file the audio of a Local or Library sound.
 
 ## Keys and controllers
 

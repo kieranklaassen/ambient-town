@@ -32,9 +32,9 @@ A session file is a zip, written without compression, so any unzip program opens
 | `audio/<uid>.wav` | The audio of one recorded take, 32-bit float, at the rate it was recorded at |
 | `audio/files/<uid>.<extension>` | The audio file of one Local or Library sound, byte for byte as it was: an MP3 stays an MP3 |
 
-`score` is the whole score document: every stroke, each sound's strip and effects, the master and its effects, the instrument with its settings and effects, the key and the chord loop, the tempo, the length, markers, depth, age and seed. `made` has the recipe of each made sound a stroke uses. `takes` says what is known of each recorded take a stroke uses (its name, length, rate, loudness) and which entry has its audio.
+`score` is the whole score document: every stroke, each sound's strip and effects, the master and its effects, the instrument with its settings and effects, the key and the chord loop, the tempo, the length, markers, depth, age and seed, and the scenes and cues it is performed with ([perform.md](perform.md)). `made` has the recipe of each made sound a stroke uses or a cue plays. `takes` says what is known of each recorded take a stroke uses or a cue plays (its name, length, rate, loudness) and which entry has its audio.
 
-`files` has one entry for each **sound from a folder on this computer** (Local) and each **sound uploaded to the Rails app** (Library) that a stroke uses, or that a made sound in use is made from:
+`files` has one entry for each **sound from a folder on this computer** (Local) and each **sound uploaded to the Rails app** (Library) that a stroke uses or a cue plays, or that a made sound in use is made from:
 
 | Field | What it holds |
 | --- | --- |
