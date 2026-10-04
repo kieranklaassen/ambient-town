@@ -261,6 +261,23 @@ describe('reading a session file', () => {
     expect((await readSessionFile(direct)).name).toBe('Outer')
   })
 
+  it('reads a session a Mac zipped, past the hidden file the Mac puts beside it', async () => {
+    const session = await packSessionFile({ name: 'Rain study', score: { tracks: [] }, made: [], takes: [] }, new Map())
+    // What Compress in the Finder makes of `Rain study.ambient`: the file, and a hidden one of its name that holds no session.
+    const zipped = new Uint8Array(
+      await zipFiles([
+        { name: 'Rain study.ambient', bytes: session },
+        { name: '__MACOSX/._Rain study.ambient', bytes: Uint8Array.from([0, 5, 22, 7, 0, 2, 0, 0]) },
+      ]).arrayBuffer(),
+    )
+    expect(await readSessionFile(zipped)).toMatchObject({ name: 'Rain study', score: { tracks: [] } })
+    // The hidden one alone is no session.
+    const hidden = new Uint8Array(
+      await zipFiles([{ name: '__MACOSX/._Rain study.ambient', bytes: Uint8Array.from([0, 5, 22, 7]) }]).arrayBuffer(),
+    )
+    await expect(readSessionFile(hidden)).rejects.toThrow(/^This file is not an Ambient Town session\./)
+  })
+
   it('gives back each carried audio file by its uid, with what the file says of it', async () => {
     const files = [
       { sampleId: -1, uid: 'aa11', name: 'drums/kick.mp3', type: 'audio/mpeg', bytes: MP3 },

@@ -102,6 +102,12 @@ export interface NewerSave {
 
 /** What a session that has never been saved is called, in the file it is first saved to. */
 const UNTITLED = 'Untitled'
+/** What a save says when the session it was asked of has left the field before it could be read. */
+const LEFT_BEFORE_SAVING = 'The session was not saved: another took its place on the field first.'
+/** What a newer save that was coming by itself is refused with, when the session here has been changed meanwhile. */
+const CHANGED_BEFORE_OPENING = 'The session here was changed before the newer save could take its place.'
+/** What an open says when another session has taken the field since it was asked for. */
+const LEFT_BEFORE_OPENING = 'The session was not opened: another took its place on the field first.'
 /** No sound is silent: one list, so that saying so again changes nothing. */
 const NO_SILENT_SOUNDS: readonly SilentSound[] = []
 /** What the person is told of the sounds that could not be read. */
@@ -477,6 +483,9 @@ export function useSavedSessions({
       const field = fieldRef.current
       const saving = asking('saving', async () => {
         await beforeSaveRef.current?.()
+        // Another session took the field while that was waited for: what would be read now is not
+        // the one this save was asked of, and would go over it.
+        if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
         // Read together: edits made while the requests are out are not in it.
         const mark = arrangement.editMark
         const serialized = arrangement.serialize()
@@ -511,8 +520,10 @@ export function useSavedSessions({
   )
 
   const open = useCallback(
-    async (id: number) => {
+    // `lost` is asked just before the field is taken, by an open nobody pressed for: true leaves the field alone.
+    async (id: number, lost?: () => boolean) => {
       const target = requireServer()
+      const field = fieldRef.current
       return asking('opening', async () => {
         const saved = await target.open(id)
         if (!isReadableSession(saved)) {
@@ -533,6 +544,10 @@ export function useSavedSessions({
           host.decode,
           moved,
         )
+        // Another session took the field while this one was fetched: the later one stays, with what was done on it.
+        // Asked before its made sounds are taken into the library: one that is not opened leaves none there.
+        if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_OPENING)
+        if (lost?.()) throw new Error(CHANGED_BEFORE_OPENING)
         const score = unpackSession({ ...saved, ...brought }, made, brought.moved)
         swapRef.current(score)
         fieldRef.current += 1
@@ -664,13 +679,15 @@ export function useSavedSessions({
     async ({ as = false, account: toAccount = false }: { as?: boolean; account?: boolean } = {}): Promise<SessionFile | null> => {
       const target = requireFiles()
       const current = linkRef.current
+      const field = fieldRef.current
       return asking('saving', async () => {
         await beforeSaveRef.current?.()
+        // Another session took the field while that was waited for: it is not the one whose file this is.
+        if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
         // Read together: edits made while the file is written are not in it.
         const mark = arrangement.editMark
         const serialized = arrangement.serialize()
         const name = current?.name ?? UNTITLED
-        const field = fieldRef.current
         const carried = await carriedForFile(serialized, current?.file ?? null)
         const bytes = await fileBytes(serialized, name, carried.read)
         const written = await target.save({ path: as ? null : (current?.file ?? null), name, bytes })
@@ -706,6 +723,7 @@ export function useSavedSessions({
       // The dialog is the person's for as long as they like: nothing is held until there is a file to read.
       const picked = await requireFiles().open(path)
       if (!picked) return null
+      const field = fieldRef.current
       return asking('opening', async () => {
         const file = await readSessionFile(picked.bytes)
         if (!isReadableSession(file)) {
@@ -716,6 +734,9 @@ export function useSavedSessions({
         // The audio files it carries are kept here as takes, and its strokes of those sounds go to them.
         const decode = soundFilesRef.current?.decode ?? browserSoundFiles.decode
         const brought = await adoptSoundFiles(file, takesRef.current, decode, moved)
+        // Another session took the field while the file was read: the later one stays, and none of
+        // this one's made sounds are taken into the library.
+        if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_OPENING)
         const score = unpackSession(brought, made, brought.moved)
         swapRef.current(score)
         fieldRef.current += 1
@@ -752,10 +773,10 @@ export function useSavedSessions({
    * came, so the two are in step again.
    */
   const pull = useCallback(
-    async (id: number, onto: SessionLink | null = null) => {
+    async (id: number, onto: SessionLink | null = null, lost?: () => boolean) => {
       const before = linkRef.current
       const kept = onto ?? (before?.id === id ? before : null)
-      const opened = await open(id)
+      const opened = await open(id, lost)
       if (!kept || kept.file === null || !files) return
       const { file } = kept
       // Still on its file, which has yet to be given what was opened: should
@@ -826,14 +847,17 @@ export function useSavedSessions({
         return 'newer'
       }
       try {
-        await pull(theirs.id)
+        // Nothing here would be lost as this is decided. A change made while the save is on its way would be.
+        await pull(theirs.id, null, () => linkRef.current?.edited === true)
         return 'pulled'
       } catch {
-        // It is on the field and its file could not be written: the session shows as changed, and Save writes it.
         const now = linkRef.current
-        if (now?.id === theirs.id && now.revision !== null && now.revision >= theirs.revision) return 'pulled'
-        // It could not take the field's place right now: the person is asked instead.
-        setNewer({ theirs, mine })
+        // Another session has the field by now: which save of this one stays is not asked of it.
+        if (!now || now.id !== theirs.id) return null
+        // It is on the field and its file could not be written: the session shows as changed, and Save writes it.
+        if (now.revision !== null && now.revision >= theirs.revision) return 'pulled'
+        // It could not take the field's place right now, or the session here has changed since: the person is asked instead.
+        setNewer({ theirs, mine: now.edited || now.behind })
         return 'newer'
       }
     },

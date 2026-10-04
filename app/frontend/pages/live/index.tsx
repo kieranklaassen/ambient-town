@@ -2304,10 +2304,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const kept = proposals.answer(ids, 'kept', by)
       if (kept.length === 0) return
       for (const { stroke } of kept) ensureSound(stroke.sampleId, stroke.name, stroke.url)
-      arrangement.commit(
-        [...arrangement.strokes, ...kept.map((proposal) => proposal.stroke)],
-        kept.length === 1 ? 'Keep proposed stroke' : 'Keep proposed strokes',
+      // Keeping a ghost lays its stroke: it takes a variant as any stroke laid here does, with the ones kept before it counted.
+      const laid = kept.reduce<SampleRegion[]>(
+        (strokes, proposal) => [...strokes, varied(proposal.stroke, strokes)],
+        [...arrangement.strokes],
       )
+      arrangement.commit(laid, kept.length === 1 ? 'Keep proposed stroke' : 'Keep proposed strokes')
     },
     [arrangement, ensureSound, proposals],
   )
@@ -2328,7 +2330,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     (sketchId: string, stroke: SampleRegion) => {
       if (sketches.take([sketchId]).length === 0) return
       ensureSound(stroke.sampleId, stroke.name, stroke.url)
-      arrangement.commit([...arrangement.strokes, stroke], 'Fill sketch')
+      arrangement.commit([...arrangement.strokes, varied(stroke)], 'Fill sketch')
       setSelectedId(stroke.id)
     },
     [arrangement, ensureSound, sketches],

@@ -157,6 +157,37 @@ describe('saving', () => {
     assert.deepEqual(readdirSync(documents), ['Rain.ambient'])
   })
 
+  it('writes a file whose name is as long as a disk takes', async () => {
+    const files = make()
+    // 255 bytes with the extension: no name beside it can be longer.
+    const name = 'a'.repeat(255 - '.ambient'.length)
+    answer = join(documents, `${name}.ambient`)
+    const written = await files.save({ path: null, name, bytes: BYTES })
+    assert.deepEqual(written, { path: join(documents, `${name}.ambient`), name })
+    assert.deepEqual(new Uint8Array(readFileSync(written.path)), BYTES)
+    assert.deepEqual(readdirSync(documents), [`${name}.ambient`])
+  })
+
+  it('writes two saves of one file that are out together, each whole', async () => {
+    const files = make()
+    answer = join(documents, 'Rain.ambient')
+    const { path } = await files.save({ path: null, name: 'Rain', bytes: BYTES })
+    const long = new Uint8Array(3_000_000).fill(1)
+    const short = new Uint8Array(1_000_000).fill(2)
+    const written = await Promise.all([
+      files.save({ path, name: 'Rain', bytes: long }),
+      files.save({ path, name: 'Rain', bytes: short }),
+    ])
+    assert.deepEqual(written, [
+      { path, name: 'Rain' },
+      { path, name: 'Rain' },
+    ])
+    // The file is one of the two, and not some of each.
+    const kept = readFileSync(path)
+    assert.ok(kept.equals(long) || kept.equals(short), `the file holds ${kept.length} bytes of neither save`)
+    assert.deepEqual(readdirSync(documents), ['Rain.ambient'])
+  })
+
   it('refuses a save with nothing in it', async () => {
     assert.deepEqual(await make().save({ path: null, name: 'Rain' }), { error: 'There was nothing to write.' })
     assert.deepEqual(await make().save(), { error: 'There was nothing to write.' })
