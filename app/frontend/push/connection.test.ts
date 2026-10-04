@@ -94,6 +94,25 @@ describe('connecting a Push', () => {
     expect(push.pad(0, 0).color).not.toBe(0)
   })
 
+  it('is lit when it is let go of and connected again while it is still being opened', async () => {
+    const { connection, push } = await rig()
+    // Connected once before, so its ports are found at once.
+    await connection.connect()
+    await connection.disconnect()
+    const first = connection.connect()
+    expect(connection.status().midi).toBe('connecting')
+    await connection.disconnect()
+    // Connected again before the first opening has ended: that one still has its device to close, on the same ports.
+    const second = connection.connect()
+    expect(connection.status().midi).toBe('connecting')
+    await first
+    await second
+    expect(connection.status()).toMatchObject({ midi: 'on', model: 3, error: null })
+    // The device answered this connection, and what it lit is still lit.
+    expect(push.pad(0, 0).color).not.toBe(0)
+    expect(push.button('play').color).not.toBe(0)
+  })
+
   it('does not take up the ports that are still there while the cable is coming out', async () => {
     const { connection, push, asked } = await rig()
     await connection.connect()
@@ -251,6 +270,24 @@ describe('the display', () => {
     tick()
     await settle()
     expect(push.frames).toBe(0)
+  })
+
+  it('is on, and drawn, when it is switched off and on again while it is still being taken', async () => {
+    const { connection, push, tick } = await rig()
+    await connection.connect()
+    const first = connection.connectScreen(true)
+    await connection.disconnectScreen()
+    // On again before the first taking has ended: that one still has the device to let go of.
+    const second = connection.connectScreen(true)
+    expect(connection.status().screen).toBe('connecting')
+    await first
+    await second
+    expect(connection.status()).toMatchObject({ screen: 'on', screenError: null })
+    // It is the display's still: a frame goes to it.
+    tick()
+    await settle()
+    expect(connection.status()).toMatchObject({ screen: 'on', screenError: null })
+    expect(push.frames).toBe(1)
   })
 
   it('says who holds it when Live does', async () => {
