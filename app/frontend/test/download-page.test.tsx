@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
+//
+// The page the Mac app is downloaded from.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page.
+
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // The page's title goes through Inertia, which is not running here.
 vi.mock('@inertiajs/react', () => ({ Head: () => null }))
 
-import Download, { fileSize, publishedOn, type DesktopBuild } from './show'
+import Download, { fileSize, publishedOn, type DesktopBuild } from '@/pages/download/show'
 
 afterEach(cleanup)
 

@@ -201,11 +201,16 @@ describe('PerformanceMeter', () => {
   it('opens a panel in the themed shell with the load, the devices and the memory', () => {
     const { meter } = setup(MEASURED)
     expect(screen.queryByTestId('performance-panel')).toBeNull()
+    expect(meter.className).not.toContain('al-cell--on')
+    expect(meter.querySelectorAll('.text-al-dim')).toHaveLength(2)
     fireEvent.click(meter)
     const panel = screen.getByTestId('performance-panel')
     // In the shell, not in the header, which clips what hangs out of it.
     expect(panel.parentElement).toBe(screen.getByTestId('shell'))
     expect(meter.getAttribute('aria-expanded')).toBe('true')
+    // Lit as every cell of a bar is while its panel is open, and its two names in the cell's ink on that tint.
+    expect(meter.className).toContain('al-cell--on')
+    expect(meter.querySelector('.text-al-dim')).toBeNull()
 
     expect(rowText('performance-load')).toBe('Load12 %')
     expect(rowText('performance-dropouts')).toBe('Dropouts0')
