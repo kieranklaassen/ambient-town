@@ -17,6 +17,19 @@ describe('pick-search', () => {
     expect(matchRanges('Tape Echo', 'glass')).toEqual([])
   })
 
+  it('marks the letters that were found in a name whose lower case is longer than the name', () => {
+    // The dotted capital I is two characters in lower case: what follows it is still found where it stands.
+    const name = 'İlk pad'
+    expect(matchRanges(name, 'pad').map(([start, end]) => name.slice(start, end))).toEqual(['pad'])
+    expect(matchRanges('İİ low hum', 'low hum')).toEqual([
+      [3, 6],
+      [7, 10],
+    ])
+    // The letter itself is found whole, typed as it is written or as a plain i.
+    expect(matchRanges(name, 'İlk')).toEqual([[0, 3]])
+    expect(matchRanges(name, 'i')).toEqual([[0, 1]])
+  })
+
   it('ranks a name that starts with the word over one that holds it, over a match elsewhere', () => {
     expect(searchScore({ name: 'Glass pad' }, 'glass')).toBe(0)
     expect(searchScore({ name: 'Slow glass' }, 'glass')).toBe(1)
