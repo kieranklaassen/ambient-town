@@ -64,9 +64,9 @@ The app is no page of the site: it has no cookie and no forgery token. It signs 
 | `GET /device` | With the token: who it is signed in as; 401 once it has ended |
 | `DELETE /device` | Ends the token's session |
 | `GET /arrangements`, `GET /arrangements/:id` | As for the page; each has `revision` |
-| `PATCH /arrangements/:id` | With `revision`: goes in only over that one. When another save went in since, `409 { error, current }` with what is there now. `files` names the audio files it carries, each of which has to be in the account; a save without `files` leaves none |
+| `PATCH /arrangements/:id` | With `revision`: goes in only over that one. When another save went in since, `409 { error, current }` with what is there now. `files` names the audio files it carries, each of which has to be in the account; a save without `files` leaves none. A save carries its `score`: a request without one is refused (422) and changes nothing |
 | `GET /sound_files` | The uids of the audio files the account has |
-| `POST /sound_files` | `uid`, `audio`: keeps the file as it is; 200 when the account has it already |
+| `POST /sound_files` | `uid`, `audio`: keeps the file as it is; 200 when the account has it already; 507 when the server's disk would not take it, and it is then not in the account |
 | `GET /sound_files/:uid` | The file as it was uploaded |
 
 A request with a token needs no forgery token: a header no other site can add for the person is the device's own. A cookie without the page's forgery token is refused as before. The count is `lock_version` on `arrangements`; a save that changes nothing leaves it where it was.

@@ -115,13 +115,14 @@ export function useAccountKey({ served, server, signedIn }: UseAccountKeyOptions
   // Counts the asks: an answer that comes back after a later one was asked is stale.
   const asks = useRef(0)
 
-  // Served again (a sign-in, a sign-out): the props are the newer word.
+  // Served again (a sign-in, a sign-out): the props are the newer word. And what the server
+  // answered one person is not the next one's, should the page not be served again in between.
   useEffect(() => {
     asks.current += 1
     setAnswered(null)
     setBusy(false)
     setNote(null)
-  }, [served])
+  }, [served, signedIn])
 
   const ask = useCallback((request: () => Promise<ServedAgent>): Promise<boolean> => {
     const mine = ++asks.current

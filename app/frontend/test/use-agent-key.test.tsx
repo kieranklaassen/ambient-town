@@ -153,8 +153,24 @@ describe('useAgentKey', () => {
     expect(result.current.server?.available).toBe(true)
   })
 
+  it('does not show the next person what the last one’s account kept, while the server is asked about theirs', async () => {
+    const { agent, key, answers } = shell(FOUND)
+    answers.set('account', { ...FOUND, account: { kept: true, hint: '…0009' } })
+    const { result, rerender } = renderHook(({ signedIn }) => useAgentKey(() => agent, signedIn), {
+      initialProps: { signedIn: true },
+    })
+    await waitFor(() => expect(result.current.key?.status?.account).toEqual({ kept: true, hint: '…0009' }))
+
+    rerender({ signedIn: false })
+    // Someone else signs in, and their account's server takes its time to say what it keeps.
+    key.mockImplementation(() => new Promise(() => {}))
+    rerender({ signedIn: true })
+    expect(key).toHaveBeenLastCalledWith('account')
+    expect(result.current.key?.status?.account ?? null).toBeNull()
+  })
+
   it('leaves the line of the last press alone when the account could not be asked', async () => {
-    const { agent, answers } = shell()
+    const { agent, key, answers } = shell()
     answers.set('clipboard', { ...NONE, refused: 'nothing' })
     answers.set('account', { ...NONE, account: null, accountFailed: 'ambient.town could not be reached.' })
     const { result, rerender } = renderHook(({ signedIn }) => useAgentKey(() => agent, signedIn), {
@@ -167,6 +183,8 @@ describe('useAgentKey', () => {
 
     rerender({ signedIn: true })
     await waitFor(() => expect(result.current.key?.busy).toBe(false))
+    // The account was asked, and could not be: the line would be as it was had nobody asked at all.
+    expect(key).toHaveBeenLastCalledWith('account')
     expect(result.current.key?.note).toBe(said)
   })
 

@@ -2965,3 +2965,135 @@ describe('the info view, with files', () => {
     expect(said('open-session-file')).toMatch(/^Opens a session from a \.ambient file/)
   })
 })
+
+describe('another session takes the field while a save is out', () => {
+  const PLACE = '/music/Rain study.ambient'
+  const OTHER = '/music/Dusk.ambient'
+
+  it('leaves a new session started meanwhile saved nowhere, and the saved one as it was saved', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    // The person starts a new session while the request is out.
+    const save = server.save.bind(server)
+    vi.spyOn(server, 'save').mockImplementationOnce(async (draft) => {
+      page.sessions.startNew()
+      return save(draft)
+    })
+
+    await act(async () => void (await page.sessions.save('Rain study')))
+    expect(strokesOf(kept.get(1)!.score)).toEqual(['a'])
+    // The field is the new session: it is not the one that was just saved.
+    expect(page.sessions.current).toBeNull()
+    expect(readSessionLink(page.storage)).toBeNull()
+
+    // What is painted on it does not go over the saved session at the next Save.
+    act(() => page.arrangement.commit([stroke('new')], 'Paint'))
+    expect((await refusal(() => page.sessions.save())).message).toBe('Give the session a name to save it under.')
+    expect(strokesOf(kept.get(1)!.score)).toEqual(['a'])
+  })
+
+  it('leaves a session opened meanwhile as the one it is', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('one')], 'Paint')
+    await act(async () => void (await page.sessions.save('One')))
+    page.arrangement.commit([stroke('one'), stroke('two')], 'Paint')
+    await act(async () => void (await page.sessions.save('Two', { copy: true })))
+    act(() => page.arrangement.commit([stroke('one'), stroke('two'), stroke('three')], 'Paint'))
+
+    // An agent opens the other session while the save of this one is out.
+    const save = server.save.bind(server)
+    vi.spyOn(server, 'save').mockImplementationOnce(async (draft) => {
+      await page.sessions.open(1)
+      return save(draft)
+    })
+    await act(async () => void (await page.sessions.save()))
+    expect(strokesOf(kept.get(2)!.score)).toEqual(['one', 'two', 'three'])
+    expect(page.arrangement.strokes.map((each) => each.id)).toEqual(['one'])
+    expect(page.sessions.current).toMatchObject({ id: 1, name: 'One', edited: false })
+  })
+
+  it('leaves a file opened meanwhile on its own file, and out of the account', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true })
+    await settle()
+    // Another session, in a file of its own.
+    act(() => page.arrangement.commit([stroke('dusk')], 'Paint'))
+    disk.pick(OTHER)
+    await act(async () => void (await page.sessions.saveFile()))
+    // The one this is about: on a file and in the account.
+    act(() => page.sessions.startNew())
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile({ account: true })))
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE })
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    // The other file is opened while the account is being given this save.
+    const save = account.server.save.bind(account.server)
+    vi.spyOn(account.server, 'save').mockImplementationOnce(async (draft) => {
+      await page.sessions.openFile(OTHER)
+      return save(draft)
+    })
+    await act(async () => void (await page.sessions.saveFile()))
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'b'])
+    expect(page.arrangement.strokes.map((each) => each.id)).toEqual(['dusk'])
+    expect(page.sessions.current).toMatchObject({ id: null, file: OTHER, name: 'Dusk', edited: false })
+  })
+
+  it('leaves a new session started while a newer save is written to the file on no file', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true })
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile({ account: true })))
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false })
+    // Saved from another machine meanwhile.
+    const other = new Arrangement()
+    other.commit([stroke('a'), stroke('elsewhere')], 'Paint')
+    await account.server.save({ id: 1, revision: 0, name: 'Rain study', ...packSession(other.serialize(), new MadeLibrary()) })
+
+    // The newer save is opened by itself, and a new session is started while its file is being written.
+    const write = disk.files.save.bind(disk.files)
+    vi.spyOn(disk.files, 'save').mockImplementationOnce(async (request) => {
+      page.sessions.startNew()
+      return write(request)
+    })
+    await act(async () => void (await page.sessions.sync({ pull: true })))
+    expect(strokesOf((await readSessionFile(disk.kept.get(PLACE)!)).score)).toEqual(['a', 'elsewhere'])
+    expect(page.arrangement.strokes).toEqual([])
+    expect(page.sessions.current).toBeNull()
+  })
+})
+
+describe('Save, pressed again before the first save has landed', () => {
+  it('saves over the first save, and asks nothing about a newer save', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    let second: Promise<unknown> = Promise.resolve()
+    const save = server.save.bind(server)
+    vi.spyOn(server, 'save').mockImplementationOnce(async (draft) => {
+      // Mod+S again while the request is out.
+      second = page.sessions.save()
+      // What the server answers with after the second press has had its turn.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return save(draft)
+    })
+    await act(async () => {
+      await page.sessions.save()
+      await second
+    })
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(strokesOf(kept.get(1)!.score)).toEqual(['a', 'b'])
+    expect(page.sessions.current).toMatchObject({ id: 1, edited: false })
+  })
+})

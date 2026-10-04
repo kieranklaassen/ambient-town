@@ -292,6 +292,34 @@ describe('when who is signed in changes', () => {
     assert.equal(accountKey.status(), null)
   })
 
+  it('does not give the next person’s account a key that was sent while the last one was signed in', async () => {
+    let release
+    rails.state.hold = new Promise((done) => {
+      release = done
+    })
+    const looking = accountKey.look()
+    while (!rails.state.asked.some(({ method, path }) => method === 'GET' && path === '/agent/key')) {
+      await new Promise((done) => setImmediate(done))
+    }
+    rails.state.hold = null
+    // Pressed while the first question is still out, so it waits its turn.
+    const sending = accountKey.send()
+    const forgetting = accountKey.forget()
+    await account.signOut()
+    await account.signIn(OTHER_EMAIL, PASSWORD)
+    release()
+    await looking
+    const changed = { account: null, accountFailed: 'Who is signed in changed before the account was asked. Nothing was sent or changed there.' }
+    assert.deepEqual(await sending, changed)
+    assert.deepEqual(await forgetting, changed)
+    // The other account was sent nothing, and nothing of it was asked.
+    assert.equal(rails.state.keys.has(OTHER_EMAIL), false)
+    assert.deepEqual(askedAboutKey(), ['POST /agent/key', 'GET /agent/key'])
+    assert.equal(accountKey.status(), null)
+    // Asked now, it is about who is signed in now.
+    assert.deepEqual(await accountKey.look(), { account: { kept: false, hint: null } })
+  })
+
   it('is signed out here, and knows nothing, when the server says the sign-in has ended', async () => {
     rails.state.tokens.clear()
     assert.deepEqual(await accountKey.look(), { account: null, accountFailed: SIGN_IN })

@@ -150,6 +150,24 @@ describe('useAccountKey', () => {
     expect(result.current.key).toBeNull()
     expect(result.current.agent).toBe(signedOut)
   })
+
+  it('does not show the next person the key the last one gave, where the page was not served again in between', async () => {
+    const { result, rerender } = renderHook(
+      ({ signedIn }) => useAccountKey({ served: NONE, server: server(), signedIn }),
+      { initialProps: { signedIn: true } },
+    )
+    await act(async () => {
+      await result.current.key!.keep(KEY)
+    })
+    expect(result.current.key?.status).toEqual({ source: 'account', hint: '…0005' })
+
+    // Signed out, and the page could not be served again (the network was down); then someone else signs in.
+    rerender({ signedIn: false })
+    expect(result.current.key).toBeNull()
+    rerender({ signedIn: true })
+    expect(result.current.key?.status).toEqual({ source: null, hint: null })
+    expect(result.current.agent).toBe(NONE)
+  })
 })
 
 describe('railsAccountKeyServer', () => {

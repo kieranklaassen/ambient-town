@@ -116,7 +116,11 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent, 
     if (signedIn && looked) void act('account', true)
   }, [act, looked, signedIn])
 
-  // What the account kept is nobody's to see once they have signed out.
+  // What the account kept is nobody's to see once they have signed out, nor the next
+  // person's to be shown as theirs while the server is asked about their own.
+  useEffect(() => {
+    if (!signedIn) setStatus((held) => (held?.account ? { ...held, account: null } : held))
+  }, [signedIn])
   const status = useMemo(
     () => (shellStatus && !signedIn && shellStatus.account ? { ...shellStatus, account: null } : shellStatus),
     [shellStatus, signedIn],

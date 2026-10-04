@@ -58,38 +58,65 @@ export function useTakes(named: readonly number[] = []) {
   const idsRef = useRef(new Set<number>())
   // What is known of each take besides what the list shows: its uid, its rate.
   const summariesRef = useRef(new Map<number, TakeSummary>())
+  // The audio of the takes the store would not keep: held here until the page closes.
+  const unkeptRef = useRef(new Map<number, PlanarAudio>())
+  // The takes deleted here: a read of the store that was out when one went does not list it again.
+  const deletedRef = useRef(new Set<number>())
 
   const store = useCallback((): Promise<TakeStore> => {
     storeRef.current ??= openTakeStore()
     return storeRef.current
   }, [])
 
+  /** Reads the stored takes into what this tab knows of them: their numbers, and what the list shows. */
+  const read = useCallback(
+    (): Promise<void> =>
+      store()
+        .then(async (opened) => {
+          const listed = (await opened.list()).filter((take) => !deletedRef.current.has(take.id))
+          for (const take of listed) {
+            idsRef.current.add(take.id)
+            // A take recorded while the list was being read is already here.
+            if (!summariesRef.current.has(take.id)) summariesRef.current.set(take.id, take)
+          }
+          if (!opened.persistent) setPersistent(false)
+          setTakes((previous) => {
+            const fresh = new Set(previous.map((take) => take.id))
+            return [...listed.filter((take) => !fresh.has(take.id)).map(takeItem), ...previous]
+          })
+        })
+        .catch(() => {
+          // An unreadable store lists nothing; takes recorded now still play.
+          setPersistent(false)
+        }),
+    [store],
+  )
+
   /** Resolves once the stored takes are known, so the next take's number is safe to pick. */
   const ready = useCallback((): Promise<void> => {
-    listedRef.current ??= store()
-      .then(async (opened) => {
-        const listed = await opened.list()
-        for (const take of listed) {
-          idsRef.current.add(take.id)
-          // A take recorded while the list was being read is already here.
-          if (!summariesRef.current.has(take.id)) summariesRef.current.set(take.id, take)
-        }
-        setPersistent(opened.persistent)
-        setTakes((previous) => {
-          const fresh = new Set(previous.map((take) => take.id))
-          return [...listed.filter((take) => !fresh.has(take.id)).map(takeItem), ...previous]
-        })
-      })
-      .catch(() => {
-        // An unreadable store lists nothing; takes recorded now still play.
-        setPersistent(false)
-      })
+    listedRef.current ??= read()
     return listedRef.current
-  }, [store])
+  }, [read])
 
   useEffect(() => {
     void ready()
   }, [ready])
+
+  // Back at this tab: another tab of this browser keeps its takes in the same
+  // store, and one recorded there meanwhile has its number. Read again, so the
+  // next take here gets another and is not written over that one.
+  useEffect(() => {
+    const look = () => {
+      if (document.visibilityState === 'hidden') return
+      listedRef.current = (listedRef.current ?? Promise.resolve()).then(read)
+    }
+    window.addEventListener('focus', look)
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      window.removeEventListener('focus', look)
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [read])
 
   // A take that is named here is in use even with nothing behind it (a session
   // opened without its audio, a made sound whose take is gone). The store does
@@ -100,7 +127,7 @@ export function useTakes(named: readonly number[] = []) {
   }, [named])
 
   const audio = useCallback(
-    async (id: number): Promise<PlanarAudio | null> => (await store()).audio(id),
+    async (id: number): Promise<PlanarAudio | null> => unkeptRef.current.get(id) ?? (await store()).audio(id),
     [store],
   )
 
@@ -116,7 +143,10 @@ export function useTakes(named: readonly number[] = []) {
       try {
         await (await store()).put(summary, take)
       } catch {
-        // Out of room, or storage went away: the take plays until the page closes.
+        // Out of room, or storage went away: the take plays until the page closes,
+        // and a session saved meanwhile still has its audio. Not one that was
+        // deleted while the store was being asked.
+        if (summariesRef.current.has(summary.id)) unkeptRef.current.set(summary.id, take)
         setPersistent(false)
       }
     },
@@ -127,6 +157,8 @@ export function useTakes(named: readonly number[] = []) {
     async (id: number): Promise<void> => {
       setTakes((previous) => previous.filter((item) => item.id !== id))
       summariesRef.current.delete(id)
+      unkeptRef.current.delete(id)
+      deletedRef.current.add(id)
       try {
         await (await store()).delete(id)
       } catch {

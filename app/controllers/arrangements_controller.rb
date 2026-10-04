@@ -3,6 +3,7 @@ class ArrangementsController < ApplicationController
 
   MAX_BODY_SIZE = 32.megabytes
   CHANGED_ELSEWHERE = "This session was saved from somewhere else since it was opened here."
+  NAME_TAKEN = "Name is already the name of a saved session"
 
   wrap_parameters false
   before_action :reject_oversized_body, only: %i[ create update ]
@@ -25,12 +26,12 @@ class ArrangementsController < ApplicationController
   # A save that names the revision it started from goes in only over that
   # one: when another device has saved since, it is answered with what is
   # there now, and the person picks. A save that names none goes in as it
-  # always did.
+  # always did. A revision too large to be a count was never this session's.
   def update
     @arrangement.assign_attributes(arrangement_params)
     @arrangement.lock_version = started_from if started_from
     save @arrangement, :ok
-  rescue ActiveRecord::StaleObjectError
+  rescue ActiveRecord::StaleObjectError, ActiveModel::RangeError
     render json: { error: CHANGED_ELSEWHERE, current: Current.user.arrangements.summaries.find(@arrangement.id).summary }, status: :conflict
   end
 
@@ -50,14 +51,19 @@ class ArrangementsController < ApplicationController
       else
         render_error arrangement.errors.full_messages.to_sentence, :unprocessable_entity
       end
+    rescue ActiveRecord::RecordNotUnique
+      # Another save took the name after this one looked for it: the table's index refused this one.
+      render_error NAME_TAKEN, :unprocessable_entity
     end
 
     # Read as sent: params would drop the nulls from lists inside the score.
     # A save that says nothing of audio files has none: one from an app that
     # does not know of them must not leave another save's behind, to be taken
-    # for the files of sounds that happen to have the same numbers.
+    # for the files of sounds that happen to have the same numbers. A save is
+    # its score: a request without one is refused, where it would have left
+    # the session's score in place with the audio files taken from it.
     def arrangement_params
-      sent.slice("name", "score", "made", "takes").merge("files" => sent.fetch("files", []))
+      sent.slice("name", "made", "takes").merge("score" => sent["score"], "files" => sent.fetch("files", []))
     end
 
     # The revision the device last saw of this session, when it says.

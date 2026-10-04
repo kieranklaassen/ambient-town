@@ -18,6 +18,7 @@ import { kindOf } from './agent-key.mjs'
 
 const NO_ACCOUNT = 'The app has no account to keep an API key with.'
 const NO_KEY = 'The app has no API key to send.'
+const NOT_THEIRS = 'Who is signed in changed before the account was asked. Nothing was sent or changed there.'
 
 /** The API key the signed-in account keeps on its server, as far as the shell has asked. */
 export class AccountKey {
@@ -51,12 +52,16 @@ export class AccountKey {
   /**
    * `ask`, then `{ account }`, what is known after it, with why it came to
    * nothing in `accountFailed` when it did. One at a time, in the order
-   * asked: what is known is then what the server said last.
+   * asked: what is known is then what the server said last. It is asked for
+   * whoever is signed in when it is asked: one that waited its turn while
+   * someone signed out or in is not sent at all, so a key never goes to the
+   * account of the next person.
    */
   #ask(ask) {
     if (!this.#account) return Promise.resolve({ account: null, accountFailed: NO_ACCOUNT })
+    const cleared = this.#cleared
     const asking = this.#turn.then(async () => {
-      const cleared = this.#cleared
+      if (cleared !== this.#cleared) return { account: this.#known, accountFailed: NOT_THEIRS }
       const answer = await ask(this.#account)
       if (typeof answer.error === 'string') {
         // The server no longer knows the sign-in, so nobody is signed in here either.
