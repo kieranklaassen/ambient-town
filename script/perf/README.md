@@ -18,13 +18,16 @@ node script/perf/profile.mjs         # the main thread's script time by function
 | `modes.mjs` | The main thread and the frames in each way the app can be laid out and under each thing a hand does to it. Prints one JSON object with a set of figures for each. |
 | `load.mjs` | The page opened from nothing several times, and what it holds in memory over one long visit. Prints one JSON object. |
 | `profile.mjs` | Where the main thread's script time goes, function by function. Prints text. |
+| `samples.mjs` | The Samples list with every pack in it: the wheel down it, to its end and back, and a search typed with every row drawn. Prints one JSON object. |
+| `bare-frames.mjs` | A check, not a figure: no frame zoomed in is left without its ruler marks or a stroke undrawn. |
+| `zoom-place.mjs` | A check: a zoom keeps the place it is made at. |
 | `gestures.mjs` | The gestures: what `modes.mjs` watches and `profile.mjs` can do while it profiles. |
 | `watch.mjs` | Watches a page for some seconds: Chromium's trace of it, React's commits and the frames. Also waits for the sounds to be ready and for the loop to come round. |
 | `trace.mjs` | Reads the trace: the audio thread's blocks, the main thread's tasks and the work of each frame. |
 | `rig.mjs` | Serves the build and opens it in the browser. |
 | `piece.mjs` | The piece. |
 
-The first four are run. The others are what those are made of, and read nothing from the environment but what `rig.mjs` does.
+The first seven are run. The others are what those are made of, and read nothing from the environment but what `rig.mjs` does.
 
 ## What they are told
 
@@ -177,6 +180,21 @@ Two lists of the main thread's functions over `PERF_SECONDS`, each in millisecon
 npx vite build -c vite.standalone.config.ts --minify false --outDir /tmp/dist-named
 PERF_DIST=/tmp/dist-named PERF_GESTURE=zoom_wheel node script/perf/profile.mjs
 ```
+
+## What samples.mjs reads
+
+The Samples list holds every pack's sounds, 2,000 of them, and is not a window onto its rows: it opens with the first 200 and draws more as the view nears them, so at its end every row is in the page. On a new piece, stopped, once the sounds are ready:
+
+| Key | What it is |
+| --- | --- |
+| `as_opened` | The rows and the elements in the list as it opens. |
+| `wheel_down` | The wheel down the list, 40 px a step and sixty a second, for `PERF_SECONDS` (5): the frames and the page's thread while rows are drawn ahead of it, and how many rows there are after. |
+| `to_the_end` | The wheel to the end of the list, a pane at a time: how many steps and how long, and the rows and elements then. |
+| `wheel_up_every_row_drawn` | The wheel back up with every row in the page. |
+| `at_rest_every_row_drawn` | The page left alone with every row in it: what a long list costs when nothing is done to it. |
+| `search_drone`, `search_pad` | A word typed a letter every 200 ms with every row drawn, and taken out again: for each letter, the browser's own count of the time from the key to the paint that shows it, to 8 ms. The first letter takes the most away. |
+
+Here the wheel reads 60 frames a second going down and with every row drawn, none of them over 33 ms, and a letter 24 to 130 ms.
 
 ## bare-frames.mjs
 
