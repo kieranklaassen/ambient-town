@@ -1,53 +1,79 @@
-// Bars, on the bar above the ruler ahead of Depth: how long the piece is, and
-// ×2 to duplicate the loop. The same length is the brace along the top of the
-// ruler, whose end drags (`timeline.tsx`); this is where it is typed.
+// Length, on the bar above the ruler ahead of Depth: how long the piece is,
+// in seconds, and ×2 to duplicate the loop. The same length is the brace
+// along the top of the ruler, whose end drags (`timeline.tsx`); this is where
+// it is typed.
+//
+// The piece is whole bars at its tempo underneath (`audio/tempo.ts`), so a
+// length asked for in seconds takes the nearest one there is, and the field
+// then shows the length the piece really has.
 
 import { useState } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { MAX_BARS, MIN_BARS, barsLabel, clampBars } from '@/audio/tempo'
+import { DEFAULT_BPM, MAX_BARS, clampBars } from '@/audio/tempo'
 
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
+import { barSecAt, barsForSeconds, pieceSec, pieceSecRange, secondsFigure, secondsShort, secondsWords, typedSeconds } from './time-text'
 import { LENGTH_SHIFT_STEP } from './use-length-drag'
 
-/** Pixels of a drag on the Bars field for one bar: slow enough to land on a length. */
-const BARS_DRAG_PX = 6
+/** Pixels of a drag on the Length field for one step: slow enough to land on a length. */
+const LENGTH_DRAG_PX = 6
+/** The most figures a length is typed with: "1535.5", "25:36.5". */
+const LENGTH_TYPED_MOST = 7
+/** The most figures the field makes room for. Past it a typed one scrolls: the row it is on has no more to give. */
+const LENGTH_SHOWN_MOST = 5
+/** From here up the field says whole seconds: a tenth of one is nothing on a piece this long. */
+const LENGTH_WHOLE_FROM_SEC = 100
 
-/** What the Bars field says when hovered. */
-export function barsTitle(bars: number): string {
-  return `The piece is ${barsLabel(bars)} long, ${MIN_BARS} to ${MAX_BARS}. Type a length and press Return, drag it up or down, or step it with the arrow keys. Shorter cuts the piece off at the new end; longer adds empty bars`
+/** The length as the field says it: "32", "39.2", "122". */
+export function lengthFigure(sec: number): string {
+  return sec >= LENGTH_WHOLE_FROM_SEC ? String(Math.round(sec)) : secondsFigure(sec)
+}
+
+/** What the Length field says when hovered. */
+export function lengthTitle(bars: number, bpm: number = DEFAULT_BPM): string {
+  const { min, max } = pieceSecRange(bpm)
+  return `The piece is ${secondsWords(pieceSec(bars, bpm))} long, ${secondsFigure(min)} to ${secondsFigure(max)}. Type a length in seconds and press Return, drag it up or down, or step it with the arrow keys. It takes the nearest length in steps of ${secondsShort(barSecAt(bpm))}. Shorter cuts the piece off at the new end; longer adds empty room`
 }
 
 /** What ×2 says when hovered, with why it is held when it is. */
-export function doubleTitle(bars: number): string {
+export function doubleTitle(bars: number, bpm: number = DEFAULT_BPM): string {
   if (bars * 2 > MAX_BARS) {
-    return `Duplicate the loop: held, because twice ${barsLabel(bars)} is past the ${MAX_BARS} a piece can be`
+    return `Duplicate the loop: held, because twice ${secondsWords(pieceSec(bars, bpm))} is past the ${secondsFigure(pieceSecRange(bpm).max)} a piece can be`
   }
-  return `Duplicate the loop: ${barsLabel(bars * 2)}, with everything painted again in the second half (${shortcutLabel('loop.duplicate')})`
+  return `Duplicate the loop: ${secondsWords(pieceSec(bars * 2, bpm))}, with everything painted again in the second half (${shortcutLabel('loop.duplicate')})`
 }
 
 interface LengthFieldProps {
   bars: number
+  /** The piece's tempo: what a bar comes to in seconds. Left out, the tempo of a new piece. */
+  bpm?: number
   onChange: (bars: number) => void
   /** Double the piece, with its strokes painted again in the second half. */
   onDuplicate: () => void
 }
 
-/** How long the piece is, typed in bars, and the button that doubles it. */
-export default function LengthField({ bars, onChange, onDuplicate }: LengthFieldProps) {
+/** How long the piece is, typed in seconds, and the button that doubles it. */
+export default function LengthField({ bars, bpm = DEFAULT_BPM, onChange, onDuplicate }: LengthFieldProps) {
   // What is being typed. A length is only set when it is finished: "3" on the
-  // way to "32" would cut the piece off at bar 3.
+  // way to "32" would cut the piece off at three seconds.
   const [draft, setDraft] = useState<string | null>(null)
-  const shown = draft ?? String(bars)
+  const sec = pieceSec(bars, bpm)
+  const step = barSecAt(bpm)
+  const range = pieceSecRange(bpm)
+  const shown = draft ?? lengthFigure(sec)
   const full = bars * 2 > MAX_BARS
 
   function commit() {
     // Emptied and left, the field shows the length again: nothing was asked for.
-    const typed = draft === null || draft === '' ? Number.NaN : Number(draft)
+    const typed = draft === null ? Number.NaN : typedSeconds(draft)
     setDraft(null)
-    if (Number.isFinite(typed) && clampBars(typed) !== bars) onChange(clampBars(typed))
+    if (!Number.isFinite(typed)) return
+    // The nearest length the piece can take; the field then shows that one.
+    const next = barsForSeconds(typed, bpm)
+    if (next !== bars) onChange(next)
   }
 
   return (
@@ -58,28 +84,31 @@ export default function LengthField({ bars, onChange, onDuplicate }: LengthField
     >
       <label
         className="flex items-center pl-1"
-        title={barsTitle(bars)}
+        title={lengthTitle(bars, bpm)}
         {...infoProps(
-          'Bars',
+          'Length',
           infoText(
-            `How long the piece is: ${barsLabel(bars)} now, ${MIN_BARS} to ${MAX_BARS}. The loop, the ruler and an export all run to that end, and the brace along the top of the ruler shows it.`,
-            'Longer adds empty bars to paint in. Shorter takes away the strokes and markers that start past the new end and cuts a stroke that runs over it; one undo brings them back.',
-            `Type a length and press Return, or step it with the arrow keys (Shift for ${LENGTH_SHIFT_STEP} bars).`,
+            `How long the piece is: ${secondsWords(sec)} now, ${secondsFigure(range.min)} to ${secondsFigure(range.max)}. The loop, the ruler and an export all run to that end, and the brace along the top of the ruler shows it.`,
+            'Longer adds empty room to paint in. Shorter takes away the strokes and markers that start past the new end and cuts a stroke that runs over it; one undo brings them back.',
+            `Type a length in seconds (or as 1:30) and press Return: the piece takes the nearest length it can, in steps of ${secondsShort(step)}, and the field shows it. The arrow keys step it by ${secondsShort(step)} (Shift for ${secondsShort(step * LENGTH_SHIFT_STEP)}).`,
             'Drag it up or down and the piece takes the length where you let go: Shift makes the drag finer, and Esc puts the number back.',
           ),
         )}
       >
-        <span className="pr-1 whitespace-nowrap">Bars</span>
+        <span className="whitespace-nowrap">Length</span>
         <input
           type="text"
-          inputMode="numeric"
+          inputMode="decimal"
           // Dragged as a number field is: the length is set where the drag ends, as a typed one is on Return.
           data-number-drag=""
-          min={MIN_BARS}
-          max={MAX_BARS}
-          data-drag-px={BARS_DRAG_PX}
+          min={range.min}
+          max={range.max}
+          // A step of the piece's length is seldom a round number of seconds: the drag writes it as the field does.
+          data-drag-step={step}
+          data-drag-decimals={sec >= LENGTH_WHOLE_FROM_SEC ? 0 : 1}
+          data-drag-px={LENGTH_DRAG_PX}
           value={shown}
-          onChange={(event) => setDraft(event.target.value.replace(/[^0-9]/g, '').slice(0, 3))}
+          onChange={(event) => setDraft(event.target.value.replace(/[^0-9.:]/g, '').slice(0, LENGTH_TYPED_MOST))}
           onBlur={commit}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
@@ -91,32 +120,34 @@ export default function LengthField({ bars, onChange, onDuplicate }: LengthField
               queueMicrotask(() => field.blur())
             } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
               event.preventDefault()
-              const step = (event.shiftKey ? LENGTH_SHIFT_STEP : 1) * (event.key === 'ArrowUp' ? 1 : -1)
-              const next = clampBars(bars + step)
+              const steps = (event.shiftKey ? LENGTH_SHIFT_STEP : 1) * (event.key === 'ArrowUp' ? 1 : -1)
+              const next = clampBars(bars + steps)
               setDraft(null)
               if (next !== bars) onChange(next)
             }
           }}
-          aria-label="Bars"
+          aria-label="Length in seconds"
           className="al-field px-1 text-right font-mono text-[10px] tabular-nums text-al-control-value"
-          // As wide as what it says, and never narrower than two figures.
-          style={{ width: `calc(${Math.max(2, shown.length)}ch + 8px)` }}
-          data-testid="length-bars"
+          // As wide as what it says, from two figures to the most there is room for.
+          style={{ width: `calc(${Math.min(LENGTH_SHOWN_MOST, Math.max(2, shown.length))}ch + 8px)` }}
+          data-testid="length-field"
+          data-bars={bars}
         />
+        <span className="pr-0.5 font-mono text-[10px] text-al-dim">s</span>
       </label>
       <button
         type="button"
         onClick={onDuplicate}
         disabled={full}
-        className="al-cell w-6 border-r-0 font-mono text-[10px] disabled:opacity-45"
+        className="al-cell w-5 border-r-0 font-mono text-[10px] disabled:opacity-45"
         aria-label="Duplicate the loop"
-        title={doubleTitle(bars)}
+        title={doubleTitle(bars, bpm)}
         data-testid="length-double"
         {...infoProps(
           'Duplicate the loop',
           infoText(
-            `Makes the piece twice as long, ${barsLabel(Math.min(MAX_BARS, bars * 2))}, and paints everything again in the second half as it stands in the first: Duplicate Time in Ableton Live. Markers stay where they are. One undo step.`,
-            full && `Held now: a piece can be ${MAX_BARS} bars at most.`,
+            `Makes the piece twice as long, ${secondsWords(pieceSec(Math.min(MAX_BARS, bars * 2), bpm))}, and paints everything again in the second half as it stands in the first: Duplicate Time in Ableton Live. Markers stay where they are. One undo step.`,
+            full && `Held now: a piece can be ${secondsWords(range.max)} at most.`,
             keyLine('loop.duplicate'),
             `${shortcutLabel('stroke.duplicate')} does the same while no stroke is selected.`,
           ),

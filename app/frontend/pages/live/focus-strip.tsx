@@ -409,7 +409,7 @@ export default function FocusStrip({
           data-testid="hand-scatter"
           {...infoProps(
             'Scatter',
-            'Throws the hand onto the field: each of its sounds lands as a few strokes, placed by lot. The drone lies long at the back, the pad and the texture across some bars, the hit and the phrase near the front, more than once and not on every pass. Nothing lands on a stroke that is there, and the loop starts if it was stopped. Pressed again straight away, the same strokes are thrown another way; after anything else, a press adds to what is there. One undo takes a throw back.',
+            'Throws the hand onto the field: each of its sounds lands as a few strokes, placed by lot. The drone lies long at the back, the pad and the texture across a stretch of it, the hit and the phrase near the front, more than once and not on every pass. Nothing lands on a stroke that is there, and the loop starts if it was stopped. Pressed again straight away, the same strokes are thrown another way; after anything else, a press adds to what is there. One undo takes a throw back.',
           )}
         >
           Scatter

@@ -69,41 +69,89 @@ export function zoomLabel(zoom: number): string {
   return `${Number.isInteger(zoom) ? zoom : zoom.toFixed(1)}×`
 }
 
-/** Labels on the ruler are never nearer each other than this, in px. */
-const RULER_LABEL_PX = 36
-
 /**
- * Beats between the ruler's labels, so they stay about a thumb apart at any
- * zoom and any length: half a bar, a bar, two bars, and in a long piece seen
- * whole four, eight, sixteen bars and on.
+ * The round times the ruler's labels step by, in seconds, each with the step
+ * of the shorter marks between them. The labels stand at times, not at bars:
+ * at a tempo where a bar is 2.449 s the ruler still reads 0:00, 0:05, 0:10.
+ * Under a second the steps are for a short piece zoomed far in, where a whole
+ * second is wider than the pane.
  */
-export function rulerStepBeats(pxPerBeat: number): number {
-  if (pxPerBeat >= 36) return 2
-  if (pxPerBeat >= 18) return 4
-  let step = 8
-  while (pxPerBeat > 0 && step * pxPerBeat < RULER_LABEL_PX) step *= 2
-  return step
+const RULER_STEPS: readonly (readonly [stepSec: number, minorSec: number])[] = [
+  [0.01, 0.005],
+  [0.02, 0.01],
+  [0.05, 0.01],
+  [0.1, 0.05],
+  [0.2, 0.1],
+  [0.5, 0.1],
+  [1, 0.5],
+  [2, 1],
+  [5, 1],
+  [10, 5],
+  [15, 5],
+  [30, 10],
+  [60, 15],
+  [120, 30],
+  [300, 60],
+]
+
+/** How the ruler is marked at a zoom: the time between its labels, between the shorter marks, and the decimals a label needs. */
+export interface RulerScale {
+  stepSec: number
+  minorSec: number
+  /** Decimals of a second the labels are written with, so two labels never read the same. */
+  decimals: number
 }
 
-/** Lines of the field's grid are never nearer each other than this, in px. */
-const GRID_COLUMN_PX = 8
-
-/**
- * Beats in one column of the field's grid: two (a second, at 120 bpm), and
- * twice that again for as long as the lines would run together, in a long
- * piece seen whole.
- */
-export function gridColumnBeats(pxPerBeat: number): number {
-  let beats = 2
-  while (pxPerBeat > 0 && beats * pxPerBeat < GRID_COLUMN_PX) beats *= 2
-  return beats
+function decimalsOf(stepSec: number): number {
+  return stepSec >= 1 ? 0 : stepSec >= 0.1 ? 1 : 2
 }
 
-/** What the ruler says at a beat, as Ableton Live counts: the bar from 1, and the beat in it when it is not the first. */
-export function barLabel(beat: number, beatsPerBar = 4): string {
-  const bar = Math.floor(beat / beatsPerBar) + 1
-  const within = beat - (bar - 1) * beatsPerBar
-  return within === 0 ? String(bar) : `${bar}.${within + 1}`
+/**
+ * Labels on the ruler are never nearer each other than this, in px. Whole
+ * seconds have room for the longest label there is ("25:30") and a gap after
+ * it. Parts of a second are kept further apart, so the ruler reads in whole
+ * seconds until a second is some two hundred px wide and the zoom needs more.
+ */
+export function rulerLabelPx(decimals: number): number {
+  return decimals === 0 ? 44 : 96
+}
+
+/**
+ * The ruler's marks for a timeline drawn `pxPerSec` wide a second: the
+ * shortest round step whose labels have room. A piece longer than the ladder
+ * reaches, seen whole in a narrow pane, goes on in doublings of its last step.
+ */
+export function rulerScale(pxPerSec: number): RulerScale {
+  const scaleOf = ([stepSec, minorSec]: readonly [number, number]): RulerScale => ({
+    stepSec,
+    minorSec,
+    decimals: decimalsOf(stepSec),
+  })
+  // Before the pane is measured: seconds, two apart.
+  if (!(pxPerSec > 0)) return scaleOf([2, 1])
+  for (const step of RULER_STEPS) {
+    if (step[0] * pxPerSec >= rulerLabelPx(decimalsOf(step[0]))) return scaleOf(step)
+  }
+  let stepSec = RULER_STEPS[RULER_STEPS.length - 1][0] * 2
+  while (stepSec * pxPerSec < rulerLabelPx(0)) stepSec *= 2
+  return { stepSec, minorSec: stepSec / 2, decimals: 0 }
+}
+
+/**
+ * The times the ruler labels in a piece `loopSec` long, from 0: every step
+ * that is before the end. With `fromSec` and `toSec` only those in that
+ * stretch, for a piece zoomed so far in that it has thousands.
+ */
+export function rulerMarks(scale: RulerScale, loopSec: number, fromSec = 0, toSec = Infinity): number[] {
+  const { stepSec } = scale
+  if (!(stepSec > 0) || !(loopSec > 0)) return []
+  const first = Math.max(0, Math.ceil(fromSec / stepSec - 1e-9))
+  // The end of the piece is the brace's post, not a mark.
+  const last = Math.ceil(Math.min(loopSec, toSec) / stepSec - 1e-9) - 1
+  const marks: number[] = []
+  // Counted in steps and written to a thousandth: no dust from adding a step up.
+  for (let index = first; index <= last; index++) marks.push(Math.round(index * stepSec * 1000) / 1000)
+  return marks
 }
 
 export interface ViewExtent {

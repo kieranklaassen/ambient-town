@@ -1,10 +1,11 @@
 import { useMemo, useRef } from 'react'
 
 import { REALIGN_CHOICES, REALIGN_LABELS, type Realign } from '@/audio/realign'
+import { MAX_BPM, MIN_BPM, bpmLabel, clampBpm } from '@/audio/tempo'
 import { VIBES } from '@/audio/vibes'
 
 import type { ShortcutAction } from './keymap'
-import { shortcutCommands, type PaletteCommand } from './palette'
+import { shortcutCommands, type PaletteCommand, type TypedAnswer } from './palette'
 import { SCHEMES, type Scheme } from './scheme-switch'
 import { AGE_ROWS, type AgeRows } from './stroke-age'
 import { MAX_STROKE_ROWS } from './timeline-model'
@@ -29,6 +30,9 @@ export interface PaletteActions {
   onDeal: () => void
   onScatter: () => void
   onNewInHand: () => void
+  /** The piece's tempo, in beats a minute, and what sets it: the tempo has no control on the page, so Find is where a person sets it. */
+  bpm: number
+  onTempo: (bpm: number) => void
   /** The loop is on: played through once there is nothing to come round to, and Realign is locked. */
   loopEnabled: boolean
   /** A stroke is selected: muting, reversing, copying and cutting are about it. */
@@ -40,6 +44,50 @@ export interface PaletteActions {
 /** The shortcuts that do nothing without a stroke selected. */
 const NEEDS_STROKE: ReadonlySet<string> = new Set(['stroke.mute', 'stroke.reverse', 'stroke.copy', 'stroke.cut'])
 
+/** What is typed after the tempo's name for Find to write it there: Enter on its row puts this in the field. */
+export const TEMPO_TYPED = 'tempo '
+
+/**
+ * The tempo typed into Find: "tempo 96", "96 bpm", "bpm 96", "tempo 98.5".
+ * The number, `bare` for the name alone ("tempo", "bpm"), or null for
+ * anything else.
+ */
+export function typedTempo(query: string): number | 'bare' | null {
+  const typed = query.trim().toLowerCase().replace(/\s+/g, ' ')
+  if (typed === 'tempo' || typed === 'bpm') return 'bare'
+  const figure = '(\\d+(?:\\.\\d*)?)'
+  const found =
+    new RegExp(`^(?:tempo|bpm) ?(?:to |= ?)?${figure} ?(?:bpm)?$`).exec(typed) ??
+    new RegExp(`^${figure} ?(?:bpm|tempo)$`).exec(typed)
+  return found ? Number(found[1]) : null
+}
+
+/**
+ * What the tempo's row says for what is typed. The name alone says the tempo
+ * and how to set it; with a number in range the row sets it; with one out of
+ * range it says the range and does nothing.
+ */
+export function tempoAnswer(query: string, bpm: number, set: (bpm: number) => void): TypedAnswer | null {
+  const typed = typedTempo(query)
+  if (typed === null) return null
+  if (typed === 'bare') {
+    return {
+      title: `Tempo: ${bpmLabel(bpm)} bpm. Type a number after it, ${MIN_BPM} to ${MAX_BPM}, to set it`,
+      fill: TEMPO_TYPED,
+      run: () => {},
+    }
+  }
+  if (typed < MIN_BPM || typed > MAX_BPM) {
+    return {
+      title: `The tempo goes from ${MIN_BPM} to ${MAX_BPM} bpm: ${bpmLabel(typed)} is ${typed < MIN_BPM ? 'under' : 'over'} it`,
+      disabled: true,
+      run: () => {},
+    }
+  }
+  const next = clampBpm(typed)
+  return { title: `Set the tempo to ${bpmLabel(next)} bpm`, run: () => set(next) }
+}
+
 /**
  * The commands of Find (`command-palette.tsx`): the shortcuts, then the
  * settings that are a choice among a few, each as a row of its own. The list
@@ -49,7 +97,7 @@ const NEEDS_STROKE: ReadonlySet<string> = new Set(['stroke.mute', 'stroke.revers
 export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   const latest = useRef(actions)
   latest.current = actions
-  const { loopEnabled, strokeSelected, agentBusy } = actions
+  const { loopEnabled, strokeSelected, agentBusy, bpm } = actions
 
   return useMemo(() => {
     const now = () => latest.current
@@ -64,6 +112,16 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         words: 'colors',
         run: () => now().onScheme(scheme),
       })),
+      {
+        // The tempo's only place: its row says it, and "tempo 96" typed in the field sets it.
+        id: 'tempo.set',
+        title: `Tempo: ${bpmLabel(bpm)} bpm`,
+        group: 'Piece',
+        words: 'bpm speed slower faster set beats minute',
+        fill: TEMPO_TYPED,
+        typed: (query: string) => tempoAnswer(query, bpm, (next) => now().onTempo(next)),
+        run: () => {},
+      },
       ...VIBES.map((vibe) => ({
         id: `vibe.${vibe.id}`,
         title: `Vibe: ${vibe.name.toLowerCase()}`,
@@ -174,5 +232,5 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
       },
     ]
     return [...shortcuts, ...settings]
-  }, [loopEnabled, strokeSelected, agentBusy])
+  }, [loopEnabled, strokeSelected, agentBusy, bpm])
 }

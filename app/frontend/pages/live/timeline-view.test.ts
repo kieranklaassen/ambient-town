@@ -15,8 +15,9 @@ import {
   heldInPane,
   readStoredFollow,
   readStoredZoom,
-  barLabel,
-  rulerStepBeats,
+  rulerLabelPx,
+  rulerMarks,
+  rulerScale,
   scrollForAnchor,
   stepZoom,
   storeFollow,
@@ -26,7 +27,6 @@ import {
   wheelZoom,
   zoomAnchor,
   zoomLabel,
-  gridColumnBeats,
   zoomMax,
 } from './timeline-view'
 
@@ -105,15 +105,57 @@ describe('zoom', () => {
     expect(zoomLabel(2.75)).toBe('2.8×')
   })
 
-  it('labels the ruler more finely the further in it is: two bars, a bar, half a bar', () => {
-    expect(rulerStepBeats(10)).toBe(8)
-    expect(rulerStepBeats(20)).toBe(4)
-    expect(rulerStepBeats(40)).toBe(2)
+  it('labels the ruler at round times, more finely the further in it is', () => {
+    // 32 seconds in a 1000 px pane: a label every two seconds, a shorter mark on each second between.
+    expect(rulerScale(1000 / 32)).toEqual({ stepSec: 2, minorSec: 1, decimals: 0 })
+    expect(rulerScale(2000 / 32)).toEqual({ stepSec: 1, minorSec: 0.5, decimals: 0 })
+    expect(rulerScale(500 / 32)).toEqual({ stepSec: 5, minorSec: 1, decimals: 0 })
+    expect(rulerScale(250 / 32)).toEqual({ stepSec: 10, minorSec: 5, decimals: 0 })
+    // Four times in a second is 125 px wide, and the labels are still whole seconds, with a mark on the half.
+    expect(rulerScale(4000 / 32)).toEqual({ stepSec: 1, minorSec: 0.5, decimals: 0 })
+    // Eight times in a second is 250 px wide: halves, written with one decimal.
+    expect(rulerScale(8000 / 32)).toEqual({ stepSec: 0.5, minorSec: 0.1, decimals: 1 })
+    expect(rulerScale(16000 / 32)).toEqual({ stepSec: 0.2, minorSec: 0.1, decimals: 1 })
+    // One bar at the fastest tempo, sixteen times in: hundredths.
+    expect(rulerScale(16000)).toEqual({ stepSec: 0.01, minorSec: 0.005, decimals: 2 })
+    expect([0, 1, 2].map(rulerLabelPx)).toEqual([44, 96, 96])
   })
 
-  it('counts the ruler in bars from 1, as Ableton Live does', () => {
-    expect([0, 4, 8, 60].map((beat) => barLabel(beat))).toEqual(['1', '2', '3', '16'])
-    expect([2, 6, 61].map((beat) => barLabel(beat))).toEqual(['1.3', '2.3', '16.2'])
+  it('steps down a ladder of round times and never puts two labels nearer than a label is wide', () => {
+    const steps = new Set<number>()
+    for (let pxPerSec = 0.05; pxPerSec < 50000; pxPerSec *= 1.07) {
+      const scale = rulerScale(pxPerSec)
+      steps.add(scale.stepSec)
+      expect(scale.stepSec * pxPerSec).toBeGreaterThanOrEqual(rulerLabelPx(scale.decimals))
+      // The shorter marks divide the step evenly and are far enough apart to be told apart.
+      expect(Number.isInteger(Math.round((scale.stepSec / scale.minorSec) * 1e6) / 1e6)).toBe(true)
+      expect(scale.minorSec * pxPerSec).toBeGreaterThanOrEqual(8)
+    }
+    expect([...steps].sort((a, b) => a - b)).toEqual([
+      0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200,
+    ])
+    // Before the pane is measured: seconds, two apart.
+    expect(rulerScale(0)).toEqual({ stepSec: 2, minorSec: 1, decimals: 0 })
+  })
+
+  it('marks round times whatever the tempo, up to the end of the piece and not on it', () => {
+    const scale = rulerScale(1000 / 32)
+    expect(rulerMarks(scale, 32)).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30])
+    // Twenty bars at 98 bpm are 48.98 s, a bar 2.449 s: the marks are still on round seconds.
+    const odd = rulerScale(1000 / 48.98)
+    expect(odd.stepSec).toBe(5)
+    expect(rulerMarks(odd, 48.98)).toEqual([0, 5, 10, 15, 20, 25, 30, 35, 40, 45])
+    // Tenths add up without dust.
+    expect(rulerMarks({ stepSec: 0.1, minorSec: 0.05, decimals: 1 }, 0.75)).toEqual([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7])
+    expect(rulerMarks(scale, 0)).toEqual([])
+  })
+
+  it('marks only a stretch of a long piece when it is asked for one', () => {
+    const scale = { stepSec: 5, minorSec: 1, decimals: 0 }
+    expect(rulerMarks(scale, 1536, 100, 121)).toEqual([100, 105, 110, 115, 120])
+    expect(rulerMarks(scale, 1536, -50, 11)).toEqual([0, 5, 10])
+    expect(rulerMarks(scale, 1536, 1520, 5000)).toEqual([1520, 1525, 1530, 1535])
+    expect(rulerMarks(scale, 1536, 2000, 3000)).toEqual([])
   })
 })
 
@@ -282,23 +324,15 @@ describe('a piece longer or shorter than sixteen bars', () => {
     expect(clampZoom(40)).toBe(16)
   })
 
-  it('keeps the ruler\'s labels apart however many bars are in the pane', () => {
-    // 256 bars in a 1000 px pane are about 1 px a beat: a label every 16 bars, not 128 of them on top of each other.
-    const pxPerBeat = 1000 / (256 * 4)
-    const step = rulerStepBeats(pxPerBeat)
-    expect(step).toBe(64)
-    expect(step * pxPerBeat).toBeGreaterThanOrEqual(36)
-    expect(rulerStepBeats(1000 / (64 * 4))).toBe(16)
-    // Sixteen bars seen whole are labelled as they were.
-    expect(rulerStepBeats(1000 / 64)).toBe(8)
-    expect(rulerStepBeats(0)).toBe(8)
-  })
-
-  it('keeps the grid\'s lines apart too: two beats a column until they would run together', () => {
-    expect(gridColumnBeats(1000 / 64)).toBe(2)
-    expect(gridColumnBeats(4)).toBe(2)
-    expect(gridColumnBeats(3.9)).toBe(4)
-    expect(gridColumnBeats(1000 / (256 * 4))).toBe(16)
-    expect(gridColumnBeats(0)).toBe(2)
+  it('keeps the ruler\'s labels apart however long the piece in the pane is', () => {
+    // 256 bars at the slowest tempo are 25:36 in a 1000 px pane: a label a minute, not hundreds on top of each other.
+    const longest = rulerScale(1000 / 1536)
+    expect(longest.stepSec).toBe(120)
+    expect(rulerMarks(longest, 1536)).toHaveLength(13)
+    // The same piece in a phone's pane goes past the ladder, in doublings.
+    expect(rulerScale(60 / 1536).stepSec).toBe(1200)
+    // One bar at 120 bpm, two seconds, seen whole.
+    expect(rulerScale(1000 / 2)).toEqual({ stepSec: 0.2, minorSec: 0.1, decimals: 1 })
+    expect(rulerMarks(rulerScale(1000 / 2), 2)).toHaveLength(10)
   })
 })

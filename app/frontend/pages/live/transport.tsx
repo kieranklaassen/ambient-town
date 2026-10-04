@@ -4,18 +4,8 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { tapeLabel, tapeReach } from '@/audio/tape'
 import { keyLine } from './info-keys'
-import {
-  DEFAULT_BPM,
-  FIELD_BARS,
-  MAX_BPM,
-  MIN_BPM,
-  barsLabel,
-  bpmLabel,
-  clampBpm,
-  loopLengthAt,
-} from '@/audio/tempo'
+import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, bpmLabel, loopLengthAt } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
-import { NUMBER_DRAG_INFO } from './number-drag'
 import type { PlayheadStore } from './playhead-store'
 import RecordNote from './record-note'
 import { ZOOM_MIN, stepZoom, zoomLabel, zoomMax, type FollowState } from './timeline-view'
@@ -93,9 +83,12 @@ interface TransportProps {
   tape?: TapeHold
   /** The timeline's markers; left out, the bar has no cells to step between them. */
   markers?: { count: number; onPrevious: () => void; onNext: () => void }
-  /** The field's tempo, in beats a minute; left out, the bar has no tempo. */
+  /**
+   * The field's tempo, in beats a minute: how long the loop reads, and what
+   * the Link cell says the tempo is. The bar has no cell that sets it: Find
+   * and the agent do.
+   */
   bpm?: number
-  onBpmChange?: (bpm: number) => void
   /** How many bars the piece is; left out, the field's own. */
   bars?: number
   /** Ableton Link; left out, the bar has no Link cell. */
@@ -109,8 +102,17 @@ export function linkLabel(link: LinkCell): string {
   return link.peers === 1 ? '1 Link' : `${link.peers} Links`
 }
 
-/** What the Link cell says when it is pointed at. */
-export function linkTitle(link: LinkCell): string {
+/**
+ * What the tempo is and where it is set. Nothing on screen holds the tempo,
+ * so the Link cell, which is about it, says it.
+ */
+export function tempoLine(bpm: number, isMac: boolean = isMacPlatform()): string {
+  const find = formatShortcutKeys(shortcutKeys('overlay.palette'), isMac)
+  return `The tempo is ${bpmLabel(bpm)} bpm. Find (${find}) sets it, typed as "tempo 96", and so does the agent`
+}
+
+/** What Link is doing, by where it stands. */
+function linkStands(link: LinkCell): string {
   switch (link.status) {
     case 'absent':
       return 'Ableton Link keeps the tempo and the bar in time with Live and other apps on your network. It runs in the desktop app: a browser tab cannot reach the network Link uses'
@@ -136,69 +138,19 @@ export function linkTitle(link: LinkCell): string {
   }
 }
 
-/** What the info view says of the Link cell: what the tooltip does, and what being in a session changes. */
-export function linkInfo(link: LinkCell): string {
+/** What the Link cell says when it is pointed at: what Link is doing, and with a tempo handed over, what the tempo is. */
+export function linkTitle(link: LinkCell, bpm?: number): string {
+  return bpm === undefined ? linkStands(link) : `${linkStands(link)}. ${tempoLine(bpm)}`
+}
+
+/** What the info view says of the Link cell: what the tooltip does, what being in a session changes, and the tempo. */
+export function linkInfo(link: LinkCell, bpm?: number): string {
   return infoText(
-    `${linkTitle(link)}.`,
+    `${linkStands(link)}.`,
     link.status === 'on' &&
       'In a session a tempo set on either side is everyone\'s, and Play waits for the bar the others are on.',
-  )
-}
-
-/** Pixels of a drag on the tempo for one beat a minute. */
-const TEMPO_DRAG_PX = 3
-
-interface TempoFieldProps {
-  bpm: number
-  bars: number
-  onChange: (bpm: number) => void
-}
-
-/** The field's tempo. Typing a tempo and the arrow keys both set it; the strokes keep their beats. */
-function TempoField({ bpm, bars, onChange }: TempoFieldProps) {
-  // What is being typed, so "98." is not rewritten to "98" under the caret.
-  const [draft, setDraft] = useState<string | null>(null)
-  const shown = draft ?? bpmLabel(bpm)
-  return (
-    <label
-      className="al-gap flex shrink-0 items-center border-r border-al-border bg-al-sunken pr-1.5 font-mono text-[10px] text-al-dim"
-      title={`Tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The piece is ${barsLabel(bars)}, so the loop is ${formatSeconds(loopLengthAt(bpm, bars))} seconds long at this tempo. Strokes keep their bar and beat when it changes, and play at their own speed`}
-      {...infoProps(
-        'Tempo',
-        infoText(
-          `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The piece is ${barsLabel(bars)} at any tempo: ${formatSeconds(loopLengthAt(bpm, bars))} seconds at this one.`,
-          'Strokes keep their bar and beat when it changes, and play at the speed and pitch they always had. Type a tempo, or step it with the arrow keys. In a Link session it is the session\'s tempo.',
-          NUMBER_DRAG_INFO,
-        ),
-      )}
-    >
-      <input
-        type="number"
-        min={MIN_BPM}
-        max={MAX_BPM}
-        step={1}
-        data-drag-px={TEMPO_DRAG_PX}
-        value={shown}
-        onChange={(event) => {
-          const typed = event.target.valueAsNumber
-          const inRange = Number.isFinite(typed) && typed >= MIN_BPM && typed <= MAX_BPM
-          // Out of range while it is typed ("9" on the way to "98") waits for the rest.
-          setDraft(inRange && clampBpm(typed) === typed ? null : event.target.value)
-          if (inRange) onChange(clampBpm(typed))
-        }}
-        onBlur={() => setDraft(null)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur()
-        }}
-        aria-label="Tempo"
-        // No spinner: it would take half the cell. The arrow keys still step.
-        className="al-field [appearance:textfield] px-1 text-right font-mono text-[10px] tabular-nums text-al-control-value [&::-webkit-inner-spin-button]:appearance-none"
-        // As wide as what it says, and never narrower than three figures.
-        style={{ width: `calc(${Math.max(3, shown.length)}ch + 8px)` }}
-        data-testid="tempo"
-      />
-      <span className="pl-1">bpm</span>
-    </label>
+    bpm !== undefined &&
+      `${tempoLine(bpm)}, anywhere from ${MIN_BPM} to ${MAX_BPM}. Strokes keep their place in the piece when it changes, and play at the speed and pitch they always had.`,
   )
 }
 
@@ -352,7 +304,6 @@ export default function Transport({
   tape,
   markers,
   bpm,
-  onBpmChange,
   bars = FIELD_BARS,
   link,
   onLinkToggle,
@@ -377,7 +328,7 @@ export default function Transport({
   // Off its own speed, or with a hand on it: the bar says so until it is back.
   const drifting = tape !== undefined && (tape.held || tape.speed !== 1)
   const linkable = link?.status === 'on' || link?.status === 'off'
-  // The loop's length at this tempo: the piece's bars, however many seconds that is.
+  // How long the loop is: the piece's length at this tempo, in seconds.
   const loopLabel = `${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))}s`
   return (
     <div className="al-topbar__cells" role="group" aria-label="Transport">
@@ -533,7 +484,7 @@ export default function Transport({
         {...infoProps(
           'Loop',
           infoText(
-            `Starts the piece over each time playing reaches the end of its ${barsLabel(bars)} (${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))} seconds at this tempo): the brace along the top of the ruler is lit while it is on. Off, the piece plays once and stops there.`,
+            `Starts the piece over each time playing reaches its end, ${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))} seconds in: the brace along the top of the ruler is lit while it is on. Off, the piece plays once and stops there.`,
             keyLine('loop.toggle'),
           ),
         )}
@@ -687,8 +638,7 @@ export default function Transport({
           </button>
         </>
       )}
-      {/* The tempo and what keeps it in time with others, after where the piece is. */}
-      {bpm !== undefined && onBpmChange && <TempoField bpm={bpm} bars={bars} onChange={onBpmChange} />}
+      {/* What keeps the piece in time with others, after where it is. The tempo has no cell: this one says what it is. */}
       {link !== undefined && (
         <button
           type="button"
@@ -702,8 +652,8 @@ export default function Transport({
           data-testid="transport-link"
           data-link={link.status}
           data-peers={link.peers}
-          title={linkTitle(link)}
-          {...infoProps('Ableton Link', linkInfo(link))}
+          title={linkTitle(link, bpm)}
+          {...infoProps('Ableton Link', linkInfo(link, bpm))}
         >
           {linkLabel(link)}
         </button>
