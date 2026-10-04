@@ -15,6 +15,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_AUTHOR, type Patch, type PlanarAudio } from '@kieranklaassen/live-mix'
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { FACTORY_CHAIN_CATEGORIES, FACTORY_PRESET_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
 
 import { CHAINS, PRESETS, SINE_PRESETS, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
@@ -666,6 +667,104 @@ describe('PatchBrowser', () => {
     expect(onLoad).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'glass' }))
     expect(fireEvent.keyDown(name, { key: ' ', code: 'Space' })).toBe(false)
     expect(onPreview).toHaveBeenCalledTimes(1)
+  })
+
+  it('picks the row whose play cell is pressed, so Return loads what is being heard', () => {
+    const { onLoad, onPreview, row } = setup({ previewMode: false })
+    const list = screen.getByTestId('preset-list')
+    // Another row was picked before.
+    fireEvent.click(within(row('warm')).getByTestId('preset-pick'))
+    fireEvent.click(within(row('glass')).getByTestId('preset-play'))
+    expect(onPreview).toHaveBeenCalledExactlyOnceWith(ROWS[2].patch)
+    expect(row('glass').dataset.picked).toBe('true')
+    expect(row('warm').dataset.picked).toBeUndefined()
+    // The footer is the heard row's, and the keys are the list's.
+    expect(screen.getByTestId('preset-footer').textContent).toContain('Glass pad')
+    expect(document.activeElement).toBe(list)
+    expect(fireEvent.keyDown(list, { key: 'Enter' })).toBe(false)
+    expect(onLoad).toHaveBeenCalledExactlyOnceWith(ROWS[2].patch)
+    expect(resolveInfo(within(row('glass')).getByTestId('preset-play'))!.text).toContain('Return then loads what you are hearing')
+  })
+
+  it('loads the row of a play cell reached with Tab on Return, and leaves Space to the cell', () => {
+    const { onLoad, onPreview, row } = setup({ previewMode: false })
+    const play = within(row('felt')).getByTestId('preset-play')
+    // Not cancelled, Return on the cell would press it: play, load nothing.
+    expect(fireEvent.keyDown(play, { key: 'Enter' })).toBe(false)
+    expect(onLoad).toHaveBeenCalledExactlyOnceWith(ROWS[0].patch)
+    expect(onPreview).not.toHaveBeenCalled()
+    expect(row('felt').dataset.picked).toBe('true')
+    expect(fireEvent.keyDown(play, { key: ' ', code: 'Space' })).toBe(true)
+    expect(onLoad).toHaveBeenCalledTimes(1)
+    // The star keeps its own Return.
+    expect(fireEvent.keyDown(within(row('felt')).getByTestId('preset-star'), { key: 'Enter' })).toBe(true)
+    expect(onLoad).toHaveBeenCalledTimes(1)
+  })
+
+  it('hands the keys back to the list from Audition, so Return loads and does not press Audition again', () => {
+    const { onLoad, onPreview, onStopPreview, pick } = setup({ previewMode: false })
+    pick('glass')
+    const audition = screen.getByTestId('preset-audition')
+    audition.focus()
+    fireEvent.click(audition)
+    expect(onPreview).toHaveBeenCalledExactlyOnceWith(ROWS[2].patch)
+    const list = screen.getByTestId('preset-list')
+    expect(document.activeElement).toBe(list)
+    fireEvent.keyDown(list, { key: 'Enter' })
+    expect(onLoad).toHaveBeenCalledExactlyOnceWith(ROWS[2].patch)
+    expect(onPreview).toHaveBeenCalledTimes(1)
+    expect(onStopPreview).not.toHaveBeenCalled()
+  })
+
+  it('loads the picked row on Return though its group is folded under its header', () => {
+    const { onLoad, pick } = setup({ previewMode: false })
+    pick('glass')
+    fireEvent.click(screen.getAllByTestId('preset-group')[0])
+    expect(screen.queryAllByTestId('preset-row').map((item) => item.dataset.patchId)).toEqual(['felt'])
+    // The footer still has it, and so has Return.
+    fireEvent.keyDown(screen.getByTestId('preset-list'), { key: 'Enter' })
+    expect(onLoad).toHaveBeenCalledExactlyOnceWith(ROWS[2].patch)
+  })
+
+  it('loads nothing on Return where the picked row has nowhere to load', () => {
+    const { onLoad, row } = setup({ canLoad: false })
+    fireEvent.click(within(row('glass')).getByTestId('preset-play'))
+    fireEvent.keyDown(screen.getByTestId('preset-list'), { key: 'Enter' })
+    expect(onLoad).not.toHaveBeenCalled()
+    // And the play cell does not promise it.
+    expect(resolveInfo(within(row('glass')).getByTestId('preset-play'))!.text).not.toContain('Return')
+  })
+
+  it('goes from the search into the list with Return or Down, onto the best match, and loads on the next Return', () => {
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    try {
+      const { onLoad, onPreview, row } = setup({ previewMode: true })
+      const search = screen.getByTestId('patch-filter')
+      const list = screen.getByTestId('preset-list')
+      fireEvent.change(search, { target: { value: 'pad' } })
+      search.focus()
+      expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false)
+      expect(document.activeElement).toBe(list)
+      // The first row found is picked and, with Preview on, heard; nothing is loaded yet.
+      const first = screen.getAllByTestId('preset-row')[0].dataset.patchId!
+      expect(row(first).dataset.picked).toBe('true')
+      expect(onPreview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: first }))
+      expect(onLoad).not.toHaveBeenCalled()
+      fireEvent.keyDown(list, { key: 'Enter' })
+      expect(onLoad).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: first }))
+      // A row already picked and still listed stays picked: Down only hands the keys over.
+      search.focus()
+      expect(fireEvent.keyDown(search, { key: 'ArrowDown' })).toBe(false)
+      expect(document.activeElement).toBe(list)
+      expect(row(first).dataset.picked).toBe('true')
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      // Neither key reached the page: Down nudges no stroke behind the field.
+      expect(page).not.toHaveBeenCalled()
+      expect(resolveInfo(search)!.text).toContain('Return or Down goes on into the list')
+    } finally {
+      window.removeEventListener('keydown', page)
+    }
   })
 
   it('stops with Space a row started from its own play cell, though another is the picked one', () => {

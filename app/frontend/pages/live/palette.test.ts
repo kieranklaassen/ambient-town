@@ -66,6 +66,7 @@ const EVERY_ACTION: Record<ShortcutAction, true> = {
   'nudge.left': true,
   'nudge.right': true,
   'mixer.solo': true,
+  'device.swap': true,
   'history.undo': true,
   'history.redo': true,
   'session.new': true,
@@ -237,6 +238,51 @@ describe('searchPalette', () => {
   it('answers with no more than the limit', () => {
     expect(searchPalette('o', commands, places)).not.toHaveLength(1)
     expect(searchPalette('o', commands, places, 1)).toHaveLength(1)
+  })
+
+  describe('a command that reads what is typed', () => {
+    // It answers a number typed after its name, and its name alone.
+    const level = command('Level: 5', {
+      group: 'Mixer',
+      words: 'volume',
+      fill: 'level ',
+      disabled: true,
+      typed: (query) => {
+        const found = /^level(?: (\d+))?$/.exec(query.trim())
+        if (!found) return null
+        if (found[1] === undefined) return { title: 'Level: 5. Type a number after it', fill: 'level ', run: () => {} }
+        return Number(found[1]) > 10
+          ? { title: 'The level goes up to 10', disabled: true, run: () => {} }
+          : { title: `Set the level to ${found[1]}`, run: () => {} }
+      },
+    })
+    const all = [...commands, level]
+
+    it('puts its answer first, above everything the words find', () => {
+      const found = searchPalette('level 7', [command('Level 7 of the tower'), ...all], places)
+      expect(titles(found)).toEqual(['Set the level to 7', 'Level 7 of the tower'])
+      expect(found[0]).toMatchObject({ kind: 'command', command: { id: 'Level: 5', group: 'Mixer' } })
+    })
+
+    it('shows what the answer says and nothing of the row it stands for: not dimmed, and nothing to write in the field', () => {
+      const [set] = searchPalette('level 7', all, places)
+      expect(set.kind === 'command' && set.command.disabled).toBeUndefined()
+      expect(set.kind === 'command' && set.command.fill).toBeUndefined()
+      const [past] = searchPalette('level 70', all, places)
+      expect(past).toMatchObject({ command: { title: 'The level goes up to 10', disabled: true } })
+      const [bare] = searchPalette('level', all, places)
+      expect(bare).toMatchObject({ command: { title: 'Level: 5. Type a number after it', fill: 'level ' } })
+    })
+
+    it('is found by its words like any other when the typing is not its own, and is not asked with nothing typed', () => {
+      expect(titles(searchPalette('volume', all, places))).toEqual(['Level: 5'])
+      expect(titles(searchPalette('mixer', all, places))).toEqual(['Mute strip 3', 'Level: 5'])
+      const typed = vi.fn(() => null)
+      expect(titles(searchPalette('  ', [command('Quiet', { typed })], []))).toEqual(['Quiet'])
+      expect(typed).not.toHaveBeenCalled()
+      searchPalette('q', [command('Quiet', { typed })], [])
+      expect(typed).toHaveBeenCalledWith('q')
+    })
   })
 
   it('finds the matrix\'s own rows among the shortcuts', () => {

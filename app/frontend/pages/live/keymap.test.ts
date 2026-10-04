@@ -223,6 +223,22 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN', metaKey: true }))).toBe('session.new')
   })
 
+  it("swaps an effect on Q, either way round: Live's Hot-Swap key", () => {
+    for (const computerKeys of [true, false]) {
+      expect(resolveShortcutAction(event({ key: 'q', code: 'KeyQ', computerKeys }))).toBe('device.swap')
+    }
+    expect(shortcutKeys('device.swap')).toBe('Q')
+    // Q is no note key, so nothing played is lost to it.
+    expect(isNoteKey('q')).toBe(false)
+    // The list it opens has a search field, which the letter must not land in.
+    expect(shouldPreventDefault('device.swap')).toBe(true)
+    // Typed into a field it is a letter, and under a dialog it is nothing.
+    expect(resolveShortcutAction(event({ key: 'q', code: 'KeyQ', typing: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'q', code: 'KeyQ', overlayOpen: true }))).toBeNull()
+    // Quit stays the browser's and the desktop app's.
+    expect(resolveShortcutAction(event({ key: 'q', code: 'KeyQ', metaKey: true }))).toBeNull()
+  })
+
   it('takes B for draw mode whatever the computer keyboard does', () => {
     for (const computerKeys of [true, false]) {
       expect(resolveShortcutAction(event({ key: 'b', code: 'KeyB', computerKeys }))).toBe('tool.drawMode')
@@ -728,6 +744,7 @@ describe('SHORTCUT_HELP', () => {
       'nudge.left',
       'nudge.right',
       'mixer.solo',
+      'device.swap',
       'history.undo',
       'history.redo',
       'session.new',
@@ -768,7 +785,7 @@ describe('SHORTCUT_HELP', () => {
     expect(entry('Mod+D')?.description).toBe('Duplicate the selected stroke; with none selected, the whole loop')
     expect(entry('Mod+Shift+D')?.description).toMatch(/^Duplicate the loop: the piece is twice as long/)
     expect(shortcutKeys('loop.duplicate')).toBe('Mod+Shift+D')
-    expect(entry('Alt+drag')?.description).toBe('Move or trim a stroke off the beat grid')
+    expect(entry('Alt+drag')?.description).toBe('Move or trim a stroke freely, off the snap')
     for (const keys of ['1 / 2 / 3 / 4', 'Delete', '0', 'Mod+D', 'Alt+drag']) {
       expect(entry(keys)?.deferred, keys).toBeUndefined()
     }
@@ -876,7 +893,7 @@ describe('the keys held with a drag of a stroke', () => {
   it('lists both in the sheet with the keys of the platform it is opened on', () => {
     const entry = (description: RegExp) => SHORTCUT_HELP.find((help) => description.test(help.description))!
     const copy = entry(/^Drag a copy of a stroke/)
-    const free = entry(/^Move or trim a stroke off the beat grid/)
+    const free = entry(/^Move or trim a stroke freely, off the snap/)
     expect(formatShortcutKeys(entryKeys(copy, true), true)).toBe('⌥+drag')
     expect(formatShortcutKeys(entryKeys(copy, false), false)).toBe('Ctrl+drag')
     expect(formatShortcutKeys(entryKeys(free, true), true)).toBe('⌘+drag')

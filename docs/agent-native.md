@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-229 things a person can do: 220 an agent can do too, through 150 tools, and 9 only a person can.
+232 things a person can do: 223 an agent can do too, through 151 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -376,15 +376,15 @@ message.
 | Have the timeline follow the playhead, or stay put | The row over the field, Follow at its end; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | The row over the field, zoom at its end; + and -; W for the whole loop; Mod+wheel; wheel or trackpad; on a touch screen two fingers on the field, pinched or moved together, and one finger dragged across the open field | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; Mod+L | `set_loop` | Saved with the piece, and an undo step. |
-| Make the piece longer or shorter, in bars | The end of the brace along the top of the ruler, dragged; the row over the field, Piece, Bars | `set_length` | A shorter piece loses what starts past its new end, and a stroke that runs over it is cut there: one undo step. The loop, the ruler and exports run to the new end. |
+| Make the piece longer or shorter | The end of the brace along the top of the ruler, dragged; the row over the field, Piece, Length, typed in seconds | `set_length` | The page reads the length in seconds and the tool sets it in whole bars, which is what the piece keeps. A shorter piece loses what starts past its new end, and a stroke that runs over it is cut there: one undo step. The loop, the ruler and exports run to the new end. |
 | Duplicate the loop: the piece twice as long, with every stroke painted again in its second half | The row over the field, Piece, ×2; Mod+D with no stroke selected; Mod+Shift+D | `set_length` | duplicate: true. Markers stay where they are. |
 | Choose how long before the piece comes round to the same place: every pass, a time, or never | The row over the field, Piece, Realign | `set_realign` | Each sound then loops at a length of its own, picked from that one choice. get_state lists the lengths, where each lane is, and when they next all meet, as the bar's "meets in" does. |
 | Set a marker where the playhead is, or anywhere on the timeline | Timeline, the Set cell at the left of the marker lane; Shift+M; a double click in the lane | `set_marker` | Markers are saved with the piece and are an undo step. They are counted from the left: marker 3 is the third from the start. |
 | Send the playhead to a marker, to the next one or the one before; play from a marker | A click on a marker; the two cells beside the transport, or , and .; a double click plays from it; a key or pad mapped to it | `go_to_marker` |  |
-| Move, name and remove a marker | Marker lane: drag it (Alt lets go of the grid), or left and right arrows with it selected; Mod+R names it; Delete removes it, and so does the Set cell (Del) with the playhead on it | `set_marker`, `remove_marker` |  |
+| Move, name and remove a marker | Marker lane: drag it (Alt lets go of the snap), or left and right arrows with it selected; Mod+R names it; Delete removes it, and so does the Set cell (Del) with the playhead on it | `set_marker`, `remove_marker` |  |
 | See which pass of the loop is playing; go on or back a pass, or to the first | Header transport, the pass count with − and +; a click on the count | `set_pass` | Passes are counted from Stop: a pause, a click on the timeline and the loop switch stay in the pass. With the seed, the pass fixes everything left to chance. |
 | Set the piece's seed, or have another picked | The row over the field, Piece, Seed and Reseed | `set_seed` | One seed always plays the same passes, live and exported; another is another take of the same piece. Saved with the piece, and an undo step. |
-| Set the tempo | Header transport, the bpm field | `set_tempo` | The piece keeps its bars at any tempo. Strokes keep their bar and beat and play at their own speed; it is saved with the arrangement and is not an undo step. |
+| Set the tempo | Find (Mod+K), typed as "tempo 96"; or ask the agent. The Link cell in the top bar says what the tempo is | `set_tempo` | The tempo has no control on the page. The piece keeps its bars at any tempo. Strokes keep their bar and beat and play at their own speed; it is saved with the arrangement and is not an undo step. |
 | Keep in time with Ableton Live and other Link apps: join and leave the session | Header transport, Link (the desktop app) | `set_link` | Ableton Link runs in the desktop app's plug-in host. A browser tab cannot reach the network Link uses: the cell is there and says so, and the tool reports "absent". |
 | Share play and stop with Link peers | Settings menu, Link (the desktop app) | `set_link` |  |
 | Send the master to Link peers as audio | Settings menu, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
@@ -439,7 +439,7 @@ message.
 | Paint a stroke; drop a sound on the field | Timeline drag, with a mouse, a finger or a pen; drag from browser | `add_strokes` |  |
 | Lay a sound as one stroke across the whole piece | Browser, Samples, with the list focused: Return on the picked row | `add_strokes` | startSec 0 and durationSec the loop's length (loopLengthSec in get_state), no row: it takes the first free one, as Return does. A sound shorter than the piece repeats inside the stroke. With no rows free the whole way Return lays nothing; add_strokes without a row puts the stroke in the top rows, on what is there, so look at list_strokes first. |
 | Select a stroke | Timeline click | `select_stroke` |  |
-| Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Cmd+drag on a Mac and Alt+drag elsewhere leave the grid; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
+| Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Cmd+drag on a Mac and Alt+drag elsewhere let go of the snap; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | The row over the field, Piece, Depth | `set_depth` |  |
 | Pick the vibe of the piece and how much of it there is | The row over the field, Piece, Vibe | `set_vibe` | get_state reports the vibe. |
 | Set how fast strokes left alone sink through the room and fade | The row over the field, Piece, Age | `set_age` | Ageing happens as the loop plays, for a person and an agent alike; list_strokes says how many passes each stroke has left. |
@@ -459,7 +459,7 @@ message.
 | Hear a proposed stroke's sound | Click a ghost with the select tool | `audition_sound` | The agent cannot hear; get_sound with analyze measures instead. |
 | Keep a proposed stroke, or all of them | Paint over the ghost, or drag the brush across several; paint toolbar, Keep all | `resolve_proposals` | The answer is the person's: the agent keeps only on their word. |
 | Drop a proposed stroke, or all of them | Erase the ghost; paint toolbar, Drop all | `resolve_proposals` |  |
-| Sketch a sound that does not exist yet: draw where it should be and how loud along the way | Sketch tool (5), a drag on the field from the sound's start to its end, up for loud and down for soft; with Paint, or with Select on the open field, Cmd+drag on a Mac and Ctrl+drag elsewhere; a click sketches one bar | `sketch_sound` | A sketch does not sound, is not saved and is no undo step until a sound fills it. The agent gives the line as level points. |
+| Sketch a sound that does not exist yet: draw where it should be and how loud along the way | Sketch tool (5), a drag on the field from the sound's start to its end, up for loud and down for soft; with Paint, or with Select on the open field, Cmd+drag on a Mac and Ctrl+drag elsewhere; a click sketches a short one | `sketch_sound` | A sketch does not sound, is not saved and is no undo step until a sound fills it. The agent gives the line as level points. |
 | See the sketches on the field: what was drawn, what was said of each and how far its sound is | Dashed boxes on the field, each with its question under it | `list_sketches` |  |
 | Say what a sketch should sound like and have that sound made and put there | The sketch's question: write a few words, press Make or Enter; Stop halts it | `fill_sketch`, `create_sound`, `generate_sound` | The question hands the words to the agent with a brief for the sketch; the agent makes the sound and fills the sketch, which is then a stroke with the drawn line as its level: one undo step. An agent from outside is the one asked, so it calls the same tools itself. Without the agent's model (the static build, no key, signed out) the words pick a generated sound instead. |
 | Let a sketch go | The sketch's question, its close cell; Esc in the question | `drop_sketches` |  |
@@ -506,6 +506,9 @@ message.
 | Hear an effect's preset before loading it or adding the effect | An effect's preset list, a row's play cell; Add effect picker, the play cell beside Presets | `audition_effect_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Reorder effects | Effect panel ◂ ▸; drag its title bar | `move_effect` |  |
 | Remove an effect | Effect panel × | `remove_effect` |  |
+| Browse every effect with its own presets, and add one to a channel | Browser, Effects: effects under their kind, the cell in front of a name opens its presets; Return, a double-click or Add at the foot adds the picked row to the channel lit in Onto | `list_devices`, `get_device`, `add_effect`, `set_layout` | list_devices lists the effects and get_device an effect's presets; add_effect takes the preset by name. set_layout with browserMode "effects" shows the list. |
+| Drag an effect into a chain, between two of its effects | Browser, Effects: drag a row onto the chain in the bottom bar; a line marks the gap, and the Add effect cell takes it at the end | `add_effect` | add_effect takes index, the place in the chain. |
+| Swap an effect for another, in its place in the chain | The swap cell among an effect's tools (two arrows), or Q with the pointer on the effect; then a row of the list it opens, return or a double-click | `replace_effect` | The new effect starts as it comes, or on one of its presets. One undo brings the old one back as it was; Escape leaves it. |
 
 ### Plug-ins (desktop app)
 
@@ -751,6 +754,7 @@ message.
 | `update_effect` | Turn an effect's knobs | needs audio |
 | `move_effect` | Reorder an effect | needs audio |
 | `remove_effect` | Remove an effect | needs audio |
+| `replace_effect` | Swap an effect for another | needs audio |
 | `open_device_window` | Open a plug-in's own window | needs audio |
 | `get_plugins` | Read the plug-in host | reads only |
 | `scan_plugins` | Scan for plug-ins |  |

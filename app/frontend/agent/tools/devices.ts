@@ -577,6 +577,68 @@ export const deviceTools: AgentTool[] = [
     },
   },
   {
+    name: 'replace_effect',
+    title: 'Swap an effect for another',
+    description:
+      'Puts another effect in the place of one that is on a channel: the swap cell among an effect\'s tools (two arrows), the key Q, and a row of the list they open. The new effect starts as it comes, or with preset on one of its own presets and params on top. The old one goes with its settings and with what was automating it; the rest of the chain stays as it is. One undo step brings it back. Returns the chain as it is now.',
+    area: 'devices',
+    input: object(
+      {
+        ...CHANNEL_ARGUMENTS,
+        index: EFFECT_INDEX,
+        ...PATCH_DEVICE.properties,
+      },
+      ['channel', 'index', 'deviceId'],
+    ),
+    needsAudio: true,
+    run: async (
+      args: PatchDevice & { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number; index: number },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const resolved = await resolveChannel(host, args)
+      const { target } = resolved
+      const old = effectAt(target, args.index)
+      const effect: PatchDevice = {
+        // An id the effect had before it was renamed puts the effect in under the id of today.
+        deviceId: currentDeviceId(args.deviceId),
+        ...(args.preset !== undefined ? { preset: args.preset } : {}),
+        ...(args.params !== undefined ? { params: args.params } : {}),
+        ...(args.bypass ? { bypass: true } : {}),
+      }
+      checkEffect(host, effect)
+      const id = engine.arbiter.deviceIdFor(old)
+      if (id !== undefined) {
+        applyScored(
+          engine.arbiter,
+          {
+            type: 'device.replace',
+            id,
+            device: scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect),
+          },
+          `Swap ${old.id} for ${effect.deviceId}`,
+        )
+      } else {
+        const device = await createPatchDevice(engine.engine.devices, engine.context, effect)
+        const place = target.host.inserts.indexOf(old)
+        target.host.removeInsert(old)
+        old.dispose()
+        target.host.addInsert(device)
+        reorder(target, target.host.inserts.length - 1, place)
+      }
+      const after = await describeChannel(host, resolved)
+      // The engine only logs a device it could not make; a place that does not hold it says so.
+      if (after.effects[args.index]?.deviceId !== effect.deviceId) {
+        fail(
+          id !== undefined
+            ? `"${effect.deviceId}" could not be loaded here, so it makes no sound. It is written in the arrangement all the same: undo brings "${old.id}" back.`
+            : `"${effect.deviceId}" could not be loaded here.`,
+        )
+      }
+      return { replaced: old.id, ...after }
+    },
+  },
+  {
     name: 'open_device_window',
     title: 'Open a plug-in\'s own window',
     description:

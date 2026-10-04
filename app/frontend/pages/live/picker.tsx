@@ -98,7 +98,8 @@ interface PickerPanelProps {
  * The panel: a dialog rendered into the themed shell (the bar clips what
  * hangs out of it), fixed above the bar. Escape and a press outside close
  * it; the arrows and return are the picker's, wherever in the panel the
- * focus is, and a letter typed anywhere goes to the search field.
+ * focus is (a chip or a star keeps its own return, a play cell does not),
+ * and a letter typed anywhere goes to the search field.
  */
 export function PickerPanel({
   open,
@@ -120,6 +121,9 @@ export function PickerPanel({
 }: PickerPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<(PickerPlace & { host: HTMLElement }) | null>(null)
+  // A swap aimed at another effect puts another cell under an open panel: the
+  // place is taken again when the cell is another one, not only when the panel opens.
+  const aimedAt = anchorRef.current
 
   useLayoutEffect(() => {
     if (!open) {
@@ -127,6 +131,7 @@ export function PickerPanel({
       return
     }
     const measure = () => {
+      // Read here, not above: a cell drawn in the same pass as the panel is in the ref by now.
       const anchor = anchorRef.current
       if (!anchor) return
       // Outside the shell (a test renders the strip alone) the page itself hosts the panel.
@@ -155,7 +160,7 @@ export function PickerPanel({
       window.removeEventListener('resize', measure)
       window.removeEventListener('scroll', measure, true)
     }
-  }, [open, anchorRef, width, height, align])
+  }, [open, anchorRef, aimedAt, width, height, align])
 
   const shown = place !== null
 
@@ -187,7 +192,8 @@ export function PickerPanel({
     // The page's own keys (space, delete, the note keys) are not for a panel that is open.
     event.stopPropagation()
     const target = event.target as HTMLElement
-    const onButton = target.closest('button') !== null
+    // A play cell is a button whose Return is the picker's: Space plays and stops, Return loads what is heard.
+    const onButton = target.closest('button') !== null && target.closest('[data-row-play]') === null
     switch (event.key) {
       case 'Escape':
         event.preventDefault()

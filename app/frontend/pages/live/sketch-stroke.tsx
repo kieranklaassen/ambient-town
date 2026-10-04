@@ -3,10 +3,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { automationPositions, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keysLine } from './info-keys'
+import { secondsShort } from './time-text'
 import {
   SKETCH_BY_PERSON,
   SKETCH_WORDS_MAX,
-  sketchLength,
   sketchShape,
   type DrawnSketch,
   type Sketch,
@@ -97,7 +97,6 @@ interface SketchQuestionProps {
   /** How wide the loop is drawn, and how tall the field: the question stays inside both. */
   loopPx: number
   fieldPx: number
-  bpm: number
   /** Why the words go to the generator here and not to the agent's model; null where the model answers. */
   held: string | null
   /** What a sketch left without words gets, where it is not a new sound. */
@@ -123,7 +122,6 @@ export function SketchQuestion({
   rowPx,
   loopPx,
   fieldPx,
-  bpm,
   held,
   blank = null,
   onAsk,
@@ -160,7 +158,8 @@ export function SketchQuestion({
   // The row has room for how long it is; how its level moves is on the sketch itself, and in what the info view says.
   // With no words it is not made at all, where something else answers it.
   const answered = blank !== null && words.trim() === ''
-  const length = sketchLength(sketch.durationSec, bpm)
+  // In seconds, as every length on the page reads.
+  const length = secondsShort(sketch.durationSec)
   const drawn = `${length}${sketch.levels.length > 0 ? `, ${sketchShape(sketch.levels)}` : ''}`
   const how =
     held === null
@@ -209,7 +208,7 @@ export function SketchQuestion({
             maxLength={SKETCH_WORDS_MAX}
             placeholder={blank?.placeholder ?? 'Describe the sound'}
             aria-label="What the sketch should sound like"
-            className="al-field min-w-0 flex-1"
+            className="al-field min-w-0 flex-1 text-ellipsis placeholder:text-ellipsis"
             data-testid="sketch-words"
             {...infoProps(
               'Describe the sound',
@@ -243,7 +242,7 @@ export function SketchQuestion({
             data-testid="sketch-drawn"
             {...infoProps(
               'What was drawn',
-              `How long the sketch is, in bars and beats: ${drawn}. The line on it is how its level moves along the way: its highest point is the sound at its full level, the foot of the box silence.`,
+              `How long the sketch is, in seconds: ${drawn}. The line on it is how its level moves along the way: its highest point is the sound at its full level, the foot of the box silence.`,
             )}
           >
             {length}

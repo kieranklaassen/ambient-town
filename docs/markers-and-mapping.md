@@ -15,12 +15,12 @@ a small flag with its number or its name, and a faint line down the field.
 
 | To | Do |
 |---|---|
-| Set one where the playhead is | **Set** at the left end of the lane, or **Shift+M**. While it plays the marker lands on the nearest beat, since a press never lands on the moment that was meant; stopped, it lands exactly where the playhead stands |
+| Set one where the playhead is | **Set** at the left end of the lane, or **Shift+M**. While it plays the marker lands on the nearest step of the snap, since a press never lands on the moment that was meant; stopped, it lands exactly where the playhead stands |
 | Set one anywhere | Double-click the open lane |
 | Go to one | Click it. Playing, the timeline carries on from there at once |
 | Play from one | Double-click it |
 | Go to the one before the playhead, or the next | The two cells left of the playhead readout, or **,** and **.** Before the first marker, "previous" goes to the start; after the last, "next" stays put. While it plays, "previous" within three quarters of a second of a marker goes to the one before it, as the back button of a tape deck does |
-| Move one | Drag it along the grid (Alt, or Cmd on a Mac, lets go of the grid), or the left and right arrows with it selected |
+| Move one | Drag it; it snaps as a stroke does (Alt, or Cmd on a Mac, lets go of the snap), or the left and right arrows with it selected |
 | Name one | **Mod+R** with it selected; Enter keeps the name, Esc leaves it. Up to 24 characters |
 | Remove one | **Delete** with it selected, or **Set** (which reads **Del**) while the stopped playhead stands on it |
 

@@ -276,8 +276,8 @@ describe('Sketch: drawing one', () => {
     expect(document.activeElement).toBe(words())
     expect(words().placeholder).toBe('Describe the sound')
     // The row reads back how long it is; the whole of what was drawn is its title.
-    expect(screen.getByTestId('sketch-drawn').textContent).toBe('2 bars')
-    expect(screen.getByTestId('sketch-drawn').title).toBe('2 bars, swells')
+    expect(screen.getByTestId('sketch-drawn').textContent).toBe('4 s')
+    expect(screen.getByTestId('sketch-drawn').title).toBe('4 s, swells')
     expect(screen.getByTestId('sketch-make').textContent).toBe('Make')
 
     // Not painted, and no undo step.
@@ -286,12 +286,12 @@ describe('Sketch: drawing one', () => {
     expect(undescribedControls(view.container)).toEqual([])
   })
 
-  it('sketches one bar at one level from a click', () => {
+  it('sketches two seconds (one bar, underneath) at one level from a click', () => {
     const view = field()
     // 5.3 s in, on row 9.
     drag([[132, 190]])
     expect(sketches(view.page)).toMatchObject([{ startSec: 5, durationSec: 2, row: 9, rows: 2, levels: [] }])
-    expect(screen.getByTestId('sketch-drawn').textContent).toBe('1 bar')
+    expect(screen.getByTestId('sketch-drawn').textContent).toBe('2 s')
     // At the end of the loop it is as long as there is room.
     drag([[790, 30]])
     expect(sketches(view.page)[1]).toMatchObject({ startSec: 31.5, durationSec: 0.5 })
@@ -305,7 +305,7 @@ describe('Sketch: drawing one', () => {
       [200, 94],
     ])
     expect(sketches(view.page)).toMatchObject([{ startSec: 8, durationSec: 4.5, row: 4, rows: 2, levels: [] }])
-    expect(screen.getByTestId('sketch-drawn').textContent).toBe('2 bars 1 beat')
+    expect(screen.getByTestId('sketch-drawn').textContent).toBe('4.5 s')
   })
 
   it('leaves the beat grid with Alt', () => {
@@ -369,7 +369,7 @@ describe('Sketch: drawing one', () => {
     act(() => void view.page.arrangement.setBars(3))
     expect(boxes().map((box) => box.dataset.sketch)).toEqual([across.id])
     expect(questions().map((row) => row.dataset.sketch)).toEqual([across.id])
-    expect(screen.getByTestId('sketch-drawn').textContent).toBe('1 bar')
+    expect(screen.getByTestId('sketch-drawn').textContent).toBe('2 s')
     // Nothing of either is lost.
     expect(sketches(view.page)).toEqual([across, past])
 
@@ -520,7 +520,7 @@ describe('Sketch: the question', () => {
     const tool = fieldInfo('sketch', { hasBrush: true, depth: 1 })
     expect(tool.title).toBe('Sketch')
     expect(tool.text).toMatch(/^Drag from where a sound should start to where it ends, up for loud and down for soft/)
-    expect(tool.text).toMatch(/A click on the open field sketches one bar/)
+    expect(tool.text).toMatch(/A click on the open field sketches 2 seconds from that point/)
     // The two tools that put sounds on the field say the key, as this platform has it.
     for (const other of ['select', 'paint'] as const) {
       expect(fieldInfo(other, { hasBrush: true, depth: 1 }).text, other).toMatch(/Ctrl\+drag sketches a sound to be made/)

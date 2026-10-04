@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 
-import type { Author, PlanarAudio } from '@kieranklaassen/live-mix'
+import type { Author, PatchDevice, PlanarAudio } from '@kieranklaassen/live-mix'
 import { CHAIN_PREVIEW_INPUT_SECONDS, SAMPLE_DEVICE_IDS } from '@kieranklaassen/live-mix/dsp'
 
 import { patchStamp, planarFromSample, type ChainPatch, type PresetPatch } from '@/audio/factory'
@@ -54,6 +54,14 @@ export interface Factory {
   loadPreset: (preset: PresetPatch, author?: Author) => Promise<void>
   /** Onto the channel shown, unless `target` names another (an agent loads onto a channel without showing it). */
   loadChain: (chain: ChainPatch, target?: ChainTarget, author?: Author) => Promise<void>
+  /**
+   * Adds one effect after the effects of the channel shown, unless `target`
+   * names another: Return or a double-click on a row of the Effects tab. On
+   * the master it goes in front of the limiter. True once it is there.
+   */
+  addEffect: (effect: PatchDevice, target?: ChainTarget) => Promise<boolean>
+  /** The effects on each channel now (on Strokes, the sound's), by registry id in signal order. */
+  effectsOn: Readonly<Record<DeviceChannel, readonly string[]>>
   previewPreset: (preset: PresetPatch) => void
   previewChain: (chain: ChainPatch) => void
   /** Has a preset's or a chain's preview ready before Play is pressed (see `FactoryPreview.warm`). */
@@ -103,6 +111,11 @@ function useEffectIds(
     [live, channel, sampleId],
   )
   return useSyncExternalStore(subscribe, read, read)
+}
+
+/** The ids such a string holds; none for a channel with no effects. */
+function idsOf(effects: string): readonly string[] {
+  return effects === '' ? [] : effects.split(' ')
 }
 
 function effectIdsOf(patch: { effects: readonly { deviceId: string }[] }): string {
@@ -201,6 +214,21 @@ export function useFactory({
     } finally {
       chainBusy.current = false
       setChainLoadingId(null)
+    }
+  }
+
+  async function addEffect(effect: PatchDevice, target: ChainTarget = { channel, sound }): Promise<boolean> {
+    const engine = engineRef.current
+    if (!engine || (target.channel === 'sound' && !target.sound)) return false
+    preview.stop()
+    setError(null)
+    try {
+      // A brush not painted with yet has no track for its effects to sit on.
+      if (target.channel === 'sound' && target.sound) onSoundNeeded(target.sound)
+      return await engine.addEffect(target.channel, effect, target.sound?.sampleId ?? null)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+      return false
     }
   }
 
@@ -312,6 +340,13 @@ export function useFactory({
     error,
     loadPreset,
     loadChain,
+    addEffect,
+    effectsOn: {
+      instrument: idsOf(effectsOn.instrument),
+      sound: idsOf(effectsOn.sound),
+      input: idsOf(effectsOn.input),
+      master: idsOf(effectsOn.master),
+    },
     previewPreset,
     previewChain,
     warmPreset,

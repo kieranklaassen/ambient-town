@@ -14,6 +14,7 @@ import {
   controlTargetKey,
   encodeWav,
   type Author,
+  type PatchDevice,
   type PerformCue,
   type PlanarAudio,
   type Score,
@@ -248,6 +249,8 @@ import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
 import { useLink } from './use-link'
 import { useFactory } from './use-factory'
+import EffectBrowser from './effect-browser'
+import { pressSwapCell } from './effect-picker'
 import { effectPresetPatch } from './effect-presets'
 import { devicePresetPatch } from './instrument-presets'
 import { useSampleLoader, type SampleLoading } from './use-sample-loader'
@@ -903,6 +906,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     renders: () => sampleLoadingRef.current?.renders() ?? null,
     audioKey: (sampleId) => sampleLoadingRef.current?.audioKey(sampleId) ?? null,
   })
+
+  // An effect picked in the browser's Effects list goes after the effects of the channel shown, and the bottom bar turns to that chain to show it.
+  async function addBrowserEffect(effect: PatchDevice) {
+    if (await factory.addEffect(effect)) showChain(deviceChannel)
+  }
 
   const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
@@ -2216,7 +2224,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /**
    * How long the piece is, in bars: the end of the brace on the ruler, and
-   * Bars above it. The selection is left alone: a stroke a nearer end cuts off
+   * Length above it, which is typed in seconds. The selection is left alone: a stroke a nearer end cuts off
    * is not on the field, so nothing is selected while it is gone, and a drag
    * back out, or an undo, brings it back selected as it was.
    */
@@ -2778,6 +2786,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       case 'mixer.solo':
         toggleActiveSolo()
         return
+      case 'device.swap':
+        pressSwapCell()
+        return
       case 'chord.nudgeDown':
         chords.tools.onNudge(-1)
         return
@@ -2866,6 +2877,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onDeal: dealHand,
     onScatter: () => void scatterTheHand(),
     onNewInHand: () => void newHandSound(),
+    bpm,
+    onTempo: (next) => void changeTempo(next, 'here'),
     loopEnabled,
     strokeSelected: selected !== null,
     agentBusy: agent.window.busy,
@@ -4121,8 +4134,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {...infoProps(
             'Top bar',
             layout.menuBar
-              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, the tempo, the key, the seed, export, upload, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row.'
-              : 'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, the tempo and the key. On the right: the output level, export and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.',
+              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, the key, the seed, export, upload, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
+              : 'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.',
           )}
         >
          {/* Under a one-row bar the notes have no cell to stand in: they show below it, over the field's edge. */}
@@ -4200,7 +4213,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             }}
             bpm={bpm}
             bars={bars}
-            onBpmChange={changeTempo}
             link={linkState}
             onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
           />
@@ -4265,7 +4277,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onClick={toggleAgent}
             aria-pressed={agent.window.open}
             title="The agent: ask for sounds and changes in words"
-            className={`al-cell w-[60px] border-l ${agent.window.open ? 'al-cell--on' : ''}`}
+            className={`al-cell w-[60px] border-l border-r-0 ${agent.window.open ? 'al-cell--on' : ''}`}
             data-testid="agent-toggle"
             {...infoProps(
               'Agent',
@@ -4363,6 +4375,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onPreviewModeChange={changePreviewMode}
             />
           }
+          effects={
+            <EffectBrowser
+              enabled={started}
+              registry={started ? (engineRef.current?.engine.devices ?? null) : null}
+              channel={deviceChannel}
+              onChannelChange={setDeviceChannel}
+              sound={activeSound}
+              onChannel={factory.effectsOn[deviceChannel]}
+              preview={factory.preview}
+              error={factory.error}
+              onAdd={(effect) => void addBrowserEffect(effect)}
+              onPreview={factory.previewChain}
+              previewMode={previewMode}
+              onPreviewModeChange={changePreviewMode}
+            />
+          }
           localSamples={localSamples}
           localFolderName={localFolderName}
           enabled={started}
@@ -4403,12 +4431,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         </SampleBrowser>
         {mapping.mode !== null && (
           <>
-            {/* In the browser's place, over it: the browser keeps its list and its search underneath. */}
+            {/*
+              In the browser's place, over it: the browser keeps its list and its search underneath. Over a browser that
+              is a drawer the panel is a drawer too: the two stand at one height, and the later one lies on top.
+            */}
             {layout.browser !== 'hidden' && (
               <MapPanel
                 model={mapping}
                 kind={mapping.mode}
-                className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : ''}`}
+                className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : 'z-20'}`}
                 style={paneVars({
                   col: 1,
                   span: layout.browserCols,
@@ -4633,7 +4664,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 meetsEverySec,
                 lanes: ownLanes,
               }}
-              length={{ bars, onChange: changeBars, onDuplicate: duplicateLoop }}
+              length={{ bars, bpm, onChange: changeBars, onDuplicate: duplicateLoop }}
               vibe={vibe}
               onVibeChange={(change) => arrangement.setVibe(change)}
               proposed={proposed.length}
@@ -4645,12 +4676,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 layout.menuBar ? (
                   <FocusCell on={focus.on} onChange={setFocusMode} className="border-l border-r-0" />
                 ) : (
-                  <>
+                  // What of the piece is in view is one group: where the row wraps it goes onto the next as one.
+                  <div className="flex shrink-0 items-stretch">
                     {/* The row is full at 1280 px: the way into focus mode is in the status bar, and here only where there is none. */}
                     {layout.statusRows === 0 && <FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
                     <FollowCell follow={followState} onToggle={toggleFollow} className={layout.statusRows === 0 ? '' : 'al-gap'} />
                     <ZoomCells zoom={zoom} onZoomChange={changeZoom} bars={bars} lead={false} />
-                  </>
+                  </div>
                 )
               }
             />

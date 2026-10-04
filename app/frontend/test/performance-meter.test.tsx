@@ -127,6 +127,9 @@ describe('PerformanceMeter', () => {
     const { meter, show } = setup({ ...UNMEASURED, pressure: 'serious' })
     expect(screen.getByTestId('performance-cpu').textContent).toBe('high')
     expect(meter.dataset.tone).toBe('busy')
+    // The middle step is the bar's colour alone: as a word its yellow cannot be read on the light themes.
+    expect(screen.getByTestId('performance-cpu').className).toContain('text-al-text')
+    expect(meter.querySelector('[aria-hidden="true"]')?.className).toContain('bg-al-solo')
     expect(meter.title).toMatch(/how busy the whole computer is/)
 
     show(UNMEASURED)
