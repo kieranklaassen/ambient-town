@@ -1060,6 +1060,65 @@ describe('the latest upload, on a page that did not send it', () => {
   })
 })
 
+describe('a status that was read before the page handed an upload to the server', () => {
+  const NEXT = 'https://soundcloud.com/kieran/low-tide-2'
+
+  /** The server's status, read as it stands when asked and held back until `deliver` is called. */
+  function slowStatus(fake: Fake) {
+    const waiting: (() => void)[] = []
+    const { status } = fake.server
+    fake.server.status = async () => {
+      const answer = await status()
+      await new Promise<void>((resolve) => waiting.push(resolve))
+      return answer
+    }
+    return { deliver: () => waiting.splice(0).forEach((resolve) => resolve()) }
+  }
+
+  it('is no news of the upload: the page goes on reading its own to the end', async () => {
+    const fake = fakeServer({ latest: kept({ permalinkUrl: LINK }) })
+    const page = await setup({ fake })
+    expect(page.soundcloud.stage).toEqual({ kind: 'done' })
+
+    // The tab comes to the front, and the answer is slow: it knows only the upload before this one.
+    const slow = slowStatus(fake)
+    await doing(() => window.dispatchEvent(new Event('focus')))
+    await doing(() => page.soundcloud.upload())
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+    const { uid } = fake.created[0]
+
+    await doing(() => slow.deliver())
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+    expect(page.soundcloud.latest?.uid).toBe(uid)
+
+    fake.state.job = [{ status: 'sending' }, { status: 'done', permalinkUrl: NEXT }]
+    await run(60_000)
+    expect(page.soundcloud.stage).toEqual({ kind: 'done' })
+    expect(page.soundcloud.latest).toMatchObject({ uid, permalinkUrl: NEXT })
+  })
+
+  it('does not bring back Send again for an upload that is being sent again', async () => {
+    const error = 'SoundCloud could not be reached.'
+    const fake = fakeServer({ latest: kept({ status: 'failed', error, canRetry: true }) })
+    const page = await setup({ fake })
+    expect(page.soundcloud.canRetry).toBe(true)
+
+    const slow = slowStatus(fake)
+    await doing(() => window.dispatchEvent(new Event('focus')))
+    await doing(() => page.soundcloud.retry())
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+
+    await doing(() => slow.deliver())
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+    expect(page.soundcloud.canRetry).toBe(false)
+
+    fake.state.job = [{ status: 'done', permalinkUrl: NEXT }]
+    await run(60_000)
+    expect(page.soundcloud.stage).toEqual({ kind: 'done' })
+    expect(page.soundcloud.latest?.permalinkUrl).toBe(NEXT)
+  })
+})
+
 describe('a sign-in that lapses while the audio goes up', () => {
   it('shows the page signed out and keeps the render: signed in again, Upload carries on without rendering', async () => {
     const fake = fakeServer()
@@ -1296,6 +1355,55 @@ describe('a file picked in the export panel', () => {
     await doing(() => page.soundcloud.upload())
     expect(fake.created).toHaveLength(1)
     expect(page.renderPiece).not.toHaveBeenCalled()
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+    expect(page.soundcloud.file).toBeNull()
+  })
+
+  it('carries on when the same file is picked again: each press on its Upload in the export panel picks the same bytes anew', async () => {
+    const fake = fakeServer()
+    fake.state.holding = true
+    const page = await setup({ fake })
+    const file = rendered(20 * MB)
+    await doing(() => page.soundcloud.pickFile(file))
+    await doing(() => page.soundcloud.upload())
+    await page.release()
+    fake.state.down = true
+    fake.state.holding = false
+    await page.release()
+    expect(page.soundcloud.stage).toMatchObject({ kind: 'failed', error: expect.stringContaining(CARRY_ON) as string })
+
+    fake.state.down = false
+    const again = { ...file }
+    await doing(() => page.soundcloud.pickFile(again))
+    await doing(() => page.soundcloud.upload())
+    // One upload on the server, sent on from the 8 MB it had.
+    expect(fake.created).toHaveLength(1)
+    expect(fake.slices[fake.slices.length - 1].offset).toBeGreaterThanOrEqual(8 * MB)
+    expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
+    // The pick it went up under is let go, as any pick is once the server has the file.
+    expect(page.soundcloud.file).toBeNull()
+    const audio = await received(fake, fake.created[0].uid)
+    expect(audio.equals(Buffer.from(await file.blob.arrayBuffer()))).toBe(true)
+  })
+
+  it('carries on with a render that stopped on its way when that render is picked in the export panel', async () => {
+    const fake = fakeServer()
+    fake.state.holding = true
+    const file = rendered(20 * MB)
+    const page = await setup({ fake, file })
+    await doing(() => page.soundcloud.upload())
+    await page.release()
+    fake.state.down = true
+    fake.state.holding = false
+    await page.release()
+    expect(page.soundcloud.stage).toMatchObject({ kind: 'failed', error: expect.stringContaining(CARRY_ON) as string })
+
+    // The render stands in the export panel as the last export: its Upload picks the bytes that are held.
+    fake.state.down = false
+    await doing(() => page.soundcloud.pickFile({ ...file }))
+    await doing(() => page.soundcloud.upload())
+    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+    expect(fake.created).toHaveLength(1)
     expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
     expect(page.soundcloud.file).toBeNull()
   })

@@ -101,6 +101,13 @@ function saveId(host: AgentHost, type: 'preset' | 'chain', id: string | undefine
   return id
 }
 
+/** Refuses a save over a made patch that was deleted while the save was tried: keeping it would bring that patch back. */
+function stillToReplace(host: AgentHost, type: 'preset' | 'chain', id: string | undefined): void {
+  if (id === undefined) return
+  if (type === 'preset' ? host.made.preset(id) : host.made.chain(id)) return
+  fail(`The ${type} "${id}" was deleted while its replacement was tried, so nothing was kept. Leave id out to save a new one.`)
+}
+
 // Measuring -------------------------------------------------------------------------
 
 /** What a patch was tried on and how it read: the numbers a result carries. */
@@ -515,6 +522,7 @@ export const patchTools: AgentTool[] = [
         effects: effects ?? [],
       })
       const measured = await measuredToKeep(host, patch, 'preset', args.soundId)
+      stillToReplace(host, 'preset', args.id)
       host.made.savePatch(patch)
       host.showBrowser({ mode: 'presets' })
       await host.settle()
@@ -570,6 +578,7 @@ export const patchTools: AgentTool[] = [
         effects,
       })
       const measured = await measuredToKeep(host, patch, 'chain')
+      stillToReplace(host, 'chain', args.id)
       host.made.savePatch(patch)
       host.showBrowser({ mode: 'chains' })
       await host.settle()

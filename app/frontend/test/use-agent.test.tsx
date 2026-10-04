@@ -8,6 +8,7 @@
 // a page, and `entrypoints/` files are Vite entries.
 
 import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
@@ -774,6 +775,86 @@ describe('useAgent: the host and the doors', () => {
     page.showPage(host)
     await act(async () => {})
     expect(settled).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not settle on the effects of a render that began before it was asked', async () => {
+    // A render's effects run a moment after it is on the page, so a tool's change can land between the two.
+    // Here the wait is asked from inside that gap: the render under way knows nothing of the change.
+    const settled = vi.fn()
+    let agent: Agent | null = null
+    let asked = false
+    function Page({ shown }: { shown: number }) {
+      const current = useAgent({ server: null, storage: null })
+      agent = current
+      useLayoutEffect(() => {
+        if (shown !== 1 || asked) return
+        asked = true
+        void current.settle().then(settled)
+      })
+      return null
+    }
+    const view = render(<Page shown={0} />)
+    view.rerender(<Page shown={1} />)
+    await act(async () => {})
+    expect(settled).not.toHaveBeenCalled()
+
+    // The render that began after it was asked is the one that shows the change.
+    view.rerender(<Page shown={2} />)
+    await act(async () => {})
+    expect(settled).toHaveBeenCalledTimes(1)
+    expect(agent).not.toBeNull()
+  })
+
+  it('reads a change back and not the page before it, when the change lands before an earlier render\'s effects', async () => {
+    // As the page is in a browser: nothing waits for React, and a render that takes longer than the
+    // scheduler's slice has its effects run in a later task. The tool's change and its wait come between.
+    const spin = (ms: number) => {
+      const until = performance.now() + ms
+      while (performance.now() < until) void 0
+    }
+    const probe: { agent: Agent | null; show: ((count: number) => void) | null; committed: (() => void) | null } = {
+      agent: null,
+      show: null,
+      committed: null,
+    }
+    function Page() {
+      const agent = useAgent({ server: null, storage: null })
+      const [count, setCount] = useState(0)
+      agent.pageRef.current = { state: () => ({ count }) } as unknown as AgentHost
+      probe.agent = agent
+      probe.show = setCount
+      if (count === 1) spin(8)
+      useLayoutEffect(() => {
+        if (count === 1) probe.committed?.()
+      })
+      useEffect(() => {
+        if (count === 1) spin(8)
+      })
+      return null
+    }
+    render(<Page />)
+    const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    react.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      const read = new Promise<number>((resolve) => {
+        probe.committed = () => {
+          probe.committed = null
+          // The next task after the render is on the page: an answer from the shell, say.
+          setImmediate(() => {
+            probe.show!(2)
+            void probe.agent!.settle().then(() =>
+              resolve((probe.agent!.pageRef.current!.state() as unknown as { count: number }).count),
+            )
+          })
+        }
+      })
+      probe.show!(1)
+      expect(await read).toBe(2)
+    } finally {
+      // What is still to render is rendered before the next test.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      react.IS_REACT_ACT_ENVIRONMENT = true
+    }
   })
 
   it('settles by itself after a moment when nothing changed and no render comes', async () => {

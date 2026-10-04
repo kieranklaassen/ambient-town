@@ -123,10 +123,21 @@ export function textFromFacts(facts: PieceFacts): TrackText {
   return { title: titleFrom(facts), description: descriptionFrom(facts), tags: tagsFrom(facts) }
 }
 
+/**
+ * The start of a text, `length` units of it at most. An emoji, and a letter
+ * from beyond the first plane, is two units: one that would be cut in two is
+ * left off whole. Half of one is no character: it is drawn as a blank box,
+ * and the server cannot read a request that holds it.
+ */
+export function startOf(text: string, length: number): string {
+  const kept = text.slice(0, length)
+  return /[\uD800-\uDBFF]$/.test(kept) ? kept.slice(0, -1) : kept
+}
+
 /** The text kept to a length, with an ellipsis where it was cut. */
 export function cut(text: string, limit: number): string {
   if (text.length <= limit) return text
-  return `${text.slice(0, limit - 1).trimEnd()}…`
+  return `${startOf(text, limit - 1).trimEnd()}…`
 }
 
 /** `2026-10-02` as "2 October 2026". */
@@ -183,14 +194,13 @@ function descriptionFrom(facts: PieceFacts): string {
  */
 function tagFrom(words: string): string {
   const name = isAudioFileName(words) ? words.slice(0, words.lastIndexOf('.')) : words
-  return name
+  const plain = name
     .toLowerCase()
     .replace(/♯/g, ' sharp')
     .replace(/♭/g, ' flat')
     .replace(/[^\p{L}\p{N}-]+/gu, ' ')
     .trim()
-    .slice(0, TAG_LIMIT)
-    .trimEnd()
+  return startOf(plain, TAG_LIMIT).trimEnd()
 }
 
 /** What it is, where it was made, its key, its instrument and its sounds: each once, the first twelve. */

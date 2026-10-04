@@ -190,13 +190,34 @@ async function sourceAudio(host: AgentHost, recipe: MadeSound): Promise<PlanarAu
   return planarFromSample(loaded.buffer)
 }
 
+/** True while a sound is one `findSound` finds: listed in the browser, or still named by the arrangement. */
+function soundThere(host: AgentHost, soundId: number): boolean {
+  return (
+    host.state().sounds.some((sound) => sound.id === soundId) ||
+    host.arrangement.snapshot.sounds.some((sound) => sound.sampleId === soundId)
+  )
+}
+
 /** A recipe's audio: rendered off the page's own thread where the page can, here where it cannot. */
 export function renderRecipe(host: AgentHost, recipe: MadeSound, source?: PlanarAudio): Promise<PlanarAudio> {
   return host.renderMade?.(recipe, source) ?? renderMadeSound(recipe, { ...host.renderContext(), source })
 }
 
-/** Renders a recipe, measures it, and keeps it (and its audio, once there is an engine). */
+/**
+ * Renders a recipe, measures it, and keeps it (and its audio, once there is
+ * an engine). A new sound comes with an id taken for it (`claimSampleId`), so
+ * that two made at once never share one; refused, it gives the id back.
+ */
 export async function renderAndKeep(host: AgentHost, recipe: MadeSound, replacing: boolean) {
+  try {
+    return await renderToKeep(host, recipe, replacing)
+  } catch (failure) {
+    if (!replacing) host.made.releaseSampleId(recipe.sampleId)
+    throw failure
+  }
+}
+
+async function renderToKeep(host: AgentHost, recipe: MadeSound, replacing: boolean) {
   checkRecipe(recipe)
   const source = await sourceAudio(host, recipe)
   let audio: PlanarAudio
@@ -214,6 +235,14 @@ export async function renderAndKeep(host: AgentHost, recipe: MadeSound, replacin
   // A worker that rendered it has already read it for its kind (sound-look.ts).
   const analysis = knownLook(audio)?.analysis ?? analyzeSound(audio.channels, audio.sampleRate)
   const kept: MadeSound = { ...recipe, kind: analysis.kind }
+  // The render took a while, and the sound it was for was deleted meanwhile: keeping it would bring that sound back.
+  if (replacing && !host.made.sound(recipe.sampleId)) {
+    fail(`"${recipe.name}" was deleted while it rendered, so nothing was kept.`)
+  }
+  // Or what it is made from went meanwhile, which nothing held yet: kept, the sound could never be rendered again.
+  if (recipe.source !== null && !soundThere(host, recipe.source)) {
+    fail(`What "${recipe.name}" is made from was deleted or closed while it rendered, so nothing was kept.`)
+  }
   host.made.saveSound(kept)
   // Strokes painted with the sound it takes the place of go by its name from here on.
   host.arrangement.soundRenamed(kept.sampleId, kept.name)
@@ -334,13 +363,15 @@ export const makingTools: AgentTool[] = [
       ['name', 'durationSec'],
     ),
     run: async (args: RecipeArguments & { name: string; durationSec: number; audition?: boolean; brush?: boolean }, host) => {
-      const sampleId = host.made.nextSampleId()
+      // Checked before an id is taken for the sound: a patch that is refused uses none up.
+      const patch = patchFrom(host, args, args.name)
+      const sampleId = host.made.claimSampleId()
       const recipe: MadeSound = {
         sampleId,
         name: args.name,
         kind: 'texture',
         description: args.description ?? '',
-        patch: patchFrom(host, args, args.name),
+        patch,
         notes: args.notes ?? [],
         source: args.sourceSoundId ?? null,
         durationSec: args.durationSec,

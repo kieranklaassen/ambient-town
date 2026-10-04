@@ -44,6 +44,15 @@ describe('presetIsOn', () => {
     expect(presetIsOn(preset('Old', { gone: 1 }), { cutoff: 1000, mix: 0.5, drive: 0 }, SPECS)).toBe(false)
   })
 
+  it('does not take a name every object has for a knob, or for a value', () => {
+    // `toString` is no knob of this device: a preset naming only that is not its preset.
+    expect(presetIsOn(preset('Old', { toString: 1 }), { cutoff: 1000, mix: 0.5, drive: 0 }, SPECS)).toBe(false)
+    // A knob that is called `constructor`, left alone by the preset, is where the device starts it.
+    const specs = { ...SPECS, constructor: spec(0, 1, 0.25) }
+    expect(presetIsOn(DRY, { cutoff: 1000, mix: 0.3, drive: 0, constructor: 0.25 }, specs)).toBe(true)
+    expect(presetIsOn(DRY, { cutoff: 1000, mix: 0.3, drive: 0, constructor: 0.5 }, specs)).toBe(false)
+  })
+
   it('is on for a preset that names nothing while every knob is where the device starts it', () => {
     // Three effects ship their starting sound as a named preset: it is that preset, not "Default".
     expect(presetIsOn(preset('As it starts', {}), { cutoff: 1000, mix: 0.5, drive: 0 }, SPECS)).toBe(true)

@@ -7,6 +7,8 @@ import { sleep } from './rig.mjs'
 
 /** The gestures made with fingers: their page is opened for touch (`open({ touch: true })`), the others' is not. */
 export const TOUCH_GESTURES = new Set(['pinch'])
+/** The gestures that zoom: their watch counts the steps of the zoom as well as the frames (`watch({ zoom: true })`). */
+export const ZOOM_GESTURES = new Set(['zoom_wheel', 'pinch', 'zoom_cells'])
 
 // Two fingers land this far apart, about as two fingertips side by side are,
 // and spread until the loop is this many times as wide (the most the app

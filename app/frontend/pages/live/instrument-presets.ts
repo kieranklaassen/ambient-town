@@ -1,6 +1,7 @@
 import type { ParamSpec, Preset, PresetSource } from '@kieranklaassen/live-mix'
 
 import type { PresetPatch } from '@/audio/factory'
+import { ownKey } from '@/audio/own-key'
 
 // A device's own presets, as the Instrument block, an effect's preset cell
 // and their pickers read them. A device does not say which preset it is on:
@@ -24,9 +25,10 @@ function near(spec: ParamSpec, a: number, b: number): boolean {
 export function presetIsOn(preset: Preset, values: Values, specs: Specs): boolean {
   // One that names nothing is the device as it starts; one that names only knobs the device lacks is not its preset.
   const named = Object.keys(preset.params)
-  if (named.length > 0 && !named.some((name) => name in specs)) return false
+  if (named.length > 0 && !named.some((name) => ownKey(specs, name))) return false
   return Object.entries(specs).every(([name, spec]) => {
-    const value = preset.params[name] ?? spec.default
+    // A knob the preset does not name can still be called what every object has.
+    const value = (ownKey(preset.params, name) ? preset.params[name] : null) ?? spec.default
     return near(spec, values[name], Math.min(spec.max, Math.max(spec.min, value)))
   })
 }

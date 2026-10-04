@@ -50,6 +50,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 function timeline(overrides: Partial<ComponentProps<typeof Timeline>> = {}) {
@@ -386,6 +387,38 @@ describe('Following the playhead', () => {
     act(() => whole.playhead.set(24.033))
     expect(width.mock.calls.length).toBe(measured)
     expect(view().scrollLeft).toBe(0)
+  })
+})
+
+describe('Ctrl and the wheel', () => {
+  it('zooms once for a frame, by all the turns that came before it, and tells of it in that frame', () => {
+    // Frames come when the test says so.
+    const asked: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => asked.push(run))
+    const { onZoomChange } = timeline()
+    const view = screen.getByTestId('timeline-view')
+    fireEvent.wheel(view, { ctrlKey: true, deltaY: -100, clientX: 400 })
+    fireEvent.wheel(view, { ctrlKey: true, deltaY: -100, clientX: 400 })
+    // Heard, and not yet told: the frame has not come, and one frame is asked for the two turns.
+    expect(onZoomChange).not.toHaveBeenCalled()
+    expect(asked).toHaveLength(1)
+    act(() => asked.splice(0).forEach((run) => run(0)))
+    // Each turn built on the one before: to 1.649 and from there to 2.719.
+    expect(onZoomChange).toHaveBeenCalledTimes(1)
+    expect(onZoomChange).toHaveBeenLastCalledWith(2.719)
+    // The frame after it has nothing to tell.
+    expect(asked).toHaveLength(0)
+  })
+
+  it('tells of nothing when the turns of a frame end where the loop is drawn', () => {
+    const asked: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => asked.push(run))
+    const { onZoomChange } = timeline({ zoom: 2 })
+    const view = screen.getByTestId('timeline-view')
+    fireEvent.wheel(view, { ctrlKey: true, deltaY: -100, clientX: 400 })
+    fireEvent.wheel(view, { ctrlKey: true, deltaY: 100, clientX: 400 })
+    act(() => asked.splice(0).forEach((run) => run(0)))
+    expect(onZoomChange).not.toHaveBeenCalled()
   })
 })
 

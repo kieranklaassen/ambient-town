@@ -585,6 +585,45 @@ describe('LinkSync', () => {
     expect(field.playing).toEqual([true, false])
   })
 
+  it('stops the session too when a shared Play is stopped before the host answered, and does not start again', async () => {
+    const { sync, host, transport, field, settle } = await open()
+    await sync.setEnabled(true)
+    await sync.setStartStopSync(true)
+    host.link.peerJoins()
+
+    expect(sync.play(transport)).toBe(true)
+    // Stop, before the host has said the session plays.
+    transport.stop()
+    sync.halted()
+    await settle()
+    // The answer to its own start is no peer's: nothing asks the field to play again.
+    expect(field.playing).toEqual([])
+    expect(transport.state).toBe('stopped')
+    expect(sync.state.waiting).toBe(false)
+    // And the peers are not left playing a Play that was taken back.
+    expect(host.link.describe().playing).toBe(false)
+  })
+
+  it('plays on when a shared Stop is followed by Play before the host answered: its own Stop is not a peer’s either', async () => {
+    const { sync, host, transport, field, settle } = await open()
+    await sync.setEnabled(true)
+    await sync.setStartStopSync(true)
+    host.link.peerJoins()
+    expect(sync.play(transport)).toBe(true)
+    await settle()
+    expect(transport.state).toBe('playing')
+
+    transport.stop()
+    sync.halted()
+    expect(sync.play(transport)).toBe(true)
+    await settle()
+    expect(field.playing).toEqual([])
+    expect(transport.state).toBe('playing')
+    expect(host.link.describe().playing).toBe(true)
+    // One start of its own for each Play: the second was not thrown away and asked for again as a follower.
+    expect(host.calls('linkStart').map((call) => call.params.follow === true)).toEqual([false, false])
+  })
+
   it('keeps Play and Stop to itself otherwise', async () => {
     const { sync, host, transport, settle } = await open()
     await sync.setEnabled(true)

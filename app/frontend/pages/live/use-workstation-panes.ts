@@ -37,6 +37,8 @@ import {
 interface DragState {
   pane: 'browser' | 'devices' | 'agent'
   pointerId: number
+  /** The divider that was pressed. */
+  handle: HTMLElement
 }
 
 export interface WorkstationPanes {
@@ -280,7 +282,7 @@ export function useWorkstationPanes(
   const beginDrag = useCallback((event: PointerEvent<HTMLButtonElement>, pane: DragState['pane']) => {
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
-    dragRef.current = { pane, pointerId: event.pointerId }
+    dragRef.current = { pane, pointerId: event.pointerId, handle: event.currentTarget }
     setDragging(true)
   }, [])
 
@@ -360,6 +362,14 @@ export function useWorkstationPanes(
     }
     setDragging(false)
   }, [])
+
+  // A divider taken off the page mid-drag gets no pointer up: the info view's goes with the bar it folds. The drag ends there.
+  useEffect(() => {
+    const drag = dragRef.current
+    if (!drag || drag.handle.isConnected) return
+    dragRef.current = null
+    setDragging(false)
+  })
 
   const setPanes = useCallback(
     (panes: { browserCols?: number; deviceRows?: number; agentCols?: number }) => {

@@ -13,6 +13,7 @@ import AccountKeyField, { accountKeyLine, accountKeyLineInfo } from './account-k
 import AudioRows, { type AudioSettings } from './audio-settings'
 import { DISPLAY_SIZES, type DisplaySize } from './display-size'
 import { keyLine } from './info-keys'
+import { shortcutLabel } from './keymap'
 import type { LinkAudioState } from '@/audio/link-sync'
 import { HOST_REBUILD_COMMAND } from './live-input-settings'
 import MacAppLink, { type DesktopApp } from './mac-app-link'
@@ -884,7 +885,8 @@ export default function SettingsMenu({
               )}
             >
               Keyboard shortcuts
-              <kbd className="font-mono text-[10px] text-al-dim">?</kbd>
+              {/* From the keymap, as the info text's line is: a bare ? is the info view's key. */}
+              <kbd className="font-mono text-[10px] text-al-dim">{shortcutLabel('overlay.shortcuts')}</kbd>
             </button>
             {desktopApp && (
               // Leaving for another tab shuts the panel, as every row that goes somewhere does.

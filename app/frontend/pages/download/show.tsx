@@ -24,7 +24,8 @@ interface DownloadProps {
 /** A file's size as a download page says it: whole megabytes, one decimal under ten. */
 export function fileSize(bytes: number): string {
   const megabytes = bytes / (1024 * 1024)
-  return megabytes < 10 ? `${megabytes.toFixed(1)} MB` : `${Math.round(megabytes)} MB`
+  // A hair under ten rounds to ten, and ten is written whole.
+  return megabytes < 9.95 ? `${megabytes.toFixed(1)} MB` : `${Math.round(megabytes)} MB`
 }
 
 /** The day a build was published, in the reader's own language. */

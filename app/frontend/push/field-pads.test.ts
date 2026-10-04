@@ -247,6 +247,39 @@ describe('the field on the pads', () => {
     expect(said(made)).toBe('Nothing to redo')
   })
 
+  it('paints under the pad that was pressed in a piece of one bar, where a pad is half a beat', async () => {
+    const made = await rig()
+    const { push, host, script } = made
+    host.arrangement.setBars(1)
+    host.pickBrush(host.state().sounds.find((sound) => sound.id === RAIN.id)!)
+    // The second pad of the row: the second half of the first beat.
+    push.tapPad(4, 1)
+    expect(host.arrangement.strokes).toHaveLength(1)
+    const painted = host.arrangement.strokes[0]
+    // The beat the pad is in, since a stroke is on the beat.
+    expect(painted).toMatchObject({ startSec: 0, durationSec: 0.5 })
+    script.render()
+    expect(push.pad(4, 1).rgb).toEqual(PUSH_LED_COLORS.brush1)
+    // The pad has its stroke now: another press picks it, and paints no second one.
+    push.tapPad(4, 1)
+    expect(host.arrangement.strokes).toHaveLength(1)
+    expect(host.page.selectedId).toBe(painted.id)
+  })
+
+  it('sends the playhead to the pad that was pressed in a piece of one bar too', async () => {
+    const made = await rig()
+    const { push, host, script } = made
+    host.arrangement.setBars(1)
+    push.press('shift')
+    push.tapPad(2, 1)
+    push.release('shift')
+    // The pad has no beat of its own: its start, not the beat after it.
+    expect(host.page.playheadSec).toBe(0.25)
+    script.render()
+    expect(push.pad(2, 1).rgb).toEqual(PUSH_LED_COLORS.cursor)
+    expect(push.pad(2, 2).color).toBe(0)
+  })
+
   it('lights what waits to be kept where Keep would lay it, and keeps it with a press', async () => {
     const made = await rig()
     const { push, host, script } = made
