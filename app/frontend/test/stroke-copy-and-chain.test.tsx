@@ -9,8 +9,12 @@
 // And one thing it does that a clip does not: while the piece is performed a
 // press on it is handed to the performance, and no tool does anything to it.
 //
-// Last, a stroke an undo takes off the field while it is held: the drag ends
+// Then a stroke an undo takes off the field while it is held: the drag ends
 // with it, since no stroke is left for the pointer to be let go of.
+//
+// Last, a stroke that changes while it is held (its sound is decoded, a key
+// mutes it): the drag sets only the part of the stroke it has hold of, and
+// what changed under it stays.
 //
 // The field here stands on a real arrangement, wired as the page wires it, so
 // what a drag leaves on the undo history is what the page would have.
@@ -790,5 +794,99 @@ describe('A stroke taken off the field while it is held', () => {
     letGoOfNothing()
     expect(arrangement.strokes).toHaveLength(0)
     expect(stepsOfThreeEdits(arrangement)).toBe(3)
+  })
+})
+
+describe('A stroke that changes while it is held', () => {
+  /** The key that mutes the stroke, as the page does it: one change of the stroke as it is now. */
+  function mute(arrangement: Arrangement, id: string) {
+    act(() =>
+      arrangement.commit(
+        arrangement.strokes.map((item) => (item.id === id ? { ...item, muted: true } : item)),
+        'Edit stroke',
+      ),
+    )
+  }
+  const one = (arrangement: Arrangement, id: string) => arrangement.strokes.find((item) => item.id === id)!
+
+  it('takes the length of its sound when that is decoded under a move, and keeps it', () => {
+    // Laid before its sound was decoded: 8 s long until the sound says otherwise.
+    const { arrangement } = field({ strokes: [stroke({ sourceDurationSec: null })] })
+    press()
+    moveBy(50, 0)
+    expect(one(arrangement, 'a')).toMatchObject({ startSec: 6, durationSec: 8, sourceDurationSec: null })
+    act(() => arrangement.sourceLoaded(1, 12))
+    expect(one(arrangement, 'a')).toMatchObject({ startSec: 6, durationSec: 12, sourceDurationSec: 12 })
+    moveBy(100, 0)
+    letGo(100, 0)
+    // It is where the hand put it, as long as its sound, and no longer waiting for it.
+    expect(one(arrangement, 'a')).toMatchObject({ startSec: 8, durationSec: 12, sourceDurationSec: 12 })
+  })
+
+  it('stays muted when it is muted under a move', () => {
+    const { arrangement } = field()
+    press()
+    moveBy(50, 0)
+    mute(arrangement, 'a')
+    moveBy(100, 0)
+    expect(one(arrangement, 'a')).toMatchObject({ startSec: 8, muted: true })
+    letGo(100, 0)
+    expect(one(arrangement, 'a')).toMatchObject({ startSec: 8, muted: true })
+  })
+
+  it('stays muted when it is muted under a trim, a fade and the level grip', () => {
+    // The strip at its end, the fade handle at its start, and the grip on its level line.
+    const handles = [
+      { at: { clientX: 297, clientY: 85 }, to: { clientX: 247, clientY: 85 }, part: 'durationSec', left: 6 },
+      { at: { clientX: 110, clientY: 63 }, to: { clientX: 150, clientY: 63 }, part: 'fadeInSec', left: 1.6 },
+      { at: { clientX: 200, clientY: 75 }, to: { clientX: 200, clientY: 85 }, part: 'gainDb', left: -5 },
+    ] as const
+    for (const { at, to, part, left } of handles) {
+      const { arrangement, view } = field()
+      fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...at })
+      fireEvent.pointerMove(drawn('a'), { ...MOUSE, ...at, clientX: at.clientX + 1, clientY: at.clientY + 1 })
+      mute(arrangement, 'a')
+      fireEvent.pointerMove(drawn('a'), { ...MOUSE, ...to })
+      fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, ...to })
+      // The drag went on to where the hand took it.
+      expect(one(arrangement, 'a')[part]).toBeCloseTo(left, 5)
+      expect(one(arrangement, 'a').muted).toBe(true)
+      view.unmount()
+    }
+  })
+
+  it('goes back where it stood, and stays muted, when the system takes the pointer', () => {
+    const { arrangement } = field()
+    press()
+    moveBy(100, 40)
+    mute(arrangement, 'a')
+    fireEvent.pointerCancel(drawn('a'), { ...MOUSE })
+    expect(one(arrangement, 'a')).toMatchObject({ startSec: 4, row: 3, muted: true })
+  })
+
+  it('stays muted where it stood when the drag then carries a copy, which is muted as it is', () => {
+    const { arrangement } = field()
+    press()
+    moveBy(50, 0)
+    mute(arrangement, 'a')
+    moveBy(100, 0, CTRL)
+    letGo(100, 0, CTRL)
+    expect(arrangement.strokes).toHaveLength(2)
+    expect(one(arrangement, 'a')).toMatchObject({ startSec: 4, muted: true })
+    expect(copyOf(arrangement)).toMatchObject({ startSec: 8, muted: true })
+  })
+
+  it('leaves a copy muted that is muted while the drag carries it', () => {
+    const { arrangement } = field()
+    press(CTRL)
+    moveBy(50, 0, CTRL)
+    // The copy is the stroke selected from here, so it is the one the key mutes.
+    const copy = copyOf(arrangement)
+    expect(selected()).toBe(copy.id)
+    mute(arrangement, copy.id)
+    moveBy(100, 0, CTRL)
+    letGo(100, 0, CTRL)
+    expect(one(arrangement, copy.id)).toMatchObject({ startSec: 8, muted: true })
+    expect(one(arrangement, 'a')).toMatchObject({ startSec: 4, muted: false })
   })
 })

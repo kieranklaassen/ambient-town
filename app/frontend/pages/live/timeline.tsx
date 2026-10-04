@@ -881,6 +881,7 @@ export default function Timeline({
   } | null>(null)
   const clipDrag = useClipDrag({
     laneRef,
+    strokeNow: (id) => regionsRef.current.find((region) => region.id === id),
     onClipChange,
     // The copy a drag carries is the stroke in hand from there, so it is the one selected; let go of, the original is again.
     onClipCopy: onClipCopy
