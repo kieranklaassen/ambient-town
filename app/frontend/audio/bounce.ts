@@ -18,7 +18,9 @@
 // The samples are the same to within two steps of 24 bits, and not always to
 // the bit: where three sounds or more reach one node at once, a browser sums
 // them in an order of its own from render to render, and floats summed in
-// another order round another way. One or two sounds give the same bytes.
+// another order round another way. One or two sounds most often give the
+// same bytes; the README's Export section has the rarer second cause (a voice
+// that ends still moving is taken out of the render at a block the page picks).
 //
 // A bounce has one of two shapes. A one shot starts on the first pass and
 // rings out after the last. A loop is a file to be played round and round:
