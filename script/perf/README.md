@@ -219,6 +219,8 @@ A zoom out is not held to it: the loop's start or end comes to the edge of the p
 
 Last it spreads two fingers on a spot while the piece plays and the view follows it, 40 px further apart a move. That is a zoom about the playhead, as under the wheel: the playhead must be in the pane on every frame and following still on. Each finger tells of its own move, one after the other; read after the first alone, the two were a hand that had moved along, and following waited. The timeline reads them once a frame.
 
+Then the same with a stroke under each finger. The first to land takes hold of the stroke, which makes following wait as any edit does while the piece plays; the second, landing with it, makes the two a pinch and the stroke is let go as it was. Following is as it was too: taken back with the press that made it wait.
+
 ## What it is not
 
 Headless Chromium paints in software, and its audio thread has no real-time priority on a shared machine. The figures say whether one build is faster than another on the machine that ran both. They are not what a laptop reads: expect a laptop to be several times faster on every line.

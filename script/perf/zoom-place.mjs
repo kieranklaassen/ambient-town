@@ -16,8 +16,9 @@
 // than PERF_PLACE_PX (2) from where it was.
 //
 // Last, two fingers are spread on a spot while the piece plays and the view
-// follows it: the playhead must be in the pane on every frame and following
-// still on, as under the wheel.
+// follows it, on the open field and then with a stroke under each: the
+// playhead must be in the pane on every frame and following still on, as
+// under the wheel.
 //
 // A zoom out is not held to it: the loop's start or end comes to the edge of
 // the pane, and the place cannot stay.
@@ -208,9 +209,22 @@ async function piece(app) {
   // under the wheel, that is a zoom about the playhead, and following goes on.
   // The fingers go 40 px further apart a move, each telling of its own half in
   // turn: read after the first alone they would be a hand that moved along,
-  // which makes following wait.
-  {
+  // which makes following wait. Once on the open field, and once with strokes
+  // under the fingers: the first to land takes hold of a stroke, which makes
+  // following wait, and the second makes the two a pinch, which gives it back.
+  const spot = (gap) => [{ x: mid - gap / 2, y, id: 0 }, { x: mid + gap / 2, y, id: 1 }]
+  for (const where of ['open_field', 'stroke']) {
     await call('set_timeline_view', { zoom: 1, follow: true })
+    if (where === 'stroke') {
+      // Strokes all down the field where the fingers land, 40% of the way along the loop.
+      const { soundId } = (await call('list_sounds', {})).sounds[0]
+      const strokes = []
+      for (let row = 0; row < 22; row += 2) strokes.push({ soundId, startSec: 44, durationSec: 7, row, rows: 2 }, { soundId, startSec: 51, durationSec: 7, row, rows: 2 })
+      await call('add_strokes', { strokes })
+      await frames(page, 3)
+      const under = await page.evaluate(([points]) => points.map(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-testid="timeline-clip"]')), [spot(60)])
+      if (!under.every(Boolean)) throw new Error('No stroke under the fingers: the field is laid out otherwise than this check takes it to be.')
+    }
     await call('set_transport', { state: 'playing', from: 'start' })
     await sleep(1500)
     await page.evaluate(() => {
@@ -227,7 +241,6 @@ async function piece(app) {
       }
       requestAnimationFrame(tick)
     })
-    const spot = (gap) => [{ x: mid - gap / 2, y, id: 0 }, { x: mid + gap / 2, y, id: 1 }]
     await touch('touchStart', spot(60))
     await frames(page, 2)
     for (let gap = 100; gap <= 260; gap += 40) {
@@ -241,7 +254,7 @@ async function piece(app) {
       return { frames: window.__inPane.frames, frames_with_the_playhead_out_of_the_pane: window.__inPane.out }
     })
     const view = await call('set_timeline_view', {})
-    out.pinch_on_the_spot_while_followed = { ...seen, follow: view.follow, zoom: view.zoom }
+    out[where === 'stroke' ? 'pinch_on_a_stroke_while_followed' : 'pinch_on_the_spot_while_followed'] = { ...seen, follow: view.follow, zoom: view.zoom }
     if (view.follow !== 'on' || seen.frames_with_the_playhead_out_of_the_pane > 0) lost = true
     await call('set_transport', { state: 'stopped' })
   }

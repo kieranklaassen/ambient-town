@@ -59,11 +59,8 @@ async function wheelFor(seconds, deltaY) {
   await Promise.all(sent)
 }
 
-// Down the list, 40 px a step: rows are drawn ahead of the view as it goes.
-out.wheel_down = { ...figures(await watch(app, SECONDS, { during: () => wheelFor(SECONDS, 40) })), ...(await list()) }
-
-// To the end, a pane's worth at a time and a frame between, until it goes no further.
-{
+/** The wheel turned down the list, a pane's worth at a time and a frame between, until it goes no further: every row drawn. */
+async function toTheEnd() {
   const from = Date.now()
   let steps = 0
   for (let still = 0; still < 20 && steps < 6000; steps += 1) {
@@ -72,8 +69,13 @@ out.wheel_down = { ...figures(await watch(app, SECONDS, { during: () => wheelFor
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
     still = (await page.evaluate(() => window.__list.scrollTop)) === before ? still + 1 : 0
   }
-  out.to_the_end = { steps: steps - 20, ms: Date.now() - from, ...(await list()) }
+  return { steps: steps - 20, ms: Date.now() - from }
 }
+
+// Down the list, 40 px a step: rows are drawn ahead of the view as it goes.
+out.wheel_down = { ...figures(await watch(app, SECONDS, { during: () => wheelFor(SECONDS, 40) })), ...(await list()) }
+
+out.to_the_end = { ...(await toTheEnd()), ...(await list()) }
 
 // Every row is in the page now: the wheel back up, and the page left alone.
 out.wheel_up_every_row_drawn = figures(await watch(app, SECONDS, { during: () => wheelFor(SECONDS, -40) }))
@@ -111,8 +113,7 @@ async function search(word) {
 }
 out.search_drone = await search('drone')
 // The list starts from its first rows after a search; to the end again for the next.
-await page.evaluate(() => (window.__list.scrollTop = window.__list.scrollHeight))
-await sleep(1500)
+await toTheEnd()
 out.rows_before_second_search = (await list()).rows
 out.search_pad = await search('pad')
 out.page_errors = app.errors.slice(0, 3)
