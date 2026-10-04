@@ -6,6 +6,7 @@ import { keyLine, keysLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform, resolveShortcutAction } from './keymap'
 import {
   ASK_KEYS,
+  placeWords,
   searchPalette,
   type PaletteAsk,
   type PaletteCommand,
@@ -330,7 +331,7 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
                   )}
                 >
                   <span className="al-palette__t">{place.action}</span>
-                  <span className="al-palette__w">{place.where}</span>
+                  <span className="al-palette__w">{placeWords(place.where, isMac)}</span>
                 </li>
               )
             }

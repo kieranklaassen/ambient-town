@@ -84,8 +84,9 @@ export default function MapPanel({ model, kind, className = '', style, children 
           )}
         >
           <span className="min-w-0 truncate">{label}</span>
+          {/* The mark of the row that waits for its key is read: it has the row's ink, not the dim of a row with nothing. */}
           <span
-            className={`shrink-0 font-mono text-[9px] ${mapping ? 'text-al-accent' : 'text-al-dim'}`}
+            className={`shrink-0 font-mono text-[9px] ${mapping ? 'text-al-accent' : selected ? '' : 'text-al-dim'}`}
             data-testid="map-row-source"
           >
             {mapping ? shortSourceLabel(mapping.source) : selected ? '…' : '—'}

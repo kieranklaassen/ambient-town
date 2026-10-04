@@ -761,7 +761,10 @@ describe('the tempo, set in Find', () => {
     type('tempo')
     expect(lit().map(titleOf)).toEqual(['Tempo: 120 bpm. Type a number after it, 40 to 240, to set it'])
     const place = rows().find((row) => row.dataset.kind === 'place' && titleOf(row) === 'Set the tempo')!
-    expect(place.querySelector('.al-palette__w')?.textContent).toContain('Find (Mod+K), typed as "tempo 96"; or ask the agent')
+    // Its key is printed as the platform has it, never as the keymap writes it ("Mod+K").
+    expect(place.querySelector('.al-palette__w')?.textContent).toContain(
+      `Find (${shortcutLabel('overlay.palette')}), typed as "tempo 96"; or ask the agent`,
+    )
     expect(undescribedControls(container)).toEqual([])
     press('Enter')
     expect(field().value).toBe(TEMPO_TYPED)

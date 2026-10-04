@@ -77,10 +77,11 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
                   return (
                     <li
                       key={`${entry.keys}-${entry.description}`}
-                      className="flex items-start justify-between gap-3 px-sg-2 py-sg-1"
+                      className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-sg-2 py-sg-1"
                       data-asleep={asleep ? '' : undefined}
                     >
-                      <div className="min-w-0">
+                      {/* On a phone a key written out in words ("Drag the end of the brace on the ruler") left its line a few pixels to be read in: it goes under the line instead. */}
+                      <div className="min-w-0 flex-1 basis-[120px]">
                         <p className={`text-xs text-al-text ${faded}`}>{entry.description}</p>
                         {entry.keysOff && (
                           <p className="text-[10px] text-al-dim">
@@ -93,7 +94,7 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
                         ) : null}
                       </div>
                       <kbd
-                        className={`shrink-0 rounded-[1px] border border-al-hairline bg-al-sunken px-1.5 py-0.5 font-mono text-[10px] text-al-control-value ${faded}`}
+                        className={`ml-auto max-w-full shrink-0 rounded-[1px] border border-al-hairline bg-al-sunken px-1.5 py-0.5 font-mono text-[10px] text-al-control-value ${faded}`}
                       >
                         {formatShortcutKeys(entryKeys(entry, isMac), isMac)}
                       </kbd>
