@@ -75,6 +75,7 @@ import {
   findTrack,
   loadScore,
   patchInstrumentOps,
+  scoreDeviceFromPatch,
   serializeScore,
   validatePatch,
   isNoteDevice,
@@ -90,6 +91,7 @@ import {
   type Operation,
   type ParamLane,
   type Patch,
+  type PatchDevice,
   type PatchInsertHost,
   type PlanarAudio,
   type Score,
@@ -117,6 +119,7 @@ import {
   LOOP_LENGTH_SEC,
   SCHEDULE_LOOKAHEAD_SEC,
   SYNTH_TRACK,
+  addedEffectIndex,
   brushLaneId,
   brushTrackName,
   brushTracksOf,
@@ -1174,6 +1177,51 @@ export class LiveEngine {
     if (owner === null || !findTrack(this.document.score, owner)) return false
     // The trim is the track's first insert in the document too.
     return this.loadScoredChain(owner, BRUSH_PINNED_INSERTS, chain, author)
+  }
+
+  /**
+   * Add one effect to a channel's chain, after the effects it has: on the
+   * master in front of the limiter while that is the last thing there, so the
+   * mix stays limited. One edit of the document: saved with it, and one undo
+   * step. Resolves false when the sound has no track yet, or the edit had to
+   * wait; throws when the effect is written and could not be made.
+   */
+  async addEffect(
+    channel: EffectChannel,
+    effect: PatchDevice,
+    sampleId: number | null = null,
+    author?: Author,
+  ): Promise<boolean> {
+    const owner =
+      channel === 'master'
+        ? MASTER_OWNER
+        : channel === 'instrument'
+          ? SYNTH_TRACK
+          : channel === 'input'
+            ? INPUT_TRACK
+            : sampleId === null
+              ? null
+              : brushTrackName(sampleId)
+    if (owner === null || (channel === 'sound' && !findTrack(this.document.score, owner))) return false
+    const index = addedEffectIndex(this.document.score, owner)
+    const before = this.effectIds(channel, sampleId).length
+    const applied = this.write(
+      {
+        type: 'device.add',
+        owner,
+        device: scoreDeviceFromPatch(freshDeviceId(this.document.score, effect.deviceId), effect),
+        ...(index !== undefined ? { index } : {}),
+      },
+      `Add ${effect.deviceId}`,
+      author,
+    )
+    await this.whenRendered()
+    // The engine only logs a device it could not make: a chain that has not grown says so.
+    if (applied && this.effectIds(channel, sampleId).length <= before) {
+      const name = this.engine.devices.get(effect.deviceId)?.name ?? effect.deviceId
+      throw new Error(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
+    }
+    return applied
   }
 
   private async loadScoredChain(

@@ -323,6 +323,98 @@ export function PresetBrowser({
   )
 }
 
+interface OntoBarProps {
+  /** What goes onto the channel, for the words and the test ids. */
+  noun: 'chain' | 'effect'
+  channel: DeviceChannel
+  onChannelChange: (channel: DeviceChannel) => void
+  /** The sound the Strokes channel edits, if there is one. */
+  sound: ActiveSound | null
+}
+
+/**
+ * The Onto bar of a list of chains or of effects: the channel what is picked
+ * goes on, which is the channel the bottom bar shows. On Strokes it names the
+ * sound, or says that there is none to go onto yet.
+ */
+export function OntoBar({ noun, channel, onChannelChange, sound }: OntoBarProps) {
+  const needsSound = channel === 'sound' && !sound
+  const chain = noun === 'chain'
+  const one = chain ? 'a chain' : 'an effect'
+  return (
+    <div className="shrink-0 border-b border-al-border">
+      <div
+        className="al-bar flex h-5 items-stretch text-[10px]"
+        role="radiogroup"
+        aria-label="Onto"
+        title={`The channel ${one} goes on: the one shown in the device strip`}
+        data-testid={`${noun}-target`}
+        data-channel={channel}
+        {...infoProps(
+          'Onto',
+          `The channel ${one} goes on. It is the channel the bottom bar shows, so a pick here turns the bottom bar to it as well.`,
+        )}
+      >
+        <span className="flex w-10 shrink-0 items-center border-r border-al-border px-1.5 text-al-muted">
+          Onto
+        </span>
+        {DEVICE_CHANNELS.map(({ id, label }, index) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={channel === id}
+            onClick={() => onChannelChange(id)}
+            className={`al-cell min-w-0 flex-1 text-[10px] ${channel === id ? 'al-cell--on' : ''} ${
+              index === DEVICE_CHANNELS.length - 1 ? 'border-r-0' : ''
+            }`}
+            data-testid={`${noun}-target-${id}`}
+            {...infoProps(
+              label,
+              channel === id
+                ? `${chain ? 'Chains load onto' : 'Effects are added to'} ${label} now: ${CHANNEL_INFO[id]}. The bottom bar shows the same channel.`
+                : `Aims the ${noun}s at ${label}: ${CHANNEL_INFO[id]}. The bottom bar turns to ${label} too.`,
+            )}
+          >
+            <span className="truncate">{label}</span>
+          </button>
+        ))}
+      </div>
+      {channel === 'sound' && sound && (
+        <p
+          className="flex h-5 items-center gap-1.5 border-t border-al-line px-1.5 text-[10px] text-al-muted"
+          data-testid={`${noun}-onto-sound`}
+          {...infoProps(
+            'Sound',
+            `What ${one} goes onto here: the sound of the selected stroke, or else the brush. The dot is its colour on the field.`,
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className="size-2 shrink-0 rounded-full border border-al-hairline"
+            style={
+              sound.colour ? { background: `var(--lm-brush-${sound.colour})`, borderColor: 'transparent' } : undefined
+            }
+          />
+          <span className="truncate">{sound.name}</span>
+        </p>
+      )}
+      {needsSound && (
+        <p
+          className="px-1.5 text-[10px] leading-5 text-al-dim"
+          data-testid={`${noun}-needs-sound`}
+          {...infoProps(
+            'No sound yet',
+            `Strokes has no sound to put ${one} on. Pick a sample as the brush, or select a stroke on the field, and ${one} can ${chain ? 'load onto' : 'go onto'} it.`,
+          )}
+        >
+          Pick a sound first, then {chain ? 'load a chain onto' : 'add an effect to'} it.
+        </p>
+      )}
+    </div>
+  )
+}
+
 interface ChainBrowserProps extends PreviewModeProps {
   enabled: boolean
   /** The channel shown in the device strip: where a chain goes. */
@@ -423,76 +515,7 @@ export function ChainBrowser({
       previewMode={previewMode}
       onPreviewModeChange={onPreviewModeChange}
     >
-      <div className="shrink-0 border-b border-al-border">
-        <div
-          className="al-bar flex h-5 items-stretch text-[10px]"
-          role="radiogroup"
-          aria-label="Onto"
-          title="The channel a chain goes on: the one shown in the device strip"
-          data-testid="chain-target"
-          data-channel={channel}
-          {...infoProps(
-            'Onto',
-            'The channel a chain goes on. It is the channel the bottom bar shows, so a pick here turns the bottom bar to it as well.',
-          )}
-        >
-          <span className="flex w-10 shrink-0 items-center border-r border-al-border px-1.5 text-al-muted">
-            Onto
-          </span>
-          {DEVICE_CHANNELS.map(({ id, label }, index) => (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={channel === id}
-              onClick={() => onChannelChange(id)}
-              className={`al-cell min-w-0 flex-1 text-[10px] ${channel === id ? 'al-cell--on' : ''} ${
-                index === DEVICE_CHANNELS.length - 1 ? 'border-r-0' : ''
-              }`}
-              data-testid={`chain-target-${id}`}
-              {...infoProps(
-                label,
-                channel === id
-                  ? `Chains load onto ${label} now: ${CHANNEL_INFO[id]}. The bottom bar shows the same channel.`
-                  : `Aims the chains at ${label}: ${CHANNEL_INFO[id]}. The bottom bar turns to ${label} too.`,
-              )}
-            >
-              <span className="truncate">{label}</span>
-            </button>
-          ))}
-        </div>
-        {channel === 'sound' && sound && (
-          <p
-            className="flex h-5 items-center gap-1.5 border-t border-al-line px-1.5 text-[10px] text-al-muted"
-            data-testid="chain-onto-sound"
-            {...infoProps(
-              'Sound',
-              'What a chain goes onto here: the sound of the selected stroke, or else the brush. The dot is its colour on the field.',
-            )}
-          >
-            <span
-              aria-hidden="true"
-              className="size-2 shrink-0 rounded-full border border-al-hairline"
-              style={
-                sound.colour ? { background: `var(--lm-brush-${sound.colour})`, borderColor: 'transparent' } : undefined
-              }
-            />
-            <span className="truncate">{sound.name}</span>
-          </p>
-        )}
-        {needsSound && (
-          <p
-            className="px-1.5 text-[10px] leading-5 text-al-dim"
-            data-testid="chain-needs-sound"
-            {...infoProps(
-              'No sound yet',
-              'Strokes has no sound to put a chain on. Pick a sample as the brush, or select a stroke on the field, and a chain can load onto it.',
-            )}
-          >
-            Pick a sound first, then load a chain onto it.
-          </p>
-        )}
-      </div>
+      <OntoBar noun="chain" channel={channel} onChannelChange={onChannelChange} sound={sound} />
     </PatchBrowser>
   )
 }

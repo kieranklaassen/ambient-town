@@ -199,6 +199,7 @@ describe('before audio has started', () => {
     ['update_effect', { channel: 'master', index: 0, bypass: true }],
     ['move_effect', { channel: 'master', index: 0, toIndex: 1 }],
     ['remove_effect', { channel: 'master', index: 0 }],
+    ['replace_effect', { channel: 'master', index: 0, deviceId: 'chorus' }],
     ['open_device_window', { channel: 'instrument' }],
   ])('%s says the engine is not there yet', async (name, args) => {
     expect(await refused(createTestHost(), name, args)).toBe(AUDIO_OFF)
@@ -505,12 +506,63 @@ describe.each([MASTER, SOUND, INSTRUMENT, INPUT])('the effects on $title', ({ at
     expect(await chainOf(host, at)).toEqual([])
   })
 
+  it('replace_effect puts another effect where one is, and one undo brings the old one back as it was', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', params: { mix: 0.6 }, bypass: true })
+    await fill(host, at, 'plate-reverb', 'stereo-widener')
+    const before = (await ok(host, 'get_channel', at)).effects
+
+    const swapped = await ok(host, 'replace_effect', { ...at, index: 1, deviceId: 'chorus' })
+    expect(swapped.replaced).toBe('plate-reverb')
+    expect(swapped.channel).toBe(at.channel)
+    expect(deviceIds(swapped)).toEqual(['tape-echo', 'chorus', 'stereo-widener'])
+    expect(swapped.effects.map((effect: Result) => effect.index)).toEqual([0, 1, 2])
+    // The effects around it are the ones they were: switched off, knobs as they stood.
+    expect(swapped.effects[0]).toEqual(before[0])
+    expect(swapped.effects[2]).toEqual(before[2])
+    expect(engine.effectIds(at.channel, at.soundId ?? null)).toEqual(['tape-echo', 'chorus', 'stereo-widener'])
+
+    // On one of its own presets, with a value on top: the first place, which was switched off, starts switched on.
+    const first = await ok(host, 'replace_effect', {
+      ...at,
+      index: 0,
+      deviceId: 'tape-echo',
+      preset: 'Three heads',
+      params: { mix: 0.2 },
+    })
+    expect(first.replaced).toBe('tape-echo')
+    expect(first.effects[0]).toMatchObject({ deviceId: 'tape-echo', bypass: false, params: { mix: 0.2 } })
+    expect(first.effects[0].params.heads).not.toBe(TAPE_ECHO_DEFAULTS.heads)
+
+    // Each swap was one step.
+    await ok(host, 'undo')
+    expect(deviceIds(await ok(host, 'get_channel', at))).toEqual(['tape-echo', 'chorus', 'stereo-widener'])
+    expect((await ok(host, 'get_channel', at)).effects[0]).toEqual(before[0])
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(before)
+  })
+
+  it('replace_effect refuses what would not load, and the chain stays as it was', async () => {
+    const { host } = await audioHost()
+    await fill(host, at, 'tape-echo', 'plate-reverb')
+    const before = (await ok(host, 'get_channel', at)).effects
+    expect(await refused(host, 'replace_effect', { ...at, index: 0, deviceId: 'no-such-effect' })).toMatch(/See get_device\.$/)
+    expect(await refused(host, 'replace_effect', { ...at, index: 0, deviceId: 'tape-echo', preset: 'No such preset' })).toMatch(
+      /See get_device\.$/,
+    )
+    expect(await refused(host, 'replace_effect', { ...at, index: 0 })).toBe(
+      'Those arguments do not fit replace_effect: deviceId is required.',
+    )
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(before)
+  })
+
   it('refuses a place the chain does not have', async () => {
     const { host } = await audioHost()
     const edits: [string, object][] = [
       ['update_effect', { bypass: true }],
       ['move_effect', { toIndex: 0 }],
       ['remove_effect', {}],
+      ['replace_effect', { deviceId: 'chorus' }],
     ]
     for (const [name, rest] of edits) {
       expect(await refused(host, name, { ...at, ...rest, index: 0 }), name).toBe('That channel has no effects.')

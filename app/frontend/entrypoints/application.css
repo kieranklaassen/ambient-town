@@ -645,6 +645,25 @@
     color: var(--lm-text);
   }
 
+  /* The cell that opens the rows under a row of a list: a row of the effects, with its presets. */
+  .al-fold {
+    display: inline-flex;
+    flex: 0 0 14px;
+    align-items: center;
+    justify-content: center;
+    align-self: stretch;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--lm-muted);
+    cursor: pointer;
+  }
+
+  .al-fold:hover {
+    color: var(--lm-text);
+  }
+
   .al-cell:disabled {
     opacity: 0.45;
     cursor: default;
@@ -2333,8 +2352,27 @@
     opacity: 0.45;
   }
 
+  /* Lit while its list is open, and while an effect dragged from the browser is over it: let go, it lands where the cell adds. */
   .al-add[data-open] .al-add__cell,
-  .al-add[data-open] .al-add__cell:hover {
+  .al-add[data-open] .al-add__cell:hover,
+  .al-add[data-receiving] .al-add__cell {
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+  }
+
+  /* The swap cell among an effect's tools. While its list is open the effect keeps its tools in sight, and the cell is lit as a pressed one is. */
+  .workstation-shell .lm-plate:has(.al-swap[aria-expanded='true']) .lm-plate__tools {
+    display: flex;
+  }
+
+  .workstation-shell .lm-plate__tools .al-swap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .workstation-shell .lm-plate__tools .al-swap[aria-expanded='true'],
+  .workstation-shell .lm-plate__tools .al-swap[aria-expanded='true']:hover {
     background: var(--lm-accent);
     color: var(--lm-bg);
   }
