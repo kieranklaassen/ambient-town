@@ -76,6 +76,24 @@ describe('connecting a Push', () => {
     expect(push.pad(0, 0).color).not.toBe(0)
   })
 
+  it('says it was unplugged when the cable comes out while it is being opened, and takes it up when it is back', async () => {
+    const { connection, push } = await rig({ replyTimeoutMs: 20 })
+    // Connected once before, so the second time its ports are found at once.
+    await connection.connect()
+    await connection.disconnect()
+    const connecting = connection.connect()
+    expect(connection.status().midi).toBe('connecting')
+    push.unplug()
+    await connecting
+    expect(connection.status()).toMatchObject({ midi: 'off', model: null, port: null })
+    expect(connection.status().error).toMatch(/unplugged/)
+    expect(connection.screen).toBeNull()
+    push.plug()
+    await settle()
+    expect(connection.status()).toMatchObject({ midi: 'on', model: 3, error: null })
+    expect(push.pad(0, 0).color).not.toBe(0)
+  })
+
   it('does not take up the ports that are still there while the cable is coming out', async () => {
     const { connection, push, asked } = await rig()
     await connection.connect()

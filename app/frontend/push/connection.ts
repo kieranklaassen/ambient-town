@@ -93,6 +93,8 @@ export interface PushConnectionOptions {
   createSurface?: () => PushSurface | null
   setInterval?: (handler: () => void, ms: number) => unknown
   clearInterval?: (handle: unknown) => void
+  /** How long the device is given to answer each question while it is opened; its own default when left out. */
+  replyTimeoutMs?: number
 }
 
 export const PUSH_STORAGE_KEY = 'ambient-live:push'
@@ -153,6 +155,8 @@ function screenProblem(error: unknown): string | null {
   return `The Push screen did not connect: ${text}`
 }
 
+const UNPLUGGED = 'The Push was unplugged. It connects again when it is back.'
+
 export const NO_PUSH_FOUND =
   'No Push 2 or Push 3 among the MIDI devices. Plug it in over USB; it connects when it shows up.'
 
@@ -165,6 +169,7 @@ export class PushConnection implements PushControl {
   private readonly createSurface: () => PushSurface | null
   private readonly startTimer: (handler: () => void, ms: number) => unknown
   private readonly stopTimer: (handle: unknown) => void
+  private readonly replyTimeoutMs: number | undefined
   private readonly listeners = new Set<() => void>()
   private current: PushStatus
   private wanted: boolean
@@ -205,6 +210,7 @@ export class PushConnection implements PushControl {
     this.startTimer = options.setInterval ?? ((handler, ms) => setInterval(handler, ms))
     this.stopTimer =
       options.clearInterval ?? ((handle) => clearInterval(handle as ReturnType<typeof setInterval>))
+    this.replyTimeoutMs = options.replyTimeoutMs
     const stored = readStored(this.storage)
     this.wanted = stored.wanted
     this.current = {
@@ -306,12 +312,22 @@ export class PushConnection implements PushControl {
         this.update({ midi: 'off', error: NO_PUSH_FOUND })
         return
       }
-      const device = new PushDevice(ports)
+      const device = new PushDevice(
+        this.replyTimeoutMs === undefined ? ports : { ...ports, replyTimeoutMs: this.replyTimeoutMs },
+      )
       opening = device
       await device.open({ colors: PUSH_LED_COLORS, touchStrip: { hostLeds: true } })
       if (attempt !== this.attempt) {
         opening = null
         await device.close()
+        return
+      }
+      // The cable came out while it was being opened. No port was held yet for `portsChanged` to
+      // see go, and the device opens all the same once nothing has answered: nothing is there to take up.
+      if (ports.input.state === 'disconnected' || ports.output.state === 'disconnected') {
+        opening = null
+        await device.close().catch(() => undefined)
+        if (attempt === this.attempt) await this.release(UNPLUGGED)
         return
       }
       opening = null
@@ -376,7 +392,7 @@ export class PushConnection implements PushControl {
     if (this.ports) {
       // The cable was pulled: the ports the device was on are gone.
       if (this.ports.input.state === 'disconnected' || this.ports.output.state === 'disconnected') {
-        void this.release('The Push was unplugged. It connects again when it is back.')
+        void this.release(UNPLUGGED)
       }
       return
     }
