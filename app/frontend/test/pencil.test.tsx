@@ -1653,6 +1653,38 @@ describe('The Pencil cell and the tools a finger lends the pen', () => {
     expect(onToolChange).toHaveBeenCalledTimes(4)
   })
 
+  it('gives back the tool that was picked when a second finger takes another cell before the first lets go', () => {
+    // Whichever of the two lifts first.
+    for (const order of [
+      ['tool-erase', 'tool-automate'],
+      ['tool-automate', 'tool-erase'],
+    ] as const) {
+      const onToolChange = vi.fn()
+      const pencil = { seen: true, on: true, onChange: vi.fn() }
+      const { props, view } = toolbar({ onToolChange, pencil })
+      const fingers = { 'tool-erase': FINGER, 'tool-automate': PALM }
+      // One finger holds Erase, and another comes down on Automate: the pen has that tool now.
+      fireEvent.pointerDown(screen.getByTestId('tool-erase'), { ...FINGER })
+      expect(onToolChange).toHaveBeenLastCalledWith('erase')
+      view.rerender(<PaintToolbar {...props} tool="erase" />)
+      fireEvent.pointerDown(screen.getByTestId('tool-automate'), { ...PALM })
+      expect(onToolChange).toHaveBeenLastCalledWith('automate')
+      view.rerender(<PaintToolbar {...props} tool="automate" />)
+      penWatch.note({ type: 'pointerdown', ...PEN }, clock)
+      penWatch.note({ type: 'pointerup', ...PEN }, clock + 400)
+      clock += 500
+      // Each lifts, a while apart, and the browser makes a click of each lift.
+      for (const cell of order) {
+        fireEvent.pointerUp(screen.getByTestId(cell), { ...fingers[cell] })
+        fireEvent.click(screen.getByTestId(cell))
+        clock += 2000
+      }
+      // The tool is the one that was picked before either came down, not one that was lent.
+      expect(onToolChange.mock.calls.map(([picked]) => picked), order.join()).toEqual(['erase', 'automate', 'select'])
+      view.unmount()
+    }
+  })
+
   it('lends nothing while the pencil is off or to a mouse', () => {
     const onToolChange = vi.fn()
     const { props, view } = toolbar({ onToolChange, pencil: { seen: true, on: false, onChange: vi.fn() } })
