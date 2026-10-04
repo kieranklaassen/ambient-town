@@ -296,8 +296,9 @@ function instrumentState(live: LiveEngine, states: PluginStates): InstrumentStat
 export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): MixState {
   const master = live.engine.master
   const plate = deviceState(live.plate)
-  // A performance is not the piece: with the Space dial turned, the mix goes in as composed.
-  if (live.performSpace !== PERFORM_SPACE_REST) plate.params.mix = live.composedReverbMix
+  // A performance is not the piece: with the Space dial turned, the mix goes in as composed. By where the
+  // graph has the dial: on its way back to rest the dial reads at rest and the plate is not there yet.
+  if (live.performSpaceOnGraph !== PERFORM_SPACE_REST) plate.params.mix = live.composedReverbMix
   return {
     sampleRate: live.context.sampleRate,
     masterLevel: master.targetLevel,

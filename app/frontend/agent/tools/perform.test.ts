@@ -522,6 +522,22 @@ describe('edit_scene', () => {
     expect(await refusal(host, 'edit_scene', { scene: 'Verse', duplicate: true, name: 'Bridge' })).toContain('duplicate goes alone')
   })
 
+  // The names Capture gives end in a number, and a copy counts on from it: two scenes of one name
+  // could not both be gone to by it.
+  it('names the copy of a scene whose name ends in a number with the next number that is free', async () => {
+    const host = createTestHost()
+    await paint(host)
+    await call(host, 'capture_scene')
+    await call(host, 'capture_scene')
+    const perform = await call(host, 'edit_scene', { scene: 'Scene 2', duplicate: true })
+    expect(perform.copy).toMatchObject({ number: 3, name: 'Scene 3' })
+    expect(perform.scenes.map((scene: Row) => scene.name)).toEqual(['Scene 1', 'Scene 2', 'Scene 3'])
+    const again = await call(host, 'edit_scene', { scene: 'scene 1', duplicate: true })
+    expect(again.copy).toMatchObject({ number: 2, name: 'Scene 4' })
+    const names = again.scenes.map((scene: Row) => scene.name.toLowerCase())
+    expect(new Set(names).size).toBe(names.length)
+  })
+
   it('moves a scene to another place in the row', async () => {
     const host = createTestHost()
     await twoScenes(host)
