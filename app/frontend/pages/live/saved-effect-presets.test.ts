@@ -2,7 +2,7 @@
 // name a save starts from, how one goes into a chain, and what becomes of one
 // whose name its effect takes later.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { PresetSource } from '@kieranklaassen/live-mix'
 
@@ -10,6 +10,7 @@ import { MadeLibrary, type MadeEffectPreset } from './made-library'
 import {
   effectOnPreset,
   effectPresetNameFault,
+  fittedEffectPreset,
   moveOffShippedNames,
   savedPresetNamed,
   savedPresetsOf,
@@ -51,6 +52,12 @@ describe('effectPresetNameFault', () => {
         `"${own}" is one of this effect's own presets: pick another name.`,
       )
     }
+  })
+
+  it('reads a name as it is kept: one space where several were typed', () => {
+    expect(effectPresetNameFault(REPEAT, 'old   dub')).toBe(`"Old dub" is one of this effect's own presets: pick another name.`)
+    // Thirty-two letters once its spaces are one.
+    expect(effectPresetNameFault(REPEAT, `${'x'.repeat(15)}    ${'y'.repeat(16)}`)).toBeNull()
   })
 
   it('wants a name, of a length a plate can show, that is not what the cell says with no preset on', () => {
@@ -109,6 +116,35 @@ describe('the saved presets of one effect', () => {
   })
 })
 
+describe('fittedEffectPreset', () => {
+  // Repeat as it is today: it had a "tone" once, and has none now.
+  const today = (deviceId: string) => (deviceId === 'repeat' ? { params: { amount: { min: 0, max: 1, default: 0.5 } } } : undefined)
+
+  it('leaves out a knob the effect has no more, and keeps the rest where they stood', () => {
+    const old: MadeEffectPreset = { name: 'Bright', deviceId: 'repeat', deviceVersion: 1, params: { amount: 0.7, tone: 0.9 } }
+    expect(fittedEffectPreset(old, today)).toEqual({ ...old, params: { amount: 0.7 } })
+    // What is stored is not changed by it.
+    expect(old.params).toEqual({ amount: 0.7, tone: 0.9 })
+  })
+
+  it('is the preset itself where the effect has every knob it names', () => {
+    const whole = kept('Soft slap')
+    expect(fittedEffectPreset(whole, today)).toBe(whole)
+  })
+
+  it('leaves alone a preset of an effect that is not known, or names its own knobs as it goes', () => {
+    const plugin = { ...kept('Wide', 'room'), params: { anything: 1 } }
+    expect(fittedEffectPreset(plugin, today)).toBe(plugin)
+    const open = (_deviceId: string) => ({ params: {}, dynamicParams: true })
+    expect(fittedEffectPreset(plugin, open)).toBe(plugin)
+  })
+
+  it('fits to the app\'s own effects where it is told of no others', () => {
+    const tape: MadeEffectPreset = { name: 'Mine', deviceId: 'tape-echo', deviceVersion: 1, params: { mix: 0.4, bogus: 5 } }
+    expect(fittedEffectPreset(tape).params).toEqual({ mix: 0.4 })
+  })
+})
+
 describe('moveOffShippedNames', () => {
   const describeEffect = (deviceId: string) => (deviceId === 'repeat' ? REPEAT : undefined)
 
@@ -129,6 +165,17 @@ describe('moveOffShippedNames', () => {
     expect(made.effectPreset('repeat', 'Dub')).toBeUndefined()
     // An effect that is not known keeps what it has.
     expect(made.effectPresets('room')).toEqual([kept('Dub', 'room', 0.5)])
+  })
+
+  it('tells of each one it moved, and leaves none of them as the one saved last', () => {
+    const made = new MadeLibrary()
+    made.saveEffectPreset(kept('Dub', 'repeat', 0.41))
+    made.saveEffectPreset(kept('Soft slap'))
+    const moved = vi.fn()
+    moveOffShippedNames(made, describeEffect, moved)
+    expect(moved.mock.calls).toEqual([['repeat', 'Dub', 'Dub 2']])
+    // No plate names a preset for having been saved when none was saved by hand.
+    expect(made.lastEffectSaved).toBeNull()
   })
 
   it('changes nothing, and writes nothing, where no name is taken', () => {

@@ -61,6 +61,8 @@ export interface PickPrefs {
   setStarred(key: string, on: boolean): void
   /** Puts a pick at the head of Recent. */
   noteRecent(key: string): void
+  /** Lets go of a thing that is no more: its star, and its place in Recent. */
+  forget(key: string): void
 }
 
 export function createPickPrefs(storage: StorageLike | null): PickPrefs {
@@ -92,6 +94,13 @@ export function createPickPrefs(storage: StorageLike | null): PickPrefs {
     noteRecent: (key) => {
       if (snapshot.recent[0] === key) return
       const recent = [key, ...snapshot.recent.filter((other) => other !== key)].slice(0, RECENT_LIMIT)
+      writeList(storage, RECENT_STORAGE_KEY, recent)
+      set({ ...snapshot, recent })
+    },
+    forget: (key) => {
+      setStarred(key, false)
+      if (!snapshot.recent.includes(key)) return
+      const recent = snapshot.recent.filter((other) => other !== key)
       writeList(storage, RECENT_STORAGE_KEY, recent)
       set({ ...snapshot, recent })
     },

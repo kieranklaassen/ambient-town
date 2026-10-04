@@ -115,6 +115,8 @@ interface EffectBrowserProps extends PreviewModeProps {
   error: string | null
   /** Adds the effect after the channel's effects (on the master, in front of its limiter). */
   onAdd: (effect: PatchDevice) => void
+  /** A row has been picked up to be dragged: the page brings up the chain it can be dropped on. */
+  onCarry?: () => void
   onPreview: (chain: ChainPatch) => void
 }
 
@@ -129,6 +131,7 @@ export default function EffectBrowser({
   preview,
   error,
   onAdd,
+  onCarry,
   onPreview,
   previewMode,
   onPreviewModeChange,
@@ -210,7 +213,7 @@ export default function EffectBrowser({
             ? 'Eight seconds through the effect on a dry electric piano, as there is no sound to hear it on.'
             : 'Eight seconds through the effect on a dry electric piano. With Onto on Strokes, it is heard on the painted sound instead.'
       }
-      loadInfo={`Adds the picked effect after the effects on ${onto}${channel === 'master' ? ', in front of the limiter while that is last' : ''}: as it starts, or on the preset whose row is picked. The bottom bar turns to ${target} to show it, and undo takes it out. To put it between two effects, drag its row onto the chain in the bottom bar.`}
+      loadInfo={`Adds the picked effect after the effects on ${onto}${channel === 'master' ? ', in front of the limiter while that is last' : ''}: as it starts, or on the preset whose row is picked. The bottom bar turns to ${target} and scrolls to it, and undo takes it out. To put it between two effects, drag its row onto the chain in the bottom bar.`}
       holdInfo={`Held until there is a sound: ${target} has none to put an effect on. Pick a sample as the brush, or select a stroke on the field.`}
       detailInfo="The dim text at the right says how many presets an effect has, and on a preset which effect it is of, with “yours” in front of one you saved."
       groupInfo="One kind of effect. Each effect of it is a row that adds it as it starts; the cell in front of its name opens its own presets under it."
@@ -223,14 +226,16 @@ export default function EffectBrowser({
           ...(params !== undefined ? { params: { ...params } } : {}),
           name: patch.name,
         })
+        onCarry?.()
       }}
       onDelete={(patch) => {
         const { deviceId } = patch.effects[0]
         // Only a preset the person saved has the cell; the name on its row is the name it was saved under.
         saved.remove(deviceId, patch.name)
       }}
+      deleteNoun="preset"
       deleteInfo="Deletes this preset of yours for good: undo does not bring it back. An effect that is on it stays as it is set, and a piece that used it keeps its knob values."
-      dragInfo="Drag it onto the chain in the bottom bar to put it at a place of your own: a line marks the gap it lands in, and the Add effect cell takes it at the end."
+      dragInfo="Drag it onto the chain in the bottom bar to put it at a place of your own: a line marks the gap it lands in, and the Add effect cell takes it at the end. With the bar folded or on the Mix, the chain comes up as the drag starts."
       error={error ?? preview.error ?? unheard}
       previewMode={previewMode}
       onPreviewModeChange={onPreviewModeChange}

@@ -5,7 +5,7 @@ import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
 
 import { keysLine } from './info-keys'
 import { currentPreset } from './instrument-presets'
-import { EFFECT_PRESET_NAME_MAX, type MadeEffectPreset } from './made-library'
+import { EFFECT_PRESET_NAME_MAX, effectPresetName, type MadeEffectPreset } from './made-library'
 import { presetKey } from './pick-prefs'
 import { ActionCell, PickerPanel } from './picker'
 import {
@@ -61,7 +61,7 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
 
   if (!saved.canSave) return null
 
-  const wanted = name.trim()
+  const wanted = effectPresetName(name)
   const fault = effectPresetNameFault(d.descriptor, wanted)
   const replaces = fault === null ? savedPresetNamed(saved.all, device.id, wanted) : undefined
 

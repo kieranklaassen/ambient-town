@@ -11,6 +11,8 @@ import {
   MADE_LIBRARY_KEY,
   MADE_LIBRARY_VERSION,
   MadeLibrary,
+  effectPresetName,
+  followOtherTabs,
   isMadeEffectPreset,
   isMadeSound,
   madePatchId,
@@ -475,6 +477,55 @@ describe('saved effect presets', () => {
     expect(sameEffectPresetName('Slow tape', 'Slow tapes')).toBe(false)
   })
 
+  it('keeps a name with one space where several were typed, and finds it however they are typed', () => {
+    const library = new MadeLibrary()
+    library.saveEffectPreset(kept('  Slow   tape\t echo '))
+    expect(library.snapshot.effects[0].name).toBe('Slow tape echo')
+    expect(effectPresetName('  Slow   tape ')).toBe('Slow tape')
+    expect(sameEffectPresetName('Slow  tape', 'slow tape')).toBe(true)
+    // Saved again with its spaces typed another way, it is the same preset.
+    library.saveEffectPreset(kept('slow  tape  echo', 'tape-echo', { mix: 0.9 }))
+    expect(library.effectPresets('tape-echo')).toEqual([kept('slow tape echo', 'tape-echo', { mix: 0.9 })])
+    expect(library.effectPreset('tape-echo', 'Slow tape   echo')?.params).toEqual({ mix: 0.9 })
+  })
+
+  it('reads two stored presets of one effect that go by the same name as the first of them', () => {
+    // No save leaves two, but storage can hold them: written by hand, or kept before spaces were tidied.
+    const { storage } = memoryStorage({
+      [MADE_LIBRARY_KEY]: JSON.stringify({
+        version: MADE_LIBRARY_VERSION,
+        effects: [
+          kept('Mine', 'tape-echo', { mix: 0.1 }),
+          kept('mine', 'tape-echo', { mix: 0.2 }),
+          kept('My  echo', 'tape-echo', { mix: 0.3 }),
+          kept('My echo', 'tape-echo', { mix: 0.4 }),
+          kept('Mine', 'plate-reverb', { mix: 0.5 }),
+        ],
+      }),
+    })
+    const library = new MadeLibrary(storage)
+    expect(library.snapshot.effects.map((preset) => [preset.deviceId, preset.name, preset.params.mix])).toEqual([
+      ['tape-echo', 'Mine', 0.1],
+      ['tape-echo', 'My  echo', 0.3],
+      ['plate-reverb', 'Mine', 0.5],
+    ])
+    // The cross on a row deletes the preset the row is of.
+    expect(library.removeEffectPreset('tape-echo', 'My echo')).toBe(true)
+    expect(library.effectPresets('tape-echo').map((preset) => preset.name)).toEqual(['Mine'])
+  })
+
+  it('remembers the one saved last, until it is deleted', () => {
+    const library = new MadeLibrary()
+    expect(library.lastEffectSaved).toBeNull()
+    library.saveEffectPreset(kept('Slow tape'))
+    library.saveEffectPreset(kept('Short slap'))
+    expect(library.lastEffectSaved?.name).toBe('Short slap')
+    library.removeEffectPreset('tape-echo', 'Slow tape')
+    expect(library.lastEffectSaved?.name).toBe('Short slap')
+    library.removeEffectPreset('tape-echo', 'short slap')
+    expect(library.lastEffectSaved).toBeNull()
+  })
+
   it('puts a preset saved again under its name in the place of the one before', () => {
     const library = new MadeLibrary()
     library.saveEffectPreset(kept('Slow tape'))
@@ -612,6 +663,114 @@ describe('saved effect presets', () => {
     expect(isMadeEffectPreset({ ...kept('Slow tape'), deviceVersion: Number.NaN })).toBe(false)
     expect(isMadeEffectPreset({ ...kept('Slow tape'), params: null })).toBe(false)
     expect(isMadeEffectPreset({ ...kept('Slow tape'), params: { mix: Number.POSITIVE_INFINITY } })).toBe(false)
+  })
+})
+
+describe('two tabs of the app', () => {
+  const kept = (name: string, mix = 0.3): MadeEffectPreset => ({
+    name,
+    deviceId: 'tape-echo',
+    deviceVersion: 1,
+    params: { mix },
+  })
+
+  /** A window, as far as storage events go: `tell` is another tab writing a key. */
+  function otherTabs() {
+    const heard = new Set<(event: { key: string | null }) => void>()
+    return {
+      addEventListener: (_type: 'storage', listener: (event: { key: string | null }) => void) => void heard.add(listener),
+      removeEventListener: (_type: 'storage', listener: (event: { key: string | null }) => void) =>
+        void heard.delete(listener),
+      tell: (key: string | null) => heard.forEach((listener) => listener({ key })),
+      listening: () => heard.size,
+    }
+  }
+
+  it('takes up what the other tab saved, and keeps it with its own next save', () => {
+    const { storage, items } = memoryStorage()
+    const here = new MadeLibrary(storage)
+    const there = new MadeLibrary(storage)
+    const events = otherTabs()
+    const changed = vi.fn()
+    here.onChange(changed)
+    followOtherTabs(here, events)
+
+    there.saveEffectPreset(kept('From there'))
+    there.savePatch(chain('made-there'))
+    events.tell(MADE_LIBRARY_KEY)
+    expect(here.snapshot.effects.map((preset) => preset.name)).toEqual(['From there'])
+    expect(here.snapshot.chains.map((entry) => entry.id)).toEqual(['made-there'])
+    expect(changed).toHaveBeenCalledTimes(1)
+
+    // This tab's next save writes the whole list: the other tab's preset is in it.
+    here.saveEffectPreset(kept('From here'))
+    expect((stored(items)?.effects as MadeEffectPreset[]).map((preset) => preset.name)).toEqual(['From there', 'From here'])
+  })
+
+  it('takes up what the other tab deleted, and forgets it as the one saved last', () => {
+    const { storage } = memoryStorage()
+    const here = new MadeLibrary(storage)
+    here.saveEffectPreset(kept('Slow tape'))
+    const there = new MadeLibrary(storage)
+    const events = otherTabs()
+    followOtherTabs(here, events)
+    there.removeEffectPreset('tape-echo', 'Slow tape')
+    events.tell(MADE_LIBRARY_KEY)
+    expect(here.snapshot.effects).toEqual([])
+    expect(here.lastEffectSaved).toBeNull()
+  })
+
+  it('hears only of its own key, and of everything being cleared', () => {
+    const { storage, items } = memoryStorage()
+    const here = new MadeLibrary(storage)
+    here.saveEffectPreset(kept('Slow tape'))
+    const events = otherTabs()
+    const changed = vi.fn()
+    here.onChange(changed)
+    const stop = followOtherTabs(here, events)
+    events.tell('ambient-live.starred')
+    expect(changed).not.toHaveBeenCalled()
+    items.clear()
+    events.tell(null)
+    expect(here.snapshot.effects).toEqual([])
+    expect(changed).toHaveBeenCalledTimes(1)
+    stop()
+    expect(events.listening()).toBe(0)
+  })
+
+  it('never gives a sound an id the other tab gave one', () => {
+    const { storage } = memoryStorage()
+    const here = new MadeLibrary(storage)
+    const there = new MadeLibrary(storage)
+    const events = otherTabs()
+    followOtherTabs(here, events)
+    there.saveSound(sound(there.nextSampleId()))
+    there.saveSound(sound(there.nextSampleId()))
+    there.removeSound(MADE_SAMPLE_ID_BASE + 1)
+    events.tell(MADE_LIBRARY_KEY)
+    expect(here.snapshot.sounds.map((entry) => entry.sampleId)).toEqual([MADE_SAMPLE_ID_BASE])
+    expect(here.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 2)
+  })
+
+  it('keeps what it holds once its own writes fail: nothing in storage has it', () => {
+    const { storage } = memoryStorage()
+    let full = false
+    const failing: StorageLike = {
+      ...storage,
+      setItem: (key, value) => {
+        if (full) throw new Error('full')
+        storage.setItem(key, value)
+      },
+    }
+    const here = new MadeLibrary(failing)
+    const events = otherTabs()
+    followOtherTabs(here, events)
+    full = true
+    here.saveEffectPreset(kept('Only here'))
+    expect(here.saved).toBe(false)
+    new MadeLibrary(storage).saveEffectPreset(kept('From there'))
+    events.tell(MADE_LIBRARY_KEY)
+    expect(here.snapshot.effects.map((preset) => preset.name)).toEqual(['Only here'])
   })
 })
 

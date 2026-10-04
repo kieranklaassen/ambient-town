@@ -52,6 +52,25 @@ describe('pick-prefs', () => {
     expect(JSON.parse(storage.getItem(RECENT_STORAGE_KEY) ?? '[]')).toEqual(recent)
   })
 
+  it('lets go of a thing that is no more: its star and its place among the recent picks', () => {
+    const storage = memoryStorage()
+    const prefs = createPickPrefs(storage)
+    const gone = presetKey('tape-echo', 'Mine')
+    prefs.setStarred(gone, true)
+    prefs.setStarred(deviceKey('tape-echo'), true)
+    prefs.noteRecent(gone)
+    prefs.noteRecent(deviceKey('chorus'))
+    prefs.forget(gone)
+    expect([...prefs.getSnapshot().starred]).toEqual(['device:tape-echo'])
+    expect(prefs.getSnapshot().recent).toEqual(['device:chorus'])
+    expect(JSON.parse(storage.getItem(STARRED_STORAGE_KEY) ?? '[]')).toEqual(['device:tape-echo'])
+    expect(JSON.parse(storage.getItem(RECENT_STORAGE_KEY) ?? '[]')).toEqual(['device:chorus'])
+    // What it never held changes nothing.
+    const before = prefs.getSnapshot()
+    prefs.forget(presetKey('tape-echo', 'Never there'))
+    expect(prefs.getSnapshot()).toBe(before)
+  })
+
   it('starts empty when storage is missing or holds something else', () => {
     expect(createPickPrefs(null).getSnapshot().recent).toEqual([])
     const prefs = createPickPrefs(memoryStorage({ [STARRED_STORAGE_KEY]: '{"not":"a list"}', [RECENT_STORAGE_KEY]: 'x' }))

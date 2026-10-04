@@ -6,6 +6,7 @@ import { DeviceFrame, infoProps, infoText, type MeterSource } from '@kieranklaas
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
+import { useRevealAdded } from './chain-reveal'
 import { useEdgeScroll } from './effect-drag'
 import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
@@ -344,6 +345,8 @@ export default function DeviceStrip({
   // An effect carried from the browser to the bar's edge scrolls the chain, so a place out of sight can be dropped on.
   const chainBar = useRef<HTMLDivElement>(null)
   useEdgeScroll(chainBar)
+  // An effect that joins the chain, or is moved along it, is brought into the bar.
+  useRevealAdded(chainBar, live?.document ?? null)
   const view = shownView ?? ownView
   const setView = (next: StripView) => {
     setOwnView(next)
@@ -598,6 +601,8 @@ export default function DeviceStrip({
           style={{ '--lm-rack-rows': knobRows(bodyRows) } as CSSProperties}
           data-testid="device-chain"
           data-channel={shown}
+          // Whose chain it is, the sound told from the next: what joins it is told from another chain coming up.
+          data-chain={here}
           {...infoProps(
             shown === PLUGINS_TAB.id ? PLUGINS_TAB.label : `${shownLabel} chain`,
             shown === PLUGINS_TAB.id

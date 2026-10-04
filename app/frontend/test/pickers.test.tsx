@@ -170,7 +170,14 @@ function Chain({
   )
   return (
     <LiveMixProvider engine={live.engine} arbiter={live.arbiter}>
-      {made ? <SavedEffectPresetsProvider made={made}>{chain}</SavedEffectPresetsProvider> : chain}
+      {made ? (
+        // The effects here are the test engine's own, some under an id the app has an effect of another make for.
+        <SavedEffectPresetsProvider made={made} describe={(id) => live.engine.devices.get(id)}>
+          {chain}
+        </SavedEffectPresetsProvider>
+      ) : (
+        chain
+      )}
     </LiveMixProvider>
   )
 }
@@ -765,6 +772,27 @@ describe('The swap cell on an effect', () => {
     // Its own cell still swaps the limiter, for whoever means to.
     fireEvent.click(swapCell(1, 'master'))
     expect(screen.getByRole('dialog', { name: 'Swap Ambient Limiter for another effect' })).toBeTruthy()
+  })
+
+  it('leaves an effect that is not drawn to the key: the bar folded, or under the mix', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    // A browser says whether a block is drawn; here the second is not, as under a folded bar.
+    const drawn = new Map([
+      [screen.getByTestId('instrument-chain-item-0'), true],
+      [screen.getByTestId('instrument-chain-item-1'), false],
+    ])
+    for (const [item, shown] of drawn) item.checkVisibility = () => shown
+    await act(async () => {
+      expect(pressSwapCell()).toBe(true)
+    })
+    // The last one that is drawn, not the last of the chain.
+    expect(screen.getByRole('dialog', { name: 'Swap Repeat for another effect' })).toBeTruthy()
+    await press(search(), 'Escape')
+    // With none drawn the key has no cell to press, and says so: the page then brings the chain up.
+    for (const item of drawn.keys()) item.checkVisibility = () => false
+    expect(pressSwapCell()).toBe(false)
+    expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
   })
 
   it('does nothing on the key where no chain with an effect shows', async () => {

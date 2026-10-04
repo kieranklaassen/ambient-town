@@ -1244,7 +1244,7 @@ function AddEffect({
                         const on = name === preset
                         const yours = index < cursor.yours
                         return (
-                          <li key={name} className="flex">
+                          <li key={name} className="flex max-w-full min-w-0">
                             <button
                               type="button"
                               aria-pressed={on}
@@ -1262,7 +1262,8 @@ function AddEffect({
                                   ? `${name} is picked and not ${words.done} yet: ${words.Do} or a double-click ${words.does} ${cursor.name} on it. Click to let it go.`
                                   : `${name}${yours ? ', a preset you saved' : ''}: click to pick it and hear it first, double-click to ${target ? 'swap in' : 'add'} ${cursor.name} on it at once`
                               }
-                              className="al-tag"
+                              // A name of your own can be longer than the panel is wide: it is cut short there, and whole in the title.
+                              className="al-tag max-w-full min-w-0"
                               data-yours={yours || undefined}
                               data-testid={`pick-preset-${presetSlug(name)}`}
                               {...infoProps(
@@ -1272,7 +1273,7 @@ function AddEffect({
                                   : `A press picks ${name}${yours ? ', a preset you saved,' : ''} and ${words.nothing}: the play cell then plays it, and ${words.Do} puts ${cursor.name} into the chain on it. A double-click, or Return with the focus here, ${words.does} the effect on it at once. Once it is in the chain, the preset cell on the effect steps through the others.`,
                               )}
                             >
-                              {name}
+                              <span className="truncate">{name}</span>
                             </button>
                           </li>
                         )
@@ -1380,7 +1381,7 @@ function SwapCell({ name, channelLabel, open, disabled, limiter, onPress, testId
           open
             ? `Closes the list of effects and leaves ${name} where it is in the ${channelLabel} chain.`
             : `Opens the list of effects aimed at ${name}: the one picked there takes its place in the ${channelLabel} chain, as it starts or on a preset picked for it. ${name} goes with its settings, and one undo brings it back as it was. Escape leaves it.`,
-          `The key swaps the effect under the pointer, else the one the focus is in, else the last of the chain.`,
+          `The key swaps the effect under the pointer, else the one the focus is in, else the last of the chain. With the bar folded or on the Mix it brings the chain up first.`,
           keyLine('device.swap'),
         ),
       )}
@@ -1394,21 +1395,31 @@ function SwapCell({ name, channelLabel, open, disabled, limiter, onPress, testId
  * What the swap key does: it presses the swap cell of the effect the pointer
  * is on in the chain that shows, else of the one the focus is in, else of the
  * chain's last effect (the one before a master's limiter, which is not what a
- * key pressed in passing should take off the mix). False when no chain with
- * an effect shows.
+ * key pressed in passing should take off the mix). An effect scrolled out of
+ * the bar is brought into it first, so the list opens beside what it is
+ * about. False when no chain with an effect shows: a chain in a bar that is
+ * folded, or under the mix, is not one to swap in unseen.
  */
 export function pressSwapCell(root: ParentNode = document): boolean {
-  const cells = [...root.querySelectorAll<HTMLButtonElement>('[data-effect-swap]')].filter((cell) => !cell.disabled)
-  if (cells.length === 0) return false
   const item = (cell: HTMLElement) => cell.closest<HTMLElement>('.lm-chain__item')
+  const cells = [...root.querySelectorAll<HTMLButtonElement>('[data-effect-swap]')].filter(
+    (cell) => !cell.disabled && isShown(item(cell) ?? cell),
+  )
+  if (cells.length === 0) return false
   const free = cells.filter((cell) => cell.dataset.effectSwap !== 'limiter')
   const last = free[free.length - 1] ?? cells[cells.length - 1]
   const cell =
     cells.find((entry) => item(entry)?.matches(':hover')) ??
     cells.find((entry) => item(entry)?.contains(document.activeElement)) ??
     last
+  item(cell)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   cell.click()
   return true
+}
+
+/** Whether an element is drawn at all: false under anything put away with `hidden` or `display: none`. */
+function isShown(element: HTMLElement): boolean {
+  return typeof element.checkVisibility !== 'function' || element.checkVisibility()
 }
 
 /** Where an effect dragged over a chain would land: a gap among the effects shown, or the chain's usual end. */
