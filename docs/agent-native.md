@@ -119,7 +119,9 @@ there and is no command's name goes to the agent, without its window:
 - While the agent is at work on something else the row says so and waits.
   Where it has no model (the static build, signed out, no key) the row says
   why, and keeps to the end of the list; where a key is what is missing,
-  Enter on it opens the settings.
+  Enter on it opens the settings. A row Enter can do nothing with is never
+  lit: with the arrows on it, it has a bar of the accent at its start and
+  its reason is read whole.
 
 No model has answered Find but a scripted stand-in
 (`app/frontend/test/find-ask.test.tsx`).

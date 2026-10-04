@@ -95,7 +95,7 @@ function Harness({ page, server, send, expose }: HarnessProps) {
     (listener) => page.arrangement.onChange(listener),
     () => page.arrangement.snapshot,
   )
-  const findAsk = useFindAsk({ agent: agent.window, undoSteps: page.arrangement.undoSteps })
+  const findAsk = useFindAsk({ agent: agent.window, editMark: page.arrangement.editMark })
   expose(agent, findAsk)
   const [open, setOpen] = useState(false)
   return (
@@ -289,6 +289,17 @@ describe('Find hands what no command does to the agent', () => {
     act(() => void view.page.arrangement.undo())
     expect(line()).toBeNull()
     expect(screen.getByTestId('tool-hint')).toBeTruthy()
+  })
+
+  it('lets the line go on a change that leaves no undo step: the tempo', async () => {
+    const view = setup({ send: fakeSend(says('The piece is in C major.')).send })
+    ask('what key is this in')
+    await ended('said')
+    const steps = view.page.arrangement.undoSteps.length
+    act(() => void view.page.arrangement.setTempo(view.page.arrangement.bpm + 10))
+    // The history is as long as it was, and the piece is not the one the agent spoke of.
+    expect(view.page.arrangement.undoSteps.length).toBe(steps)
+    expect(line()).toBeNull()
   })
 
   it('stops on Stop, and says that nothing was changed', async () => {
