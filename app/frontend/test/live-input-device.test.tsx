@@ -1,0 +1,222 @@
+// @vitest-environment jsdom
+
+// The live input's device, picked while the browser is still opening another:
+// a device takes a moment to open (a wireless one, seconds), and the pickers
+// in Settings and the agent's tools do not wait for it.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { act, cleanup, renderHook } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { LiveEngine } from '@/audio/live-engine'
+import { INPUT_SETTINGS_KEY } from '@/pages/live/live-input-settings'
+import { useLiveInput } from '@/pages/live/use-live-input'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  Reflect.deleteProperty(navigator, 'mediaDevices')
+})
+
+const RATE = 48000
+
+function storage() {
+  const items = new Map<string, string>()
+  return {
+    items,
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+    removeItem: (key: string) => void items.delete(key),
+  }
+}
+
+/** The engine as far as the input hook uses it, saying which stream is on its input. */
+function fakeEngine() {
+  let stream: MediaStream | null = null
+  return {
+    get liveInputNode() {
+      return null
+    },
+    get liveInputStream() {
+      return stream
+    },
+    enableLiveInputNode: vi.fn(),
+    enableLiveInput: vi.fn((next: MediaStream) => {
+      stream = next
+    }),
+    disableLiveInput: vi.fn(() => {
+      stream = null
+    }),
+    setRecordWet: vi.fn(),
+    setLiveInputMode: vi.fn(),
+    latency: () => ({ sampleRate: RATE, baseLatencySec: 128 / RATE, outputLatencySec: 0.01 }),
+    masterLatencySec: () => 0,
+  }
+}
+
+/** A browser whose devices open when the test says so, each with a stream that names it. */
+function browserWithSlowDevices() {
+  const asked: { deviceId: string; open: () => Promise<void>; refuse: (error: Error) => Promise<void> }[] = []
+  const stopped: string[] = []
+  const getUserMedia = vi.fn((constraints: MediaStreamConstraints) => {
+    const wanted = (constraints.audio as MediaTrackConstraints).deviceId as ConstrainDOMStringParameters | undefined
+    const deviceId = String(wanted?.exact ?? 'first')
+    const track = {
+      label: `Device ${deviceId}`,
+      stop: () => void stopped.push(deviceId),
+      addEventListener: vi.fn(),
+      getSettings: () => ({ deviceId, channelCount: 2 }),
+    }
+    const stream = { id: deviceId, getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream
+    return new Promise<MediaStream>((resolve, reject) => {
+      asked.push({
+        deviceId,
+        open: () => act(async () => resolve(stream)),
+        refuse: (error) => act(async () => reject(error)),
+      })
+    })
+  })
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: {
+      getUserMedia,
+      enumerateDevices: async () => [],
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    },
+  })
+  return { asked, stopped, getUserMedia }
+}
+
+function openHook() {
+  const engine = fakeEngine()
+  const kept = storage()
+  const engineRef = { current: engine as unknown as LiveEngine }
+  const hook = renderHook(() => useLiveInput({ engineRef, started: false, storage: kept }))
+  return {
+    engine,
+    hook,
+    input: () => hook.result.current,
+    /** The device kept for the next visit. */
+    remembered: () => (JSON.parse(kept.items.get(INPUT_SETTINGS_KEY) ?? '{}') as { deviceId?: string | null }).deviceId,
+    /** The device whose sound is on the input now. */
+    playing: () => (engine.liveInputStream as { id: string } | null)?.id ?? null,
+  }
+}
+
+/** The input switched on and playing in from device `a`. */
+async function openOnA() {
+  const browser = browserWithSlowDevices()
+  const opened = openHook()
+  act(() => opened.input().setDevice('a'))
+  let on: Promise<boolean> = Promise.resolve(false)
+  act(() => {
+    on = opened.input().enable()
+  })
+  await browser.asked[0]!.open()
+  expect(await on).toBe(true)
+  expect(opened.playing()).toBe('a')
+  return { ...browser, ...opened }
+}
+
+describe('the input device, picked while the browser is opening another', () => {
+  it('is the one that plays in once the browser has answered', async () => {
+    const { asked, input, playing, remembered } = await openOnA()
+    // Arrowing down the list in Settings: b, then c before b has opened.
+    act(() => input().setDevice('b'))
+    act(() => input().setDevice('c'))
+    expect(asked.map((ask) => ask.deviceId)).toEqual(['a', 'b'])
+    await asked[1]!.open()
+    // It is asked for once the browser is free, and takes b's place.
+    expect(asked.map((ask) => ask.deviceId)).toEqual(['a', 'b', 'c'])
+    await asked[2]!.open()
+    expect(playing()).toBe('c')
+    expect(input().capture).toMatchObject({ enabled: true, busy: false, deviceId: 'c' })
+    expect(input().deviceId).toBe('c')
+    expect(remembered()).toBe('c')
+  })
+
+  it('opens nothing twice when the pick comes back to the one being opened', async () => {
+    const { asked, input, playing } = await openOnA()
+    act(() => input().setDevice('b'))
+    act(() => input().setDevice('c'))
+    act(() => input().setDevice('b'))
+    await asked[1]!.open()
+    expect(asked.map((ask) => ask.deviceId)).toEqual(['a', 'b'])
+    expect(playing()).toBe('b')
+    expect(input().capture).toMatchObject({ enabled: true, busy: false, deviceId: 'b' })
+  })
+
+  it('is opened too when the one before it would not open', async () => {
+    const { asked, input, playing } = await openOnA()
+    act(() => input().setDevice('b'))
+    act(() => input().setDevice('c'))
+    await asked[1]!.refuse(Object.assign(new Error('in use'), { name: 'NotReadableError' }))
+    expect(asked.map((ask) => ask.deviceId)).toEqual(['a', 'b', 'c'])
+    await asked[2]!.open()
+    expect(playing()).toBe('c')
+    expect(input().capture).toMatchObject({ enabled: true, error: null, deviceId: 'c' })
+  })
+
+  it('stays the one remembered when the one before it turns out to be gone', async () => {
+    const { asked, input, playing, remembered } = await openOnA()
+    act(() => input().setDevice('b'))
+    act(() => input().setDevice('c'))
+    // b was unplugged: the browser's first device is opened in its place, and then c, which was picked since.
+    await asked[1]!.refuse(Object.assign(new Error('gone'), { name: 'NotFoundError' }))
+    expect(asked.map((ask) => ask.deviceId)).toEqual(['a', 'b', 'first'])
+    await asked[2]!.open()
+    await asked[3]!.open()
+    expect(playing()).toBe('c')
+    expect(input().deviceId).toBe('c')
+    expect(remembered()).toBe('c')
+  })
+
+  it('is the one opened when it is picked while the input is first being switched on', async () => {
+    const { asked } = browserWithSlowDevices()
+    const { input, playing } = openHook()
+    act(() => input().setDevice('a'))
+    act(() => void input().enable())
+    // The browser is asking whether the page may use the microphone; Settings is open beside it.
+    act(() => input().setDevice('b'))
+    await asked[0]!.open()
+    expect(asked.map((ask) => ask.deviceId)).toEqual(['a', 'b'])
+    await asked[1]!.open()
+    expect(playing()).toBe('b')
+    expect(input().capture).toMatchObject({ enabled: true, busy: false, deviceId: 'b' })
+  })
+})
+
+describe('the input, switched off while the browser is opening it', () => {
+  it('stays off, and the device is let go of', async () => {
+    const { asked, stopped } = browserWithSlowDevices()
+    const { engine, input, playing } = openHook()
+    act(() => input().setDevice('a'))
+    let on: Promise<boolean> = Promise.resolve(true)
+    act(() => {
+      on = input().enable()
+    })
+    act(() => input().disable())
+    await asked[0]!.open()
+    expect(await on).toBe(false)
+    expect(playing()).toBeNull()
+    expect(engine.enableLiveInput).not.toHaveBeenCalled()
+    expect(stopped).toEqual(['a'])
+    expect(input().capture).toMatchObject({ enabled: false, busy: false, error: null })
+  })
+
+  it('comes on after all when it is switched on again before the browser has answered', async () => {
+    const { asked } = browserWithSlowDevices()
+    const { input, playing } = openHook()
+    act(() => input().setDevice('a'))
+    act(() => void input().enable())
+    act(() => input().disable())
+    act(() => void input().enable())
+    await asked[0]!.open()
+    expect(asked.map((ask) => ask.deviceId)).toEqual(['a'])
+    expect(playing()).toBe('a')
+    expect(input().capture).toMatchObject({ enabled: true, busy: false, deviceId: 'a' })
+  })
+})

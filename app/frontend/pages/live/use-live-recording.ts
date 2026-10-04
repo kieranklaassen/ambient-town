@@ -192,7 +192,10 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
       if (!progress) {
         // The recording is over: what is left is landing, or was dropped.
         for (const [pass, stroke] of passesRef.current) {
-          if (!stroke.landing) passesRef.current.delete(pass)
+          if (stroke.landing) continue
+          passesRef.current.delete(pass)
+          // No layer came of it: its number goes back, as a dropped layer's does.
+          optionsRef.current.takeIds.current.delete(stroke.sampleId)
         }
         show()
         return
@@ -252,9 +255,12 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         landing: true,
       })
       show()
+      // Whether there is a take of this number yet: one that was made keeps it, laid down or not.
+      let made = false
       try {
         const loaded = await engine.adoptSample(sampleId, audio)
         const kept = compactTake(audio)
+        made = true
         onTake(
           {
             id: sampleId,
@@ -301,6 +307,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         }
       } catch (failure) {
         bridge?.stop()
+        // Nothing was made of it: its number goes back, as a dropped layer's does.
+        if (!made) optionsRef.current.takeIds.current.delete(sampleId)
         fail(failure instanceof Error ? failure.message : String(failure), 'take')
       } finally {
         if (passesRef.current.get(layer.pass)?.sampleId === sampleId) {

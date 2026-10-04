@@ -7,7 +7,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { parsePushPortName, type StorageLike } from '@kieranklaassen/live-mix'
+import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
 
 import { memoryStorage } from '@/agent/testing'
 import { createLiveControlSurface } from '@/audio/live-controls'
@@ -81,8 +81,15 @@ afterEach(() => {
   delete (navigator as { permissions?: unknown }).permissions
 })
 
-function block(options: { storage?: StorageLike | null; hidePort?: (name: string) => boolean; enabled?: boolean } = {}) {
-  const surface = createLiveControlSurface(() => null, { storage: null })
+function block(
+  options: {
+    storage?: StorageLike | null
+    hidePort?: (name: string) => boolean
+    enabled?: boolean
+    surface?: ControlSurface
+  } = {},
+) {
+  const surface = options.surface ?? createLiveControlSurface(() => null, { storage: null })
   return (
     <MidiControls
       enabled={options.enabled ?? true}
@@ -198,6 +205,26 @@ describe('a MIDI keyboard', () => {
     send(keys, 0xb0, 64, 0)
     expect(played).toEqual(['pedal down'])
     send(piano, 0xb0, 64, 0)
+    expect(played).toEqual(['pedal down', 'pedal up'])
+  })
+
+  it('lets the sustain go when its pedal is given to a control while it is down', async () => {
+    const keys = port('1', 'Keystation 61')
+    midi([keys])
+    const surface = createLiveControlSurface(() => null, { storage: null })
+    render(block({ surface }))
+    await connect()
+    played.length = 0
+    send(keys, 0xb0, 64, 127)
+    expect(played).toEqual(['pedal down'])
+    // MIDI Map with a control picked, and the foot comes up: the pedal is that control's from here on.
+    act(() => surface.beginLearn({ kind: 'action', id: 'marker.set' }))
+    send(keys, 0xb0, 64, 0)
+    expect(surface.table).toHaveLength(1)
+    // It no longer says when it comes up, so what it held is let go of now, not held for good.
+    expect(played).toEqual(['pedal down', 'pedal up'])
+    send(keys, 0xb0, 64, 127)
+    send(keys, 0xb0, 64, 0)
     expect(played).toEqual(['pedal down', 'pedal up'])
   })
 

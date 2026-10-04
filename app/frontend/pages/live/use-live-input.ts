@@ -175,6 +175,10 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
   // A device's capture; a Link channel's is worked out below from what Link says.
   const [deviceCapture, setCapture] = useState<CaptureState>(IDLE_CAPTURE)
   const busyRef = useRef(false)
+  // What was asked for while the browser was still opening a device: another device, or the input off.
+  const askedRef = useRef<{ deviceId: string | null } | 'off' | null>(null)
+  // `enable`, for the device that was asked for meanwhile.
+  const reopenRef = useRef<(deviceId: string | null) => void>(() => {})
   const [hardware, setDevices] = useState<InputDevice[]>([])
   const sync = link?.sync ?? null
   const hosted = link?.hosted ?? false
@@ -362,6 +366,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
   }, [engineRef, linkWanted])
 
   const disable = useCallback(() => {
+    // A device the browser is still opening is let go of when it answers.
+    askedRef.current = busyRef.current ? 'off' : null
     leaveLink()
     engineRef.current?.disableLiveInput()
     setCapture(IDLE_CAPTURE)
@@ -409,8 +415,19 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
       if (!engine) return false
       refusalRef.current = null
       const channel = parseLinkInputId(deviceId)
-      if (channel) return enableLink(engine, channel)
-      if (busyRef.current) return false
+      if (channel) {
+        // The newest asking is the one that counts: a device asked for meanwhile is not wanted now.
+        askedRef.current = null
+        return enableLink(engine, channel)
+      }
+      if (busyRef.current) {
+        // One device at a time: this one is seen to once the browser has answered for the other.
+        askedRef.current = { deviceId }
+        // A Link channel chosen in between gives way, as it does to a device at any other time.
+        leaveLink()
+        setCapture((previous) => ({ ...previous, kind: 'device', busy: true, error: null }))
+        return false
+      }
       leaveLink()
       if (!navigator.mediaDevices?.getUserMedia) {
         refusalRef.current = 'No audio input in this browser.'
@@ -425,12 +442,13 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
           stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(deviceId))
         } catch (error) {
           if (deviceId === null || !deviceMissing(error)) throw error
-          change({ deviceId: null })
+          // Unless another was picked meanwhile: that one is remembered now.
+          if (settingsRef.current.deviceId === deviceId) change({ deviceId: null })
           stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(null))
         }
         const current = engineRef.current
-        // The engine went, or a Link channel was chosen while the browser was asking.
-        if (!current || linkWantedRef.current) {
+        // The engine went, or a Link channel was chosen or the input switched off while the browser was asking.
+        if (!current || linkWantedRef.current || askedRef.current === 'off') {
           for (const track of stream.getTracks()) track.stop()
           setCapture(IDLE_CAPTURE)
           return false
@@ -472,10 +490,15 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
         return false
       } finally {
         busyRef.current = false
+        const asked = askedRef.current
+        askedRef.current = null
+        // Another device was picked meanwhile: it is the one wanted.
+        if (asked && asked !== 'off' && asked.deviceId !== deviceId) reopenRef.current(asked.deviceId)
       }
     },
     [engineRef, change, refreshDevices, enableLink, leaveLink],
   )
+  reopenRef.current = (deviceId) => void enable(deviceId)
 
   /**
    * The input as Record needs it: on, with sound coming in. True once it is.
@@ -502,7 +525,9 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
   const setDevice = useCallback(
     (deviceId: string | null) => {
       change({ deviceId })
-      if (!captureRef.current.enabled && linkWantedRef.current === null) return
+      // On is a device the browser is still opening as well, unless it was switched off since.
+      const opening = busyRef.current && askedRef.current !== 'off'
+      if (!captureRef.current.enabled && linkWantedRef.current === null && !opening) return
       // A round trip belongs to the device it was timed on.
       setMeasurement(null)
       void enable(deviceId)

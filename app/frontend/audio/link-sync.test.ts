@@ -319,6 +319,45 @@ describe('LinkSync', () => {
     expect(field.tempos).toEqual([])
   })
 
+  it('does not turn the field back to a tempo the session said before the field was given its own', async () => {
+    vi.useFakeTimers()
+    try {
+      const { sync, host, field, settle } = await open()
+      await sync.setEnabled(true)
+      host.link.peerJoins()
+      // A peer drags its tempo: the first is taken at once, the next waits for the run to settle.
+      host.link.peerSetsTempo(100)
+      host.link.peerSetsTempo(101)
+      // A hand on the field's own tempo meanwhile: that is on its way to the session, and what waited is old news.
+      field.bpm = 110
+      sync.tempoChanged(110)
+      vi.advanceTimersByTime(60)
+      await settle()
+      expect(host.link.describe().bpm).toBe(110)
+      expect(field.tempos).toEqual([100])
+      expect(field.bpm).toBe(110)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('takes no tempo from a session it has left', async () => {
+    vi.useFakeTimers()
+    try {
+      const { sync, host, field } = await open()
+      await sync.setEnabled(true)
+      host.link.peerJoins()
+      host.link.peerSetsTempo(100)
+      host.link.peerSetsTempo(101)
+      // Link is switched off before the run has settled: the tempo that waited is the session's, not the field's.
+      await sync.setEnabled(false)
+      vi.advanceTimersByTime(60)
+      expect(field.tempos).toEqual([100])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps a session’s tempo when another arrangement is opened in it, and takes the arrangement’s when alone', async () => {
     const { sync, host, field, settle } = await open()
     await sync.setEnabled(true)

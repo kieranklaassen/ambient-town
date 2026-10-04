@@ -11,6 +11,7 @@ import {
   COMPUTER_KEYS,
   isTypingTarget,
   keyboardNoteLabel,
+  letterOf,
   resolveShortcutAction,
   shiftKeyboardOctave,
 } from './keymap'
@@ -19,6 +20,15 @@ import {
 // keys are Live's computer keyboard: the home row from A to L and the row
 // above it, with Z/X for the octave.
 const KEYS = COMPUTER_KEYS
+
+/**
+ * What a held key of the computer goes by until it comes up: where it sits.
+ * What it types can change while it is down (Option on a Mac, held before the
+ * key is let go), and a key-up under another name would leave the note on.
+ */
+function keySource(event: KeyboardEvent): string {
+  return `key:${event.code || event.key.toLowerCase()}`
+}
 
 interface KeyboardProps {
   enabled: boolean
@@ -89,6 +99,13 @@ export default function Keyboard({
     [onNoteOff],
   )
 
+  /** Lets go of every note a key of the computer holds; the keys on screen keep theirs. */
+  const releaseKeys = useCallback(() => {
+    for (const sourceId of [...heldBySource.current.keys()]) {
+      if (sourceId.startsWith('key:')) release(sourceId)
+    }
+  }, [release])
+
   useEffect(() => {
     if (!enabled || !computerKeys) return
 
@@ -122,29 +139,31 @@ export default function Keyboard({
       // A note letter held with Shift can be a shortcut of its own (Shift+F is full screen): it is not a note then.
       if (action !== null) return
 
-      const baseNote = byKey.get(event.key.toLowerCase())
+      // The letter as the shortcuts read it: by its place on a layout that has no Latin letters.
+      const letter = letterOf(event)
+      const baseNote = letter === null ? undefined : byKey.get(letter)
       if (baseNote === undefined) return
-      press(`key:${event.key.toLowerCase()}`, applyKeyboardOctave(baseNote, octaveOffsetRef.current))
+      press(keySource(event), applyKeyboardOctave(baseNote, octaveOffsetRef.current))
     }
     const handleUp = (event: KeyboardEvent) => {
-      release(`key:${event.key.toLowerCase()}`)
+      release(keySource(event))
     }
 
     window.addEventListener('keydown', handleDown)
     window.addEventListener('keyup', handleUp)
+    // Another window took the keyboard with keys down: their key-ups go there.
+    window.addEventListener('blur', releaseKeys)
     return () => {
       window.removeEventListener('keydown', handleDown)
       window.removeEventListener('keyup', handleUp)
+      window.removeEventListener('blur', releaseKeys)
     }
-  }, [enabled, computerKeys, press, release])
+  }, [enabled, computerKeys, press, release, releaseKeys])
 
   // Turned off with a key still down: its key-up would find nobody listening.
   useEffect(() => {
-    if (computerKeys) return
-    for (const sourceId of [...heldBySource.current.keys()]) {
-      if (sourceId.startsWith('key:')) release(sourceId)
-    }
-  }, [computerKeys, release])
+    if (!computerKeys) releaseKeys()
+  }, [computerKeys, releaseKeys])
 
   return (
     <div
