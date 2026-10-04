@@ -1027,7 +1027,7 @@ export default function PaintToolbar({
                 ? "The piece's settings are in this row"
                 : "Show the piece's settings in this row: length, realign, vibe, depth, age and seed"
             }
-            className={`al-cell al-gap w-10 ${inHand === "piece" ? "al-cell--on" : ""}`}
+            className={`al-cell al-gap w-10 ${inHand === "piece" ? "al-cell--on border-r-0" : ""}`}
             data-testid="piece-toggle"
             {...infoProps("Piece", pieceInfo)}
           >
@@ -1101,7 +1101,7 @@ export default function PaintToolbar({
       </div>
       {selected && (
         <div
-          className="al-bar al-scrollbar al-strokebar flex h-5 items-stretch overflow-x-auto border-b border-al-border bg-al-panel"
+          className="al-bar al-scrollbar al-strokebar flex h-5 items-stretch overflow-x-auto"
           data-testid="stroke-bar"
           {...infoProps(
             "Selected stroke",

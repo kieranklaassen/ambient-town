@@ -103,7 +103,7 @@ export default function RealignField({
           value={realign}
           disabled={!loopEnabled}
           onChange={(event) => onChange(event.target.value as Realign)}
-          className="al-field w-[4.75rem] bg-transparent px-1 text-[10px] disabled:opacity-45"
+          className="al-field w-[4.75rem] px-1 disabled:opacity-45"
           data-testid="realign"
         >
           {REALIGN_CHOICES.map((choice) => (

@@ -208,7 +208,7 @@ export function SketchQuestion({
             maxLength={SKETCH_WORDS_MAX}
             placeholder={blank?.placeholder ?? 'Describe the sound'}
             aria-label="What the sketch should sound like"
-            className="al-field min-w-0 flex-1"
+            className="al-field min-w-0 flex-1 text-ellipsis placeholder:text-ellipsis"
             data-testid="sketch-words"
             {...infoProps(
               'Describe the sound',

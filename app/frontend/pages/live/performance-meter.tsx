@@ -43,7 +43,8 @@ const DEVICE_ROWS = 6
 /** How long the cell stays marked after the output ran dry. */
 const DROPOUT_MARK_MS = 3000
 
-const TONE_TEXT = { calm: 'text-al-text', busy: 'text-al-solo', over: 'text-al-danger' } as const
+// The middle step is said by the bar alone: its yellow cannot be read as a word on the light themes.
+const TONE_TEXT = { calm: 'text-al-text', busy: 'text-al-text', over: 'text-al-danger' } as const
 const TONE_BAR = { calm: 'bg-al-accent', busy: 'bg-al-solo', over: 'bg-al-danger' } as const
 
 /** What the cell says when it is pointed at: which figure it is showing. */

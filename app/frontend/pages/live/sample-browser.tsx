@@ -395,7 +395,8 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     return {
       described,
       take,
-      kind: info?.analysis?.kind ?? described?.kind,
+      // What the sound was made as comes first, as its group has it: what is heard in it once it is read may be another kind.
+      kind: described?.kind ?? info?.analysis?.kind,
       bpm: info?.analysis?.tempo?.bpm,
       durationSec: info?.durationSec ?? described?.durationSec ?? take?.durationSec,
     }
@@ -446,7 +447,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`}><Matched text={sample.name} query={filter} /></span>
           {fault && <span className="shrink-0 font-mono text-[9px] text-al-danger" data-testid="sample-unreadable">unreadable</span>}
           {bpm != null && <span className="al-list__aside shrink-0 font-mono text-[9px] text-al-muted">{Math.round(bpm)}</span>}
-          {durationSec != null && <span className="al-list__aside shrink-0 font-mono text-[9px] text-al-dim">{formatLength(durationSec)}</span>}
+          {durationSec != null && <span className={`al-list__aside shrink-0 font-mono text-[9px] ${isBrush ? 'text-al-muted' : 'text-al-dim'}`}>{formatLength(durationSec)}</span>}
           {/* The brush dot: its place is kept, and filled once the sound has a colour on the field. */}
           <span
             aria-hidden="true"
