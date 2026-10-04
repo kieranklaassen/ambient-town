@@ -716,9 +716,26 @@
     opacity: 1;
   }
 
+  /*
+    One that is held waits for the pointer as the others of its row do, and
+    under it is as dim as a held cell is anywhere: it neither shows alone at
+    rest nor reads as one that can be pressed.
+  */
+  .al-cell.al-on-hover:disabled {
+    opacity: 0;
+  }
+
+  .group:hover .al-cell.al-on-hover:disabled {
+    opacity: 0.45;
+  }
+
   @media (hover: none) {
     .al-on-hover {
       opacity: 1;
+    }
+
+    .al-cell.al-on-hover:disabled {
+      opacity: 0.45;
     }
   }
 
@@ -2120,10 +2137,12 @@
   ink there. Unlayered, so it holds over the `text-al-dim` utility on the same
   element. A row of the browser's lists is raised the same way under the
   pointer and when it is picked, and what stands beside its name is read the
-  same way.
+  same way. So is the name of a sound that cannot be read, which is dim to say
+  so, under the pointer and as the brush.
 */
 .al-pick__row:is(:hover, .al-pick__row--cursor, .al-pick__row--shown, .bg-al-accent-soft) .text-al-dim,
-.al-list li:is(:hover, [data-picked]) .al-list__aside.text-al-dim {
+.al-list li:is(:hover, [data-picked]) .al-list__aside.text-al-dim,
+.al-list li[data-unreadable]:is(:hover, [aria-current='true']) .text-al-dim {
   color: var(--lm-muted);
 }
 
