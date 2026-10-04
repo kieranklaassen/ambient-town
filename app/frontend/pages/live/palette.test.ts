@@ -6,6 +6,7 @@ import { shortcutKeys, type ShortcutAction } from './keymap'
 import {
   NOT_COMMANDS,
   palettePlaces,
+  placeWords,
   searchPalette,
   shortcutCommands,
   type PaletteCommand,
@@ -163,6 +164,29 @@ describe('palettePlaces', () => {
     expect(places.some((entry) => entry.action === own.action && entry.where === own.where)).toBe(true)
     // Read once: the same list each time.
     expect(palettePlaces()).toBe(places)
+  })
+})
+
+describe('placeWords', () => {
+  it('prints the keys in a place\'s words as the platform has them', () => {
+    expect(placeWords('Find (Mod+K), typed as "tempo 96"; or ask the agent', false)).toBe(
+      'Find (Ctrl+K), typed as "tempo 96"; or ask the agent',
+    )
+    expect(placeWords('M, or Mod+Alt+M; status bar, Mix', true)).toBe('M, or ⌘+⌥+M; status bar, Mix')
+    expect(placeWords('Mod+Z, Mod+Shift+Z', false)).toBe('Ctrl+Z, Ctrl+Shift+Z')
+  })
+
+  it('leaves every other word as it is written', () => {
+    expect(placeWords('Chain, Modulation; Alt+click a knob; MIDI Map mode', true)).toBe(
+      'Chain, Modulation; Alt+click a knob; MIDI Map mode',
+    )
+  })
+
+  it('leaves no place naming a modifier no keyboard has', () => {
+    for (const place of palettePlaces()) {
+      expect(placeWords(place.where, false)).not.toMatch(/\bMod\+/)
+      expect(placeWords(place.where, true)).not.toMatch(/\bMod\+/)
+    }
   })
 })
 

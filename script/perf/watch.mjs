@@ -21,16 +21,35 @@ export const COUNT_COMMITS = `(${() => {
 /**
  * Traces the page for `seconds`, or for as long as `during` takes: the
  * trace's figures, React's commits and the frames.
+ *
+ * With `zoom`, the steps of the zoom too: a frame that is about to paint the
+ * loop at another zoom than the frame before it. Under a wheel or two fingers
+ * the page paints frames between two steps that move only the playhead, so
+ * its frames a second say little of how the zoom runs; the steps a second and
+ * the time from one to the next say it.
  */
-export async function watch(app, seconds, { categories = CATEGORIES, during } = {}) {
+export async function watch(app, seconds, { categories = CATEGORIES, during, zoom = false } = {}) {
   const { browser, page } = app
   await browser.startTracing(page, { categories })
   await page.evaluate(() => {
-    const probe = (window.__frames = { on: true, gaps: [], last: performance.now(), commits: window.__commits ?? 0 })
+    const view = document.querySelector('[data-testid="timeline-view"]')
+    const probe = (window.__frames = {
+      on: true,
+      gaps: [],
+      last: performance.now(),
+      commits: window.__commits ?? 0,
+      zoom: view?.dataset.zoom,
+      steps: [],
+    })
     const tick = (now) => {
       if (!probe.on) return
       probe.gaps.push(now - probe.last)
       probe.last = now
+      // Read off the element, which costs no layout.
+      if (view && view.dataset.zoom !== probe.zoom) {
+        probe.zoom = view.dataset.zoom
+        probe.steps.push(now)
+      }
       requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
@@ -42,12 +61,16 @@ export async function watch(app, seconds, { categories = CATEGORIES, during } = 
     const probe = window.__frames
     probe.on = false
     const gaps = probe.gaps.slice(1).sort((a, b) => a - b)
+    const between = probe.steps.slice(1).map((at, index) => at - probe.steps[index]).sort((a, b) => a - b)
     return {
       frames: gaps.length,
       p95: gaps[Math.floor(gaps.length * 0.95)] ?? 0,
       worst: gaps[gaps.length - 1] ?? 0,
       slow: gaps.filter((gap) => gap > 33.4).length,
       commits: (window.__commits ?? 0) - probe.commits,
+      steps: probe.steps.length,
+      stepP50: between[Math.floor(between.length * 0.5)] ?? 0,
+      stepP95: between[Math.floor(between.length * 0.95)] ?? 0,
     }
   })
   const wallMs = Date.now() - from
@@ -61,6 +84,13 @@ export async function watch(app, seconds, { categories = CATEGORIES, during } = 
       frame_gap_p95_ms: Number(seen.p95.toFixed(1)),
       frame_gap_worst_ms: Number(seen.worst.toFixed(1)),
       frames_over_33ms: seen.slow,
+      ...(zoom
+        ? {
+            zoom_steps_per_s: Number((seen.steps / (wallMs / 1000)).toFixed(1)),
+            zoom_step_gap_p50_ms: Number(seen.stepP50.toFixed(1)),
+            zoom_step_gap_p95_ms: Number(seen.stepP95.toFixed(1)),
+          }
+        : {}),
     },
   }
 }

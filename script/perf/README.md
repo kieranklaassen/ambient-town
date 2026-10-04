@@ -68,6 +68,7 @@ The first four are run. The others are what those are made of, and read nothing 
 | `frames_per_s` | Frames a second, counted by a frame callback in the page. Headless Chromium draws 60 at most. |
 | `frame_gap_p95_ms`, `frame_gap_worst_ms` | The time from one frame to the next: the slowest in twenty, and the slowest. |
 | `frames_over_33ms` | How many frames came more than 33.4 ms after the one before: at least one frame of 60 Hz was missed. A count, not a share. |
+| `zoom_steps_per_s`, `zoom_step_gap_p50_ms`, `zoom_step_gap_p95_ms` | Of the gestures that zoom only: how many frames a second painted the loop at another zoom than the frame before, and the time from one such frame to the next, the middle one and the slowest in twenty. See below. |
 
 The three `main_…_ms_per_s` figures overlap. A timer is counted and so is the function it calls, and layout that script asks for in the middle of its work is under script and under layout both. Together they can come to more than the thread's whole time: compare each with itself in another build, and take `main_percent` for the whole.
 
@@ -80,6 +81,12 @@ The starts are the trace's `BeginMainThreadFrame` events on the page's main thre
 What can be checked: all the frames' work together is all the thread's work, so `frame_work_mean_ms` times `frames_per_s` is about ten times `main_percent`.
 
 A frame with 5 ms of work still waits for the next 60th of a second here, so `frames_per_s` cannot say whether a faster screen would be kept up with: `frames_over_8ms_percent` can. Where the thread is busy all the time, a frame's work is as long as its gap.
+
+### The steps of a zoom
+
+Under a wheel or two fingers the thread is busy all the time, and what it paints is of two kinds: a frame with the loop at a new zoom, which is the whole field laid out and painted again, and between two of those, frames that only move the playhead and the meters. `frames_per_s` counts both, and so does the work of a frame, whose middle value falls on the one kind or the other from run to run. A build that draws a zoom step in less time paints more steps and fewer of the frames between, and can read as fewer frames a second while the zoom runs better.
+
+So the zoom is read by `zoom_steps_per_s` and the two `zoom_step_gap_…_ms`: the frame callback notes the zoom the pane carries (`data-zoom`, read off the element, which costs no layout) and counts the frames where it is not the last frame's. The gaps come in whole frames of this browser, 16.7 ms each.
 
 ## What bench.mjs reads
 

@@ -466,6 +466,18 @@ describe('the list of mappings', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
+  it('marks the row that waits for its key in the row\'s own ink, and a row with nothing in the dim one', () => {
+    current = surfaces()
+    render(<Panel kind="key" />)
+    const [first, second] = screen.getAllByTestId('map-row')
+    const mark = (row: HTMLElement) => row.querySelector<HTMLElement>('[data-testid="map-row-source"]')!
+    fireEvent.click(first.querySelector('[data-testid="map-row-pick"]')!)
+    expect(mark(first).textContent).toBe('…')
+    expect(mark(first).className).not.toContain('text-al-dim')
+    expect(mark(second).textContent).toBe('—')
+    expect(mark(second).className).toContain('text-al-dim')
+  })
+
   it('picks a row, lists what else is mapped, and takes a mapping off or all of them', () => {
     current = surfaces()
     current.keys.map({ source: { kind: 'key', code: 'KeyQ' }, target: action('ui:transport-loop') })

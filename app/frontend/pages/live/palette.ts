@@ -23,7 +23,7 @@
 import { COVERAGE } from '@/agent/coverage'
 import { searchWords } from '@/agent/tools/finding'
 
-import { shortcutKeys, type ShortcutAction } from './keymap'
+import { formatShortcutKeys, shortcutKeys, type ShortcutAction } from './keymap'
 
 export interface PaletteCommand {
   id: string
@@ -200,6 +200,15 @@ export function palettePlaces(): PalettePlace[] {
     group.rows.map((row) => ({ action: row.action, where: row.where, note: row.note, group: group.title })),
   )
   return places
+}
+
+/**
+ * Where a thing is done, with its keys as the platform has them. The words
+ * are written once for every platform, so they name the modifier as
+ * `keymap.ts` does ("Mod+K"), which is no key on any keyboard.
+ */
+export function placeWords(where: string, isMac: boolean): string {
+  return where.replace(/\bMod(?:\+(?:Shift|Alt))*\+/g, (keys) => formatShortcutKeys(keys, isMac))
 }
 
 /** A word a thing is found by, and where it stands. */

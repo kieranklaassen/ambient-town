@@ -314,6 +314,8 @@ export default function PerformanceMeter({
 
   const cpu = cpuCell(reading)
   const tone = dropped ? 'over' : cpu.tone
+  // The wide cell's two names are dim on the bar; on the tint of a cell whose panel is open they take the cell's ink.
+  const dim = open ? '' : 'text-al-dim'
   const ram = reading.system ? 'what the system holds for the app' : 'what the page can count of itself'
   const cellInfo = infoProps(
     bare ? 'CPU' : 'CPU and memory',
@@ -373,13 +375,13 @@ export default function PerformanceMeter({
               aria-expanded={open}
               aria-controls="performance-panel"
               title={meterTitle(reading)}
-              className={`al-cell hidden w-[60px] border-l border-r-0 p-0 @min-[60px]:inline-flex @min-[140px]:w-[140px] ${open ? 'bg-al-raised' : ''}`}
+              className={`al-cell hidden w-[60px] border-l border-r-0 p-0 @min-[60px]:inline-flex @min-[140px]:w-[140px] ${open ? 'al-cell--on' : ''}`}
               data-testid="performance-meter"
               data-tone={tone}
               {...cellInfo}
             >
               <span className="relative flex h-full w-[60px] items-center justify-between px-1.5">
-                <span className="text-al-dim">CPU</span>
+                <span className={dim}>CPU</span>
                 <span
                   className={`font-mono text-[10px] tabular-nums ${TONE_TEXT[tone]}`}
                   data-testid="performance-cpu"
@@ -393,7 +395,7 @@ export default function PerformanceMeter({
                 />
               </span>
               <span className="hidden h-full w-20 items-center justify-between border-l border-al-border px-1.5 @min-[140px]:flex">
-                <span className="text-al-dim">RAM</span>
+                <span className={dim}>RAM</span>
                 <span
                   className="font-mono text-[10px] tabular-nums text-al-text"
                   data-testid="performance-ram"
