@@ -11,6 +11,10 @@
 // The matrix is what `find_tools` searches for an agent, so a person and an
 // agent look a thing up in the same list.
 //
+// What is typed and is no command goes to the agent: with anything typed the
+// list has a row that hands the words over (`find-ask.ts`). It leads the
+// list, lit, where no command has that name, and ends it where one has.
+//
 // Nothing here imports React: the list and the search are plain functions.
 
 import { COVERAGE } from '@/agent/coverage'
@@ -43,6 +47,18 @@ export interface PalettePlace {
 }
 
 export type PaletteResult = { kind: 'command'; command: PaletteCommand } | { kind: 'place'; place: PalettePlace }
+
+/** Find's way to the agent, as the page hands it over (`use-find-ask.ts`). */
+export interface PaletteAsk {
+  /** Null where the words can be handed to the agent; else why not, in a line. */
+  held: string | null
+  /** What Enter does while it is held, where there is something to do about it: the way to where a key is given, or to signing in. */
+  way?: { label: string; run: () => void }
+  send: (words: string) => void
+}
+
+/** The keys that hand what is typed to the agent from any row, as `keymap.ts` writes keys. */
+export const ASK_KEYS = 'Mod+Enter'
 
 /** The actions that are no command, each for the reason beside it. */
 export const NOT_COMMANDS = [
