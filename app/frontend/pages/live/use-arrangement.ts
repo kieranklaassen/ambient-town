@@ -69,7 +69,10 @@ export function useArrangement(storage: StorageLike | null): UseArrangement {
     timerRef.current = null
     if (!dirtyRef.current) return
     dirtyRef.current = false
-    setSaveState(storeArrangement(storage, arrangement.serialize()) ? 'saved' : 'failed')
+    const stored = storeArrangement(storage, arrangement.serialize())
+    // A save the browser refused is still owed: the next ask tries it again.
+    if (!stored) dirtyRef.current = true
+    setSaveState(stored ? 'saved' : 'failed')
   }, [arrangement, storage])
 
   useEffect(() => {
