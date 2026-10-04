@@ -341,6 +341,17 @@ describe('LinkSync', () => {
     }
   })
 
+  it('stays off when it is switched off again before the host has answered the switching on', async () => {
+    const { sync, host, storage } = await open()
+    // Two calls not waited for, as two tool calls can be.
+    const on = sync.setEnabled(true)
+    const off = sync.setEnabled(false)
+    await Promise.all([on, off])
+    expect(readLinkPreferences(storage)).toMatchObject({ enabled: false })
+    expect(host.link.describe().enabled).toBe(false)
+    expect(sync.state.status).toBe('off')
+  })
+
   it('takes no tempo from a session it has left', async () => {
     vi.useFakeTimers()
     try {
@@ -706,6 +717,17 @@ describe('LinkSync', () => {
     expect(readLinkPreferences(storage)).toEqual({ enabled: false, startStopSync: false, audio: true })
     await sync.setEnabled(true)
     expect(senders).toHaveLength(2)
+  })
+
+  it('sends no master once Link is off, though its channel was still being made when it was switched off', async () => {
+    const { sync, senders, master } = await open()
+    await sync.setEnabled(true)
+    const audio = sync.setAudio(true)
+    const off = sync.setEnabled(false)
+    await Promise.all([audio, off])
+    expect(sync.state).toMatchObject({ status: 'off', audio: 'waiting' })
+    expect(senders.map((sender) => sender.disposed)).toEqual([true])
+    expect(master.removeTap).toHaveBeenCalledTimes(master.addTap.mock.calls.length)
   })
 
   it('tells whoever shows it each time it changes', async () => {
