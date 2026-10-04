@@ -13,6 +13,7 @@ import { SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import { GENERATED_KIND_LABELS } from '@/audio/generated-sounds'
 
 import { HAND_KINDS, type HandSound } from './focus-hand'
+import { bringIntoSight } from './in-sight'
 import { keyLine, keysLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 import {
@@ -127,6 +128,17 @@ export default function PerformStrip({
   const line = standingLine(state, playing ? clock.queuedInBeats : null)
   const lands = lineWords(set.quantize)
 
+  // The row of scenes keeps the one that waits for its line, or the one the music is in, in sight: with more
+  // scenes than the row shows, a key, a follow rule or the agent went to one that was off its end.
+  const scenesRow = useRef<HTMLDivElement | null>(null)
+  const sightId = state.queued ?? state.scene
+  const sightAt = set.scenes.findIndex((scene) => scene.id === sightId)
+  useEffect(() => {
+    const row = scenesRow.current
+    const cell = row?.children[sightAt]
+    if (row && cell instanceof HTMLElement) bringIntoSight(row, cell)
+  }, [sightId, sightAt])
+
   function pressScene(scene: PerformScene) {
     if (state.queued === scene.id) rig.cancel()
     else onGo(scene.id)
@@ -184,7 +196,7 @@ export default function PerformStrip({
             {playing ? <path d="M1.5 1.5H8.5V8.5H1.5Z" /> : <path d="M2 1L9 5L2 9Z" />}
           </svg>
         </button>
-        <div className="al-hand__slots al-stage__scenes al-hand__gap" role="radiogroup" aria-label="Scenes">
+        <div ref={scenesRow} className="al-hand__slots al-stage__scenes al-hand__gap" role="radiogroup" aria-label="Scenes">
           {set.scenes.map((scene, index) => {
             const here = state.scene === scene.id
             const next = state.queued === scene.id

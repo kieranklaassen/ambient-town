@@ -1379,6 +1379,87 @@ describe('folded', () => {
   })
 })
 
+describe('more scenes than the list shows', () => {
+  const NAMES = ['Dawn', 'Mist', 'Ford', 'Mill', 'Noon', 'Lane', 'Dusk', 'Lamp', 'Rain', 'Night']
+  const TEN = NAMES.map((name) => scene(name.toLowerCase(), name))
+
+  /**
+   * jsdom lays nothing out: the list is given 136px to show its scenes in, one to a row of 60px in the order they
+   * stand in now, and says where it was asked to scroll to.
+   */
+  function listBox() {
+    const list = screen.getByRole('radiogroup', { name: 'Scenes' })
+    const box = (top: number, height: number) =>
+      ({ top, bottom: top + height, left: 0, right: 180, width: 180, height, x: 0, y: top }) as DOMRect
+    Object.defineProperty(list, 'clientHeight', { configurable: true, get: () => 136 })
+    Object.defineProperty(list, 'clientWidth', { configurable: true, get: () => 180 })
+    const plain = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === list) return box(500, 136)
+      if (this.parentElement === list) return box(500 + [...list.children].indexOf(this) * 60 - list.scrollTop, 60)
+      return plain.call(this)
+    })
+    const scrollTo = vi.fn((to: ScrollToOptions) => {
+      list.scrollTop = to.top ?? 0
+    })
+    list.scrollTo = scrollTo as unknown as typeof list.scrollTo
+    return { list, scrollTo }
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('brings the scene the music goes to into sight, and the one that waits for its line', () => {
+    const { rig } = deck({ set: { scenes: TEN } })
+    const { list, scrollTo } = listBox()
+    // No press on its pad: a key, a follow rule, the Push or the agent goes there.
+    act(() => void rig.go('night', { quantize: 'none', morphBars: 0 }))
+    expect(checked('scene-10')).toBe(true)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 464, left: 0, behavior: 'smooth' })
+    // A scene in sight already moves nothing.
+    act(() => void rig.go('rain', { quantize: 'none', morphBars: 0 }))
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+    act(() => void rig.go('dawn', { quantize: 'none', morphBars: 0 }))
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'smooth' })
+    // With the sound on a scene waits for the bar: the one that waits is shown, before the music is in it.
+    const sound = soundOn(rig)
+    sound.play()
+    sound.advance(0.7)
+    act(() => void rig.go('lamp'))
+    expect(rig.snapshot).toMatchObject({ scene: 'dawn', queued: 'lamp' })
+    expect(cell('scene-8').hasAttribute('data-next')).toBe(true)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 344, left: 0, behavior: 'smooth' })
+    expect(list.scrollTop).toBe(344)
+  })
+
+  it('brings the scene that is picked in Edit into sight: as Edit opens, as it is moved, and as one is captured', () => {
+    const { rig } = deck({ set: { scenes: TEN } })
+    act(() => void rig.go('rain', { quantize: 'none', morphBars: 0 }))
+    const { list, scrollTo } = listBox()
+    // Edit opens on the scene the music is in, and lays the list out anew.
+    press('edit')
+    expect(checked('scene-9')).toBe(true)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 404, left: 0, behavior: 'smooth' })
+    // A scene picked by a press on its pad is in sight already.
+    scrollTo.mockClear()
+    press('scene-8')
+    expect(scrollTo).not.toHaveBeenCalled()
+    // Moved earlier it goes up the list, a row at a time, and the list goes with it.
+    press('scene-earlier')
+    expect(checked('scene-7')).toBe(true)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 360, left: 0, behavior: 'smooth' })
+    press('scene-earlier')
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 300, left: 0, behavior: 'smooth' })
+    // Captured, the new scene is the last of the row and the one that is picked.
+    press('capture')
+    expect(checked('scene-11')).toBe(true)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 524, left: 0, behavior: 'smooth' })
+    expect(list.scrollTop).toBe(524)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+})
+
 describe('a row longer than the bar', () => {
   /**
    * jsdom lays nothing out: the row is given blocks of these widths, 4px apart, in a bar this wide, and told it

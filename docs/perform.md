@@ -66,6 +66,16 @@ Under it, four blocks:
   A double-click puts a dial back at its rest.
 - **Cues**: a pad each. **+** adds the brush in hand as a cue.
 
+With more scenes than their list shows, the list scrolls down, and it keeps
+its scene in sight by itself: the one that waits
+if one does, else the one the music is in; in Edit, the picked one. It moves
+when that scene changes, by a press, a key, a follow rule, the agent or a
+Push, and when Capture, Duplicate or a move earlier or later puts it
+somewhere else; a scene that already shows whole moves nothing. Only the
+list scrolls. The row of blocks stays where it was left, and stacked in a
+narrow bar the deck follows the scene only while the scenes are what it
+shows, so someone down at the dials or the cues is left there.
+
 ### Editing a scene
 
 With **Edit** on, a press on a pad picks the scene without going to it, and
@@ -149,8 +159,9 @@ the right end of the bar to pick: **Draw** (the hand) and **Perform**.
 Shift+P swaps them. The pick is kept in the browser
 (`ambient-live.focus-perform`).
 
-The perform bar, from the left: Play; the scenes as pads, and **+** to
-capture one; the hand's five sounds as cues (a press plays the sound once on
+The perform bar, from the left: Play; the scenes as pads (a row that
+scrolls to the side, and brings the scene that waits or plays into sight by
+itself), and **+** to capture one; the hand's five sounds as cues (a press plays the sound once on
 the next beat, over the piece); the three dials as sliders; Reset; Leave.
 On a phone the bar is two rows and has one slider, with a cell beside it
 that turns to the next dial. Under a finger on a phone it is three: the five
@@ -226,6 +237,8 @@ shows.
 | `pages/live/perform-view.ts` | What the deck and the bar draw, worked out from where the performance stands |
 | `pages/live/perform-deck.tsx` | The deck in the bottom bar |
 | `pages/live/perform-strip.tsx` | The perform bar of focus mode, and the Draw and Perform tab |
+| `pages/live/perform-aside.ts` | Where a press on an arrow of a row longer than the bar turns to |
+| `pages/live/in-sight.ts` | How far a list scrolls to show one of its cells whole |
 | `pages/live/use-perform.ts` | The page's one rig, following the piece and the engine |
 | `audio/tone-stage.ts` | The Tone dial's filter on the master, made the first time the dial leaves the middle |
 | `audio/live-engine.ts` | `setPerformSpace`: the Space dial on the plate's mix |
