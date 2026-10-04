@@ -3442,6 +3442,27 @@
   overflow-wrap: anywhere;
 }
 
+/*
+  A phone's slot is 45 px of name and less, and the longest word of a factory
+  name ("Vibraphone") is 45 px at 9 px: the letters are a little smaller where
+  the bar is narrower, so a word is never broken in two.
+*/
+@container hand (width < 330px) {
+  .al-hand[data-compact] .al-hand__name {
+    font-size: 8.5px;
+  }
+}
+
+@container hand (width < 300px) {
+  .al-hand[data-compact] .al-hand__sound {
+    padding-inline: 1px;
+  }
+
+  .al-hand[data-compact] .al-hand__name {
+    font-size: 8px;
+  }
+}
+
 /* What the bar has to say stands on its top edge, over the field's last row, and is never in the way of a stroke. */
 .al-hand__over {
   position: absolute;
@@ -4114,7 +4135,13 @@
   }
 
   .al-stage > .al-hand__acts > .al-stage__dials {
-    flex: 2 1 168px;
+    flex: 2 1 204px;
+  }
+
+  /* A dial at rest has its mark in the middle: the name ends before it. */
+  .al-stage__track > .al-stage__dialname {
+    font-size: 8px;
+    letter-spacing: 0.04em;
   }
 }
 
@@ -4146,16 +4173,18 @@
 }
 
 .al-stage__none {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   flex: 1 1 0;
   align-self: center;
   min-inline-size: 0;
   margin: 0;
-  padding: 0 10px;
+  padding: 0 8px;
   overflow: hidden;
   color: var(--lm-dim);
   font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 11px;
 }
 
 .al-hand .al-stage__cues {
