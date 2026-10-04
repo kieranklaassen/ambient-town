@@ -231,13 +231,14 @@ export const mixTools: AgentTool[] = [
     ) => {
       const engine = needEngine(host)
       const sound = findSound(host, args.soundId)
+      // Refused before the sound is given its strip: a call that is refused leaves the arrangement as it was.
+      if (args.level === undefined && args.pan === undefined && args.mute === undefined && args.solo === undefined) {
+        fail('Give level, pan, mute or solo.')
+      }
       const owner = brushTrackName(sound.id)
       if (!findStripHost(engine.arbiter.score, owner)) {
         host.ensureSound(sound.id, sound.name, sound.url)
         await engine.whenRendered()
-      }
-      if (args.level === undefined && args.pan === undefined && args.mute === undefined && args.solo === undefined) {
-        fail('Give level, pan, mute or solo.')
       }
       applyStripOps(engine, stripOps(engine, owner, args), `Mix ${sound.name}`)
       await engine.whenRendered()

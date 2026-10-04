@@ -271,6 +271,12 @@ describe('set_sound_mix', () => {
     expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
   })
 
+  it('gives a sound no row for a call it refuses', async () => {
+    const { host } = await audioHost()
+    expect(await refused(host, 'set_sound_mix', { soundId: RAIN.id })).toBe('Give level, pan, mute or solo.')
+    expect((await ok(host, 'get_mix')).sounds).toEqual([])
+  })
+
   it('writes nothing for what the strip already has', async () => {
     const { host } = await audioHost()
     // The sound gets its row, and nothing to undo: all four stand where a new strip does.
