@@ -320,6 +320,34 @@ describe('when who is signed in changes', () => {
     assert.deepEqual(await accountKey.look(), { account: { kept: false, hint: null } })
   })
 
+  it('does not give the next person’s account a key the app was still finding when they signed in', async () => {
+    // Finding the key can take seconds (a login shell is asked): long enough for someone else to take over.
+    let found = null
+    const slow = {
+      key: () =>
+        new Promise((done) => {
+          found = () => done(OTHER_KEY)
+        }),
+    }
+    const own = new AccountKey({ account, agentKey: slow })
+    rails.state.asked.length = 0
+    const sending = own.send()
+    while (found === null) await new Promise((done) => setImmediate(done))
+    await account.signOut()
+    own.clear()
+    await account.signIn(OTHER_EMAIL, PASSWORD)
+    own.clear()
+    found()
+    assert.deepEqual(await sending, {
+      account: null,
+      accountFailed: 'Who is signed in changed before the account was asked. Nothing was sent or changed there.',
+    })
+    // Neither account was sent it: the first keeps the key it had, the other none.
+    assert.equal(rails.state.keys.get(EMAIL), KEY)
+    assert.equal(rails.state.keys.has(OTHER_EMAIL), false)
+    assert.deepEqual(askedAboutKey(), [])
+  })
+
   it('is signed out here, and knows nothing, when the server says the sign-in has ended', async () => {
     rails.state.tokens.clear()
     assert.deepEqual(await accountKey.look(), { account: null, accountFailed: SIGN_IN })
