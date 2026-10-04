@@ -756,6 +756,10 @@ describe('the tempo, set in Find', () => {
     type('tempo 500')
     expect(lit().map(titleOf)).toEqual(['The tempo goes from 40 to 240 bpm: 500 is over it'])
     expect(lit()[0].getAttribute('aria-disabled')).toBe('true')
+    // It is where the arrows are, and not lit as a row Enter does: its words are read, not dimmed on the fill.
+    expect(lit()[0].classList.contains('al-palette__row--on')).toBe(false)
+    expect(lit()[0].classList.contains('al-palette__row--at')).toBe(true)
+    expect(screen.getByTestId('command-palette-foot').textContent).toContain('Enter leaves this one alone as things stand.')
     press('Enter')
     expect(page.onTempo).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()

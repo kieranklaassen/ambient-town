@@ -154,6 +154,24 @@ export function rulerMarks(scale: RulerScale, loopSec: number, fromSec = 0, toSe
   return marks
 }
 
+/**
+ * The marks for the page of the pane the scroll is on and the page on either
+ * side, each `pageSec` long: what a piece zoomed far in has made of its
+ * thousands. The loop comes round: where that stretch reaches the end of the
+ * piece it takes in the start of it too, as far as it would from the first
+ * page. A view that follows the playhead over the end then lands on marks
+ * that are already there, and not on a bare ruler until they are made again
+ * for the page it is on.
+ */
+export function rulerMarksAround(scale: RulerScale, loopSec: number, page: number, pageSec: number): number[] {
+  const fromSec = (page - 1) * pageSec
+  const toSec = (page + 2) * pageSec
+  const marks = rulerMarks(scale, loopSec, fromSec, toSec)
+  if (toSec < loopSec || !(fromSec > 0)) return marks
+  // Up to where the stretch itself starts: no time is marked twice.
+  return [...rulerMarks(scale, loopSec, 0, Math.min(fromSec, 2 * pageSec)), ...marks]
+}
+
 export interface ViewExtent {
   /** The playhead, in px from the start of the loop. */
   playheadPx: number

@@ -62,6 +62,24 @@ describe('the tempo, which has no cell in the bar', () => {
     expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/38.98s')
   })
 
+  it('gives a long piece the figures its length is written with, so neither number runs out of the readout or moves the bar', () => {
+    const tape = { speed: 1, held: false, locked: false, onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), answered: () => false }
+    // 256 bars at 98 bpm are 626.94 seconds: seven figures where a short piece has six at most.
+    renderBar({ bpm: 98, bars: 256, tape })
+    const readout = screen.getByTestId('playhead-readout')
+    expect(readout.textContent).toBe('000.00/626.94s')
+    expect((readout.lastElementChild as HTMLElement).style.width).toBe('7ch')
+    cleanup()
+    // A hand on the tape puts the drift where the length was, as wide.
+    renderBar({ bpm: 98, bars: 256, tape: { ...tape, held: true } })
+    expect(screen.getByTestId('tape-speed').style.width).toBe('7ch')
+    cleanup()
+    // A short piece keeps the six the drift needs, and its seconds their five.
+    renderBar({ tape })
+    expect((screen.getByTestId('playhead-readout').lastElementChild as HTMLElement).style.width).toBe('6ch')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/32s')
+  })
+
   it('says how long the loop is in seconds, and neither bars nor beats', () => {
     renderBar({ bpm: 96 })
     const loop = resolveInfo(screen.getByTestId('transport-loop'), document.body)

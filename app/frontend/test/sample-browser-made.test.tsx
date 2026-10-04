@@ -151,6 +151,19 @@ describe('SampleBrowser Made tab', () => {
     expect(kindOf('Shipped drone')).toBe('Drone')
   })
 
+  it('finds a sound by the kind its row says, whatever is heard in it once it is read', () => {
+    const tanpura: FactorySampleItem = { ...FACTORY[0], name: 'Tanpura', url: '/tanpura', description: 'Four strings, plucked in turn.' }
+    const heard = { kind: 'pad' } as NonNullable<NonNullable<ReturnType<Props['sampleInfo']['get']>>['analysis']>
+    show({ factorySamples: [tanpura], sampleInfo: new Map([[tanpura.id, { peaks: null, analysis: heard, durationSec: 30 }]]) })
+    const names = () => rows().map((item) => item.textContent)
+    // Read, it is heard as a pad: it is still found as the drone its row and its group say it is, and not as a pad.
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'drone' } })
+    expect(names()).toHaveLength(1)
+    expect(names()[0]).toContain('Tanpura')
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'pad' } })
+    expect(names()).toHaveLength(0)
+  })
+
   it('asks for a sound’s effects on a double-click on its row, and not on one of the row’s buttons', () => {
     const onOpenChain = vi.fn<NonNullable<Props['onOpenChain']>>()
     const { container } = show({ onOpenChain })
