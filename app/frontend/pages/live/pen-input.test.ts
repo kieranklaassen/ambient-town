@@ -22,6 +22,7 @@ import {
   startScratch,
   storePencil,
   tracePressure,
+  watchPens,
 } from './pen-input'
 
 function storage(initial: Record<string, string> = {}) {
@@ -166,6 +167,22 @@ describe('the pen watch', () => {
     watch.reset()
     expect(watch.seen).toBe(false)
     expect(watch.presses).toBe(0)
+  })
+
+  it('is listened for by nobody once every watcher has stopped, in whichever order they stop', () => {
+    const on = new Set<unknown>()
+    const target = {
+      addEventListener: (_type: string, listener: unknown) => void on.add(listener),
+      removeEventListener: (_type: string, listener: unknown) => void on.delete(listener),
+    } as unknown as Window
+    const first = watchPens(target)
+    const second = watchPens(target)
+    expect(on.size).toBe(1)
+    // The one that started first stops first.
+    first()
+    expect(on.size).toBe(1)
+    second()
+    expect(on.size).toBe(0)
   })
 })
 
