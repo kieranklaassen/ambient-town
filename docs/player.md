@@ -21,8 +21,8 @@ in the browser of whoever hears it.
 |---|---|
 | `player.html` | The player's page, in the static build (`npm run standalone` writes it to `standalone/dist`). It is what goes in a frame |
 | `player-client.js` | The few lines a host page needs, as one module with nothing to install (`npm run player:client`; `player-client.iife.js` is the same as a plain script that leaves `AmbientTownPlayer` on the page) |
-| `demo.html` | A small game that uses both: a town to walk through, where each place is a scene |
-| `town.ambient` | The piece the demo plays: four sounds, four scenes, one cue |
+| `demo.html` | A small game that uses both: a town to walk through, where each place is a scene. Its piece is inside its own script, so it plays on a host that serves no archives |
+| `town.ambient` | The same piece as a file, for a page of your own: four sounds, four scenes, one cue |
 
 Serve `standalone/dist` from any file host and open `demo.html`.
 
@@ -120,7 +120,14 @@ opening waits for it.
 
 The piece named in the address is opened at once, and the person presses Play
 or a scene. Opened in a tab of its own, the page also takes a `.ambient` file
-dropped on it.
+dropped on it or chosen with Open a piece.
+
+A session file is a zip, and a page inside another site's frame may hand the
+save to that site, which names it `.zip`. It is the same file: the player and
+the demo take it under either name.
+
+In a frame under 480px wide the scenes have a row of their own under Play and
+the piece's name, and a second row when they are many.
 
 ## What a piece needs
 

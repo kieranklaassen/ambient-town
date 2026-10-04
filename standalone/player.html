@@ -89,10 +89,13 @@
       button[data-waits] { box-shadow: inset 0 -2px 0 var(--accent); }
       .field__say button { background: var(--panel); border: 1px solid var(--line); }
       input[type='file'] { display: none; }
-      /* In a narrow frame the scenes have the row: the one the music is in is the lit one. */
+      /* In a narrow frame the scenes have a row of their own under Play and the name, and a second one when
+         they are many: every scene is there to press, none a scroll to the side away. */
       @media (max-width: 480px) {
         #standing { display: none; }
-        .scenes { max-inline-size: 72%; }
+        .bar { flex-wrap: wrap; }
+        .scenes { flex: 1 0 100%; flex-wrap: wrap; max-inline-size: none; overflow: visible; }
+        .scenes button { flex: 1 1 auto; }
       }
       /* A frame nobody is meant to see has nothing to lay out. */
       @media (max-width: 8px), (max-height: 8px) { body { display: none; } }
@@ -108,7 +111,7 @@
       <div class="bar__name"><span id="name"></span><span id="standing"></span></div>
       <div class="scenes" id="scenes" role="group" aria-label="Scenes"></div>
     </div>
-    <input id="file" type="file" accept=".ambient">
+    <input id="file" type="file" accept=".ambient,.zip">
     <script type="module" src="./player.ts"></script>
   </body>
 </html>

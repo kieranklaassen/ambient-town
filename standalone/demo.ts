@@ -8,6 +8,8 @@
 // another piece can be walked through too: `demo.html?piece=<address>`, or
 // the file chosen on the page.
 
+import town from 'virtual:town-piece'
+
 import { openPlayer, type Player, type PlayerState } from '@/player/client'
 
 const HOW = `import { openPlayer } from './player-client.js'
@@ -328,8 +330,16 @@ own.addEventListener('change', () => {
   player.open(file).then(took, (failure: Error) => say(failure.message))
 })
 
+/** The demo's own piece, which this script carries: nothing is fetched for it, so any host will do. */
+function townPiece(): ArrayBuffer {
+  const text = window.atob(town)
+  const bytes = new Uint8Array(text.length)
+  for (let at = 0; at < text.length; at += 1) bytes[at] = text.charCodeAt(at)
+  return bytes.buffer
+}
+
 async function begin(): Promise<void> {
-  const piece = new URLSearchParams(window.location.search).get('piece') ?? './town.ambient'
+  const piece = new URLSearchParams(window.location.search).get('piece') ?? townPiece()
   try {
     player = await openPlayer({ src: './player.html', into: document.getElementById('player'), piece })
   } catch (failure) {
