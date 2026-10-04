@@ -334,7 +334,8 @@ interface DepthFieldProps {
 
 /** How much the field's depth does, in percent: 100 is all of it, 0 a flat field. */
 function DepthField({ depth, onChange }: DepthFieldProps) {
-  // What is being typed, so clearing the field to type a new number is not rewritten under the caret.
+  // What is being typed, so neither clearing the field to type a new number nor a figure between two steps is
+  // rewritten under the caret.
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <label
@@ -405,8 +406,15 @@ interface VaryFieldProps {
 
 /** How much of one kind of difference a new stroke has from its sound, in percent. */
 function VaryField({ kind, amount, onChange }: VaryFieldProps) {
-  // What is being typed, so clearing the field to type a new number is not rewritten under the caret.
+  // What is being typed, so neither clearing the field to type a new number nor a figure between two steps is
+  // rewritten under the caret.
   const [draft, setDraft] = useState<string | null>(null);
+  // Shown only while it is what gives the amount: one set from elsewhere meanwhile (an agent's) is shown at once.
+  const typed = draft === null || draft.trim() === "" ? NaN : Number(draft);
+  const shown =
+    draft !== null && (!Number.isFinite(typed) || clampVaryAmount(typed) === amount)
+      ? draft
+      : String(amount);
   const { label, says } = VARY_FIELDS[kind];
   return (
     <label
@@ -430,16 +438,17 @@ function VaryField({ kind, amount, onChange }: VaryFieldProps) {
         max={100}
         step={VARY_STEP}
         data-drag-step={VARY_STEP}
-        value={draft ?? String(amount)}
+        value={shown}
         onChange={(event) => {
           const percent = event.target.valueAsNumber;
-          const kept = Number.isFinite(percent) ? clampVaryAmount(percent) : percent;
+          // A figure within range stays as it is typed: 25 is a 2 first, and the amount is the nearest step
+          // meanwhile. The field shows the amount again when it is left. Only a figure out of range is rewritten.
           setDraft(
-            kept === percent || !Number.isFinite(percent)
+            !Number.isFinite(percent) || (percent >= 0 && percent <= 100)
               ? event.target.value
               : null,
           );
-          if (Number.isFinite(kept)) onChange(kept);
+          if (Number.isFinite(percent)) onChange(clampVaryAmount(percent));
         }}
         onBlur={() => setDraft(null)}
         className="al-field w-8 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
@@ -517,7 +526,8 @@ export function vibeInfo(vibe: Vibe): string {
 
 /** The vibe of the piece: which one, and how much of it in percent. */
 function VibeField({ vibe, onChange }: VibeFieldProps) {
-  // What is being typed, so clearing the field to type a new number is not rewritten under the caret.
+  // What is being typed, so neither clearing the field to type a new number nor a figure between two steps is
+  // rewritten under the caret.
   const [draft, setDraft] = useState<string | null>(null);
   const picked = vibeOf(vibe.id);
   const clean = picked.id === CLEAN_VIBE;

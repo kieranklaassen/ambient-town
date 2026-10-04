@@ -8,8 +8,8 @@
 // a page, and `entrypoints/` files are Vite entries.
 
 import { findInfo, resolveInfo } from '@kieranklaassen/live-mix/react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import type { ComponentProps } from 'react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { NO_VIBE, VIBES } from '@/audio/vibes'
@@ -1426,6 +1426,35 @@ describe('the Vary fields', () => {
     expect(onChange).toHaveBeenLastCalledWith({ speed: 10 })
     fireEvent.change(field('pattern'), { target: { value: '' } })
     expect(onChange).toHaveBeenCalledTimes(3)
+  })
+
+  it('leave a figure as it is typed: 25 is a 2 first, and the field shows the amount kept when it is left', () => {
+    let setFromElsewhere: (next: typeof amounts) => void = () => {}
+    function Held() {
+      const [held, setHeld] = useState(amounts)
+      setFromElsewhere = setHeld
+      return <PaintToolbar {...BARE} tool="paint" vary={{ amounts: held, onChange: (changed) => setHeld((now) => ({ ...now, ...changed })) }} />
+    }
+    render(<Held />)
+    // The 2 is not rewritten to the step it is nearest (0), so the 5 comes after it.
+    fireEvent.change(field('touch'), { target: { value: '2' } })
+    expect(field('touch').value).toBe('2')
+    fireEvent.change(field('touch'), { target: { value: '25' } })
+    expect(field('touch').value).toBe('25')
+    fireEvent.blur(field('touch'))
+    expect(field('touch').value).toBe('25')
+    // A figure between two steps stays while it is typed and is the step once the field is left.
+    fireEvent.change(field('speed'), { target: { value: '12' } })
+    expect(field('speed').value).toBe('12')
+    fireEvent.blur(field('speed'))
+    expect(field('speed').value).toBe('10')
+    // One out of range is the limit at once.
+    fireEvent.change(field('chords'), { target: { value: '140' } })
+    expect(field('chords').value).toBe('100')
+    // An amount set from elsewhere while a figure stands typed is shown, not the figure.
+    fireEvent.change(field('pattern'), { target: { value: '12' } })
+    act(() => setFromElsewhere({ ...amounts, pattern: 50 }))
+    expect(field('pattern').value).toBe('50')
   })
 
   it('are one group under one name, in the order chords, speed, pattern, touch', () => {
