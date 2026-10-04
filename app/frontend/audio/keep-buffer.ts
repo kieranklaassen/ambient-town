@@ -684,15 +684,19 @@ export class KeepBuffer {
     const { recorder } = this.options
     const pause = this.options.wait ?? wait
     for (let attempt = 0; attempt < 4; attempt += 1) {
+      let reached: number
       try {
-        await recorder.flush()
+        reached = await recorder.flush()
       } catch {
         // A context that is not running does not answer: what is in hand is all there is.
         return
       }
-      if (recorder.endFrame >= frame) return
+      // With nothing in hand yet (it began listening this moment) the capture's
+      // own answer says how far it has got: no frame in hand is not frame 0.
+      const have = Math.max(recorder.endFrame, reached)
+      if (have >= frame) return
       // What was played up to now is still on its way in.
-      await pause(((frame - recorder.endFrame) / this.sampleRate) * 1000 + 5)
+      await pause(((frame - have) / this.sampleRate) * 1000 + 5)
     }
   }
 

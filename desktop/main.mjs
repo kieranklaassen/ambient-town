@@ -256,7 +256,8 @@ const fromApp = (url) => typeof url === 'string' && url.startsWith(`${ORIGIN}/`)
 function allowPermissions() {
   const { defaultSession } = session
   // What the page may ask for is in permissions.mjs: the microphone, MIDI, the
-  // display of a Push, and reading a folder of sounds the person picked.
+  // display of a Push, reading a folder of sounds the person picked, the whole
+  // screen, and writing to the clipboard.
   defaultSession.setPermissionCheckHandler(
     (_contents, permission, origin, details) => permits(permission, details) && fromApp(`${origin}/`),
   )
@@ -640,7 +641,9 @@ async function agentTurn(id, request) {
     console.error(`[agent] ${error instanceof Error ? error.message : String(error)}`)
     return { error: 'The app could not ask the model. Try again.', status: 500 }
   } finally {
-    agentTurns.delete(id)
+    // A page counts its requests from one, so the page after a reload asks under the ids of the one
+    // before it: a request that page left behind must not take the newer one's Stop with it.
+    if (agentTurns.get(id) === stop) agentTurns.delete(id)
   }
 }
 
@@ -650,10 +653,12 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', (_event, args) => {
     const [window] = BrowserWindow.getAllWindows()
-    if (!window) return
-    if (window.isMinimized()) window.restore()
-    window.focus()
-    // Started again with a session file (Windows and Linux open one so): this copy opens it.
+    if (window) {
+      if (window.isMinimized()) window.restore()
+      window.focus()
+    }
+    // Started again with a session file (Windows and Linux open one so): this copy opens it,
+    // once its window is there when it is still starting.
     const file = sessionFileAmong(args.slice(1))
     if (file) handOver(file)
   })
@@ -724,7 +729,10 @@ if (!app.requestSingleInstanceLock()) {
     // Let the host close its plug-ins, and the bridge tell a waiting agent, before the app goes.
     stopping = true
     event.preventDefault()
-    void Promise.allSettled([pluginHost?.stop(), bridge?.close()]).finally(() => app.quit())
+    // Not in the same breath: with no host to stop and nobody on the bridge both are done at once,
+    // and Electron takes no quit asked for while this one is still being called off. The app then
+    // stayed, with no window, and a second launch found it running and did nothing.
+    void Promise.allSettled([pluginHost?.stop(), bridge?.close()]).finally(() => setImmediate(() => app.quit()))
   })
 
   void app.whenReady().then(async () => {

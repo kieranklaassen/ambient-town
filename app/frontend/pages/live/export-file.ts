@@ -34,6 +34,11 @@ export interface ExportResult {
   /** How long the export took, from the press to the files. */
   tookMs: number
   at: Date
+  /**
+   * The sounds of the piece that are silent in the files because they have
+   * no audio here, and why, in one line; null when none is.
+   */
+  silentNote: string | null
 }
 
 export const EXPORT_MIME = { wav: 'audio/wav', mp3: 'audio/mpeg' } as const
@@ -136,6 +141,17 @@ export function levelWarning(
   return null
 }
 
+/**
+ * What is not as it should be in a written file, if anything, in one line:
+ * its level (`levelWarning`), and the sounds that are silent in it.
+ */
+export function exportWarning(
+  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files' | 'silentNote'>,
+): string | null {
+  const said = [levelWarning(result), result.silentNote].filter((line) => line !== null)
+  return said.length > 0 ? said.join(' ') : null
+}
+
 /** A finished export in plain numbers, for whoever asks without looking at the panel. */
 export interface ExportSummary {
   files: { name: string; bytes: number }[]
@@ -144,7 +160,7 @@ export interface ExportSummary {
   loudnessLufs: number | null
   /** The highest the wave goes between samples, dB below full scale; null for silence. */
   truePeakDb: number | null
-  /** What is wrong with the level, if anything; see `levelWarning`. */
+  /** What is wrong with the level, and which sounds are silent in the file, if anything; see `exportWarning`. */
   warning: string | null
   tookSec: number
   /**
@@ -166,7 +182,7 @@ export function summarizeExport(result: ExportResult): ExportSummary {
     lengthSec: tenth(result.durationSec),
     loudnessLufs: Number.isFinite(result.integratedLufs) ? tenth(result.integratedLufs) : null,
     truePeakDb: Number.isFinite(peakDb) ? tenth(peakDb) : null,
-    warning: levelWarning(result),
+    warning: exportWarning(result),
     tookSec: tenth(result.tookMs / 1000),
     ...(how === 'whole' || how === 'layers'
       ? {

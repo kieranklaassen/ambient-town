@@ -24,6 +24,7 @@ import {
   bounceFileName,
   exportDoneNote,
   exportFileName,
+  exportWarning,
   formatDb,
   formatDuration,
   formatFileSize,
@@ -92,6 +93,7 @@ function result(overrides: Partial<ExportResult> = {}): ExportResult {
     integratedLufs: -18.24,
     tookMs: 6240,
     at: new Date(2026, 9, 2, 7, 12),
+    silentNote: null,
     ...overrides,
   }
 }
@@ -442,6 +444,12 @@ describe('ExportPanel', () => {
     // The same level in a WAV alone is fine.
     panel({ result: result({ peak: 0.97, truePeak: 0.99, files: [file('wav', 1000)] }) })
     expect(screen.queryByTestId('export-warning')).toBeNull()
+  })
+
+  it('says which sounds are silent in the files, in the same place', () => {
+    const silentNote = '“Take 1” is silent here: This take is no longer kept in this browser.'
+    panel({ result: result({ silentNote }) })
+    expect(text('export-warning')).toBe(silentNote)
   })
 
   it('plays a written file back, one at a time, and a loop round and round', () => {
@@ -828,6 +836,7 @@ describe('runExport', () => {
             fadeInSec: options.fadeIn === 'off' ? 0 : Math.min(settings.fadeInSec, settings.passes * 32),
             fadeInLayers: options.fadeIn === 'layers' ? 2 : 0,
             peak: 0.25,
+            silent: [],
           }
           return rendered
         },
@@ -982,6 +991,35 @@ describe('runExport', () => {
     expect(summarizeExport(looped)).not.toHaveProperty('fadeIn')
   })
 
+  it('does not wait for a sound that could not be read, and says which is silent in the files and why', async () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({ type: 'batch', ops: soundOps(document.score, { sampleId: 7, name: 'Take 1' }) })
+    const painted = { document } as unknown as LiveEngine
+    const why = 'This take is no longer kept in this browser.'
+    const { deps: with_ } = deps(DEFAULT_EXPORT_SETTINGS)
+    const render = with_.render
+    const gone: boolean[] = []
+    with_.render = async (live, options) => {
+      // The render is told which of the sounds without audio will never have any.
+      gone.push(options.gone?.(7) === true, options.gone?.(9) === true)
+      return { ...(await render(live, options)), silent: [7] }
+    }
+    const done = await runExport(painted, DEFAULT_EXPORT_SETTINGS, NO_NOTES, undefined, with_, new Map([[7, why]]))
+    expect(gone).toEqual([true, false])
+    expect(done.silentNote).toBe(`“Take 1” is silent here: ${why}`)
+    expect(summarizeExport(done).warning).toBe(done.silentNote)
+
+    // Nothing is known to be unreadable: every sound without audio is waited for, and none is silent.
+    const { deps: plain } = deps(DEFAULT_EXPORT_SETTINGS)
+    const waited = plain.render
+    plain.render = async (live, options) => {
+      gone.push(options.gone?.(7) === true)
+      return waited(live, options)
+    }
+    expect((await runExport(painted, DEFAULT_EXPORT_SETTINGS, NO_NOTES, undefined, plain)).silentNote).toBeNull()
+    expect(gone).toEqual([true, false, false])
+  })
+
   it('fails as the render does, with nothing written', async () => {
     const { deps: with_ } = deps(DEFAULT_EXPORT_SETTINGS)
     with_.render = async () => {
@@ -1043,6 +1081,16 @@ describe('export file', () => {
     // Clipping is the louder problem, and is said alone.
     expect(levelWarning({ peak: 1.5, truePeak: 1.6, files: both })).toBe(
       'Clips by 3.5 dB: lower the master and export again.',
+    )
+  })
+
+  it('warns of the sounds that are silent in a file beside what it says of its level', () => {
+    const files = [file('wav', 10)]
+    const silentNote = '“Take 1” is silent here: This take is no longer kept in this browser.'
+    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote: null })).toBeNull()
+    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote })).toBe(silentNote)
+    expect(exportWarning({ peak: 1.5, truePeak: 1.6, files, silentNote })).toBe(
+      `Clips by 3.5 dB: lower the master and export again. ${silentNote}`,
     )
   })
 

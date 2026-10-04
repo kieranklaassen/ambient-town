@@ -120,6 +120,9 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
       selectedRef.current = next
       setSelected(next)
       if (target) remember(target)
+      // The click that picks a control does not move the keys (the box keeps the press): a field or a list that had them would take the key meant for the control.
+      const focused = document.activeElement
+      if (target && focused instanceof HTMLElement && isTypingTarget(focused)) focused.blur()
       if (modeRef.current !== 'midi') return
       // The controller's next move is this control's; the mode a pad or a knob implies goes with it.
       if (target) midi.beginLearn(target.target, { inferMode: true })

@@ -9,13 +9,16 @@
 // And one thing it does that a clip does not: while the piece is performed a
 // press on it is handed to the performance, and no tool does anything to it.
 //
+// Last, a stroke an undo takes off the field while it is held: the drag ends
+// with it, since no stroke is left for the pointer to be let go of.
+//
 // The field here stands on a real arrangement, wired as the page wires it, so
 // what a drag leaves on the undo history is what the page would have.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useEffect, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -747,5 +750,45 @@ describe('A stroke pressed while the piece is performed', () => {
     expect(erased.spies.onErase).toHaveBeenCalledTimes(1)
     expect(erased.spies.onErase.mock.calls[0][0]).toBe('a')
     expect(erased.spies.onPerformPress).not.toHaveBeenCalled()
+  })
+})
+
+describe('A stroke taken off the field while it is held', () => {
+  /** The button comes up over the open field, where the stroke was: no stroke is there to hear it. */
+  function letGoOfNothing() {
+    expect(screen.queryAllByTestId('timeline-clip')).toHaveLength(0)
+    fireEvent.pointerUp(screen.getByTestId('timeline-surface'), { ...MOUSE, buttons: 0, ...BODY })
+  }
+  /** A paste, a nudge and the loop switched off, all from the keys: how many undo steps they left. */
+  function stepsOfThreeEdits(arrangement: Arrangement): number {
+    const before = arrangement.undoSteps.length
+    act(() => arrangement.commit([stroke({ id: 'b', startSec: 2 })], 'Paste stroke'))
+    act(() => arrangement.commit([stroke({ id: 'b', startSec: 2.5 })], 'Edit stroke'))
+    act(() => arrangement.setLoopEnabled(false))
+    return arrangement.undoSteps.length - before
+  }
+
+  it('ends the edit the press began: what is done after it is not all one undo step', () => {
+    const { arrangement } = field()
+    // The select tool takes hold of the stroke, and an undo takes back its paint with the button still down.
+    press()
+    act(() => void arrangement.undo())
+    expect(arrangement.strokes).toHaveLength(0)
+    letGoOfNothing()
+    expect(stepsOfThreeEdits(arrangement)).toBe(3)
+  })
+
+  it('ends a drag that had moved it, and does not put it back on the field', () => {
+    const { arrangement } = field()
+    press()
+    moveBy(110, 0)
+    // The first undo takes back the move, and the stroke is still in hand; the second takes back its paint.
+    act(() => void arrangement.undo())
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 4, row: 3 }])
+    act(() => void arrangement.undo())
+    expect(arrangement.strokes).toHaveLength(0)
+    letGoOfNothing()
+    expect(arrangement.strokes).toHaveLength(0)
+    expect(stepsOfThreeEdits(arrangement)).toBe(3)
   })
 })

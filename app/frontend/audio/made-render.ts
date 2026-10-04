@@ -10,6 +10,7 @@ import { FACTORY_PEAK_DB, SAMPLE_DEVICE_IDS, renderPatch } from '@kieranklaassen
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { describeFactoryDevice, sinePhrase, type FactoryRenderContext } from './factory'
 import type { MadeSound } from './made-sounds'
+import { ownKey } from './own-key'
 
 /** True for a patch whose instrument plays a sample: its recipe needs a `source`. */
 export function playsSample(patch: Pick<Patch, 'instrument'>): boolean {
@@ -53,7 +54,8 @@ function checkDevice(
     })
   }
   for (const [name, value] of Object.entries(device.params ?? {})) {
-    const spec = descriptor.params[name]
+    // Its own parameters only: `constructor` is on every object.
+    const spec = ownKey(descriptor.params, name) ? descriptor.params[name] : undefined
     if (!spec) {
       problems.push({
         path: `${path}.params.${name}`,

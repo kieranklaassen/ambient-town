@@ -80,6 +80,7 @@ import {
 } from '@kieranklaassen/live-mix'
 
 import { DEFAULT_BARS, DEFAULT_BPM, clampBars, clampBpm, loopLengthAt } from './tempo'
+import { ownKey } from './own-key'
 
 export const ARRANGEMENT_SCORE_ID = 'ambient-live'
 /** The group every brush track feeds: one level and pan for all painted sound. */
@@ -520,12 +521,12 @@ export function repairOps(score: Score, devices: DeviceRegistry): Operation[] {
     // A hosted plug-in's parameters are only known once it is loaded: nothing to check them against.
     const unknown = descriptor.dynamicParams
       ? []
-      : Object.keys(device.params).filter((name) => !(name in descriptor.params))
+      : Object.keys(device.params).filter((name) => !ownKey(descriptor.params, name))
     // A preset that was renamed is still found by the name it was saved under.
     const stalePreset = device.preset !== undefined && !hasPreset(descriptor, device.preset)
     if (stalePreset) {
       const params = Object.fromEntries(
-        Object.entries(device.params).filter(([name]) => name in descriptor.params),
+        Object.entries(device.params).filter(([name]) => ownKey(descriptor.params, name)),
       )
       ops.push({ type: 'device.preset', device: device.id, preset: null, params })
     } else if (unknown.length > 0) {

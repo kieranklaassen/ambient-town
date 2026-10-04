@@ -1531,6 +1531,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         settings,
         { held: noteRouter.latchedNotes, chords: chords.playingPlan },
         setExportProgress,
+        undefined,
+        // A sound that could not be read is not on its way: the export leaves it silent and says so.
+        sampleFaults,
       )
       setExportResult(result)
       return result

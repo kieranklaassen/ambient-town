@@ -1,0 +1,174 @@
+// Electron, as far as main.mjs needs it to be there: the shell's handlers are
+// registered as the file is read, so what the page asks of them, what a second
+// launch tells the first and how the app quits can be tried in plain Node
+// (test/main.test.mjs). The app is not ready until the test says so (`ready`),
+// and its window loads nothing: there is no page, only what a page would send.
+
+import { EventEmitter } from 'node:events'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+/** Where this app keeps what it saves; the test removes it. */
+export const userDir = mkdtempSync(join(tmpdir(), 'ambient-live-main-'))
+
+/** The page's address, as the shell knows its own page by. */
+const PAGE = 'app://ambient-live/'
+
+/** What a listener is handed when it may call the thing off. */
+class Event {
+  defaultPrevented = false
+  preventDefault = () => {
+    this.defaultPrevented = true
+  }
+}
+
+class App extends EventEmitter {
+  isPackaged = false
+  /** The app has ended. */
+  gone = false
+  #ready = false
+  #quitting = false
+  #whenReady = new Promise((resolve) => {
+    this.becomeReady = () => {
+      this.#ready = true
+      resolve()
+    }
+  })
+
+  getPath = (name) => join(userDir, name)
+  setPath = () => {}
+  getVersion = () => '0.0.0'
+  requestSingleInstanceLock = () => true
+  whenReady = () => this.#whenReady
+  isReady = () => this.#ready
+  addRecentDocument = () => {}
+  getAppMetrics = () => []
+  exit = () => {
+    this.gone = true
+  }
+
+  /** As Electron quits: its windows are closed, then `will-quit`, which a listener may call off. */
+  quit = () => {
+    // Electron takes no second quit while one is under way.
+    if (this.#quitting || this.gone) return
+    const before = new Event()
+    this.emit('before-quit', before)
+    if (before.defaultPrevented) return
+    this.#quitting = true
+    const open = BrowserWindow.getAllWindows()
+    if (open.length === 0) this.#willQuit()
+    else for (const window of open) window.close()
+  }
+
+  /** A window would not close: the quit is off. */
+  closeCancelled() {
+    this.#quitting = false
+  }
+
+  /** The last window has closed. */
+  allClosed() {
+    if (this.#quitting) this.#willQuit()
+    else this.emit('window-all-closed')
+  }
+
+  #willQuit() {
+    const event = new Event()
+    this.emit('will-quit', event)
+    if (!event.defaultPrevented) {
+      this.gone = true
+      this.emit('quit')
+      return
+    }
+    // Electron (seen in 44.5.1), when the windows of a quit closed by themselves, holds the quit
+    // to be under way until the listeners have returned and what they left to run at once
+    // (promises already settled, `process.nextTick`) has run as well, so an `app.quit()` from
+    // there is not taken; a timer or `setImmediate` comes after. Where `app.quit()` finds no
+    // window open, Electron lets go before those run. This stand-in is always the stricter one.
+    setImmediate(() => {
+      this.#quitting = false
+    })
+  }
+}
+
+class IpcMain extends EventEmitter {
+  handlers = new Map()
+  handle = (channel, handler) => this.handlers.set(channel, handler)
+}
+
+export const app = new App()
+export const ipcMain = new IpcMain()
+
+class WebContents extends EventEmitter {
+  send = () => {}
+  isDestroyed = () => false
+  isCrashed = () => false
+  // No page ever loads here.
+  isLoading = () => true
+  getURL = () => PAGE
+  setWindowOpenHandler = () => {}
+  reload = () => {}
+}
+
+const windows = new Set()
+
+export class BrowserWindow extends EventEmitter {
+  static getAllWindows = () => [...windows]
+  static getFocusedWindow = () => null
+
+  webContents = new WebContents()
+  #destroyed = false
+
+  constructor() {
+    super()
+    windows.add(this)
+  }
+
+  loadURL = async () => {}
+  isMinimized = () => false
+  isDestroyed = () => this.#destroyed
+  restore = () => {}
+  focus = () => {}
+  minimize = () => {}
+
+  close() {
+    if (this.#destroyed) return
+    const event = new Event()
+    this.emit('close', event)
+    if (event.defaultPrevented) {
+      app.closeCancelled()
+      return
+    }
+    this.#destroyed = true
+    windows.delete(this)
+    this.emit('closed')
+    if (windows.size === 0) app.allClosed()
+  }
+}
+
+class Session extends EventEmitter {
+  setPermissionCheckHandler = () => {}
+  setPermissionRequestHandler = () => {}
+  setDevicePermissionHandler = () => {}
+}
+
+export const Menu = { setApplicationMenu: () => {}, buildFromTemplate: (template) => template }
+export const clipboard = { readText: () => '' }
+export const dialog = { showErrorBox: () => {} }
+export const net = {}
+export const protocol = { registerSchemesAsPrivileged: () => {}, handle: () => {} }
+export const session = { defaultSession: new Session() }
+export const shell = {}
+export const systemPreferences = {}
+
+/** `ipcRenderer.invoke` from the app's page: what the handler answers. */
+export function invoke(channel, ...args) {
+  const handler = ipcMain.handlers.get(channel)
+  if (!handler) throw new Error(`The shell has no handler for ${channel}`)
+  return Promise.resolve(handler({ senderFrame: { url: PAGE } }, ...args))
+}
+
+/** `ipcRenderer.send` from the app's page. */
+export function send(channel, ...args) {
+  ipcMain.emit(channel, { senderFrame: { url: PAGE } }, ...args)
+}
