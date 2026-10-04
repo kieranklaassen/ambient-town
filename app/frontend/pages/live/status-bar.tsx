@@ -17,6 +17,8 @@ interface StatusBarProps {
   hint: string
   /** The hint is about what the pointer is over: it changes too often to be read out. */
   hintIsHover: boolean
+  /** What the agent is doing with the words Find handed it (`agent-line.tsx`): while there is such a line it stands where the hint does. */
+  agentLine?: ReactNode
   /** Whether the mixer is on screen: the bottom bar open on the mix. The Mix cell shows it, and puts the bar back as it was before. */
   mixShown: boolean
   onMixShownChange: (shown: boolean) => void
@@ -45,6 +47,7 @@ export default function StatusBar({
   onFind,
   hint,
   hintIsHover,
+  agentLine,
   mixShown,
   onMixShownChange,
   performShown,
@@ -62,7 +65,7 @@ export default function StatusBar({
       data-fill-block-end=""
       {...infoProps(
         'Status bar',
-        'At the left, the info view and Find. Then a line on what the tool in hand does. At the right: undo and redo, upload, the settings, focus mode, and the Perform and Mix switches.',
+        'At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: undo and redo, upload, the settings, focus mode, and the Perform and Mix switches.',
       )}
     >
       <div className="al-bar al-statusbar">
@@ -94,7 +97,7 @@ export default function StatusBar({
           {...infoProps(
             'Find',
             infoText(
-              'Opens a list of everything the app does. Type a few letters of what you want, and Return does it or says where it is.',
+              'Opens a list of everything the app does. Type a few letters of what you want, and Return does it or says where it is. What has no name there goes to the agent, and this bar says what it did.',
               keyLine('overlay.palette'),
             ),
           )}
@@ -103,18 +106,20 @@ export default function StatusBar({
           <span className="font-mono text-[10px] text-al-dim">{shortcutLabel('overlay.palette')}</span>
         </button>
         {/* The hint takes what room is left and gives it up first: with no room for a few words it says nothing. */}
-        <p
-          className="@container min-w-0 flex-1 text-[10px] leading-5 text-al-muted"
-          title={hint}
-          aria-live={hintIsHover ? 'off' : 'polite'}
-          data-testid="tool-hint"
-          {...infoProps(
-            'Hint',
-            'One line on what the tool in hand does, or on what a press would do to the part of a stroke under the pointer.',
-          )}
-        >
-          <span className="block truncate px-1.5 @max-[79px]:hidden">{hint}</span>
-        </p>
+        {agentLine ?? (
+          <p
+            className="@container min-w-0 flex-1 text-[10px] leading-5 text-al-muted"
+            title={hint}
+            aria-live={hintIsHover ? 'off' : 'polite'}
+            data-testid="tool-hint"
+            {...infoProps(
+              'Hint',
+              'One line on what the tool in hand does, or on what a press would do to the part of a stroke under the pointer.',
+            )}
+          >
+            <span className="block truncate px-1.5 @max-[79px]:hidden">{hint}</span>
+          </p>
+        )}
         {children}
         {view}
         <button
