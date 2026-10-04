@@ -1,6 +1,6 @@
 import { router, useForm } from '@inertiajs/react'
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
+import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
@@ -118,6 +118,10 @@ export function emptyMadeHint({ make, generate }: MadeWays): string {
 }
 
 /** The same for the info view. */
+/** The row a press is on: the row itself, not one of its cells, which keep their own presses. */
+const sampleRowPressed = (target: Element) =>
+  target.closest('button') ? null : (target.closest<HTMLElement>('[data-row-key]')?.dataset.rowKey ?? null)
+
 function emptyMadeInfo({ make, generate }: MadeWays): string {
   const how =
     make && generate
@@ -461,8 +465,10 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   }
 
   // What a row's presses do, as the pane is now: a row that was not drawn again (SteadyRow) still acts on this.
-  const act = useRef({ onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, prefs })
-  act.current = { onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, prefs }
+  // The second press of a double press opens the effects of the row the first was on: that press makes it the brush, and the foot then opens over the last rows in sight.
+  const doublePress = useDoublePress<SampleItem>((sample) => String(sample.id), (sample) => onOpenChain?.(sample), sampleRowPressed)
+  const act = useRef({ onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, prefs, began: doublePress.began })
+  act.current = { onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, prefs, began: doublePress.began }
 
   /** What is known of a sample now: decoded, or for a factory or made sound from its recipe. */
   function describe(sample: SampleItem) {
@@ -504,7 +510,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         onPointerDown={(event) => { if (event.button === 0 && !(event.target as HTMLElement).closest('button')) act.current.onGrab?.(sample) }}
         onDragStart={(event) => act.current.onDragStart(event, sample)}
         onDragEnd={() => act.current.onDragChange?.(null)}
-        onClick={() => { setHeardId(null); act.current.prefs.noteRecent(sampleKey(sample.id, sample.name)); act.current.onPickBrush(sample); if (previewMode && enabled) act.current.onPlay(sample) }}
+        onClick={(event) => { act.current.began(sample, event.detail); setHeardId(null); act.current.prefs.noteRecent(sampleKey(sample.id, sample.name)); act.current.onPickBrush(sample); if (previewMode && enabled) act.current.onPlay(sample) }}
         // On the row itself, not on one of its buttons: the click before it made the sound the brush.
         onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) act.current.onOpenChain?.(sample) }}
         aria-current={isBrush ? 'true' : undefined}
@@ -656,7 +662,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       {kinds && kinds.length > 1 && (
         <KindCells kinds={kinds.map((group) => ({ key: group.kind, label: group.label, count: scoped.filter((sample) => kindOf(sample) === group.kind).length }))} value={narrowed} onChange={(key) => setKind(key as SoundKind | null)} label="Kinds of samples" testId="sample-kinds" cellTestId={(key) => `sample-kind-${key}`} />
       )}
-      <div ref={list} {...listKeys.props} aria-label={`The samples: up and down pick, Space plays and stops${onLayAcross ? ', Return lays the picked one across the piece' : ''}`} className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', `The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space plays and stops it${onLayAcross ? ', Return lays it across the whole piece on the first free rows, or nothing when none are free' : ''}.`)}>
+      <div ref={list} {...listKeys.props} onClickCapture={(event) => { listKeys.props.onClickCapture(); doublePress.props.onClickCapture(event) }} onDoubleClickCapture={doublePress.props.onDoubleClickCapture} aria-label={`The samples: up and down pick, Space plays and stops${onLayAcross ? ', Return lays the picked one across the piece' : ''}`} className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', `The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space plays and stops it${onLayAcross ? ', Return lays it across the whole piece on the first free rows, or nothing when none are free' : ''}.`)}>
         {visible.length === 0 ? (
           <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : tab === 'factory' && packsWaiting ? 'The sounds of this pack have not arrived yet: they are fetched once the page is up. The line under the Pack bar says how that stands.' : EMPTY_LIST_INFO[tab]) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (tab === 'made' ? emptyMadeHint(madeWays) : tab === 'factory' && packsWaiting ? 'Not here yet.' : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
         ) : (
@@ -682,7 +688,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         const from = soundPack === ALL_SOUND_PACKS && described?.pack ? packNames.get(described.pack) : undefined
         const meta = [kind && SOUND_KIND_LABELS[kind], durationSec != null && formatLength(durationSec), from].filter(Boolean).join(' · ')
         return (
-          <ListFooter testId="sample-footer" infoTitle="Brush" info={`The sound you paint with: its name, its kind and its length, and for a sound of a pack which pack. A factory or made sound adds a line on how it sounds, and one that cannot be read a line on why.${onLayAcross ? ' When Return finds no rows free across the whole piece it lays nothing, and the line says so until the field or the brush changes.' : ''}`}>
+          <ListFooter testId="sample-footer" press={doublePress.props} infoTitle="Brush" info={`The sound you paint with: its name, its kind and its length, and for a sound of a pack which pack. A factory or made sound adds a line on how it sounds, and one that cannot be read a line on why.${onLayAcross ? ' When Return finds no rows free across the whole piece it lays nothing, and the line says so until the field or the brush changes.' : ''}`}>
             <FooterTitle name={brush.name} meta={meta} />
             {layNote ? <p className="shrink-0 border-b border-al-line px-1.5 py-0.5 text-[10px] leading-4 text-al-danger" role="status" title={layNote} data-testid="sample-lay-note"><span className="line-clamp-2">{layNote}</span></p> : sampleFaults.has(brush.id) ? <FooterNote>{sampleFaults.get(brush.id)!}</FooterNote> : described?.description && <FooterNote>{described.description}</FooterNote>}
           </ListFooter>

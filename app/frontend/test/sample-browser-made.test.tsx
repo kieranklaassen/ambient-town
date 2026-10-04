@@ -180,6 +180,36 @@ describe('SampleBrowser Made tab', () => {
     expect(undescribedControls(container)).toEqual([])
   })
 
+  it('takes a double press as the row its first press was on, though the foot has opened over it by the second', () => {
+    const onOpenChain = vi.fn<NonNullable<Props['onOpenChain']>>()
+    const { props, rerender } = show({ onOpenChain })
+    fireEvent.click(tab('made'))
+    fireEvent.click(row('Glass pad'), { detail: 1 })
+    expect(props.onPickBrush).toHaveBeenLastCalledWith(GLASS)
+    // The page makes it the brush, and the foot opens: over the row, where it is among the last in sight.
+    rerender(<SampleBrowser {...props} brushSampleId={GLASS.id} />)
+    const foot = screen.getByTestId('sample-footer')
+    fireEvent.click(foot, { detail: 2 })
+    fireEvent.doubleClick(foot, { detail: 2 })
+    expect(onOpenChain).toHaveBeenCalledTimes(1)
+    expect(onOpenChain).toHaveBeenCalledWith(GLASS)
+
+    // On another row, as when the rows moved: that row is not made the brush, and the first one's effects open.
+    fireEvent.click(row('Rain on tin'), { detail: 1 })
+    fireEvent.click(row('Night bell'), { detail: 2 })
+    fireEvent.doubleClick(row('Night bell'), { detail: 2 })
+    expect(onOpenChain).toHaveBeenCalledTimes(2)
+    expect(onOpenChain).toHaveBeenLastCalledWith(RAIN)
+    expect(props.onPickBrush).not.toHaveBeenCalledWith(BELL)
+
+    // A press of one of a row's cells in between: no double press of a row is under way.
+    fireEvent.click(row('Glass pad'), { detail: 1 })
+    fireEvent.click(within(row('Glass pad')).getByLabelText('Play'), { detail: 1 })
+    fireEvent.click(foot, { detail: 2 })
+    fireEvent.doubleClick(foot, { detail: 2 })
+    expect(onOpenChain).toHaveBeenCalledTimes(2)
+  })
+
   it('says nothing of a double-click where the page gives it nothing to open', () => {
     show()
     fireEvent.click(tab('made'))
