@@ -139,7 +139,14 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
   const searchRef = useRef<HTMLInputElement>(null)
 
   // The preset picked last, for telling two presets apart that put the knobs in the same place.
-  const [last, setLast] = useState<string | null>(null)
+  // One saved from this effect counts as picked: a copy kept under a new name is what the effect is on.
+  const lastSaved = saved.last?.deviceId === device.id ? saved.last : null
+  const [last, setLast] = useState<string | null>(lastSaved?.name ?? null)
+  const [heardOf, setHeardOf] = useState(lastSaved)
+  if (lastSaved !== heardOf) {
+    setHeardOf(lastSaved)
+    if (lastSaved) setLast(lastSaved.name)
+  }
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<EffectPresetFilter>(null)

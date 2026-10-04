@@ -30,8 +30,8 @@ import { PLUGIN_BUFFER_CHOICES, type PluginBuffer } from '@/audio/plugin-host'
 import { HELD_NOTICE, type EffectHost, type LiveEngine } from '@/audio/live-engine'
 import { effectCanPreview, effectPresetPatch } from '@/pages/live/effect-presets'
 import { devicePresetPatch } from '@/pages/live/instrument-presets'
-import { EFFECT_PRESET_NAME_MAX } from '@/pages/live/made-library'
-import { effectPresetNameFault } from '@/pages/live/saved-effect-presets'
+import { EFFECT_PRESET_NAME_MAX, effectPresetName } from '@/pages/live/made-library'
+import { effectPresetNameFault, fittedEffectPreset } from '@/pages/live/saved-effect-presets'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 
 import type { AgentHost } from '../host'
@@ -426,7 +426,7 @@ export const deviceTools: AgentTool[] = [
       }
       // One the person saved is heard by its knob values, under the name it was saved as.
       const patch = own
-        ? effectPresetPatch(descriptor, own.name, own.params)
+        ? effectPresetPatch(descriptor, own.name, fittedEffectPreset(own, () => descriptor).params)
         : effectPresetPatch(descriptor, args.preset)
       host.previewChain(patch)
       await host.settle()
@@ -706,8 +706,8 @@ export const deviceTools: AgentTool[] = [
       const fault = effectPresetNameFault(descriptor, args.name)
       if (fault !== null) fail(fault)
       const before = host.made.effectPreset(device.id, args.name)
-      // Every knob as it stands, under the name it has already where only the case differs.
-      const captured = capturePreset(device, before?.name ?? args.name.trim(), descriptor?.version ?? 1)
+      // Every knob as it stands, under the name it has already where only the case or the spaces differ.
+      const captured = capturePreset(device, before?.name ?? effectPresetName(args.name), descriptor?.version ?? 1)
       host.made.saveEffectPreset({
         name: captured.name,
         deviceId: device.id,

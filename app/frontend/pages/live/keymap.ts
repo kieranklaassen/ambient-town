@@ -462,7 +462,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Q',
         description:
-          'Swap an effect of the chain in the bottom bar for another: the one under the pointer, else the last. Esc leaves it',
+          'Swap an effect of the chain in the bottom bar for another: the one under the pointer, else the last. With the bar folded or on the Mix, the chain comes up first. Esc leaves it',
       },
       {
         keys: 'Mod+M',

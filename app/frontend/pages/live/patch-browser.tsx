@@ -95,6 +95,7 @@ export function patchSearchable<T extends Patch>(row: PatchRow<T>, groupLabel: s
   return {
     name: row.patch.name,
     more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.source ?? '', row.patch.description],
+    ...(row.under !== undefined ? { nested: true } : {}),
   }
 }
 
@@ -129,6 +130,8 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   dragInfo?: string
   /** For the info view, what the × on a row of the person's own takes away; left out, it is worded for a made patch. */
   deleteInfo?: string
+  /** What the cross on a row says it deletes, where that is not the list's noun: a preset among effects. */
+  deleteNoun?: string
   rows: readonly PatchRow<T>[]
   categories: readonly PatchCategory[]
   /** A row's key among the stars and recent picks, from its patch id. */
@@ -259,6 +262,7 @@ interface ListRowProps<T extends Patch> {
   draggable: boolean
   dragInfo: string | undefined
   deleteInfo: string | undefined
+  deleteNoun: string
   acts: RefObject<RowActs<T>>
 }
 
@@ -288,6 +292,7 @@ function ListRow<T extends Patch>({
   draggable,
   dragInfo,
   deleteInfo,
+  deleteNoun,
   acts,
 }: ListRowProps<T>) {
   // A chain of two effects or more names them under its name, on a line of their own that runs on to another where the list is too narrow for them all.
@@ -428,11 +433,11 @@ function ListRow<T extends Patch>({
             type="button"
             onClick={() => acts.current.pressDelete(patch)}
             aria-label={armed ? `Delete ${patch.name}: press again` : `Delete ${patch.name}`}
-            title={`Delete this ${noun}`}
+            title={`Delete this ${deleteNoun}`}
             className={`al-cell al-on-hover h-[19px] w-5 border-l border-r-0 hover:text-al-danger ${armed ? 'al-cell--armed' : ''}`}
             data-testid={`${noun}-delete`}
             {...infoProps(
-              `Delete ${noun}`,
+              `Delete ${deleteNoun}`,
               infoText(
                 deleteInfo ?? `Deletes this made ${noun} from the list for good. Whatever it was loaded onto keeps its devices.`,
                 TWO_PRESSES_INFO,
@@ -470,6 +475,7 @@ export default function PatchBrowser<T extends Patch>({
   onDragRow,
   dragInfo,
   deleteInfo,
+  deleteNoun = noun,
   rows,
   categories,
   pickKey,
@@ -784,6 +790,7 @@ export default function PatchBrowser<T extends Patch>({
         draggable={onDragRow !== undefined}
         dragInfo={dragInfo}
         deleteInfo={deleteInfo}
+        deleteNoun={deleteNoun}
         acts={acts}
       />
     )

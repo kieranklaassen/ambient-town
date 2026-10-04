@@ -1,13 +1,17 @@
-import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 
-import type { PatchDevice, PresetSource } from '@kieranklaassen/live-mix'
+import type { DeviceDescriptor, PatchDevice, PresetSource } from '@kieranklaassen/live-mix'
+
+import { describeFactoryDevice } from '@/audio/factory'
 
 import {
   EFFECT_PRESET_NAME_MAX,
+  effectPresetName,
   sameEffectPresetName,
   type MadeEffectPreset,
   type MadeLibrary,
 } from './made-library'
+import { pickPrefs, presetKey } from './pick-prefs'
 
 // The person's own presets of single effects, for whatever draws an effect's
 // presets: the cell on a loaded effect, the Add effect list and the Effects
@@ -17,8 +21,13 @@ import {
 // a device that has none of them.
 
 export interface SavedEffectPresets {
-  /** Every saved preset, of every effect, in the order they were saved. */
+  /**
+   * Every saved preset, of every effect, in the order they were saved, each
+   * with the knobs its effect has today (`fittedEffectPreset`).
+   */
   all: readonly MadeEffectPreset[]
+  /** The one saved last in this visit, for naming what an effect is on where two presets hold the same values. */
+  last: MadeEffectPreset | null
   /** False once a save could not be written: what is saved then lasts for this visit only. */
   kept: boolean
   /** Keeps the preset, in the place of the one its effect has under the same name. */
@@ -29,27 +38,78 @@ export interface SavedEffectPresets {
 const NOTHING: readonly MadeEffectPreset[] = []
 
 /** Where nothing provides them (a chain drawn without the page) there are none, and saving is not offered. */
-const NONE: SavedEffectPresets = { all: NOTHING, kept: true, save: () => {}, remove: () => {} }
+const NONE: SavedEffectPresets = { all: NOTHING, last: null, kept: true, save: () => {}, remove: () => {} }
+
+/** What an effect is today, as far as fitting a saved preset to it goes. */
+type Describe = (deviceId: string) => Pick<DeviceDescriptor, 'params' | 'dynamicParams'> | undefined
+
+/**
+ * A saved preset with the knobs its effect has today: a knob the effect has
+ * dropped since the preset was saved is left out, as a chain that names a
+ * knob its effect does not have cannot be loaded. The same object when the
+ * effect has them all, or is not one of the app's own.
+ */
+export function fittedEffectPreset(
+  preset: MadeEffectPreset,
+  describe: Describe = describeFactoryDevice,
+): MadeEffectPreset {
+  const effect = describe(preset.deviceId)
+  if (!effect || effect.dynamicParams) return preset
+  const names = Object.keys(preset.params)
+  if (names.every((name) => name in effect.params)) return preset
+  return {
+    ...preset,
+    params: Object.fromEntries(names.filter((name) => name in effect.params).map((name) => [name, preset.params[name]])),
+  }
+}
 
 const Context = createContext<SavedEffectPresets | null>(null)
 
-export function SavedEffectPresetsProvider({ made, children }: { made: MadeLibrary; children: ReactNode }) {
+export function SavedEffectPresetsProvider({
+  made,
+  describe = describeFactoryDevice,
+  children,
+}: {
+  made: MadeLibrary
+  /** What an effect is today; left out, the app's own effects. */
+  describe?: Describe
+  children: ReactNode
+}) {
   // The whole snapshot, not its effects: a write of anything else can turn
   // `saved` off, and that note belongs here too.
   const snapshot = useSyncExternalStore(
     (listener) => made.onChange(listener),
     () => made.snapshot,
   )
+  const all = useMemo(
+    () => snapshot.effects.map((preset) => fittedEffectPreset(preset, describe)),
+    [snapshot.effects, describe],
+  )
+  // A preset that is gone takes its star and its place among the recent picks
+  // with it, however it went: its cross, the agent, or another tab. A preset
+  // saved later under the same name then starts without them.
+  const before = useRef(snapshot.effects)
+  useEffect(() => {
+    const now = snapshot.effects
+    for (const preset of before.current) {
+      if (!savedPresetNamed(now, preset.deviceId, preset.name)) {
+        pickPrefs().forget(presetKey(preset.deviceId, preset.name))
+      }
+    }
+    before.current = now
+  }, [snapshot.effects])
   const value = useMemo(
     (): SavedEffectPresets => ({
-      all: snapshot.effects,
+      all,
+      last: made.lastEffectSaved,
       kept: made.saved,
       save: (preset) => made.saveEffectPreset(preset),
       remove: (deviceId, name) => {
         made.removeEffectPreset(deviceId, name)
       },
     }),
-    [made, snapshot],
+    // The snapshot too: `kept` and `last` are read from the library as each change is told.
+    [made, snapshot, all],
   )
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
@@ -94,7 +154,7 @@ export function effectOnPreset(
  * under (a former name) stays the effect's own: it never changes what it loads.
  */
 export function effectPresetNameFault(source: PresetSource | null | undefined, name: string): string | null {
-  const wanted = name.trim()
+  const wanted = effectPresetName(name)
   if (wanted === '') return 'Give it a name.'
   if (wanted.length > EFFECT_PRESET_NAME_MAX) return `A name has ${EFFECT_PRESET_NAME_MAX} letters at most.`
   if (sameEffectPresetName(wanted, 'Default') || sameEffectPresetName(wanted, 'No preset')) {
@@ -114,11 +174,13 @@ export function effectPresetNameFault(source: PresetSource | null | undefined, n
  * A saved preset whose name its effect has since taken for one of its own
  * moves to a free name, with a number. The effect's name then loads what the
  * effect ships, as it always does, and what the person saved is still listed.
- * Run once as the page opens, over the effects the app ships.
+ * Run once as the page opens, over the effects the app ships. `moved` hears of
+ * each, so what is kept by the name (a star) can go with it.
  */
 export function moveOffShippedNames(
   made: MadeLibrary,
   describe: (deviceId: string) => PresetSource | undefined,
+  moved?: (deviceId: string, from: string, to: string) => void,
 ): void {
   for (const preset of made.snapshot.effects) {
     const source = describe(preset.deviceId)
@@ -136,7 +198,18 @@ export function moveOffShippedNames(
     if (name === null) continue
     made.removeEffectPreset(preset.deviceId, preset.name)
     made.saveEffectPreset({ ...preset, name })
+    moved?.(preset.deviceId, preset.name, name)
   }
+  // Nothing was saved by hand yet: no plate is to name one of these for it.
+  made.lastEffectSaved = null
+}
+
+/** The star a preset had under the name its effect has taken goes with it to its new name. */
+export function moveStar(deviceId: string, from: string, to: string): void {
+  const prefs = pickPrefs()
+  if (!prefs.getSnapshot().starred.has(presetKey(deviceId, from))) return
+  prefs.setStarred(presetKey(deviceId, from), false)
+  prefs.setStarred(presetKey(deviceId, to), true)
 }
 
 /**
