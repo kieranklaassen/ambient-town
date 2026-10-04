@@ -341,7 +341,14 @@ export function storeSessionLink(storage: StorageLike | null, link: SessionLink 
 
 /** A name as it will be saved, or null when there is nothing left of it. */
 export function sessionName(typed: string): string | null {
-  const name = typed.replace(/\s+/g, ' ').trim().slice(0, SESSION_NAME_LENGTH).trim()
+  const name = typed
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, SESSION_NAME_LENGTH)
+    // The cut may fall inside a character that takes two places (an emoji). Half of one is no
+    // character: the server cannot read a save that has it, and refuses it for want of a name.
+    .replace(/[\uD800-\uDBFF]$/, '')
+    .trim()
   return name === '' ? null : name
 }
 
