@@ -781,9 +781,26 @@ export default function Timeline({
   function zoomInThisFrame(next: number) {
     zoomRef.current = next
     askedZoomRef.current = next
-    if (askedZoomFrameRef.current !== 0) return
+    askForFrame()
+  }
+  // Two fingers have moved since they were last read. Each tells of its own
+  // move, one after the other: read at the first, a spread on the spot is a
+  // hand that moved along by half of what that finger did. The frame reads
+  // them once both have told.
+  const pinchMovedRef = useRef(false)
+  const readPinchRef = useRef<() => void>(() => {})
+  // The frame is at its work: what the fingers ask for is drawn in it, not in a frame of its own.
+  const inFrameRef = useRef(false)
+  function askForFrame() {
+    if (askedZoomFrameRef.current !== 0 || inFrameRef.current) return
     askedZoomFrameRef.current = requestAnimationFrame(() => {
       askedZoomFrameRef.current = 0
+      inFrameRef.current = true
+      try {
+        readPinchRef.current()
+      } finally {
+        inFrameRef.current = false
+      }
       const asked = askedZoomRef.current
       askedZoomRef.current = null
       if (asked === null) return
@@ -791,8 +808,8 @@ export default function Timeline({
         flushSync(() => onZoomChangeRef.current(asked))
         return
       }
-      // Back at the zoom that is laid out, as two fingers that move along
-      // together are once both have moved: no step, and the place they hold goes with them.
+      // Back at the zoom that is laid out, as when the turns of a frame end
+      // where they began: no step, and the place kept goes where it is pointed at.
       const anchor = anchorRef.current
       anchorRef.current = null
       const view = viewRef.current
@@ -1150,10 +1167,21 @@ export default function Timeline({
     scrollViewTo(scrollForAnchor(anchor, contentPx / LOOP_LENGTH_SEC, view.clientWidth, contentPx))
   }
 
+  /** The frame's reading of two fingers that have moved, or the last one as either lifts. */
+  function readPinch() {
+    if (!pinchMovedRef.current) return
+    pinchMovedRef.current = false
+    const pinch = pinchRef.current
+    if (pinch) followPinch(pinch)
+  }
+  readPinchRef.current = readPinch
+
   /** The pen came down on two touches that held the view: they were the hand that holds it, and the view goes back. */
   function undoPinch() {
     const pinch = pinchRef.current
     pinchRef.current = null
+    // Moves no frame has read are not read after this.
+    pinchMovedRef.current = false
     if (!pinch?.begun) return
     // A step the fingers asked for and no frame has drawn yet is not taken after this.
     askedZoomRef.current = null
@@ -1232,16 +1260,22 @@ export default function Timeline({
     if (!finger.spent) return
     event.stopPropagation()
     const pinch = pinchRef.current
-    if (pinch && (pinch.a === event.pointerId || pinch.b === event.pointerId)) followPinch(pinch)
+    if (!pinch || (pinch.a !== event.pointerId && pinch.b !== event.pointerId)) return
+    pinchMovedRef.current = true
+    askForFrame()
   }
 
   /** A finger lifted, or was taken back: a pinch it was half of is over, and the other finger waits to lift. */
   function handleRoomPointerEndCapture(event: ReactPointerEvent<HTMLDivElement>) {
     const finger = pointerKind(event) === 'touch' ? fingersRef.current.get(event.pointerId) : undefined
     if (!finger) return
-    fingersRef.current.delete(event.pointerId)
     const pinch = pinchRef.current
-    if (pinch && (pinch.a === event.pointerId || pinch.b === event.pointerId)) pinchRef.current = null
+    if (pinch && (pinch.a === event.pointerId || pinch.b === event.pointerId)) {
+      // Where the two were as this one lifts is read while both are still known.
+      readPinch()
+      pinchRef.current = null
+    }
+    fingersRef.current.delete(event.pointerId)
     if (finger.spent) event.stopPropagation()
     fingerGone(event.pointerId, event.type === 'pointercancel')
   }

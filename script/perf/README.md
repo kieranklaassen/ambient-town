@@ -199,6 +199,8 @@ The scroll is whole pixels, so a place read back from it is up to half a pixel o
 
 A zoom out is not held to it: the loop's start or end comes to the edge of the pane, and the place cannot stay.
 
+Last it spreads two fingers on a spot while the piece plays and the view follows it, 40 px further apart a move. That is a zoom about the playhead, as under the wheel: the playhead must be in the pane on every frame and following still on. Each finger tells of its own move, one after the other; read after the first alone, the two were a hand that had moved along, and following waited. The timeline reads them once a frame.
+
 ## What it is not
 
 Headless Chromium paints in software, and its audio thread has no real-time priority on a shared machine. The figures say whether one build is faster than another on the machine that ran both. They are not what a laptop reads: expect a laptop to be several times faster on every line.
