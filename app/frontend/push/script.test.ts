@@ -253,20 +253,40 @@ describe('the device page', () => {
     expect(push.button('device').color).toBe(127)
   })
 
-  it('turns the instrument\'s knobs as its panel does: the sine\'s gain in whole steps', async () => {
+  it('turns the instrument\'s knobs as its panel does: the sine\'s gain smoothly', async () => {
     const { push, host, engine, script } = await rig()
     const device = engine.synth.device
-    expect(script.render()?.cells[0]).toMatchObject({ label: 'Gain', value: '1', bar: 0.5 })
-    push.turn('track1', PUSH_STEPS_PER_CHOICE - 1)
-    expect(device.getParam('gain')).toBe(1)
-    push.turn('track1', 1)
+    // A gain from 0 to 2 is a range and not three settings: it reads to two places and moves with the encoder.
+    expect(script.render()?.cells[0]).toMatchObject({ label: 'Gain', value: '1.00', bar: 0.5 })
+    push.turn('track1', PUSH_STEPS_PER_RANGE / 10)
     // The instrument is the arrangement's: the knob is written there, and rendered from it.
     await engine.whenRendered()
-    expect(device.getParam('gain')).toBe(2)
-    expect(script.render()?.cells[0]).toMatchObject({ value: '2', bar: 1 })
+    expect(device.getParam('gain')).toBeCloseTo(1.2, 5)
+    expect(script.render()?.cells[0]).toMatchObject({ value: '1.20' })
+    expect(script.render()?.cells[0]?.bar).toBeCloseTo(0.6, 5)
     host.arrangement.undo()
     await engine.whenRendered()
     expect(device.getParam('gain')).toBe(1)
+  })
+
+  it('turns a knob that counts in whole steps, as its panel does: an effect\'s repeats', async () => {
+    const { push, host, engine, context, script } = await rig()
+    standIn(engine, context, 'cascade')
+    const added = await runTool(host, 'add_effect', { channel: 'master', deviceId: 'cascade' }, 'script')
+    expect(added.ok).toBe(true)
+    push.tap('master')
+    expect(script.render()?.top[2]?.label).toBe('Cascade')
+    push.tap('upper3')
+    const cascade = () => engine.effectHost('master')!.host.inserts.find((device) => device.id === 'cascade')!
+    // The kit says which knobs count (`step: 1`): a range is not taken for a list by its numbers alone.
+    expect(script.render()?.cells[2]).toMatchObject({ label: 'Repeats', value: '5' })
+    push.turn('track3', PUSH_STEPS_PER_CHOICE - 1)
+    await engine.whenRendered()
+    expect(cascade().getParam('repeats')).toBe(5)
+    push.turn('track3', 1)
+    await engine.whenRendered()
+    expect(cascade().getParam('repeats')).toBe(6)
+    expect(script.render()?.cells[2]).toMatchObject({ value: '6' })
   })
 
   it('turns a level smoothly, finer with Shift, and marks the encoder under a finger', async () => {
