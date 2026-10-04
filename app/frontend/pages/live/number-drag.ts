@@ -16,13 +16,16 @@
  * never queues moves up.
  *
  * A field tunes it with `data-drag-step` (what one step adds; the `step`
- * attribute, which the arrow keys use, where it is left out) and
- * `data-drag-px` (pixels of travel for a step). A field that is not a number
- * input asks for it with `data-number-drag` and `min`, `max`.
+ * attribute, which the arrow keys use, where it is left out),
+ * `data-drag-px` (pixels of travel for a step) and `data-drag-decimals` (how
+ * many decimals the dragged value is written with, for a step that is no
+ * round number: a bar's worth of seconds; as many as the step has where it
+ * is left out). A field that is not a number input asks for it with
+ * `data-number-drag` and `min`, `max`.
  *
  * A field that was dragged was never entered, so when the drag ends it is
  * told it was left (`focusout`, which React hears as a blur). A field that
- * keeps what is typed until it is left, as Bars does, so shows the number
+ * keeps what is typed until it is left, as Length does, so shows the number
  * moving and takes it where the hand lets go.
  */
 
@@ -48,6 +51,8 @@ export interface NumberRange {
   step: number
   /** Pixels of travel for one step; worked out from the range where it is left out. */
   px?: number
+  /** How many decimals a dragged value is written with; as many as the step has where it is left out. */
+  decimals?: number
 }
 
 /** Pixels of travel for one step: the whole range in about 200 px, and never so fast or so slow that a step is hard to land on. */
@@ -75,7 +80,18 @@ function onStep(value: number, { min, step }: NumberRange): number {
 export function dragValue(start: number, travelPx: number, range: NumberRange): number {
   const steps = Math.round(travelPx / pxPerStep(range))
   const value = onStep(start, range) + steps * range.step
-  return Number(Math.min(range.max, Math.max(range.min, value)).toFixed(decimals(range.step)))
+  return written(Math.min(range.max, Math.max(range.min, value)), range)
+}
+
+/** `value` as the field is told it: with the decimals asked for, or the step's own. */
+function written(value: number, range: NumberRange): number {
+  return Number(value.toFixed(range.decimals ?? decimals(range.step)))
+}
+
+/** Whether a dragged value is an end of the range, as either end is written. */
+function atEnd(value: number, range: NumberRange): boolean {
+  if (range.decimals === undefined) return value === range.min || value === range.max
+  return value === written(range.min, range) || value === written(range.max, range)
 }
 
 /** The travel that stands for `value`, so a drag held at an end of the range answers at once when it turns back. */
@@ -101,11 +117,13 @@ function attribute(field: HTMLInputElement, name: string, otherwise: number): nu
 function rangeOf(field: HTMLInputElement): NumberRange {
   const step = attribute(field, 'data-drag-step', attribute(field, 'step', 1))
   const px = attribute(field, 'data-drag-px', 0)
+  const places = attribute(field, 'data-drag-decimals', -1)
   return {
     min: attribute(field, 'min', -Infinity),
     max: attribute(field, 'max', Infinity),
     step: step > 0 ? step : 1,
     px: px > 0 ? px : undefined,
+    decimals: Number.isInteger(places) && places >= 0 ? Math.min(20, places) : undefined,
   }
 }
 
@@ -206,7 +224,7 @@ export function installNumberDrag(root: Document | HTMLElement, gestures?: Numbe
     state.travel += (state.lastY - event.clientY) * (event.shiftKey ? NUMBER_DRAG_FINE : 1)
     state.lastY = event.clientY
     const next = dragValue(state.start, state.travel, range)
-    if (next === range.min || next === range.max) state.travel = travelFor(state.start, next, range)
+    if (atEnd(next, range)) state.travel = travelFor(state.start, next, range)
     if (next === state.last) return
     state.last = next
     if (state.frame === null) state.frame = later(() => drag === state && tell(state))

@@ -768,7 +768,7 @@ describe('SHORTCUT_HELP', () => {
     expect(entry('Mod+D')?.description).toBe('Duplicate the selected stroke; with none selected, the whole loop')
     expect(entry('Mod+Shift+D')?.description).toMatch(/^Duplicate the loop: the piece is twice as long/)
     expect(shortcutKeys('loop.duplicate')).toBe('Mod+Shift+D')
-    expect(entry('Alt+drag')?.description).toBe('Move or trim a stroke off the beat grid')
+    expect(entry('Alt+drag')?.description).toBe('Move or trim a stroke freely, off the snap')
     for (const keys of ['1 / 2 / 3 / 4', 'Delete', '0', 'Mod+D', 'Alt+drag']) {
       expect(entry(keys)?.deferred, keys).toBeUndefined()
     }
@@ -876,7 +876,7 @@ describe('the keys held with a drag of a stroke', () => {
   it('lists both in the sheet with the keys of the platform it is opened on', () => {
     const entry = (description: RegExp) => SHORTCUT_HELP.find((help) => description.test(help.description))!
     const copy = entry(/^Drag a copy of a stroke/)
-    const free = entry(/^Move or trim a stroke off the beat grid/)
+    const free = entry(/^Move or trim a stroke freely, off the snap/)
     expect(formatShortcutKeys(entryKeys(copy, true), true)).toBe('⌥+drag')
     expect(formatShortcutKeys(entryKeys(copy, false), false)).toBe('Ctrl+drag')
     expect(formatShortcutKeys(entryKeys(free, true), true)).toBe('⌘+drag')

@@ -8,7 +8,7 @@
 // (`Soundcloud` in Ruby), so what this page lets through is what Rails takes.
 
 import { NOTE_NAMES, SCALES, type ScaleLock } from '@/audio/play-tools'
-import { barsLabel, bpmLabel, loopLengthAt } from '@/audio/tempo'
+import { bpmLabel, loopLengthAt } from '@/audio/tempo'
 import { formatDuration, localDay } from '../export-file'
 import { isAudioFileName } from '../local-folder'
 
@@ -151,12 +151,13 @@ function titleFrom(facts: PieceFacts): string {
 }
 
 /**
- * "4 passes of 16 bars at 120 bpm, 0:32 each": the loop in bars, which is what
- * the field counts in, and in minutes and seconds as Export says a length.
+ * "4 passes of 0:32 each, at 120 bpm": the loop in minutes and seconds, as
+ * the page and Export say a length, and the tempo it was made at. The bars
+ * underneath are not said: nothing a person reads counts in them.
  */
 function lengthFrom(facts: PieceFacts): string {
-  const loop = `${barsLabel(facts.bars)} at ${bpmLabel(facts.bpm)} bpm, ${formatDuration(facts.loopSec)}`
-  return `${counted(facts.passes, 'pass', 'passes')} of ${loop}${facts.passes === 1 ? '' : ' each'}`
+  const loop = `${formatDuration(facts.loopSec)}${facts.passes === 1 ? '' : ' each'}`
+  return `${counted(facts.passes, 'pass', 'passes')} of ${loop}, at ${bpmLabel(facts.bpm)} bpm`
 }
 
 /** A sentence saying what it is, then one line for each fact the piece has. */

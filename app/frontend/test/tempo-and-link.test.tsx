@@ -1,18 +1,18 @@
 // @vitest-environment jsdom
 //
-// The transport bar's tempo field and Link cell, and Link's two switches in
-// the settings panel.
+// The transport bar without a tempo cell, its Link cell, which says what the
+// tempo is, and Link's two switches in the settings panel.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import SettingsMenu, { linkAudioLabel, type LinkSettings } from '@/pages/live/settings-menu'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
-import Transport, { linkInfo, linkLabel, linkTitle, type LinkCell } from '@/pages/live/transport'
+import Transport, { linkInfo, linkLabel, linkTitle, tempoLine, type LinkCell } from '@/pages/live/transport'
 
 import { undescribedControls } from './info-coverage'
 
@@ -22,78 +22,66 @@ const OFF: LinkCell = { status: 'off', peers: 0, waiting: false, unfollowedBpm: 
 const ON: LinkCell = { ...OFF, status: 'on' }
 
 function renderBar(props: Partial<Parameters<typeof Transport>[0]> = {}) {
-  const onBpmChange = vi.fn()
   const onLinkToggle = vi.fn()
-  function Bar() {
-    const [bpm, setBpm] = useState(props.bpm ?? 120)
-    return (
-      <Transport
-        transport="stopped"
-        playhead={createPlayheadStore()}
-        loopEnabled
-        onTransportChange={vi.fn()}
-        onLoopEnabledChange={vi.fn()}
-        onBpmChange={(next) => {
-          setBpm(next)
-          onBpmChange(next)
-        }}
-        onLinkToggle={onLinkToggle}
-        {...props}
-        bpm={bpm}
-      />
-    )
-  }
-  const { container } = render(<Bar />)
-  return { onBpmChange, onLinkToggle, container }
+  const { container } = render(
+    <Transport
+      transport="stopped"
+      playhead={createPlayheadStore()}
+      loopEnabled
+      onTransportChange={vi.fn()}
+      onLoopEnabledChange={vi.fn()}
+      onLinkToggle={onLinkToggle}
+      bpm={120}
+      {...props}
+    />,
+  )
+  return { onLinkToggle, container }
 }
 
-describe('the tempo field', () => {
-  it('shows the tempo, and the loop as long as sixteen bars of it are', () => {
-    renderBar({ bpm: 96 })
-    expect(screen.getByTestId<HTMLInputElement>('tempo').value).toBe('96')
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/40s')
+describe('the tempo, which has no cell in the bar', () => {
+  it('is not a field of the bar in any state: Find and the agent set it', () => {
+    for (const link of [undefined, OFF, ON, { ...OFF, status: 'absent' as const }]) {
+      const { container } = renderBar({ bpm: 96, link })
+      expect(screen.queryByTestId('tempo')).toBeNull()
+      expect(screen.queryByLabelText('Tempo')).toBeNull()
+      // Nothing in the bar is typed into, and nothing in it reads "bpm".
+      expect(container.querySelectorAll('input')).toHaveLength(0)
+      expect(container.textContent).not.toMatch(/bpm/i)
+      cleanup()
+    }
   })
 
-  it('reads 32 seconds at 120, as the loop always did', () => {
+  it('still makes the loop as long as the piece is at that tempo, in seconds', () => {
+    renderBar({ bpm: 96 })
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/40s')
+    cleanup()
     renderBar()
     expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/32s')
-  })
-
-  it('sets a tempo typed into it, and waits while what is typed is not one yet', () => {
-    const { onBpmChange } = renderBar()
-    const field = screen.getByTestId<HTMLInputElement>('tempo')
-    // "9" on the way to "98": under the slowest tempo, so nothing yet.
-    fireEvent.change(field, { target: { value: '9' } })
-    expect(onBpmChange).not.toHaveBeenCalled()
-    expect(field.value).toBe('9')
-    fireEvent.change(field, { target: { value: '98' } })
-    expect(onBpmChange).toHaveBeenLastCalledWith(98)
-    fireEvent.change(field, { target: { value: '98.5' } })
-    expect(onBpmChange).toHaveBeenLastCalledWith(98.5)
+    cleanup()
+    renderBar({ bpm: 98.5 })
     expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/38.98s')
   })
 
-  it('leaves a tempo past either end alone, and shows the tempo again when the field is left', () => {
-    const { onBpmChange } = renderBar()
-    const field = screen.getByTestId<HTMLInputElement>('tempo')
-    fireEvent.change(field, { target: { value: '500' } })
-    expect(onBpmChange).not.toHaveBeenCalled()
-    fireEvent.blur(field)
-    expect(field.value).toBe('120')
+  it('says how long the loop is in seconds, and neither bars nor beats', () => {
+    renderBar({ bpm: 96 })
+    const loop = resolveInfo(screen.getByTestId('transport-loop'), document.body)
+    expect(loop?.text).toContain('reaches its end, 40 seconds in')
+    expect(loop?.text).not.toMatch(/\bbars?\b|\bbeats?\b/)
   })
 
-  it('is not there when the bar is given no tempo to set', () => {
-    render(
-      <Transport
-        transport="stopped"
-        playhead={createPlayheadStore()}
-        loopEnabled
-        onTransportChange={vi.fn()}
-        onLoopEnabledChange={vi.fn()}
-      />,
-    )
-    expect(screen.queryByTestId('tempo')).toBeNull()
-    expect(screen.queryByTestId('transport-link')).toBeNull()
+  it('is said by the Link cell, with where it is set, in every state of Link', () => {
+    expect(tempoLine(98.5, true)).toBe('The tempo is 98.5 bpm. Find (⌘+K) sets it, typed as "tempo 96", and so does the agent')
+    expect(tempoLine(120, false)).toContain('Find (Ctrl+K)')
+    for (const link of [OFF, ON, { ...OFF, status: 'absent' as const }, { ...OFF, status: 'unavailable' as const }]) {
+      renderBar({ bpm: 98.5, link })
+      const cell = screen.getByTestId('transport-link')
+      expect(cell.getAttribute('title'), link.status).toContain('The tempo is 98.5 bpm. Find (')
+      expect(cell.getAttribute('title'), link.status).toBe(linkTitle(link, 98.5))
+      const info = resolveInfo(cell, document.body)
+      expect(info?.text, link.status).toContain('The tempo is 98.5 bpm')
+      expect(info?.text, link.status).toContain('typed as "tempo 96", and so does the agent, anywhere from 40 to 240')
+      cleanup()
+    }
   })
 })
 
@@ -143,7 +131,7 @@ describe('the Link cell', () => {
 })
 
 describe('what the info view says', () => {
-  it('has a sentence for the tempo field and for the Link cell in every state', () => {
+  it('has a sentence for the Link cell in every state', () => {
     for (const link of [OFF, ON, { ...OFF, status: 'absent' as const }, { ...OFF, status: 'unavailable' as const }]) {
       const { container } = renderBar({ link })
       expect(undescribedControls(container), link.status).toEqual([])
@@ -154,6 +142,9 @@ describe('what the info view says', () => {
   it('says of a session what joining it changes', () => {
     expect(linkInfo(OFF)).toBe(`${linkTitle(OFF)}.`)
     expect(linkInfo({ ...ON, peers: 2 })).toContain('Play waits for the bar')
+    // With the tempo handed over, the tooltip and the info view both end on it.
+    expect(linkTitle(OFF, 120)).toBe(`${linkTitle(OFF)}. ${tempoLine(120)}`)
+    expect(linkInfo(OFF, 120).split('\n')[0]).toBe(`${linkTitle(OFF)}.`)
   })
 })
 

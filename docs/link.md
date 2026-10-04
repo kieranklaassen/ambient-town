@@ -1,4 +1,4 @@
-# Tempo, bars and Ableton Link
+# Tempo and Ableton Link
 
 The field has a tempo, and in the desktop app it can share that tempo, the
 bar and its master output with Ableton Live and every other Link program on
@@ -13,15 +13,19 @@ off.
 
 ## The tempo
 
-The number next to **Link** in the transport is the field's tempo: 40 to 240
-beats a minute, 120 until it is changed. Type one, or step it with the arrow
-keys.
+The field has a tempo: 40 to 240 beats a minute, 120 until it is changed. It
+has no control on the page. It is set in Find (**Mod+K**): type `tempo 96`,
+`96 bpm` or `bpm 96` and press Enter; `tempo` alone says what it is now and
+how to set it, and a number out of range says the range. The agent sets it
+too (`set_tempo`). The **Link** cell in the transport says what the tempo is,
+when it is pointed at and in the info view.
 
-The field is whole bars of four beats at any tempo, sixteen of them until the
-piece is made longer or shorter (Bars, above the ruler). The ruler counts the
-bars, the grid lines are beats, and strokes and the chords snap to the beat.
-What changes with the tempo is how long that is in seconds: 32 seconds at
-120, 64 at 60.
+Underneath, the field is whole bars of four beats at any tempo, sixteen of
+them until the piece is made longer or shorter (Length, above the ruler,
+typed in seconds). The page does not show them: the ruler counts time at
+round seconds, and the field has one faint line under each of its labels.
+Strokes and the chords still snap to the beat. What changes with the tempo is
+how long the piece is in seconds: 32 seconds at 120, 64 at 60.
 
 A stroke belongs to its beat. Change the tempo and every stroke starts on the
 bar and beat it was painted on, at a different second, and its sound plays at
@@ -36,9 +40,9 @@ opened session brings its own. A tempo change is not an undo step: undo takes
 back the strokes and leaves the tempo, as in Live. Arrangements saved before
 there was a tempo open at 120, exactly as they were.
 
-In the top bar the tempo sits beside **Link**, first on the left, after the
-app's name. Where the window is too narrow for the bar's cells in one row,
-the right half of the bar goes onto a second row; nothing gives up its place.
+In the top bar **Link** sits after the pass count. Where the window is too
+narrow for the bar's cells in one row, the right half of the bar goes onto a
+second row; nothing gives up its place.
 
 For the agent: `set_tempo`, and every state says `bpm`, `loopLengthSec` and
 `snapSec` as they are now.

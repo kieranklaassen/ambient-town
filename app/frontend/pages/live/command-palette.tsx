@@ -121,6 +121,12 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
     if (result?.kind === 'ask') return handOver()
     // A place is not done from here: lit, its row already says where.
     if (result?.kind !== 'command' || result.command.disabled) return
+    // It wants a number typed after it: its name goes in the field, and the list stays.
+    if (result.command.fill !== undefined) {
+      setQuery(result.command.fill)
+      setLit(0)
+      return
+    }
     onClose()
     result.command.run()
   }
@@ -193,9 +199,13 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
       : `${found.length} of ${total} shown. ${
           current?.kind === 'ask'
             ? askSays
-            : `${current?.kind === 'place' ? 'The lit one is done where its row says.' : 'Enter does the lit one.'}${
-                words !== null && held === null ? ` ${askKeys} asks the agent.` : ''
-              }`
+            : `${
+                current?.kind === 'place'
+                  ? 'The lit one is done where its row says.'
+                  : current?.kind === 'command' && current.command.fill !== undefined
+                    ? 'Enter writes the lit one in the field, for its number.'
+                    : 'Enter does the lit one.'
+              }${words !== null && held === null ? ` ${askKeys} asks the agent.` : ''}`
         }`
 
   return (
@@ -334,7 +344,9 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
                   infoText(
                     command.disabled
                       ? 'There is nothing for this to work on as things stand, so Enter leaves it alone.'
-                      : 'Enter or a press does this, and the list closes.',
+                      : command.fill !== undefined
+                        ? 'It is set by typing it with a number after it. Enter or a press writes its name in the field, for the number to follow.'
+                        : 'Enter or a press does this, and the list closes.',
                     keysLine(command.keys ?? ''),
                   ),
                 )}

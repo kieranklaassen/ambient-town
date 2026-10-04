@@ -48,7 +48,7 @@ export function MenuCell({ open, onOpenChange }: MenuCellProps) {
         'Menu',
         open
           ? 'Closes the menu: the top bar is one row again. A press on the field closes it too.'
-          : 'Opens the rest of the top bar under this row. On a screen this small the bar keeps one row, and the cells that do not fit wait here: the tempo, the key, saving, export, the settings and the rest.',
+          : 'Opens the rest of the top bar under this row. On a screen this small the bar keeps one row, and the cells that do not fit wait here: Link, the key, saving, export, the settings and the rest.',
       )}
     >
       <Glyph>
