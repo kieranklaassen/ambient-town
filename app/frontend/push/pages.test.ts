@@ -1285,6 +1285,34 @@ describe('saving and the sessions page', () => {
     expect(host.arrangement.strokes).toHaveLength(2)
   })
 
+  it('asks again when the list changed between the two presses, and opens no other session than was asked about', async () => {
+    const made = await rig({ model: 3, account: 'kieran@example.com' })
+    const { push, host, script } = made
+    for (const name of ['Morning', 'Noon', 'Evening']) {
+      host.newSession()
+      paint(made, stroke(RAIN, 0, 8))
+      await host.saveSession(name)
+    }
+    paint(made, stroke(SEA, 8, 4))
+    push.tap('sets')
+    expect(script.render()?.cells.slice(0, 3).map((cell) => cell?.value)).toEqual(['Evening', 'Noon', 'Morning'])
+    push.tap('lower2')
+    push.tap('upper8')
+    expect(said(made)).toBe('Not saved yet: press again to open Noon')
+    // Noon is deleted in another browser and the list read again: the cursor's row is Morning now.
+    const noon = host.state().session.saved.find((saved) => saved.name === 'Noon')!
+    await host.deleteSession(noon.id)
+    expect(script.render()?.cells.slice(0, 2).map((cell) => cell?.value)).toEqual(['Evening', 'Morning'])
+    push.tap('upper8')
+    await settle()
+    expect(said(made)).toBe('Not saved yet: press again to open Morning')
+    expect(host.state().session.current?.name).toBe('Evening')
+    expect(host.arrangement.strokes).toHaveLength(2)
+    push.tap('upper8')
+    await settle()
+    expect(host.state().session.current?.name).toBe('Morning')
+  })
+
   it('says how to get at the sessions when nobody is signed in', async () => {
     const made = await rig({ model: 3 })
     const { push, script } = made

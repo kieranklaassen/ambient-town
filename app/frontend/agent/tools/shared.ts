@@ -108,6 +108,21 @@ export function findSound(host: AgentHost, soundId: number): SoundEntry {
   return fail(`There is no sound ${soundId}. Call list_sounds for the ids there are.`)
 }
 
+/**
+ * Refuses when a sound a tool found has gone while the tool waited on it.
+ * Reading a sound's length may load it, which takes a while for one that is
+ * rendered or decoded then, and a sound that nothing holds yet can be deleted
+ * in that wait: put on the field after it, a stroke would name a sound that
+ * is not there. `left` is what was not done, as the refusal says it.
+ */
+export function stillThere(host: AgentHost, sound: SoundEntry, left: string): void {
+  const there =
+    host.state().sounds.some((listed) => listed.id === sound.id) ||
+    Boolean(factorySample(sound.id)) ||
+    host.arrangement.snapshot.sounds.some((known) => known.sampleId === sound.id)
+  if (!there) fail(`"${sound.name}" was deleted or closed while it was read, so ${left}.`)
+}
+
 /** The sound as the device strip's Sound channel names it. */
 export function activeSoundOf(host: AgentHost, sound: SoundEntry): ActiveSound {
   return {

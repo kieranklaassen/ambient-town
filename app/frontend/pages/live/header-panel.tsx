@@ -144,7 +144,8 @@ export default function HeaderPanel({
   }, [open, onOpenChange])
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (event.key !== 'Escape') return
+    // An Escape that calls off a word being composed in one of the panel's fields is not the panel's.
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
     event.preventDefault()
     event.stopPropagation()
     onOpenChange(false)

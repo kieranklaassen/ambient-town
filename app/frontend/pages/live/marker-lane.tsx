@@ -96,6 +96,19 @@ export function MarkerLane({
     // Only the markers changing, or one of them being named, can take the button away.
   }, [list, renamingId])
 
+  // The lane itself can be taken away under a held marker: focus mode has no
+  // markers. The move ends then as well, with the page's ending as it is now.
+  const onMoveEndRef = useRef(onMoveEnd)
+  onMoveEndRef.current = onMoveEnd
+  useEffect(
+    () => () => {
+      const state = dragRef.current
+      dragRef.current = null
+      if (state?.moved) onMoveEndRef.current()
+    },
+    [],
+  )
+
   function secAt(clientX: number): number {
     const bounds = laneRef.current?.getBoundingClientRect()
     if (!bounds || bounds.width <= 0) return 0
@@ -261,6 +274,8 @@ function MarkerNameField({ marker, number, left, onDone }: MarkerNameFieldProps)
       className="al-marker-name"
       style={{ '--al-marker-at': left } as CSSProperties}
       onKeyDown={(event) => {
+        // While a word of the name is being composed, Enter takes the word and Esc calls it off: the name goes on.
+        if (event.nativeEvent.isComposing) return
         if (event.key === 'Enter') {
           event.preventDefault()
           done(event.currentTarget.value)

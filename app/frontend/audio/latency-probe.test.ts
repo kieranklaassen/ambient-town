@@ -138,6 +138,28 @@ describe('measureRoundTrip', () => {
     expect(result.passes[1]!.confidence).toBeLessThan(8)
   })
 
+  it('lets go of the capture and the probe when the input was taken off while a pass ran', async () => {
+    const { ctx, input, pending } = start(2, { passes: 1 })
+    await settle()
+    const capture = ctx.workletNodes[0]!
+    const source = ctx.sources[0]!
+    // As a browser has it: a node cannot be unwired from one it does not feed.
+    const unwire = input.disconnect.bind(input)
+    input.disconnect = (...args: unknown[]) => {
+      if (args.length > 0 && !input.isConnectedTo(args[0] as typeof capture)) {
+        throw new Error('The given destination is not connected.')
+      }
+      unwire(...args)
+    }
+    // The input is switched off: its owner unwires it from everything it fed.
+    input.disconnect()
+    deliverCapture(capture, ctx, 2.15, null)
+    const result = await pending
+    expect(result.roundTripSec).toBeNull()
+    expect(capture.isConnectedTo(ctx.destination)).toBe(false)
+    expect(source.isConnectedTo(ctx.destination)).toBe(false)
+  })
+
   it('loads the processor once per context', async () => {
     const ctx = createMockContext({ sampleRate: 48000 })
     const input = asAudioNode(ctx.createMediaStreamSource({ getAudioTracks: () => [] }))

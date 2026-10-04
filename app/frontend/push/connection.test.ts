@@ -76,6 +76,24 @@ describe('connecting a Push', () => {
     expect(push.pad(0, 0).color).not.toBe(0)
   })
 
+  it('says it was unplugged when the cable comes out while it is being opened, and takes it up when it is back', async () => {
+    const { connection, push } = await rig({ replyTimeoutMs: 20 })
+    // Connected once before, so the second time its ports are found at once.
+    await connection.connect()
+    await connection.disconnect()
+    const connecting = connection.connect()
+    expect(connection.status().midi).toBe('connecting')
+    push.unplug()
+    await connecting
+    expect(connection.status()).toMatchObject({ midi: 'off', model: null, port: null })
+    expect(connection.status().error).toMatch(/unplugged/)
+    expect(connection.screen).toBeNull()
+    push.plug()
+    await settle()
+    expect(connection.status()).toMatchObject({ midi: 'on', model: 3, error: null })
+    expect(push.pad(0, 0).color).not.toBe(0)
+  })
+
   it('does not take up the ports that are still there while the cable is coming out', async () => {
     const { connection, push, asked } = await rig()
     await connection.connect()
@@ -161,6 +179,25 @@ describe('coming back to the page', () => {
     expect(second.connection.status().midi).toBe('off')
   })
 
+  it('is not taken up for a page that left while the browser was asked whether MIDI is allowed', async () => {
+    const storage = memoryStorage()
+    const first = await rig({ storage })
+    await first.connection.connect()
+    await first.connection.dispose()
+
+    const second = await rig({ storage })
+    // The page opens and is left again before the browser has answered.
+    const resuming = second.connection.resume()
+    await second.connection.dispose()
+    await resuming
+    expect(second.asked).toEqual([])
+    expect(second.connection.status().midi).toBe('off')
+    expect(second.push.pad(0, 0).color).toBe(0)
+    // Shown again, it is taken up.
+    await second.connection.resume()
+    expect(second.connection.status().midi).toBe('on')
+  })
+
   it('leaves a Push alone that was never connected or was disconnected', async () => {
     const { connection, asked } = await rig()
     await connection.resume()
@@ -199,6 +236,21 @@ describe('the display', () => {
     expect(first.connection.status().screen).toBe('off')
     await first.connection.connect()
     expect(first.connection.status().screen).toBe('on')
+  })
+
+  it('stays off when it is switched off while it is still being taken', async () => {
+    const { connection, push, tick } = await rig()
+    await connection.connect()
+    const taking = connection.connectScreen(true)
+    expect(connection.status().screen).toBe('connecting')
+    await connection.disconnectScreen()
+    expect(connection.status().screen).toBe('off')
+    await taking
+    expect(connection.status()).toMatchObject({ screen: 'off', screenError: null })
+    // And nothing is sent to it.
+    tick()
+    await settle()
+    expect(push.frames).toBe(0)
   })
 
   it('says who holds it when Live does', async () => {

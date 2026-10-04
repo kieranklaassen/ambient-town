@@ -352,6 +352,37 @@ export function carriesCopy(
   return moved.startSec !== origin.startSec || moved.row !== origin.row
 }
 
+/**
+ * The stroke a drag starts from at each move: `now`, the stroke as it is on
+ * the field, with the part the drag has hold of as it stood at the press
+ * (`origin`). The rest of a stroke can change while it is held (its sound is
+ * decoded and it takes the sound's length, a key mutes it), and none of that
+ * is the drag's to put back. A trim of the start sets where the stroke enters
+ * its sound, which means nothing without the way round it plays, so the two
+ * are held together.
+ */
+export function heldStroke(now: SampleRegion, origin: SampleRegion, target: ClipDragTarget): SampleRegion {
+  const { startSec, durationSec, offsetSec, reversed, fadeInSec, fadeOutSec, row, gainDb } = origin
+  switch (target) {
+    case 'move':
+      return { ...now, startSec, row }
+    case 'trim-start':
+      return { ...now, startSec, durationSec, offsetSec, reversed, fadeInSec, fadeOutSec }
+    case 'trim-end':
+      return { ...now, durationSec, fadeInSec, fadeOutSec }
+    case 'fade-in':
+      return { ...now, fadeInSec }
+    case 'fade-out':
+      return { ...now, fadeOutSec }
+    case 'gain':
+      return { ...now, gainDb }
+    default: {
+      const _exhaustive: never = target
+      return _exhaustive
+    }
+  }
+}
+
 interface ClipDragSession {
   pointerId: number
   /** The stroke the press landed on, which holds the pointer. */
@@ -360,6 +391,9 @@ interface ClipDragSession {
   origin: SampleRegion
   originClientX: number
   originClientY: number
+  /** Where the field was on the screen when the press landed, and how it was drawn then. */
+  laneLeft: number
+  laneTop: number
   secondsPerPixel: number
   /** How tall a row of the field was drawn when the press landed. */
   rowPx: number
@@ -374,6 +408,13 @@ interface ClipDragSession {
 interface UseClipDragOptions {
   laneRef: RefObject<HTMLDivElement | null>
   loopLengthSec?: number
+  /**
+   * The stroke with this id as it is on the field now, if it is there. A
+   * stroke can change while it is held, and the drag writes all of it back at
+   * every move: asked here, it writes back what it finds and only sets its
+   * own part (`heldStroke`). Left out, the stroke is taken as it was pressed.
+   */
+  strokeNow?: (id: string) => SampleRegion | undefined
   onClipChange: (clip: SampleRegion) => void
   /**
    * A move with the copy key held: the stroke is back where it stood, and
@@ -390,7 +431,8 @@ interface UseClipDragOptions {
 
 /**
  * Pointer-captured stroke editing. Every move re-applies the total drag to the
- * stroke as it stood at press time, so a clamped edge does not drift. `laneRef`
+ * stroke as it stood at press time, so a clamped edge does not drift; what the
+ * drag has no hold of is the stroke's as it is now (`heldStroke`). `laneRef`
  * is the paint field: its width is the loop and its height the rows.
  *
  * A move with the copy key held carries a copy and leaves the stroke where it
@@ -400,6 +442,7 @@ interface UseClipDragOptions {
 export function useClipDrag({
   laneRef,
   loopLengthSec = LOOP_LENGTH_SEC,
+  strokeNow,
   onClipChange,
   onClipCopy,
   onClipCopyDrop,
@@ -411,6 +454,15 @@ export function useClipDrag({
   const [dragTarget, setDragTarget] = useState<ClipDragTarget | null>(null)
   // The stroke a copy is being carried from, by id, while one is.
   const [copyOf, setCopyOf] = useState<string | null>(null)
+
+  /** The stroke in hand as it is now, with the part the drag has hold of as `from` has it. */
+  const inHand = useCallback(
+    (session: ClipDragSession, from: SampleRegion): SampleRegion => {
+      const now = strokeNow?.(session.origin.id)
+      return now ? heldStroke(now, from, session.target) : from
+    },
+    [strokeNow],
+  )
 
   /** Puts what the drag has made of the stroke on the field: the stroke moved, or a copy of it there and the stroke back in its place. */
   const place = useCallback(
@@ -426,18 +478,20 @@ export function useClipDrag({
         return
       }
       session.copyId ??= createRegionId()
-      const copy = { ...next, id: session.copyId }
+      const copyId = session.copyId
       if (session.copied) {
-        onClipChange(copy)
+        // The copy is a stroke of its own by now: it goes where the drag takes it, as it is.
+        const copy = strokeNow?.(copyId)
+        onClipChange(copy ? heldStroke(copy, next, session.target) : { ...next, id: copyId })
         return
       }
       session.copied = true
       setCopyOf(session.origin.id)
       // The stroke goes back first, so the copy is laid beside it and never over a stroke half moved.
-      onClipChange(session.origin)
-      onClipCopy(copy, session.origin)
+      onClipChange(inHand(session, session.origin))
+      onClipCopy({ ...next, id: copyId }, session.origin)
     },
-    [onClipChange, onClipCopy, onClipCopyDrop],
+    [inHand, onClipChange, onClipCopy, onClipCopyDrop, strokeNow],
   )
 
   const onPointerDown = useCallback(
@@ -476,6 +530,8 @@ export function useClipDrag({
         origin: clip,
         originClientX: event.clientX,
         originClientY: event.clientY,
+        laneLeft: lane?.left ?? 0,
+        laneTop: lane?.top ?? 0,
         secondsPerPixel: perPixel,
         // The field is the whole room, so its height is every row's.
         rowPx: (lane?.height ?? 0) > 0 ? (lane?.height ?? 0) / ROOM_ROWS : ROW_PX,
@@ -494,13 +550,26 @@ export function useClipDrag({
     (event: ReactPointerEvent<HTMLElement>) => {
       const session = sessionRef.current
       if (!session || session.pointerId !== event.pointerId) return
-      const deltaSec = (event.clientX - session.originClientX) * session.secondsPerPixel
-      const deltaYPx = event.clientY - session.originClientY
+      // The field can move under a stroke that is held: the wheel carries the
+      // loop along, a zoom draws it at another scale. So the drag is measured
+      // from where the place that was pressed is on the screen now, at the
+      // scale the field has now. With the field where it was that is the
+      // press itself, to the last bit.
+      const lane = laneRef.current?.getBoundingClientRect()
+      const perPixel = lane && lane.width > 0 ? secondsPerPixel(lane.width, loopLengthSec) : session.secondsPerPixel
+      const pressedPx = session.originClientX - session.laneLeft
+      const carriedXPx =
+        lane && perPixel > 0
+          ? lane.left - session.laneLeft + pressedPx * (session.secondsPerPixel / perPixel - 1)
+          : 0
+      const carriedYPx = lane ? lane.top - session.laneTop : 0
+      const deltaSec = (event.clientX - session.originClientX - carriedXPx) * perPixel
+      const deltaYPx = event.clientY - session.originClientY - carriedYPx
       const deltaRows = Math.round(deltaYPx / session.rowPx)
       if (deltaSec !== 0 || deltaRows !== 0 || (session.target === 'gain' && deltaYPx !== 0)) {
         draggedRef.current = true
       }
-      const next = applyClipDrag(session.origin, session.target, deltaSec, loopLengthSec, {
+      const next = applyClipDrag(inHand(session, session.origin), session.target, deltaSec, loopLengthSec, {
         deltaRows,
         deltaYPx,
         // The key that lets go of the grid, for the length of the press.
@@ -508,7 +577,7 @@ export function useClipDrag({
       })
       place(session, next, carriesCopy(session.target, session.origin, next, event))
     },
-    [loopLengthSec, place],
+    [inHand, laneRef, loopLengthSec, place],
   )
 
   const onPointerUp = useCallback(
@@ -521,14 +590,14 @@ export function useClipDrag({
       // The copy key as it is held on letting go decides, where the last move left the stroke.
       if (draggedRef.current) {
         const copying = carriesCopy(session.target, session.origin, session.last, event)
-        if (copying !== session.copied) place(session, session.last, copying)
+        if (copying !== session.copied) place(session, inHand(session, session.last), copying)
       }
       sessionRef.current = null
       setDragTarget(null)
       setCopyOf(null)
       onGestureEnd?.()
     },
-    [onGestureEnd, place],
+    [inHand, onGestureEnd, place],
   )
 
   /** What part of a stroke the pointer is over, by the same test a press there would take. */
@@ -585,12 +654,12 @@ export function useClipDrag({
     }
     // A copy it carried goes with it.
     if (session.copied && session.copyId) onClipCopyDrop?.(session.copyId, session.origin)
-    if (draggedRef.current) onClipChange(session.origin)
+    if (draggedRef.current) onClipChange(inHand(session, session.origin))
     draggedRef.current = false
     setDragTarget(null)
     setCopyOf(null)
     onGestureEnd?.()
-  }, [onClipChange, onClipCopyDrop, onGestureEnd])
+  }, [inHand, onClipChange, onClipCopyDrop, onGestureEnd])
 
   /** True while a drag is in flight or just ended, so the surface skips its seek click. */
   const consumeDragClick = useCallback(() => {

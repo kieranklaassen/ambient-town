@@ -61,7 +61,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, describeVibe, findSound, withinLoop } from './shared'
+import { SOUND_ID, describeVibe, findSound, stillThere, withinLoop } from './shared'
 
 const STROKE_ID = string('A stroke id from list_strokes or add_strokes.')
 
@@ -397,6 +397,7 @@ export const strokeTools: AgentTool[] = [
         sounds.set(sound.id, sound)
         painted.push(variant === undefined ? stroke : { ...stroke, variant })
       }
+      for (const sound of sounds.values()) stillThere(host, sound, 'nothing was painted')
       // Only once every stroke is good: a call that is refused leaves no mixer strip behind.
       for (const sound of sounds.values()) host.ensureSound(sound.id, sound.name, sound.url)
       // The variants are rendered before the strokes are there, so none is laid silent into a loop that is playing.

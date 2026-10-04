@@ -93,6 +93,8 @@ export interface PushConnectionOptions {
   createSurface?: () => PushSurface | null
   setInterval?: (handler: () => void, ms: number) => unknown
   clearInterval?: (handle: unknown) => void
+  /** How long the device is given to answer each question while it is opened; its own default when left out. */
+  replyTimeoutMs?: number
 }
 
 export const PUSH_STORAGE_KEY = 'ambient-live:push'
@@ -153,6 +155,8 @@ function screenProblem(error: unknown): string | null {
   return `The Push screen did not connect: ${text}`
 }
 
+const UNPLUGGED = 'The Push was unplugged. It connects again when it is back.'
+
 export const NO_PUSH_FOUND =
   'No Push 2 or Push 3 among the MIDI devices. Plug it in over USB; it connects when it shows up.'
 
@@ -165,6 +169,7 @@ export class PushConnection implements PushControl {
   private readonly createSurface: () => PushSurface | null
   private readonly startTimer: (handler: () => void, ms: number) => unknown
   private readonly stopTimer: (handle: unknown) => void
+  private readonly replyTimeoutMs: number | undefined
   private readonly listeners = new Set<() => void>()
   private current: PushStatus
   private wanted: boolean
@@ -181,6 +186,11 @@ export class PushConnection implements PushControl {
   private screenValue: PushScreen | null = null
   /** Counts connections, so one that was overtaken while it waited gives way. */
   private attempt = 0
+  /** The same for the display: one switched off while it was still being taken stays off. */
+  private screenAttempt = 0
+  /** The connection that is under way, and the display's: asked for again meanwhile, each is what is waited for. */
+  private connecting: Promise<void> | null = null
+  private takingScreen: Promise<void> | null = null
   private readonly onStateChange = (event: unknown): void => this.portsChanged(event)
 
   constructor(options: PushConnectionOptions) {
@@ -200,6 +210,7 @@ export class PushConnection implements PushControl {
     this.startTimer = options.setInterval ?? ((handler, ms) => setInterval(handler, ms))
     this.stopTimer =
       options.clearInterval ?? ((handle) => clearInterval(handle as ReturnType<typeof setInterval>))
+    this.replyTimeoutMs = options.replyTimeoutMs
     const stored = readStored(this.storage)
     this.wanted = stored.wanted
     this.current = {
@@ -257,7 +268,11 @@ export class PushConnection implements PushControl {
    */
   async resume(): Promise<void> {
     if (!this.wanted || !this.current.midiSupported || this.current.midi !== 'off') return
-    if (await this.midiAllowed()) await this.connect()
+    const attempt = this.attempt
+    const allowed = await this.midiAllowed()
+    // Let go of while the browser was asked (the page left in that moment): it is not taken up for
+    // a page that has gone. Shown again, the page asks again.
+    if (allowed && attempt === this.attempt) await this.connect()
   }
 
   async connect(): Promise<void> {
@@ -265,7 +280,19 @@ export class PushConnection implements PushControl {
       this.update({ error: 'This browser has no Web MIDI. Chrome or Edge has, and so has the desktop app.' })
       return
     }
+    // Asked for again while it is being connected: how that ends is the answer, not "not connected".
+    if (this.current.midi === 'connecting' && this.connecting) return this.connecting
     if (this.current.midi !== 'off') return
+    const connecting = this.takeUp()
+    this.connecting = connecting
+    try {
+      await connecting
+    } finally {
+      if (this.connecting === connecting) this.connecting = null
+    }
+  }
+
+  private async takeUp(): Promise<void> {
     const attempt = (this.attempt += 1)
     this.wanted = true
     this.store()
@@ -289,12 +316,22 @@ export class PushConnection implements PushControl {
         this.update({ midi: 'off', error: NO_PUSH_FOUND })
         return
       }
-      const device = new PushDevice(ports)
+      const device = new PushDevice(
+        this.replyTimeoutMs === undefined ? ports : { ...ports, replyTimeoutMs: this.replyTimeoutMs },
+      )
       opening = device
       await device.open({ colors: PUSH_LED_COLORS, touchStrip: { hostLeds: true } })
       if (attempt !== this.attempt) {
         opening = null
         await device.close()
+        return
+      }
+      // The cable came out while it was being opened. No port was held yet for `portsChanged` to
+      // see go, and the device opens all the same once nothing has answered: nothing is there to take up.
+      if (ports.input.state === 'disconnected' || ports.output.state === 'disconnected') {
+        opening = null
+        await device.close().catch(() => undefined)
+        if (attempt === this.attempt) await this.release(UNPLUGGED)
         return
       }
       opening = null
@@ -359,7 +396,7 @@ export class PushConnection implements PushControl {
     if (this.ports) {
       // The cable was pulled: the ports the device was on are gone.
       if (this.ports.input.state === 'disconnected' || this.ports.output.state === 'disconnected') {
-        void this.release('The Push was unplugged. It connects again when it is back.')
+        void this.release(UNPLUGGED)
       }
       return
     }
@@ -373,7 +410,21 @@ export class PushConnection implements PushControl {
   // The display -------------------------------------------------------------------------
 
   async connectScreen(ask: boolean): Promise<void> {
+    // Asked for again while it is being taken: how that ends is the answer.
+    if (this.current.screen === 'connecting' && this.takingScreen) return this.takingScreen
     if (!this.usb || this.current.midi !== 'on' || this.current.screen !== 'off') return
+    const taking = this.takeScreen(ask)
+    this.takingScreen = taking
+    try {
+      await taking
+    } finally {
+      if (this.takingScreen === taking) this.takingScreen = null
+    }
+  }
+
+  private async takeScreen(ask: boolean): Promise<void> {
+    if (!this.usb) return
+    const attempt = (this.screenAttempt += 1)
     this.update({ screen: 'connecting', screenError: null })
     const options = {
       onError: (error: unknown) => {
@@ -386,10 +437,15 @@ export class PushConnection implements PushControl {
         ? await PushDisplay.request(this.usb, options)
         : await PushDisplay.granted(this.usb, options)
       if (!display) {
-        this.update({ screen: 'off' })
+        if (attempt === this.screenAttempt) this.update({ screen: 'off' })
         return
       }
       await display.open()
+      if (attempt !== this.screenAttempt) {
+        // Switched off while it opened: it is let go of again, and what was said since stands.
+        await display.close()
+        return
+      }
       if (this.current.midi !== 'on') {
         await display.close()
         this.update({ screen: 'off' })
@@ -399,11 +455,12 @@ export class PushConnection implements PushControl {
       this.drawn = ''
       this.update({ screen: 'on' })
     } catch (error) {
-      this.update({ screen: 'off', screenError: screenProblem(error) })
+      if (attempt === this.screenAttempt) this.update({ screen: 'off', screenError: screenProblem(error) })
     }
   }
 
   async disconnectScreen(): Promise<void> {
+    this.screenAttempt += 1
     const display = this.display
     this.display = null
     if (this.current.screen !== 'off') this.update({ screen: 'off', screenError: null })

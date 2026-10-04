@@ -260,3 +260,33 @@ describe('the input, switched off while the browser is opening it', () => {
     expect(input().capture).toMatchObject({ enabled: true, busy: false, deviceId: 'a' })
   })
 })
+
+describe('measuring the round trip', () => {
+  it('sends one run of chirps when it is asked for twice in the same moment', async () => {
+    browserWithSlowDevices()
+    const { engine, input } = openHook()
+    let finish: (result: unknown) => void = () => {}
+    const measureRoundTripLatency = vi.fn(() => new Promise((resolve) => (finish = resolve)))
+    Object.assign(engine, { measureRoundTripLatency })
+    // The Push's Measure and an agent's measure_latency, before the page has been drawn again.
+    let second: Promise<void> = Promise.resolve()
+    let answered = false
+    act(() => {
+      void input().measure()
+      second = input().measure().then(() => void (answered = true))
+    })
+    expect(measureRoundTripLatency).toHaveBeenCalledTimes(1)
+    expect(input().measuring).toBe(true)
+    // The second ask waits for the run that is under way: what it reads then is that run's result.
+    await act(async () => {})
+    expect(answered).toBe(false)
+    await act(async () => finish({ roundTripSec: null, passes: [], context: engine.latency() }))
+    await second
+    expect(answered).toBe(true)
+    expect(input().measuring).toBe(false)
+    // Done, it can be asked for again.
+    act(() => void input().measure())
+    expect(measureRoundTripLatency).toHaveBeenCalledTimes(2)
+    await act(async () => finish({ roundTripSec: null, passes: [], context: engine.latency() }))
+  })
+})

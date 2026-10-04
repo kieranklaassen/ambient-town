@@ -244,6 +244,11 @@ export class NoteRouter {
     })
   }
 
+  /** Whether an input still has this key down: an instrument that was swapped let go of every key. */
+  holds(source: string, note: number): boolean {
+    return this.presses.has(`${source}:${note}`)
+  }
+
   /** Forgets the newest press of a key and says what it started; null when there is nothing to end. */
   private take(source: string, note: number): number | null {
     const key = `${source}:${note}`

@@ -17,6 +17,10 @@ class LatencyProbeProcessor extends AudioWorkletProcessor {
   private buffer: Float32Array | null = null
   private written = 0
   private startFrame = -1
+  // False once the capture has been posted. A node is made for one capture
+  // and let go of after it: `process` then ends the node, which the context
+  // would otherwise go on rendering for as long as it lives.
+  private wanted = true
 
   constructor(options?: AudioWorkletNodeOptions) {
     super(options)
@@ -26,6 +30,7 @@ class LatencyProbeProcessor extends AudioWorkletProcessor {
           this.buffer = new Float32Array(event.data.frames)
           this.written = 0
           this.startFrame = -1
+          this.wanted = true
           break
         default: {
           const unhandled: never = event.data.type
@@ -37,7 +42,7 @@ class LatencyProbeProcessor extends AudioWorkletProcessor {
 
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
     const buffer = this.buffer
-    if (!buffer) return true
+    if (!buffer) return this.wanted
     if (this.startFrame < 0) this.startFrame = currentFrame
 
     // A disconnected input arrives as an empty array; time still advances by
@@ -50,6 +55,7 @@ class LatencyProbeProcessor extends AudioWorkletProcessor {
 
     if (this.written >= buffer.length) {
       this.buffer = null
+      this.wanted = false
       const message: ProbeHostMessage = {
         type: 'captured',
         startFrame: this.startFrame,
@@ -57,7 +63,7 @@ class LatencyProbeProcessor extends AudioWorkletProcessor {
       }
       this.port.postMessage(message, [buffer.buffer])
     }
-    return true
+    return this.wanted
   }
 }
 

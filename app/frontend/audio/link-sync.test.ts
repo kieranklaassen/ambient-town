@@ -341,6 +341,17 @@ describe('LinkSync', () => {
     }
   })
 
+  it('stays off when it is switched off again before the host has answered the switching on', async () => {
+    const { sync, host, storage } = await open()
+    // Two calls not waited for, as two tool calls can be.
+    const on = sync.setEnabled(true)
+    const off = sync.setEnabled(false)
+    await Promise.all([on, off])
+    expect(readLinkPreferences(storage)).toMatchObject({ enabled: false })
+    expect(host.link.describe().enabled).toBe(false)
+    expect(sync.state.status).toBe('off')
+  })
+
   it('takes no tempo from a session it has left', async () => {
     vi.useFakeTimers()
     try {
@@ -706,6 +717,44 @@ describe('LinkSync', () => {
     expect(readLinkPreferences(storage)).toEqual({ enabled: false, startStopSync: false, audio: true })
     await sync.setEnabled(true)
     expect(senders).toHaveLength(2)
+  })
+
+  it('sends no master once Link is off, though its channel was still being made when it was switched off', async () => {
+    const { sync, senders, master } = await open()
+    await sync.setEnabled(true)
+    const audio = sync.setAudio(true)
+    const off = sync.setEnabled(false)
+    await Promise.all([audio, off])
+    expect(sync.state).toMatchObject({ status: 'off', audio: 'waiting' })
+    expect(senders.map((sender) => sender.disposed)).toEqual([true])
+    expect(master.removeTap).toHaveBeenCalledTimes(master.addTap.mock.calls.length)
+  })
+
+  it('is off, and sends no master, at whichever moment of the switching on it is switched off', async () => {
+    // The switching on is several round trips to the host: the off is asked for after each number of turns in it.
+    const seen = new Set<string>()
+    for (const wait of ['turn', 'task'] as const) {
+      for (let steps = 0; steps <= (wait === 'turn' ? 60 : 8); steps += 1) {
+        const { sync, host, senders, master, settle } = await open()
+        await sync.setAudio(true)
+        const on = sync.setEnabled(true)
+        for (let step = 0; step < steps; step += 1) {
+          await (wait === 'turn' ? Promise.resolve() : new Promise((done) => setTimeout(done, 0)))
+        }
+        // How far the switching on had got: told to the host or not, a channel made or not.
+        seen.add(`${host.link.describe().enabled}:${senders.length}`)
+        const off = sync.setEnabled(false)
+        await Promise.all([on, off])
+        await settle()
+        expect(host.link.describe().enabled, `${steps} ${wait}s in`).toBe(false)
+        expect(sync.state.status, `${steps} ${wait}s in`).toBe('off')
+        expect(senders.every((sender) => sender.disposed), `${steps} ${wait}s in`).toBe(true)
+        expect(master.removeTap, `${steps} ${wait}s in`).toHaveBeenCalledTimes(master.addTap.mock.calls.length)
+        sync.dispose()
+      }
+    }
+    // The off was asked for before the host had heard of the on, after it had, and after the channel was made.
+    expect([...seen].sort()).toEqual(['false:0', 'true:0', 'true:1'])
   })
 
   it('tells whoever shows it each time it changes', async () => {

@@ -125,6 +125,8 @@ export class Warmer {
         entry.reject(new Error('Closed before it was prepared.'))
       }
     }
+    // With nothing running there is no end of work left to say it: whoever waits for `settled` is told here.
+    if (this.entries.size === 0) for (const resolve of this.drained.splice(0)) resolve()
   }
 
   /**

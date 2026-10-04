@@ -217,6 +217,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
   const [latency, setLatency] = useState<ContextLatency | null>(null)
   const [measurement, setMeasurement] = useState<RoundTripMeasurement | null>(null)
   const [measuring, setMeasuring] = useState(false)
+  // The measurement that is under way, as it stands this moment: `measuring` is a render behind.
+  const measuringRef = useRef<Promise<void> | null>(null)
   const [measureError, setMeasureError] = useState<string | null>(null)
   const outputIdRef = useRef(outputId)
   outputIdRef.current = outputId
@@ -576,30 +578,40 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
   const measure = useCallback(async () => {
     const engine = engineRef.current
     // A Link channel has no round trip to time: its takes are placed by the beat Link carries.
-    if (!engine || measuring || captureRef.current.kind === 'link') return
-    setMeasuring(true)
-    setMeasureError(null)
-    try {
-      const result = await engine.measureRoundTripLatency()
-      setMeasurement(result)
-      setLatency(result.context)
-      if (result.roundTripSec !== null) {
-        const output = outputPath(outputIdRef.current, result.context)
-        measuredPathRef.current = output
-        change({
-          roundTrip: {
-            deviceId: captureRef.current.deviceId,
-            sec: result.roundTripSec,
-            ...(output === null ? {} : { output }),
-          },
-        })
+    if (!engine || captureRef.current.kind === 'link') return
+    // Asked for again while it runs (the Push's button, an agent, before the page is drawn again):
+    // the run under way is the answer. Two at once would each time the other's chirps.
+    if (measuringRef.current) return measuringRef.current
+    const timing = (async () => {
+      setMeasuring(true)
+      setMeasureError(null)
+      try {
+        const result = await engine.measureRoundTripLatency()
+        setMeasurement(result)
+        setLatency(result.context)
+        if (result.roundTripSec !== null) {
+          const output = outputPath(outputIdRef.current, result.context)
+          measuredPathRef.current = output
+          change({
+            roundTrip: {
+              deviceId: captureRef.current.deviceId,
+              sec: result.roundTripSec,
+              ...(output === null ? {} : { output }),
+            },
+          })
+        }
+      } catch (error) {
+        setMeasureError(error instanceof Error ? error.message : String(error))
+      } finally {
+        setMeasuring(false)
       }
-    } catch (error) {
-      setMeasureError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setMeasuring(false)
-    }
-  }, [engineRef, measuring, change])
+    })()
+    const run: Promise<void> = timing.finally(() => {
+      if (measuringRef.current === run) measuringRef.current = null
+    })
+    measuringRef.current = run
+    return run
+  }, [engineRef, change])
 
   // The way out as it is now: the output device, its rate and its buffer.
   const path = outputPath(outputId, latency)

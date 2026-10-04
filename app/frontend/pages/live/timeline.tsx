@@ -210,7 +210,7 @@ interface PenStroke {
 type Waiting =
   | { kind: 'paint'; region: SampleRegion; anchorSec: number; overId: string | null }
   | { kind: 'keep'; proposalId: string }
-  | { kind: 'automate'; clipId: string; x: number; y: number; bounds: DOMRect }
+  | { kind: 'automate'; clipId: string; x: number; y: number; bounds: DOMRect; element: HTMLElement }
 
 type Gesture =
   /**
@@ -283,6 +283,8 @@ type Gesture =
       before: SampleRegion
       index: number
       bounds: DOMRect
+      /** The stroke as it is drawn, for where it is now: the loop can move along or zoom under a point that is held. */
+      element: HTMLElement
       /** The point as it stood when the press took hold of it, and what the pointer stood for then. */
       origin: AutomationPoint
       grab: AutomationPoint
@@ -886,6 +888,7 @@ export default function Timeline({
   } | null>(null)
   const clipDrag = useClipDrag({
     laneRef,
+    strokeNow: (id) => regionsRef.current.find((region) => region.id === id),
     onClipChange,
     // The copy a drag carries is the stroke in hand from there, so it is the one selected; let go of, the original is again.
     onClipCopy: onClipCopy
@@ -1037,8 +1040,11 @@ export default function Timeline({
       onGestureEnd()
       ;(onPaintTakeBack ?? onClipRemove)(gesture.id)
     } else if (gesture.kind === 'automate') {
-      // The point it added or moved: the stroke's line is as it was before the press.
-      if (regionsRef.current.some((region) => region.id === gesture.clipId)) onClipChange(gesture.before)
+      // The point it added or moved: the stroke's line is as it was before the
+      // press. The rest of the stroke is as it is now: a key can have muted it
+      // since, and that is not the gesture's to take back.
+      const clip = regionsRef.current.find((region) => region.id === gesture.clipId)
+      if (clip) onClipChange({ ...clip, automation: gesture.before.automation })
       onGestureEnd()
     } else if (gesture.kind === 'keep') {
       onGestureEnd()
@@ -1281,9 +1287,18 @@ export default function Timeline({
       scroll.set(scrollLeft)
     },
   })
+  // The end of the brace is there to drag where the length can be changed, out of focus mode.
+  const braceEnd = onBarsChange !== undefined && !focus
+  // Taken away while it is held (focus mode from its key, with the button
+  // down), it has nothing left for the pointer to be let go of: the drag ends here.
+  useEffect(() => {
+    if (!braceEnd) lengthDrag.letGo()
+    // Only the end going away can leave a drag without it.
+  }, [braceEnd])
   const lengthView = lengthDrag.view
+  const lengthDragging = lengthView !== null
   const lengthDraggingRef = useRef(false)
-  lengthDraggingRef.current = lengthView !== null
+  lengthDraggingRef.current = lengthDragging
   // How wide the loop is drawn: what the pane measured, or while the end is dragged, its bars at the scale the drag began at.
   const loopPx = lengthView ? fieldBeats * lengthView.pxPerBeat : size.width
   // A piece made shorter cuts a sketch at its end, and one that starts past it is not on the field, as with a
@@ -1374,6 +1389,11 @@ export default function Timeline({
   // (not a frame later, with the strokes drawn at the old scale) and keep
   // what was looked at where it was.
   useLayoutEffect(() => {
+    // The scale stands still while the end of the brace is held, under a zoom
+    // key as under the wheel: the pane stays where it is, and is laid out at
+    // the new zoom around the end once that is let go. Until then the zoom is
+    // not one that has been laid out, so letting go brings this back to it.
+    if (lengthDragging) return
     const view = viewRef.current
     const lane = roomRef.current
     const previousZoom = viewZoomRef.current
@@ -1410,7 +1430,7 @@ export default function Timeline({
       contentPx,
     })
     if (pointed && leaves !== null) holdFollowForScroll()
-  }, [zoom])
+  }, [zoom, lengthDragging])
 
   // Ctrl/Cmd and the wheel (a pinch on a trackpad) zoom around the pointer.
   // The field has no rows to scroll through, so zoomed in a plain wheel moves
@@ -1469,7 +1489,6 @@ export default function Timeline({
   }, [])
 
   const pxPerSec = loopPx > 0 ? loopPx / LOOP_LENGTH_SEC : 0
-  const lengthDragging = lengthView !== null
 
   // A piece made shorter zooms in less far: the zoom comes back to what it
   // allows, before anything is painted at a zoom the piece has no room for.
@@ -1688,7 +1707,15 @@ export default function Timeline({
   function beginAutomate(
     pointerId: number,
     clipId: string,
-    press: { x: number; y: number; bounds: DOMRect; originX: number; originY: number; altKey: boolean },
+    press: {
+      x: number
+      y: number
+      bounds: DOMRect
+      element: HTMLElement
+      originX: number
+      originY: number
+      altKey: boolean
+    },
   ): boolean {
     const clip = regionsRef.current.find((region) => region.id === clipId)
     if (!clip) return false
@@ -1718,6 +1745,7 @@ export default function Timeline({
       before: clip,
       index,
       bounds,
+      element: press.element,
       origin,
       grab,
       originX: press.originX,
@@ -1762,7 +1790,8 @@ export default function Timeline({
     } else if (what.kind === 'keep') {
       beginKeep(pointerId, what.proposalId)
     } else {
-      beginAutomate(pointerId, what.clipId, { x: what.x, y: what.y, bounds: what.bounds, originX, originY, altKey: false })
+      const { x, y, bounds, element } = what
+      beginAutomate(pointerId, what.clipId, { x, y, bounds, element, originX, originY, altKey: false })
     }
     // The pointer was the field's while it waited: with nothing begun after all, the field lets go of it.
     if (!gestureRef.current) letGoOfField(pointerId)
@@ -1884,10 +1913,18 @@ export default function Timeline({
       const x = event.clientX - bounds.left
       const y = event.clientY - bounds.top
       if (kind === 'touch') {
-        waitAlone(event, { kind: 'automate', clipId: pressed.id, x, y, bounds })
+        waitAlone(event, { kind: 'automate', clipId: pressed.id, x, y, bounds, element: pressed.element })
         return
       }
-      const press = { x, y, bounds, originX: event.clientX, originY: event.clientY, altKey: event.altKey }
+      const press = {
+        x,
+        y,
+        bounds,
+        element: pressed.element,
+        originX: event.clientX,
+        originY: event.clientY,
+        altKey: event.altKey,
+      }
       if (!beginAutomate(event.pointerId, pressed.id, press)) return
       capture(event)
       event.preventDefault()
@@ -2080,7 +2117,9 @@ export default function Timeline({
     }
 
     if (gesture.kind === 'erase') {
-      setEraseSpan({ fromSec: gesture.fromSec, toSec: at.sec, row: gesture.row })
+      // What is marked is what letting go here would take: both ends on the grid, as the cut has them.
+      const step = dragSnapSec(event)
+      setEraseSpan({ fromSec: snapSec(gesture.fromSec, step), toSec: snapSec(at.sec, step), row: gesture.row })
       return
     }
 
@@ -2092,12 +2131,10 @@ export default function Timeline({
     }
     const clip = regionsRef.current.find((region) => region.id === gesture.clipId)
     if (!clip) return
-    const pointer = automationAt(
-      event.clientX - gesture.bounds.left,
-      event.clientY - gesture.bounds.top,
-      gesture.bounds.width,
-      gesture.bounds.height,
-    )
+    // Where the stroke is drawn now, not where it was pressed: the wheel or a zoom can have moved it under the pointer.
+    const drawn = gesture.element.getBoundingClientRect()
+    const bounds = drawn.width > 0 ? drawn : gesture.bounds
+    const pointer = automationAt(event.clientX - bounds.left, event.clientY - bounds.top, bounds.width, bounds.height)
     const [t, value] = dragAutomationPoint(gesture.origin, gesture.grab, pointer)
     onClipChange(moveAutomationPoint(clip, gesture.index, t, value))
   }
@@ -2526,7 +2563,7 @@ export default function Timeline({
                   data-bars={bars}
                 />
               </div>
-              {onBarsChange && !focus && (
+              {braceEnd && (
                 <div
                   role="slider"
                   tabIndex={0}
@@ -2619,11 +2656,14 @@ export default function Timeline({
                   )}
                   {pxPerSec > 0 &&
                     regions.map((region) => {
-                      // (The stroke in hand and the one under the pointer are always drawn: their handles measure them.)
+                      // (The stroke in hand and the one under the pointer are always drawn: their handles measure them.
+                      // So is the one that holds the pointer, which is not the selected one while a copy is carried
+                      // from it: put away, it would never hear the button come up, and the drag would never end.)
                       const leftPx = region.startSec * pxPerSec
                       const drawn =
                         region.id === selectedId ||
                         region.id === hover?.clipId ||
+                        region.id === clipDrag.strokeId() ||
                         leftPx < startToPx ||
                         (leftPx < drawnToPx && leftPx + strokeSize(region, pxPerSec, rowPx).width > drawnFromPx)
                       if (!drawn) return <StrokePlace key={region.id} clip={region} pxPerSec={pxPerSec} rowPx={rowPx} />

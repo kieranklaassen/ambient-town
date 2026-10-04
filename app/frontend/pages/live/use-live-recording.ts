@@ -258,8 +258,9 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
       // Whether there is a take of this number yet: one that was made keeps it, laid down or not.
       let made = false
       try {
-        const loaded = await engine.adoptSample(sampleId, audio)
+        // The engine holds the take as it is stored: see Keep, which says why.
         const kept = compactTake(audio)
+        const loaded = await engine.adoptSample(sampleId, kept)
         made = true
         onTake(
           {

@@ -112,6 +112,8 @@ export function useLiveShortcuts({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // A key pressed while an input method puts a word together is the input method's: Escape calls off the word, no more.
+      if (event.isComposing) return
       const action = resolveShortcutAction({
         key: event.key,
         code: event.code,

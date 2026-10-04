@@ -1712,7 +1712,9 @@ export class PushPages {
     const open = () => {
       const row = rows[cursor]
       if (!row) return
-      if (session.unsaved && !this.owner.confirm(`open:${cursor}`, `Not saved yet: press again to open ${row.name}`)) return
+      // Asked about by what the row is, not by where it stands: the list may change between the two presses.
+      const asked = row.kind === 'account' ? `open:account:${row.id}` : `open:file:${row.path}`
+      if (session.unsaved && !this.owner.confirm(asked, `Not saved yet: press again to open ${row.name}`)) return
       const done = () => this.owner.say(`${row.name} is open`)
       const failed = (error: unknown) => this.owner.say(error instanceof Error ? error.message : String(error))
       if (row.kind === 'account') page.openSession(row.id).then(done).catch(failed)

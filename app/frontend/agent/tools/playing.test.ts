@@ -188,6 +188,16 @@ describe('note_off', () => {
     expect(host.log).toEqual(['note on 62', 'note on 60', 'note off 60'])
   })
 
+  it('no longer counts a note the instrument let go of when it was swapped', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'note_on', { notes: [60] })
+    // Another instrument takes the keys: the old one let go of every key that was down.
+    host.noteRouter.handOver()
+    expect((await call(host, 'note_on', { notes: [64] })).holding).toEqual([64])
+    expect(await call(host, 'note_off')).toMatchObject({ released: 1, holding: [] })
+    expect(host.log).toEqual(['note on 60', 'note on 64', 'note off 64'])
+  })
+
   it('keeps what each page holds apart', async () => {
     const one = createTestHost({ engine })
     const two = createTestHost({ engine })

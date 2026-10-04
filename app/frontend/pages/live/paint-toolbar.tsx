@@ -741,12 +741,19 @@ export default function PaintToolbar({
     presses: number;
   } | null>(null);
   const givenBackAtRef = useRef(-Infinity);
+  // Fingers still down on a cell that another finger has taken the lending from.
+  const passedRef = useRef(new Set<number>());
 
   function holdTool(event: ReactPointerEvent, held: PaintTool) {
     if (!handSelects || event.pointerType !== "touch" || held === tool) return;
+    // A second finger on another cell, with the first still down, lends that
+    // tool instead. What is given back is still the tool that was picked
+    // before either came down, not the one the first finger lent.
+    const first = heldRef.current;
+    if (first) passedRef.current.add(first.pointerId);
     heldRef.current = {
       pointerId: event.pointerId,
-      before: tool,
+      before: first ? first.before : tool,
       presses: penWatch.presses,
     };
     // The cell is a small one: a finger that slips off it is still holding on.
@@ -759,6 +766,11 @@ export default function PaintToolbar({
   }
 
   function letGoOfTool(event: ReactPointerEvent) {
+    if (passedRef.current.delete(event.pointerId)) {
+      // Its tool was no longer the one lent: the click that follows this lift picks nothing.
+      givenBackAtRef.current = performance.now();
+      return;
+    }
     const held = heldRef.current;
     if (!held || held.pointerId !== event.pointerId) return;
     heldRef.current = null;

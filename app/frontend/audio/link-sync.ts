@@ -384,6 +384,8 @@ export class LinkSync {
     else {
       this.stopAudio()
       await this.link.set({ enabled: false })
+      // A channel that was still being made when this began read Link as on, and was kept: it goes too.
+      if (!this.preferences.enabled) this.stopAudio()
       this.offsetBeats = 0
       this.held = false
     }
@@ -611,6 +613,8 @@ export class LinkSync {
         quantum: BEATS_PER_BAR,
         startStopSync: this.preferences.startStopSync,
       })
+      // Switched off again while the host was told that: joining now would leave Link on after the off.
+      if (!this.preferences.enabled) return
     }
     // Link Audio is on for as long as Link is, whether or not the master is
     // sent: the host lists the channels peers send only while it is.
