@@ -63,6 +63,7 @@ import {
   BOUNCE_FADE_SEC,
   BOUNCE_SILENCE_FLOOR,
   BOUNCE_TAIL_MAX_SEC,
+  LOOP_JOIN_SEC,
   RENDER_QUANTUM_FRAMES,
   arrangementEndSec,
   bounce,
@@ -1272,7 +1273,43 @@ describe('a bounce as a loop', () => {
     const kept = keepLoop(audio, 2, 6)
     expect(kept.channels.map((channel) => channel.length)).toEqual([6 * SAMPLE_RATE, 6 * SAMPLE_RATE])
     expect(kept.channels[0][0]).toBe(2 * SAMPLE_RATE)
-    expect(kept.channels[1][6 * SAMPLE_RATE - 1]).toBe(-(8 * SAMPLE_RATE - 1))
+    // Up to the join the file is the render as it is.
+    const join = Math.round(LOOP_JOIN_SEC * SAMPLE_RATE)
+    expect(kept.channels[1][6 * SAMPLE_RATE - 1 - join]).toBe(-(8 * SAMPLE_RATE - 1 - join))
+  })
+
+  it('comes round on itself: its end crosses onto the end of the lead-in, which its first frame follows', () => {
+    // The lead-in and the last pass end on the same strokes and another turn of
+    // the reverb: here the lead-in rests on 0.25 and the passes on 0.75, and the
+    // render runs from one into the other without a step where the file starts.
+    const from = 2 * SAMPLE_RATE
+    const rise = 100
+    const level = (frame: number): number =>
+      frame < from - rise ? 0.25 : frame >= from ? 0.75 : 0.25 + (0.5 * (frame - (from - rise) + 1)) / rise
+    const audio = planar(tone(10 * SAMPLE_RATE, level), tone(10 * SAMPLE_RATE, (frame) => -level(frame)))
+    const largestStepInRender = 0.5 / rise
+    const kept = keepLoop(audio, 2, 6)
+    const join = Math.round(LOOP_JOIN_SEC * SAMPLE_RATE)
+    for (const [channel, sign] of [
+      [kept.channels[0], 1],
+      [kept.channels[1], -1],
+    ] as const) {
+      const last = channel.length - 1
+      // The last frame is the one the render has before the file's first.
+      expect(channel[last]).toBeCloseTo(sign * level(from - 1), 6)
+      expect(Math.abs(channel[0] - channel[last])).toBeLessThanOrEqual(largestStepInRender + 1e-6)
+      // Before the join nothing is touched, and across it no step is larger than the render's own.
+      expect(channel[last - join]).toBe(Math.fround(sign * 0.75))
+      for (let frame = last - join + 1; frame <= last; frame += 1) {
+        expect(Math.abs(channel[frame] - channel[frame - 1])).toBeLessThanOrEqual(largestStepInRender + 1e-6)
+      }
+    }
+  })
+
+  it('a loop with no lead-in in front of it is cut as it is', () => {
+    const audio = planar(tone(4 * SAMPLE_RATE, (frame) => frame), tone(4 * SAMPLE_RATE, (frame) => -frame))
+    const kept = keepLoop(audio, 0, 4)
+    expect(kept.channels[0][4 * SAMPLE_RATE - 1]).toBe(4 * SAMPLE_RATE - 1)
   })
 
   it('plays the pass through once in front and writes what comes after, with no tail', async () => {
@@ -1292,9 +1329,12 @@ describe('a bounce as a loop', () => {
     expect(result.durationSec).toBe(LOOP_LENGTH_SEC)
     const [left] = result.audio.channels
     expect(left).toHaveLength(LOOP_LENGTH_SEC * SAMPLE_RATE)
-    // The first frame kept is the first after the lead-in, the last is the render's last: nothing trimmed or faded.
+    // The first frame kept is the first after the lead-in, and nothing is trimmed: up to the join the file is the
+    // render, and its last frame is the lead-in's last, the one the first follows in the render.
+    const join = Math.round(LOOP_JOIN_SEC * SAMPLE_RATE)
     expect(left[0]).toBeCloseTo(0.1 + 0.8 * 0.5, 6)
-    expect(left[left.length - 1]).toBeCloseTo(0.1 + (0.8 * (ctx.length - 1)) / ctx.length, 6)
+    expect(left[left.length - 1 - join]).toBeCloseTo(0.1 + (0.8 * (ctx.length - 1 - join)) / ctx.length, 6)
+    expect(left[left.length - 1]).toBeCloseTo(0.1 + (0.8 * (ctx.length / 2 - 1)) / ctx.length, 6)
     const info = readWavInfo(result.wav)
     expect(info.frames).toBe(LOOP_LENGTH_SEC * SAMPLE_RATE)
     expect(info.bitDepth).toBe(24)
@@ -1329,7 +1369,10 @@ describe('a bounce as a loop', () => {
     expect(left).toHaveLength(3 * LOOP_LENGTH_SEC * SAMPLE_RATE)
     // The file starts where the lead-in ends and runs to the render's last frame.
     expect(left[0]).toBeCloseTo(0.1 + 0.8 * 0.4, 6)
-    expect(left[left.length - 1]).toBeCloseTo(0.1 + (0.8 * (ctx.length - 1)) / ctx.length, 6)
+    // The end crosses onto the last of the lead-in, which is two passes long here.
+    const join = Math.round(LOOP_JOIN_SEC * SAMPLE_RATE)
+    expect(left[left.length - 1 - join]).toBeCloseTo(0.1 + (0.8 * (ctx.length - 1 - join)) / ctx.length, 6)
+    expect(left[left.length - 1]).toBeCloseTo(0.1 + 0.8 * 0.4 - 0.8 / ctx.length, 6)
   })
 
   it('keeps the silence a loop ends on, and has no file for a silent mix', async () => {

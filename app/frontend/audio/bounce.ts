@@ -21,8 +21,12 @@
 // the last pass is rendered once more in front of the first and not written
 // (more than one where a stroke from before it still sounds in it,
 // `loopLeadPasses`), so what it leaves ringing lies under the start of the
-// file, and the file ends on the loop's edge without a tail. Played on repeat, its end runs into
-// its start as the piece does when it comes round.
+// file, and the file ends on the loop's edge without a tail. Its last 20 ms
+// cross onto the last of that lead-in (`keepLoop`), which is what its first
+// frame follows in the render: what runs on by itself (the reverb's
+// modulation, a chorus) is at another turn there than at the file's end, and
+// cut as it was the join was a step. Played on repeat, its end runs into its
+// start as the piece does when it comes round.
 //
 // A third shape is a one shot with another ending. A fade-out starts on the
 // first pass too, and after the last the piece plays on, into the passes
@@ -1218,15 +1222,35 @@ export async function renderBounce(
 }
 
 /**
+ * How long a loop's end takes to cross onto the end of its lead-in. The two
+ * are the same strokes heard at another turn of whatever runs on by itself
+ * (the reverb's modulation, a chorus), so for the ear they are one sound, and
+ * for the samples they are not.
+ */
+export const LOOP_JOIN_SEC = 0.02
+
+/**
  * A loop's part of its render: the passes after the lead-in, to the frame.
- * Nothing is trimmed or faded, since the last frame is followed by the first
- * when the file is played round.
+ * Nothing is trimmed, since the last frame is followed by the first when the
+ * file is played round. For that to be the piece coming round and not a step,
+ * the file's last `LOOP_JOIN_SEC` cross onto the last of the lead-in, which is
+ * what the render has in front of the file's first frame: the last frame of
+ * the file is the one its first follows there. Everything before the join is
+ * the render as it is.
  */
 export function keepLoop(audio: PlanarAudio, leadSec: number, lengthSec: number): PlanarAudio {
   const { sampleRate } = audio
   const from = Math.round(leadSec * sampleRate)
   const to = from + Math.round(lengthSec * sampleRate)
-  return { channels: audio.channels.map((channel) => channel.subarray(from, to)), sampleRate }
+  const join = Math.min(from, to - from, Math.round(LOOP_JOIN_SEC * sampleRate))
+  const channels = audio.channels.map((channel) => {
+    for (let i = 0; i < join; i += 1) {
+      const end = fadeGain((i + 1) / join)
+      channel[to - join + i] = channel[to - join + i] * end + channel[from - join + i] * (1 - end)
+    }
+    return channel.subarray(from, to)
+  })
+  return { channels, sampleRate }
 }
 
 /**
