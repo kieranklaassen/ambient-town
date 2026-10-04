@@ -268,9 +268,11 @@ export default function PerformDeck({
     if (!list || !(pad instanceof HTMLElement)) return
     bringIntoSight(list, pad)
     // Stacked, the list is as tall as its scenes and the whole deck scrolls down instead. It follows the scene
-    // only while the scenes are what it shows: someone down at the dials or the cues is left there.
+    // only while the scenes are what it shows: someone down at the dials or the cues is left there. Blocks side
+    // by side are left alone: the row scrolls to the side and stays where it was put, and asking it how tall it
+    // scrolls says little, since a row that scrolls to the side scrolls up and down as well.
     const body = aside.row.current
-    if (body && body.scrollHeight > body.clientHeight + 1 && showsSomeOf(body, list)) bringIntoSight(body, pad)
+    if (body && getComputedStyle(body).flexDirection === 'column' && showsSomeOf(body, list)) bringIntoSight(body, pad)
     // Edit and a narrow bar lay the list out anew, in fewer columns, which moves the scene as well.
   }, [sightId, sightAt, open, editing, narrow])
 
