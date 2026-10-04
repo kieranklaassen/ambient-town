@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-232 things a person can do: 223 an agent can do too, through 151 tools, and 9 only a person can.
+235 things a person can do: 226 an agent can do too, through 153 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -508,6 +508,9 @@ message.
 | Remove an effect | Effect panel × | `remove_effect` |  |
 | Browse every effect with its own presets, and add one to a channel | Browser, Effects: effects under their kind, the cell in front of a name opens its presets; Return, a double-click or Add at the foot adds the picked row to the channel lit in Onto | `list_devices`, `get_device`, `add_effect`, `set_layout` | list_devices lists the effects and get_device an effect's presets; add_effect takes the preset by name. set_layout with browserMode "effects" shows the list. |
 | Drag an effect into a chain, between two of its effects | Browser, Effects: drag a row onto the chain in the bottom bar; a line marks the gap, and the Add effect cell takes it at the end | `add_effect` | add_effect takes index, the place in the chain. |
+| Save an effect as it is set as a preset of your own | The save cell among an effect's tools (an arrow into a tray); a name in the field it opens, then return or Save | `save_effect_preset` | Every knob where it stands, kept in this browser under the name. A name the effect has for one of its own presets is refused; the name of one saved before replaces it. |
+| Load a preset you saved: on an effect that is loaded, as a new effect, or in a swap | Effect panel, the preset list under Yours and ‹ ›; Add effect picker, the dashed preset names; Browser, Effects, the rows marked yours | `get_device`, `update_effect`, `add_effect`, `replace_effect`, `audition_effect_preset` | get_device lists them as savedPresets. The tools take the name as preset and write its knob values, so the piece never names it. |
+| Delete a preset you saved | The cross on its row in an effect's preset list, and on its row in the browser's Effects; on a touch screen pressed twice | `delete_effect_preset` | Gone for good: undo does not bring it back. An effect that is on it stays as it is set. |
 | Swap an effect for another, in its place in the chain | The swap cell among an effect's tools (two arrows), or Q with the pointer on the effect; then a row of the list it opens, return or a double-click | `replace_effect` | The new effect starts as it comes, or on one of its presets. One undo brings the old one back as it was; Escape leaves it. |
 
 ### Plug-ins (desktop app)
@@ -755,6 +758,8 @@ message.
 | `move_effect` | Reorder an effect | needs audio |
 | `remove_effect` | Remove an effect | needs audio |
 | `replace_effect` | Swap an effect for another | needs audio |
+| `save_effect_preset` | Save an effect preset | needs audio |
+| `delete_effect_preset` | Delete a saved effect preset | cannot be undone |
 | `open_device_window` | Open a plug-in's own window | needs audio |
 | `get_plugins` | Read the plug-in host | reads only |
 | `scan_plugins` | Scan for plug-ins |  |

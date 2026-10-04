@@ -1,10 +1,11 @@
 import { useId, useMemo, useRef, useState } from 'react'
 
-import type { Device, DeviceRegistry } from '@kieranklaassen/live-mix'
+import type { Device, DeviceRegistry, Preset } from '@kieranklaassen/live-mix'
 import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
 
 import { describeFactoryDevice, type ChainPatch } from '@/audio/factory'
 import { LOADED_ROW, PlayCell } from './browser-list'
+import { savedAsPreset } from './effect-preset-save'
 import { keysLine } from './info-keys'
 import { atDefaults, currentPreset, presetSlug, retiredPresets, stepPreset } from './instrument-presets'
 import { RECENT_LIMIT, presetKey } from './pick-prefs'
@@ -24,13 +25,17 @@ import {
   cursorStep,
   useRowInView,
 } from './picker'
+import { savedPresetsOf, useSavedEffectPresets } from './saved-effect-presets'
 import { usePickPrefs } from './use-pick-prefs'
+import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
 import { warmTarget } from './warm-intent'
 
 // An effect's own presets, on the effect itself: the name of the one it is
 // on, the two cells that step to the one before and after, and the list the
 // name opens, to search, hear and star them. It is the Instrument block's
-// preset row and picker, for one effect of a chain.
+// preset row and picker, for one effect of a chain. The presets the person
+// saved from the effect (the save cell among its tools) lead the list, each
+// with a cell that deletes it.
 
 const PANEL = { width: 300, height: 340 } as const
 
@@ -48,14 +53,21 @@ export function effectPresetPreviewId(deviceId: string, preset: string): string 
   return `effect-preset:${deviceId}:${preset}`
 }
 
-/** One effect on one of its own presets as a chain: what the preview renders. */
-export function effectPresetPatch(device: { id: string; name: string }, preset: string): ChainPatch {
+/**
+ * One effect on one of its own presets as a chain: what the preview renders.
+ * A preset the person saved is given by its knob values, as it is applied.
+ */
+export function effectPresetPatch(
+  device: { id: string; name: string },
+  preset: string,
+  params?: Readonly<Record<string, number>>,
+): ChainPatch {
   return {
     id: effectPresetPreviewId(device.id, preset),
     name: `${device.name} · ${preset}`,
     category: 'preview',
     description: '',
-    effects: [{ deviceId: device.id, preset }],
+    effects: [params ? { deviceId: device.id, params: { ...params } } : { deviceId: device.id, preset }],
   }
 }
 
@@ -120,6 +132,8 @@ interface EffectPresetsProps {
 export default function EffectPresets({ device, registry, channelLabel, preview = null, testId }: EffectPresetsProps) {
   const d = useDevice(device, registry ? { registry } : {})
   const { starred, recent, prefs } = usePickPrefs()
+  const saved = useSavedEffectPresets()
+  const twoPresses = useTwoPresses()
   const panelId = useId()
   const anchorRef = useRef<HTMLButtonElement | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -132,7 +146,11 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
   const [cursor, setCursor] = useState<string | null>(null)
 
   const name = d.descriptor?.name ?? device.id
-  const names = useMemo(() => d.presets.map((preset) => preset.name), [d.presets])
+  // The person's own lead, in the order they were saved, then the ones the effect came with.
+  const mine = useMemo(() => savedPresetsOf(saved.all, device.id).map(savedAsPreset), [saved.all, device.id])
+  const presets = useMemo((): readonly Preset[] => (mine.length > 0 ? [...mine, ...d.presets] : d.presets), [mine, d.presets])
+  const names = useMemo(() => presets.map((preset) => preset.name), [presets])
+  const own = (preset: string) => mine.find((entry) => entry.name === preset)
   const rows = useMemo(
     () => (open ? effectPresetRows({ deviceId: device.id, presets: names, query, filter, starred, recent }) : []),
     [open, device.id, names, query, filter, starred, recent],
@@ -141,7 +159,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
   // A piece saved on a preset that was since retuned opens on the settings it had: the cell names it, the list does not.
   const retired = useMemo(() => retiredPresets(d.descriptor), [d.descriptor])
   const on =
-    currentPreset(d.presets, d.values, device.params, last) ?? currentPreset(retired, d.values, device.params, last)
+    currentPreset(presets, d.values, device.params, last) ?? currentPreset(retired, d.values, device.params, last)
   const onAt = on ? names.indexOf(on.name) : -1
   const label = on?.name ?? (atDefaults(d.values, device.params) ? 'Default' : 'No preset')
   const position = `${onAt >= 0 ? onAt + 1 : '–'} of ${names.length}`
@@ -165,7 +183,14 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
 
   function apply(preset: string) {
     // Every knob in one step: through the arrangement where the effect is in it, so one undo takes it back.
-    d.applyPreset(preset)
+    const kept = own(preset)
+    if (kept) {
+      // One of the person's own goes by value, never by name: a knob the effect gained since is where it starts.
+      const params = Object.fromEntries(
+        Object.entries(device.params).map(([key, spec]) => [key, kept.params[key] ?? spec.default]),
+      )
+      d.applyPreset({ ...kept, params })
+    } else d.applyPreset(preset)
     setLast(preset)
     prefs.noteRecent(presetKey(device.id, preset))
   }
@@ -228,7 +253,10 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
     />
   )
 
-  if (d.presets.length === 0) return null
+  if (presets.length === 0) return null
+
+  // With nothing typed and no chip lit the list is in its own order, the saved ones first: each part has its head.
+  const parted = mine.length > 0 && !searching && filter === null
 
   return (
     <>
@@ -238,7 +266,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
         data-testid={testId}
         {...infoProps(
           'Presets',
-          `The preset ${name} is on, and the two cells that step through its ${names.length} presets: on a narrow plate they are there while it is pointed at. The name opens the list, to search them, hear them and star them; where the name has no room, the chevron alone does.`,
+          `The preset ${name} is on, and the two cells that step through its ${names.length} presets${mine.length > 0 ? `, the ${mine.length === 1 ? 'one' : mine.length} you saved first` : ''}: on a narrow plate they are there while it is pointed at. The name opens the list, to search them, hear them and star them; where the name has no room, the chevron alone does.`,
         )}
       >
         <button
@@ -265,7 +293,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
         <button
           type="button"
           onClick={() => {
-            const next = stepPreset(d.presets, on?.name ?? null, -1)
+            const next = stepPreset(presets, on?.name ?? null, -1)
             if (next) apply(next.name)
           }}
           aria-label={`Previous preset of ${name}`}
@@ -282,7 +310,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
         <button
           type="button"
           onClick={() => {
-            const next = stepPreset(d.presets, on?.name ?? null, 1)
+            const next = stepPreset(presets, on?.name ?? null, 1)
             if (next) apply(next.name)
           }}
           aria-label={`Next preset of ${name}`}
@@ -370,16 +398,19 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
             `The presets of ${name}. With a search typed the ones it found lead and the rest follow dimmed. A press puts the cursor on a row; a double-click loads it.`,
           )}
         >
-          <PickGroup
-            label={name}
-            count={rows.length}
-            info={infoProps(
-              'Effect',
-              `Heads the presets of ${name} listed now: all of them, or what a lit chip leaves. The number counts them.`,
-            )}
-          />
+          {!parted && (
+            <PickGroup
+              label={name}
+              count={rows.length}
+              info={infoProps(
+                'Effect',
+                `Heads the presets of ${name} listed now: all of them, or what a lit chip leaves. The number counts them.`,
+              )}
+            />
+          )}
           {rows.map((row, index) => {
             const { preset } = row
+            const yours = own(preset) !== undefined
             const key = presetKey(device.id, preset)
             const slug = presetSlug(preset)
             const previewId = effectPresetPreviewId(device.id, preset)
@@ -387,13 +418,34 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
             const rendering = preview?.renderingId === previewId
             const selected = index === at
             const loaded = preset === on?.name
-            return (
+            const armed = twoPresses.armed === `preset:${preset}`
+            const head =
+              parted && index === 0 ? (
+                <PickGroup
+                  key="head-yours"
+                  label="Yours"
+                  count={mine.length}
+                  info={infoProps(
+                    'Your presets',
+                    `Heads the presets of ${name} you saved, with the save cell among its tools. The number counts them. They are kept in this browser, and the cross on a row deletes one.`,
+                  )}
+                />
+              ) : parted && index === mine.length ? (
+                <PickGroup
+                  key="head-own"
+                  label={name}
+                  count={rows.length - mine.length}
+                  info={infoProps('Effect', `Heads the presets ${name} came with. The number counts them.`)}
+                />
+              ) : null
+            return [
+              head,
               <div
-                key={preset}
+                key={`row-${preset}`}
                 id={rowId(index)}
                 role="option"
                 aria-selected={selected}
-                title={`${name} · ${preset}. Click to pick it, double-click to load it.`}
+                title={`${name} · ${preset}${yours ? ', a preset you saved' : ''}. Click to pick it, double-click to load it.`}
                 onClick={() => setCursor(preset)}
                 onDoubleClick={(event) => {
                   if (!(event.target as HTMLElement).closest('button')) load(row, false)
@@ -409,6 +461,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                       : selected
                         ? `The cursor is on ${preset}: Return puts it on ${name} at once, every knob in one step that one undo takes back, and closes the list. A double-click does the same.`
                         : `Puts the cursor on ${preset}. A double-click puts it on ${name} at once, every knob in one step that one undo takes back, and closes the list.`,
+                    yours && 'You saved this one: it is kept in this browser.',
                     !row.match && 'Dimmed: the search did not find it.',
                   ),
                 )}
@@ -421,7 +474,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                       if (playing || rendering) return preview.stop()
                       // The cursor goes to what is heard: Return then loads it.
                       setCursor(preset)
-                      preview.play(effectPresetPatch({ id: device.id, name }, preset))
+                      preview.play(effectPresetPatch({ id: device.id, name }, preset, own(preset)?.params))
                     }}
                     label={playing || rendering ? `Stop ${preset}` : `Play ${preset}`}
                     title={playing || rendering ? 'Stop' : `Hear ${name} on ${preset} for a few seconds, without loading it`}
@@ -439,6 +492,29 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                   <Highlight text={preset} query={query} />
                 </span>
                 {loaded && <span className="shrink-0 pr-1.5 text-[9px] text-al-accent">on now</span>}
+                {yours && !parted && <span className="shrink-0 pr-1.5 text-[9px] text-al-dim">yours</span>}
+                {yours && (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      twoPresses.press(`preset:${preset}`, () => saved.remove(device.id, preset))
+                    }}
+                    aria-label={armed ? `Delete ${preset}: press again` : `Delete your preset ${preset}`}
+                    title={armed ? 'Press again to delete it' : `Delete your preset ${preset}`}
+                    className={`al-cell w-5 shrink-0 border-r-0 border-l hover:text-al-danger ${armed ? 'al-cell--armed' : ''}`}
+                    data-testid={`${testId}-delete-${slug}`}
+                    {...infoProps(
+                      'Delete preset',
+                      infoText(
+                        `Deletes your preset ${preset} of ${name} for good: undo does not bring it back. ${name} stays as it is set, and a piece that used the preset keeps its knob values.`,
+                        TWO_PRESSES_INFO,
+                      ),
+                    )}
+                  >
+                    ×
+                  </button>
+                )}
                 <StarCell
                   on={starred.has(key)}
                   onToggle={() => prefs.toggleStar(key)}
@@ -446,8 +522,8 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                   testId={`${testId}-star-${slug}`}
                   className="border-r-0 border-l"
                 />
-              </div>
-            )
+              </div>,
+            ]
           })}
           {rows.length === 0 && (
             <p

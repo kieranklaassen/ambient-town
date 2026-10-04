@@ -11,11 +11,14 @@ import {
   MADE_LIBRARY_KEY,
   MADE_LIBRARY_VERSION,
   MadeLibrary,
+  isMadeEffectPreset,
   isMadeSound,
   madePatchId,
   madeSampleItem,
   readMadeLibrary,
+  sameEffectPresetName,
   type MadeChain,
+  type MadeEffectPreset,
   type MadePreset,
 } from './made-library'
 
@@ -80,7 +83,7 @@ const stored = (items: Map<string, string>) =>
 describe('made sounds', () => {
   it('starts empty, with the first id at two thousand million', () => {
     const library = new MadeLibrary()
-    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [] })
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
     expect(MADE_SAMPLE_ID_BASE).toBe(2_000_000_000)
     expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
     expect(library.saved).toBe(true)
@@ -310,6 +313,7 @@ describe('storage', () => {
       sounds: [sound(MADE_SAMPLE_ID_BASE, 'Glass pad')],
       presets: [preset('made-strings')],
       chains: [chain('made-wash')],
+      effects: [],
     })
 
     const reloaded = new MadeLibrary(storage)
@@ -369,7 +373,7 @@ describe('storage', () => {
       removeItem: () => {},
     }
     const library = new MadeLibrary(blocked)
-    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [] })
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
     expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
     library.saveSound(sound(MADE_SAMPLE_ID_BASE))
     expect(library.snapshot.sounds).toHaveLength(1)
@@ -393,9 +397,9 @@ describe('storage', () => {
     ['no version', JSON.stringify(everything)],
   ])('starts empty on %s', (_what, text) => {
     const { storage } = memoryStorage({ [MADE_LIBRARY_KEY]: text })
-    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [] })
+    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
     const library = new MadeLibrary(storage)
-    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [] })
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
     expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
     // The next change writes a store this build reads.
     library.saveSound(sound(MADE_SAMPLE_ID_BASE))
@@ -433,8 +437,181 @@ describe('storage', () => {
     const { storage } = memoryStorage({
       [MADE_LIBRARY_KEY]: JSON.stringify({ version: MADE_LIBRARY_VERSION, sounds: 'none', chains: {} }),
     })
-    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [] })
-    expect(readMadeLibrary(null)).toEqual({ sounds: [], presets: [], chains: [] })
+    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
+    expect(readMadeLibrary(null)).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
+  })
+})
+
+describe('saved effect presets', () => {
+  const kept = (name: string, deviceId = 'tape-echo', params: Record<string, number> = { mix: 0.3, time: 0.42 }): MadeEffectPreset => ({
+    name,
+    deviceId,
+    deviceVersion: 1,
+    params,
+  })
+
+  it('keeps the presets of each effect in the order they were saved', () => {
+    const library = new MadeLibrary()
+    library.saveEffectPreset(kept('Slow tape'))
+    library.saveEffectPreset(kept('Wide room', 'plate-reverb', { mix: 0.5 }))
+    library.saveEffectPreset(kept('Short slap'))
+    expect(library.snapshot.effects.map((preset) => preset.name)).toEqual(['Slow tape', 'Wide room', 'Short slap'])
+    expect(library.effectPresets('tape-echo').map((preset) => preset.name)).toEqual(['Slow tape', 'Short slap'])
+    expect(library.effectPresets('plate-reverb')).toEqual([kept('Wide room', 'plate-reverb', { mix: 0.5 })])
+    expect(library.effectPresets('chorus')).toEqual([])
+    // What else was made is not touched by it.
+    expect(library.snapshot.sounds).toEqual([])
+    expect(library.snapshot.chains).toEqual([])
+  })
+
+  it('finds a preset by its effect and its name, whatever the case and the space around it', () => {
+    const library = new MadeLibrary()
+    library.saveEffectPreset(kept('  Slow tape '))
+    expect(library.effectPreset('tape-echo', 'Slow tape')?.name).toBe('Slow tape')
+    expect(library.effectPreset('tape-echo', 'slow TAPE ')?.name).toBe('Slow tape')
+    // The same name on another effect is another preset.
+    expect(library.effectPreset('plate-reverb', 'Slow tape')).toBeUndefined()
+    expect(sameEffectPresetName(' Slow Tape', 'slow tape')).toBe(true)
+    expect(sameEffectPresetName('Slow tape', 'Slow tapes')).toBe(false)
+  })
+
+  it('puts a preset saved again under its name in the place of the one before', () => {
+    const library = new MadeLibrary()
+    library.saveEffectPreset(kept('Slow tape'))
+    library.saveEffectPreset(kept('Short slap'))
+    library.saveEffectPreset(kept('slow tape', 'tape-echo', { mix: 0.9, time: 0.1 }))
+    expect(library.effectPresets('tape-echo')).toEqual([
+      kept('slow tape', 'tape-echo', { mix: 0.9, time: 0.1 }),
+      kept('Short slap'),
+    ])
+    // The same name on another effect stands beside it.
+    library.saveEffectPreset(kept('Slow tape', 'plate-reverb', { mix: 0.5 }))
+    expect(library.snapshot.effects).toHaveLength(3)
+  })
+
+  it('keeps its own copy of the values it was given', () => {
+    const library = new MadeLibrary()
+    const params = { mix: 0.3 }
+    library.saveEffectPreset(kept('Slow tape', 'tape-echo', params))
+    params.mix = 1
+    expect(library.effectPreset('tape-echo', 'Slow tape')?.params).toEqual({ mix: 0.3 })
+  })
+
+  it('removes one preset and says whether there was one', () => {
+    const library = new MadeLibrary()
+    const changed = vi.fn()
+    library.saveEffectPreset(kept('Slow tape'))
+    library.saveEffectPreset(kept('Slow tape', 'plate-reverb', { mix: 0.5 }))
+    library.onChange(changed)
+    expect(library.removeEffectPreset('tape-echo', 'SLOW TAPE')).toBe(true)
+    expect(library.snapshot.effects).toEqual([kept('Slow tape', 'plate-reverb', { mix: 0.5 })])
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(library.removeEffectPreset('tape-echo', 'Slow tape')).toBe(false)
+    expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  it('is written with what else was made and read back on the next visit', () => {
+    const { storage, items } = memoryStorage()
+    const library = new MadeLibrary(storage)
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE))
+    library.saveEffectPreset(kept('Slow tape'))
+    // The same key and the same version as before effects could be saved: nothing to move over.
+    expect(stored(items)).toMatchObject({ version: MADE_LIBRARY_VERSION, effects: [kept('Slow tape')] })
+    expect(MADE_LIBRARY_VERSION).toBe(1)
+    const next = new MadeLibrary(storage)
+    expect(next.snapshot).toEqual(library.snapshot)
+    expect(next.effectPreset('tape-echo', 'Slow tape')).toEqual(kept('Slow tape'))
+  })
+
+  it('opens a library kept before effects could be saved, and keeps what it holds', () => {
+    const { storage, items } = memoryStorage({
+      [MADE_LIBRARY_KEY]: JSON.stringify({
+        version: MADE_LIBRARY_VERSION,
+        nextSampleId: MADE_SAMPLE_ID_BASE + 1,
+        sounds: [sound(MADE_SAMPLE_ID_BASE)],
+        presets: [preset('made-strings')],
+        chains: [chain('made-wash')],
+      }),
+    })
+    const library = new MadeLibrary(storage)
+    expect(library.snapshot.effects).toEqual([])
+    expect(library.snapshot.sounds).toEqual([sound(MADE_SAMPLE_ID_BASE)])
+    library.saveEffectPreset(kept('Slow tape'))
+    expect(stored(items)).toMatchObject({
+      sounds: [sound(MADE_SAMPLE_ID_BASE)],
+      presets: [preset('made-strings')],
+      chains: [chain('made-wash')],
+      effects: [kept('Slow tape')],
+    })
+  })
+
+  it('leaves out the stored presets it cannot read and keeps the rest', () => {
+    const { storage } = memoryStorage({
+      [MADE_LIBRARY_KEY]: JSON.stringify({
+        version: MADE_LIBRARY_VERSION,
+        sounds: [],
+        presets: [],
+        chains: [],
+        effects: [
+          kept('Slow tape'),
+          { ...kept('No name'), name: '  ' },
+          { ...kept('No effect'), deviceId: '' },
+          { ...kept('No version'), deviceVersion: '1' },
+          { ...kept('A list'), params: [0.3] },
+          { ...kept('A word'), params: { mix: 'half' } },
+          { name: 'Bare' },
+          'Slow tape',
+          null,
+        ],
+      }),
+    })
+    expect(new MadeLibrary(storage).snapshot.effects).toEqual([kept('Slow tape')])
+    for (const effects of ['none', {}, 7]) {
+      const other = memoryStorage({
+        [MADE_LIBRARY_KEY]: JSON.stringify({ version: MADE_LIBRARY_VERSION, sounds: [], presets: [], chains: [], effects }),
+      })
+      expect(readMadeLibrary(other.storage).effects).toEqual([])
+    }
+  })
+
+  it('reads a preset of an effect that was renamed since under the id of today', () => {
+    const { storage } = memoryStorage({
+      [MADE_LIBRARY_KEY]: JSON.stringify({
+        version: MADE_LIBRARY_VERSION,
+        sounds: [],
+        presets: [],
+        chains: [],
+        effects: [kept('Wide room', 'dattorro', { mix: 0.5 })],
+      }),
+    })
+    const library = new MadeLibrary(storage)
+    expect(library.effectPresets('plate-reverb')).toEqual([kept('Wide room', 'plate-reverb', { mix: 0.5 })])
+    expect(library.effectPresets('dattorro')).toEqual([])
+  })
+
+  it('holds for the visit when storage does not take the write', () => {
+    const full: StorageLike = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError')
+      },
+      removeItem: () => {},
+    }
+    const library = new MadeLibrary(full)
+    library.saveEffectPreset(kept('Slow tape'))
+    expect(library.saved).toBe(false)
+    expect(library.effectPresets('tape-echo')).toEqual([kept('Slow tape')])
+  })
+
+  it('takes a whole preset and nothing less', () => {
+    expect(isMadeEffectPreset(kept('Slow tape'))).toBe(true)
+    expect(isMadeEffectPreset({ ...kept('Slow tape'), params: {} })).toBe(true)
+    expect(isMadeEffectPreset(null)).toBe(false)
+    expect(isMadeEffectPreset('Slow tape')).toBe(false)
+    expect(isMadeEffectPreset({ ...kept('Slow tape'), name: 7 })).toBe(false)
+    expect(isMadeEffectPreset({ ...kept('Slow tape'), deviceVersion: Number.NaN })).toBe(false)
+    expect(isMadeEffectPreset({ ...kept('Slow tape'), params: null })).toBe(false)
+    expect(isMadeEffectPreset({ ...kept('Slow tape'), params: { mix: Number.POSITIVE_INFINITY } })).toBe(false)
   })
 })
 
