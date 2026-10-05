@@ -267,7 +267,8 @@ asks the account for the piece no more: Save writes its file, and Save in the
 panel that opens then, or **Save to account** later, keeps it in your own
 account. A session of your own has **Share** on its row in the same list: it
 is shared with an email address, no mail goes out, the panel lists who it is
-shared with, and **End** ends one share.
+shared with, and **End** ends one share. `docs/sharing.md` has who may do
+what, and what was and was not checked.
 
 **Your name** in Settings is the name other people see in place of your
 address. For the account that owns the site, **Invitations** there makes an
