@@ -1438,24 +1438,47 @@ export function pressSwapCell(root: ParentNode = document): boolean {
   return true
 }
 
+/** The kit's cell on an effect that takes it out of the chain. */
+const REMOVE_CELL = '.lm-device__remove'
+
 /** The effects a chain shows, in order. */
 const chainItems = (chain: Element) => [...chain.querySelectorAll<HTMLElement>(':scope > .lm-chain__item')]
 
 /**
- * After a swap the cell its list hung off is gone with the old effect, and the
- * focus it was given back falls to the page. It goes to the swap cell of the
- * effect now in that place, once that one is drawn; a focus that went
- * elsewhere meanwhile stays there.
+ * An effect that leaves the chain takes the focus on one of its cells with it,
+ * and the focus falls to the page: the keys are then about nothing, and Tab
+ * starts over. Once `old` is gone the focus goes to `next()`; a focus that
+ * went elsewhere meanwhile stays there.
  */
-function focusSwapped(chain: Element, at: number, old: Element, frames = 30): void {
+function focusOnceGone(old: Element, next: () => HTMLElement | null | undefined, frames = 30): void {
   if (old.isConnected) {
-    // Not drawn yet (or the swap failed, and the old effect stays with the focus it has).
-    if (frames > 0) requestAnimationFrame(() => focusSwapped(chain, at, old, frames - 1))
+    // Not drawn yet (or the change was refused, and the old effect stays with the focus it has).
+    if (frames > 0) requestAnimationFrame(() => focusOnceGone(old, next, frames - 1))
     return
   }
   const active = document.activeElement
   if (active !== null && active !== document.body) return
-  focusCell(chainItems(chain)[at]?.querySelector<HTMLElement>('[data-effect-swap]'))
+  focusCell(next())
+}
+
+/** After a swap: the swap cell of the effect now in that place. */
+function focusSwapped(chain: Element, at: number, old: Element): void {
+  focusOnceGone(old, () => chainItems(chain)[at]?.querySelector<HTMLElement>('[data-effect-swap]'))
+}
+
+/**
+ * After an effect is taken out by keys: the cross of the effect that moved
+ * into its place, else of the nearest one before it, else the cell that adds.
+ */
+function focusAfterRemoved(zone: Element, chain: Element, at: number, old: Element): void {
+  focusOnceGone(old, () => {
+    const crosses = chainItems(chain).map((item) => item.querySelector<HTMLElement>(REMOVE_CELL))
+    return (
+      crosses.slice(at).find((cross) => cross !== null) ??
+      crosses.slice(0, at).reverse().find((cross) => cross !== null) ??
+      zone.querySelector<HTMLElement>('.al-add__cell')
+    )
+  })
 }
 
 /** Whether an element is drawn at all: false under anything put away with `hidden` or `display: none`. */
@@ -1590,6 +1613,14 @@ export default function EffectChain({
       // the chain's end and back, or switch a lamp once for every repeat.
       onKeyDownCapture={(event) => {
         if (event.repeat && event.key === 'Enter' && (event.target as HTMLElement).closest('button')) event.preventDefault()
+      }}
+      // The cross pressed by keys (a click no pointer made): the focus stays in the chain afterwards.
+      onClickCapture={(event) => {
+        if (event.detail !== 0) return
+        const item = (event.target as HTMLElement).closest(REMOVE_CELL)?.closest<HTMLElement>('.lm-chain__item')
+        const chain = item?.parentElement
+        if (!item || !chain || !zone.current) return
+        focusAfterRemoved(zone.current, chain, chainItems(chain).indexOf(item), item)
       }}
       data-receiving={receiving || undefined}
       data-testid={`${testId}-zone`}

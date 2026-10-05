@@ -788,6 +788,44 @@ describe('The swap cell on an effect', () => {
     expect(swapCell(0).closest('[data-lm-refocus]')).toBeNull()
   })
 
+  it('leaves the keys in the chain when the cross is pressed by keys: on the next cross, at last on the cell that adds', async () => {
+    const { live } = await keysWith('repeat', 'fuzz', 'qwert')
+    render(<Chain live={live} channel="instrument" />)
+    const crosses = () => [...screen.getByTestId('instrument-chain').querySelectorAll<HTMLElement>('.lm-device__remove')]
+    const names = () => crosses().map((cross) => cross.getAttribute('aria-label'))
+    const before = names()
+    expect(before).toHaveLength(3)
+    // The middle one, by keys: a click no pointer made.
+    const middle = crosses()[1]
+    middle.focus()
+    await act(async () => fireEvent.click(middle))
+    await waitFor(() => expect(keysChain(live)).toEqual(['repeat', 'qwert']))
+    await waitFor(() => expect(middle.isConnected).toBe(false))
+    // The effect that moved into its place.
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe(before[2]))
+    expect(document.activeElement?.closest('[data-lm-refocus]')).toBeNull()
+    // The last of the chain: the one before it.
+    await act(async () => fireEvent.click(document.activeElement as HTMLElement))
+    await waitFor(() => expect(keysChain(live)).toEqual(['repeat']))
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe(before[0]))
+    // The only one: the cell that adds.
+    await act(async () => fireEvent.click(document.activeElement as HTMLElement))
+    await waitFor(() => expect(keysChain(live)).toEqual([]))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('instrument-chain-add')))
+  })
+
+  it('leaves the focus alone when the cross is pressed by the pointer', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const cross = screen.getByTestId('instrument-chain').querySelector<HTMLElement>('.lm-device__remove')!
+    cross.focus()
+    await act(async () => fireEvent.click(cross, { detail: 1 }))
+    await waitFor(() => expect(keysChain(live)).toEqual(['fuzz']))
+    await waitFor(() => expect(cross.isConnected).toBe(false))
+    await act(async () => new Promise((done) => setTimeout(done, 80)))
+    expect(document.activeElement).toBe(document.body)
+  })
+
   it('takes Return held on a cell of the chain for one press, the kit’s own cells too', async () => {
     const { live } = await keysWith('repeat', 'fuzz')
     render(<Chain live={live} channel="instrument" />)
