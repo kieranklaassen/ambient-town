@@ -239,6 +239,30 @@ describe('a session file handed over once the window is there', () => {
   })
 })
 
+describe('what is asked of the system from inside the window', () => {
+  /** What the shell answers an ask for MIDI from a frame at `requestingUrl`, in the app's own window. */
+  async function asked(requestingUrl, isMainFrame) {
+    electron.app.becomeReady()
+    for (let tries = 0; electron.BrowserWindow.getAllWindows().length === 0; tries += 1) {
+      assert.ok(tries < 500, 'the app made no window')
+      await wait(10)
+    }
+    const [window] = electron.BrowserWindow.getAllWindows()
+    const { permissionRequest } = electron.session.defaultSession
+    return new Promise((answer) => permissionRequest(window.webContents, 'midi', answer, { requestingUrl, isMainFrame }))
+  }
+
+  it('is given to the app’s own page', async () => {
+    assert.equal(await asked('app://ambient-live/', true), true)
+  })
+
+  it('is refused a frame from somewhere else, though the window it is in shows the app', async () => {
+    assert.equal(await asked('https://elsewhere.example/frame.html', false), false)
+    // A name that only begins as the app's does is somewhere else too.
+    assert.equal(await asked('app://ambient-live.example/', false), false)
+  })
+})
+
 describe('quitting', () => {
   it('ends the app when what it stops first takes no time: no plug-in host, and nobody on the bridge', async () => {
     electron.app.becomeReady()
