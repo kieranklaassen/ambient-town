@@ -363,16 +363,18 @@ order:
    schema it does not know, and can neither list nor save a piece.
 3. From the image that has the migrations, which is the newer one, step the
    schema back four times:
-   `bin/kamal app exec 'bin/rails db:rollback STEP=4'`
+   `bin/kamal app exec 'bin/rails db:rollback:primary STEP=4'`
+   (the task is named for the database: production has four, and the bare
+   `db:rollback` refuses there and steps nothing back).
 4. Straight after, `bin/kamal rollback <VERSION>` to the earlier build.
 
 SQLite takes a column out by building its table again, and a table built
 again would count its ids on from the highest row left, handing a deleted
 account's or piece's id to the next one. The two column migrations read the
-counter first and write it back, and
-`ambient-live/sharing/check-migrations.rb` in the project's files walks all
-four steps back and forward with data present and reads that nothing else
-moved.
+counter first and write it back, and `script/check-sharing-migrations.rb`
+walks all four steps back and forward with data present and reads that
+nothing else moved. Run it again when a later migration touches `users` or
+`arrangements`.
 
 ## Answers that take a while
 
