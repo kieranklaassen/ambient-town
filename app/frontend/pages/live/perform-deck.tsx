@@ -555,12 +555,13 @@ export default function PerformDeck({
                     {...infoProps(
                       `Scene ${index + 1}: ${scene.name}`,
                       infoText(
+                        // The scene in play waits as well once it is set again: the press is then the one that calls that off.
                         editing
                           ? 'A press picks this scene for the blocks at the right.'
-                          : here
-                            ? 'The music is in this scene. A press sets it again, which undoes what was moved by hand since.'
-                            : next
-                              ? 'Waiting for its line. A press calls it off.'
+                          : next
+                            ? 'Waiting for its line. A press calls it off.'
+                            : here
+                              ? 'The music is in this scene. A press sets it again, which undoes what was moved by hand since.'
                               : `Goes to this scene ${lands}, ${morphWords(morphOf(scene, set))}.`,
                         'The dots are the sounds: filled for one the scene brings in, hollow for one it takes out, faint for one it leaves as it is.',
                         then && `Then: ${then}.`,

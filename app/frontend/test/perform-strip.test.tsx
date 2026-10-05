@@ -333,6 +333,27 @@ describe('scenes on the perform bar', () => {
     expect(line()).toBe('Night')
   })
 
+  it('says of the scene in play that waits to be set again that a press calls that off', () => {
+    const { props, rig } = strip({ set: { scenes: [DAWN, NIGHT] }, playing: true })
+    const sound = soundOn(rig)
+    sound.play()
+    press('scene-2')
+    // Past the bar it came in on, and 1.3 s short of the next.
+    sound.advance(2.7)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null })
+    expect(info('scene-2').text).toContain('The music is in this scene. A press sets it again')
+    // Set again, it waits for its line as any scene does, and the next press is the one that calls it off.
+    press('scene-2')
+    expect(props.onGo).toHaveBeenCalledTimes(2)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: 'night' })
+    expect(info('scene-2').text).toContain('Waiting for its line. A press calls it off.')
+    expect(info('scene-2').text).not.toContain('A press sets it again')
+    press('scene-2')
+    expect(props.onGo).toHaveBeenCalledTimes(2)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null })
+    expect(info('scene-2').text).toContain('The music is in this scene. A press sets it again')
+  })
+
   it('keeps what is sounding as a new scene from +, and the music is in it', () => {
     const { props, rig, kept, steps } = strip({ set: { scenes: [DAWN] } })
     const before = steps()
