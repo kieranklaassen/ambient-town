@@ -1,5 +1,5 @@
 import { useForm, usePage } from '@inertiajs/react'
-import { type FormEvent, useEffect, useId, useState } from 'react'
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 
 import {
   EARLY,
@@ -196,9 +196,20 @@ function Bar({ inside }: { inside: boolean }) {
 function InviteForm({ inside }: { inside: boolean }) {
   const page = usePage()
   const field = useId()
+  const input = useRef<HTMLInputElement>(null)
   const form = useForm({ email_address: '' })
   const thanks = page.flash?.notice
   const wrong = [page.props.errors?.email_address ?? []].flat().join(' ')
+
+  // The form is in the page as the server sent it, so an address can be typed into it, or
+  // put back by the browser, before the script takes the page over. That address is in the
+  // field and not in the form's data: left there, the next drawing empties the field and an
+  // empty address is sent. So it is taken up once, as the script arrives.
+  useEffect(() => {
+    const typed = input.current?.value
+    if (typed) form.setData('email_address', typed)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -218,6 +229,7 @@ function InviteForm({ inside }: { inside: boolean }) {
           </label>
           <div className="invite-row">
             <input
+              ref={input}
               id={field}
               type="email"
               name="email_address"

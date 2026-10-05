@@ -479,6 +479,30 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: '?', code: 'Slash', shiftKey: true, overlayOpen: true }))).toBeNull()
   })
 
+  it('leaves Ctrl and Cmd held together alone: the pair is no Mod, and on a Mac Ctrl+Cmd+F is the window’s full screen', () => {
+    const both = { metaKey: true, ctrlKey: true }
+    expect(resolveShortcutAction(event({ ...both, key: 'f', code: 'KeyF' }))).toBeNull()
+    // Nor any other key Mod has: with something selected and something copied, in a list, in a field, or on the page.
+    const about = { strokeSelected: true, markerSelected: true, strokeCopied: true }
+    const taken: string[] = []
+    for (const letter of 'abcdefghijklmnopqrstuvwxyz') {
+      for (const held of [{}, { shiftKey: true }, { altKey: true }, { shiftKey: true, altKey: true }]) {
+        for (const where of [{}, { typing: true }, { typing: true, textEntry: false }]) {
+          const pressed = event({ ...both, ...about, ...held, ...where, key: letter, code: `Key${letter.toUpperCase()}` })
+          const action = resolveShortcutAction(pressed)
+          if (action !== null) taken.push(`${letter}: ${action}`)
+        }
+      }
+    }
+    expect(taken).toEqual([])
+    expect(resolveShortcutAction(event({ ...both, key: ',', code: 'Comma' }))).toBeNull()
+    expect(resolveShortcutAction(event({ ...both, key: '/', code: 'Slash' }))).toBeNull()
+    // Each of the two alone is Mod, as before, and Escape closes whatever is held with it.
+    expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF', metaKey: true }))).toBe('browser.focusFilter')
+    expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF', ctrlKey: true }))).toBe('browser.focusFilter')
+    expect(resolveShortcutAction(event({ ...both, key: 'Escape', code: 'Escape' }))).toBe('overlay.dismiss')
+  })
+
   it('maps Mod+/ to overlay.shortcuts, the app\'s own key for the sheet', () => {
     expect(resolveShortcutAction(event({ key: '/', code: 'Slash', metaKey: true }))).toBe('overlay.shortcuts')
     expect(resolveShortcutAction(event({ key: '/', code: 'Slash', ctrlKey: true }))).toBe('overlay.shortcuts')
@@ -631,6 +655,21 @@ describe('resolveShortcutAction', () => {
     expect(shortcutKeys('control.reset')).toBe('Delete')
     expect(shouldPreventDefault('control.reset')).toBe(false)
     expect(SHORTCUT_HELP.find((help) => help.keys === 'Delete, on a knob or fader')?.own).toBeUndefined()
+  })
+
+  it('takes the number pad’s Del for Delete while Num Lock is off, as it takes the pad’s Home', () => {
+    // With Num Lock off the pad's point is Delete and its 7 is Home: the key says so, the place does not.
+    const padDel = { key: 'Delete', code: 'NumpadDecimal' }
+    expect(resolveShortcutAction(event({ key: 'Home', code: 'Numpad7' }))).toBe('transport.home')
+    expect(resolveShortcutAction(event(padDel))).toBe('stroke.delete')
+    expect(resolveShortcutAction(event({ ...padDel, onSlider: true }))).toBe('control.reset')
+    // The same key as the other Delete: once a press, bare, and a field's own while typing.
+    for (const blocked of [{ repeat: true }, { typing: true }, { overlayOpen: true }, { shiftKey: true }, { ctrlKey: true }]) {
+      expect(resolveShortcutAction(event({ ...padDel, ...blocked }))).toBeNull()
+    }
+    // With Num Lock on it types the point, and is no key of the app's.
+    expect(resolveShortcutAction(event({ key: '.', code: 'NumpadDecimal' }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: ',', code: 'NumpadDecimal' }))).toBeNull()
   })
 
   it('swaps the chord that plays with the brackets and the shifted digits', () => {

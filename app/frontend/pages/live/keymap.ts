@@ -714,6 +714,10 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
     return 'overlay.dismiss'
   }
 
+  // Ctrl and Cmd held together are neither platform's Mod. On a Mac the pair is the
+  // system's and the window's: Ctrl+Cmd+F is full screen, in a browser and in the desktop app's menu.
+  if (event.metaKey && event.ctrlKey) return null
+
   if (event.typing) {
     // Find is reached from anywhere: its key types nothing, in a field or a list.
     if (!event.overlayOpen && hasMod(event) && !event.shiftKey && !event.altKey && letterOf(event) === 'k') {
@@ -799,6 +803,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         // Live's Delete is about what has the keys: on a knob it is the knob's way back to its default.
         return event.onSlider ? 'control.reset' : 'stroke.delete'
     }
+    // The number pad's Del is Delete while Num Lock is off: the key says so, at the place of the pad's point.
+    if (event.key === 'Delete') return event.onSlider ? 'control.reset' : 'stroke.delete'
   }
 
   // The chord control: brackets step round the ring, shifted digits name a chord of the key.

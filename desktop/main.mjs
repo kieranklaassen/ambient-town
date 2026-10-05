@@ -281,7 +281,11 @@ function allowPermissions() {
     (_contents, permission, origin, details) => permits(permission, details) && fromApp(`${origin}/`),
   )
   defaultSession.setPermissionRequestHandler((contents, permission, grant, details) => {
-    if (!permits(permission, details) || !fromApp(contents.getURL())) {
+    // Judged by the frame that asks, as the check above is: a frame from somewhere
+    // else is not the app, whatever the window around it shows.
+    const asking = details?.requestingUrl || contents.getURL()
+    // With a stroke added, so the app's address said as an origin, without one, is the app's too.
+    if (!permits(permission, details) || !fromApp(`${asking}/`)) {
       grant(false)
       return
     }
