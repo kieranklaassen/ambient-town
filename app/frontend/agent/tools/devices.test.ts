@@ -1749,4 +1749,44 @@ describe('a device the engine cannot make', () => {
     )
     expect((await ok(host, 'get_channel', { channel: 'instrument' })).effects.map((effect: Result) => effect.deviceId)).toEqual(['chorus'])
   })
+
+  /** The person's own edit of the chain, landing while the engine is making what the tool wrote. */
+  function editedWhileMade(engine: LiveEngine, edit: () => void) {
+    const rendered = engine.whenRendered.bind(engine)
+    const apply = engine.arbiter.apply.bind(engine.arbiter)
+    let written = false
+    vi.spyOn(engine.arbiter, 'apply').mockImplementation((...args) => {
+      written = true
+      return apply(...args)
+    })
+    vi.spyOn(engine, 'whenRendered').mockImplementation(() => {
+      const now = written
+      written = false
+      if (now) edit()
+      return rendered()
+    })
+  }
+
+  const scored = (engine: LiveEngine) => findTrack(engine.arbiter.score, SYNTH_TRACK)!.strip.inserts
+
+  it('is not said of an effect that loaded while another was taken off the chain', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'chorus' })
+    const [chorus] = scored(engine)
+    editedWhileMade(engine, () => engine.document.apply({ type: 'device.remove', id: chorus.id }, { author: LOCAL_AUTHOR }))
+    // The chain is as long after as before: the one that was added is in it all the same.
+    const on = await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo' })
+    expect(deviceIds(on)).toEqual(['tape-echo'])
+  })
+
+  it('is not said of a swap that loaded while an effect in front of it was taken off', async () => {
+    const { host, engine } = await audioHost()
+    await fill(host, { channel: 'instrument' }, 'chorus', 'stereo-widener')
+    const [chorus] = scored(engine)
+    editedWhileMade(engine, () => engine.document.apply({ type: 'device.remove', id: chorus.id }, { author: LOCAL_AUTHOR }))
+    // The new effect stands one place further to the front than the one it was swapped for.
+    const swapped = await ok(host, 'replace_effect', { channel: 'instrument', index: 1, deviceId: 'tape-echo' })
+    expect(swapped.replaced).toBe('stereo-widener')
+    expect(deviceIds(swapped)).toEqual(['tape-echo'])
+  })
 })

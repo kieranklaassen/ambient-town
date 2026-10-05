@@ -534,8 +534,10 @@ export const deviceTools: AgentTool[] = [
       }
       const after = await describeChannel(host, resolved)
       if (written !== null && !findDevice(engine.arbiter.score, written.id)) fail(goneWhileMade(effect.deviceId))
-      // The engine only logs a device it could not make; a chain that did not grow says so.
-      if (after.effects.length <= count) {
+      // The engine only logs a device it could not make. One written in the arrangement is asked for by its
+      // id, since another effect may have come or gone while it was made; a chain of the graph's own that
+      // did not grow says so.
+      if (written !== null ? !engine.deviceInGraph(written.id) : after.effects.length <= count) {
         fail(
           owner !== null
             ? `"${effect.deviceId}" could not be loaded here, so it makes no sound. It is written in the arrangement all the same: undo takes it out.`
@@ -716,8 +718,10 @@ export const deviceTools: AgentTool[] = [
       }
       const after = await describeChannel(host, resolved)
       if (written !== null && !findDevice(engine.arbiter.score, written.id)) fail(goneWhileMade(effect.deviceId))
-      // The engine only logs a device it could not make; a place that does not hold it says so.
-      if (after.effects[args.index]?.deviceId !== effect.deviceId) {
+      // The engine only logs a device it could not make. One written in the arrangement is asked for by its
+      // id, since its place is another once an effect in front of it has come or gone; on a chain of the
+      // graph's own, a place that does not hold it says so.
+      if (written !== null ? !engine.deviceInGraph(written.id) : after.effects[args.index]?.deviceId !== effect.deviceId) {
         fail(
           id !== undefined
             ? `"${effect.deviceId}" could not be loaded here, so it makes no sound. It is written in the arrangement all the same: undo brings "${old.id}" back.`
