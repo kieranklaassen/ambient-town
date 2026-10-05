@@ -2996,16 +2996,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           setSettingsOpen(false)
           return
         }
+        // The sheet of keys opens over the performance and the export panel, so it is the first of the three to go.
+        if (shortcutsOpen) {
+          setShortcutsOpen(false)
+          return
+        }
         if (performanceOpen) {
           setPerformanceOpen(false)
           return
         }
         if (exportOpen) {
           setExportOpen(false)
-          return
-        }
-        if (shortcutsOpen) {
-          setShortcutsOpen(false)
           return
         }
         if (menuOpen) {
