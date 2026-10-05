@@ -204,6 +204,36 @@ describe('CommandPalette', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the light on its row when the list is made again under it, so Enter does the row that was lit', () => {
+    const run = vi.fn()
+    const merge = (into: string): PaletteCommand => ({
+      id: `mix.merge.1.${into}`,
+      title: `Merge Rain into ${into}`,
+      group: 'Mix',
+      run: () => run(`merge into ${into}`),
+    })
+    const split: PaletteCommand = { id: 'mix.split.2', title: 'Split Sea off Wind', group: 'Mix', run: () => run('split') }
+    const { rerender, onClose } = open([merge('Sea'), merge('Wind')], [])
+    press('ArrowDown')
+    expect(lit().map(titleOf)).toEqual(['Merge Rain into Wind'])
+    // An agent merges Sea into Wind while Find is open: one row goes, the lit one moves up, another comes under it.
+    rerender(<CommandPalette open onClose={onClose} commands={[merge('Wind'), split]} places={[]} />)
+    expect(lit().map(titleOf)).toEqual(['Merge Rain into Wind'])
+    // The arrows go on from where the row now is.
+    press('ArrowDown')
+    expect(lit().map(titleOf)).toEqual(['Split Sea off Wind'])
+    press('ArrowUp')
+    press('Enter')
+    expect(run.mock.calls).toEqual([['merge into Wind']])
+
+    // A lit row that is no longer there leaves the light at its place in the list.
+    cleanup()
+    const again = open([merge('Sea'), merge('Wind')], [])
+    press('ArrowDown')
+    again.rerender(<CommandPalette open onClose={again.onClose} commands={[merge('Sea'), split]} places={[]} />)
+    expect(lit().map(titleOf)).toEqual(['Split Sea off Wind'])
+  })
+
   it('does nothing on an Enter that is still held from the press that opened the list, and one command for one held on it', () => {
     const run = vi.fn()
     const { onClose } = open(commands(run))
