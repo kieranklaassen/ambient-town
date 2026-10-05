@@ -615,6 +615,24 @@ describe('resolveShortcutAction', () => {
     )
   })
 
+  it('puts a knob back to its default on Delete while the keys are on it, as Live does, and leaves the stroke', () => {
+    for (const key of ['Delete', 'Backspace']) {
+      expect(resolveShortcutAction(event({ key, code: key, onSlider: true }))).toBe('control.reset')
+      // Whatever is selected on the field: the key is the knob's.
+      expect(resolveShortcutAction(event({ key, code: key, onSlider: true, strokeSelected: true }))).toBe('control.reset')
+      expect(resolveShortcutAction(event({ key, code: key, onSlider: true, markerSelected: true }))).toBe('control.reset')
+      // One press, one way back; and a modifier makes it another key.
+      expect(resolveShortcutAction(event({ key, code: key, onSlider: true, repeat: true }))).toBeNull()
+      expect(resolveShortcutAction(event({ key, code: key, onSlider: true, shiftKey: true }))).toBeNull()
+      expect(resolveShortcutAction(event({ key, code: key, onSlider: true, metaKey: true }))).toBeNull()
+      expect(resolveShortcutAction(event({ key, code: key, onSlider: true, overlayOpen: true }))).toBeNull()
+      expect(resolveShortcutAction(event({ key, code: key, onSlider: false }))).toBe('stroke.delete')
+    }
+    expect(shortcutKeys('control.reset')).toBe('Delete')
+    expect(shouldPreventDefault('control.reset')).toBe(false)
+    expect(SHORTCUT_HELP.find((help) => help.keys === 'Delete, on a knob or fader')?.own).toBeUndefined()
+  })
+
   it('swaps the chord that plays with the brackets and the shifted digits', () => {
     expect(resolveShortcutAction(event({ key: '[', code: 'BracketLeft' }))).toBe('chord.nudgeDown')
     expect(resolveShortcutAction(event({ key: ']', code: 'BracketRight' }))).toBe('chord.nudgeUp')

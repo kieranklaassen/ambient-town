@@ -93,6 +93,8 @@ export const NOT_COMMANDS = [
   'keyboard.octaveUp',
   // It needs a marker selected, and the list cannot select one.
   'marker.rename',
+  // It is about the knob the keys are on, and the list has the keys while it is open.
+  'control.reset',
   // Live's two mode keys: the paint and automate tools are in the list as themselves.
   'tool.drawMode',
   'tool.automationMode',
