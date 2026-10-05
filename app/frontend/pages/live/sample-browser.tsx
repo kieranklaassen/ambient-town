@@ -12,6 +12,7 @@ import { RestRow, useDrawAhead, useDrawnRows } from './staged-rows'
 import { usePickPrefs } from './use-pick-prefs'
 import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
 import { warmTarget } from './warm-intent'
+import { emptyRemoteTab, soundRefusedLine, switchedOffInfo, switchedOffLine } from './station-words'
 import type { SoundKind } from '@kieranklaassen/live-mix'
 import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
 import { SOUND_KIND_LABELS, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
@@ -170,6 +171,13 @@ export interface GenerateControls {
 }
 
 interface SampleBrowserProps extends PreviewModeProps {
+  /**
+   * Set while this station is a remote: the lists are what the main station can play and the piece's
+   * own sounds, so nothing is made, uploaded or opened from here, and an empty tab says the piece has
+   * no such sound. `main` names the main station, null until it is known; `library` is whether that
+   * station can play the account's Library.
+   */
+  remote?: { main: string | null; library: boolean } | null
   samples: SampleItem[]
   /** The sounds that ship with the app; none hides the Factory tab. */
   factorySamples?: readonly FactorySampleItem[]
@@ -177,8 +185,8 @@ interface SampleBrowserProps extends PreviewModeProps {
   soundPacks?: readonly FactoryPack[]
   /** Fetches the packs' sounds, for a list that opens before they have arrived. Left out, the page's own fetch. */
   onFetchSoundPacks?: () => Promise<unknown>
-  /** The sounds made in the app (by the agent); leaving it out hides the Made tab. */
-  madeSamples?: readonly FactorySampleItem[]
+  /** The sounds made in the app (by the agent); leaving it out hides the Made tab. On a remote one of the piece has no kind or length until the main station has said what it looks like. */
+  madeSamples?: readonly (SampleItem & Partial<Pick<FactorySampleItem, 'kind' | 'durationSec' | 'description' | 'pack'>>)[]
   /** Left out, nothing is generated from the pane. */
   generate?: GenerateControls
   /** The Make row of the Made tab, where the sounds it makes are kept. The preset and chain lists are given theirs. */
@@ -192,8 +200,8 @@ interface SampleBrowserProps extends PreviewModeProps {
   /** The list and tab shown, when the page holds them (the agent can show the person a tab); the pane holds its own otherwise. */
   view?: BrowserView
   onViewChange?: (view: BrowserView) => void
-  /** Recordings of the live input, newest last; left out, there is no Takes tab. */
-  takes?: readonly TakeSampleItem[]
+  /** Recordings of the live input, newest last; left out, there is no Takes tab. On a remote the length of one of the piece is not known at first. */
+  takes?: readonly (SampleItem & { durationSec?: number })[]
   /** Takes on the field, or that a made sound is made from: those stay until that is gone. */
   takesInUse?: ReadonlySet<number>
   onDeleteTake?: (take: SampleItem) => void
@@ -294,7 +302,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ remote = null, samples, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -326,6 +334,8 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   const takeById = useMemo(() => new Map((takes ?? NO_TAKES).map((take) => [take.id, take])), [takes])
   // Factory and made sounds are rendered when first used: until then their kind and length come from the recipe.
   const describedById = useMemo(() => new Map([...factorySamples, ...(madeSamples ?? [])].map((sample) => [sample.id, sample])), [factorySamples, madeSamples])
+  // On a remote an empty tab is the piece's: it says so, and a Library the main station cannot play says that.
+  const emptyOnRemote = !remote ? null : tab === 'made' || tab === 'local' || tab === 'takes' ? emptyRemoteTab(tab, remote.main) : tab === 'library' && !remote.library ? { text: soundRefusedLine('library', remote.main), heading: 'Empty list', info: switchedOffInfo('sounds', remote.main) } : null
   // The chip clicked last. Until one is, All is on: "In this piece" would close the list round the brush at the first stroke.
   const [chosen, setChosen] = useState<ListScope | null>(null)
   const [kind, setKind] = useState<SoundKind | null>(null)
@@ -604,8 +614,13 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           <button type="button" role="tab" aria-selected={tab === 'takes'} onClick={() => setTab('takes')} className={`${tabClass(tab === 'takes')} border-r-0`} data-testid="browser-tab-takes" title="What you recorded from the live input" {...infoProps('Takes', `${TAB_INFO.takes}${takes.length > 0 ? ' The number counts them.' : ''}`)}>Takes{takes.length > 0 ? ` ${takes.length}` : ''}</button>
         )}
       </div>
-      {tab === 'made' && make}
-      {tab === 'factory' || tab === 'made' ? (
+      {tab === 'made' && !remote && make}
+      {remote ? (
+        // The rows that make, upload and open a sound are the main station's to work: one line says so in their place. Takes had none.
+        tab === 'takes' ? null : (
+          <p className="shrink-0 border-b border-al-border px-1.5 py-0.5 text-[10px] leading-4 text-al-muted" data-testid="sounds-on-main" {...infoProps('Sounds', switchedOffInfo('sounds', remote.main))}>{switchedOffLine('sounds', remote.main)}</p>
+        )
+      ) : tab === 'factory' || tab === 'made' ? (
         generate && (
           <div className="al-browser__group-end shrink-0 border-b border-al-border" data-testid="generate" {...infoProps('Generate', 'Makes a new sound in the key of the piece: press a kind. Each press draws a new seed, so each is another sound; it is kept under Made and becomes the brush.')}>
             <div className="al-bar flex h-5">
@@ -664,7 +679,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       )}
       <div ref={list} {...listKeys.props} onClickCapture={(event) => { listKeys.props.onClickCapture(); doublePress.props.onClickCapture(event) }} onDoubleClickCapture={doublePress.props.onDoubleClickCapture} aria-label={`The samples: up and down pick, Space plays and stops${onLayAcross ? ', Return lays the picked one across the piece' : ''}`} className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', `The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space plays and stops it${onLayAcross ? ', Return lays it across the whole piece on the first free rows, or nothing when none are free' : ''}.`)}>
         {visible.length === 0 ? (
-          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : tab === 'factory' && packsWaiting ? 'The sounds of this pack have not arrived yet: they are fetched once the page is up. The line under the Pack bar says how that stands.' : EMPTY_LIST_INFO[tab]) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (tab === 'made' ? emptyMadeHint(madeWays) : tab === 'factory' && packsWaiting ? 'Not here yet.' : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
+          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? (emptyOnRemote ? infoProps(emptyOnRemote.heading, emptyOnRemote.info) : infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : tab === 'factory' && packsWaiting ? 'The sounds of this pack have not arrived yet: they are fetched once the page is up. The line under the Pack bar says how that stands.' : EMPTY_LIST_INFO[tab])) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (emptyOnRemote ? emptyOnRemote.text : tab === 'made' ? emptyMadeHint(madeWays) : tab === 'factory' && packsWaiting ? 'Not here yet.' : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
         ) : (
           <div data-testid="sample-list">
             {sections ? sections.map(({ group, open, reached, rows }) => {

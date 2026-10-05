@@ -112,6 +112,11 @@ interface UseLiveRecordingOptions {
   ensureSound: (sampleId: number, name: string, url: string) => void
   /** A take has been recorded and decoded: list it, keep it, show its waveform. */
   onTake: (summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) => void
+  /**
+   * Whether this station is a remote, read as a layer lands. The piece on a remote's field is the
+   * main station's, which cannot play a take of this browser: the take is kept and no stroke is laid.
+   */
+  remote?: () => boolean
 }
 
 /**
@@ -274,6 +279,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
           kept,
           loaded,
         )
+        // Control mode was chosen while the layer was on its way: the take is on the list, and the field is not this station's to lay it on.
+        if (optionsRef.current.remote?.()) {
+          bridge?.stop()
+          return
+        }
         ensureSound(sampleId, name, takeUrl(sampleId))
         const region = createSampleRegion({
           sampleId,
@@ -297,6 +307,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
             layer.durationSec,
             takePlace(region, arrangement.snapshot.depth),
           )
+        }
+        // The stand-in took a moment, and Control mode may have been chosen in it.
+        if (optionsRef.current.remote?.()) {
+          bridge?.stop()
+          return
         }
         // One step: the new layer on the field, and the ones under it a little further off.
         const fade = layerFadeOps(arrangement, layersRef.current, optionsRef.current.layerFadeDb())

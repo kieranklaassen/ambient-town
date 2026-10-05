@@ -15,7 +15,9 @@ import {
   type ChordSetup,
 } from '@/audio/chords'
 import type { ScaleLock } from '@/audio/play-tools'
+import type { ChordsPart } from '@/station/status'
 import type { ChordTools } from './chords-panel'
+import { createValueStore, useValue, type ReadableValue } from './value-store'
 
 export interface UseChordsOptions {
   /** The chord loop and its key, as the arrangement holds them. */
@@ -38,7 +40,24 @@ export interface UseChordsOptions {
   noteOff: (note: number) => void
   timer?: ChordTimer
   random?: () => number
+  /** While this station is a remote: the main station's chord player. */
+  main?: ChordsMain | null
 }
+
+/**
+ * The chord player of the main station, as a remote has it: what it says of
+ * itself, and how Play and Hold are sent to it. `send` answers false where
+ * the press is this station's own after all, and it is done here.
+ */
+export interface ChordsMain {
+  part: ReadableValue<ChordsPart | null>
+  send: (change: { playing?: boolean; hold?: number | null }) => boolean
+}
+
+/** What a station that plays reads in place of a main station's chords. */
+const NO_MAIN = createValueStore<ChordsPart | null>(null)
+/** Before the main station has said anything of its chords. */
+const SILENT: ChordsPart = { playing: false, step: -1, hold: null }
 
 export interface Chords {
   /** What the Chords panel shows and calls. */
@@ -76,8 +95,13 @@ export function useChords(options: UseChordsOptions): Chords {
   const [playing, setPlaying] = useState(false)
   const [step, setStep] = useState(-1)
   const [round, setRound] = useState(-1)
-  const [hold, setHold] = useState<number | null>(null)
+  const [ownHold, setHold] = useState<number | null>(null)
   const [picked, setPicked] = useState<number | null>(null)
+  // On a remote the player is the main station's: Play, the chord that sounds and Hold are shown as it says them.
+  const main = options.main ?? null
+  const mainPart = useValue(main?.part ?? NO_MAIN)
+  const said = main ? (mainPart ?? SILENT) : null
+  const hold = said ? said.hold : ownHold
   const drifting = setup.drift === true
   const drift = useMemo(() => chordDrift(setup, scale, seed), [setup, scale, seed])
 
@@ -134,7 +158,8 @@ export function useChords(options: UseChordsOptions): Chords {
 
   // Edits go to the chord the loop stays on, else the one that was clicked,
   // else the one that sounds.
-  const target = hold ?? picked ?? Math.max(0, step)
+  const shownStep = said ? said.step : playing ? (hold ?? step) : -1
+  const target = hold ?? picked ?? Math.max(0, said ? said.step : step)
   const change = (next: ChordSetup, label: string) => {
     if (sameChords(next, sounding)) return
     if (next.drift) {
@@ -152,19 +177,24 @@ export function useChords(options: UseChordsOptions): Chords {
   const tools: ChordTools = {
     setup: sounding,
     scale,
-    playing,
-    step: playing ? (hold ?? step) : -1,
+    playing: said ? said.playing : playing,
+    step: shownStep,
     hold,
     target,
     drift: drifting,
     progress: () => player.progress,
     onPlayingChange: (on) => {
+      if (main?.send({ playing: on })) return
       if (on && !options.canPlay()) return
       if (on) player.start()
       else player.stop()
       setPlaying(on)
     },
     onHoldChange: (on) => {
+      if (main?.send({ hold: on ? target : null })) {
+        setPicked(null)
+        return
+      }
       if (on) latest.current.frozen = Math.max(0, round)
       setHold(on ? target : null)
       setPicked(null)
@@ -177,6 +207,7 @@ export function useChords(options: UseChordsOptions): Chords {
     },
     onPick: (slot) => {
       // While the loop stays on a chord the four places are pads: a click moves it there.
+      if (hold !== null && main?.send({ hold: slot })) return
       if (hold !== null) setHold(slot)
       else setPicked(picked === slot ? null : slot)
     },

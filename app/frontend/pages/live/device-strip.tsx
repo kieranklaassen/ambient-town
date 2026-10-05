@@ -102,6 +102,12 @@ export interface ActiveSound {
 
 interface DeviceStripProps {
   enabled: boolean
+  /**
+   * Whether the keys, a MIDI keyboard and the chords have an instrument to play. Left out, as
+   * `enabled`: there is one once audio has started. A remote has no audio of its own and plays the
+   * main station's instrument, so the page sets it there.
+   */
+  playable?: boolean
   /** Null until audio has started. */
   live: LiveEngine | null
   settings: ReverbSettings
@@ -285,6 +291,7 @@ function SoundChain({
 
 export default function DeviceStrip({
   enabled,
+  playable = enabled,
   live,
   settings,
   onChange,
@@ -634,7 +641,7 @@ export default function DeviceStrip({
               data-testid="device-keyboard"
             >
               <Keyboard
-                enabled={enabled}
+                enabled={playable}
                 onNoteOn={onNoteOn}
                 onNoteOff={onNoteOff}
                 compact
@@ -651,7 +658,7 @@ export default function DeviceStrip({
               data-testid="device-midi"
             >
               <MidiControls
-                enabled={enabled}
+                enabled={playable}
                 surface={surface}
                 onNoteOn={onMidiNoteOn}
                 onNoteOff={onMidiNoteOff}
@@ -686,7 +693,7 @@ export default function DeviceStrip({
                 <PlayToolsBar {...play} />
               </DeviceFrame>
               <Flow kind="notes" />
-              <ChordsPanel enabled={enabled} {...chords} />
+              <ChordsPanel enabled={playable} {...chords} />
               <Flow kind="notes" />
               <InstrumentRack
                 live={live}

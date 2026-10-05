@@ -195,6 +195,7 @@ function Strip({
   rows = DEFAULT_DEVICE_ROWS,
   onInstrumentChange = () => {},
   enabled = live !== null,
+  playable,
   notes = [],
   clock = { now: 0, tick: () => {} },
   edits = [],
@@ -253,6 +254,8 @@ function Strip({
   rows?: number
   onInstrumentChange?: (id: string) => void
   enabled?: boolean
+  /** The notes have an instrument to play though this page has no audio: a remote, which plays the main station's. */
+  playable?: boolean
   /** Collects what reaches the instrument, as the page's router sends it. */
   notes?: string[]
   /** The chord player's clock, in seconds, and its timer: a test moves the one and calls the other. */
@@ -327,6 +330,7 @@ function Strip({
       <DeviceStrip
         midiMap={midiMap}
         enabled={enabled}
+        playable={playable}
         live={live}
         onSoundNeeded={(needed) => {
           // The page's wiring: the arrangement gives the sound its track.
@@ -1031,6 +1035,22 @@ describe('DeviceStrip before audio starts', () => {
       expect(undescribedControls(container)).toEqual([])
     },
   )
+})
+
+describe('DeviceStrip where the instrument is another station\'s', () => {
+  it('plays the keys and the chords with no audio of its own, and leaves the rest locked', () => {
+    const notes: string[] = []
+    render(<Strip playable notes={notes} />)
+    fireEvent.keyDown(window, { key: 'k' })
+    fireEvent.keyUp(window, { key: 'k' })
+    expect(notes).toEqual(['on 60', 'off 60'])
+    // A key on screen is pressed with the pointer too, and the chords can be set playing.
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'k' }).disabled).toBe(false)
+    expect(screen.getByTestId<HTMLButtonElement>('chords-play').disabled).toBe(false)
+    // The instrument is not this page's to pick: its block stays locked, as before audio starts.
+    const block = within(screen.getByTestId('device-instrument'))
+    expect(block.getAllByRole('button').every((button) => (button as HTMLButtonElement).disabled)).toBe(true)
+  })
 })
 
 describe('Playing tools on the keyboard', () => {

@@ -206,6 +206,27 @@ export interface MoveOptions {
   morphBars?: number
 }
 
+/** Where the main station's performance stands, as it says it to its remotes (`PerformPart` in `station/status.ts`): the set itself is in the piece. */
+export type MainPerformance = Omit<PerformSnapshot, 'set'> & { clock: PerformClock }
+
+/**
+ * The main station, to the rig of a station in control mode. A remote makes
+ * no sound, so the performance is the one on the main station: the rig shows
+ * what that station says of it and sends its moves there, each as the call of
+ * its tool (`agent/tools/perform.ts`).
+ */
+export interface RigMain {
+  /** Where the performance stands on the main station; null until it has said. */
+  part: ReadableValue<MainPerformance | null>
+  /**
+   * Sends a move. False when the move is not the main station's to make (the
+   * page stops what sounds as another piece takes its field): the rig then
+   * makes it on itself. `latest` names a run of calls of which only the last
+   * has to arrive: a dial being turned.
+   */
+  send: (tool: string, args: Record<string, unknown>, latest?: string) => boolean
+}
+
 const NO_CLOCK: PerformClock = { queuedInBeats: null, followInBeats: null }
 
 function clamp(value: number, min: number, max: number): number {
@@ -215,6 +236,14 @@ function clamp(value: number, min: number, max: number): number {
 function sameRecord(a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): boolean {
   const keys = Object.keys(a)
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
+}
+
+/** What a move asks of its line and its morph, as the arguments of the tool that makes it on the main station. */
+function movedBy(options: MoveOptions): Record<string, unknown> {
+  return {
+    ...(options.quantize === 'none' ? { now: true } : {}),
+    ...(options.morphBars === undefined ? {} : { morphBars: options.morphBars }),
+  }
 }
 
 export class PerformRig {
@@ -234,6 +263,9 @@ export class PerformRig {
   private readonly eventListeners = new Set<(event: PerformEvent) => void>()
   private readonly clockStore = createValueStore<PerformClock>(NO_CLOCK)
   private tempoCache: { bpm: number; map: TempoMap } | null = null
+  // The main station, while this rig is a remote's.
+  private main: RigMain | null = null
+  private stopMain: (() => void) | null = null
 
   constructor(set: PerformSet, options: PerformRigOptions) {
     this.options = options
@@ -330,12 +362,29 @@ export class PerformRig {
     this.performer?.refresh()
   }
 
+  // The main station ----------------------------------------------------------------
+
+  /**
+   * The station is a remote of this main station, or with null plays again.
+   * While it has one the rig shows that station's performance and sends its
+   * moves there; what stood here before stands again after.
+   */
+  setMain(main: RigMain | null): void {
+    if (main === this.main) return
+    this.stopMain?.()
+    this.main = main
+    this.stopMain = main ? main.part.subscribe(() => this.changed()) : null
+    this.changed()
+  }
+
   // Reading it --------------------------------------------------------------------
 
   get snapshot(): PerformSnapshot {
     if (this.snapshotValue) return this.snapshotValue
     const previous = this.lastSnapshot
-    const state = this.performer?.state
+    // On a remote: what the main station says, and the piece as composed until it has.
+    const said = this.main ? (this.main.part.get() ?? this.composed()) : null
+    const state = said ?? this.performer?.state
     const rides = state ? state.rides : this.idleRides
     const queuedRides = state ? state.queuedRides : {}
     const dials = state ? state.dials : this.idleDials
@@ -349,11 +398,12 @@ export class PerformRig {
         previous && sameRecord(previous.queuedRides, queuedRides) ? previous.queuedRides : { ...queuedRides },
       dials: previous && sameRecord(previous.dials, dials) ? previous.dials : { ...dials },
       following: state ? state.following : this.idleFollowing,
-      performing:
-        scene !== null ||
-        Object.values(rides).some((ride) => ride !== 1) ||
-        this.playable.dials.some((dial) => (dials[dial.id] ?? dial.value) !== dial.value),
-      live: this.performer !== null,
+      performing: said
+        ? said.performing
+        : scene !== null ||
+          Object.values(rides).some((ride) => ride !== 1) ||
+          this.playable.dials.some((dial) => (dials[dial.id] ?? dial.value) !== dial.value),
+      live: said ? said.live : this.performer !== null,
     }
     this.snapshotValue = next
     this.lastSnapshot = next
@@ -393,6 +443,10 @@ export class PerformRig {
 
   /** Go to a scene on the next line. False for a scene the set does not have. */
   go(scene: string, options: MoveOptions = {}): boolean {
+    if (this.main) {
+      if (!this.playable.scenes.some((candidate) => candidate.id === scene)) return false
+      if (this.main.send('go_to_scene', { scene, ...movedBy(options) })) return true
+    }
     if (this.performer) return this.performer.go(scene, options)
     const found = this.playable.scenes.find((candidate) => candidate.id === scene)
     if (!found) return false
@@ -410,11 +464,19 @@ export class PerformRig {
 
   /** Calls off the scene that waits. */
   cancel(): void {
+    if (this.main?.send('go_to_scene', { cancel: true })) return
     this.performer?.cancel()
   }
 
   /** One track in, out or between, on the next line. */
   ride(track: string, value: number, options: MoveOptions = {}): void {
+    if (this.main) {
+      const sampleId = trackSound(track)
+      // The tool names a painted sound by its id, and the keys' channel by a word of its own.
+      const sound = track === KEYS_TRACK ? { keys: true } : sampleId === null ? null : { soundId: sampleId }
+      const level = clamp(value, 0, MAX_RIDE) * 100
+      if (sound && this.main.send('set_sound_in', { ...sound, level, ...(options.quantize === 'none' ? { now: true } : {}) })) return
+    }
     if (this.performer) {
       this.performer.ride(track, value, options)
       return
@@ -432,6 +494,10 @@ export class PerformRig {
 
   /** Put a dial somewhere between 0 and 1. False for a dial the set does not have. */
   dial(id: string, value: number, options: { seconds?: number } = {}): boolean {
+    if (this.main) {
+      if (!this.playable.dials.some((dial) => dial.id === id)) return false
+      if (this.main.send('set_dial', { dial: id, value: clamp(value, 0, 1) * 100 }, `dial ${id}`)) return true
+    }
     if (this.performer) return this.performer.dial(id, value, options)
     if (!this.playable.dials.some((dial) => dial.id === id)) return false
     const next = clamp(value, 0, 1)
@@ -447,6 +513,8 @@ export class PerformRig {
    * set has no such cue, or its sample is not loaded.
    */
   cue(id: string, options: { quantize?: LaunchQuantize } = {}): number | null {
+    // On a remote it sounds on the main station, whose clock the time would be on: there is none to answer here.
+    if (this.main?.send('play_cue', { cue: id })) return null
     return this.performer?.cue(id, options) ?? null
   }
 
@@ -455,6 +523,7 @@ export class PerformRig {
    * the hand in focus mode. It lands on the cue grid as the set's cues do.
    */
   fire(sampleId: number, options: { quantize?: LaunchQuantize } = {}): number | null {
+    if (this.main?.send('play_cue', { soundId: sampleId })) return null
     return (
       this.performer?.play({ id: `sound-${sampleId}`, name: '', sample: String(sampleId) }, options) ?? null
     )
@@ -466,16 +535,20 @@ export class PerformRig {
    * the set.
    */
   capture(init: { id: string; name: string }): PerformScene {
-    if (this.performer) return this.performer.capture({ ...init, tracks: this.tracks })
+    // On a remote: what sounds on the main station, as far as that station has said it.
+    const said = this.main ? (this.main.part.get() ?? this.composed()) : null
+    if (!said && this.performer) return this.performer.capture({ ...init, tracks: this.tracks })
+    const standing = said ? said.rides : this.idleRides
     const rides: Record<string, number> = {}
-    for (const track of [...new Set([...this.tracks, ...Object.keys(this.idleRides)])].sort()) {
-      rides[track] = this.idleRides[track] ?? 1
+    for (const track of [...new Set([...this.tracks, ...Object.keys(standing)])].sort()) {
+      rides[track] = standing[track] ?? 1
     }
-    return { id: init.id, name: init.name, rides, dials: { ...this.idleDials } }
+    return { id: init.id, name: init.name, rides, dials: { ...(said ? said.dials : this.idleDials) } }
   }
 
   /** The piece as composed: every sound as the mix has it, every dial at rest, no scene in play. */
   reset(seconds?: number): void {
+    if (this.main?.send('reset_performance', {})) return
     if (this.performer) {
       this.performer.reset(seconds)
       return
@@ -500,6 +573,7 @@ export class PerformRig {
   }
 
   dispose(): void {
+    this.setMain(null)
     this.detach()
     this.listeners.clear()
     this.eventListeners.clear()
@@ -513,7 +587,31 @@ export class PerformRig {
     return this.tempoCache.map
   }
 
+  /** The performance of a piece as composed: what a remote shows until the main station has said where its own stands. */
+  private composed(): MainPerformance {
+    const dials: Record<string, number> = {}
+    for (const dial of this.playable.dials) dials[dial.id] = dial.value
+    return {
+      scene: null,
+      queued: null,
+      rides: {},
+      queuedRides: {},
+      dials,
+      following: this.stored.follow,
+      performing: false,
+      live: false,
+      clock: NO_CLOCK,
+    }
+  }
+
   private tick(): void {
+    if (this.main) {
+      // The beats until what waits lands are counted where it sounds.
+      const said = this.main.part.get()?.clock ?? NO_CLOCK
+      const now = this.clockStore.get()
+      if (now.queuedInBeats !== said.queuedInBeats || now.followInBeats !== said.followInBeats) this.clockStore.set(said)
+      return
+    }
     const performer = this.performer
     if (!performer) return
     const state = performer.state

@@ -263,6 +263,16 @@ import { remoteDot } from './station-words'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
+import { plainStroke } from './remote-sounds'
+import {
+  useRemoteBrush,
+  useRemoteHand,
+  useRemotePresses,
+  useRemoteSounds,
+  useRemoteTransport,
+  useSeenStation,
+  useTempoArrived,
+} from './use-remote-presses'
 import { useTape } from './use-tape'
 import { useLink } from './use-link'
 import { useFactory } from './use-factory'
@@ -454,6 +464,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     saveNow,
     drawnAtOpen,
   } = useArrangement(browserStorage(), stationSwitches.arrangement)
+  // What is pressed on a remote and is no edit of the piece is the main station's to do: the handlers
+  // below ask this first, and do it here where the station plays (`use-remote-presses.ts`).
+  const remotePresses = useRemotePresses({ follows: stationSwitches.arrangement.follows, say: stationSay.say, arrangement })
   // The workstation's own knobs and faders are the arrangement's: turned, they are saved and undone with it.
   const controlsRef = useRef(controls)
   controlsRef.current = controls
@@ -599,6 +612,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   )
   const factoryItems = generate.factoryItems
   const bankItems = generate.bankItems
+  // On a remote the sounds are what the main station can play, in place of this page's own lists. Null where the station plays.
+  const remoteSounds = useRemoteSounds({ presses: remotePresses, say: stationSay.say, arrangement, factory: factoryItems, library: samples })
   // An agent that is not in the app at all comes in over the local bridge.
   const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
   // Where the sound goes out and the buffer its device is asked for: this machine's, not the piece's.
@@ -640,6 +655,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [localSamples, setLocalSamples] = useState<SampleItem[]>([])
   const [localFolderName, setLocalFolderName] = useState<string | null>(null)
   const [sampleInfo, setSampleInfo] = useState<ReadonlyMap<number, SampleInfo>>(new Map())
+  // What is drawn of each sound. On a remote nothing is decoded here: it is what the main station says its sounds look like.
+  const shownInfo = remoteSounds ? remoteSounds.looks : sampleInfo
   // Why each sound that could not be read has no audio: its row in the browser says so.
   const [sampleFaults, setSampleFaults] = useState<SampleFaults>(NO_FAULTS)
   // Focus mode: the field alone, with the hand under it. On where the screen is touched, until it is switched by hand.
@@ -653,7 +670,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // What the pointer is over on the field, for the toolbar's hint line.
   const [strokeHover, setStrokeHover] = useState<StrokeHover | null>(null)
   // Every sound there is to paint with, by id, as it is listed now.
-  const library = useMemo(
+  const ownLibrary = useMemo(
     () =>
       new Map(
         [...factoryItems, ...madeSamples, ...samples, ...localSamples, ...takes.takes].map((sample) => [
@@ -663,6 +680,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       ),
     [factoryItems, madeSamples, samples, localSamples, takes.takes],
   )
+  // On a remote, the sounds a remote lists: there a number of this browser's own made sounds, takes and files names another sound, one of the piece.
+  const library: ReadonlyMap<number, SampleItem> = useMemo(
+    () => (remoteSounds ? new Map(remoteSounds.listed.map((sample) => [sample.id, sample])) : ownLibrary),
+    [remoteSounds, ownLibrary],
+  )
   const [brushPick, setBrushSample] = useState<SampleItem | null>(null)
   // The brush as its sound is now: one that was made again in another key goes by its new name.
   const brushSample = useMemo(
@@ -670,12 +692,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [brushPick, library],
   )
   const [brushRows, setBrushRows] = useState(DEFAULT_STROKE_ROWS)
+  // A brush the other side does not have is put down as the station enters control mode, and as it leaves.
+  useRemoteBrush(remoteSounds, (stays) => setBrushSample((brush) => (brush && !stays(brush.id) ? null : brush)))
   // The hand: five sounds to draw with in focus mode, dealt by lot from the
   // sounds the page makes itself and has ready: the bank's and the made ones.
   // Every other sound is listed with no kind: it is never dealt, and stays in
   // a slot an agent put it in. The packs' sounds are among those, since one
   // is rendered only when it is asked for and a deal should play at once.
-  const handSounds: readonly HandSound[] = useMemo(
+  const ownHandSounds: readonly HandSound[] = useMemo(
     () => [
       ...[...bankItems, ...madeSamples].map(({ id, name, url, kind, durationSec, description }) => ({
         id,
@@ -691,11 +715,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     ],
     [bankItems, factoryItems, madeSamples, samples, localSamples, takes.takes],
   )
-  const [hand] = useState(() => {
+  // On a remote the hand is dealt from what the main station can play.
+  const handSounds = remoteSounds?.hand ?? ownHandSounds
+  const [ownHand] = useState(() => {
     const dealt = new Hand(browserStorage())
     dealt.setSounds(handSounds)
     return dealt
   })
+  // On a remote the hand is one of that stay: the station's own with the slots the main station cannot play
+  // dealt again. The station's own is kept as it is, and is the hand again when it plays.
+  const hand = useRemoteHand(ownHand, remoteSounds)
   const handState = useSyncExternalStore(
     useCallback((listener: () => void) => hand.onChange(listener), [hand]),
     () => hand.snapshot,
@@ -714,8 +743,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Performing: scenes, the sounds that are in, three dials and cues, played
   // on top of the piece and never written to it (`perform.ts`).
   const kindOfSound = useCallback(
-    (sampleId: number) => sampleInfo.get(sampleId)?.analysis?.kind ?? null,
-    [sampleInfo],
+    (sampleId: number) => shownInfo.get(sampleId)?.analysis?.kind ?? null,
+    [shownInfo],
   )
   const mapSurfaces = useMemo(() => [surface, keySurface], [surface, keySurface])
   const perform = usePerform({
@@ -726,6 +755,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     colours: brushColours,
     kindOf: kindOfSound,
     surfaces: mapSurfaces,
+    main: remotePresses.rig,
   })
   // The sounds nothing is heard of in the performance: their strokes are drawn faint.
   const silentSounds = useMemo(
@@ -806,10 +836,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     () =>
       new NoteRouter({
         noteOn: (noteId, frequency, gain, share) => {
+          // On a remote the key goes down on the main station, at that instrument's own level unless it came with one.
+          if (remotePresses.noteOn(noteId, gain)) return
           const engine = engineRef.current
           engine?.noteOn(noteId, frequency, gain ?? engine.keyGain * share)
         },
-        noteOff: (noteId) => engineRef.current?.noteOff(noteId),
+        noteOff: (noteId) => {
+          // A key that went down on the main station comes up there.
+          if (!remotePresses.noteOff(noteId)) engineRef.current?.noteOff(noteId)
+        },
         instrument: () => engineRef.current?.synth.device ?? null,
       }),
   )
@@ -844,6 +879,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     speed: () => engineRef.current?.speed ?? 1,
     noteOn: (note, share) => noteRouter.start(note, share),
     noteOff: (note) => noteRouter.stop(note),
+    main: remotePresses.chords,
   })
   // An Ableton Push 2 or 3 plays and turns the page through the same
   // functions the agent's tools use, read off the page as it stands.
@@ -1043,6 +1079,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       setTempo: (next) => void changeTempoRef.current(next, 'session'),
       setPlaying: (playing) => changeTransportRef.current(playing ? 'playing' : 'stopped'),
     },
+    // The piece on a remote's field is the main station's: a Link session of this machine sets neither its tempo nor its timeline.
+    remote: () => stationSwitches.arrangement.follows.get(),
   })
 
   // The live input's capture: its device, its channels and the latency around
@@ -1072,17 +1110,25 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     transportRef,
     playhead,
     pass,
-    setPass,
     startSec,
-    changeTransport,
-    locate,
-    playFromStart,
-    setTapeSpeed,
     resetSchedule,
     adoptEngine,
     releaseEngine,
     retime,
-  } = useClipTransport({ engineRef, started, loopEnabled, bars, onPlay: stopAuditions, linkRef })
+    retimeSaid,
+    // What is pressed on this station's own timeline: Play, a place for the playhead, the pass, the tape.
+    ...ownTimeline
+  } = useClipTransport({
+    engineRef,
+    started,
+    loopEnabled,
+    bars,
+    onPlay: stopAuditions,
+    linkRef,
+    remote: remotePresses.remote?.status ?? null,
+  })
+  // On a remote the timeline is the main station's, and those presses go there.
+  const { changeTransport, locate, setPass, playFromStart, setTapeSpeed } = useRemoteTransport(remotePresses, ownTimeline)
   changeTransportRef.current = changeTransport
   // Play, held, is a hand on the tape: dragged, it pushes and pulls the timeline's speed.
   const { tape, hold: holdTape } = useTape({
@@ -1119,6 +1165,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const before = arrangement.bpm
       const wanted = clampBpm(next)
       if (wanted === before) return before
+      if (remotePresses.remotely()) {
+        // On a remote the tempo is the main station's to set, which moves its clock with it: the change
+        // comes back as an edit of the piece.
+        remotePresses.send('set_tempo', { bpm: wanted })
+        return before
+      }
       const ratio = before / wanted
       const engine = engineRef.current
       if (engine) engine.retime(ratio, () => arrangement.setTempo(wanted))
@@ -1129,9 +1181,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       if (from === 'here') linkRef.current?.tempoChanged(wanted)
       return wanted
     },
-    [arrangement, linkRef, proposals, retime, sketches],
+    [arrangement, linkRef, proposals, remotePresses.remotely, remotePresses.send, retime, sketches],
   )
   changeTempoRef.current = changeTempo
+  // On a remote a tempo comes as an edit of the piece: what the page holds in seconds moves with the beats then, as `changeTempo` moves it here.
+  const tempoSeen = useTempoArrived({
+    remote: remotePresses.remote !== null,
+    bpm,
+    moved: (before, after) => {
+      retimeSaid(before / after)
+      proposals.tempoChanged(before, after)
+      sketches.tempoChanged(before, after)
+    },
+  })
 
   // What the header's Link cell, the settings and the agent are shown.
   const linkState: AgentLinkState = useMemo(() => {
@@ -1241,6 +1303,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    */
   function goToScene(sceneId: string, options: MoveOptions = {}): boolean {
     if (!perform.rig.go(sceneId, options)) return false
+    // On a remote the main station starts its own timeline for the scene it was sent.
+    if (remotePresses.remotely()) return true
     if (transportRef.current === 'stopped') playFromStart()
     else if (transportRef.current === 'paused') changeTransport('playing')
     return true
@@ -1760,6 +1824,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const recording = useLiveRecording({
     engineRef,
     arrangement,
+    remote: () => stationSwitches.arrangement.follows.get(),
     ensureInput: async () => {
       if (input.captureRef.current.enabled) return true
       // Record opens the input: show it, so its level and monitor are in reach.
@@ -1821,6 +1886,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       else lookAtDesktopAccount()
     },
   })
+  // The handlers made above send what is pressed on a remote through this station.
+  useSeenStation(remotePresses, pageStation)
+
   // What the page shows of its station: the note that holds, the cell, and what is switched off on a remote.
   const stationNotes = useStationNotes({ station: pageStation, passing: stationSay })
   // The main station this one is with, by name, while it is another's remote; and how that station's audio stands.
@@ -1982,6 +2050,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /** A new stroke as it is laid: with its variant, unless it came with one. */
   function varied(stroke: SampleRegion, among: readonly SampleRegion[] = arrangement.strokes): SampleRegion {
+    // On a remote a new stroke is of its sound as it is listed: which variant comes next is the main station's to say.
+    if (remotePresses.remotely()) return plainStroke(stroke)
     if (stroke.variant !== undefined) return stroke
     const variant = takeVariant(stroke.sampleId, among)
     return variant === undefined ? stroke : { ...stroke, variant }
@@ -2093,7 +2163,29 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The sample asked for and not yet heard: its row shows stop, without the line that runs with the sound.
   const [readingSampleId, setReadingSampleId] = useState<number | null>(null)
 
+  /**
+   * On a remote a sound is heard on the main station. Its row shows it as asked for until that station
+   * has it playing, and then for as long as the sound is known to be. False where this station plays.
+   */
+  function auditionOnMain(sampleId: number): boolean {
+    const heard = remotePresses.audition(sampleId)
+    if (!heard) return false
+    const ask = ++auditionAskRef.current
+    clearAuditionEnd()
+    setPlayingSampleId(null)
+    setReadingSampleId(sampleId)
+    void heard.then((took) => {
+      if (ask !== auditionAskRef.current) return
+      setReadingSampleId(null)
+      if (!took) return
+      const knownSec = shownInfo.get(sampleId)?.durationSec ?? soundEntries.find((entry) => entry.id === sampleId)?.durationSec
+      markSamplePlaying(sampleId, knownSec)
+    })
+    return true
+  }
+
   async function playSample(sample: SampleItem) {
+    if (auditionOnMain(sample.id)) return
     const engine = engineRef.current
     if (!engine) return
     const ask = ++auditionAskRef.current
@@ -2121,6 +2213,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // A sample still being read is not to start once it has been.
     auditionAskRef.current += 1
     setReadingSampleId(null)
+    // What this station set sounding on its main station stops there.
+    remotePresses.stopAudition()
     engineRef.current?.stopSample()
     clearAuditionEnd()
     setPlayingSampleId(null)
@@ -2134,12 +2228,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /**
    * Marks the sample the audition voice just started. The voice plays it once
    * and does not say when it is done, so the mark is cleared here when the
-   * sound has run its length: the row's play cell is play again.
+   * sound has run its length: the row's play cell is play again. `knownSec` is
+   * that length where the sound plays on another station.
    */
-  function markSamplePlaying(sampleId: number) {
+  function markSamplePlaying(sampleId: number, knownSec?: number) {
     clearAuditionEnd()
     setPlayingSampleId(sampleId)
-    const durationSec = engineRef.current?.sample(sampleId)?.buffer.duration
+    const durationSec = knownSec ?? engineRef.current?.sample(sampleId)?.buffer.duration
     if (!durationSec) return
     auditionEndRef.current = setTimeout(() => {
       auditionEndRef.current = null
@@ -2300,6 +2395,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /** Makes a sample the brush and switches to painting; decoding it tells the field its length and kind. */
   function pickBrush(sample: SampleItem) {
+    // On a remote a stroke is the main station's to play: a sound it does not have is no brush.
+    if (remoteSounds && !remoteSounds.mayPaint(sample.id)) return
     setBrushSample(sample)
     colourSample(sample.id)
     setSelectedId(null)
@@ -2313,6 +2410,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // already running and will play the stroke itself.
   function startPaintAudition(sampleId: number) {
     stopAuditions()
+    if (remotePresses.remotely()) {
+      // On a remote the brush is heard on the main station, unless its loop runs and will play the stroke itself.
+      if (transportRef.current !== 'playing') auditionOnMain(sampleId)
+      return
+    }
     const engine = engineRef.current
     if (!engine || transportRef.current === 'playing' || !engine.sample(sampleId)) return
     engine.playSample(sampleId)
@@ -2323,9 +2425,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // key is seen pressed and the cell for it may be put away, so a line says what it did.
   const [tapNote, setTapNote] = useState<string | null>(null)
   const tapNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /**
+   * Undo and Redo as they are pressed. On a remote the history is the main station's: the press goes
+   * there, and a line says so in passing when it could not.
+   */
+  const undoStep = () => remotePresses.send('undo', {}) || arrangement.undo()
+  const redoStep = () => remotePresses.send('redo', {}) || arrangement.redo()
+
   function fingerTap(action: FingerTapAction) {
     const label = action === 'redo' ? arrangement.redoLabel : arrangement.undoLabel
-    const done = action === 'redo' ? arrangement.redo() : arrangement.undo()
+    const done = action === 'redo' ? redoStep() : undoStep()
     if (tapNoteTimer.current !== null) clearTimeout(tapNoteTimer.current)
     setTapNote(historyLine(action, label, done))
     tapNoteTimer.current = setTimeout(() => {
@@ -2362,8 +2471,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   function takeBackPaint(clipId: string) {
     const laid = lastPaintRef.current
     lastPaintRef.current = null
-    if (laid?.clipId === clipId) arrangement.undoSince(laid.before)
-    if (arrangement.strokes.some((item) => item.id === clipId)) removeClip(clipId)
+    // On a remote the step is the main station's to take back, which it does while that step is still
+    // its last (`retract`): never a plain undo there, which would take back whatever that station did last.
+    const taking = laid?.clipId === clipId ? remotePresses.takeBack(laid.before) : null
+    if (taking) {
+      void taking.then((taken) => {
+        if (!taken && arrangement.strokes.some((item) => item.id === clipId)) removeClip(clipId)
+      })
+    } else {
+      if (laid?.clipId === clipId) arrangement.undoSince(laid.before)
+      if (arrangement.strokes.some((item) => item.id === clipId)) removeClip(clipId)
+    }
     // In focus mode Any moved on for that stroke: it was none, so the same sound is next again.
     if (turnedForRef.current === clipId) hand.turn(-1)
     turnedForRef.current = null
@@ -2553,7 +2671,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * another station's.
    */
   function changeField(place: () => void, own: boolean) {
-    // What is sounding belongs to the session that is leaving.
+    // What is sounding belongs to the session that is leaving. It is this page's own that is stopped,
+    // on a remote too: the main station stops what sounds there when its own field changes.
+    const pressesBack = remotePresses.here()
     stopAuditions()
     chords.tools.onPlayingChange(false)
     noteRouter.releaseLatched()
@@ -2562,9 +2682,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     const tempoBefore = arrangement.bpm
     // So does what was being performed: the new piece starts as it was composed.
     perform.rig.reset(0)
+    pressesBack()
     place()
     // The field is as long as the new one's tempo makes it.
     if (arrangement.bpm !== tempoBefore) retime(tempoBefore / arrangement.bpm)
+    // Another piece is no change of tempo: nothing more moves when the page is drawn with it.
+    tempoSeen(arrangement.bpm)
     // In a Link session with others in it, the session's tempo is the one that stays. A main
     // station's piece keeps the tempo it has there: a remote does not set it.
     if (own) linkRef.current?.fieldReplaced()
@@ -2967,10 +3090,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         arrangement.setLoopEnabled(!loopEnabled)
         return
       case 'history.undo':
-        arrangement.undo()
+        undoStep()
         return
       case 'history.redo':
-        arrangement.redo()
+        redoStep()
         return
       case 'session.new':
         setSessionPanel('new')
@@ -3264,13 +3387,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }, [sampleDrag])
 
   function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
+    if (remoteSounds && !remoteSounds.mayPaint(sample.sampleId)) {
+      setSampleDrag(null)
+      return
+    }
     // A sample decoded earlier lands at its real length straight away, and one
     // whose length is known from its recipe or its recording at that length.
     const region = droppedStroke(
       sample,
       { startSec, row, rows: sampleDrag?.sampleId === sample.sampleId ? sampleDrag.rows : brushRows },
       {
-        decodedSec: sampleInfo.get(sample.sampleId)?.durationSec ?? null,
+        decodedSec: shownInfo.get(sample.sampleId)?.durationSec ?? null,
         knownSec: soundEntries.find((entry) => entry.id === sample.sampleId)?.durationSec ?? null,
       },
     )
@@ -3293,11 +3420,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * never put on top of a stroke that is there.
    */
   function layAcross(sample: SampleItem) {
+    if (remoteSounds && !remoteSounds.mayPaint(sample.id)) return
     const region = strokeAcross(
       { sampleId: sample.id, name: sample.name, url: sample.url },
       arrangement.strokes,
       brushRows,
-      sampleInfo.get(sample.id)?.durationSec ?? null,
+      shownInfo.get(sample.id)?.durationSec ?? null,
     )
     if (!region) {
       setLayNote(noRoomAcross(brushRows))
@@ -3446,7 +3574,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The last throw of the hand: its own undo step, and the steps there were before it. Pressed again while
   // that step is still the last thing done, Scatter takes it back and throws another way. A throw that was
   // undone is no longer there to take back, whatever was done in its place.
-  const lastThrowRef = useRef<{ step: number; before: readonly number[]; nth: number } | null>(null)
+  const lastThrowRef = useRef<{ step: number; before: readonly number[]; nth: number; laid: readonly string[] } | null>(null)
   // Each throw falls another way; a visit starts somewhere of its own.
   const throwsRef = useRef(Math.floor(Math.random() * 1_000_000))
 
@@ -3459,8 +3587,29 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    */
   function scatterTheHand(nth?: number, takeBack = true) {
     const last = lastThrowRef.current
-    const again =
-      takeBack && last !== null && lastOf(arrangement.undoSteps) === last.step && arrangement.undoSince(last.before)
+    const toTakeBack = takeBack && last !== null && lastOf(arrangement.undoSteps) === last.step ? last : null
+    // On a remote the history is the main station's. The last throw is taken back there, while it is still
+    // that station's last step (`retract`), and the hand is thrown again once that throw has gone from the
+    // field. When that station has done something since, the throw stays and a line says so.
+    const taking =
+      toTakeBack &&
+      remotePresses.takeBack(toTakeBack.before, {
+        tell: true,
+        gone: () => !arrangement.strokes.some((stroke) => toTakeBack.laid.includes(stroke.id)),
+      })
+    if (taking) {
+      // Pressed once more before the answer, it is no throw to take back twice.
+      lastThrowRef.current = null
+      void taking.then((taken) => {
+        if (taken) throwHand(nth, true)
+      })
+      return { laid: [], again: false, throw: nth ?? throwsRef.current + 1 }
+    }
+    return throwHand(nth, toTakeBack !== null && arrangement.undoSince(toTakeBack.before))
+  }
+
+  /** One throw of the hand onto the field. `again`: the throw before it was taken back first. */
+  function throwHand(nth: number | undefined, again: boolean) {
     const throwNumber = nth ?? (throwsRef.current += 1)
     const before = arrangement.undoSteps
     const laid = scatterHand({
@@ -3470,7 +3619,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       throw: throwNumber,
       loopSec: loopLengthAt(bpm, bars),
       beatSec: beatSecAt(bpm),
-      decodedSec: (soundId) => sampleInfo.get(soundId)?.durationSec ?? null,
+      decodedSec: (soundId) => shownInfo.get(soundId)?.durationSec ?? null,
     })
     sayOfHand(scatterLine(laid, again))
     if (laid.length === 0) {
@@ -3489,7 +3638,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // What was made ready went to the throw: the next stroke of each sound thrown gets another, as after any stroke.
     for (const sampleId of new Set(laid.map((stroke) => stroke.sampleId))) prepareVariant(sampleId)
     const step = lastOf(arrangement.undoSteps)
-    lastThrowRef.current = step === undefined || before.includes(step) ? null : { step, before, nth: throwNumber }
+    lastThrowRef.current =
+      step === undefined || before.includes(step) ? null : { step, before, nth: throwNumber, laid: laid.map((stroke) => stroke.id) }
     saidThrowRef.current = lastThrowRef.current?.step ?? null
     setSelectedId(null)
     if (transportRef.current !== 'playing') playFromStart()
@@ -3694,7 +3844,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // functions the controls below call. Set on every render, so a tool always
   // acts on the page as it is now.
 
-  const soundEntries: readonly SoundEntry[] = useMemo(
+  const ownSoundEntries: readonly SoundEntry[] = useMemo(
     () => [
       ...factoryItems.map((sample) => ({ ...sample, source: 'factory' as const })),
       ...madeSamples.map((sample) => ({ ...sample, source: 'made' as const })),
@@ -3704,6 +3854,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     ],
     [factoryItems, madeSamples, samples, localSamples, takes.takes],
   )
+  // On a remote, the sounds a remote lists.
+  const soundEntries = remoteSounds?.entries ?? ownSoundEntries
+
   // The page's station as the agent's tools have it.
   const stationAgent = useStationAgent(pageStation, { arrangement, factory: factoryItems, library: samples, settle: agent.settle })
   const pageState: AgentPageState = {
@@ -4311,8 +4464,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     <HistoryControls
       canUndo={canUndo}
       canRedo={canRedo}
-      onUndo={() => arrangement.undo()}
-      onRedo={() => arrangement.redo()}
+      onUndo={undoStep}
+      onRedo={redoStep}
     />
   )
   const uploadCell = (
@@ -4692,24 +4845,25 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             row: layout.contentStart,
             rows: layout.contentRows,
           })}
-          samples={samples}
-          factorySamples={factoryItems}
-          madeSamples={madeSamples}
-          // On a remote no sound is made here: the row's place says where one is.
-          generate={stationNotes.off ? undefined : generate.controls}
-          make={stationNotes.off ? <SwitchedOffLine what="sounds" /> : makeRow}
+          // On a remote the lists are the main station's sounds, and nothing is made, uploaded or deleted from here.
+          remote={remoteSounds ? { main: remotePresses.mainName, library: remoteSounds.offer.library } : null}
+          samples={remoteSounds?.lists.library ?? samples}
+          factorySamples={remoteSounds?.lists.factory ?? factoryItems}
+          madeSamples={remoteSounds?.lists.made ?? madeSamples}
+          generate={remoteSounds ? undefined : generate.controls}
+          make={remoteSounds ? undefined : makeRow}
           makeReady={make.unavailable === null}
           madeInUse={madeInUse}
-          onDeleteMade={(sample) => removeMadeSound(sample.id)}
+          onDeleteMade={remoteSounds ? undefined : (sample) => removeMadeSound(sample.id)}
           view={browserView}
           onViewChange={setBrowserView}
           previewMode={previewMode}
           onPreviewModeChange={changePreviewMode}
-          takes={takes.takes}
+          takes={remoteSounds?.lists.takes ?? takes.takes}
           takesInUse={takesInUse}
           takesPersistent={takes.persistent}
-          onDeleteTake={deleteTake}
-          onSaveTake={(take) => void saveTake(take)}
+          onDeleteTake={remoteSounds ? undefined : deleteTake}
+          onSaveTake={remoteSounds ? undefined : (take) => void saveTake(take)}
           presets={
             <PresetBrowser
               enabled={started}
@@ -4772,9 +4926,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onPreviewModeChange={changePreviewMode}
             />
           }
-          localSamples={localSamples}
+          localSamples={remoteSounds?.lists.local ?? localSamples}
           localFolderName={localFolderName}
-          enabled={started}
+          // A remote has no audio of its own to start: what is played from the list is heard on the main station.
+          enabled={started || remoteSounds !== null}
           playingSampleId={playingSampleId}
           readingSampleId={readingSampleId}
           onPlay={(sample) => void playSample(sample)}
@@ -4791,7 +4946,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onDragChange={changeSampleDrag}
           brushColours={brushColours}
           inPiece={samplesInPiece}
-          sampleInfo={sampleInfo}
+          sampleInfo={shownInfo}
           sampleFaults={sampleFaults}
           knownLocalSounds={knownLocalSounds}
           onLocalSamplesChange={changeLocalSamples}
@@ -4853,7 +5008,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           regions={regions}
           sittingOut={sittingOut}
           clipFades={clipFades}
-          sampleInfo={sampleInfo}
+          sampleInfo={shownInfo}
           brushColours={brushColours}
           tool={tool}
           pencil={pencil}
@@ -5020,7 +5175,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               brushName={brushSample?.name ?? null}
               brushColour={brushSample ? (brushColours.get(brushSample.id) ?? null) : null}
               brushKind={
-                brushSample ? (sampleInfo.get(brushSample.id)?.analysis?.kind ?? null) : null
+                brushSample ? (shownInfo.get(brushSample.id)?.analysis?.kind ?? null) : null
               }
               brushRows={brushRows}
               onBrushRowsChange={changeBrushRows}
@@ -5158,6 +5313,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           foldsAway={layout.focus}
           narrow={layout.narrow}
           enabled={started}
+          // On a remote the keys, a MIDI keyboard and the chords play the main station's instrument.
+          playable={started || remotePresses.remote !== null}
           live={live}
           onSoundNeeded={needSound}
           instrumentId={instrumentId}
