@@ -58,6 +58,12 @@ export interface Chords {
   playingPlan: ((round: number) => ChordParameters) | null
   /** Which round of the four chords is playing, from 0; -1 while they do not play. */
   round: number
+  /**
+   * Another piece is on the field: the rounds edits by hand were made in
+   * were the piece's that went, and one with the very same chords drifts
+   * from its own first round.
+   */
+  forget: () => void
 }
 
 /**
@@ -224,5 +230,10 @@ export function useChords(options: UseChordsOptions): Chords {
         chordParameters(drifting && hold === null ? drift(at) : sounding, scale, hold)
     : null
 
-  return { tools, commit: change, playingPlan, round: playing ? round : -1 }
+  const forget = () => {
+    latest.current.origins.clear()
+    latest.current.heldAt.clear()
+  }
+
+  return { tools, commit: change, playingPlan, round: playing ? round : -1, forget }
 }

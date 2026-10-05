@@ -2476,6 +2476,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // What is sounding belongs to the session that is leaving.
     stopAuditions()
     chords.tools.onPlayingChange(false)
+    // And so does the round a chord was edited in under Drift: a piece with the very same chords starts on its own.
+    chords.forget()
     noteRouter.releaseLatched()
     changeTransport('stopped')
     placePlayhead(0)
