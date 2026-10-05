@@ -552,6 +552,18 @@ describe('the chords', () => {
     push.tap('stopClip')
     expect(host.page.chordsPlaying).toBe(false)
   })
+
+  it('steps the rhythm on twice in one touch of its encoder', async () => {
+    const { push, host, script } = await rig()
+    push.tap('note')
+    push.touch('track2', true)
+    push.turn('track2', PUSH_STEPS_PER_CHOICE)
+    expect(host.arrangement.snapshot.chords.rhythm).toBe(1)
+    push.turn('track2', PUSH_STEPS_PER_CHOICE)
+    push.touch('track2', false)
+    expect(host.arrangement.snapshot.chords.rhythm).toBe(2)
+    expect(script.render()?.cells[1]?.value).toBe('Quarters')
+  })
 })
 
 describe('the scale page', () => {
@@ -598,6 +610,24 @@ describe('the scale page', () => {
     // Scale again goes back to the page before it.
     push.tap('scale')
     expect(script.settings.page).toBe('device')
+  })
+
+  it('goes on from value to value under a finger: a Push says the touch before every turn', async () => {
+    const { push, host, script } = await rig()
+    push.tap('scale')
+    push.touch('track1', true)
+    push.turn('track1', PUSH_STEPS_PER_CHOICE)
+    expect(host.arrangement.snapshot.key.scale).toBe('minor')
+    // The second sixteen clicks of the same touch are one more, not the same one again.
+    push.turn('track1', PUSH_STEPS_PER_CHOICE)
+    expect(host.arrangement.snapshot.key.scale).toBe('dorian')
+    push.touch('track1', false)
+    // The pads' octave is the device's own setting, and goes on the same way.
+    push.touch('track8', true)
+    push.turn('track8', PUSH_STEPS_PER_CHOICE)
+    push.turn('track8', PUSH_STEPS_PER_CHOICE)
+    push.touch('track8', false)
+    expect(script.settings.octave).toBe(4)
   })
 })
 

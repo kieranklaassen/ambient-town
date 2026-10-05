@@ -1215,6 +1215,18 @@ describe('the setup page', () => {
     expect(push.ledBrightness).toBe(127)
   })
 
+  it('goes on dimming under a finger, turn after turn', async () => {
+    const { push, script } = await rig()
+    push.tap('setup')
+    push.touch('track7', true)
+    push.turn('track7', -28)
+    expect(script.settings.ledBrightness).toBe(0.9)
+    // The second turn of the same touch starts from where the first came to, not from where the finger came down.
+    push.turn('track7', -28)
+    push.touch('track7', false)
+    expect(script.settings.ledBrightness).toBe(0.8)
+  })
+
   it('leads on to the sessions, the export and the piece, and back with the button that showed it', async () => {
     const made = await rig()
     const { push, script } = made

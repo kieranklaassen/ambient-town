@@ -1611,7 +1611,10 @@ export class PushScript {
       return
     }
     // A held encoder keeps the parameter it was touched on, though the display has moved on.
-    const param = this.touched.get(column) ?? view.params[column]
+    const held = this.touched.get(column)
+    // Where the display still has that parameter, it is turned as the page stands now: the one kept
+    // from the touch reads the page as it stood then, and a choice would step from there every time.
+    const param = (held ? view.params.find((entry) => entry?.key === held.key) : null) ?? held ?? view.params[column]
     if (param) this.turn(param, steps)
   }
 
