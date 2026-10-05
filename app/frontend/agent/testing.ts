@@ -143,6 +143,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let lastThrow: { step: number; before: readonly number[] } | null = null
   let throws = 0
   let engine = options.engine ?? null
+  // A chain is being loaded: the page loads one at a time (use-factory.ts).
+  let chainBusy = false
   const library = options.library ?? []
   const takes = options.takes ?? []
   // The chord a click on the panel chose for edits, as `useChords` keeps it.
@@ -1047,12 +1049,18 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (engine) page.instrumentId = engine.instrumentId
     },
     loadChain: async (chain, channel, sound) => {
+      // As the page does (use-factory.ts): one chain at a time, and one asked for meanwhile does not start.
+      if (chainBusy) return false
+      chainBusy = true
       page.patchError = null
       try {
         await engine?.loadChain(channel, chain, sound?.sampleId ?? null, AGENT_AUTHOR)
       } catch (error) {
         page.patchError = error instanceof Error ? error.message : String(error)
+      } finally {
+        chainBusy = false
       }
+      return true
     },
     previewPreset: (preset) => {
       page.previewingId = preset.id

@@ -712,6 +712,19 @@ describe('LiveEngine instruments', () => {
     expect(live.document.canUndo).toBe(false)
   })
 
+  it('drops a pick when another piece takes the field while the instrument is being tried', async () => {
+    const { ctx, live } = await build()
+    registerInstrument(live, ctx, 'pad', [])
+    const picking = live.setInstrument('pad')
+    // A saved session opened in the same moment: the pick was made for the piece that left.
+    live.document.load(live.playable(createArrangementScore())!)
+    await expect(picking).resolves.toBe(false)
+    await live.whenRendered()
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    // The piece that came is as it was opened: nothing in it to undo.
+    expect(live.document.canUndo).toBe(false)
+  })
+
   it('refuses a device that plays no notes or does not load, and keeps the instrument it had', async () => {
     const { ctx, live } = await build()
     const before = live.document.score
@@ -1627,6 +1640,60 @@ describe('LiveEngine follows the arrangement', () => {
     expect(heard[0]).toBe('load')
   })
 
+  it('takes down what it made of an engine that could not be built, and no longer follows the arrangement', async () => {
+    const { LiveEngine } = await import('./live-engine')
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // The piece has an effect on its master that does not load here: nothing of it renders.
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'echo-1', deviceId: 'echo', params: {}, bypass: false },
+      index: 0,
+    })
+    let tried = 0
+    const ctx = createMockContext({ sampleRate: 48000 })
+    const building = LiveEngine.create(
+      asAudioContext(ctx) as AudioContext,
+      {
+        instrument: { wasm: engineModule, createNode: mockNodeFactory },
+        plate: { wasm: plateModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+        register: (devices) => {
+          standInFor(devices, MASTER_LIMITER)
+          if (devices.has('echo')) devices.unregister('echo')
+          devices.register({
+            id: 'echo',
+            name: 'echo',
+            kind: 'wasm',
+            category: 'delay',
+            version: 1,
+            params: RECORDED_PARAMS,
+            create: async () => {
+              tried += 1
+              throw new Error('echo would not load')
+            },
+          })
+        },
+      },
+      document,
+    )
+    await expect(building).rejects.toThrow()
+    expect(tried).toBe(1)
+    const logged = said.mock.calls.length
+
+    // The page lives on with the piece, and Retry builds another engine on it: an edit is not
+    // tried again on the one that failed.
+    document.apply({ type: 'strip.set', owner: 'master', param: 'level', value: 0.5 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(tried).toBe(1)
+    expect(said.mock.calls.length).toBe(logged)
+    // The audition core and the plate went with it.
+    const [auditionNode, plateNode] = ctx.workletNodes
+    expect(auditionNode.disconnectCalls.count).toBeGreaterThanOrEqual(1)
+    expect(plateNode.disconnectCalls.count).toBeGreaterThanOrEqual(1)
+    said.mockRestore()
+  })
+
   it('hands a clip to the graph once its start is inside the lookahead', async () => {
     const { ctx, live } = await build()
     await live.loadSample(7, new ArrayBuffer(2))
@@ -1904,6 +1971,7 @@ describe('LiveEngine live input', () => {
 
   it('meters what the device sends, ahead of the monitor switch', async () => {
     const { ctx, live } = await build()
+    withChannelNodes(ctx)
     expect(live.liveInputLevel()).toBe(0)
     live.enableLiveInput(mockStream().stream)
     const analysers = ctx.analysers.length
@@ -1915,14 +1983,38 @@ describe('LiveEngine live input', () => {
     expect(live.liveInputLevel()).toBeCloseTo(0.4, 6)
     meter.level = 3
     expect(live.liveInputLevel()).toBe(1)
-    // One meter, however often it is read.
-    expect(ctx.analysers).toHaveLength(analysers + 1)
+    // One meter a side, however often it is read.
+    expect(ctx.analysers).toHaveLength(analysers + 2)
     live.disableLiveInput()
     expect(live.liveInputLevel()).toBe(0)
   })
 
+  it('meters each side of the input by itself: a source on one side reads at its own level', async () => {
+    const { ctx, live } = await build()
+    withChannelNodes(ctx)
+    live.enableLiveInput(mockStream().stream)
+    const analysers = ctx.analysers.length
+    live.liveInputLevel()
+    // One analyser on the pair would read it folded down to a single channel: a microphone on input 1 at half.
+    expect(ctx.analysers).toHaveLength(analysers + 2)
+    const [left, right] = ctx.analysers.slice(analysers)
+    expect(ctx.streamSources[0].reaches(left)).toBe(true)
+    expect(ctx.streamSources[0].reaches(right)).toBe(true)
+    left.level = 0.95
+    right.level = 0
+    expect(live.liveInputLevel()).toBeCloseTo(0.95, 6)
+    left.level = 0
+    right.level = 0.3
+    expect(live.liveInputLevel()).toBeCloseTo(0.3, 6)
+    // Neither is left on the input that went.
+    live.disableLiveInput()
+    expect(ctx.streamSources[0].reaches(left)).toBe(false)
+    expect(ctx.streamSources[0].reaches(right)).toBe(false)
+  })
+
   it('takes a node as the input where a stream goes: a Link channel has no stream', async () => {
     const { ctx, live } = await build()
+    withChannelNodes(ctx)
     // What a Link Audio receiver hands over: a node of this context that its owner feeds.
     const output = ctx.createGain()
     const before = ctx.streamSources.length
@@ -2786,6 +2878,19 @@ describe('LiveEngine presets', () => {
     await live.close()
   })
 
+  it('drops a preset when another piece takes the field while its devices are being tried', async () => {
+    const { ctx, live } = await build()
+    registerRecorded(live, ctx, 'pad', 'instrument')
+    registerRecorded(live, ctx, 'hall', 'reverb')
+    const loading = live.loadPreset(preset('first', { deviceId: 'pad' }, [{ deviceId: 'hall' }]))
+    live.document.load(live.playable(createArrangementScore())!)
+    await expect(loading).resolves.toBe('superseded')
+    await live.whenRendered()
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.synth.strip.inserts).toEqual([])
+    expect(live.document.canUndo).toBe(false)
+  })
+
   it('lets the last preset win when two load at once', async () => {
     const { ctx, live } = await build()
     const pads = registerRecorded(live, ctx, 'pad', 'instrument')
@@ -2934,6 +3039,25 @@ describe('LiveEngine chains', () => {
       'echo could not be loaded here, so it makes no sound. Undo takes it out of the piece.',
     )
     expect(instrumentInserts(live).map((device) => device.id)).toEqual(['echo-1'])
+    await live.close()
+  })
+
+  it('does not say an effect could not be loaded because another left the chain as it was added', async () => {
+    const { ctx, live } = await build()
+    registerRecorded(live, ctx, 'hall', 'reverb')
+    const echoes = registerRecorded(live, ctx, 'echo', 'delay')
+    expect(await live.addEffect('instrument', { deviceId: 'hall' })).toBe(true)
+    // Taken off the chain, and the graph has not caught up when the next one is added (it is
+    // still making a plug-in elsewhere): the chain is no longer after than before, and has the effect.
+    live.document.apply({ type: 'device.remove', id: 'hall-1' })
+    await expect(live.addEffect('instrument', { deviceId: 'echo' })).resolves.toBe(true)
+    expect(live.synth.strip.inserts).toEqual([standing(echoes)[0].device])
+    expect(instrumentInserts(live).map((device) => device.id)).toEqual(['echo-1'])
+
+    // The same id again, for one taken off and added in the same breath.
+    live.document.apply({ type: 'device.remove', id: 'echo-1' })
+    await expect(live.addEffect('instrument', { deviceId: 'echo' })).resolves.toBe(true)
+    expect(live.effectIds('instrument')).toEqual(['echo'])
     await live.close()
   })
 

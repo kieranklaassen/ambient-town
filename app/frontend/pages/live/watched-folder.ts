@@ -91,6 +91,11 @@ export const LONG_RECORDING_BYTES = 2 * 1024 * 1024
  * id the piece does not use, when a piece that knows it is opened. Any other
  * gets an id below every one in use. `taken` are the sounds of the folder
  * opened by hand, which keep theirs.
+ *
+ * The answer also keeps the id of each file `held` has that is not listed
+ * now (one deleted, or written again and left out while it settles), unless
+ * a listed file is that sound by now: handed back as `held`, the id is the
+ * file's again when it is back and no other file's meanwhile.
  */
 export function watchedIds(
   files: readonly WatchedFile[],
@@ -132,8 +137,10 @@ export function watchedIds(
   for (const id of [...used, ...pieceIds, ...held.values()]) if (id <= next) next = id - 1
   for (const file of fresh) {
     ids.set(file.key, next)
+    used.add(next)
     next -= 1
   }
+  for (const [key, id] of held) if (!ids.has(key) && !used.has(id)) ids.set(key, id)
   return ids
 }
 

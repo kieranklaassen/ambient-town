@@ -439,6 +439,63 @@ describe('a watched folder', () => {
     assert.deepEqual(names(watched.status()), ['Kitchen hum.m4a'])
   })
 
+  it('asks the system again for word of a folder that had gone and is back', async () => {
+    // The word that was asked for was about a place that went: it says nothing of the folder that is there now.
+    const asked = []
+    let heard
+    put(HUM, HUM)
+    make({
+      quietMs: 5,
+      watch: (place, _options, listener) => {
+        asked.push(place)
+        heard = listener
+        return Object.assign(new EventEmitter(), { close: () => asked.push('closed') })
+      },
+    })
+    answer = folder
+    await watched.choose()
+    assert.deepEqual(asked, [folder])
+    const away = join(home, 'Elsewhere')
+    renameSync(folder, away)
+    await watched.look()
+    renameSync(away, folder)
+    await watched.look()
+    assert.deepEqual(asked, [folder, 'closed', folder])
+    // And a look that finds it as it was asks for nothing more.
+    await watched.look()
+    assert.deepEqual(asked, [folder, 'closed', folder])
+    // What is heard from then on is read as before.
+    put(RAIN, RAIN)
+    heard('rename', RAIN)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.deepEqual(names(watched.status()), ['Kitchen hum.m4a', 'Rain on the roof.m4a'])
+  })
+
+  it('asks the system for word of a folder that was not there when the app opened, once it is', async () => {
+    put(HUM, HUM)
+    make()
+    answer = folder
+    await watched.choose()
+    watched.close()
+    const away = join(home, 'Elsewhere')
+    renameSync(folder, away)
+
+    const asked = []
+    make({
+      watch: (place) => {
+        asked.push(existsSync(place))
+        // As the system does for a place that is not there.
+        if (!existsSync(place)) throw Object.assign(new Error('ENOENT: no such file or directory, watch'), { code: 'ENOENT' })
+        return new EventEmitter()
+      },
+    })
+    await watched.start()
+    assert.match(watched.status().error, /^The folder is not there now/)
+    renameSync(away, folder)
+    await watched.look()
+    assert.deepEqual(asked, [false, true])
+  })
+
   it('lets the folder go, and writes nothing into it at any time', async () => {
     put(HUM, HUM)
     put('Field/pump.mp3')
@@ -473,6 +530,57 @@ describe('a watched folder', () => {
     assert.deepEqual(names(status), ['gate.wav'])
     // The panel started on the folder watched before.
     assert.equal(shown.at(-1), folder)
+  })
+
+  it('says nothing of a folder that was given up while its titles were being read', async () => {
+    put(HUM, HUM)
+    const other = join(home, 'Card')
+    mkdirSync(other)
+    writeFileSync(join(other, 'gate.wav'), 'x')
+    utimesSync(join(other, 'gate.wav'), OLD, OLD)
+    // The clock is asked for once the folder has been walked, before a title is read: another folder is picked right then.
+    let pick = false
+    let picking = null
+    make({
+      now: () => {
+        if (pick) {
+          pick = false
+          answer = other
+          picking = watched.choose()
+        }
+        return now
+      },
+    })
+    answer = folder
+    await watched.choose()
+    // A recording new to the folder, whose title takes a read of the file.
+    put(RAIN, RAIN)
+    pick = true
+    await watched.look()
+    const status = await picking
+    assert.deepEqual(names(status), ['gate.wav'])
+    // The page never heard of the first folder's recordings as the second's.
+    assert.deepEqual(changes.filter((change) => change.folder?.name === 'Card').map(names), [['gate.wav']])
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, WATCHED_FILE), 'utf8')), { folder: other, names: { 'gate.wav': ['gate.wav'] } })
+
+    // And the same when the folder is let go: its files are not said to be nobody's.
+    changes = []
+    make({
+      now: () => {
+        if (pick) {
+          pick = false
+          picking = watched.forget()
+        }
+        return now
+      },
+    })
+    answer = folder
+    await watched.choose()
+    put(BARE, BARE)
+    pick = true
+    await watched.look()
+    await picking
+    assert.deepEqual(changes.filter((change) => change.folder === null).map(names), [[]])
   })
 
   it('watches nothing when what it kept cannot be read as a folder', async () => {

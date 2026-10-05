@@ -2645,6 +2645,35 @@ describe('useFactory', () => {
     expect(hook.result.current.chainId).toBe(otherChain.id)
   })
 
+  it('loads one chain at a time, and says whether a load started', async () => {
+    const { engine, hook } = setup()
+    let land = (_loaded: boolean) => {}
+    engine.loadChain.mockImplementationOnce(() => new Promise<boolean>((resolve) => (land = resolve)))
+    let first: Promise<boolean> | undefined
+    act(() => {
+      first = hook.result.current.loadChain(chain)
+    })
+    // Asked for while the first is still loading: it does not start, and its caller is told so.
+    let second: boolean | undefined
+    await act(async () => {
+      second = await hook.result.current.loadChain(otherChain, { channel: 'instrument', sound: null })
+    })
+    expect(second).toBe(false)
+    expect(engine.loadChain).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      land(true)
+      expect(await first).toBe(true)
+    })
+
+    // A chain the engine refuses did start: what went wrong is in `error`.
+    engine.loadChain.mockRejectedValueOnce(new Error('"Wash" cannot be loaded'))
+    let failed: boolean | undefined
+    await act(async () => {
+      failed = await hook.result.current.loadChain(chain)
+    })
+    expect(failed).toBe(true)
+  })
+
   it('reports a chain that would not load and marks nothing', async () => {
     const { engine, hook } = setup()
     engine.loadChain.mockRejectedValueOnce(new Error('"Wash" cannot be loaded'))

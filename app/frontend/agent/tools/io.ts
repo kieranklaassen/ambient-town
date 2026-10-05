@@ -134,7 +134,11 @@ function bufferChoice(name: string): BufferChoice {
 function describeOutput(host: AgentHost) {
   const { output, latency } = host.state()
   const ms = (seconds: number) => round(seconds * 1000, 1)
-  const trouble = outputTrouble({ label: output.activeLabel, sampleRate: latency?.sampleRate ?? null })
+  // By the rate the output runs at now: the app's own, unless the sound is converted on its way to a device at another.
+  const trouble = outputTrouble({
+    label: output.activeLabel,
+    sampleRate: output.resampledFromHz ?? latency?.sampleRate ?? null,
+  })
   const given = otherBufferGiven(output.runningBuffer, latency)
   const notes = [
     !output.supported && 'This browser plays to the system output and cannot choose another.',

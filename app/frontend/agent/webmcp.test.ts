@@ -234,6 +234,22 @@ describe('exposeTools with WebMCP', () => {
     expect(window.ambientLive).toBeUndefined()
   })
 
+  it('cleans up in a browser whose handle throws once the signal has taken the tool back', () => {
+    const context = fakeModelContext()
+    giveBrowser(context)
+    const cleanup = exposeTools(() => createTestHost())
+    for (const { handle, signal } of context.registrations) {
+      handle.unregister.mockImplementation(() => {
+        if (signal?.aborted) throw new Error('This tool is no longer registered')
+      })
+    }
+    expect(cleanup).not.toThrow()
+    // Every handle was asked, and the window is left: the door does not point at a page that has gone.
+    for (const { handle } of context.registrations) expect(handle.unregister).toHaveBeenCalledTimes(1)
+    expect(context.unregisterTool).toHaveBeenCalledTimes(AGENT_TOOLS.length)
+    expect(window.ambientLive).toBeUndefined()
+  })
+
   it('speaks to document.modelContext where the browser has it there', () => {
     const onDocument = fakeModelContext()
     const onNavigator = fakeModelContext()

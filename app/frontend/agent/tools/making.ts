@@ -269,6 +269,9 @@ function loopCrossfade(args: RecipeArguments, durationSec: number, current: numb
   return current
 }
 
+/** The change of each made sound that is rendering now, by the sound's id (update_sound). */
+const updating = new Map<number, Promise<unknown>>()
+
 export const makingTools: AgentTool[] = [
   {
     name: 'list_devices',
@@ -406,6 +409,11 @@ export const makingTools: AgentTool[] = [
       ['soundId'],
     ),
     run: async (args: RecipeArguments & { soundId: number }, host) => {
+      // Asked again while a change of the same sound renders: this one starts from the recipe that
+      // one keeps. Both read as it was, the one that ends last would undo what the other answered it kept.
+      for (let before = updating.get(args.soundId); before; before = updating.get(args.soundId)) {
+        await before.catch(() => {})
+      }
       const current =
         host.made.sound(args.soundId) ??
         fail(`Sound ${args.soundId} is not a made sound, so it has no recipe to change. Make a new one from it with create_sound and sourceSoundId.`)
@@ -435,7 +443,13 @@ export const makingTools: AgentTool[] = [
         // Changed by hand it is no longer what its seed gives, so it stays as it is when the key changes.
         generated: undefined,
       }
-      return renderAndKeep(host, recipe, true)
+      const kept = renderAndKeep(host, recipe, true)
+      updating.set(args.soundId, kept)
+      try {
+        return await kept
+      } finally {
+        if (updating.get(args.soundId) === kept) updating.delete(args.soundId)
+      }
     },
   },
   {

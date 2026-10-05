@@ -492,6 +492,26 @@ describe('The Add effect picker', () => {
     expect(screen.queryByTestId('input-chain-add-error')).toBeNull()
   })
 
+  it('does not say an effect could not be made because another left the chain as it was added', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="input" />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    type(search(), 'qwert')
+    await press(search(), 'Enter')
+    await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['qwert']))
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    type(search(), 'repeat')
+    // Qwert is taken back and the graph has not caught up when Repeat is added (it may be seconds
+    // behind, making a plug-in on another channel): the chain is no longer after than it was, and has the effect.
+    await act(async () => {
+      live.document.undo()
+      fireEvent.keyDown(search(), { key: 'Enter' })
+      await live.whenRendered()
+    })
+    expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['repeat'])
+    expect(screen.queryByTestId('input-chain-add-error')).toBeNull()
+  })
+
   it('closes on escape with the focus back on the cell, and on a press outside', async () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="instrument" />)
@@ -853,6 +873,24 @@ describe('The swap cell on an effect', () => {
     })
     // Repeat is back where it was, and nothing failed to load.
     expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
+  })
+
+  it('does not say a swapped-in effect could not be made because another left the chain in front of it', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(swapCell(1))
+    type(search(), 'qwert')
+    // Repeat is taken off and the graph has not caught up when Fuzz is swapped: Qwert ends one place up.
+    await act(async () => {
+      live.document.apply({
+        type: 'device.remove',
+        id: live.arbiter.deviceIdFor(live.synth.strip.inserts[0])!,
+      })
+      fireEvent.keyDown(search(), { key: 'Enter' })
+      await live.whenRendered()
+    })
+    expect(keysChain(live)).toEqual(['qwert'])
     expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
   })
 

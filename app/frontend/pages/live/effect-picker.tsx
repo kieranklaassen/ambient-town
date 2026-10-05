@@ -439,13 +439,13 @@ function useAddEffect(
     if (arbiter && owner !== null && !onAdd) {
       const index =
         at === undefined ? addedEffectIndex(arbiter.score, owner) : pinnedInScore(arbiter, host, pinned) + at
-      const before = host.inserts.length
       const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect)
       arbiter.apply({ type: 'device.add', owner, device: fresh, ...(index !== undefined ? { index } : {}) })
       if (!live) return
       await live.whenRendered()
-      // Undone while it was being made, it is in no piece to be missing from.
-      if (host.inserts.length <= before && findDevice(arbiter.score, fresh.id)) {
+      // Undone while it was being made, it is in no piece to be missing from. The chain is not
+      // counted for it: another effect may have come or gone while this one was made.
+      if (!live.deviceInGraph(fresh.id) && findDevice(arbiter.score, fresh.id)) {
         const name = registry.get(id)?.name ?? id
         setError(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
       }
@@ -487,8 +487,9 @@ function useAddEffect(
       arbiter.apply({ type: 'device.replace', id: scored, device: fresh })
       if (!live) return
       await live.whenRendered()
-      // Undone while it was being made, the old one is back and nothing is missing.
-      if (host.inserts[place]?.id !== id && findDevice(arbiter.score, fresh.id)) {
+      // Undone while it was being made, the old one is back and nothing is missing. The place is
+      // not looked at for it: it is another once an effect in front of it has come or gone.
+      if (!live.deviceInGraph(fresh.id) && findDevice(arbiter.score, fresh.id)) {
         setError(`${name} could not be loaded here, so it makes no sound. Undo brings back what it took the place of.`)
       }
       return
