@@ -19,7 +19,7 @@ import type { SoundKind } from '@kieranklaassen/live-mix'
 import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
 import { findInfo } from '@kieranklaassen/live-mix/react'
 
-import { ROWS_AT_A_TIME } from '@/pages/live/patch-browser'
+import { ROWS_AT_A_TIME, ROWS_FOUND_AT_FIRST } from '@/pages/live/patch-browser'
 import SampleBrowser, { type FactorySampleItem } from '@/pages/live/sample-browser'
 import { ALL_SOUND_PACKS, BANK_ONLY, SOUND_PACK_STORAGE_KEY, inSoundPack, storedSoundPack } from '@/pages/live/sound-pack-bar'
 
@@ -259,11 +259,15 @@ describe('a pack’s sounds in the list', () => {
     fireEvent.click(screen.getByTestId('sample-rest'))
     expect(rows()).toHaveLength(ROWS_AT_A_TIME * 2)
     fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'quay' } })
-    // A search is one list, best match first.
+    // A search is one list, best match first, and every row of it is a new one: fewer are drawn at first.
     expect(count()).toBe(`${HARBOUR.sounds} of ${EVERY.length}`)
-    expect(rows()).toHaveLength(ROWS_AT_A_TIME)
-    expect(screen.getByTestId('sample-rest').textContent).toContain(`${HARBOUR.sounds - ROWS_AT_A_TIME} more below`)
+    expect(rows()).toHaveLength(ROWS_FOUND_AT_FIRST)
+    expect(screen.getByTestId('sample-rest').textContent).toContain(`${HARBOUR.sounds - ROWS_FOUND_AT_FIRST} more below`)
+    // A press on the last row draws a whole lot more, as at rest.
+    fireEvent.click(screen.getByTestId('sample-rest'))
+    expect(rows()).toHaveLength(ROWS_FOUND_AT_FIRST + ROWS_AT_A_TIME)
     fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: '' } })
+    expect(rows()).toHaveLength(ROWS_AT_A_TIME)
     choose(HARBOUR.id)
     expect(rows()).toHaveLength(ROWS_AT_A_TIME)
   })
@@ -334,7 +338,7 @@ describe('a list that was scrolled', () => {
     try {
       const search = screen.getByTestId('sample-filter')
       fireEvent.change(search, { target: { value: 'quay' } })
-      expect(rows()).toHaveLength(ROWS_AT_A_TIME)
+      expect(rows()).toHaveLength(ROWS_FOUND_AT_FIRST)
       fireEvent.keyDown(search, { key: 'Enter' })
       expect(document.activeElement).toBe(screen.getByTestId('sample-keys'))
       expect(props.onPickBrush).toHaveBeenCalledExactlyOnceWith(OF_HARBOUR[0])
@@ -345,13 +349,15 @@ describe('a list that was scrolled', () => {
   })
 
   it('shows the brush when Return in the search finds it among the matches and picks nothing', () => {
-    const { props, shown, restore } = painting({ brushSampleId: OF_HARBOUR[150].id })
+    // Among the matches that are drawn, though not in the first view of them.
+    const at = ROWS_FOUND_AT_FIRST - 20
+    const { props, shown, restore } = painting({ brushSampleId: OF_HARBOUR[at].id })
     try {
       const search = screen.getByTestId('sample-filter')
       fireEvent.change(search, { target: { value: 'quay' } })
       fireEvent.keyDown(search, { key: 'Enter' })
       expect(props.onPickBrush).not.toHaveBeenCalled()
-      expect(shown).toEqual([String(OF_HARBOUR[150].id)])
+      expect(shown).toEqual([String(OF_HARBOUR[at].id)])
     } finally {
       restore()
     }

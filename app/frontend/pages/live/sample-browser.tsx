@@ -372,7 +372,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     { id: 'starred', label: 'Starred', count: counts.starred, title: 'The samples you gave a star' },
   ]
   // A list of thousands is searched and counted whole, but only what is being looked at is in the page: its first rows, and the rest as the view nears them.
-  const { drawn, drawMore } = useDrawnRows([activeList, filter, scope, narrowed])
+  const { drawn, drawMore } = useDrawnRows([activeList, filter, scope, narrowed], searching)
   let room = drawn
   // What the kinds above hold back. A kind's header shows as soon as nothing before it waits, folded or open; one still out of reach keeps all it holds waiting.
   let held = 0

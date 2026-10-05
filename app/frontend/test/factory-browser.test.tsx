@@ -33,7 +33,7 @@ import {
   PresetBrowser,
   chainSteps,
 } from '@/pages/live/factory-browser'
-import PatchBrowser, { ROWS_AT_A_TIME, groupPatches, patchSearchable, type PatchRow } from '@/pages/live/patch-browser'
+import PatchBrowser, { ROWS_AT_A_TIME, ROWS_FOUND_AT_FIRST, groupPatches, patchSearchable, type PatchRow } from '@/pages/live/patch-browser'
 import { RECENT_STORAGE_KEY, STARRED_STORAGE_KEY, chainKey, resetPickPrefs, sampleKey, soundKey } from '@/pages/live/pick-prefs'
 import { searchScore } from '@/pages/live/pick-search'
 import SampleBrowser, { formatLength, groupByKind } from '@/pages/live/sample-browser'
@@ -1087,6 +1087,24 @@ describe('PatchBrowser', () => {
       expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME + 5)
       expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys', 'bank-bell'])
       expect(screen.queryByTestId('preset-rest')).toBeNull()
+    })
+
+    it('draws fewer rows at first for what a search found, and a press on the last row a whole lot more', () => {
+      const { container } = setup({ rows: many(), categories: BROAD })
+      fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'pad' } })
+      // One list in place of the groups: every row of it is made anew, so fewer are drawn before the first frame.
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_FOUND_AT_FIRST)
+      expect(screen.getByTestId('preset-rest').textContent).toContain(`${ROWS_AT_A_TIME - ROWS_FOUND_AT_FIRST} more below`)
+      expect(undescribedControls(container)).toEqual([])
+      fireEvent.click(screen.getByTestId('preset-rest'))
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME)
+      expect(screen.queryByTestId('preset-rest')).toBeNull()
+      // The field emptied, the groups are back with their own first lot.
+      fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: '' } })
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME)
+      // Another word is another list: it starts from the first rows found again.
+      fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'pad 1' } })
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_FOUND_AT_FIRST)
     })
 
     it('goes to the last row there is on End, the rows that waited drawn first, and back to the first on Home', () => {

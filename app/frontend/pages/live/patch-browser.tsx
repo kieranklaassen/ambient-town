@@ -189,6 +189,14 @@ const NOTHING_MADE: readonly PatchRow<never>[] = []
 export const ROWS_AT_A_TIME = 200
 
 /**
+ * How many rows a search draws at first. What it found stands best first and
+ * is one list in place of the groups, so every row of it is made anew: fewer
+ * of them are drawn before the first frame than at rest, and the rest as the
+ * view nears them, as everywhere.
+ */
+export const ROWS_FOUND_AT_FIRST = 100
+
+/**
  * How many more rows are drawn each time the end of what is drawn nears the
  * view: few enough to draw inside one frame, so scrolling never waits on it.
  */
@@ -651,7 +659,9 @@ export default function PatchBrowser<T extends Patch>({
   const drawn =
     more && more.rows === rows && more.filter === filter && more.scope === scope && more.kind === narrowed
       ? more.count
-      : ROWS_AT_A_TIME
+      : searching
+        ? ROWS_FOUND_AT_FIRST
+        : ROWS_AT_A_TIME
   // The groups as they are drawn: each with all it holds, for its count, and the rows of it that are in the page.
   let room = drawn
   // What the groups above hold back. A group's header shows as soon as nothing before it waits, folded or open, so unfolding one never takes its header away; one still out of reach keeps all it holds waiting.
@@ -950,7 +960,7 @@ export default function PatchBrowser<T extends Patch>({
             data-testid={`${noun}-rest`}
             {...infoProps(
               'More rows',
-              `The list draws its first ${ROWS_AT_A_TIME} rows and the rest as you scroll toward them; ${waiting} are still waiting below. A press draws the next ${ROWS_AT_A_TIME} at once. The search and the counts always go by every one of the ${plural}.`,
+              `The list draws its first rows at once and the rest as you scroll toward them; ${waiting} are still waiting below. A press draws the next ${ROWS_AT_A_TIME} at once. The search and the counts always go by every one of the ${plural}.`,
             )}
           >
             <span className="min-w-0 truncate">{waiting} more below</span>

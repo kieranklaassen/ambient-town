@@ -217,8 +217,11 @@ for the bank does not scale to them, so they differ in four ways:
   recipe. The job and the key of a bank sound are what they were, so no
   render kept before there were packs goes by another name.
 
-The list draws its first 200 rows and the rest as the view nears them
-(`staged-rows.tsx`, the numbers of the preset lists), and a factory row is
+The list draws its first 200 rows, or the first 100 of what a search found
+(a search is one list in place of the kinds, so every row of it is made
+anew, and a letter typed is answered sooner with fewer), and the rest as the
+view nears them (`staged-rows.tsx`, the numbers of the preset lists), and a
+factory row is
 drawn again only when what it shows has changed (`SteadyRow` in
 `sample-browser.tsx`): with every row drawn, one row starting to play would
 otherwise draw 2,600.
