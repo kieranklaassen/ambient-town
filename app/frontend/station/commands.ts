@@ -199,9 +199,10 @@ export class MainCommands {
   private take(from: string, name: string, call: Call): void {
     const { id, tool, args } = call
     if (typeof tool !== 'string' || this.before(from, call.run, id)) return
-    // A press that old is not what the person at the remote is waiting for any more. A letting go is.
+    // A press that old is not what the person at the remote is waiting for any more. A letting go is, and
+    // so is what an agent called: it waits for its answer and has pressed nothing else since.
     const late = typeof call.pressedAt === 'number' && this.now() - call.pressedAt > PRESS_LIFE_MS
-    if (late && !letsGo(tool, args)) {
+    if (late && call.by !== 'agent' && !letsGo(tool, args)) {
       this.answer(from, id, refused(`${tool} reached the main station more than ${PRESS_LIFE_MS / 1000} seconds after it was pressed, too late for a press: it was not run. Press again.`))
       return
     }

@@ -262,6 +262,16 @@ describe('a press that arrives late', () => {
     expect(PRESS_LIFE_MS).toBe(1500)
   })
 
+  it('is run all the same when an agent called it: an agent waits for its answer', async () => {
+    const { main, remote } = await pair()
+    stations.line.set({ delayMs: 5000 })
+    const answered = watch(remote.commands.call('note_on', { notes: [60] }, 'agent'))
+    stations.line.set({ delayMs: 0 })
+    await settle(5100)
+    expect(main.host.log).toContain('note on 60')
+    expect(answered.value).toMatchObject({ ok: true })
+  })
+
   it('is run all the same when all it does is let go', async () => {
     const { main, remote } = await pair()
     remote.commands.call('note_on', { notes: [60] })
