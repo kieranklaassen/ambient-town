@@ -119,14 +119,18 @@ function show(): void {
   say.replaceChildren()
   if (trouble) say.textContent = trouble
   else if (busy > 0) say.textContent = 'Opening the piece.'
-  else if (!state.open && !held) {
+  else if (!state.open && !held) say.textContent = 'Drop a piece saved from Ambient Town here.'
+  else if (state.open && state.silent.length > 0 && !state.playing) {
+    say.textContent = `Not heard here: ${state.silent.map((sound) => sound.name).join(', ')}.`
+  }
+  // With no piece open and none on its way, the page opened by itself offers to open one: under what the
+  // last file failed with too, where a touch screen, which has no drop, has no other way to the next file.
+  if (!state.open && !held && busy === 0) {
     const open = document.createElement('button')
     open.type = 'button'
     open.textContent = 'Open a piece'
     open.addEventListener('click', () => picker.click())
-    say.append('Drop a piece saved from Ambient Town here.', open)
-  } else if (state.open && state.silent.length > 0 && !state.playing) {
-    say.textContent = `Not heard here: ${state.silent.map((sound) => sound.name).join(', ')}.`
+    say.append(open)
   }
   draw()
 }

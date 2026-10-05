@@ -28,7 +28,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -514,6 +514,11 @@ async function main(argv) {
     file = resolve(args.positionals[0])
     if (!existsSync(file)) {
       console.error(`There is no file at ${file}.`)
+      return 1
+    }
+    // The packager leaves the app in a folder beside the disk image, and that folder's name says the chips too.
+    if (statSync(file, { throwIfNoEntry: false })?.isDirectory()) {
+      console.error(`${file} is a folder, not a disk image.`)
       return 1
     }
   } else {

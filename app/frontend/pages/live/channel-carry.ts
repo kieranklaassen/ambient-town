@@ -11,9 +11,11 @@
 // them, so there the name is taken by holding it a moment first.
 //
 // Nothing of the layout moves during a carry, so which strip the pointer is
-// over is read from where the strips stood when the name was taken. The
-// name is moved with a transform written straight to its element: a pointer
-// move re-renders the mix only when the strip under it changes.
+// over is read from where the strips stood when the name was taken. Only a
+// strip that joins or leaves the mix meanwhile (an undo by key, an agent)
+// moves the others: where they stand is read again then. The name is moved
+// with a transform written straight to its element: a pointer move
+// re-renders the mix only when the strip under it changes.
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 
@@ -56,6 +58,18 @@ export function carryScroll(x: number, left: number, right: number): number {
   if (x < left + edge) return -Math.ceil(SCROLL_STEP_PX * Math.min(1, (left + edge - x) / edge))
   if (x > right - edge) return Math.ceil(SCROLL_STEP_PX * Math.min(1, (x - (right - edge)) / edge))
   return 0
+}
+
+/** Where every sound's strip stands now, in the scroller's content. */
+function standing(scroller: HTMLElement): ChannelSpan[] {
+  const scroll = scroller.scrollLeft
+  const spans: ChannelSpan[] = []
+  for (const strip of scroller.querySelectorAll<HTMLElement>('[data-channel]')) {
+    const sampleId = Number(strip.dataset.channel)
+    const bounds = strip.getBoundingClientRect()
+    if (Number.isFinite(sampleId)) spans.push({ sampleId, left: bounds.left + scroll, right: bounds.right + scroll })
+  }
+  return spans
 }
 
 /**
@@ -107,7 +121,7 @@ interface Carry {
   hold: ReturnType<typeof setTimeout> | null
   /** Null until the name is taken. */
   lifted: {
-    /** Every other strip as it stood then, in the scroller's content. */
+    /** Every strip as it stood then, or stands since one joined or left, in the scroller's content. */
     spans: ChannelSpan[]
     scroller: HTMLElement
     /** The band of the window the strips are in. */
@@ -121,7 +135,7 @@ interface Carry {
      * beside it would otherwise run out from under the pointer at once.
      */
     armed: { left: boolean; right: boolean }
-    /** Stops following the strips as something else scrolls them. */
+    /** Stops following the strips as something else scrolls them, or takes one away. */
     unscroll: () => void
   } | null
 }
@@ -225,19 +239,24 @@ export function useChannelCarry(onDrop: (from: number, into: number) => void): C
     (current: Carry) => {
       const scroller = strips.current
       if (!scroller) return false
-      const scroll = scroller.scrollLeft
-      const spans: ChannelSpan[] = []
-      for (const strip of scroller.querySelectorAll<HTMLElement>('[data-channel]')) {
-        const sampleId = Number(strip.dataset.channel)
-        const bounds = strip.getBoundingClientRect()
-        if (Number.isFinite(sampleId)) spans.push({ sampleId, left: bounds.left + scroll, right: bounds.right + scroll })
-      }
+      const spans = standing(scroller)
       // Alone in the mix there is nothing to carry it onto.
       if (!spans.some((span) => span.sampleId !== current.from)) return false
       const view = scroller.getBoundingClientRect()
       // A wheel or a trackpad scrolls the strips under a pointer that is still: what it is over is read again.
       const onScroll = () => follow()
       scroller.addEventListener('scroll', onScroll, { passive: true })
+      // A strip that joins or leaves the mix moves the others under a pointer that is still. The name of a
+      // strip that has left itself is let go: the button is still down, and its click is the carry's.
+      const onStrips = () => {
+        const up = current.lifted
+        if (carry.current !== current || !up) return
+        up.spans = standing(scroller)
+        if (up.spans.some((span) => span.sampleId === current.from)) follow()
+        else end(false, true)
+      }
+      const watch = typeof MutationObserver === 'function' ? new MutationObserver(onStrips) : null
+      watch?.observe(scroller, { childList: true })
       current.lifted = {
         spans,
         scroller,
@@ -246,7 +265,10 @@ export function useChannelCarry(onDrop: (from: number, into: number) => void): C
         over: null,
         frame: null,
         armed: { left: false, right: false },
-        unscroll: () => scroller.removeEventListener('scroll', onScroll),
+        unscroll: () => {
+          scroller.removeEventListener('scroll', onScroll)
+          watch?.disconnect()
+        },
       }
       try {
         current.handle.setPointerCapture(current.pointerId)
@@ -272,7 +294,7 @@ export function useChannelCarry(onDrop: (from: number, into: number) => void): C
       if (typeof requestAnimationFrame === 'function') current.lifted.frame = requestAnimationFrame(tick)
       return true
     },
-    [follow],
+    [end, follow],
   )
 
   const onPointerDown = useCallback(

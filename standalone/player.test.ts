@@ -66,7 +66,12 @@ function drop() {
   window.dispatchEvent(Object.assign(new Event('drop'), { dataTransfer: { files: [file] } }))
 }
 
-const said = () => document.getElementById('say')?.textContent ?? ''
+/** The words over the field: not the label of the button that may stand under them. */
+const said = () =>
+  [...(document.getElementById('say')?.childNodes ?? [])]
+    .filter((node) => node.nodeType === Node.TEXT_NODE)
+    .map((node) => node.textContent)
+    .join('')
 
 // What the page listens for is taken away again after each test: the next one is a page of its own.
 let listening: [EventTarget, string, EventListenerOrEventListenerObject][] = []
@@ -143,6 +148,28 @@ describe('what the player’s page says over its field', () => {
     asked[0]!.fails('This file is not a piece this player can read.')
     await settle()
     expect(said()).toBe('This file is not a piece this player can read.')
+  })
+
+  it('still offers to open a piece under why the last file could not be opened, which a touch screen has no other way past', async () => {
+    await page()
+    drop()
+    await settle()
+    asked[0]!.fails('This file is not a piece this player can read.')
+    await settle()
+    expect(said()).toBe('This file is not a piece this player can read.')
+    const open = document.querySelector<HTMLButtonElement>('#say button')
+    expect(open?.textContent).toBe('Open a piece')
+    const picker = vi.spyOn(document.getElementById('file') as HTMLInputElement, 'click').mockImplementation(() => {})
+    open?.click()
+    expect(picker).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers no piece to open in a frame of another page, whose piece could not be fetched', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+    await held('/player.html?piece=gone.ambient')
+    await settle()
+    expect(said()).toMatch(/gone\.ambient could not be fetched \(404\)\.$/)
+    expect(document.querySelector('#say button')).toBeNull()
   })
 
   it('says the next piece is opening, not why the last file could not be opened', async () => {

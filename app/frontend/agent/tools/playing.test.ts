@@ -530,6 +530,16 @@ describe('get_chords', () => {
     expect(await call(host, 'get_chords')).toMatchObject({ playing: true, sounding: 2, target: 2 })
   })
 
+  it('names a held chord with the notes it sounds with, which are not the ones it has in the loop', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_chords', { colour: 2 })
+    const looped = await call(host, 'get_chords')
+    expect(looped.chords[1].name).toBe('Em7/D: D2 E3 G4 B4')
+    const held = await call(host, 'set_chords', { hold: 1 })
+    expect(held.hold).toBe(1)
+    expect(held.chords[1].name).toBe('Em7/B: B1 E3 G4 D5')
+  })
+
   it('refuses a place that is not one of the four', async () => {
     const host = createTestHost()
     expect(await refusal(host, 'get_chords', { slot: 4 })).toContain('slot')
