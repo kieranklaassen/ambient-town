@@ -210,6 +210,22 @@ describe('drawStart', () => {
     // Asked for with none there, it is one of the app's own.
     expect(drawStart(chance(3), { space: PLUGIN_SPACE }).plugin).toBeUndefined()
   })
+
+  it('stays on the one hosted reverb there is when that is asked for and the piece has it, as a named space does', () => {
+    const before = drawStart(chance(3), { plugins: [VALHALLA], space: PLUGIN_SPACE })
+    // Another size asked of the reverb the piece is on (`set_start` with space and size).
+    for (let index = 1; index <= 20; index += 1) {
+      const again = drawStart(chance(index), { plugins: [VALHALLA], space: PLUGIN_SPACE, after: before })
+      expect(again).toMatchObject({ space: PLUGIN_SPACE, plugin: VALHALLA })
+    }
+    // One of the app's own asked for by name is landed on again too.
+    const hall = drawStart(chance(3), { space: 'hall' })
+    expect(drawStart(chance(4), { space: 'hall', after: hall }).space).toBe('hall')
+    // With no space named, Another still leaves the reverb the piece has.
+    for (let index = 1; index <= 20; index += 1) {
+      expect(drawStart(chance(index), { plugins: [VALHALLA], after: before }).plugin).toBeUndefined()
+    }
+  })
 })
 
 describe('a piece on a start', () => {
