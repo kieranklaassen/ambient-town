@@ -303,6 +303,39 @@ describe('ExportPanel', () => {
     expect(lengthLine({ shape: 'loop', passes: MAX_EXPORT_PASSES })).toBe('21:20')
   })
 
+  it('lets go of what was typed in a field and never taken when the panel shuts or an export begins, though the field was not left', () => {
+    const settings: ExportSettings = { format: 'wav', shape: 'fade-out', passes: 4, fadeSec: 20, fadeIn: 'whole', fadeInSec: 30 }
+    const { view, props, onSettingsChange } = panel({ settings })
+    const shell = (over: Partial<PanelProps>) => (
+      <div data-lm-theme="graphite">
+        <div className="al-bar">
+          <ExportPanel {...props} {...over} />
+        </div>
+      </div>
+    )
+    const fields = () =>
+      ['export-passes', 'export-fade', 'export-fade-in-sec'].map((id) => screen.getByTestId(id) as HTMLInputElement)
+    // No number the file can have: it stands in the field as typed, and the export is set as it was.
+    const typeNought = () => {
+      for (const field of fields()) fireEvent.change(field, { target: { value: '0' } })
+      expect(fields().map((field) => field.value)).toEqual(['0', '0', '0'])
+    }
+
+    // Escape shuts the panel with the focus in a field: a field taken off the page hears no blur.
+    typeNought()
+    view.rerender(shell({ open: false }))
+    view.rerender(shell({ open: true }))
+    expect(fields().map((field) => field.value)).toEqual(['4', '20', '30'])
+
+    // The key that exports is pressed from a field: a field that is held hears none either.
+    typeNought()
+    view.rerender(shell({ progress: { phase: 'rendering', fraction: 0.1, renderedSec: 1, totalSec: 10 }, startedAt: Date.now() }))
+    expect(fields().map((field) => field.value)).toEqual(['4', '20', '30'])
+    view.rerender(shell({}))
+    expect(fields().map((field) => field.value)).toEqual(['4', '20', '30'])
+    expect(onSettingsChange).not.toHaveBeenCalled()
+  })
+
   it('says how long the passes are at the tempo the field has', () => {
     try {
       // Sixteen bars at 60 bpm are 64 s.

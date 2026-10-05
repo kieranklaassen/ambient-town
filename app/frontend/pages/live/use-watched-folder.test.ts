@@ -115,6 +115,25 @@ describe('useWatchedFolder', () => {
     expect(result.current).toMatchObject({ busy: false, note: null, status: watching('Recordings', 2) })
   })
 
+  it('stays busy while the folder panel is up, though another ask was answered meanwhile', async () => {
+    const desktop = shell(watching('Recordings', 2))
+    const picked = later<WatchedFolderStatus | null>()
+    desktop.folder.choose.mockReturnValueOnce(picked.promise)
+    const { result } = await watchedIn(desktop)
+    let done!: Promise<void>
+    act(() => {
+      done = result.current!.choose()
+    })
+    // An agent has the folder read again, asked and answered under the open panel.
+    await act(() => result.current!.look())
+    expect(result.current!.busy).toBe(true)
+    await act(async () => {
+      picked.resolve(null)
+      await done
+    })
+    expect(result.current!.busy).toBe(false)
+  })
+
   it('leaves what is watched as it was when the panel is closed', async () => {
     const desktop = shell(watching('Recordings', 2))
     const { result } = await watchedIn(desktop)

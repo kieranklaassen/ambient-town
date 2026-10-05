@@ -899,6 +899,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       // The playhead and where it was put stay on their beats.
       page.playheadSec = (page.playheadSec * before) / next
       page.startSec = (page.startSec * before) / next
+      // As on the page: the ghosts and the sketches stay on theirs too.
+      proposals.tempoChanged(before, next)
+      sketches.tempoChanged(before, next)
       return next
     },
     // A session of one, as the desktop app's host gives it: the switches take, and nobody else is there.

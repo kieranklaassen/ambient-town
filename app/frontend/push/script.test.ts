@@ -497,6 +497,26 @@ describe('the mix page', () => {
     expect(strip()?.mute).toBe(false)
   })
 
+  it('shows a sound no list holds any more by one of its strokes, as the mixer row does', async () => {
+    const made = await rig()
+    const { push, host, engine, script } = made
+    // A file of a folder that is not open: the piece has its strokes, and no list has the sound.
+    const gone = { id: 4242, name: 'Away', url: '' }
+    host.ensureSound(RAIN.id, RAIN.name, RAIN.url)
+    host.ensureSound(gone.id, gone.name, gone.url)
+    const lost = stroke(gone, 4)
+    host.arrangement.commit([stroke(RAIN), lost], 'Paint stroke')
+    await engine.whenRendered()
+    push.tap('mix')
+    expect(script.render()?.bottom.slice(0, 2).map((button) => button?.label)).toEqual(['Rain', 'Away'])
+    push.tap('lower1')
+    expect(host.page.brush?.id).toBe(RAIN.id)
+    push.tap('lower2')
+    // Not the brush, which is still the sound picked before: its stroke is selected, so Mute and Solo act on it.
+    expect(host.page.brush?.id).toBe(RAIN.id)
+    expect(host.page.selectedId).toBe(lost.id)
+  })
+
   it('says so when nothing is painted', async () => {
     const { push, script } = await rig()
     push.tap('mix')

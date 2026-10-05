@@ -314,6 +314,15 @@ export default function ExportPanel({
   // The same for the fade's seconds.
   const [fadeDraft, setFadeDraft] = useState<string | null>(null)
   const [fadeInDraft, setFadeInDraft] = useState<string | null>(null)
+  // A field that goes with the panel, or is held by an export, is not left and hears no blur: what was
+  // typed in it and never taken would stand in it the next time, over a file that is set as it was.
+  const fieldsGone = !open || exporting
+  useEffect(() => {
+    if (!fieldsGone) return
+    setDraft(null)
+    setFadeDraft(null)
+    setFadeInDraft(null)
+  }, [fieldsGone])
   // A loop starts where its end leaves off: the choice is kept for the other shapes.
   const fadesIn = fadeInFor(settings) !== 'off'
   const fadeInNote = fadeInLine(settings)

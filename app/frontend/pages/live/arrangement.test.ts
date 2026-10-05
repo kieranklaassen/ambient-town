@@ -1622,6 +1622,24 @@ describe('Arrangement', () => {
     expect(arrangement.undoSteps.filter((step) => before.includes(step) || second.includes(step))).toEqual([])
   })
 
+  it('counts the pieces that take the field, and nothing else', () => {
+    const arrangement = new Arrangement()
+    const first = arrangement.piece
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.undo()
+    arrangement.redo()
+    arrangement.setDepth(0.5)
+    expect(arrangement.piece).toBe(first)
+
+    arrangement.replace()
+    const second = arrangement.piece
+    expect(second).not.toBe(first)
+    // Past `replace` as well, as the engine loads an empty piece over one it cannot play.
+    arrangement.document.load(createArrangementScore())
+    expect(arrangement.piece).not.toBe(second)
+    expect(arrangement.piece).not.toBe(first)
+  })
+
   it('is empty again after a new one takes its place, even mid-gesture', () => {
     const arrangement = new Arrangement()
     arrangement.setDepth(0.5)

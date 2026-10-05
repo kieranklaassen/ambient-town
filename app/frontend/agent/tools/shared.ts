@@ -123,6 +123,18 @@ export function stillThere(host: AgentHost, sound: SoundEntry, left: string): vo
   if (!there) fail(`"${sound.name}" was deleted or closed while it was read, so ${left}.`)
 }
 
+/**
+ * Refuses when another piece has taken the field while a tool waited: New, a
+ * session opened, or the engine's empty piece over one it cannot play. What
+ * the tool worked out (a free row, a variant, a length) was for the piece
+ * that left, and written now it would land in one that never asked for it.
+ * `piece` is `host.arrangement.piece` as it was when the call was made;
+ * `left` is what was not done, as the refusal says it.
+ */
+export function samePiece(host: AgentHost, piece: number, left: string): void {
+  if (host.arrangement.piece !== piece) fail(`Another piece took the field while this was read, so ${left}.`)
+}
+
 /** The sound as the device strip's Sound channel names it. */
 export function activeSoundOf(host: AgentHost, sound: SoundEntry): ActiveSound {
   return {

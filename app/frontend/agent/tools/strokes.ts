@@ -61,7 +61,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, describeVibe, findSound, stillThere, withinLoop } from './shared'
+import { SOUND_ID, describeVibe, findSound, samePiece, stillThere, withinLoop } from './shared'
 
 const STROKE_ID = string('A stroke id from list_strokes or add_strokes.')
 
@@ -376,8 +376,11 @@ export const strokeTools: AgentTool[] = [
       args: { strokes: (StrokeFields & { soundId: number; startSec: number })[]; snap?: boolean; select?: boolean },
       host,
     ) => {
+      // The piece this call is made on: what it reads below is read for that one.
+      const piece = host.arrangement.piece
       const snap = args.snap !== false
-      const painted: SampleRegion[] = []
+      /** The strokes of this call, each still without its row. */
+      const rowless: SampleRegion[] = []
       const sounds = new Map<number, SoundEntry>()
       const { vary } = host.state()
       const { seed } = host.arrangement.snapshot
@@ -391,9 +394,25 @@ export const strokeTools: AgentTool[] = [
           sourceDurationSec: await sourceDuration(host, sound),
           rows: fields.rows,
         })
-        let stroke = withFields(base, { ...fields, row: undefined }, snap)
+        const stroke = withFields(base, { ...fields, row: undefined }, snap)
+        // Each stroke plays a variant of its sound, as one laid by hand does (stroke-variants.ts).
+        const variant = variantToLay([...laidAndOffered(host), ...rowless], sound.id, seed, vary)
+        sounds.set(sound.id, sound)
+        rowless.push(variant === undefined ? stroke : { ...stroke, variant })
+      }
+      // The variants are rendered before the strokes are there, so none is laid silent into a loop that is playing.
+      // That is a wait too, so it comes before the look at whether each sound is still there.
+      await variantsRendered(host, rowless)
+      // The variants and the lengths were read for the piece that was there: they are not laid on another.
+      samePiece(host, piece, 'nothing was painted')
+      for (const sound of sounds.values()) stillThere(host, sound, 'nothing was painted')
+      // The rows come last, after every wait: a row that was free before one may hold a stroke the person
+      // painted meanwhile, or one another call laid (calls run side by side), and a stroke left without a
+      // row goes beside that one, not onto it.
+      const painted: SampleRegion[] = []
+      rowless.forEach((stroke, index) => {
         const row =
-          fields.row ??
+          args.strokes[index].row ??
           freeRow(
             [...host.arrangement.strokes, ...painted],
             stroke.startSec,
@@ -401,16 +420,8 @@ export const strokeTools: AgentTool[] = [
             stroke.rows,
             rowLimit(stroke.rows),
           )
-        stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
-        // Each stroke plays a variant of its sound, as one laid by hand does (stroke-variants.ts).
-        const variant = variantToLay([...laidAndOffered(host), ...painted], sound.id, seed, vary)
-        sounds.set(sound.id, sound)
-        painted.push(variant === undefined ? stroke : { ...stroke, variant })
-      }
-      // The variants are rendered before the strokes are there, so none is laid silent into a loop that is playing.
-      // That is a wait too, so it comes before the look at whether each sound is still there.
-      await variantsRendered(host, painted)
-      for (const sound of sounds.values()) stillThere(host, sound, 'nothing was painted')
+        painted.push({ ...stroke, row: Math.min(row, rowLimit(stroke.rows)) })
+      })
       // Only once every stroke is good: a call that is refused leaves no mixer strip behind.
       for (const sound of sounds.values()) host.ensureSound(sound.id, sound.name, sound.url)
       host.arrangement.commit([...host.arrangement.strokes, ...painted], painted.length === 1 ? 'Paint stroke' : 'Paint strokes')

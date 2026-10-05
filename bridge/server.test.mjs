@@ -474,6 +474,25 @@ describe('more than one page, and pages that go', () => {
     if (!(outcome instanceof Error)) expect(outcome.body.result.isError).toBe(true)
     await expect(fetch(bridge.mcpUrl)).rejects.toThrow()
   })
+
+  it('tells a waiting agent why before its connection goes', async () => {
+    for (const pingMs of [15_000, 10]) {
+      const bridge = await test.bridge({ pingMs })
+      const page = await test.page(bridge)
+      await page.sayHello(TOOLS)
+      const waiting = rpc(bridge, call('get_arrangement', {})).catch((error) => error)
+      await page.next('request')
+      // Long enough for the keep-alive to have begun the answer, where there is one that soon.
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      await bridge.close()
+      const outcome = await waiting
+      expect(outcome, `pingMs ${pingMs}`).not.toBeInstanceOf(Error)
+      expect(outcome.body.result).toEqual({
+        content: [{ type: 'text', text: 'Ambient Town was closed before it answered.' }],
+        isError: true,
+      })
+    }
+  })
 })
 
 describe('a page on another origin', () => {

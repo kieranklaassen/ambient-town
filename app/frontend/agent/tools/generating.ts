@@ -47,6 +47,9 @@ export function generateAndKeep(host: AgentHost, args: GenerateArguments) {
   return args.soundId === undefined ? generate(host, args) : inTurn(args.soundId, () => generate(host, args))
 }
 
+/** The generated sounds that are rendering now, by the library they will be kept in: each has its name already. */
+const rendering = new WeakMap<object, Set<MadeSound>>()
+
 async function generate(host: AgentHost, args: GenerateArguments) {
   const current = args.soundId === undefined ? undefined : host.made.sound(args.soundId)
   if (args.soundId !== undefined && !current?.generated) {
@@ -75,8 +78,18 @@ async function generate(host: AgentHost, args: GenerateArguments) {
     kept !== undefined && generated.generated
       ? { ...generated, generated: { ...generated.generated, degree: kept } }
       : generated
-  const named = { ...recipe, name: freeName(recipe.name, sampleId, host.made.snapshot.sounds) }
-  const made = await renderAndKeep(host, named, current !== undefined)
+  // A sound that is still rendering is not in the Made tab yet and has its name all the same: two made at
+  // once are numbered as two made one after the other are.
+  const ahead = rendering.get(host.made) ?? new Set<MadeSound>()
+  rendering.set(host.made, ahead)
+  const named = { ...recipe, name: freeName(recipe.name, sampleId, [...host.made.snapshot.sounds, ...ahead]) }
+  ahead.add(named)
+  let made: Awaited<ReturnType<typeof renderAndKeep>>
+  try {
+    made = await renderAndKeep(host, named, current !== undefined)
+  } finally {
+    ahead.delete(named)
+  }
   // The key moved on while it rendered, after the sounds that were there had followed it: this one follows now.
   if (!sameKey(pieceKey(host.arrangement.snapshot.key), key)) await followKey(host)
   const entry = findSound(host, sampleId)

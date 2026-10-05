@@ -237,11 +237,13 @@ export class WorkerRenderPool implements RenderRunner {
   }
 
   private failed(lane: Lane): void {
+    const at = this.pool.indexOf(lane)
+    // A worker the pool has let go of already (it was closed, or gave its workers up): what it was on was settled then.
+    if (at < 0) return
     const waiting = lane.busy
     lane.busy = null
     lane.worker.terminate()
-    const at = this.pool.indexOf(lane)
-    if (at >= 0) this.pool.splice(at, 1)
+    this.pool.splice(at, 1)
     if (!lane.proven && !this.pool.some((other) => other.proven)) {
       // No worker has rendered anything yet and this one could not: workers do not load here.
       if (waiting) this.queue.unshift(waiting)

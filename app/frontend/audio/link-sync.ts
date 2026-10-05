@@ -494,9 +494,11 @@ export class LinkSync {
     void landed
       // The host went away mid-question: start now, out of step, and let the next look pull it in.
       .catch(() => atMs)
-      .then((landedMs) => {
+      .then((answered) => {
         if (shares) this.sharing -= 1
         if (token !== this.starts || this.disposed) return
+        // An answer that names no time to start at is taken as no answer: the transport takes no start that is no number.
+        const landedMs = Number.isFinite(answered) ? answered : atMs
         this.offsetBeats = 0
         this.held = false
         // Pinned ahead of the clock: the playhead stands until its bar comes

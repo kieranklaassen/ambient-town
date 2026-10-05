@@ -367,3 +367,25 @@ describe('measuring the round trip', () => {
     await act(async () => finish({ roundTripSec: null, passes: [], context: engine.latency() }))
   })
 })
+
+describe('the list of inputs, asked for twice before the browser has answered', () => {
+  it('is the later ask’s, though the earlier answer comes after it', async () => {
+    const answers: ((listed: unknown[]) => void)[] = []
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        enumerateDevices: () => new Promise((resolve) => answers.push(resolve)),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    })
+    const { input } = openHook()
+    const mic = (deviceId: string) => ({ kind: 'audioinput', deviceId, label: `Device ${deviceId}` })
+    // Asked when the panel opened, with an interface plugged in; asked again when it was pulled out.
+    act(() => void input().refreshDevices())
+    expect(answers).toHaveLength(2)
+    await act(async () => answers[1]!([mic('built-in')]))
+    await act(async () => answers[0]!([mic('built-in'), mic('interface')]))
+    expect(input().devices.map((device) => device.id)).toEqual(['built-in'])
+  })
+})

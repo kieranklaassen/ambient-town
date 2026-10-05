@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
 import { PassThrough } from 'node:stream'
 
@@ -199,6 +200,36 @@ describe('with the bridge running', () => {
       error: { code: -32603, message: 'The Ambient Town bridge answered 401.' },
     })
     await stdio.end()
+  })
+
+  it('answers what the bridge began to answer and never finished', async () => {
+    // A bridge that dies while a call waits: the keep-alive had sent the status and a space.
+    const dying = createServer((request, response) => {
+      request.resume()
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.write(' ', () => response.destroy())
+    })
+    await new Promise((resolve) => dying.listen(0, '127.0.0.1', resolve))
+    try {
+      const stateDir = test.tempDir()
+      writeState(stateDir, { port: dying.address().port, token: 'made-up' })
+      const stdio = agent({ stateDir })
+      stdio.send(call)
+      stdio.send([{ jsonrpc: '2.0', method: 'notifications/initialized' }, list])
+      const silence = new Promise((resolve) => setTimeout(() => resolve('nothing came back'), 1500))
+      expect(await Promise.race([stdio.read(), silence])).toEqual({
+        jsonrpc: '2.0',
+        id: 3,
+        error: { code: -32603, message: 'The Ambient Town bridge went away before it answered.' },
+      })
+      expect(await Promise.race([stdio.read(), silence])).toEqual([
+        { jsonrpc: '2.0', id: 2, error: { code: -32603, message: 'The Ambient Town bridge went away before it answered.' } },
+      ])
+      expect(stdio.logs).toEqual(['the bridge went away before it answered', 'the bridge went away before it answered'])
+      await stdio.end()
+    } finally {
+      await new Promise((resolve) => dying.close(resolve))
+    }
   })
 })
 

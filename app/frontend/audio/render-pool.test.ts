@@ -347,4 +347,27 @@ describe('WorkerRenderPool', () => {
     expect(workers[0].terminated).toBe(true)
     await expect(renders.run(job('c'), 48000)).rejects.toThrow('closed')
   })
+
+  it('renders nothing here for a worker whose failure comes after the pool was closed', async () => {
+    const { renders, workers, inline } = pool(1)
+    const running = renders.run(job('a'), 48000)
+    renders.dispose()
+    // The script could not be fetched, and the browser says so after the worker was stopped with the pool.
+    workers[0].onerror?.(new Event('error'))
+    await expect(running).rejects.toThrow('closed')
+    expect(inline.run).not.toHaveBeenCalled()
+    expect(renders.inline).toBe(false)
+  })
+
+  it('renders each job here once when two workers fail to load, one after the other', async () => {
+    const { renders, workers, inline } = pool(2)
+    const first = renders.run(job('a'), 48000)
+    const second = renders.run(job('b'), 48000)
+    workers[0].onerror?.(new Event('error'))
+    // The second was stopped when the workers were given up on; its own failure still arrives.
+    workers[1].onerror?.(new Event('error'))
+    expect((await first).channels[0][0]).toBe(9)
+    expect((await second).channels[0][0]).toBe(9)
+    expect(inline.run).toHaveBeenCalledTimes(2)
+  })
 })

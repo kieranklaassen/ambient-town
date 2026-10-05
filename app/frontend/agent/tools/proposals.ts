@@ -13,7 +13,7 @@ import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-mod
 
 import type { AgentHost, SoundEntry } from '../host'
 import { agentName, boolean, choice, fail, integer, list, object, round, string, type AgentTool } from '../tool'
-import { SOUND_ID, findSound, stillThere } from './shared'
+import { SOUND_ID, findSound, samePiece, stillThere } from './shared'
 import {
   STROKE_FIELDS,
   describeIn,
@@ -109,6 +109,8 @@ export const proposalTools: AgentTool[] = [
       host,
       context,
     ) => {
+      // The piece this call is made on: what it reads below is read for that one.
+      const piece = host.arrangement.piece
       const roomFor = () => {
         if (args.strokes.length <= host.proposals.room) return
         fail(
@@ -117,7 +119,8 @@ export const proposalTools: AgentTool[] = [
       }
       roomFor()
       const snap = args.snap !== false
-      const proposed: { stroke: SampleRegion; note: string | null }[] = []
+      /** The ghosts of this call, each still without its row. */
+      const rowless: { stroke: SampleRegion; note: string | null }[] = []
       const { vary } = host.state()
       const { seed } = host.arrangement.snapshot
       const sounds = new Map<number, SoundEntry>()
@@ -132,22 +135,29 @@ export const proposalTools: AgentTool[] = [
           sourceDurationSec: await sourceDuration(host, sound),
           rows: fields.rows,
         })
-        let stroke = withFields(base, { ...fields, row: undefined }, snap)
-        // Clear of what is painted and of what is already proposed, so ghosts do not pile up.
-        const taken = [...laidAndOffered(host), ...proposed.map((entry) => entry.stroke)]
-        const row =
-          fields.row ?? freeRow(taken, stroke.startSec, clipEndSec(stroke), stroke.rows, rowLimit(stroke.rows))
-        stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
+        const stroke = withFields(base, { ...fields, row: undefined }, snap)
         // A ghost is the stroke as it would be painted, so it has its variant already (stroke-variants.ts):
         // kept, it plays that one. The other ghosts count, so two of one sound are not offered the same.
+        const taken = [...laidAndOffered(host), ...rowless.map((entry) => entry.stroke)]
         const variant = variantToLay(taken, sound.id, seed, vary)
-        proposed.push({ stroke: variant === undefined ? stroke : { ...stroke, variant }, note: (note ?? args.note)?.trim() || null })
+        rowless.push({ stroke: variant === undefined ? stroke : { ...stroke, variant }, note: (note ?? args.note)?.trim() || null })
       }
       // Rendered before the ghosts are there: one painted over at once is heard on the next pass.
-      await variantsRendered(host, proposed.map((entry) => entry.stroke))
+      await variantsRendered(host, rowless.map((entry) => entry.stroke))
+      // What was proposed for a piece goes when the piece does: a ghost read for it is not offered on the next.
+      samePiece(host, piece, 'nothing was proposed')
       for (const sound of sounds.values()) stillThere(host, sound, 'nothing was proposed')
       // Looked at again: another call may have filled the field while this one's sounds were read.
       roomFor()
+      // The rows come last, after every wait: clear of what is painted and of what is already proposed as the
+      // field stands now, so a ghost does not lie on a stroke the person painted meanwhile, and ghosts do not pile up.
+      const proposed: typeof rowless = []
+      rowless.forEach(({ stroke, note }, index) => {
+        const taken = [...laidAndOffered(host), ...proposed.map((entry) => entry.stroke)]
+        const row =
+          args.strokes[index].row ?? freeRow(taken, stroke.startSec, clipEndSec(stroke), stroke.rows, rowLimit(stroke.rows))
+        proposed.push({ stroke: { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }, note })
+      })
       const added = host.proposals.propose(proposed, agentName(context))
       await host.settle()
       return {

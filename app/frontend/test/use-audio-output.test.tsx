@@ -276,6 +276,55 @@ describe('a device that comes and goes', () => {
     expect(live.setOutputDevice).toHaveBeenCalledWith('interface')
     expect(result.current.activeId).toBe('interface')
   })
+
+  it('goes by the last ask for the list, whichever answer the browser gives last', async () => {
+    const live = engine({ sink: 'interface' })
+    // Each ask for the list is answered when the test says so.
+    const answers: ((devices: MediaDeviceInfo[]) => void)[] = []
+    const { result } = mount({
+      live,
+      stored: { deviceId: 'interface', deviceLabel: 'Scarlett 2i2 USB', buffer: 'min' },
+      environment: { listDevices: () => new Promise<MediaDeviceInfo[]>((resolve) => answers.push(resolve)) },
+    })
+    await act(async () => answers[0]([SYSTEM, SPEAKERS, INTERFACE]))
+    expect(result.current.activeId).toBe('interface')
+
+    // Two asks under way at once: one from before the interface was pulled out, one from after.
+    act(() => {
+      void result.current.refresh()
+      void result.current.refresh()
+    })
+    expect(answers).toHaveLength(3)
+    await act(async () => answers[2]([SYSTEM, SPEAKERS]))
+    await waitFor(() => expect(result.current.activeId).toBeNull())
+    // The older answer comes last, and still names the interface.
+    await act(async () => answers[1]([SYSTEM, SPEAKERS, INTERFACE]))
+    await act(async () => {})
+    expect(result.current.devices.map((each) => each.id)).not.toContain('interface')
+    expect(result.current).toMatchObject({ activeId: null, missing: true })
+    expect(live.setOutputDevice).toHaveBeenLastCalledWith(null)
+  })
+
+  it('lists the last ask’s answer when audio starts while a newer ask is under way too', async () => {
+    const answers: ((devices: MediaDeviceInfo[]) => void)[] = []
+    const { result } = mount({
+      stored: { deviceId: 'interface', deviceLabel: 'Scarlett 2i2 USB', buffer: 'min' },
+      environment: { listDevices: () => new Promise<MediaDeviceInfo[]>((resolve) => answers.push(resolve)) },
+    })
+    await act(async () => answers[0]([SYSTEM, SPEAKERS, INTERFACE]))
+    let opened: unknown
+    act(() => {
+      void result.current.open().then((options) => (opened = options))
+      void result.current.refresh()
+    })
+    expect(answers).toHaveLength(3)
+    // The newer ask is answered first (the interface is gone), then the one audio started on.
+    await act(async () => answers[2]([SYSTEM, SPEAKERS]))
+    await act(async () => answers[1]([SYSTEM, SPEAKERS, INTERFACE]))
+    expect(result.current.devices.map((each) => each.id)).toEqual(['speakers'])
+    // Audio still starts on what its own ask was answered with, as it always did.
+    expect(opened).toEqual({ buffer: 'min', sinkId: 'interface', rateHz: null })
+  })
 })
 
 describe('picking the buffer', () => {
