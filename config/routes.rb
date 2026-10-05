@@ -4,6 +4,11 @@ Rails.application.routes.draw do
   resource :welcome, only: :show, format: false
   resources :invite_requests, only: %i[ index create ], path: "invites"
   resource :session
+  # An invitation's page: it opens for any browser, says who the invitation is for, and makes
+  # the account (JoinsController). The token comes after the # and never in a path.
+  resource :join, only: %i[ show create ] do
+    post :invitation, action: :lookup
+  end
   resource :device, only: %i[ show create destroy ]
   # The name of the account that is signed in, and the invitations the site's owner makes
   # accounts by. "Invites" is the landing page's list, above.
