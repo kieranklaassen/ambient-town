@@ -182,6 +182,19 @@ describe('propose_strokes', () => {
     expect(waitingIds(host)).toHaveLength(MAX_WAITING)
   })
 
+  it('holds the limit against two calls made at once', async () => {
+    const { host, short } = await setup()
+    const forty = Array.from({ length: 40 }, (_, index) => ({ soundId: short.soundId, startSec: index % 8, row: 0 }))
+    const outcomes = await Promise.all([
+      runTool(host, 'propose_strokes', { strokes: forty }, 'script'),
+      runTool(host, 'propose_strokes', { strokes: forty }, 'script'),
+    ])
+    // Each found room when it began; the second to be ready is refused and leaves no ghost.
+    expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, false])
+    expect(outcomes[1].ok ? '' : outcomes[1].error).toMatch(new RegExp(`Only ${MAX_WAITING} proposals can wait at once and 40 do`))
+    expect(host.proposals.snapshot.waiting).toHaveLength(40)
+  })
+
   it('shows in get_state as a count and a hint', async () => {
     const { host, long } = await setup()
     expect((await call(host, 'get_state')).timeline.proposals).toBe(0)

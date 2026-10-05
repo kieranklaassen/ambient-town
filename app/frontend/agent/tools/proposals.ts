@@ -109,11 +109,13 @@ export const proposalTools: AgentTool[] = [
       host,
       context,
     ) => {
-      if (args.strokes.length > host.proposals.room) {
+      const roomFor = () => {
+        if (args.strokes.length <= host.proposals.room) return
         fail(
           `Only ${MAX_WAITING} proposals can wait at once and ${host.proposals.snapshot.waiting.length} do. Wait for the person's answer (list_proposals with waitSec) or take some back (resolve_proposals, drop).`,
         )
       }
+      roomFor()
       const snap = args.snap !== false
       const proposed: { stroke: SampleRegion; note: string | null }[] = []
       const { vary } = host.state()
@@ -144,6 +146,8 @@ export const proposalTools: AgentTool[] = [
       // Rendered before the ghosts are there: one painted over at once is heard on the next pass.
       await variantsRendered(host, proposed.map((entry) => entry.stroke))
       for (const sound of sounds.values()) stillThere(host, sound, 'nothing was proposed')
+      // Looked at again: another call may have filled the field while this one's sounds were read.
+      roomFor()
       const added = host.proposals.propose(proposed, agentName(context))
       await host.settle()
       return {
