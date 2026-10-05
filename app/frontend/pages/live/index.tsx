@@ -179,7 +179,6 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { SavedEffectPresetsProvider, fittedEffectPreset, moveOffShippedNames, moveStar } from './saved-effect-presets'
 import { railsSessionServer, type Account } from './saved-sessions'
-import { visitSettled } from './server-visit'
 import { findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, {
   SignInCell,
@@ -189,6 +188,7 @@ import SessionControls, {
 } from './session-controls'
 import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
 import { BrowserCell, MenuCell } from './shell-cells'
+import { visitSettled } from './server-visit'
 import { droppedStroke, noRoomAcross, strokeAcross, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import { NO_FAULTS, withoutFaults, type SampleFaults } from './sample-faults'
 import type { SampleItem } from './sample-library'
