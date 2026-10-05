@@ -2928,6 +2928,37 @@ describe('the length of the piece', () => {
     expect(arrangement.snapshot.markers.map((marker) => marker.sec)).toEqual([48])
   })
 
+  it('keeps the length a sound decoded to while the end was held, and gives back all of it', () => {
+    const arrangement = new Arrangement()
+    // Laid before their sound was decoded: two seconds each, for now. The second starts at bar 10.
+    const waiting = { sourceDurationSec: null, offsetSec: 0, durationSec: 2 }
+    arrangement.commit(
+      [stroke({ id: 'near', startSec: 3, ...waiting }), stroke({ id: 'far', startSec: 18, ...waiting })],
+      'Paint',
+    )
+    arrangement.beginGesture()
+    arrangement.setBars(8)
+    expect(spans(arrangement)).toEqual([[3, 2]])
+    // The sound arrives with the end still held: ten seconds of it.
+    arrangement.sourceLoaded(7, 10)
+    expect(spans(arrangement)).toEqual([[3, 10]])
+    arrangement.setBars(12)
+    // The next length does not write the stroke back as it was before its sound arrived.
+    expect(arrangement.strokes.map((kept) => [kept.id, kept.durationSec, kept.sourceDurationSec])).toEqual([
+      ['near', 10, 10],
+      // Cut at the new end, bar 12: six seconds of its ten.
+      ['far', 6, 10],
+    ])
+    arrangement.setBars(16)
+    arrangement.endGesture()
+    // Back at sixteen bars each has the length it would have taken had the end not been held.
+    expect(spans(arrangement)).toEqual([
+      [3, 10],
+      [18, 10],
+    ])
+    expect(arrangementOps(arrangement.score, settledStrokes(arrangement.score))).toEqual([])
+  })
+
   it('duplicates the strokes as a pass that came round under the pointer left them', () => {
     const arrangement = new Arrangement()
     arrangement.setAge(2)

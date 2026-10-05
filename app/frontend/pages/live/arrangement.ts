@@ -944,10 +944,15 @@ export class Arrangement {
    * length the gesture tries is cut from this, so a handle dragged in and back
    * out again loses nothing. An edit of the strokes or the markers made under
    * the gesture by anything else ends it: the next length is cut from the
-   * piece as that edit left it, or it would take the edit back.
+   * piece as that edit left it, or it would take the edit back. `bars` is how
+   * long that piece was.
    */
-  private lengthBase: { bpm: number; strokes: readonly SampleRegion[]; markers: readonly Marker[] } | null =
-    null
+  private lengthBase: {
+    bpm: number
+    bars: number
+    strokes: readonly SampleRegion[]
+    markers: readonly Marker[]
+  } | null = null
   // The turn of a reverb knob that is going on: its moves are one undo step.
   private controlTurn: { id: LiveControlId; gesture: string; atMs: number } | null = null
   private controlTurns = 0
@@ -1220,6 +1225,18 @@ export class Arrangement {
         'Sound decoded',
       )
     }
+    // The piece a length drag cuts from learns it too, over the field as the
+    // drag found it: the next length would write its strokes back as they
+    // were before the sound arrived.
+    if (this.lengthBase) {
+      const fieldSec = loopLengthAt(this.lengthBase.bpm, this.lengthBase.bars)
+      this.lengthBase = {
+        ...this.lengthBase,
+        strokes: this.lengthBase.strokes.map((stroke) =>
+          stroke.sampleId === sampleId ? applySourceDuration(stroke, durationSec, fieldSec) : stroke,
+        ),
+      }
+    }
     this.settle()
   }
 
@@ -1365,6 +1382,7 @@ export class Arrangement {
       const beats = (sec: number) => roundBeat(sec / beatSecAt(this.lengthBase!.bpm)) * beat
       this.lengthBase = {
         bpm: next,
+        bars: this.lengthBase.bars,
         strokes: this.lengthBase.strokes.map((stroke) => ({ ...stroke, startSec: beats(stroke.startSec) })),
         markers: this.lengthBase.markers.map((marker) => ({ ...marker, sec: beats(marker.sec) })),
       }
@@ -1399,7 +1417,7 @@ export class Arrangement {
     // (The base goes with a tempo that changes under an open gesture, as a Link session's can: see `setTempo`.)
     if (!this.gesture || this.lengthBase?.bpm !== bpm) {
       this.lengthBase = this.gesture
-        ? { bpm, strokes: settledStrokes(score), markers: this.markersEntry.of(score) }
+        ? { bpm, bars: from, strokes: settledStrokes(score), markers: this.markersEntry.of(score) }
         : null
     }
     const base = this.lengthBase ?? {
