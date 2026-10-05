@@ -690,6 +690,32 @@ describe('bounce', () => {
     ])
   })
 
+  it('holds the whole-file limiter to a lower ceiling when the render is asked to, and never raises one', async () => {
+    const { live } = await build()
+    await arrange(live)
+    // A new piece's limiter rests at -0.3 dB; a render that will be an MP3 asks for -1.
+    await renderBounce(live, { devices, createContext, ceilingDb: -1 })
+    expect(wholeFile.runs.map((run) => run.params)).toEqual([{ ...LIMITER_STATE.params, ceiling: -1 }])
+    // The piece's own limiter is as it was.
+    expect(captureMix(live).masterEffects).toEqual([LIMITER_STATE])
+
+    // A ceiling already under it stays where it is.
+    live.document.apply({ type: 'device.setParams', device: LIMITER, params: { ceiling: -3 } })
+    await live.whenRendered()
+    wholeFile.runs = []
+    await renderBounce(live, { devices, createContext, ceilingDb: -1 })
+    expect(wholeFile.runs.map((run) => run.params.ceiling)).toEqual([-3])
+  })
+
+  it('leaves a limiter that stays in the mix at its own ceiling, whatever the render is asked', async () => {
+    const { live, limiters } = await build()
+    await arrange(live)
+    await withoutAutoGain(live)
+    await renderBounce(live, { devices, createContext, ceilingDb: -1 })
+    expect(wholeFile.runs).toEqual([])
+    expect(limiters[1].device.getParam('ceiling')).toBe(LIMITER_STATE.params.ceiling)
+  })
+
   it('hands the whole-file limiter a loop with its lead-in, before the file is cut out of it', async () => {
     const { live } = await build()
     await arrange(live)

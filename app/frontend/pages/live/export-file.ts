@@ -1,7 +1,7 @@
 // What the page does with a finished export: names its files, hands them to
 // the browser as downloads, and says in a line what was written.
 
-import { LOSSY_PEAK_CEILING_DB, levelDb, overLossyCeiling } from '@/audio/loudness'
+import { levelDb, overLossyCeiling } from '@/audio/loudness'
 import { fadeInFor, type ExportSettings } from './export-settings'
 
 /** What the header shows after an export: the file that was written, or why none was. */
@@ -132,22 +132,18 @@ export function overFullScaleDb(peak: number): number {
  * A file over full scale clips in any format. An MP3 is also told when its
  * peaks are within a decibel of full scale: encoding moves them, and what
  * goes over is clipped by whatever plays the file. A piece held at that
- * decibel by the master's limiter is not told. Where the limiter's Auto gain
- * set the file's level, the Master fader would only be made up for: it is
- * the limiter's ceiling that brings the peaks down.
+ * decibel by the master's limiter is not told, and where the limiter's Auto
+ * gain sets the file's level the export holds an MP3 there itself
+ * (`ceilingDb` in export-job.ts).
  */
 export function levelWarning(
-  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files'> & Partial<Pick<ExportResult, 'autoGainDb'>>,
+  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files'>,
 ): string | null {
   const over = overFullScaleDb(result.peak)
   if (over > 0) return `Clips by ${over.toFixed(1)} dB: lower the master and export again.`
   const lossy = result.files.some((file) => file.format === 'mp3')
   if (lossy && overLossyCeiling(result.truePeak)) {
-    const cure =
-      typeof result.autoGainDb === 'number'
-        ? `Set the Master limiter's Ceiling to ${LOSSY_PEAK_CEILING_DB} dB.`
-        : 'Lower the master a little.'
-    return `Peaks reach ${formatDb(levelDb(result.truePeak))}: the MP3 may clip. ${cure}`
+    return `Peaks reach ${formatDb(levelDb(result.truePeak))}: the MP3 may clip. Lower the master a little.`
   }
   return null
 }
@@ -157,8 +153,7 @@ export function levelWarning(
  * its level (`levelWarning`), and the sounds that are silent in it.
  */
 export function exportWarning(
-  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files' | 'silentNote'> &
-    Partial<Pick<ExportResult, 'autoGainDb'>>,
+  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files' | 'silentNote'>,
 ): string | null {
   const said = [levelWarning(result), result.silentNote].filter((line) => line !== null)
   return said.length > 0 ? said.join(' ') : null

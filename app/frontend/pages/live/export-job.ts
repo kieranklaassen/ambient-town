@@ -14,7 +14,7 @@ import {
 } from '@/audio/bounce'
 import type { BounceNotes } from '@/audio/bounce-notes'
 import type { LiveEngine } from '@/audio/live-engine'
-import { measureLoudness, type Loudness } from '@/audio/loudness'
+import { LOSSY_PEAK_CEILING_DB, measureLoudness, type Loudness } from '@/audio/loudness'
 import { encodeMp3 } from '@/audio/mp3'
 import { soundsOf, strokesOf } from './arrangement'
 import { EXPORT_MIME, exportFileName, type ExportFile, type ExportResult } from './export-file'
@@ -101,6 +101,8 @@ export async function runExport(
         }
       : {}),
     notes,
+    // An MP3's peaks are lifted by its encoding: where the limiter sets the file's level, it leaves room for that.
+    ...(kinds.includes('mp3') ? { ceilingDb: LOSSY_PEAK_CEILING_DB } : {}),
     gone: (sampleId) => faults.has(sampleId),
     onProgress: (progress) => {
       renderedSec = progress.renderedSec
