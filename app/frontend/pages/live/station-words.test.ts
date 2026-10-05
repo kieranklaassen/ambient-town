@@ -23,6 +23,7 @@ import {
   controlModeInfo,
   controlRefusedLine,
   editRefusedLine,
+  emptyRemoteLibrary,
   emptyRemoteTab,
   followerNote,
   keyRefusedLine,
@@ -428,6 +429,8 @@ describe('the sounds of a remote', () => {
   it('says of an empty Made, Local or Takes tab that it lists the piece\'s, and where this station\'s own are', () => {
     expect(emptyRemoteTab('made', MAIN).text).toBe("No made sound is in this piece. This station's own are back with Play here.")
     expect(emptyRemoteTab('local', MAIN).text).toBe("No local file is in this piece. This station's own are back with Play here.")
+    expect(emptyRemoteLibrary(MAIN).text).toBe(`No samples in the library yet. One is uploaded on ${MAIN}.`)
+    expect(emptyRemoteLibrary(null).text).toBe('No samples in the library yet. One is uploaded on the main station.')
     expect(emptyRemoteTab('takes', MAIN).text).toBe("No take is in this piece. This station's own are back with Play here.")
     for (const tab of OWN_TABS) {
       const empty = emptyRemoteTab(tab, MAIN)

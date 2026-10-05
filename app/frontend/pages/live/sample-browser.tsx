@@ -12,7 +12,7 @@ import { RestRow, useDrawAhead, useDrawnRows } from './staged-rows'
 import { usePickPrefs } from './use-pick-prefs'
 import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
 import { warmTarget } from './warm-intent'
-import { emptyRemoteTab, soundRefusedLine, switchedOffInfo, switchedOffLine } from './station-words'
+import { emptyRemoteLibrary, emptyRemoteTab, soundRefusedLine, switchedOffInfo, switchedOffLine } from './station-words'
 import type { SoundKind } from '@kieranklaassen/live-mix'
 import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
 import { SOUND_KIND_LABELS, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
@@ -335,7 +335,7 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
   // Factory and made sounds are rendered when first used: until then their kind and length come from the recipe.
   const describedById = useMemo(() => new Map([...factorySamples, ...(madeSamples ?? [])].map((sample) => [sample.id, sample])), [factorySamples, madeSamples])
   // On a remote an empty tab is the piece's: it says so, and a Library the main station cannot play says that.
-  const emptyOnRemote = !remote ? null : tab === 'made' || tab === 'local' || tab === 'takes' ? emptyRemoteTab(tab, remote.main) : tab === 'library' && !remote.library ? { text: soundRefusedLine('library', remote.main), heading: 'Empty list', info: switchedOffInfo('sounds', remote.main) } : null
+  const emptyOnRemote = !remote ? null : tab === 'made' || tab === 'local' || tab === 'takes' ? emptyRemoteTab(tab, remote.main) : tab === 'library' ? (remote.library ? emptyRemoteLibrary(remote.main) : { text: soundRefusedLine('library', remote.main), heading: 'Empty list', info: switchedOffInfo('sounds', remote.main) }) : null
   // The chip clicked last. Until one is, All is on: "In this piece" would close the list round the brush at the first stroke.
   const [chosen, setChosen] = useState<ListScope | null>(null)
   const [kind, setKind] = useState<SoundKind | null>(null)

@@ -498,6 +498,19 @@ export function emptyRemoteTab(tab: OwnSoundsTab, main: string | null): StationN
   }
 }
 
+/**
+ * What an empty Library tab says on a remote whose main station can play the
+ * Library: the account has no samples yet, and the row that uploads one is
+ * not on a remote.
+ */
+export function emptyRemoteLibrary(main: string | null): StationNote {
+  return {
+    text: `No samples in the library yet. One is uploaded on ${mainIn(main)}.`,
+    heading: 'Empty list',
+    info: `The library is the account's, and it has no samples. None is uploaded from a remote: that is done on ${mainInFull(main)}. ${WAY_BACK} brings this station's own upload row back.`,
+  }
+}
+
 // The audio of the main station -------------------------------------------------------
 
 const MAIN_AUDIO: Readonly<Record<AudioStatus, (main: string | null, error: string | null) => StationNote>> = {
