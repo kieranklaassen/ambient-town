@@ -234,6 +234,11 @@ function requireFiles(host: AgentHost): void {
   if (host.state().session.files === null) fail(NO_FILES)
 }
 
+const NO_PATHS =
+  'A browser reads only the file the person picks in its Open dialog: no path is read here, and session.recentFiles is the desktop app\'s. Call open_session_file without path to show the dialog. Nothing was changed.'
+const NO_ACCOUNT_WITH_A_COPY =
+  'A session is kept on a file and in the account together only in the desktop app. In a browser the file is a copy handed to the person: call save_session_file without account for the copy, and save_session to keep the session in the account. Nothing was written.'
+
 /** A session file that was written or opened; a browser is not told where it is. */
 function describeFile(file: SessionFile) {
   // To the kilobyte: a session with nothing recorded in it is a few of them.
@@ -1018,11 +1023,14 @@ export const sessionTools: AgentTool[] = [
     input: object({
       saveAs: boolean('Ask where even when the session has a file. The session is on the new file from then on.'),
       account: boolean(
-        'Keep it in the person\'s account too, from this save on (the desktop app, signed in): Save then writes the file and the account together.',
+        'Keep it in the person\'s account too, from this save on (the desktop app, signed in): Save then writes the file and the account together. Refused in a browser, where the file is a copy and save_session is the way to the account.',
       ),
     }),
     run: async (args: { saveAs?: boolean; account?: boolean }, host) => {
       requireFiles(host)
+      // In a browser the file is a copy handed over and the session is not on it: the page writes the
+      // copy and gives the account nothing, and an answer with no account in it would pass for a yes.
+      if (args.account && !host.state().session.files?.keepsPaths) fail(NO_ACCOUNT_WITH_A_COPY)
       if (args.account) requireAccount(host)
       const written = await asked(host.saveSessionFile(args.saveAs === true, args.account === true))
       await host.settle()
@@ -1033,12 +1041,15 @@ export const sessionTools: AgentTool[] = [
     name: 'open_session_file',
     title: 'Open a session file',
     description:
-      'Puts a session from an .ambient file on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords, with its made sounds and recorded takes brought into this browser, and the Local and Library sounds the file carries kept here as takes (list_sounds has them under take). note names a carried sound that could not be read here, and why: its strokes are silent. Without path the system\'s Open dialog shows for the person to pick the file (say that it is open). path opens a file saved or opened in the desktop app before, as get_state lists them under session.recentFiles; no other path is read. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save first. Open under File in the top bar (a row of the Open panel where there is an account), and Mod+O. Answers cancelled when the person closes the dialog.',
+      'Puts a session from an .ambient file on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords, with its made sounds and recorded takes brought into this browser, and the Local and Library sounds the file carries kept here as takes (list_sounds has them under take). note names a carried sound that could not be read here, and why: its strokes are silent. Without path the system\'s Open dialog shows for the person to pick the file (say that it is open). path opens a file saved or opened in the desktop app before, as get_state lists them under session.recentFiles; no other path is read, and in a browser none is: a path is refused there. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save first. Open under File in the top bar (a row of the Open panel where there is an account), and Mod+O. Answers cancelled when the person closes the dialog.',
     area: 'session',
     input: object({ path: string('A file from session.recentFiles in get_state. The desktop app only.') }),
     consequential: true,
     run: async (args: { path?: string }, host) => {
       requireFiles(host)
+      // A browser's Open takes no path: given one it shows its dialog all the same, and whatever the
+      // person picked there would be answered as the file that was asked for.
+      if (args.path !== undefined && !host.state().session.files?.keepsPaths) fail(NO_PATHS)
       const opened = await asked(host.openSessionFile(args.path))
       await host.settle()
       if (!opened) return { cancelled: true }

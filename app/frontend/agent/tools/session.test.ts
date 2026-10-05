@@ -1640,6 +1640,40 @@ describe('a session in a file', () => {
     })
   })
 
+  it('refuses in a browser what only the desktop app does with a file, and does something else for neither', async () => {
+    const { files, kept, state, pick } = disk({ keepsPaths: false })
+    // As a browser's Open is: it is given no path to read, and shows its dialog whatever it was asked with.
+    const browser: SessionFiles = { ...files, open: () => files.open() }
+    const host = createTestHost({ files: browser, account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    await call(host, 'save_session_file')
+    expect([...kept.keys()]).toEqual(['Untitled.ambient'])
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 8 }] })
+
+    // A path names no file here. The dialog is not shown in its place, for the person to pick some
+    // other file that would then be answered as the one asked for.
+    pick('Untitled.ambient')
+    const refused = await refusal(host, 'open_session_file', { path: PLACE })
+    expect(refused).toMatch(/desktop app/)
+    expect(refused).toMatch(/Nothing was changed/)
+    expect(state.dialogs).toBe(0)
+    expect((await call(host, 'get_state')).timeline.strokes).toBe(2)
+
+    // Without one the dialog shows, as before.
+    expect(await call(host, 'open_session_file')).toMatchObject({ name: 'Untitled', strokes: 1 })
+    expect(state.dialogs).toBe(1)
+
+    // A copy handed over is not a file the session stays on: there is nothing to keep in the account
+    // with it, and an answer without the account in it would pass for a yes.
+    kept.clear()
+    const account = await refusal(host, 'save_session_file', { account: true })
+    expect(account).toMatch(/desktop app/)
+    expect(account).toMatch(/save_session /)
+    expect([...kept.keys()]).toEqual([])
+    expect((await call(host, 'get_state')).session.saved).toBeNull()
+  })
+
   it('keeps a session on a file in the account too when asked, and says how the account stands', async () => {
     const { files, pick } = disk()
     const [sound] = FACTORY_SAMPLES
