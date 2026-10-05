@@ -103,6 +103,7 @@ import {
   type LiveEngineDeviceOptions,
 } from './live-engine'
 import { midiToFrequency } from './midi'
+import { DEFAULT_BPM, setFieldTempo } from './tempo'
 import { MEDIUM_DEVICE, NO_VIBE, VIBE_META, vibeMedium, vibeRoom, type VibeSetting } from './vibes'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -2375,6 +2376,43 @@ describe('scheduleNotes', () => {
     const held: number[] = []
     await scheduleNotes(target, [at(5, false, 1), at(6, false, 2)], 5, (_c, timeSec) => held.push(timeSec))
     expect(held).toEqual([])
+  })
+
+  it('drops what would land on the block after the render’s last frame, where a browser refuses to be held', async () => {
+    const { target } = recorder()
+    const held: Held[] = []
+    // Ten seconds are 3750 blocks to the frame. A note-off a hair under the end and one half a block before it
+    // both land where the render stops; one a block earlier is still inside it.
+    const events = [at(10 - 1.5 * block, false, 3), at(10 - block / 2, false, 2), at(10 - 1e-9, false, 1)]
+    await scheduleNotes(target, events, 10, (_c, timeSec, send) => held.push({ timeSec, send }))
+    expect(blocks(held)).toEqual([3748.5])
+  })
+
+  it('asks for no hold past the end for chords whose last note-off is worked out a hair under it', async () => {
+    const { target } = recorder()
+    // At 100 bpm one pass and a fade of 20 s are 58.4 s, which the beat does not divide to the bit.
+    setFieldTempo(100)
+    try {
+      const lengthSec = (16 * 4 * 60) / 100 + 20
+      const chords = chordParameters(DEFAULT_CHORDS, { root: 0, scale: 'major' })
+      const events = planNotes({ held: [], chords }, lengthSec, INSTRUMENT_KEY_GAIN)
+      const last = events[events.length - 1]
+      // The chord that sounds at the end is let go there, by another rounding than the render's length.
+      expect(last.on).toBe(false)
+      expect(last.timeSec).toBeLessThan(lengthSec)
+      expect(last.timeSec).toBeCloseTo(lengthSec, 9)
+
+      const held: Held[] = []
+      await scheduleNotes(target, events, lengthSec, (_c, timeSec, send) => held.push({ timeSec, send }))
+      const frames = Math.ceil(lengthSec * SAMPLE_RATE)
+      const past = held.filter(
+        ({ timeSec }) => Math.ceil((timeSec * SAMPLE_RATE) / RENDER_QUANTUM_FRAMES) * RENDER_QUANTUM_FRAMES >= frames,
+      )
+      expect(past).toEqual([])
+      expect(held.length).toBeGreaterThan(0)
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
   })
 })
 

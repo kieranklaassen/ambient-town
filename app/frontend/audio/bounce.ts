@@ -962,6 +962,12 @@ export function holdRender(onError: (error: unknown) => void): RenderHold {
  * now, and have arrived when this resolves; the rest are grouped by the
  * render block they land on, since a context can be held once per block, and
  * each group goes out in order.
+ *
+ * A note whose block starts at or after the render's last frame is left out,
+ * as one at or after its end is: it would land past the file. The chords'
+ * last note-off is one, where the beat does not divide the render's length to
+ * the bit and it is worked out a hair under the end. A browser refuses to be
+ * held there, and the export would fail on it.
  */
 export async function scheduleNotes(
   offline: LiveEngine,
@@ -970,10 +976,13 @@ export async function scheduleNotes(
   hold: RenderHold,
 ): Promise<void> {
   const { sampleRate } = offline.context
+  // As the library sizes the render's context.
+  const frames = Math.ceil(durationSec * sampleRate)
   const groups = new Map<number, NoteEvent[]>()
   for (const event of events) {
     if (event.timeSec >= durationSec) continue
     const block = Math.ceil((event.timeSec * sampleRate) / RENDER_QUANTUM_FRAMES - 1e-6)
+    if (block * RENDER_QUANTUM_FRAMES >= frames) continue
     const group = groups.get(block)
     if (group) group.push(event)
     else groups.set(block, [event])
