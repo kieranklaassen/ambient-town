@@ -49,7 +49,7 @@ import {
   round,
   type AgentTool,
 } from '../tool'
-import { CHANNEL_ARGUMENTS, SOUND_ID, findSound, needEngine, resolveChannel } from './shared'
+import { CHANNEL_ARGUMENTS, SOUND_ID, findSound, needEngine, resolveChannel, samePiece } from './shared'
 
 const [LEVEL_MIN, LEVEL_MAX] = STRIP_PARAM_RANGES.level
 
@@ -313,27 +313,39 @@ export const mixTools: AgentTool[] = [
     needsAudio: true,
     run: async (args: { soundId: number; intoSoundId: number; keep?: KeptChain }, host) => {
       const engine = needEngine(host)
-      const sound = findSound(host, args.soundId)
-      const into = findSound(host, args.intoSoundId)
-      const { score } = engine.arbiter
-      for (const entry of [sound, into]) {
-        if (!findStripHost(score, brushTrackName(entry.id))) {
-          fail(`"${entry.name}" has no channel yet: a sound has one once it has a stroke or an effect.`)
+      const piece = host.arrangement.piece
+      /** What the merge comes to on the arrangement as it stands, or the refusal. */
+      const choose = () => {
+        const sound = findSound(host, args.soundId)
+        const into = findSound(host, args.intoSoundId)
+        const { score } = engine.arbiter
+        for (const entry of [sound, into]) {
+          if (!findStripHost(score, brushTrackName(entry.id))) {
+            fail(`"${entry.name}" has no channel yet: a sound has one once it has a stroke or an effect.`)
+          }
         }
+        const choice =
+          channelChoice(score, sound.id, into.id) ??
+          fail(`"${sound.name}" and "${into.name}" play through one channel already.`)
+        if (choice.ask && args.keep === undefined) {
+          const chain = (side: MergeSide) => side.effects.map((device) => device.deviceId).join(', ')
+          fail(
+            `Both channels have effects: "${choice.into.name}" (${chain(choice.into)}) and "${choice.from.name}" (${chain(choice.from)}). Say which chain to keep: keep "into" for those of "${choice.into.name}", "from" for those of "${choice.from.name}".`,
+          )
+        }
+        leaveInHand(engine, choice.from.sampleId, choice.into.sampleId)
+        return { choice, kept: choice.ask ? args.keep! : choice.keep }
       }
-      const choice =
-        channelChoice(score, sound.id, into.id) ??
-        fail(`"${sound.name}" and "${into.name}" play through one channel already.`)
-      if (choice.ask && args.keep === undefined) {
-        const chain = (side: MergeSide) => side.effects.map((device) => device.deviceId).join(', ')
-        fail(
-          `Both channels have effects: "${choice.into.name}" (${chain(choice.into)}) and "${choice.from.name}" (${chain(choice.from)}). Say which chain to keep: keep "into" for those of "${choice.into.name}", "from" for those of "${choice.from.name}".`,
-        )
-      }
-      const kept = choice.ask ? args.keep! : choice.keep
-      leaveInHand(engine, choice.from.sampleId, choice.into.sampleId)
+      let chosen = choose()
       // A chain that changes strip is made again from the arrangement: what a hosted plug-in holds is read in first.
-      if (hostsPlugin(score, choice.from.sampleId, choice.into.sampleId)) await engine.capturePluginState()
+      if (hostsPlugin(engine.arbiter.score, chosen.choice.from.sampleId, chosen.choice.into.sampleId)) {
+        await engine.capturePluginState()
+        // That was a wait. What was chosen was chosen on the piece that was there, with its channels and its
+        // faders as they then were: it is not merged into another, and the rest is looked at again.
+        samePiece(host, piece, 'nothing was merged')
+        chosen = choose()
+      }
+      const { choice, kept } = chosen
       host.arrangement.mergeChannel(choice.from.sampleId, choice.into.sampleId, kept)
       await engine.whenRendered()
       await host.settle()
@@ -354,11 +366,17 @@ export const mixTools: AgentTool[] = [
     needsAudio: true,
     run: async (args: { soundId: number }, host) => {
       const engine = needEngine(host)
+      const piece = host.arrangement.piece
       const sound = findSound(host, args.soundId)
       const unmerged = `"${sound.name}" is not merged with any other sound.`
       if (!splitOps(engine.arbiter.score, sound.id)) fail(unmerged)
       leaveInHand(engine, sound.id)
-      if (hostsPlugin(engine.arbiter.score, sound.id)) await engine.capturePluginState()
+      if (hostsPlugin(engine.arbiter.score, sound.id)) {
+        await engine.capturePluginState()
+        // That was a wait: the split was asked for on the piece that was there, with its faders as they then were held.
+        samePiece(host, piece, 'nothing was split')
+        leaveInHand(engine, sound.id)
+      }
       const split = host.arrangement.splitChannel(sound.id)
       if (split.length === 0) fail(unmerged)
       await engine.whenRendered()

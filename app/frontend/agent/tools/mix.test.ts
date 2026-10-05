@@ -3,7 +3,7 @@
 // controls of the bottom bar. A sound's strip is part of the arrangement, so
 // it is read from, and written to, the document the real engine follows.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   LOCAL_AUTHOR,
@@ -22,7 +22,7 @@ import { STRIP_TOOLS } from '@/audio/strip-tools'
 import type { AgentHost } from '../host'
 import { runTool } from '../run'
 import { createTestHost } from '../testing'
-import { createAudioTestHost, standIn } from '../testing-engine'
+import { createAudioTestHost, registerStandIn, standIn } from '../testing-engine'
 import { AUDIO_OFF } from './shared'
 
 // A tool's result is plain JSON; a test reads into it where it asserts.
@@ -593,6 +593,103 @@ describe('merge_channels and split_channel', () => {
     expect((await ok(host, 'get_mix')).sounds[1]).toMatchObject({ carries: [{ soundId: RAIN.id, name: 'Rain' }] })
     expect(await ok(host, 'split_channel', { soundId: SEA.id })).toMatchObject({ split: [{ soundId: RAIN.id }] })
     expect(feeds(engine)).toEqual(routed)
+  })
+
+  describe('with a hosted plug-in on a channel, whose state is read in first', () => {
+    /** The rain and the sea with a plug-in on the rain, and the reading of what plug-ins hold kept open until the test lets it go. */
+    async function withPlugin() {
+      const made = await painted()
+      registerStandIn(made.engine, made.context, {
+        id: 'native:test-verb',
+        name: 'Test Verb',
+        kind: 'native',
+        category: 'plugin',
+        description: 'A plug-in the host found.',
+        version: 1,
+        params: { mix: { id: 0, min: 0, max: 1, default: 0.5 } },
+      })
+      await ok(made.host, 'add_effect', { channel: 'sound', soundId: RAIN.id, deviceId: 'native:test-verb' })
+      let read = () => {}
+      const reading = new Promise<void>((resolve) => {
+        read = resolve
+      })
+      const asked = vi.spyOn(made.engine, 'capturePluginState').mockImplementation(async () => {
+        await reading
+        return 0
+      })
+      /** Resolves once a call has come to the reading. */
+      const waiting = () => vi.waitFor(() => expect(asked).toHaveBeenCalled())
+      return { ...made, read, waiting }
+    }
+
+    it('merges nothing into a piece that took the field while the plug-ins were read', async () => {
+      const { host, engine, read, waiting } = await withPlugin()
+      // The same two sounds, apart, as a session saved earlier has them.
+      const saved = engine.document.score
+      const merging = runTool(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id }, 'script')
+      await waiting()
+      host.arrangement.replace(saved)
+      await engine.whenRendered()
+      const apart = feeds(engine)
+      read()
+      expect(await merging).toEqual({
+        ok: false,
+        error: 'Another piece took the field while this was read, so nothing was merged.',
+      })
+      expect(feeds(engine)).toEqual(apart)
+      expect(host.arrangement.snapshot.canUndo).toBe(false)
+    })
+
+    it('leaves a fader the person took in hand while the plug-ins were read', async () => {
+      const { host, engine, read, waiting } = await withPlugin()
+      const merging = runTool(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id }, 'script')
+      await waiting()
+      engine.arbiter.touch({ kind: 'strip', owner: 'brush-8', param: 'level' })
+      const before = engine.document.score
+      read()
+      expect(await merging).toEqual({ ok: false, error: HELD_NOTICE })
+      expect(engine.document.score).toBe(before)
+    })
+
+    it('says so when the person merged the two while the plug-ins were read', async () => {
+      const { host, read, waiting } = await withPlugin()
+      const merging = runTool(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id }, 'script')
+      await waiting()
+      host.arrangement.mergeChannel(RAIN.id, SEA.id)
+      read()
+      expect(await merging).toEqual({ ok: false, error: '"Rain" and "Sea" play through one channel already.' })
+    })
+
+    it('splits nothing in a piece that took the field while the plug-ins were read', async () => {
+      const { host, engine, read, waiting } = await withPlugin()
+      host.arrangement.mergeChannel(RAIN.id, SEA.id)
+      await engine.whenRendered()
+      const saved = engine.document.score
+      const splitting = runTool(host, 'split_channel', { soundId: RAIN.id }, 'script')
+      await waiting()
+      host.arrangement.replace(saved)
+      await engine.whenRendered()
+      const together = feeds(engine)
+      read()
+      expect(await splitting).toEqual({
+        ok: false,
+        error: 'Another piece took the field while this was read, so nothing was split.',
+      })
+      expect(feeds(engine)).toEqual(together)
+    })
+
+    it('leaves a fader the person took in hand while the plug-ins were read, on a split too', async () => {
+      const { host, engine, read, waiting } = await withPlugin()
+      host.arrangement.mergeChannel(RAIN.id, SEA.id)
+      await engine.whenRendered()
+      const splitting = runTool(host, 'split_channel', { soundId: RAIN.id }, 'script')
+      await waiting()
+      engine.arbiter.touch({ kind: 'strip', owner: 'channel-8', param: 'level' })
+      const before = engine.document.score
+      read()
+      expect(await splitting).toEqual({ ok: false, error: HELD_NOTICE })
+      expect(engine.document.score).toBe(before)
+    })
   })
 })
 
