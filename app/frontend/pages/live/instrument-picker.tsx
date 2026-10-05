@@ -577,15 +577,25 @@ function LoadedBlock({
     setOnKeys(true)
     setFilter(null)
     openedOn.current = from === 'right' && d.presets.length > 0 ? 'right' : 'left'
-    startOver()
+    startOver(null)
     setOpen(true)
   }
 
   /** Each opening starts on what is loaded: the instrument, or its preset. So does a search that is emptied again. */
-  function startOver() {
+  function startOver(under: SoundFilter) {
     setShownId(device.id)
     setPresetCursor(on ? `${device.id}\u0000${on.name}` : null)
-    setPane(openedOn.current)
+    // A chip can leave what is loaded out of the presets. The cursor keeps to the left then: among the
+    // presets it would land on another row, which Return would load over what plays.
+    setPane(openedOn.current === 'right' && loadedListed(under) ? 'right' : 'left')
+  }
+
+  /** Whether what is loaded is among the presets a chip leaves listed: the preset that is on, or any of the instrument's where none is. */
+  function loadedListed(under: SoundFilter): boolean {
+    // With no chip lit every instrument and every preset is listed, and the picker opens with none lit.
+    if (under === null) return true
+    const back = soundResults({ instruments, query: '', filter: under, shownId: device.id, loadedId: device.id, starred, recent })
+    return back.shown?.id === device.id && (on ? back.own.some((row) => row.preset === on.name) : back.own.length > 0)
   }
 
   function search(value: string) {
@@ -598,7 +608,7 @@ function LoadedBlock({
     // An emptied field is the list as it opened. Every row answers no word at all, and the first of
     // them is not what was asked for: Return there would load it over what plays.
     if (value.trim() === '') {
-      startOver()
+      startOver(under)
       return
     }
     // A new search starts at its best answer: an instrument found by name, else a preset found, and of

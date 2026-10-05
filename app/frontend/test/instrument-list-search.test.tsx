@@ -230,6 +230,29 @@ describe('The instrument picker’s search, emptied again', () => {
     expect(selected('dust')).toBe('false')
   })
 
+  it('under a chip that leaves the preset that plays out, the cursor is on what plays and Return loads nothing', async () => {
+    const { onInstrumentChange } = draw('strings')
+    // Out, onto a preset of its own, and in again from the preset's own cell.
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    fireEvent.click(screen.getByTestId('preset-next'))
+    fireEvent.click(screen.getByTestId('instrument-preset'))
+    expect(screen.getByTestId('preset-row-strings-slow-dark-bows').getAttribute('aria-selected')).toBe('true')
+    // Chamber Strings is starred and a preset of Dust is; the preset that plays is not.
+    fireEvent.click(screen.getByTestId('instrument-star-strings'))
+    fireEvent.click(screen.getByTestId('instrument-dust'))
+    fireEvent.click(screen.getByTestId('preset-star-dust-slow-strings'))
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    type('du')
+    type('')
+    // The starred preset of Dust is the only one listed: the cursor is not on it for Return to load.
+    expect(selected('strings')).toBe('true')
+    expect(presets()).toEqual(['dust-slow-strings'])
+    expect(screen.getByTestId('preset-row-dust-slow-strings').getAttribute('aria-selected')).toBe('false')
+    expect(action()).toBe('Chamber Strings is on Keys')
+    await press('Enter')
+    expect(onInstrumentChange).not.toHaveBeenCalled()
+  })
+
   it('keeps the cursor under a chip on a row that still answers the search', () => {
     draw('harp')
     fireEvent.click(screen.getByTestId('instrument-star-dust'))
