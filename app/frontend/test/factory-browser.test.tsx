@@ -1106,6 +1106,17 @@ describe('PatchBrowser', () => {
       expect(picked()).toBe('pad-0')
     })
 
+    it('walks on past the last row that is drawn with Down, with no word from the view that its end is near', () => {
+      setup({ rows: many(), categories: BROAD })
+      const list = screen.getByTestId('preset-list')
+      const picked = () => screen.getAllByTestId('preset-row').find((item) => item.dataset.picked)?.dataset.patchId
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME)
+      // The first press lands on the first row. Nothing here says the end of what is drawn is in view: the key asks itself.
+      for (let step = 0; step < ROWS_AT_A_TIME + 3; step++) fireEvent.keyDown(list, { key: 'ArrowDown' })
+      expect(picked()).toBe('key-2')
+      expect(screen.queryByTestId('preset-rest')).toBeNull()
+    })
+
     it('passes over a folded group on End, and in a search goes to the last match', () => {
       const { container } = setup({ rows: many(), categories: BROAD })
       const list = screen.getByTestId('preset-list')
