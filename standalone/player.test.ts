@@ -6,6 +6,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { request } from '@/player/protocol'
+
 interface Asked {
   opens(name: string): void
   fails(why: string): void
@@ -91,17 +93,39 @@ beforeEach(async () => {
     <div id="scenes"></div>
     <input id="file" type="file">`
   vi.resetModules()
-  await import('./player')
 })
 
 afterEach(() => {
   for (const [target, type, listener] of listening) target.removeEventListener(type, listener)
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   document.body.replaceChildren()
+  window.history.replaceState({}, '', '/')
 })
+
+/** The page, opened by itself. */
+const page = () => import('./player')
+
+/** The page in a frame of another page's, which is the test: it asks as that page would. */
+async function held(address: string) {
+  const host = { postMessage: vi.fn() }
+  vi.spyOn(window, 'parent', 'get').mockReturnValue(host as unknown as Window)
+  window.history.replaceState({}, '', address)
+  await import('./player')
+  let id = 0
+  return {
+    ask(call: 'open', args: { file: ArrayBuffer }) {
+      id += 1
+      const message = new MessageEvent('message', { data: request(id, call, args), origin: 'https://game.example' })
+      Object.defineProperty(message, 'source', { value: host })
+      window.dispatchEvent(message)
+    },
+  }
+}
 
 describe('what the player’s page says over its field', () => {
   it('asks for a piece while none is open, and says a piece is opening once one is dropped', async () => {
+    await page()
     expect(said()).toContain('Drop a piece saved from Ambient Town here.')
     drop()
     await settle()
@@ -113,6 +137,7 @@ describe('what the player’s page says over its field', () => {
   })
 
   it('says why a file could not be opened', async () => {
+    await page()
     drop()
     await settle()
     asked[0]!.fails('This file is not a piece this player can read.')
@@ -121,6 +146,7 @@ describe('what the player’s page says over its field', () => {
   })
 
   it('says the next piece is opening, not why the last file could not be opened', async () => {
+    await page()
     drop()
     await settle()
     asked[0]!.fails('This file is not a piece this player can read.')
@@ -134,6 +160,7 @@ describe('what the player’s page says over its field', () => {
   })
 
   it('goes on saying a piece is opening while a second one dropped after it still opens', async () => {
+    await page()
     drop()
     drop()
     await settle()
@@ -147,5 +174,32 @@ describe('what the player’s page says over its field', () => {
     await settle()
     expect(said()).toBe('')
     expect(document.getElementById('name')?.textContent).toBe('Second')
+  })
+
+  it('no longer says why a file could not be opened once the one dropped after it is open', async () => {
+    await page()
+    drop()
+    drop()
+    await settle()
+    asked[0]!.fails('This file is not a piece this player can read.')
+    await settle()
+    expect(said()).toBe('This file is not a piece this player can read.')
+    asked[1]!.opens('Town')
+    await settle()
+    expect(document.getElementById('name')?.textContent).toBe('Town')
+    expect(said()).toBe('')
+  })
+
+  it('no longer says its own piece could not be fetched once the page that holds it has opened another', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+    const host = await held('/player.html?piece=gone.ambient')
+    await settle()
+    expect(said()).toMatch(/gone\.ambient could not be fetched \(404\)\.$/)
+    host.ask('open', { file: new ArrayBuffer(4) })
+    await settle()
+    asked[0]!.opens('Town')
+    await settle()
+    expect(document.getElementById('name')?.textContent).toBe('Town')
+    expect(said()).toBe('')
   })
 })

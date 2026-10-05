@@ -37,6 +37,8 @@ const bridge = startBridge({
     const played = playedPiece(piece)
     opened = piece
     marks = fieldMarks(piece.arrangement.snapshot)
+    // A piece is open, whoever asked for it: what went wrong before it is not said over its field.
+    trouble = null
     return {
       ...played,
       async close() {
