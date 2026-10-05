@@ -166,9 +166,15 @@ export function useAudioOutput({
       : null
   }, [])
 
+  // Counts the asks for the list: the browser may answer an earlier one after a later one.
+  const listAsksRef = useRef(0)
+
   const refresh = useCallback(async () => {
+    const ask = ++listAsksRef.current
     const devices = await environment.listDevices()
-    if (!mountedRef.current) return devices
+    // Only the last ask's answer is the list as it stands: an older one names what has been unplugged since,
+    // and the sound is not moved by it.
+    if (!mountedRef.current || ask !== listAsksRef.current) return devices
     setListed(devices)
     const engine = engineRef.current
     // Where the context really plays: a device it was opened on and could not reach left it on the system's.
@@ -197,8 +203,9 @@ export function useAudioOutput({
    * chosen, on the device chosen if it is there now.
    */
   const open = useCallback(async (): Promise<OutputOptions> => {
+    const ask = ++listAsksRef.current
     const devices = await environment.listDevices()
-    if (mountedRef.current) setListed(devices)
+    if (mountedRef.current && ask === listAsksRef.current) setListed(devices)
     const { buffer } = settingsRef.current
     const sinkId = environment.supported ? wanted(devices) : null
     // A size in frames is asked for as a length of time, which takes the device's rate; the smallest needs none.
