@@ -91,7 +91,11 @@ function cannotDraft(soundcloud: AgentSoundcloud): string | null {
     return `A draft is written by the model on the server, and this build has none. ${soundcloud.unavailable} Write the title, description and tags yourself instead.`
   }
   if (!soundcloud.signedIn) {
-    return 'A draft is written by the model on the server, which needs the person signed in. Signing in is theirs: ask them to use Sign in at the top right, or write the title, description and tags yourself.'
+    // The desktop app is no page of the site: it signs in under File.
+    const elsewhere = soundcloud.connectAt
+    return elsewhere
+      ? `A draft is written by the model on the server, which needs the person signed in. Signing in is theirs: ask them to sign in to ${elsewhere.name} under File, or in the Upload panel, or write the title, description and tags yourself.`
+      : 'A draft is written by the model on the server, which needs the person signed in. Signing in is theirs: ask them to use Sign in at the top right, or write the title, description and tags yourself.'
   }
   return null
 }
