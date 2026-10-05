@@ -167,6 +167,7 @@ import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
+import { adoptMade } from './adopt-made'
 import { backUpArrangement } from './arrangement-storage'
 import type { FingerTapAction } from './finger-taps'
 import { HAND_KINDS, Hand, brushSlot, type HandPick, type HandSound } from './focus-hand'
@@ -2071,30 +2072,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   /** Takes audio rendered in the page as a made sound's audio; `replacing` swaps what its strokes play. */
-  async function adoptMadeSample(
+  function adoptMadeSample(
     sampleId: number,
     audio: PlanarAudio,
     replacing: boolean,
   ): Promise<LoadedSample | null> {
-    const engine = engineRef.current
-    if (!engine) return null
-    if (replacing) {
-      if (playingSampleId === sampleId) stopSample()
-      engine.forgetSample(sampleId)
-    }
-    const loaded = await engine.adoptSample(sampleId, audio)
-    // A sample instrument that was playing the old audio plays the new.
-    if (brushSample?.id === sampleId) engine.setInstrumentSample(sampleId)
-    resetSchedule()
-    setSampleInfo((previous) =>
-      new Map(previous).set(sampleId, {
-        peaks: loaded.peaks,
-        analysis: loaded.analysis,
-        durationSec: loaded.durationSec,
-      }),
+    return adoptMade(
+      {
+        engine: engineRef.current,
+        playingSampleId,
+        stopSample,
+        brushSampleId: brushSample?.id ?? null,
+        resetSchedule,
+        setSampleInfo,
+        setSampleFaults,
+        sourceLoaded: (id, durationSec) => arrangement.sourceLoaded(id, durationSec),
+      },
+      sampleId,
+      audio,
+      replacing,
     )
-    arrangement.sourceLoaded(sampleId, loaded.durationSec)
-    return loaded
   }
 
   /** Made sounds that cannot be deleted now: on the timeline, or what another made sound is made from. */

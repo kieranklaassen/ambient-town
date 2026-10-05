@@ -824,6 +824,21 @@ describe('SampleLoader', () => {
     expect(host.unreadable).toHaveBeenCalledWith(takeId, 'This take is no longer kept in this browser.')
   })
 
+  it('says a made sound is unreadable too when the take it is made from is no longer kept', async () => {
+    const { loader, host, urls, recipe } = setup()
+    const takeId = 3_000_000_002
+    const madeId = 2_000_000_030
+    // The take is still listed, by its number, with no audio behind it.
+    urls.set(takeId, takeUrl(takeId))
+    recipe(madeId, takeId)
+    host.takeAudio.mockResolvedValueOnce(null)
+    await expect(loader.load(madeId, madeSoundUrl(madeId))).rejects.toBeInstanceOf(UnreadableAudio)
+    expect(host.unreadable.mock.calls).toEqual([
+      [takeId, 'This take is no longer kept in this browser.'],
+      [madeId, 'This take is no longer kept in this browser.'],
+    ])
+  })
+
   it('leaves a sound unrendered in the background where that takes the page\u2019s thread, until the pointer nears it', async () => {
     const { loader, engine, run } = setup({ offThread: false })
     loader.preload(pad.id, pad.url, 'idle')
