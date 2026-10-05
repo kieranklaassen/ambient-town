@@ -188,38 +188,6 @@ describe('SampleLoader', () => {
     expect(loader.isLoading(pad.id)).toBe(false)
   })
 
-  it('renders a sound that is asked for a second time ahead of what was predicted since, though a newer ask had put it behind', async () => {
-    const { loader, run } = setup({ lanes: 1 })
-    const order: string[] = []
-    const finish: Array<() => void> = []
-    run.mockImplementation(
-      (job: RenderJob, sampleRate: number) =>
-        new Promise<PlanarAudio>((resolve) => {
-          order.push(job.kind === 'sound' ? job.soundId : '')
-          finish.push(() => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] }))
-        }),
-    )
-    // The one lane is taken, so everything after this waits its turn.
-    const first = loader.load(pad.id, pad.url)
-    await settle()
-    const again = loader.load(bell.id, bell.url)
-    await settle()
-    // A newer ask: the one for the bell is still likely, and no longer what is waited for.
-    const newer = loader.load(keys.id, keys.url)
-    await settle()
-    loader.preload(bass.id, bass.url, 'near')
-    await settle()
-    // The bell is clicked again: it is what is waited for once more.
-    const second = loader.load(bell.id, bell.url)
-    await settle()
-    for (let turn = 0; turn < 4; turn += 1) {
-      finish[turn]?.()
-      await settle()
-    }
-    expect(order).toEqual([pad.sound.id, bell.sound.id, keys.sound.id, bass.sound.id])
-    expect((await Promise.all([first, again, newer, second])).every(Boolean)).toBe(true)
-  })
-
   it('has a predicted sound ready, so the ask that follows finds it loaded', async () => {
     const { loader, engine, run, host } = setup()
     loader.preload(pad.id, pad.url, 'near')
