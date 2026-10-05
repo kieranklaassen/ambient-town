@@ -387,6 +387,31 @@ describe('the device page', () => {
     expect(script.render()?.bottom[7]).toMatchObject({ label: 'Off', on: false })
   })
 
+  it('writes nothing to an effect taken out while a finger is still on its encoder', async () => {
+    const { push, host, engine, context, script } = await rig()
+    standIn(engine, context, 'tape-echo')
+    const added = await runTool(host, 'add_effect', { channel: 'master', deviceId: 'tape-echo' }, 'script')
+    expect(added.ok).toBe(true)
+    push.tap('master')
+    push.tap('upper3')
+    expect(script.render()?.title).toMatch(/^Master · Tape Echo/)
+    push.touch('track1', true)
+    push.turn('track1', 30)
+    // The other hand takes the echo out: Delete held, and its button over the display.
+    push.press('delete')
+    push.tap('upper3')
+    push.release('delete')
+    await engine.whenRendered()
+    expect(script.render()?.top.map((button) => button?.label ?? null)).not.toContain('Tape Echo')
+    // The encoder is still the echo's while the finger stays. A turn now is no edit, and nothing is thrown at the device.
+    expect(() => push.turn('track1', 30)).not.toThrow()
+    push.touch('track1', false)
+    // Undo is still the taking out, and puts the echo back as it was turned.
+    host.arrangement.undo()
+    await engine.whenRendered()
+    expect(script.render()?.top[2]?.label).toBe('Tape Echo')
+  })
+
   it('steps a parameter with named values one at a time', async () => {
     const { push, host, script } = await rig()
     push.tap('lower3')
