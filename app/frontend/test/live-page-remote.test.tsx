@@ -9,6 +9,12 @@
 // cable is. `clip-transport.test.tsx` has the same presses hook by hook,
 // with the line cut and the main station gone.
 //
+// The same page, behind the same shell, with a piece shared with the account:
+// which of the top bar's notes about sharing it shows is the page's own doing
+// (a remote has none, and the note of a new piece waits for the line that
+// says a share ended), so that is tested here, on the page.
+// `share-panel.test.tsx` has the notes themselves.
+//
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
@@ -20,7 +26,10 @@ import type { LiveEngine } from '@/audio/live-engine'
 import { LIVE_MIX_REF } from '@/audio/render-stamp'
 import type { SoundLook } from '@/audio/sound-look'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
+import { Arrangement } from '@/pages/live/arrangement'
+import { storeArrangement } from '@/pages/live/arrangement-storage'
 import Live from '@/pages/live/index'
+import { storeSessionLink } from '@/pages/live/saved-sessions'
 import { emptyRemoteTab, switchedOffLine, takeBackRefusedLine } from '@/pages/live/station-words'
 import { createValueStore } from '@/pages/live/value-store'
 import { testStroke } from '@/station/piece-testing'
@@ -52,6 +61,72 @@ class NothingToObserve {
   disconnect() {}
 }
 
+/** Waits for what the line carries: there and back takes a few milliseconds, the main station's clock a few seconds. */
+const until = (holds: () => void, timeout = 4000) => waitFor(holds, { timeout, interval: 20 })
+
+/** What the account's server says to a request the shell makes for the page. */
+type Answers = (asked: { method: string; path: string }) => { status: number; body: unknown } | null
+
+/**
+ * A shell with someone signed in, as the desktop app has: the page is a
+ * station of that account. The account's server answers what `answers` says,
+ * and an empty list where that says nothing.
+ */
+function signedInShell(answers: Answers = () => null) {
+  const status = { server: 'test', available: true, account: { email: 'someone@example.test' } }
+  vi.stubGlobal('ambientLiveDesktop', {
+    account: {
+      status: async () => status,
+      look: async () => status,
+      signIn: async () => null,
+      signOut: async () => null,
+      request: async (asked: { method: string; path: string }) => {
+        const { status: answered, body } = answers(asked) ?? { status: 200, body: [] }
+        return { status: answered, type: 'application/json', body: new TextEncoder().encode(JSON.stringify(body)) }
+      },
+      cable: async () => 'ws://test/cable',
+    },
+  })
+}
+
+/** A main station over the tools' test page, on the line the tests keep, saying what changes of its status. */
+function startMain(host: TestHost) {
+  const session = memoryStorage()
+  session.setItem(STATION_PAGE_KEY, JSON.stringify({ id: 'a', claimedAt: null, seenAt: null, choice: null }))
+  // The test page's timeline stands where it was put: this runs it on by the clock while it plays, as a transport does.
+  let ran: { at: number; from: number } | null = null
+  const reading = () => {
+    const { transport: state, elapsedSec: placed, pass, tapeSpeed: rate } = host.page
+    if (state !== 'playing') {
+      ran = null
+      return { state, elapsedSec: placed, pass, rate, loop: true }
+    }
+    if (!ran || ran.from !== placed) ran = { at: Date.now(), from: placed }
+    return { state, elapsedSec: placed + ((Date.now() - ran.at) / 1000) * rate, pass, rate, loop: true }
+  }
+  const main = new Station({
+    line: { join: (as) => line.join(as) },
+    arrangement: host.arrangement,
+    host: () => host,
+    looks: createValueStore<ReadonlyMap<number, SoundLook>>(new Map()),
+    about: { name: MAIN, kind: 'app', build: LIVE_MIX_REF, engineReady: true, packs: [], library: false },
+    local: memoryStorage(),
+    session,
+    wakes: () => () => {},
+    transport: reading,
+    page: {
+      ready: async () => {},
+      own: () => ({ piece: host.arrangement.serialize(), link: null, saved: true }),
+      swap: (place) => place(),
+      restore: () => {},
+    },
+  })
+  main.start()
+  // As a page does after every render: what changed of its status is said.
+  const saying = setInterval(() => main.changed(), 20)
+  return { main, saying, elapsedSec: () => reading().elapsedSec }
+}
+
 describe('the page as a remote', () => {
   let host: TestHost
   let main: Station
@@ -62,66 +137,20 @@ describe('the page as a remote', () => {
 
   const byId = <T extends HTMLElement = HTMLElement>(id: string) => container.querySelector<T>(`[data-testid="${id}"]`)!
   const press = (id: string) => act(async () => void fireEvent.click(byId(id)))
-  /** Waits for what the line carries: there and back takes a few milliseconds, the main station's clock a few seconds. */
-  const until = (holds: () => void, timeout = 4000) => waitFor(holds, { timeout, interval: 20 })
   const rows = () => [...container.querySelectorAll<HTMLElement>('[data-testid="sample-row"]')]
 
   beforeEach(async () => {
     vi.stubGlobal('ResizeObserver', NothingToObserve)
     // Packed as it is: what is packed is then ready within the turn, with no thread to wait for.
     vi.stubGlobal('CompressionStream', undefined)
-    // A shell with someone signed in, as the desktop app has: the page is a station of that account.
-    const status = { server: 'test', available: true, account: { email: 'someone@example.test' } }
-    vi.stubGlobal('ambientLiveDesktop', {
-      account: {
-        status: async () => status,
-        look: async () => status,
-        signIn: async () => null,
-        signOut: async () => null,
-        request: async () => ({ status: 200, type: 'application/json', body: new TextEncoder().encode('[]') }),
-        cable: async () => 'ws://test/cable',
-      },
-    })
+    signedInShell()
     // This browser was made a remote before: it is one again as soon as it sees a main station.
     window.localStorage.setItem(STATION_CHOICE_KEY, 'control')
 
     line = createTestLine({ seed: 7 })
     line.set({ delayMs: 5 })
     host = createTestHost({ engine: STARTED })
-    const session = memoryStorage()
-    session.setItem(STATION_PAGE_KEY, JSON.stringify({ id: 'a', claimedAt: null, seenAt: null, choice: null }))
-    // The test page's timeline stands where it was put: this runs it on by the clock while it plays, as a transport does.
-    let ran: { at: number; from: number } | null = null
-    const reading = () => {
-      const { transport: state, elapsedSec: placed, pass, tapeSpeed: rate } = host.page
-      if (state !== 'playing') {
-        ran = null
-        return { state, elapsedSec: placed, pass, rate, loop: true }
-      }
-      if (!ran || ran.from !== placed) ran = { at: Date.now(), from: placed }
-      return { state, elapsedSec: placed + ((Date.now() - ran.at) / 1000) * rate, pass, rate, loop: true }
-    }
-    elapsedSec = () => reading().elapsedSec
-    main = new Station({
-      line: { join: (as) => line.join(as) },
-      arrangement: host.arrangement,
-      host: () => host,
-      looks: createValueStore<ReadonlyMap<number, SoundLook>>(new Map()),
-      about: { name: MAIN, kind: 'app', build: LIVE_MIX_REF, engineReady: true, packs: [], library: false },
-      local: memoryStorage(),
-      session,
-      wakes: () => () => {},
-      transport: reading,
-      page: {
-        ready: async () => {},
-        own: () => ({ piece: host.arrangement.serialize(), link: null, saved: true }),
-        swap: (place) => place(),
-        restore: () => {},
-      },
-    })
-    main.start()
-    // As a page does after every render: what changed of its status is said.
-    saying = setInterval(() => main.changed(), 20)
+    ;({ main, saying, elapsedSec } = startMain(host))
 
     container = render(<Live samples={[]} />).container
     // The page is a remote once its browser says where sounds are kept: it has the main station's piece and a way to it.
@@ -234,5 +263,117 @@ describe('the page as a remote', () => {
     await press('browser-tab-library')
     expect(byId('sample-upload-form')).toBeNull()
     expect(byId('sounds-on-main').textContent).toBe(switchedOffLine('sounds', MAIN))
+  }, 60_000)
+})
+
+describe('the page and what is shared with the account', () => {
+  /** The account that is signed in, as its server names it where the address must not go. */
+  const ACCOUNT = '2f6b1c9a4e7d3058'
+  /** What the link to someone else's piece and the piece the browser keeps beside it are both written with. */
+  const MARK = 'mark-1'
+
+  /** A piece another person shares with the account, as the Rails app lists it. */
+  const sharedRow = (id: number, name: string, opened: boolean) => ({
+    id,
+    name,
+    updated_at: '2026-10-02T04:00:00.000Z',
+    revision: 1,
+    by: 'Robin',
+    saved_by: { name: 'Robin', you: false },
+    opened,
+  })
+  /** What the account's server lists as shared with the account. */
+  let shared: ReturnType<typeof sharedRow>[]
+  /** The pieces that are shared with it no longer: whatever is asked of one is refused as the Rails app refuses it. */
+  let ended: number[]
+  /** Closes the main station a test started. */
+  let stopMain: () => void
+
+  const shown = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+  const press = (id: string) => act(async () => void fireEvent.click(shown(id)!))
+
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', NothingToObserve)
+    vi.stubGlobal('CompressionStream', undefined)
+    shared = [sharedRow(8, 'Dusk', false)]
+    ended = []
+    stopMain = () => {}
+    signedInShell(({ method, path }) => {
+      const piece = /^\/arrangements\/(\d+)/.exec(path)
+      if (piece && ended.includes(Number(piece[1]))) {
+        return { status: 403, body: { error: 'This piece is no longer shared with you.', share: 'ended' } }
+      }
+      if (method === 'GET' && path === '/arrangements') {
+        return { status: 200, body: { arrangements: [], shared, account: ACCOUNT } }
+      }
+      return null
+    })
+    line = createTestLine({ seed: 7 })
+    line.set({ delayMs: 5 })
+  })
+
+  afterEach(() => {
+    cleanup()
+    stopMain()
+    window.localStorage.clear()
+    window.sessionStorage.clear()
+    vi.unstubAllGlobals()
+  })
+
+  it('says that a piece was shared with the account and has not been opened', async () => {
+    render(<Live samples={[]} />)
+    await until(() => expect(shown('shared-note')).not.toBeNull(), 8000)
+    expect(shown('shared-note')!.textContent).toContain('Robin shared “Dusk” with you')
+    expect(shown('share-ended-note')).toBeNull()
+  }, 60_000)
+
+  it('says nothing of it while it is a remote, and has the note again once it plays here', async () => {
+    // This browser was made a remote before: it is one again as soon as it sees a main station.
+    window.localStorage.setItem(STATION_CHOICE_KEY, 'control')
+    render(<Live samples={[]} />)
+    // There is no main station yet: the page is its own, and has the note.
+    await until(() => expect(shown('shared-note')).not.toBeNull(), 8000)
+
+    const { main, saying } = startMain(createTestHost({ engine: STARTED }))
+    stopMain = () => {
+      clearInterval(saying)
+      main.close()
+    }
+    await until(() => expect(shown('sounds-on-main')).not.toBeNull(), 8000)
+    expect(shown('shared-note')).toBeNull()
+
+    // Play here: the note was put by for as long as the page was a remote, and is still about the same piece.
+    await press('station-cell')
+    await press('station-play')
+    await until(() => expect(shown('shared-note')).not.toBeNull())
+    expect(shown('sounds-on-main')).toBeNull()
+  }, 60_000)
+
+  it('gives its room to the line that says the share of the piece on the field ended', async () => {
+    // The browser kept a piece Robin shares with the account, as it was opened here before.
+    shared = [sharedRow(7, 'Evening', true), sharedRow(8, 'Dusk', false)]
+    storeArrangement(window.localStorage, new Arrangement().serialize(), new Date(), MARK)
+    storeSessionLink(window.localStorage, {
+      id: 7,
+      file: null,
+      name: 'Evening',
+      edited: false,
+      revision: 1,
+      behind: false,
+      account: ACCOUNT,
+      shared: { by: 'Robin' },
+      mark: MARK,
+    })
+    render(<Live samples={[]} />)
+    await until(() => expect(shown('shared-note')).not.toBeNull(), 8000)
+    expect(shown('share-ended-note')).toBeNull()
+
+    // Robin ends the share. The page learns of it from its next save, which is refused.
+    shared = [sharedRow(8, 'Dusk', false)]
+    ended = [7]
+    await act(async () => void fireEvent.keyDown(window, { key: 's', metaKey: true }))
+    await until(() => expect(shown('share-ended-note')).not.toBeNull())
+    expect(shown('share-ended-note')!.textContent).toContain('Evening')
+    expect(shown('shared-note')).toBeNull()
   }, 60_000)
 })
