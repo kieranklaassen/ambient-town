@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 
 import { presetParams, resolvePreset, type Device, type DeviceRegistry } from '@kieranklaassen/live-mix'
 import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
@@ -31,6 +31,7 @@ import {
   PickerSearch,
   StarCell,
   cursorStep,
+  focusCell,
   useRowInView,
 } from './picker'
 import { usePickPrefs } from './use-pick-prefs'
@@ -567,6 +568,18 @@ function LoadedBlock({
     setOpen(false)
   }
 
+  // A pick of another instrument holds the names from the moment it is made, and a held cell takes no
+  // focus: the panel that shuts on the pick cannot hand the keys back to its cell, and they would stay
+  // on nothing. The cell is owed them, and takes them when the instrument is ready, unless a press put
+  // them somewhere meanwhile.
+  const owedFocus = useRef(false)
+  useEffect(() => {
+    if (loading || !owedFocus.current) return
+    owedFocus.current = false
+    const active = document.activeElement
+    if (!active || active === document.body) focusCell(anchorRef.current)
+  }, [loading, open])
+
   function openFrom(event: ReactMouseEvent<HTMLButtonElement>, from: Pane) {
     if (open) {
       close()
@@ -632,7 +645,10 @@ function LoadedBlock({
     preview?.stop()
     prefs.noteRecent(deviceKey(instrument.id))
     onInstrumentChange(instrument.id)
-    if (!keepOpen) close()
+    if (!keepOpen) {
+      owedFocus.current = true
+      close()
+    }
   }
 
   function loadPreset(row: PresetRow, keepOpen: boolean) {
@@ -649,6 +665,7 @@ function LoadedBlock({
       setLast({ deviceId: row.instrument.id, preset: row.preset })
       prefs.noteRecent(presetKey(row.instrument.id, row.preset))
       onInstrumentChange(row.instrument.id, params)
+      if (!keepOpen) owedFocus.current = true
     }
     if (!keepOpen) close()
   }

@@ -2212,6 +2212,47 @@ describe('The instrument and preset picker', () => {
     expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(['device:bell'])
   })
 
+  it('hands the keys back to the cell when the instrument picked has loaded, the cell being held as the panel shut', async () => {
+    const { live } = await withInstruments()
+    render(<Keys live={live} />)
+    const cell = screen.getByTestId('instrument-name')
+    cell.focus()
+    fireEvent.click(cell)
+    expect(document.activeElement).toBe(soundSearch())
+    type(soundSearch(), 'bell')
+    await press(soundSearch(), 'Enter')
+    expect(screen.queryByTestId('sound-picker')).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('instrument-name').textContent).toBe('Bell'))
+    expect((screen.getByTestId('instrument-name') as HTMLButtonElement).disabled).toBe(false)
+    // The names are held from the pick until the instrument is ready, and a held cell takes no focus.
+    expect(document.activeElement).toBe(screen.getByTestId('instrument-name'))
+
+    // The same for a preset of another instrument, from the preset's own cell.
+    const preset = screen.getByTestId('instrument-preset')
+    preset.focus()
+    fireEvent.click(preset)
+    type(soundSearch(), 'loud')
+    await press(soundSearch(), 'Enter')
+    await waitFor(() => expect(screen.getByTestId('instrument-name').textContent).toBe('Pad'))
+    expect(document.activeElement).toBe(screen.getByTestId('instrument-preset'))
+  })
+
+  it('leaves the focus where a press put it while the instrument picked was loading', async () => {
+    const { live } = await withInstruments()
+    render(
+      <>
+        <Keys live={live} />
+        <button type="button" data-testid="elsewhere" />
+      </>,
+    )
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    type(soundSearch(), 'bell')
+    await press(soundSearch(), 'Enter')
+    screen.getByTestId('elsewhere').focus()
+    await waitFor(() => expect(screen.getByTestId('instrument-name').textContent).toBe('Bell'))
+    expect(document.activeElement).toBe(screen.getByTestId('elsewhere'))
+  })
+
   it('leaves the cursor on what plays when a search finds nothing, so return loads nothing', async () => {
     const { live } = await withInstruments()
     const onPick = vi.fn()
