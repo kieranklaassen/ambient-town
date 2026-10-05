@@ -1427,6 +1427,30 @@ describe('LiveEngine follows the arrangement', () => {
     await live.close()
   })
 
+  it('keeps the first piece it set aside when another it cannot play takes the field while it is being built', async () => {
+    const { live } = await buildAsAnotherPieceArrives(
+      new ScoreDocument(createScore({ id: 'here', name: 'Here' })),
+      createScore({ id: 'elsewhere', name: 'Elsewhere' }),
+    )
+    // The browser's own piece is nowhere else; the one that came since is still where it was opened from.
+    expect(live.unplayable).toContain('"here"')
+    expect(live.document.score.groups.map((group) => group.id)).toEqual(['clips'])
+    await live.close()
+  })
+
+  it('still keeps the piece it set aside when one it can play takes the field while it is being built', async () => {
+    const saved = new ScoreDocument(createArrangementScore())
+    for (const op of soundOps(saved.score, { sampleId: 7, name: 'Rain' })) saved.apply(op)
+    const { live } = await buildAsAnotherPieceArrives(
+      new ScoreDocument(createScore({ id: 'here', name: 'Here' })),
+      parseScore(saved.serialize()),
+    )
+    // The page takes its copy of the first from here once the engine is built (`adoptAudio`).
+    expect(live.unplayable).toContain('"here"')
+    expect(live.brushTrack(7)).toBeDefined()
+    await live.close()
+  })
+
   it('gives a piece saved before the master had its limiter one, last, and leaves a limiter that is off as it is', async () => {
     const written = new ScoreDocument(createArrangementScore())
     written.apply({

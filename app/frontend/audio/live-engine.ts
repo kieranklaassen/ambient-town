@@ -678,7 +678,10 @@ export class LiveEngine {
       while (loaded) {
         loaded = false
         registerMissingNativeDevices(document.score, engine.devices)
-        unplayable = makePlayable(document, engine) ?? unplayable
+        // The first piece set aside is the one a copy is kept of: it was the browser's own and is
+        // nowhere else, where a session opened since is still in its file or its account.
+        const aside = makePlayable(document, engine)
+        unplayable = unplayable ?? aside
       }
       // Asked for outright: where a stand-in was all it lacked the document has not changed, and
       // the renderer, which could not make it as it came, has nothing new to follow.
