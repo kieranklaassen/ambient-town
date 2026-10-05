@@ -1495,6 +1495,18 @@ describe('the Vary fields', () => {
     }
   })
 
+  it('say no more of a field than the info view holds: what is true of all four alike is said at their name', () => {
+    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    // The view is 240 px high and about forty letters wide. Chords, the longest, ran a line past it (254 px), and Speed and Pattern ended on its last line.
+    expect(infoOf('vary-label')?.text).toContain('Sounds made here, files and recordings play as they are.')
+    for (const kind of ['chords', 'speed', 'pattern', 'touch']) {
+      const text = infoOf(`vary-${kind}`)?.text ?? ''
+      expect(text).not.toContain('files and recordings')
+      // 719 letters filled the view to its last line; a line less than that leaves room for a face that runs wider.
+      expect(text.length).toBeLessThanOrEqual(680)
+    }
+  })
+
   it('are not there where the page has none', () => {
     toolbar({ tool: 'paint' })
     expect(screen.queryByTestId('vary-field')).toBeNull()

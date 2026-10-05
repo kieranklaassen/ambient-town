@@ -159,9 +159,15 @@ describe('the Pack bar of the Factory tab', () => {
     expect(screen.getByTestId('sound-packs-waiting').textContent).toBe('Fetching the packs…')
     // The bank is listed meanwhile; inside a pack there is nothing yet, and the list says so.
     expect(rows()).toHaveLength(BANK.length)
+    // The field counts what is here, as the search under it does: every pack's list is the bank alone, and a pack has no count yet.
+    const listed = () => [...bar().options].map((option) => option.textContent)
+    expect(listed()).toEqual([`All packs · ${BANK.length}`, `Factory · ${BANK.length}`, HARBOUR.name, ATTIC.name])
+    expect((screen.getByTestId('sample-filter') as HTMLInputElement).placeholder).toBe(`Search ${BANK.length} samples`)
+    expect(findInfo(bar(), document.body)?.entry.text).toContain(`They have not arrived yet, so the list holds the ${BANK.length} of the factory bank; with them it holds ${EVERY.length}.`)
     choose(ATTIC.id)
     expect(rows()).toHaveLength(0)
     expect(screen.getByTestId('sample-keys').textContent).toContain('Not here yet.')
+    expect(findInfo(bar(), document.body)?.entry.text).toContain(`The list will hold the ${ATTIC.sounds} sounds of ${ATTIC.name} once the packs have arrived: `)
     expect(undescribedControls(waiting.container)).toEqual([])
     // With the bank alone nothing is waited for.
     choose(BANK_ONLY)
@@ -171,12 +177,16 @@ describe('the Pack bar of the Factory tab', () => {
     waiting.rerender(<SampleBrowser {...propsOf()} />)
     expect(screen.queryByTestId('sound-packs-waiting')).toBeNull()
     expect(rows()).toHaveLength(ATTIC.sounds)
+    expect(listed()).toEqual([`All packs · ${EVERY.length}`, `Factory · ${BANK.length}`, `${HARBOUR.name} · ${HARBOUR.sounds}`, `${ATTIC.name} · ${ATTIC.sounds}`])
+    expect(findInfo(bar(), document.body)?.entry.text).toContain(`The list holds the ${ATTIC.sounds} sounds of ${ATTIC.name}: `)
     waiting.unmount()
 
     const fetch = vi.fn(() => Promise.reject(new Error('offline')))
     const failed = show({ factorySamples: BANK, onFetchSoundPacks: fetch })
     const retry = await screen.findByTestId('sound-packs-retry')
     expect(retry.textContent).toBe('The packs did not arrive. Press to fetch them again.')
+    // After a fetch that failed the field still counts what is here: it read every pack's sounds over a search of the bank's.
+    expect(bar().options[0].textContent).toBe(`All packs · ${BANK.length}`)
     // The words say what a press does, so they are not cut to one row: in a narrow pane they take a second.
     expect(retry.querySelector('.truncate')).toBeNull()
     expect(retry.className).toContain('whitespace-normal')
