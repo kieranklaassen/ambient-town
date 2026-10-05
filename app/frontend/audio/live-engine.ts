@@ -68,6 +68,7 @@
 import {
   Arbiter,
   AudioTrack,
+  DEFAULT_HOLD_MS,
   MORPH_TIME_CONSTANTS,
   ScoreDocument,
   createEngine,
@@ -217,9 +218,12 @@ export { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN }
  * notes it was holding is heard instead of cut.
  */
 export const INSTRUMENT_TAIL_MS = 10_000
-/** What another author (an agent) is told when the person holds what its edit would change. */
-export const HELD_NOTICE =
-  'The person is holding that control right now, so the change was not made. Try again in a moment.'
+/**
+ * What another author (an agent) is told when its edit would change what is the
+ * person's: a control stays theirs from a touch until the engine's hold has run
+ * out after they let go, so the refusal also comes when nobody has a hand on it.
+ */
+export const HELD_NOTICE = `The person is working that control, or let go of it in the last ${DEFAULT_HOLD_MS / 1000} seconds, so the change was not made. Try again in a few seconds.`
 export { BRUSH_PINNED_INSERTS }
 /**
  * The master's first insert is the plate the Reverb panel and the MIDI map
@@ -1216,7 +1220,7 @@ export class LiveEngine {
   /**
    * One edit of the arrangement as its own undo step, in `author`'s name or
    * the person's. False when the arbiter did not let it in; for another
-   * author that is an error, since the person is holding what it would change.
+   * author that is an error, since what it would change is the person's for now.
    */
   private write(op: Operation, label: string, author?: Author): boolean {
     const { outcome, ticket } = this.arbiter.apply(op, { label, ...(author ? { author } : {}) })

@@ -478,7 +478,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Delete, on a knob or fader',
         description:
-          'With the keys on a knob, a fader or a dial (after a click or a drag on it, or Tab): back to its default, as a double-click does. The selected stroke stays',
+          'With the keys on a knob, a fader or a dial (after a click or a drag on it, or Tab): back to its default, as a double-click does. A switch goes back too: Tab puts the keys on it, since a click switches it. The selected stroke stays',
       },
       {
         keys: 'Q',

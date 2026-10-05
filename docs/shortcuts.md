@@ -23,7 +23,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | Mod+D | Duplicate | Duplicate the selected stroke. With no stroke selected, the whole loop, as Mod+Shift+D does |
 | Mod+Shift+D | Duplicate Time | Duplicate the loop: the piece is twice as long, with everything painted again in the second half |
 | Delete | Delete | Remove the selected stroke or marker |
-| Delete, on a knob or fader | Return the selected control to its default | With the keys on a knob, a fader or a dial (after a click or a drag on it, or Tab), Delete or Backspace puts it back to its default, as a double-click on it does, in one step of undo. The selected stroke or marker stays: from a control, Delete is the control's |
+| Delete, on a knob or fader | Return the selected control to its default | With the keys on a knob, a fader or a dial (after a click or a drag on it, or Tab), Delete or Backspace puts it back to its default, as a double-click on it does, in one step of undo. A switch among an effect's knobs (Off and On, or one of two) goes back the same way, but a click switches it and a double-click switches it twice, so Tab is what puts the keys on it without switching it. The selected stroke or marker stays: from a control, Delete is the control's |
 | Mod+R | Rename | Name the selected marker, typed where it stands |
 | Mod+Z, Mod+Shift+Z, Ctrl+Y | Undo, redo | The same, and held they step on through the history. What they reach is listed under "What undo takes back". On a touch screen two fingers tapped together on the field undo and three redo (`docs/pencil.md`) |
 | Mod+N | New Live Set | A new session, after asking. A browser tab keeps this key for a new window: use File in the top bar there |

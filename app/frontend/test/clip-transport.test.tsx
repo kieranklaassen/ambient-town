@@ -524,6 +524,56 @@ describe('what is pressed on a remote', () => {
     expect(b.said).toEqual([])
   })
 
+  it('takes a figure typed and given up back out of the main station\'s history, and leaves that station\'s own last step alone', async () => {
+    const { a, b } = await controlled()
+    const fadeOf = (arrangement: Arrangement) => arrangement.strokes.find((stroke) => stroke.id === 'theirs')?.fadeOutSec
+    /** The keys of "2.25" in a field of the stroke, each handing on what the field reads so far. */
+    const type = () => {
+      for (const fadeOutSec of [2, 2.2, 2.25]) {
+        b.now.arrangement.beginTyping()
+        b.now.arrangement.commit(
+          b.now.arrangement.strokes.map((stroke) => (stroke.id === 'theirs' ? { ...stroke, fadeOutSec } : stroke)),
+          'Edit stroke',
+        )
+      }
+    }
+    const was = fadeOf(a.arrangement)
+    const history = a.arrangement.undoSteps
+    act(type)
+    await settle(300)
+    // One step on the main station, however many keys.
+    expect(fadeOf(a.arrangement)).toBe(2.25)
+    expect(a.arrangement.undoSteps).toHaveLength(history.length + 1)
+
+    // Escape: nothing is undone from here, and the steps there were before the first key are handed back.
+    let before: readonly number[] | null = null
+    act(() => void (before = b.now.arrangement.endTyping(false)))
+    expect(before).not.toBeNull()
+    expect(a.arrangement.undoSteps).toHaveLength(history.length + 1)
+    let taken: boolean | undefined
+    act(() => void b.now.presses.takeBack(before!, { tell: true })?.then((did) => (taken = did)))
+    await settle(300)
+    expect(taken).toBe(true)
+    expect(fadeOf(a.arrangement)).toBe(was)
+    expect(fadeOf(b.now.arrangement)).toBe(was)
+    expect(a.arrangement.undoSteps).toEqual(history)
+    expect(a.arrangement.snapshot.canRedo).toBe(false)
+    expect(b.said).toEqual([])
+
+    // Typed again, and the main station paints before Escape: its stroke is not what goes.
+    act(type)
+    await settle(300)
+    a.arrangement.commit([...a.arrangement.strokes, testStroke('theirs-2', 12)], 'Paint')
+    await settle(300)
+    act(() => void (before = b.now.arrangement.endTyping(false)))
+    act(() => void b.now.presses.takeBack(before!, { tell: true })?.then((did) => (taken = did)))
+    await settle(300)
+    expect(taken).toBe(false)
+    expect(b.said).toEqual([takeBackRefusedLine(MAIN)])
+    expect(ids(a.arrangement)).toEqual(['theirs', 'theirs-2'])
+    expect(fadeOf(a.arrangement)).toBe(2.25)
+  })
+
   it('takes a throw back and says when it has gone from the field, and when the main station has done something since leaves it and says so', async () => {
     const { a, b } = await controlled()
     const thrown = (id: string) => {
