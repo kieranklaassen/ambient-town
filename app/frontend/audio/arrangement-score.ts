@@ -85,6 +85,7 @@ import {
   type Operation,
   type ParamTarget,
   type Patch,
+  type PatchDevice,
   type Score,
   type ScoreAudioTrack,
   type ScoreDevice,
@@ -383,17 +384,35 @@ export function instrumentOf(score: Score): ScoreDevice | null {
  * The edits that put a chain on `owner` in place of the effects it has, after
  * its first `pinned` inserts. On the master the limiter stays, on or off as
  * it was, and ends up last: a chain is what comes before the ceiling. A chain
- * that brings a limiter of its own puts that one in its place.
+ * that brings a limiter of its own puts that one in its place, and the Auto
+ * gain of the one that was on goes over to it unless the chain says what its
+ * own is: how far the mix is turned up is the piece's, and a chain made
+ * without a word on it would drop the piece by all that had been added.
+ * `named` is the settings a device of a chain names, its preset's among them;
+ * left out, only the ones written on the device itself count.
  */
 export function chainOps(
   score: Score,
   owner: string,
   chain: Pick<Patch, 'effects'>,
   pinned = 0,
+  named: (device: PatchDevice) => Readonly<Record<string, number>> = (device) => device.params ?? {},
 ): Operation[] {
   const ops = patchEffectOps(score, owner, chain, { pinned })
   const limiter = owner === MASTER_OWNER ? masterLimiterOf(score) : null
-  if (!limiter || chain.effects.some((effect) => effect.deviceId === MASTER_LIMITER)) return ops
+  if (!limiter) return ops
+  const own = chain.effects.map((effect) => effect.deviceId).lastIndexOf(MASTER_LIMITER)
+  if (own >= 0) {
+    const autoGain = limiter.bypass ? 0 : (named(limiter)[LIMITER_AUTO_GAIN] ?? 0)
+    if (autoGain <= 0 || LIMITER_AUTO_GAIN in named(chain.effects[own])) return ops
+    // The chain's devices are added in its order, after what comes off.
+    let added = 0
+    return ops.map((op): Operation =>
+      op.type === 'device.add' && added++ === own
+        ? { ...op, device: { ...op.device, params: { ...op.device.params, [LIMITER_AUTO_GAIN]: autoGain } } }
+        : op,
+    )
+  }
   // Everything but the limiter comes off, and the chain goes in front of it in order.
   let added = 0
   return ops.flatMap((op): Operation[] => {
