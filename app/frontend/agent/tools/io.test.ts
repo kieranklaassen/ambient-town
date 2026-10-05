@@ -1201,6 +1201,19 @@ describe('export_audio', () => {
     expect(host.log).toEqual(['export'])
   })
 
+  it('answers with the seed the file was made on, though the seed is another by the time it is written', async () => {
+    const host = hostThatExports()
+    await paint(host)
+    await call(host, 'set_seed', { seed: 42 })
+    const exportAudio = host.exportAudio
+    host.exportAudio = async (settings) => {
+      await exportAudio(settings)
+      // The person draws another seed while the file is made.
+      host.arrangement.setSeed(7)
+    }
+    expect(await call(host, 'export_audio')).toMatchObject({ seed: 42 })
+  })
+
   it('refuses more passes than an export of a long piece has room for, and says how many there is', async () => {
     const host = hostThatExports()
     await paint(host)

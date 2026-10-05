@@ -19,7 +19,7 @@ import { madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 
 import type { AgentHost } from '../host'
 import { boolean, choice, fail, integer, object, type AgentTool } from '../tool'
-import { renderAndKeep, renderRecipe } from './making'
+import { inTurn, renderAndKeep, renderRecipe } from './making'
 import { SOUND_ID, findSound } from './shared'
 import { describeSound } from './sounds'
 
@@ -41,7 +41,13 @@ export interface GenerateArguments {
  * Made tab; with `soundId`, in the place of that generated sound, whose kind
  * and chord it keeps unless others are given.
  */
-export async function generateAndKeep(host: AgentHost, args: GenerateArguments) {
+export function generateAndKeep(host: AgentHost, args: GenerateArguments) {
+  // In the place of a sound it waits its turn with update_sound: asked while a change of that sound
+  // renders, it would read the sound as it was and land on top of what the change was answered it kept.
+  return args.soundId === undefined ? generate(host, args) : inTurn(args.soundId, () => generate(host, args))
+}
+
+async function generate(host: AgentHost, args: GenerateArguments) {
   const current = args.soundId === undefined ? undefined : host.made.sound(args.soundId)
   if (args.soundId !== undefined && !current?.generated) {
     fail(

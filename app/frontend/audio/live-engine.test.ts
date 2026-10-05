@@ -3337,6 +3337,55 @@ describe('LiveEngine chains', () => {
     await live.close()
   })
 
+  it('tells one load of a chain from another of the same effects by the ids the piece gives the devices', async () => {
+    const { ctx, live } = await build()
+    registerRecorded(live, ctx, 'hall', 'reverb')
+    registerRecorded(live, ctx, 'echo', 'delay')
+    const wash = chain('wash', [{ deviceId: 'echo', preset: 'Dark' }, { deviceId: 'hall' }])
+    const twin = chain('twin', [{ deviceId: 'echo' }, { deviceId: 'hall' }])
+    expect(live.effectDeviceIds('instrument')).toEqual([])
+    expect(live.effectDeviceIds('sound', 7)).toEqual([])
+
+    expect(await live.loadChain('instrument', wash)).toBe(true)
+    expect(live.effectDeviceIds('instrument')).toEqual(['echo-1', 'hall-1'])
+    // The same effects in the same order, and none of the same devices.
+    expect(await live.loadChain('instrument', twin)).toBe(true)
+    expect(live.effectIds('instrument')).toEqual(['echo', 'hall'])
+    expect(live.effectDeviceIds('instrument')).toEqual(['echo-2', 'hall-2'])
+    // An undo brings back the ones that were there, and a redo the ones it took off.
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.effectIds('instrument')).toEqual(['echo', 'hall'])
+    expect(live.effectDeviceIds('instrument')).toEqual(['echo-1', 'hall-1'])
+    live.document.redo()
+    await live.whenRendered()
+    expect(live.effectDeviceIds('instrument')).toEqual(['echo-2', 'hall-2'])
+
+    // On the master the limiter is one of them, after the chain; the plate the app pins there is not.
+    // An id no device of the piece has any more is given again: the first load's were taken off by the second.
+    expect(await live.loadChain('master', twin)).toBe(true)
+    expect(live.effectDeviceIds('master')).toEqual(['echo-1', 'hall-1', masterLimiterOf(live.document.score)!.id])
+    await live.close()
+  })
+
+  it('tells two presets of one instrument and the same effects apart the same way, once each has landed', async () => {
+    const { ctx, live } = await build()
+    registerRecorded(live, ctx, 'pad', 'instrument')
+    registerRecorded(live, ctx, 'hall', 'reverb')
+    expect(await live.loadPreset(preset('one', { deviceId: 'pad', params: { tone: 0.9 } }, [{ deviceId: 'hall' }]))).toBe('swapped')
+    const one = live.effectDeviceIds('instrument')
+    expect(one).toEqual(instrumentInserts(live).map((device) => device.id))
+    expect(await live.loadPreset(preset('two', { deviceId: 'pad', params: { tone: 0.2 } }, [{ deviceId: 'hall' }]))).toBe('updated')
+    const two = live.effectDeviceIds('instrument')
+    expect(live.effectIds('instrument')).toEqual(['hall'])
+    expect(two).toEqual(instrumentInserts(live).map((device) => device.id))
+    expect(two).not.toEqual(one)
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.effectDeviceIds('instrument')).toEqual(one)
+    await live.close()
+  })
+
   it('loads a chain onto the live input as one edit of the arrangement, saved with it', async () => {
     const { ctx, live } = await build()
     const halls = registerRecorded(live, ctx, 'hall', 'reverb')

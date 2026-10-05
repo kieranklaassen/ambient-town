@@ -269,8 +269,25 @@ function loopCrossfade(args: RecipeArguments, durationSec: number, current: numb
   return current
 }
 
-/** The change of each made sound that is rendering now, by the sound's id (update_sound). */
+/** The change of each made sound that is rendering now, by the sound's id (update_sound, generate_sound in its place). */
 const updating = new Map<number, Promise<unknown>>()
+
+/**
+ * Runs a change of a made sound once the changes of that sound that are rendering now have ended,
+ * and holds the next one until it has: each starts from the recipe the one before it keeps.
+ */
+export async function inTurn<T>(soundId: number, change: () => Promise<T>): Promise<T> {
+  for (let before = updating.get(soundId); before; before = updating.get(soundId)) {
+    await before.catch(() => {})
+  }
+  const kept = change()
+  updating.set(soundId, kept)
+  try {
+    return await kept
+  } finally {
+    if (updating.get(soundId) === kept) updating.delete(soundId)
+  }
+}
 
 export const makingTools: AgentTool[] = [
   {
@@ -408,12 +425,9 @@ export const makingTools: AgentTool[] = [
       },
       ['soundId'],
     ),
-    run: async (args: RecipeArguments & { soundId: number }, host) => {
-      // Asked again while a change of the same sound renders: this one starts from the recipe that
-      // one keeps. Both read as it was, the one that ends last would undo what the other answered it kept.
-      for (let before = updating.get(args.soundId); before; before = updating.get(args.soundId)) {
-        await before.catch(() => {})
-      }
+    // Asked again while a change of the same sound renders: this one starts from the recipe that
+    // one keeps. Both read as it was, the one that ends last would undo what the other answered it kept.
+    run: (args: RecipeArguments & { soundId: number }, host) => inTurn(args.soundId, async () => {
       const current =
         host.made.sound(args.soundId) ??
         fail(`Sound ${args.soundId} is not a made sound, so it has no recipe to change. Make a new one from it with create_sound and sourceSoundId.`)
@@ -443,14 +457,8 @@ export const makingTools: AgentTool[] = [
         // Changed by hand it is no longer what its seed gives, so it stays as it is when the key changes.
         generated: undefined,
       }
-      const kept = renderAndKeep(host, recipe, true)
-      updating.set(args.soundId, kept)
-      try {
-        return await kept
-      } finally {
-        if (updating.get(args.soundId) === kept) updating.delete(args.soundId)
-      }
-    },
+      return renderAndKeep(host, recipe, true)
+    }),
   },
   {
     name: 'delete_sound',

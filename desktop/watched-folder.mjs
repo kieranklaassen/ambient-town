@@ -171,6 +171,9 @@ function tidyTitle(title) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, TITLE_LENGTH)
+    // The cut may fall inside a character that takes two places (an emoji): half of one is no character,
+    // and the server refuses a save that names a sound so.
+    .replace(/[\uD800-\uDBFF]$/, '')
     .trim()
   return tidy === '' ? null : tidy
 }

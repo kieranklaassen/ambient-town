@@ -186,6 +186,16 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
 
   const clear = useCallback((kind: MapKind) => surface(kind).clear(), [surface])
 
+  // In MIDI Map the picked control waits for the controller whenever it has none: its controller taken off
+  // (the × of its row, Clear all, a tool, another tab of the app) leaves it armed, as Delete does. Left idle
+  // it would still be marked as waiting in its row, and be called mapped in the line over the list. Whoever
+  // takes the controller off, the table says so, and that is what is gone by.
+  useEffect(() => {
+    const picked = selectedRef.current
+    if (mode !== 'midi' || !picked || learning !== null || mappingFor(midiTable, picked.key)) return
+    midi.beginLearn(picked.target, { inferMode: true })
+  }, [mode, midiTable, learning, midi])
+
   const mapDigitsToMarkers = useCallback(() => {
     for (let number = 1; number <= 9; number += 1) {
       map(

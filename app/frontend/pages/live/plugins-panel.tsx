@@ -62,6 +62,15 @@ function fileName(path: string): string {
 }
 
 /**
+ * What a scan is on, as the status line names it. The host says a plug-in's
+ * name where it can tell, and a name may have a slash in it: only a file, or
+ * an Audio Unit known by its code alone, is cut down to its last part.
+ */
+function scanningName(scanning: string): string {
+  return /^(?:[\\/]|[A-Za-z]:[\\/]|AudioUnit:)/.test(scanning) ? fileName(scanning) : scanning
+}
+
+/**
  * One plug-in a scan could not load or left out: its name, what is wrong with
  * it where the scan could tell, and a way to have it looked at again.
  */
@@ -156,7 +165,7 @@ export default function PluginsPanel({
               data-status={status}
               {...infoProps('Host status', STATUS_INFO[status])}
             >
-              {status === 'scanning' && scanning ? `Scanning ${fileName(scanning)}` : STATUS[status]}
+              {status === 'scanning' && scanning ? `Scanning ${scanningName(scanning)}` : STATUS[status]}
               {usable && (
                 <span className="text-al-dim">
                   {' '}
@@ -368,9 +377,12 @@ export default function PluginsPanel({
                   : 'Nothing is listed because the plug-in host is not running.',
             )}
           >
+            {/* A host that never started, or has stopped, looked in no folder. */}
             {busy
               ? 'Looking through the plug-in folders.'
-              : 'No plug-ins found in the standard VST3 and Audio Unit folders.'}
+              : usable
+                ? 'No plug-ins found in the standard VST3 and Audio Unit folders.'
+                : 'Nothing is listed: the plug-in host is not running.'}
           </p>
         ) : (
           <ul className="h-full overflow-y-auto bg-al-sunken" aria-label="Plug-ins">

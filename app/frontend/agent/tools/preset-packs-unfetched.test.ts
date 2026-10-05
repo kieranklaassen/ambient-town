@@ -52,6 +52,8 @@ describe('the packs’ presets when they could not be fetched', () => {
     expect((await call(host, 'list_patches', { pack: 'factory', limit: 1 })).note).toBeUndefined()
     expect((await call(host, 'list_patches', { type: 'chain', limit: 1 })).note).toBeUndefined()
     expect((await call(host, 'list_patches', { made: true })).note).toBeUndefined()
+    // "space" is a category of chains: no preset of a pack is missing from the answer.
+    expect((await call(host, 'list_patches', { category: 'space', limit: 1 })).note).toBeUndefined()
   })
 
   it('list_packs marks each pack whose presets are not here, beside the number it holds', async () => {

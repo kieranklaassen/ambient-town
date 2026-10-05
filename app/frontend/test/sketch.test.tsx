@@ -631,7 +631,8 @@ describe('Sketch: filled by the agent', () => {
     await eventually(() => expect(requests).toHaveLength(2))
     expect(question().dataset.state).toBe('making')
     expect(screen.queryByTestId('sketch-words')).toBeNull()
-    expect(screen.getByTestId('sketch-step').textContent).toBe('Step 1 done, thinking')
+    // The second request leaves as the first step ends; the row's line follows at the next render.
+    await eventually(() => expect(screen.getByTestId('sketch-step').textContent).toBe('Step 1 done, thinking'))
     expect(screen.getByTestId('sketch-stop').textContent).toBe('Stop')
     expect(boxes()[0].textContent).toBe('a warm pad')
     expect(boxes()[0].dataset.state).toBe('making')

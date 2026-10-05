@@ -18,6 +18,7 @@ import { AGENT_AUTHOR, type Patch, type PlanarAudio } from '@kieranklaassen/live
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { FACTORY_CHAIN_CATEGORIES, FACTORY_PRESET_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
 
+import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { CHAINS, PRESETS, SINE_PRESETS, chainById, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
 import { CHAIN_PACKS, PACKS, PACK_CHAIN_COUNT, PACK_PRESET_COUNT, loadPackChains, loadPacks, packChains, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
@@ -2684,6 +2685,15 @@ describe('useFactory', () => {
     const listeners = new Set<() => void>()
     const renders = new Set<() => void>()
     const effects = new Map<string, string[]>()
+    // Each device as the piece names it: its kind and the first number no device on any channel has.
+    // One put on a channel is a new one; an id is given again once its device is gone.
+    const devices = new Map<string, string[]>()
+    const fresh = (kind: string, taken: Set<string>) => {
+      let n = 1
+      while (taken.has(`${kind}-${n}`)) n += 1
+      taken.add(`${kind}-${n}`)
+      return `${kind}-${n}`
+    }
     const key = (channel: string, sampleId: number | null = null) =>
       channel === 'sound' ? `sound:${sampleId}` : channel
     const engine = {
@@ -2711,9 +2721,23 @@ describe('useFactory', () => {
       }),
       effectIds: (channel: string, sampleId: number | null = null) =>
         effects.get(key(channel, sampleId)) ?? [],
-      /** What the device strip, a load or an undo does to a channel. */
+      effectDeviceIds: (channel: string, sampleId: number | null = null) =>
+        devices.get(key(channel, sampleId)) ?? [],
+      /** What the device strip or a load does to a channel. */
       setEffects(channel: string, ids: string[], sampleId: number | null = null) {
+        const taken = new Set([...devices.values()].flat())
         effects.set(key(channel, sampleId), ids)
+        devices.set(key(channel, sampleId), ids.map((id) => fresh(id, taken)))
+        for (const listener of [...listeners]) listener()
+      },
+      /** What a channel holds, for `putBack`. */
+      held(channel: string, sampleId: number | null = null) {
+        return { ids: effects.get(key(channel, sampleId)) ?? [], devices: devices.get(key(channel, sampleId)) ?? [] }
+      },
+      /** What an undo or a redo does to a channel: the devices it held come back, the same ones. */
+      putBack(channel: string, was: { ids: string[]; devices: string[] }, sampleId: number | null = null) {
+        effects.set(key(channel, sampleId), was.ids)
+        devices.set(key(channel, sampleId), was.devices)
         for (const listener of [...listeners]) listener()
       },
       loadChain: vi.fn(async (channel: string, loaded: Patch, sampleId: number | null = null) => {
@@ -2804,6 +2828,80 @@ describe('useFactory', () => {
     // Taken off a channel that is not shown, the mark goes from there alone.
     act(() => engine.setEffects('instrument', []))
     expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
+  })
+
+  it('marks a chain on the Master, where the limiter of the piece stays after it', async () => {
+    const { engine, hook } = setup()
+    const own = chain.effects.map((effect) => effect.deviceId)
+    expect(own).not.toContain(MASTER_LIMITER)
+    // As the engine loads a chain there (`chainOps`): the chain, then the limiter the piece has.
+    engine.loadChain.mockImplementationOnce(async (channel: string, loaded: Patch) => {
+      engine.setEffects(channel, [...loaded.effects.map((effect) => effect.deviceId), MASTER_LIMITER])
+      return true
+    })
+    await act(() => hook.result.current.loadChain(chain))
+    expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
+    expect(hook.result.current.chainId).toBe(chain.id)
+
+    // An effect put in front of the limiter by hand: the chain is no longer what comes before it.
+    act(() => engine.setEffects('master', [...own, 'chorus', MASTER_LIMITER]))
+    expect(hook.result.current.chainsOn).toEqual({})
+
+    // On any other channel a limiter after the chain is an effect that was added to it.
+    await act(() => hook.result.current.loadChain(chain, { channel: 'instrument', sound: null }))
+    expect(hook.result.current.chainsOn).toEqual({ instrument: chain.id })
+    act(() => engine.setEffects('instrument', [...own, MASTER_LIMITER]))
+    expect(hook.result.current.chainsOn).toEqual({})
+  })
+
+  it('unmarks a chain whose load was undone, though the chain that comes back is made of the same effects', async () => {
+    // Two chains of the same effects in the same order: among the packs' chains most have such a twin.
+    const kinds = (patch: Patch) => patch.effects.map((effect) => effect.deviceId)
+    const first = CHAINS.find((one) => CHAINS.some((other) => other !== one && kinds(other).join() === kinds(one).join()))!
+    const second = CHAINS.find((other) => other !== first && kinds(other).join() === kinds(first).join())!
+    const { engine, hook } = setup({ channel: 'input' })
+    await act(() => hook.result.current.loadChain(first))
+    const before = engine.held('input')
+    await act(() => hook.result.current.loadChain(second))
+    const after = engine.held('input')
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+
+    // Undo: the first chain's devices are on the channel again, and the second is not loaded anywhere.
+    act(() => engine.putBack('input', before))
+    expect(hook.result.current.chainsOn).toEqual({})
+    // Redo: the second chain's own devices are back.
+    act(() => engine.putBack('input', after))
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+
+    // A load undone while the graph was still catching up with it marks nothing new.
+    engine.loadChain.mockImplementationOnce(async (channel: string, loaded: Patch) => {
+      const was = engine.held(channel)
+      engine.setEffects(channel, kinds(loaded))
+      engine.putBack(channel, was)
+      return true
+    })
+    await act(() => hook.result.current.loadChain(first))
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+  })
+
+  it('unmarks a preset whose load was undone, though the preset that comes back is of the same instrument and effects', async () => {
+    const kinds = (patch: Patch) => [patch.instrument!.deviceId, ...patch.effects.map((effect) => effect.deviceId)].join()
+    const first = PRESETS.find(
+      (one) => one.effects.length > 0 && PRESETS.some((other) => other !== one && kinds(other) === kinds(one)),
+    )!
+    const second = PRESETS.find((other) => other !== first && kinds(other) === kinds(first))!
+    const { engine, hook } = setup({ channel: 'instrument' })
+    await act(() => hook.result.current.loadPreset(first))
+    const before = engine.held('instrument')
+    await act(() => hook.result.current.loadPreset(second))
+    const after = engine.held('instrument')
+    expect(hook.result.current.presetId).toBe(second.id)
+
+    // Undo: the first preset's effects are on Keys again, under the same instrument.
+    act(() => engine.putBack('instrument', before))
+    expect(hook.result.current.presetId).toBeNull()
+    act(() => engine.putBack('instrument', after))
+    expect(hook.result.current.presetId).toBe(second.id)
   })
 
   it('says the effects on a channel one id each, a plug-in whose id has its two-word name in it too', () => {

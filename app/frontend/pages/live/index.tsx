@@ -2350,11 +2350,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * Keep all. However many are kept at once, they are one undo step. A ghost
    * of a factory sound has had its variant since it was proposed, and its
    * audio with it: it is laid as it is. One proposed while Vary was at 0 has
-   * none, and takes its own now, as a painted stroke does.
+   * none, and takes its own now, as a painted stroke does. A piece made
+   * shorter since keeps only the ghosts that start on it: one past the end
+   * waits (`Proposals.keep`).
    */
   const keepProposals = useCallback(
     (ids: readonly string[], by: ProposalAnswerer = 'person') => {
-      const kept = proposals.answer(ids, 'kept', by)
+      const kept = proposals.keep(ids, by, LOOP_LENGTH_SEC)
       if (kept.length === 0) return
       for (const { stroke } of kept) ensureSound(stroke.sampleId, stroke.name, stroke.url)
       // The ones kept before it in the same answer count, so two of one sound do not both take the same one.

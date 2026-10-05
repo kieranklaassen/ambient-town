@@ -298,6 +298,25 @@ describe('setStripTools: several tools in one call', () => {
     expect(engine.document.canUndo).toBe(false)
   })
 
+  it('says so when a tool it wrote into the arrangement could not be made, and undo takes it out', async () => {
+    const made = await audio()
+    const { engine } = made
+    const comp = stripTool('comp')
+    engine.engine.devices.register(
+      { ...engine.engine.devices.describe(comp.deviceId), create: () => Promise.reject(new Error('the module did not load')) },
+      { replace: true },
+    )
+    // The engine logs the device it could not make; the caller is the one who can tell the person.
+    await expect(setStripTools(engine, { channel: 'master', tools: { comp: true } })).rejects.toThrow(
+      `${comp.name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`,
+    )
+    expect(engine.effectIds('master')).toEqual([])
+    expect(engine.document.canUndo).toBe(true)
+    engine.document.undo()
+    await engine.whenRendered()
+    expect(stripToolStates(engine, 'master').comp).toBe('none')
+  })
+
   it('on the keys makes every device first, then adds them in order', async () => {
     const { engine, standIns } = await audio()
     expect(await setStripTools(engine, { channel: 'instrument', tools: { comp: true, eq: true } })).toBe('changed')

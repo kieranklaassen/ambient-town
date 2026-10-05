@@ -3,6 +3,7 @@ import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } f
 import type { Author, PatchDevice, PlanarAudio } from '@kieranklaassen/live-mix'
 import { CHAIN_PREVIEW_INPUT_SECONDS, SAMPLE_DEVICE_IDS } from '@kieranklaassen/live-mix/dsp'
 
+import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { patchStamp, planarFromSample, type ChainPatch, type PresetPatch } from '@/audio/factory'
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
 import { renderJobKey, runRenderJob, type JobAudio, type RenderJob } from '@/audio/render-jobs'
@@ -86,6 +87,13 @@ interface Loaded {
   effects: string
   /** A preset's instrument. */
   instrument?: string
+  /**
+   * The devices its load left on the channel, each by the id the piece knows
+   * it by. Most of the packs' chains are made of the same effects as some
+   * other chain, and many presets of one instrument are too: the effects
+   * alone would take one for the other.
+   */
+  devices?: string
 }
 
 /** The channel a chain was loaded onto, for remembering which one it has. */
@@ -101,12 +109,14 @@ const BETWEEN_IDS = '\n'
 
 /**
  * The effects on a channel as one string of registry ids, re-read when the
- * chain changes: by hand in the device strip, by a load, or by an undo.
+ * chain changes: by hand in the device strip, by a load, or by an undo. With
+ * `own`, of the ids the piece knows each device by (`effectDeviceIds`).
  */
 function useEffectIds(
   live: LiveEngine | null,
   channel: EffectChannel,
   sampleId: number | null,
+  own = false,
 ): string {
   // A sound's track comes and goes with the arrangement; listen to the one there now.
   const rendered = useRenderCount(live)
@@ -116,8 +126,8 @@ function useEffectIds(
     [live, channel, sampleId, rendered],
   )
   const read = useCallback(
-    () => live?.effectIds(channel, sampleId).join(BETWEEN_IDS) ?? '',
-    [live, channel, sampleId],
+    () => (own ? live?.effectDeviceIds(channel, sampleId) : live?.effectIds(channel, sampleId))?.join(BETWEEN_IDS) ?? '',
+    [live, channel, sampleId, own],
   )
   return useSyncExternalStore(subscribe, read, read)
 }
@@ -129,6 +139,18 @@ function idsOf(effects: string): readonly string[] {
 
 function effectIdsOf(patch: { effects: readonly { deviceId: string }[] }): string {
   return patch.effects.map((effect) => effect.deviceId).join(BETWEEN_IDS)
+}
+
+/**
+ * Whether a channel's effects are the ones a chain put there. On the Master
+ * the piece's limiter stays, last, after a chain that brings none of its own
+ * (`chainOps`): there the chain is what comes before it.
+ */
+function chainIsOn(channel: DeviceChannel, chain: Loaded, effects: string): boolean {
+  if (chain.effects === effects) return true
+  if (channel !== 'master') return false
+  const own = idsOf(chain.effects)
+  return !own.includes(MASTER_LIMITER) && effects === [...own, MASTER_LIMITER].join(BETWEEN_IDS)
 }
 
 /**
@@ -167,6 +189,12 @@ export function useFactory({
     input: useEffectIds(live, 'input', null),
     master: useEffectIds(live, 'master', null),
   }
+  const devicesOn: Record<DeviceChannel, string> = {
+    instrument: useEffectIds(live, 'instrument', null, true),
+    sound: useEffectIds(live, 'sound', sound?.sampleId ?? null, true),
+    input: useEffectIds(live, 'input', null, true),
+    master: useEffectIds(live, 'master', null, true),
+  }
   // Read again each time the graph catches up: an undo puts the instrument back too.
   useRenderCount(live)
   const playing = live?.instrumentId ?? null
@@ -185,6 +213,7 @@ export function useFactory({
         id: preset.id,
         effects: effectIdsOf(preset),
         instrument: preset.instrument.deviceId,
+        devices: engine.effectDeviceIds('instrument').join(BETWEEN_IDS),
       })
       onPresetLoaded()
       // Show what just loaded.
@@ -212,11 +241,17 @@ export function useFactory({
     try {
       // A brush not painted with yet has no track for its effects to sit on.
       if (target.channel === 'sound' && target.sound) onSoundNeeded(target.sound)
-      if (await engine.loadChain(target.channel, chain, target.sound?.sampleId ?? null, author)) {
-        const loaded = { id: chain.id, effects: effectIdsOf(chain) }
-        setChains((previous) =>
-          new Map(previous).set(chainTargetKey(target.channel, target.sound), loaded),
-        )
+      const sampleId = target.sound?.sampleId ?? null
+      const before = engine.effectDeviceIds(target.channel, sampleId).join(BETWEEN_IDS)
+      if (await engine.loadChain(target.channel, chain, sampleId, author)) {
+        const devices = engine.effectDeviceIds(target.channel, sampleId).join(BETWEEN_IDS)
+        // Undone while the graph caught up with it: the channel is as it was, and the chain is on nothing.
+        if (devices !== before) {
+          const loaded = { id: chain.id, effects: effectIdsOf(chain), devices }
+          setChains((previous) =>
+            new Map(previous).set(chainTargetKey(target.channel, target.sound), loaded),
+          )
+        }
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
@@ -334,13 +369,16 @@ export function useFactory({
   const chainsOn: Partial<Record<DeviceChannel, string>> = {}
   for (const id of Object.keys(effectsOn) as DeviceChannel[]) {
     const chain = chains.get(chainTargetKey(id, sound))
-    if (chain && chain.effects === effectsOn[id]) chainsOn[id] = chain.id
+    if (chain && chainIsOn(id, chain, effectsOn[id]) && chain.devices === devicesOn[id]) chainsOn[id] = chain.id
   }
 
   return {
     preview,
     presetId:
-      preset && preset.effects === effectsOn.instrument && preset.instrument === playing
+      preset &&
+      preset.effects === effectsOn.instrument &&
+      preset.devices === devicesOn.instrument &&
+      preset.instrument === playing
         ? preset.id
         : null,
     presetLoadingId,

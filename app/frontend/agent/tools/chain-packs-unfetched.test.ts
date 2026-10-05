@@ -62,6 +62,17 @@ describe('the packs’ chains when they could not be fetched', () => {
     expect(outcome).toEqual({ ok: false, error: `There is no preset or chain "${first.id}-test-1". Call list_patches for the ids there are.` })
   })
 
+  it('list_patches says nothing of it where the other arguments leave no chain to list', async () => {
+    const host = createTestHost()
+    // The packs' presets did arrive here, so what a note could only be about is the chains.
+    expect((await call(host, 'list_patches', { category: 'space', limit: 1 })).note).toContain('chains of the packs could not be fetched')
+    // A chain has no instrument, and "keys" is a category of presets: no chain of a pack is missing from either answer.
+    const preset = (await call(host, 'list_patches', { type: 'preset', made: false, limit: 1 })).patches[0]
+    expect((await call(host, 'list_patches', { instrument: preset.instrument, limit: 1 })).note).toBeUndefined()
+    expect((await call(host, 'list_patches', { category: 'keys', limit: 1 })).note).toBeUndefined()
+    expect((await call(host, 'list_patches', { pack: first.id, category: 'keys', limit: 1 })).note).toBeUndefined()
+  })
+
   it('and has them once the network is back and the next call has fetched them', async () => {
     const host = createTestHost()
     library.offline = false

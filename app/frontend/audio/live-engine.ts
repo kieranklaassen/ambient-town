@@ -1220,9 +1220,12 @@ export class LiveEngine {
    */
   private write(op: Operation, label: string, author?: Author): boolean {
     const { outcome, ticket } = this.arbiter.apply(op, { label, ...(author ? { author } : {}) })
-    // The next edit is its own undo step.
-    this.arbiter.endGesture()
-    if (outcome === 'applied') return true
+    if (outcome === 'applied') {
+      // The next edit is its own undo step.
+      this.arbiter.endGesture()
+      return true
+    }
+    // Nothing was written, so no step ends: the drag that kept it out goes on as one.
     // A write left waiting would land later, after the caller was told it was not made.
     if (ticket !== undefined) this.arbiter.cancel(ticket)
     if (author) throw new Error(HELD_NOTICE)
@@ -1252,6 +1255,18 @@ export class LiveEngine {
   effectIds(channel: EffectChannel, sampleId: number | null = null): string[] {
     const target = this.effectHost(channel, sampleId)
     return target ? target.host.inserts.slice(target.pinned).map((device) => device.id) : []
+  }
+
+  /**
+   * The same effects, each by the id the piece knows it by. Two chains made
+   * of the same effects have the same registry ids and never the same ones of
+   * these: every load writes devices of its own, and an undo brings back the
+   * ones that were there.
+   */
+  effectDeviceIds(channel: EffectChannel, sampleId: number | null = null): string[] {
+    const target = this.effectHost(channel, sampleId)
+    if (!target) return []
+    return target.host.inserts.slice(target.pinned).map((device) => this.arbiter.deviceIdFor(device) ?? '')
   }
 
   /**

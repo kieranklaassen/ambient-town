@@ -86,6 +86,10 @@ export async function runExport(
   }
 
   tell('rendering', 0)
+  // The piece as it stands now, which is what the render takes (but for the moment it waits on a
+  // hosted plug-in's state before it reads the graph): what is said of the files is said of this
+  // one, whatever is switched, renamed or opened while they are made.
+  const score = live.document.score
   const fadeIn = fadeInFor(settings)
   const rendered = await (deps.render ?? renderBounce)(live, {
     passes: settings.passes,
@@ -97,7 +101,7 @@ export async function runExport(
     ...(fadeIn === 'layers'
       ? {
           heights: new Map(
-            strokesOf(live.document.score).map((stroke) => [stroke.id, strokeCentreRow(stroke)]),
+            strokesOf(score).map((stroke) => [stroke.id, strokeCentreRow(stroke)]),
           ),
         }
       : {}),
@@ -119,7 +123,7 @@ export async function runExport(
   })
 
   // The sounds left silent, each under the name the piece has it by, with the reason its row in the browser gives.
-  const named = rendered.silent.length > 0 ? soundsOf(live.document.score) : []
+  const named = rendered.silent.length > 0 ? soundsOf(score) : []
   const silent = rendered.silent.flatMap((sampleId) => {
     const why = faults.get(sampleId)
     const name = named.find((sound) => sound.sampleId === sampleId)?.name ?? `Sample ${sampleId}`
@@ -165,6 +169,6 @@ export async function runExport(
     tookMs: now() - started,
     at,
     silentNote: unreadSoundsNote(silent),
-    listenNote: listenNote(live.document.score, { keysInFile: hasNotes(notes) }),
+    listenNote: listenNote(score, { keysInFile: hasNotes(notes) }),
   }
 }

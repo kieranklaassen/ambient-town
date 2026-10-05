@@ -1598,6 +1598,30 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.canRedo).toBe(true)
   })
 
+  it('numbers the steps on as well when the engine loads an empty piece over one it cannot play', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setDepth(0.5)
+    const before = arrangement.undoSteps
+    expect(before).toHaveLength(2)
+
+    // Past `replace`, as `makePlayable` does when audio starts on a piece this build cannot render.
+    arrangement.document.load(createArrangementScore())
+    expect(arrangement.undoSteps).toEqual([])
+    arrangement.commit([stroke({ id: 'b' })], 'Paint')
+    arrangement.setDepth(0.25)
+    expect(arrangement.undoSteps).toHaveLength(2)
+    expect(arrangement.undoSteps.filter((step) => before.includes(step))).toEqual([])
+
+    // And a piece opened after that is numbered on from both.
+    const second = arrangement.undoSteps
+    arrangement.replace()
+    arrangement.commit([stroke({ id: 'c' })], 'Paint')
+    arrangement.setDepth(0.75)
+    expect(arrangement.undoSteps).toHaveLength(2)
+    expect(arrangement.undoSteps.filter((step) => before.includes(step) || second.includes(step))).toEqual([])
+  })
+
   it('is empty again after a new one takes its place, even mid-gesture', () => {
     const arrangement = new Arrangement()
     arrangement.setDepth(0.5)

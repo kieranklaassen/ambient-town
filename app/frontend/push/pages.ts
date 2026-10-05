@@ -300,6 +300,8 @@ export class PushPages {
   private kind: BrowseKind = 'sounds'
   /** Where the cursor is in the lists that have no place of their own in the app. */
   private readonly cursors = new Map<string, number>()
+  /** The preset and the chain the cursor was put on, by id: the made ones are listed before the packs', so one made or deleted moves every row after them. */
+  private readonly cursorIds = new Map<string, string>()
   /** The performance: its page of the display, and what the pads and the scene buttons are while they are Perform. */
   readonly perform: PushPerform
 
@@ -1222,6 +1224,17 @@ export class PushPages {
 
     const remembered = (key: string, count: number, otherwise: number) =>
       count === 0 ? -1 : clamp(this.cursors.get(key) ?? otherwise, 0, count - 1)
+    /** The cursor of a list of presets or chains: on the one it was put on, wherever the list has it now, or where that one was once it is gone. */
+    const rememberedOn = (key: string, rows: readonly { id: string }[]) => {
+      const at = remembered(key, rows.length, 0)
+      const id = this.cursorIds.get(key)
+      if (at < 0 || id === undefined || rows[at].id === id) return at
+      const moved = rows.findIndex((row) => row.id === id)
+      const cursor = moved < 0 ? at : moved
+      this.cursors.set(key, cursor)
+      this.cursorIds.set(key, rows[cursor].id)
+      return cursor
+    }
     /** Where the next group starts: the first row whose group differs, going `by`. */
     const groups = <T,>(rows: readonly T[], of: (row: T) => string) => (from: number, by: 1 | -1) => {
       if (rows.length === 0) return -1
@@ -1307,7 +1320,7 @@ export class PushPages {
           const presets: readonly PresetPatch[] = [...PRESETS, ...page.made.snapshot.presets, ...packPresets()]
           const group = (preset: PresetPatch) =>
             (preset as { pack?: string }).pack ?? (preset as { category?: string }).category ?? 'Made'
-          const cursor = remembered('presets', presets.length, 0)
+          const cursor = rememberedOn('presets', presets)
           const picked = presets[cursor] ?? null
           const previewing = picked !== null && state.previewingId === picked.id
           return {
@@ -1322,6 +1335,7 @@ export class PushPages {
             move: (to) => {
               this.cursors.set('presets', clamp(to, 0, presets.length - 1))
               const next = presets[clamp(to, 0, presets.length - 1)]
+              if (next) this.cursorIds.set('presets', next.id)
               if (state.previewingId !== null && next) page.previewPreset(next)
             },
             enter: () => {
@@ -1350,7 +1364,7 @@ export class PushPages {
           const chains: readonly ChainPatch[] = [...CHAINS, ...page.made.snapshot.chains, ...packChains()]
           const group = (chain: ChainPatch) =>
             (chain as { pack?: string }).pack ?? (chain as { category?: string }).category ?? 'Made'
-          const cursor = remembered('chains', chains.length, 0)
+          const cursor = rememberedOn('chains', chains)
           const picked = chains[cursor] ?? null
           const previewing = picked !== null && state.previewingId === picked.id
           return {
@@ -1365,6 +1379,7 @@ export class PushPages {
             move: (to) => {
               this.cursors.set('chains', clamp(to, 0, chains.length - 1))
               const next = chains[clamp(to, 0, chains.length - 1)]
+              if (next) this.cursorIds.set('chains', next.id)
               if (state.previewingId !== null && next) page.previewChain(next)
             },
             enter: () => {

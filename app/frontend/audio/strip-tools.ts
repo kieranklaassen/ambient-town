@@ -252,12 +252,21 @@ function laterTools(channel: EffectChannel, tool: StripTool): readonly string[] 
   return tools.slice(tools.indexOf(tool) + 1).map((next) => next.deviceId)
 }
 
+/** A strip tool that was written into the arrangement and whose device could not be made: said, with the undo that takes it out. */
+export class StripToolUnmade extends Error {
+  constructor(tool: string) {
+    super(`${tool} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
+    this.name = 'StripToolUnmade'
+  }
+}
+
 /**
  * Switches a strip's tools on or off, all of them or none. On adds a tool
  * when the channel has none yet, set up for the channel; off keeps it and its
  * settings, bypassed. The whole call is one edit of the arrangement (saved,
  * one undo step); a chain the arrangement does not hold is changed on the
- * graph, once every device it needs has been made.
+ * graph, once every device it needs has been made. Throws `StripToolUnmade`
+ * when a tool is written into the arrangement and its device could not be made.
  */
 export async function setStripTools(
   live: LiveEngine,
@@ -281,6 +290,8 @@ export async function setStripTools(
     const chain = inserts.map((device) => device.deviceId)
     const ops: Operation[] = []
     const labels: string[] = []
+    // The tools this call adds, each under the id the arrangement will know it by.
+    const added: { id: string; tool: StripTool }[] = []
     for (const tool of asked) {
       const on = wanted[tool.id]!
       const there = scoreStripTool(inserts, tool)
@@ -293,12 +304,14 @@ export async function setStripTools(
       const later = laterTools(channel, tool)
       const before = chain.findIndex((deviceId) => later.includes(deviceId))
       chain.splice(before >= 0 ? before : chain.length, 0, tool.deviceId)
+      const id = freshDeviceId(live.arbiter.score, tool.deviceId)
+      added.push({ id, tool })
       ops.push({
         type: 'device.add',
         owner,
         // The settings are written out, so a saved arrangement keeps them whatever the preset becomes.
         device: {
-          id: freshDeviceId(live.arbiter.score, tool.deviceId),
+          id,
           deviceId: tool.deviceId,
           params: params(tool),
           bypass: false,
@@ -312,14 +325,21 @@ export async function setStripTools(
       ops.length === 1 ? ops[0] : { type: 'batch', ops, label },
       { ...(author !== undefined ? { author } : {}), label },
     )
-    // The next edit is its own undo step.
-    live.arbiter.endGesture()
+    // The next edit is its own undo step; with nothing written, the drag that kept it out goes on as one.
+    if (outcome === 'applied') live.arbiter.endGesture()
     if (outcome !== 'applied') {
       // A deferred write would land when the person lets go, after the caller was told it was not made.
       if (ticket !== undefined) live.arbiter.cancel(ticket)
       return 'held'
     }
     await live.whenRendered()
+    // The engine only logs a device it could not make. One written here that is still in the
+    // arrangement and not in the graph is said, as `addEffect` says it: the piece holds a tool
+    // that makes no sound, and a second press would find it there and change nothing.
+    const unmade = added.find(
+      ({ id }) => allDevices(live.arbiter.score).some((location) => location.device.id === id) && !live.deviceInGraph(id),
+    )
+    if (unmade) throw new StripToolUnmade(unmade.tool.name)
     return 'changed'
   }
 

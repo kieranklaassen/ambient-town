@@ -556,6 +556,8 @@ export const ioTools: AgentTool[] = [
       if (args.passes !== undefined && args.passes > most) {
         fail(`passes ${args.passes} is more than an export of this piece has room for: ${most} at its length and tempo.`)
       }
+      // The seed the file is made on: by the time it is written the person may have drawn another, or opened another piece.
+      const seed = host.arrangement.snapshot.seed
       await host.exportAudio(args)
       await host.settle()
       const state = host.state()
@@ -572,7 +574,7 @@ export const ioTools: AgentTool[] = [
         ...(state.exportShape === 'loop' && state.exportFadeIn !== 'off'
           ? { note: 'A loop has no fade in: the file starts where its end leaves off.' }
           : {}),
-        seed: host.arrangement.snapshot.seed,
+        seed,
         ...(state.lastExport ?? {}),
         where: "The person's downloads",
       }
