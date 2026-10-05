@@ -861,6 +861,26 @@ describe('load_chain', () => {
     expect(await effectIds(host, 'master')).toEqual(['tape-echo', 'plate-reverb'])
   })
 
+  it('refuses a chain asked for while another is loading, and answers for the one that ran alone', async () => {
+    const { host } = await audioHost('plate-reverb', 'tape-echo', 'fdn-reverb')
+    const [first, second] = await Promise.all([
+      runTool(host, 'load_chain', { patchId: 'long-plate', channel: 'master' }, 'script'),
+      runTool(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'instrument' }, 'script'),
+    ])
+    expect(first).toEqual({ ok: true, result: { loaded: 'Long plate', channel: 'master', effects: ['plate-reverb'] } })
+    // The page loads one chain at a time: the second never ran, and says so.
+    expect(second).toEqual({ ok: false, error: 'Another chain is still loading. Try again in a moment.' })
+    expect(await effectIds(host, 'instrument')).toEqual([])
+
+    // The same chain again while it loads: not an answer for a load that never ran.
+    const again = await Promise.all([
+      runTool(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'instrument' }, 'script'),
+      runTool(host, 'load_chain', { patchId: 'long-plate', channel: 'master' }, 'script'),
+    ])
+    expect(again[0]).toMatchObject({ ok: true, result: { loaded: 'Tape echo wash' } })
+    expect(again[1]).toEqual({ ok: false, error: 'Another chain is still loading. Try again in a moment.' })
+  })
+
   it('refuses a preset, a patch there is not, and a sound channel with no sound', async () => {
     const { host } = await audioHost('plate-reverb')
     expect(await refused(host, 'load_chain', { patchId: 'sine-halo', channel: 'master' })).toBe(

@@ -201,6 +201,22 @@ describe('picking the output', () => {
     expect(result.current.error).toBe('That output could not be opened. The sound stays where it was.')
   })
 
+  it('says so no longer once the choice is back on the output the sound never left', async () => {
+    const live = engine({ refuses: true })
+    const { result } = mount({ live })
+    await waitFor(() => expect(result.current.devices).toHaveLength(2))
+    await act(async () => {
+      await result.current.setDevice('interface')
+    })
+    expect(result.current.error).not.toBeNull()
+    // Back to the system output, where the sound still is: nothing is asked of the browser, and nothing is wrong.
+    await act(async () => {
+      expect(await result.current.setDevice(null)).toBe(true)
+    })
+    expect(result.current).toMatchObject({ deviceId: null, activeId: null })
+    expect(result.current.error).toBeNull()
+  })
+
   it('says when the device runs at another rate than the app was started at', async () => {
     // Started on a headset in call mode, 16 kHz; the speakers run at 48.
     const live = engine({ sampleRate: 16000 })

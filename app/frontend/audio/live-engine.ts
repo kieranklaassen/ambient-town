@@ -480,7 +480,8 @@ export class LiveEngine {
   private inputNode: AudioNode | null = null
   private inputFormat: InputFormat | null = null
   private inputModeValue: InputMode = 'stereo'
-  private inputMeter: AnalyserNode | null = null
+  // An analyser a side: one analyser folds its input down to a single channel, and a source on one side reads at half.
+  private inputMeter: { splitter: ChannelSplitterNode; sides: AnalyserNode[] } | null = null
   private takeRecorder: TakeRecorder | null = null
   private loopRecorderValue: LoopRecorder | null = null
   // Takes are recorded after the input's effects and level unless asked for dry.
@@ -550,7 +551,6 @@ export class LiveEngine {
     this.engine = engine
     this.document = document
     this.renderer = renderer
-    this.arbiter = new Arbiter(document, { renderer })
     this.setAside = unplayable
     this.clips = renderer.group(CLIPS_GROUP)
     this.plate = plate
@@ -560,10 +560,16 @@ export class LiveEngine {
     this.toneStage = toneStage
     this.audition = audition
     this.fedInstrument = this.synth.device
+    // Made once the group and the instrument above were found: an arrangement that did not render
+    // has neither, and nothing may be left listening to the document when this throws for it.
+    this.arbiter = new Arbiter(document, { renderer })
     this.strokeEdits = new StrokeEdits(document.score)
     // Registered after the renderer's own listener, so by the time this one
     // asks, the render the change caused is already queued.
-    this.stopFollowing = document.onChange(() => {
+    this.stopFollowing = document.onChange((change) => {
+      // Another piece took the field: an instrument or a preset still being tried was picked
+      // for the one that left, and is not an edit of this one.
+      if (change.kind === 'load') this.instrumentPick += 1
       this.noteStrokeEdits()
       this.followVibe()
       this.followReverb()
@@ -688,6 +694,7 @@ export class LiveEngine {
       await renderer.render(document.score).catch(didNotRender)
       await renderer.whenIdle()
     }
+    let live: LiveEngine | null = null
     try {
       // The app fetches and decodes samples itself (it wants their peaks and
       // kind for the field), so the renderer is told not to.
@@ -699,7 +706,7 @@ export class LiveEngine {
       await renderer.whenIdle()
       while (loaded) await bringUpLoaded(renderer)
 
-      const live = new LiveEngine(
+      live = new LiveEngine(
         context,
         engine,
         document,
@@ -720,6 +727,20 @@ export class LiveEngine {
         live.setAside = unplayable
       }
       return live
+    } catch (error) {
+      // Nobody is handed an engine that was not built (an arrangement with a device that does not
+      // load renders nothing to build on), so what was made of it is taken down here. Left
+      // standing, its renderer goes on following the arrangement on a graph nobody hears: every
+      // edit of the piece is tried on it again, and each Retry adds another.
+      if (live) live.dispose()
+      else {
+        audition.dispose()
+        plate.dispose()
+        vibeStage.dispose()
+        toneStage.dispose()
+        engine.dispose()
+      }
+      throw error
     } finally {
       stopNoting()
     }
@@ -1244,7 +1265,6 @@ export class LiveEngine {
               : brushTrackName(sampleId)
     if (owner === null || (channel === 'sound' && !findTrack(this.document.score, owner))) return false
     const index = addedEffectIndex(this.document.score, owner)
-    const before = this.effectIds(channel, sampleId).length
     const device = scoreDeviceFromPatch(freshDeviceId(this.document.score, effect.deviceId), effect)
     const applied = this.write(
       { type: 'device.add', owner, device, ...(index !== undefined ? { index } : {}) },
@@ -1254,12 +1274,27 @@ export class LiveEngine {
     await this.whenRendered()
     // Undone while it was being made: it is in no piece to be missing from, and not there to show.
     if (applied && !findDevice(this.document.score, device.id)) return false
-    // The engine only logs a device it could not make: a chain that has not grown says so.
-    if (applied && this.effectIds(channel, sampleId).length <= before) {
+    // The engine only logs a device it could not make: one the graph does not have says so. The
+    // chain is not counted for it, as another effect may have come or gone while this one was made.
+    if (applied && !this.deviceInGraph(device.id)) {
       const name = this.engine.devices.get(effect.deviceId)?.name ?? effect.deviceId
       throw new Error(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
     }
     return applied
+  }
+
+  /**
+   * Whether the graph has the device the document calls `id` (its instance id
+   * there). One the engine could not make is written in the document and is
+   * not in the graph: ask once the graph has caught up (`whenRendered`).
+   */
+  deviceInGraph(id: string): boolean {
+    try {
+      this.renderer.device(id)
+      return true
+    } catch {
+      return false
+    }
   }
 
   private async loadScoredChain(
@@ -1585,21 +1620,29 @@ export class LiveEngine {
 
   /**
    * The highest sample coming in right now, 0..1, after the input format and
-   * before the effects, level and monitor switch: what the device is sending.
-   * 0 while there is no input.
+   * before the effects, level and monitor switch: what the device is sending,
+   * on whichever side is the louder. 0 while there is no input.
    */
   liveInputLevel(): number {
     const format = this.inputFormat
     if (!format) return 0
     if (!this.inputMeter) {
-      this.inputMeter = this.context.createAnalyser()
-      this.inputMeter.fftSize = 1024
-      format.output.connect(this.inputMeter)
+      const splitter = this.context.createChannelSplitter(2)
+      format.output.connect(splitter)
+      const sides = [0, 1].map((side) => {
+        const analyser = this.context.createAnalyser()
+        analyser.fftSize = 1024
+        splitter.connect(analyser, side)
+        return analyser
+      })
+      this.inputMeter = { splitter, sides }
     }
-    const window = new Float32Array(this.inputMeter.fftSize)
-    this.inputMeter.getFloatTimeDomainData(window)
     let peak = 0
-    for (const sample of window) peak = Math.max(peak, Math.abs(sample))
+    for (const side of this.inputMeter.sides) {
+      const window = new Float32Array(side.fftSize)
+      side.getFloatTimeDomainData(window)
+      for (const sample of window) peak = Math.max(peak, Math.abs(sample))
+    }
     return Math.min(1, peak)
   }
 
@@ -1969,7 +2012,7 @@ export class LiveEngine {
 
   private dropInput(): void {
     this.input.detach()
-    this.inputMeter?.disconnect()
+    this.inputMeter?.splitter.disconnect()
     this.inputMeter = null
     // The format lets go of its source, which is all a node of somebody else's needs.
     this.inputFormat?.dispose()

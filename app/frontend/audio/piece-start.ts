@@ -296,7 +296,10 @@ export function drawStart(random: () => number = Math.random, options: DrawOptio
   const before = options.after ?? null
   // Drawn whether or not it is used, so the numbers after it do not depend on what is installed.
   const hosted = random() < PLUGIN_CHANCE
-  const others = plugins.filter((plugin) => plugin.id !== before?.plugin?.id)
+  const apart = plugins.filter((plugin) => plugin.id !== before?.plugin?.id)
+  // Asked for by name, a hosted reverb is landed on like any named space: the one the piece
+  // has, where there is no other.
+  const others = options.space === PLUGIN_SPACE && apart.length === 0 ? plugins : apart
   if ((hosted || options.space === PLUGIN_SPACE) && others.length > 0) {
     const plugin = others[Math.min(others.length - 1, Math.floor(random() * others.length))]
     return { space: PLUGIN_SPACE, size, key, seed, plugin: { ...plugin } }

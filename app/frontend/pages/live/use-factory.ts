@@ -52,8 +52,11 @@ export interface Factory {
   error: string | null
   /** `author` is who loads it when that is not the person at the screen (an agent). */
   loadPreset: (preset: PresetPatch, author?: Author) => Promise<void>
-  /** Onto the channel shown, unless `target` names another (an agent loads onto a channel without showing it). */
-  loadChain: (chain: ChainPatch, target?: ChainTarget, author?: Author) => Promise<void>
+  /**
+   * Onto the channel shown, unless `target` names another (an agent loads onto a channel without showing it).
+   * False when the load did not start: another chain is still loading, or there is no engine or no sound to load onto.
+   */
+  loadChain: (chain: ChainPatch, target?: ChainTarget, author?: Author) => Promise<boolean>
   /**
    * Adds one effect after the effects of the channel shown, unless `target`
    * names another: Return or a double-click on a row of the Effects tab. On
@@ -199,9 +202,9 @@ export function useFactory({
     chain: ChainPatch,
     target: ChainTarget = { channel, sound },
     author?: Author,
-  ) {
+  ): Promise<boolean> {
     const engine = engineRef.current
-    if (!engine || chainBusy.current || (target.channel === 'sound' && !target.sound)) return
+    if (!engine || chainBusy.current || (target.channel === 'sound' && !target.sound)) return false
     chainBusy.current = true
     preview.stop()
     setError(null)
@@ -221,6 +224,7 @@ export function useFactory({
       chainBusy.current = false
       setChainLoadingId(null)
     }
+    return true
   }
 
   async function addEffect(effect: PatchDevice, target: ChainTarget = { channel, sound }): Promise<boolean> {

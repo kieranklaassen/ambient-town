@@ -361,6 +361,18 @@ describe('the cues on the near row', () => {
     expect(said(made)).toBeUndefined()
   })
 
+  it('says in Help the line the piece has its cues land on', async () => {
+    const made = await rig({ cues: [SEA_CUE] })
+    const { push, host } = made
+    push.tap('learn')
+    push.tapPad(0, 0)
+    expect(said(made)).toMatch(/^A cue pad: plays its sound once on the next beat, over the piece\. /)
+    // The agent can have the cues land on another line, and the deck's block of cues says which.
+    host.arrangement.setPerform({ ...host.arrangement.snapshot.perform, cueQuantize: 'bar' }, 'Cues on the bar')
+    push.tapPad(0, 0)
+    expect(said(made)).toMatch(/^A cue pad: plays its sound once on the next bar, over the piece\. /)
+  })
+
   it('says so when a cue could not play', async () => {
     const made = await rig({ cues: [SEA_CUE] })
     made.push.tapPad(0, 0)

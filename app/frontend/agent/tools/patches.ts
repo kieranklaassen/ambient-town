@@ -402,7 +402,10 @@ export const patchTools: AgentTool[] = [
       const { patch, type } = findPatch(host, args.patchId)
       if (type !== 'chain') fail(`"${args.patchId}" is an instrument preset: load it with load_preset.`)
       const resolved = await resolveChannel(host, args)
-      await host.loadChain(patch, args.channel, resolved.sound ? activeSoundOf(host, resolved.sound) : null)
+      // The page loads one chain at a time: one asked for meanwhile did not run, and the channel is not this call's to read.
+      if (!(await host.loadChain(patch, args.channel, resolved.sound ? activeSoundOf(host, resolved.sound) : null))) {
+        fail('Another chain is still loading. Try again in a moment.')
+      }
       await engine.whenRendered()
       await host.settle()
       const error = host.state().patchError
