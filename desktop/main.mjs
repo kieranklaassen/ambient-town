@@ -500,6 +500,14 @@ function createWindow() {
   window.webContents.on('did-navigate', () => {
     pageListens = false
   })
+  // A file kept while the window was loading, for a page that had already asked: it asks once, so
+  // the file is sent to it now that the window is done.
+  window.webContents.on('did-stop-loading', () => {
+    if (!pageListens || pendingFile === null) return
+    const path = pendingFile
+    pendingFile = null
+    askPage({ action: 'open-file', path }, window)
+  })
   holdCloseForPage(window)
   void window.loadURL(`${ORIGIN}/`)
   return window

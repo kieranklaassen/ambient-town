@@ -190,6 +190,24 @@ describe('a session file handed over once the window is there', () => {
     assert.equal(await electron.invoke('ambient-live:session-pending'), null)
   })
 
+  it('is sent to a page that had asked before the window was done loading, once it is', async () => {
+    const file = sessionFile('Dusk.ambient')
+    sent.length = 0
+    // The page is up and has asked; something of it (a font, a frame) is still on its way in.
+    window.webContents.isLoading = () => true
+
+    electron.app.emit('second-instance', {}, [process.execPath, file])
+    window.webContents.isLoading = () => false
+    window.webContents.emit('did-stop-loading')
+
+    // The page asks once: nothing is left waiting for a question that will not come.
+    assert.deepEqual(sent, [['ambient-live:file-request', { action: 'open-file', path: file }]])
+    assert.equal(await electron.invoke('ambient-live:session-pending'), null)
+    // Sent once, however often the window says it is done.
+    window.webContents.emit('did-stop-loading')
+    assert.equal(sent.length, 1)
+  })
+
   it('waits again for the page a reload brings in', async () => {
     const file = sessionFile('Dawn.ambient')
     sent.length = 0
