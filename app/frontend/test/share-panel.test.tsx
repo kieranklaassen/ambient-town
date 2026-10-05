@@ -251,6 +251,85 @@ describe('Share, on a session of the account’s own', () => {
     expect(said('saved-session-share')).toMatch(/^Shares “Evening” with another person/)
   })
 
+  it('takes a share that ended elsewhere off the list when End is refused, and says the refusal', async () => {
+    const account = fakeServer({ shares: true })
+    const { piece } = await withMyPiece(account)
+    await account.as('me').share(piece.id, account.people.other.email)
+
+    fireEvent.click(screen.getByTestId('saved-session-share'))
+    await waitFor(() => expect(sharedWith()).toEqual(['r…@example.com']))
+
+    // The other person took the piece off their list since the panel read who has it.
+    await account.as('other').leave(piece.id)
+    fireEvent.click(screen.getByTestId('piece-share-end'))
+    fireEvent.click(screen.getByTestId('piece-share-yes'))
+    await waitFor(() => expect(screen.getByTestId('piece-share-error').textContent).toBe('That share has ended already.'))
+    // An End on that row would be refused the same way again: the row is gone.
+    await waitFor(() => expect(sharedWith()).toEqual([]))
+    expect(screen.getByTestId('piece-shares-empty')).toBeTruthy()
+    expect(screen.getByTestId('piece-share-error').textContent).toBe('That share has ended already.')
+
+    // Back at the list, the row says nobody has it.
+    fireEvent.click(screen.getByTestId('piece-shares-done'))
+    expect(said('saved-session-share')).toMatch(/^Shares “Evening” with another person/)
+  })
+
+  it('takes up a share that is made from outside the panel while it is open, and one that is ended there', async () => {
+    const account = fakeServer({ shares: true })
+    const { piece, page } = await withMyPiece(account)
+    fireEvent.click(screen.getByTestId('saved-session-share'))
+    await settle()
+    expect(sharedWith()).toEqual([])
+
+    // As the agent's tool does it: it shares the piece and lists who has it, which is what counts them on its row.
+    account.calls.length = 0
+    await act(async () => {
+      await page.sessions.share(piece.id, account.people.other.email)
+      await page.sessions.shares(piece.id)
+    })
+    await waitFor(() => expect(sharedWith()).toEqual(['r…@example.com']))
+    await settle()
+    // The panel read its list for that once, and not again.
+    expect(account.calls).toEqual([`share ${piece.id}`, `shares ${piece.id}`, `shares ${piece.id}`])
+    // The address shows nowhere, and nothing the panel was saying is taken for the server's answer to it.
+    expect(document.body.textContent?.toLowerCase()).not.toContain('robin@example.com')
+    expect(screen.queryByTestId('piece-share-said')).toBeNull()
+
+    account.calls.length = 0
+    const [share] = account.sharesOf(piece.id)
+    await act(async () => void (await page.sessions.endShare(piece.id, share.id)))
+    await waitFor(() => expect(sharedWith()).toEqual([]))
+    await settle()
+    expect(account.calls).toEqual([`end share ${piece.id}`, `shares ${piece.id}`])
+    expect(screen.getByTestId('piece-shares-empty')).toBeTruthy()
+
+    // One made in another window is taken up when the page looks at the account again, as it does when the window comes back to the front.
+    await account.as('me').share(piece.id, 'ada@example.com')
+    await act(async () => void (await page.sessions.sync()))
+    await waitFor(() => expect(sharedWith()).toEqual(['a…@example.com']))
+  })
+
+  it('reads its list once for a share it makes itself, and once for one it ends', async () => {
+    const account = fakeServer({ shares: true })
+    const { piece } = await withMyPiece(account)
+    fireEvent.click(screen.getByTestId('saved-session-share'))
+    await settle()
+
+    account.calls.length = 0
+    type('piece-share-email', account.people.other.email)
+    fireEvent.submit(screen.getByTestId('piece-share-form'))
+    await waitFor(() => expect(sharedWith()).toEqual(['r…@example.com']))
+    await settle()
+    expect(account.calls).toEqual([`share ${piece.id}`, `shares ${piece.id}`])
+
+    account.calls.length = 0
+    fireEvent.click(screen.getByTestId('piece-share-end'))
+    fireEvent.click(screen.getByTestId('piece-share-yes'))
+    await waitFor(() => expect(sharedWith()).toEqual([]))
+    await settle()
+    expect(account.calls).toEqual([`end share ${piece.id}`, `shares ${piece.id}`])
+  })
+
   it('names a person once they have opened the piece, and shows no hint of their address then', async () => {
     const account = fakeServer({ shares: true })
     const { piece } = await withMyPiece(account)
@@ -392,7 +471,8 @@ describe('Shared with you', () => {
     await waitFor(() =>
       expect(page.sessions.current).toMatchObject({ id: piece.id, name: 'Evening', shared: { by: 'Robin' } }),
     )
-    expect(screen.queryByTestId('saved-sessions')).toBeNull()
+    // The panel shuts a render after the piece is the one on the field.
+    await waitFor(() => expect(screen.queryByTestId('saved-sessions')).toBeNull())
   })
 
   it('says of a piece the account saved last that it was saved by you', async () => {

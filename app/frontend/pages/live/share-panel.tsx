@@ -26,8 +26,8 @@ function sharedWith(share: PieceShare): string {
 
 interface SharePanelProps {
   sessions: Pick<SavedSessions, 'account' | 'shares' | 'share' | 'endShare'>
-  /** The session of the account's own that is shared from here. */
-  piece: Pick<SavedSummary, 'id' | 'name'>
+  /** The session of the account's own that is shared from here: its row in the list, with how many have it. */
+  piece: Pick<SavedSummary, 'id' | 'name' | 'sharedWith'>
   /** Back to the list this panel stands in the place of. */
   onDone: () => void
 }
@@ -59,6 +59,16 @@ export default function SharePanel({ sessions, piece, onDone }: SharePanelProps)
   useEffect(() => {
     void list().catch((failure: unknown) => setError(messageOf(failure)))
   }, [list])
+
+  // The row counts who has the piece at every listing and ending of a share, whoever asked. Where that is not
+  // the length of the list here, a share was made or ended from outside the panel (the agent, another window
+  // once the page has looked), and the list is read again. Not while the panel asks: its own answer brings it.
+  const counted = piece.sharedWith
+  const listed = people?.length
+  useEffect(() => {
+    if (working || counted === undefined || listed === undefined || counted === listed) return
+    void list().catch((failure: unknown) => setError(messageOf(failure)))
+  }, [working, counted, listed, list])
 
   // It took the list's place, and the cell that was pressed went with the list: the focus comes here.
   useEffect(() => {
@@ -93,8 +103,12 @@ export default function SharePanel({ sessions, piece, onDone }: SharePanelProps)
 
   const end = (share: PieceShare) =>
     void ask(async () => {
-      await sessions.endShare(id, share.id)
-      await list()
+      try {
+        await sessions.endShare(id, share.id)
+      } finally {
+        // Refused too: a share that ended somewhere else meanwhile is off the list, and its End with it.
+        await list()
+      }
     })
 
   return (

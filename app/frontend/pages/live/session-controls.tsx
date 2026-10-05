@@ -6,17 +6,17 @@ import type { SaveState } from './arrangement-storage'
 import HeaderPanel, { PanelNote } from './header-panel'
 import { keyLine, keysLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
-import { SESSION_NAME_LENGTH, SessionConflict, ShareEnded, messageOf, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
+import SavedByOtherPanel from './saved-by-other-panel'
+import { SESSION_NAME_LENGTH, messageOf, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
 import { silentSoundsLabel, type SilentSound } from './session-audio-files'
 import { SESSION_FILE_EXTENSION, sessionNameOfFile } from './session-file'
+import { PanelActions, type SessionPanel } from './session-panel-parts'
+import { sessionFailure, shareEndedLine } from './share-ended'
 import SharePanel, { peopleCount } from './share-panel'
 import SharedRows from './shared-rows'
 import { remoteSessionCell, switchedOffInfo, switchedOffLine } from './station-words'
 import { SERVER_SHARES_NONE, type SavedSessions } from './use-saved-sessions'
 import type { StationNotes } from './use-station-notes'
-
-/** Which of the session panels is open; the page holds it so a shortcut can open one. */
-export type SessionPanel = 'file' | 'new' | 'open' | 'save' | 'sign-in' | 'account' | 'newer' | 'silent'
 
 interface PanelState {
   panel: SessionPanel | null
@@ -24,72 +24,9 @@ interface PanelState {
 }
 
 export { messageOf }
-
-/** The two-button foot of a panel: what it does, and a way out. */
-function PanelActions({
-  action,
-  info,
-  onAction,
-  onCancel,
-  disabled = false,
-  submit = false,
-  wide = false,
-  testId,
-  children,
-}: {
-  action: string
-  /** What the action does, for the info view. */
-  info: string
-  onAction?: () => void
-  onCancel: () => void
-  disabled?: boolean
-  /** The action submits the form it is in. */
-  submit?: boolean
-  /** Three answers: they share the row between them, and Cancel has the row beneath. */
-  wide?: boolean
-  testId: string
-  children?: ReactNode
-}) {
-  const answers = (
-    <>
-      <button
-        type={submit ? 'submit' : 'button'}
-        onClick={onAction}
-        disabled={disabled}
-        className="al-cell al-cell--on flex-1"
-        data-testid={testId}
-        {...infoProps(action, info)}
-      >
-        {action}
-      </button>
-      {children}
-    </>
-  )
-  const cancel = (
-    <button
-      type="button"
-      onClick={onCancel}
-      className={`al-cell border-r-0 ${wide ? 'flex-1' : 'w-[60px]'}`}
-      {...infoProps('Cancel', infoText('Shuts the panel and changes nothing.', keyLine('overlay.dismiss')))}
-    >
-      Cancel
-    </button>
-  )
-  if (wide) {
-    return (
-      <>
-        <div className="al-bar flex h-5 border-b border-al-border">{answers}</div>
-        <div className="al-bar flex h-5">{cancel}</div>
-      </>
-    )
-  }
-  return (
-    <div className="al-bar flex h-5">
-      {answers}
-      {cancel}
-    </div>
-  )
-}
+// The page takes these from here, with the rest of what it has of the session's controls.
+export type { SessionPanel }
+export { ShareEndedNote, sessionFailure, useShareEndedPanel } from './share-ended'
 
 /**
  * Email and password. Signing in keeps the page as it is: what is playing
@@ -587,58 +524,15 @@ function NewerPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: (
 
   if (who !== null) {
     return (
-      <div data-testid="session-newer">
-        <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-text">
-          <span className="truncate">{who === 'someone else' ? 'Someone else' : who} saved this session</span>
-        </p>
-        <PanelNote>
-          “{name}” was saved by {who}
-          {when ? ` (${when})` : ''} since it was opened here. There is one copy for everyone, and theirs went over
-          the one this started from. Opening it loses what is here and not in it; keeping this one saves it over
-          theirs; a copy keeps both, this one as a session of your own.
-        </PanelNote>
-        {error && (
-          <PanelNote tone="error" testId="session-newer-error">
-            {error}
-          </PanelNote>
-        )}
-        <PanelActions
-          action={sessions.busy === 'opening' ? 'Opening…' : 'Open it'}
-          info={`Opens ${who}’s save of “${name}” in place of what is on the field${current?.file ? ', and writes it to its file' : ''}. What is here and not in it is lost.`}
-          onAction={() => settle('theirs')}
-          onCancel={onClose}
-          disabled={working}
-          wide
-          testId="session-newer-open"
-        >
-          <button
-            type="button"
-            onClick={() => settle('mine')}
-            disabled={working}
-            className="al-cell flex-1"
-            data-testid="session-newer-keep"
-            {...infoProps(
-              'Keep mine',
-              `Saves what is on the field over ${who}’s save of “${name}”, which is lost: there is one copy for everyone, and no earlier version is kept. They are asked the same the next time their page looks.`,
-            )}
-          >
-            Keep mine
-          </button>
-          <button
-            type="button"
-            onClick={() => void answer(() => sessions.save(undefined, { copy: true }))}
-            disabled={working}
-            className="al-cell flex-1 border-r-0"
-            data-testid="session-newer-copy"
-            {...infoProps(
-              'Save a copy',
-              `Leaves ${who}’s save as the one copy, and saves what is on the field as a session of your own, under this name or the next one that is free. The field is on the copy from then on.`,
-            )}
-          >
-            Save a copy
-          </button>
-        </PanelActions>
-      </div>
+      <SavedByOtherPanel
+        sessions={sessions}
+        who={who}
+        name={name}
+        when={when}
+        error={error}
+        answer={answer}
+        onClose={onClose}
+      />
     )
   }
 
@@ -796,68 +690,6 @@ export function SilentSoundsNote({ sessions, onShow }: { sessions: SavedSessions
         Why
       </button>
     </div>
-  )
-}
-
-/**
- * The share of the piece on the field has ended: who no longer shares it,
- * and what keeps the piece now. `more` is what a panel has room to add.
- */
-function shareEndedLine({ by, name }: NonNullable<SavedSessions['ended']>, more = ''): string {
-  return `${by} no longer shares “${name}” with you. ${more}Save keeps it in your own account.`
-}
-
-/**
- * What a save or an open that was refused says in the line under the top
- * bar: the refusal's sentence. Null where the refusal is the share of the
- * piece on the field having ended, which the saved sessions have seen to by
- * then: `ShareEndedNote` says in that line who no longer shares it. Null too
- * where the piece on the field was saved from somewhere else meanwhile: the
- * panel that opens asks which of the two stays, and a line beside it would
- * still say so once that is answered.
- * `current` is the link as it stood when the press was made.
- */
-export function sessionFailure(error: unknown, current: SavedSessions['current']): string | null {
-  if (error instanceof ShareEnded && current?.shared && error.id === current.id) return null
-  if (error instanceof SessionConflict && current !== null && error.theirs.id === current.id) return null
-  return messageOf(error)
-}
-
-/**
- * The piece on the field was someone else's and is no longer shared with the
- * account: Save opens by itself, once for each share that ends, with the
- * piece's name in it. A press of Save is what keeps the piece from here.
- */
-export function useShareEndedPanel(
-  ended: SavedSessions['ended'],
-  setPanel: Dispatch<SetStateAction<SessionPanel | null>>,
-) {
-  useEffect(() => {
-    if (ended) setPanel('save')
-  }, [ended, setPanel])
-}
-
-/**
- * One of the top bar's notes: who no longer shares the piece on the field,
- * and that Save keeps it. It stands until the piece is saved, or another has
- * the field.
- */
-export function ShareEndedNote({ ended }: { ended: SavedSessions['ended'] }) {
-  if (!ended) return null
-  const line = shareEndedLine(ended)
-  return (
-    <p
-      className="truncate px-1.5 text-[10px] text-al-text"
-      title={line}
-      role="status"
-      data-testid="share-ended-note"
-      {...infoProps(
-        'Share ended',
-        `“${ended.name}” was ${ended.by}’s piece and is no longer shared with you, so it cannot be saved there. What is on the field stays, saved nowhere in your account. Save keeps it there under a name, as a session of your own. The line goes once it is saved, or another session is opened.`,
-      )}
-    >
-      {line}
-    </p>
   )
 }
 
