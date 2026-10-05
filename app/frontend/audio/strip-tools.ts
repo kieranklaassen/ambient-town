@@ -312,8 +312,8 @@ export async function setStripTools(
       ops.length === 1 ? ops[0] : { type: 'batch', ops, label },
       { ...(author !== undefined ? { author } : {}), label },
     )
-    // The next edit is its own undo step.
-    live.arbiter.endGesture()
+    // The next edit is its own undo step; with nothing written, the drag that kept it out goes on as one.
+    if (outcome === 'applied') live.arbiter.endGesture()
     if (outcome !== 'applied') {
       // A deferred write would land when the person lets go, after the caller was told it was not made.
       if (ticket !== undefined) live.arbiter.cancel(ticket)

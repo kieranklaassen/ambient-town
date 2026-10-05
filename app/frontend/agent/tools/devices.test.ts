@@ -851,6 +851,30 @@ describe('set_instrument', () => {
     expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument.deviceId).toBe('string-machine')
   })
 
+  it.each([
+    ['an effect', 'update_effect', { channel: 'master', index: 0, params: { mix: 0.9 } }],
+    ['the instrument', 'set_instrument', { deviceId: 'string-machine' }],
+  ] as const)('leaves the turn of %s it was refused for one undo step', async (which, call, args) => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'add_effect', { channel: 'master', deviceId: 'tape-echo' })
+    const [device, param] =
+      which === 'an effect'
+        ? [engine.arbiter.score.master.inserts[0].id, 'mix']
+        : [engine.arbiter.deviceIdFor(engine.synth.device)!, 'gain']
+    const held = { kind: 'device', device, param } as const
+    const steps = host.arrangement.undoSteps.length
+    // The person takes the knob and turns it, and goes on turning it after the call was refused.
+    engine.arbiter.touch(held, LOCAL_AUTHOR)
+    const turn = (value: number) =>
+      engine.arbiter.apply({ type: 'device.setParam', device, param, value }, { gesture: 'turn' })
+    expect(turn(0.2).outcome).toBe('applied')
+    expect(await refused(host, call, args)).toContain(HELD)
+    expect(turn(0.3).outcome).toBe('applied')
+    engine.arbiter.release(held, LOCAL_AUTHOR)
+    engine.arbiter.endGesture()
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+  })
+
   it('is refused while the person is holding the instrument, and never made later', async () => {
     const { host, engine } = await audioHost()
     const held = { kind: 'device', device: engine.arbiter.deviceIdFor(engine.synth.device)!, param: 'gain' } as const

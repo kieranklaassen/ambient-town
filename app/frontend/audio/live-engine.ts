@@ -1220,9 +1220,12 @@ export class LiveEngine {
    */
   private write(op: Operation, label: string, author?: Author): boolean {
     const { outcome, ticket } = this.arbiter.apply(op, { label, ...(author ? { author } : {}) })
-    // The next edit is its own undo step.
-    this.arbiter.endGesture()
-    if (outcome === 'applied') return true
+    if (outcome === 'applied') {
+      // The next edit is its own undo step.
+      this.arbiter.endGesture()
+      return true
+    }
+    // Nothing was written, so no step ends: the drag that kept it out goes on as one.
     // A write left waiting would land later, after the caller was told it was not made.
     if (ticket !== undefined) this.arbiter.cancel(ticket)
     if (author) throw new Error(HELD_NOTICE)

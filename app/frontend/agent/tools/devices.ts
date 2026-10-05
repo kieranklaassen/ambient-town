@@ -135,7 +135,8 @@ function goneWhileMade(deviceId: string): string {
 /** One edit of the document, in the agent's name, as its own undo step. */
 function applyScored(arbiter: Arbiter, op: Operation, label: string): void {
   const { outcome, ticket } = arbiter.apply(op, { author: AGENT_AUTHOR, label })
-  arbiter.endGesture()
+  // Only an edit that was made ends a step: refused, it would cut the drag it was refused for in two.
+  if (outcome === 'applied') arbiter.endGesture()
   if (outcome !== 'applied') {
     // A deferred write would land when the person lets go, after the caller was told it was not made.
     if (ticket !== undefined) arbiter.cancel(ticket)

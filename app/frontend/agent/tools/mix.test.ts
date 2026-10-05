@@ -335,6 +335,27 @@ describe('set_sound_mix', () => {
     expect((await ok(host, 'get_mix')).sounds).toEqual([{ ...untouched(RAIN, 0), level: 0.5, pan: 0.5 }])
     expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.1 })).toMatchObject({ level: 0.1 })
   })
+
+  it('leaves the drag it was refused for one undo step', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5 })
+    const fader = { kind: 'strip', owner: 'brush-7', param: 'level' } as const
+    const steps = host.arrangement.undoSteps.length
+    // The person takes the fader and moves it, and goes on moving it after the call was refused.
+    engine.arbiter.touch(fader, LOCAL_AUTHOR)
+    const move = (value: number) =>
+      engine.arbiter.apply({ type: 'strip.set', owner: 'brush-7', param: 'level', value }, { gesture: 'drag' })
+    expect(move(0.6).outcome).toBe('applied')
+    expect(await refused(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.1 })).toBe(HELD)
+    expect(move(0.7).outcome).toBe('applied')
+    engine.arbiter.release(fader, LOCAL_AUTHOR)
+    engine.arbiter.endGesture()
+
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+    host.arrangement.undo()
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds[0].level).toBe(0.5)
+  })
 })
 
 describe('merge_channels and split_channel', () => {
@@ -873,6 +894,24 @@ describe('set_strip_tools', () => {
     engine.arbiter.touch({ kind: 'device', device: scored.id, param: 'threshold' }, LOCAL_AUTHOR)
     expect(await refused(host, 'set_strip_tools', { channel: 'master', comp: false })).toBe(HELD)
     expect((await ok(host, 'get_mix')).master.tools.comp).toBe('on')
+  })
+
+  it('leaves the turn it was refused for one undo step', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_strip_tools', { channel: 'master', comp: true })
+    const [scored] = engine.arbiter.score.master.inserts
+    const knob = { kind: 'device', device: scored.id, param: 'threshold' } as const
+    const steps = host.arrangement.undoSteps.length
+    // The person takes the knob and turns it, and goes on turning it after the call was refused.
+    engine.arbiter.touch(knob, LOCAL_AUTHOR)
+    const turn = (value: number) =>
+      engine.arbiter.apply({ type: 'device.setParam', device: scored.id, param: 'threshold', value }, { gesture: 'turn' })
+    expect(turn(-20).outcome).toBe('applied')
+    expect(await refused(host, 'set_strip_tools', { channel: 'master', comp: false })).toBe(HELD)
+    expect(turn(-22).outcome).toBe('applied')
+    engine.arbiter.release(knob, LOCAL_AUTHOR)
+    engine.arbiter.endGesture()
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
   })
 })
 

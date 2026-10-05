@@ -126,7 +126,8 @@ function applyStripOps(engine: LiveEngine, ops: Operation[], label: string): voi
     author: AGENT_AUTHOR,
     label,
   })
-  engine.arbiter.endGesture()
+  // Only an edit that was made ends a step: refused, it would cut the drag it was refused for in two.
+  if (outcome === 'applied') engine.arbiter.endGesture()
   if (outcome !== 'applied') {
     // A deferred write would land when the person lets go, after the caller was told it was not made.
     if (ticket !== undefined) engine.arbiter.cancel(ticket)
