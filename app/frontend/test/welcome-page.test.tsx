@@ -63,7 +63,7 @@ vi.mock('@/pages/welcome/sound', () => {
   }
 })
 
-import { FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, PLAYER, SECTIONS, THEMES } from '@/pages/welcome/copy'
+import { FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES } from '@/pages/welcome/copy'
 import { DRY, HEARD } from '@/pages/welcome/effects'
 import { waveform } from '@/pages/welcome/loop'
 import { LOOP, PIECES, pieceLine, shot } from '@/pages/welcome/pieces'
@@ -150,9 +150,16 @@ describe('the landing page', () => {
     render(<Welcome inside={false} />)
 
     const explained = within(document.getElementById('early')!)
-    for (const { label, means } of Object.values(MARKS)) {
+    for (const mark of MARKS_IN_USE) {
+      const { label, means } = MARKS[mark]
       expect(explained.getByText(means)).toBeTruthy()
       for (const tag of screen.getAllByRole('link', { name: label })) expect(tag.getAttribute('href')).toBe('#early')
+    }
+    // A mark no row carries is not explained: the page says nothing of a Soon when nothing waits.
+    for (const mark of MARK_ORDER) {
+      if (MARKS_IN_USE.includes(mark)) continue
+      expect(screen.queryAllByRole('link', { name: MARKS[mark].label })).toEqual([])
+      expect(explained.queryByText(MARKS[mark].means)).toBeNull()
     }
   })
 })
