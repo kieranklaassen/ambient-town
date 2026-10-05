@@ -160,6 +160,17 @@ describe('the title a recording carries', () => {
     assert.equal(await titleOf(file(atom('moov', tags))), 'Yard - gate at night')
   })
 
+  it('is not cut inside a character that takes two places', async () => {
+    // 119 letters and an emoji: the cut at 120 falls between the emoji's two halves, and half of one is no
+    // character (the server refuses a save that names a sound so).
+    const letters = 'a'.repeat(119)
+    const tags = atom('udta', atom('meta', u32(0), atom('ilst', atom('©nam', text(`${letters}🌧 and more`)))))
+    assert.equal(await titleOf(file(atom('moov', tags))), letters)
+    // One that fits whole is kept whole.
+    const fits = atom('udta', atom('meta', u32(0), atom('ilst', atom('©nam', text(`${'a'.repeat(118)}🌧 and more`)))))
+    assert.equal(await titleOf(file(atom('moov', fits))), `${'a'.repeat(118)}🌧`)
+  })
+
   it('is none for tags that are cut short or say nothing', async () => {
     const cut = atom('moov', atom('udta', atom('meta', u32(0), atom('ilst', atom('©nam', atom('data', u32(1)))))))
     assert.equal(await titleOf(file(cut)), null)
