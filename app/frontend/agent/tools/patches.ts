@@ -12,8 +12,8 @@ import {
 } from '@kieranklaassen/live-mix/dsp'
 
 import { withCurrentPatchIds } from '@/audio/device-ids'
-import { PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
-import { PACKS, packById, packPresets } from '@/audio/factory-packs'
+import { CHAINS, PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
+import { PACKS, packById, packChainsArrived, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, soundPacksArrived } from '@/audio/factory-sounds'
 import { checkPatch, playsSample } from '@/audio/made-render'
 import {
@@ -64,12 +64,12 @@ import {
 
 const PATCH_ID = string('A preset or chain id from list_patches.')
 
-/** What list_patches calls the factory presets that belong to no pack. */
+/** What list_patches calls the factory presets and chains that belong to no pack. */
 const FACTORY_PACK = 'factory'
 
-/** What list_patches adds when the packs' presets are not here to list. The runner asked for them before the tool ran (run.ts), so they could not be fetched. */
-const PACKS_NOT_FETCHED =
-  `The presets of the packs could not be fetched (the page is offline, or has to be reloaded to fetch them), so none of them is listed. The factory presets are, under pack "${FACTORY_PACK}".`
+/** What list_patches adds when the packs' presets, or their chains, are not here to list. The runner asked for them before the tool ran (run.ts), so they could not be fetched. */
+const notFetched = (what: string) =>
+  `The ${what} of the packs could not be fetched (the page is offline, or has to be reloaded to fetch them), so none of them is listed. The factory ${what} are, under pack "${FACTORY_PACK}".`
 
 function describePatch(entry: PatchEntry) {
   const { patch, type, made } = entry
@@ -81,7 +81,7 @@ function describePatch(entry: PatchEntry) {
     description: patch.description,
     ...(patch.instrument ? { instrument: patch.instrument.deviceId } : {}),
     effects: patch.effects.map((effect) => effect.deviceId),
-    ...(entry.type === 'preset' && entry.pack ? { pack: entry.pack } : {}),
+    ...(entry.pack ? { pack: entry.pack } : {}),
     ...(made ? { made: true } : {}),
   }
 }
@@ -258,14 +258,14 @@ export const patchTools: AgentTool[] = [
     name: 'list_patches',
     title: 'List presets and chains',
     description:
-      'The instrument presets (an instrument with its settings and effects, loaded onto the Keys channel, "instrument") and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, and the devices it is built from. There are thousands of presets: narrow with pack, instrument, category or query, and page with offset. When the packs\' presets could not be fetched (the page is offline) a note says so, and of the factory presets only those of no pack are listed.',
+      'The instrument presets (an instrument with its settings and effects, loaded onto the Keys channel, "instrument") and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, the devices it is built from and, for one of a pack, the pack. There are thousands of presets, and the packs have chains of their own: narrow with type, pack, instrument, category or query, and page with offset. When the packs\' presets or chains could not be fetched (the page is offline) a note says so, and of the factory ones only those of no pack are listed.',
     area: 'patches',
     input: object({
       type: choice('Only presets, or only chains.', ['preset', 'chain']),
       category: string(
         `Only this category. Presets: ${PRESET_CATEGORY_IDS.join(', ')}. Chains: ${CHAIN_CATEGORY_IDS.join(', ')}.`,
       ),
-      pack: string(`Only the presets of this pack, by its id from list_packs; "${FACTORY_PACK}" for the presets that belong to no pack.`),
+      pack: string(`Only the presets and chains of this pack, by its id from list_packs; "${FACTORY_PACK}" for the factory ones that belong to no pack. With type, only its presets or only its chains.`),
       instrument: string('Only presets of this instrument, by its device id.'),
       made: boolean('Only made ones (true) or only factory ones (false).'),
       query: string('Only patches whose name, description or devices have every one of these words.'),
@@ -291,7 +291,8 @@ export const patchTools: AgentTool[] = [
       }
       const inPack = (entry: PatchEntry) => {
         if (args.pack === undefined) return true
-        if (entry.type !== 'preset' || entry.made) return false
+        // A made preset or chain is of no pack and is not a factory one either.
+        if (entry.made) return false
         return args.pack === FACTORY_PACK ? entry.pack === undefined : entry.pack === args.pack
       }
       const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
@@ -307,14 +308,17 @@ export const patchTools: AgentTool[] = [
           return words.every((word) => text.includes(word))
         })
       const offset = args.offset ?? 0
-      // A pack's presets were asked for, alone or among the rest, and are not here: said, where the list alone would say the pack holds none.
-      const lacking =
-        PACKS.length > 0 && packPresets().length === 0 && args.pack !== FACTORY_PACK && args.type !== 'chain' && args.made !== true
+      // A pack's presets or chains were asked for, alone or among the rest, and are not here: said, where the list alone would say the pack holds none.
+      const ofPacks = PACKS.length > 0 && args.pack !== FACTORY_PACK && args.made !== true
+      const lacking = [
+        ...(ofPacks && args.type !== 'chain' && packPresets().length === 0 ? ['presets'] : []),
+        ...(ofPacks && args.type !== 'preset' && PACKS.some((pack) => pack.chains > 0) && !packChainsArrived() ? ['chains'] : []),
+      ]
       return {
         total: rows.length,
         offset,
         patches: rows.slice(offset, offset + (args.limit ?? 80)),
-        ...(lacking ? { note: PACKS_NOT_FETCHED } : {}),
+        ...(lacking.length > 0 ? { note: notFetched(lacking.join(' and ')) } : {}),
       }
     },
   },
@@ -322,25 +326,28 @@ export const patchTools: AgentTool[] = [
     name: 'list_packs',
     title: 'List the packs',
     description:
-      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets. Each has its id, its name, a line on what it is and how many presets and sounds it holds. The Pack bars of the Presets list and of the Factory sounds. list_patches with pack reads one pack\'s presets, list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, and one whose sounds could not says soundsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds, and says so in a note.',
+      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets and effect chains in the same idea. Each has its id, its name, a line on what it is and how many presets, sounds and chains it holds. The Pack bars of the Presets list, of the Chains list and of the Factory sounds. list_patches with pack reads one pack\'s presets and chains (type narrows it to either), list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, one whose sounds could not says soundsFetched false, and one whose chains could not says chainsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds, and says so in a note.',
     area: 'patches',
     input: object({}),
     readOnly: true,
     run: (_args: Record<string, never>, host) => {
       const loaded = new Set(allPatches(host).flatMap((entry) => (entry.type === 'preset' && entry.pack ? [entry.pack] : [])))
       return {
-        packs: PACKS.map(({ id, name, description, count, sounds }) => ({
+        packs: PACKS.map(({ id, name, description, count, sounds, chains }) => ({
           pack: id,
           name,
           description,
           presets: count,
           sounds,
+          chains,
           // False only when the packs could not be fetched (the page is offline): list_patches then has none of its presets.
           ...(loaded.has(id) ? {} : { fetched: false }),
           // The sounds come in a fetch of their own, which may fail where the presets' did not: list_sounds then has none of the pack's.
           ...(sounds > 0 && !soundPacksArrived() ? { soundsFetched: false } : {}),
+          // So do the chains: list_patches then has none of the pack's chains.
+          ...(chains > 0 && !packChainsArrived() ? { chainsFetched: false } : {}),
         })),
-        factory: { pack: FACTORY_PACK, name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length },
+        factory: { pack: FACTORY_PACK, name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length, chains: CHAINS.length },
       }
     },
   },

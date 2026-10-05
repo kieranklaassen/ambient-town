@@ -84,6 +84,7 @@ the desktop app, a real Mac.
 | `pages/live/warm-intent.ts`, `use-warm-intent.ts` | The prediction: pointer, arrow keys, what is on screen |
 | `pages/live/use-sample-loader.ts` | The page's loader, and the factory bank made ready at start |
 | `audio/factory-sounds.ts` | The factory sounds as samples: the bank at once, the packs' once fetched |
+| `audio/factory-packs.ts` | The packs' presets and the packs' chains: none until fetched, all of them after |
 | `pages/live/warm-devices.ts` | Device modules compiled ahead |
 
 (All under `app/frontend/`.)
@@ -225,6 +226,46 @@ otherwise draw 2,600.
 
 Focus mode's hand deals from the bank and the made sounds only, since a deal
 should play at once; a pack's sound can be put in a slot by the agent.
+
+## The packs' chains
+
+A pack can also have effect chains in its own idea of sound, for any
+channel. They are listed in the Chains list after the bank's, with a Pack
+bar under Onto to narrow the list to the factory chains or to one pack. The
+bar offers the packs that have chains (`CHAIN_PACKS`, the packs whose
+`chains` is above 0) with how many each holds, and keeps its choice apart
+from the Presets list's (`ambient-live.chain-pack`). They are handled as the
+packs' presets are, which is less than the packs' sounds need:
+
+- **They are a script of their own.** `audio/factory-packs.ts` has them once
+  `loadPackChains()` has fetched them, which the page asks for when it is up
+  and idle, beside the packs' presets and sounds. The script the page starts
+  with does not carry them. From then on `chainById` (`audio/factory.ts`)
+  finds a pack's chain as it finds one of the bank, and so does everything
+  that goes by a chain's id: the list, the handler for `chain:` above, the
+  agent's `list_patches` and `load_chain`, the Push's list of chains. Where
+  no pack has chains nothing is fetched.
+- **No piece waits for them.** Loading a chain writes its devices into the
+  piece, each with its preset and settings, and nothing of the chain's id: a
+  piece that was made with a pack's chain opens and plays before the packs'
+  chains have arrived, or without them. Only a star and a place in Recent go
+  by the id (`chain:<id>` in the browser's storage); they show on the row
+  once it is listed.
+- **A preview is rendered as any chain's is.** The handler for `chain:` makes
+  no difference between a pack's chain and the bank's: `near` and `idle`
+  both stand, as for the packs' presets, and what is rendered is kept. Its
+  render job carries the chain itself (`{ kind: 'chain', patch }`), so a
+  worker never fetches the packs.
+- **A fetch that failed is said, and mended by a press.** The line under the
+  Pack bar reads "Fetching the packs…", then offers a press to fetch again,
+  and after a press that fetched nothing with the page online says to
+  reload, since a browser does not ask twice for a script that failed. The
+  factory chains are listed meanwhile. A tool call of the agent asks for the
+  chains too until they are here (`agent/run.ts`).
+
+The list is the Presets list's (`patch-browser.tsx`): it draws its first 200
+rows and the rest as the view nears them, searches and counts all of them,
+and draws a row again only when what it shows has changed.
 
 ## Variants of a factory sound
 

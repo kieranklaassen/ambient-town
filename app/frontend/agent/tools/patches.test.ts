@@ -8,7 +8,7 @@ import type { PlanarAudio } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { CHAINS, PRESETS } from '@/audio/factory'
-import { loadPacks, PACKS, packPresets } from '@/audio/factory-packs'
+import { CHAIN_PACKS, loadPackChains, loadPacks, PACKS, packChains, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { MADE_LIBRARY_KEY } from '@/pages/live/made-library'
@@ -95,13 +95,17 @@ afterEach(async () => {
 
 const ids = (listed: Result): string[] => listed.patches.map((patch: Result) => patch.patchId)
 
-// The packs' presets are fetched after the page is up; a tool waits for them (run.ts).
+// The packs' presets and their chains are fetched after the page is up; a tool waits for them (run.ts).
 beforeAll(async () => {
   await loadPacks()
+  await loadPackChains()
 })
 
 /** Every factory preset in the order list_patches gives them: the bank's, then each pack's. */
 const factoryPresets = () => [...PRESETS, ...packPresets()]
+
+/** Every factory chain in that order: the bank's, then each pack's. */
+const factoryChains = () => [...CHAINS, ...packChains()]
 
 /** Reads a whole list, four hundred at a time, the way a caller pages through it. */
 async function everyPatch(host: AgentHost, args: Result = {}): Promise<Result> {
@@ -150,7 +154,7 @@ describe('list_patches', () => {
   it('lists the factory presets and then the chains, eighty at a time unless told otherwise', async () => {
     const host = createTestHost()
     const listed = await ok(host, 'list_patches')
-    expect(listed.total).toBe(factoryPresets().length + CHAINS.length)
+    expect(listed.total).toBe(factoryPresets().length + factoryChains().length)
     expect(listed.offset).toBe(0)
     expect(listed.patches).toHaveLength(80)
     expect(listed.patches[0]).toEqual({
@@ -164,7 +168,7 @@ describe('list_patches', () => {
     })
 
     const everything = await everyPatch(host)
-    expect(ids(everything)).toEqual([...factoryPresets(), ...CHAINS].map((patch) => patch.id))
+    expect(ids(everything)).toEqual([...factoryPresets(), ...factoryChains()].map((patch) => patch.id))
     expect(new Set(ids(everything)).size).toBe(everything.total)
     const few = await ok(host, 'list_patches', { limit: 3 })
     expect(few.total).toBe(everything.total)
@@ -181,7 +185,7 @@ describe('list_patches', () => {
     expect(presets.patches.every((patch: Result) => patch.type === 'preset' && typeof patch.instrument === 'string')).toBe(true)
 
     const chains = await everyPatch(host, { type: 'chain' })
-    expect(ids(chains)).toEqual(CHAINS.map((patch) => patch.id))
+    expect(ids(chains)).toEqual(factoryChains().map((patch) => patch.id))
     expect(chains.patches[0]).toEqual({
       patchId: 'long-plate',
       type: 'chain',
@@ -192,8 +196,10 @@ describe('list_patches', () => {
     })
     expect(chains.patches.every((patch: Result) => patch.type === 'chain' && !('instrument' in patch))).toBe(true)
 
-    expect(ids(await ok(host, 'list_patches', { category: 'space' }))).toEqual(
-      CHAINS.filter((patch) => patch.category === 'space').map((patch) => patch.id),
+    expect(ids(await everyPatch(host, { category: 'space' }))).toEqual(
+      factoryChains()
+        .filter((patch) => patch.category === 'space')
+        .map((patch) => patch.id),
     )
     expect(ids(await everyPatch(host, { category: 'keys' }))).toEqual(
       factoryPresets()
@@ -203,8 +209,10 @@ describe('list_patches', () => {
     // "texture" is a category of both lists.
     const textures = await everyPatch(host, { category: 'texture' })
     expect(new Set(textures.patches.map((patch: Result) => patch.type))).toEqual(new Set(['preset', 'chain']))
-    expect(ids(await ok(host, 'list_patches', { category: 'texture', type: 'chain' }))).toEqual(
-      CHAINS.filter((patch) => patch.category === 'texture').map((patch) => patch.id),
+    expect(ids(await everyPatch(host, { category: 'texture', type: 'chain' }))).toEqual(
+      factoryChains()
+        .filter((patch) => patch.category === 'texture')
+        .map((patch) => patch.id),
     )
     expect(await ok(host, 'list_patches', { category: 'space', type: 'preset' })).toEqual({ total: 0, offset: 0, patches: [] })
     expect(await refused(host, 'list_patches', { type: 'sound' })).toBe(
@@ -219,7 +227,7 @@ describe('list_patches', () => {
 
     const echoed = await everyPatch(host, { query: 'tape-echo' })
     expect(ids(echoed)).toEqual(
-      [...factoryPresets(), ...CHAINS]
+      [...factoryPresets(), ...factoryChains()]
         .filter((patch) =>
           `${patch.name} ${patch.description} ${patch.instrument?.deviceId ?? ''} ${patch.effects.map((effect) => effect.deviceId).join(' ')}`
             .toLowerCase()
@@ -237,7 +245,7 @@ describe('list_patches', () => {
     await ok(host, 'save_chain', DUB_WASH)
 
     const everything = await everyPatch(host)
-    expect(everything.total).toBe(factoryPresets().length + CHAINS.length + 2)
+    expect(everything.total).toBe(factoryPresets().length + factoryChains().length + 2)
     expect(ids(everything)[0]).toBe('made-warm-sine')
     expect(ids(everything)[factoryPresets().length + 1]).toBe('made-dub-wash')
 
@@ -263,7 +271,7 @@ describe('list_patches', () => {
       },
     ])
     const factory = await everyPatch(host, { made: false })
-    expect(factory.total).toBe(factoryPresets().length + CHAINS.length)
+    expect(factory.total).toBe(factoryPresets().length + factoryChains().length)
     expect(factory.patches.some((patch: Result) => patch.made)).toBe(false)
     expect(ids(await ok(host, 'list_patches', { made: true, type: 'chain' }))).toEqual(['made-dub-wash'])
     expect(ids(await ok(host, 'list_patches', { query: 'sine quiet echo', made: true }))).toEqual(['made-warm-sine'])
@@ -276,12 +284,12 @@ describe('list_patches', () => {
     const own = packPresets().filter((preset) => preset.pack === pack.id)
     expect(own).toHaveLength(pack.count)
 
-    const listed = await everyPatch(host, { pack: pack.id })
+    const listed = await everyPatch(host, { pack: pack.id, type: 'preset' })
     expect(ids(listed)).toEqual(own.map((preset) => preset.id))
     expect(listed.patches.every((patch: Result) => patch.type === 'preset' && patch.pack === pack.id)).toBe(true)
 
-    // The presets of no pack: the bank's own, without the made ones and the chains.
-    const bank = await everyPatch(host, { pack: 'factory' })
+    // The presets of no pack: the bank's own, without the made ones.
+    const bank = await everyPatch(host, { pack: 'factory', type: 'preset' })
     expect(ids(bank)).toEqual(PRESETS.map((patch) => patch.id))
     expect(bank.patches.some((patch: Result) => 'pack' in patch)).toBe(false)
 
@@ -305,25 +313,75 @@ describe('list_patches', () => {
     const host = createTestHost()
     const pack = PACKS[0]
     const own = packPresets().filter((preset) => preset.pack === pack.id)
-    const page = await ok(host, 'list_patches', { pack: pack.id, limit: 10, offset: 95 })
+    const page = await ok(host, 'list_patches', { pack: pack.id, type: 'preset', limit: 10, offset: 95 })
     expect(page.total).toBe(own.length)
     expect(page.offset).toBe(95)
     expect(ids(page)).toEqual(own.slice(95, 105).map((preset) => preset.id))
-    expect(await ok(host, 'list_patches', { pack: pack.id, offset: 500 })).toEqual({ total: own.length, offset: 500, patches: [] })
+    expect(await ok(host, 'list_patches', { pack: pack.id, type: 'preset', offset: 500 })).toEqual({ total: own.length, offset: 500, patches: [] })
     expect(await refused(host, 'list_patches', { offset: -1 })).toBe(
       'Those arguments do not fit list_patches: offset expected ≥ 0, got -1.',
     )
   })
+
+  it('narrows the chains to one pack and to the ones in no pack, and reads a pack\'s chains on from an offset', async () => {
+    const host = createTestHost()
+    await ok(host, 'save_chain', DUB_WASH)
+    // The first pack that has chains: which packs have them, and how many, is the library's to change.
+    const pack = CHAIN_PACKS[0]
+    const own = packChains().filter((chain) => chain.pack === pack.id)
+    expect(own).toHaveLength(pack.chains)
+
+    const listed = await everyPatch(host, { pack: pack.id, type: 'chain' })
+    expect(ids(listed)).toEqual(own.map((chain) => chain.id))
+    expect(listed.patches.every((patch: Result) => patch.type === 'chain' && patch.pack === pack.id && !('instrument' in patch))).toBe(true)
+    expect(listed.patches[0]).toEqual({
+      patchId: own[0].id,
+      type: 'chain',
+      name: own[0].name,
+      category: own[0].category,
+      description: own[0].description,
+      effects: own[0].effects.map((effect) => effect.deviceId),
+      pack: pack.id,
+    })
+
+    // A pack with no type is its presets and then its chains.
+    const presets = packPresets().filter((preset) => preset.pack === pack.id)
+    expect(ids(await everyPatch(host, { pack: pack.id }))).toEqual([...presets, ...own].map((patch) => patch.id))
+
+    // The chains of no pack: the bank's own, without the made ones.
+    const bank = await everyPatch(host, { pack: 'factory', type: 'chain' })
+    expect(ids(bank)).toEqual(CHAINS.map((chain) => chain.id))
+    expect(bank.patches.some((patch: Result) => 'pack' in patch)).toBe(false)
+    expect(ids(await everyPatch(host, { pack: 'factory' }))).toEqual([...PRESETS, ...CHAINS].map((patch) => patch.id))
+
+    const category = own[0].category
+    expect(ids(await everyPatch(host, { pack: pack.id, type: 'chain', category }))).toEqual(
+      own.filter((chain) => chain.category === category).map((chain) => chain.id),
+    )
+    expect(ids(await everyPatch(host, { pack: pack.id, query: own[0].name }))).toContain(own[0].id)
+
+    const from = Math.max(0, own.length - 5)
+    const page = await ok(host, 'list_patches', { pack: pack.id, type: 'chain', limit: 10, offset: from })
+    expect(page).toMatchObject({ total: own.length, offset: from })
+    expect(ids(page)).toEqual(own.slice(from).map((chain) => chain.id))
+
+    // A pack that has no chains, where the library has one, has presets and none of these.
+    const without = PACKS.find((one) => one.chains === 0)
+    if (without) expect(await ok(host, 'list_patches', { pack: without.id, type: 'chain' })).toEqual({ total: 0, offset: 0, patches: [] })
+  })
 })
 
 describe('list_packs', () => {
-  it('lists every pack with what it is and how many presets and sounds it holds, and the factory ones beside them', async () => {
+  it('lists every pack with what it is and how many presets, sounds and chains it holds, and the factory ones beside them', async () => {
     const listed = await ok(createTestHost(), 'list_packs')
     expect(listed.packs).toEqual(
-      PACKS.map((pack) => ({ pack: pack.id, name: pack.name, description: pack.description, presets: pack.count, sounds: pack.sounds })),
+      PACKS.map((pack) => ({ pack: pack.id, name: pack.name, description: pack.description, presets: pack.count, sounds: pack.sounds, chains: pack.chains })),
     )
-    expect(listed.factory).toEqual({ pack: 'factory', name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length })
+    expect(listed.factory).toEqual({ pack: 'factory', name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length, chains: CHAINS.length })
     expect(listed.packs.reduce((sum: number, pack: Result) => sum + pack.presets, 0)).toBe(packPresets().length)
+    expect(listed.packs.reduce((sum: number, pack: Result) => sum + pack.chains, 0)).toBe(packChains().length)
+    // The packs with chains are the ones list_patches has chains for.
+    expect(listed.packs.filter((pack: Result) => pack.chains > 0).map((pack: Result) => pack.pack)).toEqual(CHAIN_PACKS.map((pack) => pack.id))
   })
 
   it('loads a pack preset like any other', async () => {
@@ -332,6 +390,26 @@ describe('list_packs', () => {
     expect(read.patchId).toBe(preset.id)
     expect(read.type).toBe('preset')
     expect(read.instrument.deviceId).toBe(preset.instrument.deviceId)
+  })
+
+  it('reads a pack chain in full like any other, and keeps its id from a made one', async () => {
+    const host = createTestHost()
+    const chain = packChains()[0]
+    expect(await ok(host, 'get_patch', { patchId: chain.id })).toEqual({
+      patchId: chain.id,
+      type: 'chain',
+      name: chain.name,
+      category: chain.category,
+      description: chain.description,
+      pack: chain.pack,
+      instrument: null,
+      effects: chain.effects,
+    })
+    // It is a factory chain: not one to save over, to delete, or to load as a preset.
+    expect(await refused(host, 'save_chain', { ...DUB_WASH, id: chain.id })).toBe(
+      `"${chain.id}" is a factory chain and cannot be changed. Leave id out to save yours as a new one.`,
+    )
+    expect(await refused(host, 'delete_patch', { patchId: chain.id })).toBe(`"${chain.name}" is a factory chain and cannot be deleted.`)
   })
 })
 
@@ -707,7 +785,7 @@ describe('delete_patch', () => {
     expect(await refused(host, 'delete_patch', { patchId: 'long-plate' })).toBe(
       '"Long plate" is a factory chain and cannot be deleted.',
     )
-    expect((await ok(host, 'list_patches')).total).toBe(factoryPresets().length + CHAINS.length)
+    expect((await ok(host, 'list_patches')).total).toBe(factoryPresets().length + factoryChains().length)
   })
 })
 
@@ -735,6 +813,26 @@ describe('loading and previewing before audio has started', () => {
 })
 
 describe('load_chain', () => {
+  it('loads a chain of a pack by its id, as it loads one of the bank', async () => {
+    const chain = packChains()[0]
+    const deviceIds = chain.effects.map((effect) => effect.deviceId)
+    const { host } = await audioHost(...deviceIds)
+    expect(await ok(host, 'load_chain', { patchId: chain.id, channel: 'master' })).toEqual({
+      loaded: chain.name,
+      channel: 'master',
+      effects: deviceIds,
+    })
+    expect(await effectIds(host, 'master')).toEqual(deviceIds)
+    // One undo step, like any load.
+    expect(await ok(host, 'undo')).toMatchObject({ undone: 1, canUndo: false })
+    expect(await effectIds(host, 'master')).toEqual([])
+    // The star and the preview go by the same id.
+    expect((await ok(host, 'audition_patch', { patchId: chain.id })).previewing).toBe(chain.name)
+    await ok(host, 'set_starred', { key: `chain:${chain.id}`, on: true })
+    expect((await ok(host, 'get_picks')).starred).toContain(`chain:${chain.id}`)
+    expect(await refused(host, 'load_preset', { patchId: chain.id })).toBe(`"${chain.id}" is an effect chain: load it with load_chain.`)
+  })
+
   it('puts a chain on the master in place of the effects there, each load one undo step', async () => {
     const { host } = await audioHost('plate-reverb', 'tape-echo', 'fdn-reverb')
     expect(await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'master' })).toEqual({

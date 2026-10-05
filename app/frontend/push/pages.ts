@@ -18,7 +18,7 @@ import {
   chordRing,
 } from '@/audio/chords'
 import { CHAINS, PRESETS, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
-import { packPresets } from '@/audio/factory-packs'
+import { packChains, packPresets } from '@/audio/factory-packs'
 import { FADE_IN_MAX_SEC, FADE_IN_MIN_SEC } from '@/audio/fade-in'
 import { BOUNCE_FADE_MAX_SEC, BOUNCE_FADE_MIN_SEC } from '@/audio/bounce'
 import { INPUT_MODES } from '@/audio/input-format'
@@ -1346,7 +1346,10 @@ export class PushPages {
           }
         }
         case 'chains': {
-          const chains: readonly ChainPatch[] = [...CHAINS, ...page.made.snapshot.chains]
+          // As the presets: the bank's, the made ones, then the packs' once they have arrived, a pack a group.
+          const chains: readonly ChainPatch[] = [...CHAINS, ...page.made.snapshot.chains, ...packChains()]
+          const group = (chain: ChainPatch) =>
+            (chain as { pack?: string }).pack ?? (chain as { category?: string }).category ?? 'Made'
           const cursor = remembered('chains', chains.length, 0)
           const picked = chains[cursor] ?? null
           const previewing = picked !== null && state.previewingId === picked.id
@@ -1389,7 +1392,7 @@ export class PushPages {
               does: 'Plays a phrase through the picked chain before it is loaded',
             },
             empty: 'No chains',
-            group: groups(chains, (chain) => (chain as { category?: string }).category ?? 'Made'),
+            group: groups(chains, group),
           }
         }
         case 'instruments': {
