@@ -801,6 +801,81 @@ describe('Arrangement', () => {
     expect(arrangement.strokes[0].startSec).toBe(4)
   })
 
+  describe('a step the document refuses to replay', () => {
+    // Two strokes painted, and the second one's clip gone behind the history's
+    // back: the step that painted it can no longer be taken back.
+    function refusing() {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint a')
+      const before = arrangement.undoSteps
+      arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12 })], 'Paint b')
+      const clip = track(arrangement.score, 7).clips.find((candidate) => candidate.id === 'b')!
+      arrangement.document.apply({ type: 'clip.remove', track: 'brush-7', id: 'b' }, { history: false })
+      const mend = () =>
+        arrangement.document.apply({ type: 'clip.add', track: 'brush-7', clip }, { history: false })
+      return { arrangement, before, mend }
+    }
+
+    it('leaves a step that could not be taken back as the next to undo, with nothing to redo', () => {
+      const { arrangement, mend } = refusing()
+      const steps = arrangement.undoSteps
+      expect(() => arrangement.undo()).toThrow(/no clip "b"/)
+      // Nothing was taken back: the step is where it was, and redo has nothing to bring back.
+      expect(arrangement.undoSteps).toEqual(steps)
+      expect(arrangement.undoLabel).toBe('Paint b')
+      expect(arrangement.snapshot.canRedo).toBe(false)
+      expect(arrangement.redo()).toBe(false)
+      // Once it fits again it is taken back and brought back as any step.
+      mend()
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.strokes.map((item) => item.id)).toEqual(['a'])
+      expect(arrangement.redo()).toBe(true)
+      expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'b'])
+    })
+
+    it('leaves a step that could not be brought back as the next to redo', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint a')
+      arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12 })], 'Paint b')
+      const clip = track(arrangement.score, 7).clips.find((candidate) => candidate.id === 'b')!
+      arrangement.undo()
+      // The clip is there again behind the history's back: the step cannot add it a second time.
+      arrangement.document.apply({ type: 'clip.add', track: 'brush-7', clip }, { history: false })
+      const steps = arrangement.undoSteps
+      expect(() => arrangement.redo()).toThrow()
+      expect(arrangement.undoSteps).toEqual(steps)
+      expect(arrangement.undoLabel).toBe('Paint a')
+      expect(arrangement.redoLabel).toBe('Paint b')
+    })
+
+    it('keeps the rest of a drag one step when the undo pressed under it was refused', () => {
+      const { arrangement } = refusing()
+      const move = (startSec: number) =>
+        arrangement.commit(
+          arrangement.strokes.map((item) => ({ ...item, startSec })),
+          'Move stroke',
+        )
+      arrangement.beginGesture()
+      expect(() => arrangement.undo()).toThrow()
+      for (const startSec of [4, 5, 6]) move(startSec)
+      arrangement.endGesture()
+      // The two paints and the drag: not a step for each move.
+      expect(arrangement.undoSteps).toHaveLength(3)
+    })
+
+    it('does not count a step as taken back for good when taking it back was refused', () => {
+      const { arrangement, before, mend } = refusing()
+      expect(() => arrangement.undoSince(before)).toThrow()
+      mend()
+      // It is still the last thing done, and an ordinary undo of it can be redone.
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.strokes.map((item) => item.id)).toEqual(['a'])
+      expect(arrangement.snapshot.canRedo).toBe(true)
+      expect(arrangement.redo()).toBe(true)
+      expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'b'])
+    })
+  })
+
   it('a painted stroke is one step: laid down, stretched and let go', () => {
     const arrangement = new Arrangement()
     arrangement.beginGesture()

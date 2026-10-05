@@ -1656,13 +1656,39 @@ export class Arrangement {
     const held = this.suspendGesture()
     this.controlTurn = null
     const before = this.strokes
-    const undone = this.document.undo() !== null
-    if (undone) this.settle()
-    // What an undo puts back was just handled: it sits the next pass of age out.
-    if (undone) this.touch(before, this.strokes)
-    // The pointer is still down: what it goes on to do is one step again, not one for each move.
-    this.resumeGesture(held)
-    return undone
+    try {
+      const undone = this.replay('undo')
+      if (undone) this.settle()
+      // What an undo puts back was just handled: it sits the next pass of age out.
+      if (undone) this.touch(before, this.strokes)
+      return undone
+    } finally {
+      // The pointer is still down: what it goes on to do is one step again, not one for each move.
+      this.resumeGesture(held)
+    }
+  }
+
+  /**
+   * The document's own undo or redo. It takes the step off its stack before
+   * it replays it, so a step whose replay it refuses would lie on the other
+   * stack with nothing done: redo would offer what was never undone, and the
+   * next undo would take back the step before it. Such a step is put back
+   * where it was, and the refusal goes on to the caller.
+   */
+  private replay(kind: 'undo' | 'redo'): boolean {
+    const { history } = this.document
+    const step = kind === 'undo' ? history.peekUndo() : history.peekRedo()
+    const score = this.document.score
+    try {
+      return (kind === 'undo' ? this.document.undo() : this.document.redo()) !== null
+    } catch (error) {
+      // Only when nothing was done, and only that step: a document that puts it back itself is left alone.
+      if (step && this.document.score === score) {
+        if (kind === 'undo' && history.peekRedo() === step) history.takeRedo()
+        if (kind === 'redo' && history.peekUndo() === step) history.takeUndo()
+      }
+      throw error
+    }
   }
 
   /** Whether there is a step to redo: one taken back for good is not one. */
@@ -1677,11 +1703,14 @@ export class Arrangement {
     const held = this.suspendGesture()
     this.controlTurn = null
     const before = this.strokes
-    const redone = this.document.redo() !== null
-    if (redone) this.settle()
-    if (redone) this.touch(before, this.strokes)
-    this.resumeGesture(held)
-    return redone
+    try {
+      const redone = this.replay('redo')
+      if (redone) this.settle()
+      if (redone) this.touch(before, this.strokes)
+      return redone
+    } finally {
+      this.resumeGesture(held)
+    }
   }
 
   /**
@@ -1698,9 +1727,14 @@ export class Arrangement {
     // Set before the undo, so the snapshot the undo makes already says there is nothing to redo.
     const earlier = this.takenBack
     this.takenBack = since[0]
-    if (this.undo()) return true
-    this.takenBack = earlier
-    return false
+    let undone = false
+    try {
+      undone = this.undo()
+    } finally {
+      // Also when the undo was refused: a step that is still there was not taken back for good.
+      if (!undone) this.takenBack = earlier
+    }
+    return undone
   }
 
   /**
