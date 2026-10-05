@@ -71,7 +71,8 @@ function waitingIds(host: AgentHost, ids: readonly string[] | undefined): string
   for (const id of ids) {
     if (!known.has(id)) fail(`No proposal "${id}" is waiting. Call list_proposals for the ones that are, and what became of the rest.`)
   }
-  return [...ids]
+  // Named twice, a proposal is still one: it is answered once and counted once.
+  return [...new Set(ids)]
 }
 
 export const proposalTools: AgentTool[] = [
