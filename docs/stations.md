@@ -102,7 +102,9 @@ The page opens the socket and the shell adds the device token to that one handsh
 
 ## Sharing a piece with other people
 
-Not built here, and kept possible: the account's line never carries another account, "following a piece" and "having no engine" are two switches, and a page ignores fields and kinds it does not know. The research, with three levels (a copy; one piece, two accounts, one at a time; several at once with the server ordering the edits), is in the plan under "Sharing a piece with other people".
+Two of the research's three levels are built, and neither uses this line: a person a piece is shared with takes a copy, or opens the one piece and saves it, one at a time, with the panel that asks when two saves meet (`docs/sharing.md`). The account's line still never carries another account: a second account is another line of its own, and two people in one shared piece do not see each other's edits until one saves and the other opens.
+
+Several people in one piece at once, with the server ordering the edits on a line per piece, is not built and is kept possible: "following a piece" and "having no engine" are two switches, a page ignores fields and kinds it does not know, and nothing in sharing stores "one at a time". The research is in the plan under "Sharing a piece with other people".
 
 ## What has been checked, and what has not
 

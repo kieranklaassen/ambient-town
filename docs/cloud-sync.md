@@ -34,6 +34,8 @@ Every save to the account counts one up (its `revision`), and each machine remem
 
 The panel has **Open it**, which puts the account's save on the field and into the file, and, when this machine has changes of its own, **Keep mine**, which saves this one over the other. Nothing is merged: one of the two stays, and the panel says when picking one loses changes. A save from a version of the app that sends no count goes in as it always did.
 
+**A piece that is shared** (`docs/sharing.md`) has one copy for everyone it is shared with, counted the same way. A save by another person is never opened by itself, whether or not anything changed here: the panel names who saved, and has **Save a copy** beside the other two, which keeps this one as a piece of one's own. A person a piece is shared with always sends the count their save started from, and cannot rename the piece.
+
 ## What travels
 
 What a session saved to the account holds: the whole score document, the recipes of the made sounds it uses, the audio of the recorded takes it uses, uploaded once each as 32-bit float WAV, and the audio files of the sounds it uses from a folder on this computer (Local) and from the Rails app's library, uploaded once each as they are. Factory and generated sounds are made again on the machine that opens it, and a plug-in is named with its state, not carried.
@@ -43,6 +45,8 @@ What a session saved to the account holds: the whole score document, the recipes
 - **A sound that could not be read where the session is opened** (a kind of audio that machine cannot decode, a file the account no longer has) is silent there, and a panel that opens by itself says which and why, with a few words of it kept in the top bar. The session still names it.
 - **A sound that cannot be read when Save is pressed** (a Local sound after a restart, before its folder is opened again; one that machine could not decode) goes to the account as the session's file has it, and otherwise keeps the file the account already has for it. That holds for every way a save reaches the account: Save, a save to the account alone, and the save the account is given later because it could not be reached. Saving from a machine that cannot play a sound does not take it from the ones that can.
 - **From the machine that opened it on, a sound that came this way is a take**, and goes back to the account as one: a WAV, which is larger than an MP3 was (about 23 MB a minute in stereo). The file as it was stays in the account for an hour after no saved session names it.
+- **A take is at most 96 MB**, which is a little over four minutes in stereo. One past that is not sent: the save stops, and says which sound it was and how large it comes to as a recording.
+- **Shared, that is the usual case.** A piece opened in another account carries its Library and Local sounds there as takes, and that person's first save puts each into the owner's account as a recording. The Share panel says so before a piece is shared.
 - **A server from before it kept audio files** has no `/sound_files`: the session is saved without them, as it was before, and nothing is said.
 - An audio file is at most 200 MB.
 
@@ -68,6 +72,9 @@ The app is no page of the site: it has no cookie and no forgery token. It signs 
 | `GET /sound_files` | The uids of the audio files the account has |
 | `POST /sound_files` | `uid`, `audio`: keeps the file as it is; 200 when the account has it already; 507 when the server's disk would not take it, and it is then not in the account |
 | `GET /sound_files/:uid` | The file as it was uploaded |
+| `GET /arrangements` | Also `shared`, the pieces other people share with the account, and `account`, an id of the account that answered. An own piece has `latest` (the true count), `shared_with` and `saved_by`; its `revision` is the owner's own last save, which is what a build from before sharing reads |
+| `/arrangements/:id/takes`, `/arrangements/:id/sound_files` | The same six requests for the audio of someone else's piece, which is kept in its owner's account |
+| `/arrangements/:id/shares`, `/arrangements/:id/copy` | Sharing a piece and taking a copy of one: `docs/sharing.md` has who may do what |
 
 A request with a token needs no forgery token: a header no other site can add for the person is the device's own. A cookie without the page's forgery token is refused as before. The count is `lock_version` on `arrangements`; a save that changes nothing leaves it where it was.
 
