@@ -141,6 +141,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
   const passesRef = useRef(new Map<number, RecordingStroke>())
   // The takes this recording has laid down so far: the layers a fade lowers.
   const layersRef = useRef(new Set<number>())
+  // Counts the sessions this page has held: a layer recorded in one does not land in the next.
+  const sessionRef = useRef(0)
 
   const move = useCallback((next: RecordingState) => {
     stateRef.current = next
@@ -241,6 +243,9 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         return
       }
       const { sampleId, name } = stroke
+      // The recording is over while its last layer is still on its way here, so New and Open go through then.
+      const session = sessionRef.current
+      const left = () => sessionRef.current !== session
       // A layer a tempo change moved lands on another stretch of the loop than
       // the one its stroke was drawn on: its line is found again there, so it
       // does not share one with a stroke it now overlaps.
@@ -266,6 +271,12 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         // The engine holds the take as it is stored: see Keep, which says why.
         const kept = compactTake(audio)
         const loaded = await engine.adoptSample(sampleId, kept)
+        if (left()) {
+          // No take is made for the session that left, as Keep makes none, and nothing is laid on the one that came.
+          bridge?.stop()
+          optionsRef.current.takeIds.current.delete(sampleId)
+          return
+        }
         made = true
         onTake(
           {
@@ -301,12 +312,20 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
           // loop next brings it round: the stand-in plays this repetition,
           // through the take's own track and from the stroke's place.
           await engine.whenRendered()
-          await engine.standInFor(
-            sampleId,
-            bridge,
-            layer.durationSec,
-            takePlace(region, arrangement.snapshot.depth),
-          )
+          // The take's track was in the piece that left: the stand-in has nowhere to play in the one that came.
+          if (!left()) {
+            await engine.standInFor(
+              sampleId,
+              bridge,
+              layer.durationSec,
+              takePlace(region, arrangement.snapshot.depth),
+            )
+          }
+        }
+        if (left()) {
+          // The take is made, and listed: its stroke was for the session that left.
+          bridge?.stop()
+          return
         }
         // The stand-in took a moment, and Control mode may have been chosen in it.
         if (optionsRef.current.remote?.()) {
@@ -325,7 +344,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         bridge?.stop()
         // Nothing was made of it: its number goes back, as a dropped layer's does.
         if (!made) optionsRef.current.takeIds.current.delete(sampleId)
-        fail(failure instanceof Error ? failure.message : String(failure), 'take')
+        // What went wrong with a layer of the session that left is not said on the one that came: the layer is dropped either way.
+        if (!left()) fail(failure instanceof Error ? failure.message : String(failure), 'take')
       } finally {
         if (passesRef.current.get(layer.pass)?.sampleId === sampleId) {
           passesRef.current.delete(layer.pass)
@@ -433,6 +453,17 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     }
   }, [clearError, fail, move])
 
+  /**
+   * The session was replaced (New, or a saved one opened): a layer still on
+   * its way to the field belonged to the one that left, and is not laid. Its
+   * stroke goes at once, so the piece that came is not drawn with it.
+   */
+  const clear = useCallback(() => {
+    sessionRef.current += 1
+    passesRef.current.clear()
+    setStrokes([])
+  }, [])
+
   /** Ends the take here. The loop plays on, with the take in it. */
   const stop = useCallback(async () => {
     if (stateRef.current !== 'recording') return
@@ -471,7 +502,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     [],
   )
 
-  return { state, strokes, error, fault, toggle, start, stop, engineGone, clearError, clearInputFault }
+  return { state, strokes, error, fault, toggle, start, stop, clear, engineGone, clearError, clearInputFault }
 }
 
 export type LiveRecording = ReturnType<typeof useLiveRecording>

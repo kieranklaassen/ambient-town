@@ -149,6 +149,17 @@ describe('made sounds', () => {
     expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 2)
   })
 
+  it('does not take back an id a sound was kept under, though the sound has been deleted since', () => {
+    const library = new MadeLibrary()
+    const id = library.claimSampleId()
+    // Kept, then deleted, and only then is its making refused (`renderAndKeep` gives the id back on any failure).
+    library.saveSound(sound(id))
+    library.removeSound(id)
+    library.releaseSampleId(id)
+    expect(library.nextSampleId()).toBe(id + 1)
+    expect(library.claimSampleId()).toBe(id + 1)
+  })
+
   it('never gives a deleted sound’s id to the next one', () => {
     const library = new MadeLibrary()
     library.saveSound(sound(library.nextSampleId()))

@@ -73,6 +73,8 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
   }, [])
   const chosen = packs.find((pack) => pack.id === value)
   const packCount = packs.reduce((sum, pack) => sum + pack.sounds, 0)
+  // A count is of the sounds that are here. Until the packs' have arrived every pack's list is the bank alone and one pack's is empty: counted as they will be, the field said 2,600 over a search of 100.
+  const listed = waiting ? bankCount : bankCount + packCount
   return (
     <div className="shrink-0 border-b border-al-border" data-testid="sound-packs" data-pack={value}>
       <div className="al-bar flex h-5 items-stretch text-[10px]" title="Which factory sounds the list holds: every pack, the factory bank, or one pack">
@@ -81,22 +83,23 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
           aria-label="Pack"
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          className="al-field min-w-0 flex-1"
+          // In a phone's drawer at 320 wide a long pack's name and count are wider than the field. Cut plainly, "· 100" read "· 10": the cut ends in dots.
+          className="al-field min-w-0 flex-1 pr-1 text-ellipsis"
           data-testid="sound-pack"
           {...infoProps(
             'Pack',
             chosen
-              ? `The list holds the ${chosen.sounds} sounds of ${chosen.name}: ${chosen.description} All packs shows every factory sound again.`
+              ? `The list ${waiting ? 'will hold' : 'holds'} the ${chosen.sounds} sounds of ${chosen.name}${waiting ? ' once the packs have arrived' : ''}: ${chosen.description} All packs shows every factory sound again.`
               : value === BANK_ONLY
                 ? `The list holds the ${bankCount} sounds of the factory bank alone, which are made ready when the page starts. All packs adds the packs, a hundred sounds each.`
-                : `Which factory sounds the list holds. A pack is a hundred sounds played on its own presets, so they share one idea of sound; ${packs.length === 1 ? 'one pack has' : `${packs.length} packs have`} sounds. All packs shows them with the factory bank, ${bankCount + packCount} in all. A pack's sound is rendered the first time it is played or painted with, and kept.`,
+                : `Which factory sounds the list holds. A pack is a hundred sounds played on its own presets, so they share one idea of sound; ${packs.length === 1 ? 'one pack has' : `${packs.length} packs have`} sounds. ${waiting ? `They have not arrived yet, so the list holds the ${bankCount} of the factory bank; with them it holds ${bankCount + packCount}.` : `All packs shows them with the factory bank, ${bankCount + packCount} in all.`} A pack's sound is rendered the first time it is played or painted with, and kept.`,
           )}
         >
-          <option value={ALL_SOUND_PACKS}>All packs · {bankCount + packCount}</option>
+          <option value={ALL_SOUND_PACKS}>All packs · {listed}</option>
           <option value={BANK_ONLY}>Factory · {bankCount}</option>
           {packs.map(({ id, name, sounds }) => (
             <option key={id} value={id}>
-              {name} · {sounds}
+              {waiting ? name : `${name} · ${sounds}`}
             </option>
           ))}
         </select>

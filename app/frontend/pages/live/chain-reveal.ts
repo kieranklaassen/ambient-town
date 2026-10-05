@@ -1,7 +1,8 @@
 // A block that joins a chain of the bottom bar is brought into the bar: an
 // effect added from the browser, or by the agent, goes to the chain's end,
 // and the end of a chain wider than the bar is out of sight. One that is
-// moved along its chain is followed the same way.
+// moved along its chain is followed the same way, and so is one that takes
+// another's place: a swap made, undone or made again from elsewhere in the chain.
 
 import { useEffect, type RefObject } from 'react'
 
@@ -12,12 +13,14 @@ const REVEAL_MARGIN = 8
  * How far the bar scrolls for a block to stand whole in it, between the
  * bar's `left` and `right` edge: nothing when it does already, to the left
  * as a negative. A block wider than the bar is brought to the bar's left
- * edge, where it starts.
+ * edge, where it starts; `byItsEnd`, to the bar's right edge, where it ends:
+ * a plate in hand has its tools there, under the finger that moved it.
  */
-export function revealScroll(left: number, right: number, blockLeft: number, blockRight: number): number {
+export function revealScroll(left: number, right: number, blockLeft: number, blockRight: number, byItsEnd = false): number {
   if (!(right - left > 0)) return 0
   const room = right - left - 2 * REVEAL_MARGIN
-  if (blockRight - blockLeft > room) return Math.round(blockLeft - (left + REVEAL_MARGIN))
+  if (blockRight - blockLeft > room)
+    return byItsEnd ? Math.round(blockRight - (right - REVEAL_MARGIN)) : Math.round(blockLeft - (left + REVEAL_MARGIN))
   if (blockRight > right - REVEAL_MARGIN) return Math.round(blockRight - (right - REVEAL_MARGIN))
   if (blockLeft < left + REVEAL_MARGIN) return Math.round(blockLeft - (left + REVEAL_MARGIN))
   return 0
@@ -35,7 +38,8 @@ export function revealScroll(left: number, right: number, blockLeft: number, blo
  *   went to another place. Two neighbours that changed places both did, as
  *   far as their order says: the one in hand (`held`) if either is, else both.
  * - Anything else stays as it is: a chain loaded whole, an effect swapped for
- *   another where it stands, one taken out.
+ *   another where it stands (`blockSwappedIn` tells that one, for the piece
+ *   to say whether a swap is what happened), one taken out.
  */
 export function blocksToReveal<T>(before: readonly T[], now: readonly T[], held: (block: T) => boolean = () => false): T[] {
   const known = new Set(before)
@@ -55,6 +59,21 @@ export function blocksToReveal<T>(before: readonly T[], now: readonly T[], held:
   return inHand.length === 1 ? inHand : moved
 }
 
+/**
+ * The block that took another's place between `before` and `now`: the first
+ * new one, where as many came as went. The effects after a swapped one are
+ * taken down and put up again with it, so they are new as well. A chain
+ * loaded whole over one as long looks the same, which is why only an edit
+ * the piece calls a swap is read this way.
+ */
+export function blockSwappedIn<T>(before: readonly T[], now: readonly T[]): T | undefined {
+  const known = new Set(before)
+  const there = new Set(now)
+  const fresh = now.filter((block) => !known.has(block))
+  const gone = before.filter((block) => !there.has(block))
+  return fresh.length > 0 && fresh.length === gone.length ? fresh[0] : undefined
+}
+
 const BLOCK = '.lm-chain__item'
 
 /** An edit as the piece's document tells of it: the operation it applied, where there was one. */
@@ -69,6 +88,9 @@ export interface Edits {
 
 /** The operation that adds an effect to a chain; an undo that brings one back applies it too. */
 const ADDS_EFFECT = 'device.add'
+
+/** The operation that puts one effect in another's place; undoing a swap, and making it again, apply it too. */
+const SWAPS_EFFECT = 'device.replace'
 
 /**
  * How long after an edit of the piece a change to the bar's blocks counts as
@@ -103,7 +125,10 @@ function inHand(block: HTMLElement): boolean {
 /**
  * Scrolls the bar to a block the moment it joins the chain that shows, or
  * goes to another place in it: one added, moved or brought back by an undo
- * (`blocksToReveal`). Only an edit of the piece does it. Blocks that come
+ * (`blocksToReveal`), or put in another's place (`blockSwappedIn`, after an
+ * edit the piece calls a swap: an undo of one made at the chain's start,
+ * pressed with its end in sight, would otherwise change nothing that shows).
+ * Only an edit of the piece does it. Blocks that come
  * with no edit are the bar being drawn (the page opening, the chain coming
  * back from under the mix), and another channel or sound coming up
  * (`data-chain` on the bar) is no edit of this chain: the bar stays where it
@@ -138,10 +163,12 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
     let waiting: HTMLElement[] = []
     let editedAt = Number.NEGATIVE_INFINITY
     let addedAt = Number.NEGATIVE_INFINITY
+    let swappedAt = Number.NEGATIVE_INFINITY
     let settling: ReturnType<typeof setTimeout> | undefined
     const stopHearing = edits.onChange((edit) => {
       editedAt = performance.now()
       if (edit?.entry?.op.type === ADDS_EFFECT) addedAt = editedAt
+      if (edit?.entry?.op.type === SWAPS_EFFECT) swappedAt = editedAt
     })
     const reveal = (shown: HTMLElement[]) => {
       const box = bar.getBoundingClientRect()
@@ -156,6 +183,8 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
         box.right,
         Math.min(...at.map((rect) => rect.left)),
         Math.max(...at.map((rect) => rect.right)),
+        // On a phone a plate is wider than the bar: the one in hand keeps its move cells in sight.
+        shown.length === 1 && inHand(shown[0]),
       )
       if (by !== 0) bar.scrollLeft += by
     }
@@ -169,6 +198,8 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
         putAway = null
         back = false
         waiting = []
+        // A swap made on the chain that showed is not one on this chain.
+        swappedAt = Number.NEGATIVE_INFINITY
         return
       }
       if (bar.hidden) {
@@ -209,6 +240,10 @@ export function useRevealAdded(scroller: RefObject<HTMLElement | null>, edits: E
         back = false
       } else if (edited) {
         shown = blocksToReveal(before, now, inHand)
+        // One swap shows once: what comes after it is another edit's.
+        const swapped = performance.now() - swappedAt <= EDIT_SHOWS_MS ? blockSwappedIn(before, now) : undefined
+        swappedAt = Number.NEGATIVE_INFINITY
+        if (shown.length === 0 && swapped) shown = [swapped]
       }
       before = now
       if (shown.length > 0) reveal(shown)

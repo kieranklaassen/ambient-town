@@ -14,7 +14,7 @@ import {
 import { withCurrentPatchIds } from '@/audio/device-ids'
 import { PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
 import { PACKS, packById } from '@/audio/factory-packs'
-import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, soundPacksArrived } from '@/audio/factory-sounds'
 import { checkPatch, playsSample } from '@/audio/made-render'
 import {
   DRY_CHAIN,
@@ -99,6 +99,11 @@ function saveId(host: AgentHost, type: 'preset' | 'chain', id: string | undefine
   if (!existing.made) fail(`"${id}" is a factory ${existing.type} and cannot be changed. Leave id out to save yours as a new one.`)
   if (existing.type !== type) fail(`"${id}" is a ${existing.type}, not a ${type}.`)
   return id
+}
+
+/** A new patch under an id that is still free now it has been tried: another of its name may have been kept in that time. */
+function underFreeId<T extends Patch>(host: AgentHost, type: 'preset' | 'chain', id: string | undefined, patch: T): T {
+  return id === undefined ? { ...patch, id: saveId(host, type, undefined, patch.name) } : patch
 }
 
 /** Refuses a save over a made patch that was deleted while the save was tried: keeping it would bring that patch back. */
@@ -304,7 +309,7 @@ export const patchTools: AgentTool[] = [
     name: 'list_packs',
     title: 'List the packs',
     description:
-      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets. Each has its id, its name, a line on what it is and how many presets and sounds it holds. The Pack bars of the Presets list and of the Factory sounds. list_patches with pack reads one pack\'s presets, list_sounds with pack its sounds.',
+      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets. Each has its id, its name, a line on what it is and how many presets and sounds it holds. The Pack bars of the Presets list and of the Factory sounds. list_patches with pack reads one pack\'s presets, list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, and one whose sounds could not says soundsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds.',
     area: 'patches',
     input: object({}),
     readOnly: true,
@@ -319,6 +324,8 @@ export const patchTools: AgentTool[] = [
           sounds,
           // False only when the packs could not be fetched (the page is offline): list_patches then has none of its presets.
           ...(loaded.has(id) ? {} : { fetched: false }),
+          // The sounds come in a fetch of their own, which may fail where the presets' did not: list_sounds then has none of the pack's.
+          ...(sounds > 0 && !soundPacksArrived() ? { soundsFetched: false } : {}),
         })),
         factory: { pack: FACTORY_PACK, name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length },
       }
@@ -513,7 +520,7 @@ export const patchTools: AgentTool[] = [
       if (findDeviceDescriptor(host, instrument.deviceId).category !== 'instrument') {
         fail(`"${instrument.deviceId}" is an effect. A preset needs an instrument; an effects-only patch is saved with save_chain.`)
       }
-      const patch = checkedPatch(host, {
+      const tried = checkedPatch(host, {
         id: saveId(host, 'preset', args.id, args.name),
         name: args.name,
         category: args.category ?? (args.id ? host.made.preset(args.id)?.category : undefined) ?? 'pad',
@@ -521,8 +528,9 @@ export const patchTools: AgentTool[] = [
         instrument,
         effects: effects ?? [],
       })
-      const measured = await measuredToKeep(host, patch, 'preset', args.soundId)
+      const measured = await measuredToKeep(host, tried, 'preset', args.soundId)
       stillToReplace(host, 'preset', args.id)
+      const patch = underFreeId(host, 'preset', args.id, tried)
       host.made.savePatch(patch)
       host.showBrowser({ mode: 'presets' })
       await host.settle()
@@ -570,15 +578,16 @@ export const patchTools: AgentTool[] = [
         effects = target.host.inserts.slice(target.pinned).map(capturePatchDevice)
         if (effects.length === 0) fail(`The ${args.channel} channel has no effects to capture.`)
       }
-      const patch = checkedPatch(host, {
+      const tried = checkedPatch(host, {
         id: saveId(host, 'chain', args.id, args.name),
         name: args.name,
         category: args.category ?? (args.id ? host.made.chain(args.id)?.category : undefined) ?? 'space',
         description: args.description ?? (args.id ? host.made.chain(args.id)?.description : undefined) ?? '',
         effects,
       })
-      const measured = await measuredToKeep(host, patch, 'chain')
+      const measured = await measuredToKeep(host, tried, 'chain')
       stillToReplace(host, 'chain', args.id)
+      const patch = underFreeId(host, 'chain', args.id, tried)
       host.made.savePatch(patch)
       host.showBrowser({ mode: 'chains' })
       await host.settle()

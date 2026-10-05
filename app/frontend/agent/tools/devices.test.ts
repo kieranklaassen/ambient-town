@@ -1201,6 +1201,22 @@ describe('the presets a person saves from an effect', () => {
     const on = await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo', preset: 'Old hall' })
     expect(on.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 0.6 })
   })
+
+  it('a preset saved when a knob reached further than it does today loads with the knob at the end of its range', async () => {
+    const { host } = await audioHost()
+    host.made.saveEffectPreset({ name: 'Wide', deviceId: 'tape-echo', deviceVersion: 1, params: { mix: 1.6 } })
+    // As a click on its row leaves it: the piece's knob stops where the range does.
+    const on = await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo', preset: 'Wide', params: { time: 900 } })
+    expect(on.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 1, time: 900 })
+    await ok(host, 'update_effect', { ...AT, params: { mix: 0.2 } })
+    expect((await ok(host, 'update_effect', { ...AT, preset: 'Wide' })).effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 1 })
+    const swapped = await ok(host, 'replace_effect', { ...AT, deviceId: 'tape-echo', preset: 'Wide' })
+    expect(swapped.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 1 })
+    // What the agent gives itself is still held to the range.
+    expect(await refused(host, 'update_effect', { ...AT, preset: 'Wide', params: { mix: 1.6 } })).toBe(
+      'params.mix 1.6 is outside 0..1. See get_device.',
+    )
+  })
 })
 
 describe('audition_instrument_preset', () => {
@@ -1520,5 +1536,42 @@ describe('a device the engine cannot make', () => {
     expect((await ok(host, 'get_channel', { channel })).effects).toHaveLength(before)
     await ok(host, 'undo')
     expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  /** The person's undo, landing while the engine is making what the tool wrote. */
+  function undoneWhileMade(engine: LiveEngine) {
+    const rendered = engine.whenRendered.bind(engine)
+    const apply = engine.arbiter.apply.bind(engine.arbiter)
+    let written = false
+    vi.spyOn(engine.arbiter, 'apply').mockImplementation((...args) => {
+      written = true
+      return apply(...args)
+    })
+    vi.spyOn(engine, 'whenRendered').mockImplementation(() => {
+      // Once: the undo waits for the engine too.
+      const now = written
+      written = false
+      if (now) engine.document.undo()
+      return rendered()
+    })
+  }
+
+  it('is not said of an effect the person undid while it was being made', async () => {
+    const { host, engine } = await audioHost()
+    undoneWhileMade(engine)
+    expect(await refused(host, 'add_effect', { channel: 'instrument', deviceId: 'chorus' })).toBe(
+      '"chorus" was undone or taken out while it was being made: it is not in the chain, and there is nothing of it to undo.',
+    )
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('is not said of a swap the person undid while the new effect was being made', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'chorus' })
+    undoneWhileMade(engine)
+    expect(await refused(host, 'replace_effect', { channel: 'instrument', index: 0, deviceId: 'tape-echo' })).toBe(
+      '"tape-echo" was undone or taken out while it was being made: it is not in the chain, and there is nothing of it to undo.',
+    )
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).effects.map((effect: Result) => effect.deviceId)).toEqual(['chorus'])
   })
 })

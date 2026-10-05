@@ -1470,6 +1470,14 @@ describe('the Vary fields', () => {
     expect(group.textContent).toBe('VaryChordsSpeedPatternTouch')
   })
 
+  it('are cells of the bar: each a cell high, and onto the next row one by one where the bar is narrower than the four', () => {
+    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    const group = screen.getByTestId('vary-field')
+    // The bar's rule for such a group gives each of its cells the bar's height and lets the group wrap; held whole, Touch lay past the edge of a phone 320 wide.
+    expect(group.classList.contains('al-wrapbar__group')).toBe(true)
+    expect(group.classList.contains('shrink-0')).toBe(false)
+  })
+
   it('say what each does in the info view, and that at 0 in all every stroke is the sound as listed', () => {
     toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
     expect(infoOf('vary-label')?.title).toBe('Vary')
@@ -1484,6 +1492,18 @@ describe('the Vary fields', () => {
     for (const kind of ['chords', 'speed', 'pattern', 'touch']) {
       expect(infoOf(`vary-${kind}`)?.text).toMatch(/^In percent\. /)
       expect(infoOf(`vary-${kind}`)?.text).toContain('With all four at 0 every stroke plays its sound exactly as it is listed.')
+    }
+  })
+
+  it('say no more of a field than the info view holds: what is true of all four alike is said at their name', () => {
+    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    // The view is 240 px high and about forty letters wide. Chords, the longest, ran a line past it (254 px), and Speed and Pattern ended on its last line.
+    expect(infoOf('vary-label')?.text).toContain('Sounds made here, files and recordings play as they are.')
+    for (const kind of ['chords', 'speed', 'pattern', 'touch']) {
+      const text = infoOf(`vary-${kind}`)?.text ?? ''
+      expect(text).not.toContain('files and recordings')
+      // 719 letters filled the view to its last line; a line less than that leaves room for a face that runs wider.
+      expect(text.length).toBeLessThanOrEqual(680)
     }
   })
 

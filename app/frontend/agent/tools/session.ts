@@ -10,6 +10,7 @@ import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/a
 import { PLUGIN_SPACE, START_SPACES, keyName } from '@/audio/piece-start'
 import { NOTE_NAMES } from '@/audio/play-tools'
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
+import { presetKey } from '@/pages/live/pick-prefs'
 import { SESSION_NAME_LENGTH, type SavedSummary } from '@/pages/live/saved-sessions'
 import type { AccountKeyStatus } from '@/pages/live/use-account-key'
 import type { SessionFile } from '@/pages/live/use-saved-sessions'
@@ -611,7 +612,7 @@ export function describeState(host: AgentHost) {
 }
 
 const PICK_KEY_FORMS =
-  '"device:<deviceId>" for an effect or an instrument, "preset:<deviceId>:<preset name>" for one of a device\'s own presets, "sound:<patchId>" for a preset of the browser\'s Presets list, "chain:<patchId>" for a chain, "sample:<soundId>" for a sample of the browser (a local file is "sample:local:<file name>", since its id is new on every visit)'
+  '"device:<deviceId>" for an effect or an instrument, "preset:<deviceId>:<preset name>" for a preset of a device, one it came with or one the person saved for it, "sound:<patchId>" for a preset of the browser\'s Presets list, "chain:<patchId>" for a chain, "sample:<soundId>" for a sample of the browser (a local file is "sample:local:<file name>", since its id is new on every visit)'
 
 /** Refuses a key that names nothing in the app, so a star never points at something that is not there. */
 function checkPickKey(host: AgentHost, key: string): void {
@@ -620,10 +621,12 @@ function checkPickKey(host: AgentHost, key: string): void {
   if (kind === 'device' && id) {
     findDeviceDescriptor(host, id)
   } else if (kind === 'preset' && id) {
-    // A plug-in's id has colons of its own, so the device is the one whose preset the rest names.
-    const known = listDevices(host).some(
-      (device) =>
-        id.startsWith(`${device.id}:`) && id.slice(device.id.length + 1) in (device.presets ?? {}),
+    // A plug-in's id has colons of its own, so the key is not taken apart: it is held against the key
+    // of each preset a device has, the ones it came with and the ones the person saved for it.
+    const known = listDevices(host).some((device) =>
+      [...Object.keys(device.presets ?? {}), ...host.made.effectPresets(device.id).map((preset) => preset.name)].some(
+        (name) => presetKey(device.id, name) === key,
+      ),
     )
     if (!known) fail(`"${key}" names no preset of a device. See get_device for a device's presets.`)
   } else if (kind === 'sound' && id) {

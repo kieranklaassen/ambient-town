@@ -132,6 +132,17 @@ describe('fittedEffectPreset', () => {
     expect(fittedEffectPreset(whole, today)).toBe(whole)
   })
 
+  it('leaves out a knob by a name every object answers to, which the effect does not have', () => {
+    // Storage can hold anything: a "constructor" among the knobs is no knob of the effect's.
+    const odd: MadeEffectPreset = {
+      name: 'Odd',
+      deviceId: 'repeat',
+      deviceVersion: 1,
+      params: { amount: 0.7, constructor: 5, toString: 1, hasOwnProperty: 2 },
+    }
+    expect(fittedEffectPreset(odd, today).params).toEqual({ amount: 0.7 })
+  })
+
   it('leaves alone a preset of an effect that is not known, or names its own knobs as it goes', () => {
     const plugin = { ...kept('Wide', 'room'), params: { anything: 1 } }
     expect(fittedEffectPreset(plugin, today)).toBe(plugin)

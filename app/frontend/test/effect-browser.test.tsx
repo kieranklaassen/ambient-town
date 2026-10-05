@@ -9,7 +9,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { DeviceDescriptor, DeviceRegistry } from '@kieranklaassen/live-mix'
@@ -279,6 +279,38 @@ describe('EffectBrowser', () => {
     expect(screen.getAllByTestId('effect-row')).toHaveLength(EFFECTS.length)
   })
 
+  it('keeps Left and Right while it has the keys, with nothing to open or fold as well', () => {
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    try {
+      draw()
+      const list = screen.getByTestId('effect-list')
+      const shown = () => screen.getAllByTestId('effect-row').length
+      fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick'))
+      // Left on an effect that is folded.
+      expect(fireEvent.keyDown(list, { key: 'ArrowLeft' })).toBe(false)
+      expect(shown()).toBe(EFFECTS.length)
+      fireEvent.keyDown(list, { key: 'ArrowRight' })
+      // Right on an effect that is open already.
+      expect(fireEvent.keyDown(list, { key: 'ArrowRight' })).toBe(false)
+      expect(shown()).toBe(EFFECTS.length + TAPE_ECHO_PRESETS.length)
+      // Right on one of its presets, which holds no rows.
+      fireEvent.keyDown(list, { key: 'ArrowDown' })
+      expect(fireEvent.keyDown(list, { key: 'ArrowRight' })).toBe(false)
+      expect(rowOf(effectPresetPreviewId('tape-echo', TAPE_ECHO_PRESETS[0]))!.hasAttribute('data-picked')).toBe(true)
+      // A search is one flat list with nothing to open: the two keys are the list's all the same.
+      fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: TAPE_ECHO_PRESETS[0] } })
+      expect(fireEvent.keyDown(list, { key: 'ArrowRight' })).toBe(false)
+      // None of them went on to nudge a stroke or the playhead.
+      expect(page).not.toHaveBeenCalled()
+      // With a modifier the key is someone else's, as ever.
+      expect(fireEvent.keyDown(list, { key: 'ArrowRight', shiftKey: true })).toBe(true)
+      expect(page).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('keydown', page)
+    }
+  })
+
   it('finds a preset by its name while its effect is folded, and says which effect it is of', () => {
     draw()
     const preset = TAPE_ECHO_PRESETS[0]
@@ -410,6 +442,19 @@ describe('EffectBrowser', () => {
     expect(onChannelChange).toHaveBeenCalledWith('input')
   })
 
+  it('marks a plug-in that is on the channel, whose id has its two-word name in it', () => {
+    const id = 'native:VST3-Far Room-0a0b-0c0d'
+    const plugin = { id, name: 'Far Room', category: 'plugin', params: {} } as unknown as DeviceDescriptor
+    const registry = {
+      list: () => [TAPE_ECHO, plugin],
+      get: (asked: string) => [TAPE_ECHO, plugin].find((device) => device.id === asked),
+      onChange: () => () => {},
+    } as unknown as DeviceRegistry
+    draw({ registry, channel: 'input', onChannel: [id, 'tape-echo'] })
+    expect(within(rowOf(effectRowId(id))!).getByTestId('effect-where').textContent).toBe('on Mic')
+    expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-where').textContent).toBe('on Mic')
+  })
+
   it('holds the add while Strokes has no sound to put an effect on', () => {
     const { onAdd } = draw({ channel: 'sound' })
     expect(screen.getByTestId('effect-needs-sound')).toBeTruthy()
@@ -419,15 +464,18 @@ describe('EffectBrowser', () => {
     expect(onAdd).not.toHaveBeenCalled()
   })
 
-  it('carries the effect, and the preset whose row it is, when a row is dragged out of the list', () => {
+  it('carries the effect, and the preset whose row it is, when a row is dragged out of the list', async () => {
     draw()
     const carried = new Map<string, string>()
     const dataTransfer = { setData: (type: string, value: string) => carried.set(type, value), effectAllowed: '' }
     fireEvent.dragStart(rowOf(effectRowId('tape-echo'))!, { dataTransfer })
     expect(JSON.parse(carried.get(EFFECT_DRAG_MIME)!)).toEqual({ deviceId: 'tape-echo', name: TAPE_ECHO.name })
     expect(dataTransfer.effectAllowed).toBe('copy')
-    // The row carried is the row picked: the foot of the list says what is on its way.
-    expect(rowOf(effectRowId('tape-echo'))!.hasAttribute('data-picked')).toBe(true)
+    // As the carry begins nothing in the list moves: the foot, which opens over the last rows in sight
+    // when a row is picked, would take the row from under the pointer, and the browser would call the carry off.
+    expect(rowOf(effectRowId('tape-echo'))!.hasAttribute('data-picked')).toBe(false)
+    // The row carried is the row picked, a moment on: the foot of the list says what is on its way.
+    await waitFor(() => expect(rowOf(effectRowId('tape-echo'))!.hasAttribute('data-picked')).toBe(true))
 
     fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-fold'))
     const preset = TAPE_ECHO_PRESETS[2]

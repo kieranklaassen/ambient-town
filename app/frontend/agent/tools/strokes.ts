@@ -406,11 +406,12 @@ export const strokeTools: AgentTool[] = [
         sounds.set(sound.id, sound)
         painted.push(variant === undefined ? stroke : { ...stroke, variant })
       }
+      // The variants are rendered before the strokes are there, so none is laid silent into a loop that is playing.
+      // That is a wait too, so it comes before the look at whether each sound is still there.
+      await variantsRendered(host, painted)
       for (const sound of sounds.values()) stillThere(host, sound, 'nothing was painted')
       // Only once every stroke is good: a call that is refused leaves no mixer strip behind.
       for (const sound of sounds.values()) host.ensureSound(sound.id, sound.name, sound.url)
-      // The variants are rendered before the strokes are there, so none is laid silent into a loop that is playing.
-      await variantsRendered(host, painted)
       host.arrangement.commit([...host.arrangement.strokes, ...painted], painted.length === 1 ? 'Paint stroke' : 'Paint strokes')
       if (args.select) host.select(painted[painted.length - 1].id)
       await host.settle()

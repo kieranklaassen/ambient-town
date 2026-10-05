@@ -91,6 +91,12 @@ export function chainTargetKey(channel: DeviceChannel, sound: ActiveSound | null
 }
 
 /**
+ * What stands between the ids in one string of them. A plug-in's id has its
+ * name in it, and a name has spaces ("Far Room"): no id has a line break.
+ */
+const BETWEEN_IDS = '\n'
+
+/**
  * The effects on a channel as one string of registry ids, re-read when the
  * chain changes: by hand in the device strip, by a load, or by an undo.
  */
@@ -107,7 +113,7 @@ function useEffectIds(
     [live, channel, sampleId, rendered],
   )
   const read = useCallback(
-    () => live?.effectIds(channel, sampleId).join(' ') ?? '',
+    () => live?.effectIds(channel, sampleId).join(BETWEEN_IDS) ?? '',
     [live, channel, sampleId],
   )
   return useSyncExternalStore(subscribe, read, read)
@@ -115,11 +121,11 @@ function useEffectIds(
 
 /** The ids such a string holds; none for a channel with no effects. */
 function idsOf(effects: string): readonly string[] {
-  return effects === '' ? [] : effects.split(' ')
+  return effects === '' ? [] : effects.split(BETWEEN_IDS)
 }
 
 function effectIdsOf(patch: { effects: readonly { deviceId: string }[] }): string {
-  return patch.effects.map((effect) => effect.deviceId).join(' ')
+  return patch.effects.map((effect) => effect.deviceId).join(BETWEEN_IDS)
 }
 
 /**

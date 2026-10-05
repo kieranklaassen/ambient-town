@@ -9,6 +9,7 @@ import {
   MASTER_OWNER,
   allDevices,
   capturePreset,
+  clampParam,
   createPatchDevice,
   findDevice,
   findStripHost,
@@ -122,6 +123,14 @@ async function describeChannel(host: AgentHost, { channel, sound, target }: Chan
   }
 }
 
+/**
+ * What a tool says of an effect it wrote that the arrangement no longer holds once the engine has rendered:
+ * the person undid it, or took it out, in that time. Not "could not be loaded", whose advice is to undo.
+ */
+function goneWhileMade(deviceId: string): string {
+  return `"${deviceId}" was undone or taken out while it was being made: it is not in the chain, and there is nothing of it to undo.`
+}
+
 /** One edit of the document, in the agent's name, as its own undo step. */
 function applyScored(arbiter: Arbiter, op: Operation, label: string): void {
   const { outcome, ticket } = arbiter.apply(op, { author: AGENT_AUTHOR, label })
@@ -166,8 +175,13 @@ function withSavedPreset(host: AgentHost, effect: PatchDevice): PatchDevice {
   const own = host.made.effectPreset(effect.deviceId, effect.preset)
   if (!own) return effect
   const { preset: _name, ...rest } = effect
+  // A value from when the knob reached further stops where its range does today, as the knob does when the
+  // preset is clicked: it is not a value the caller gave, to be refused for.
   const params = Object.fromEntries(
-    Object.entries(descriptor.params).map(([name, spec]) => [name, own.params[name] ?? spec.default]),
+    Object.entries(descriptor.params).map(([name, spec]) => [
+      name,
+      own.params[name] === undefined ? spec.default : clampParam(spec, own.params[name]),
+    ]),
   )
   return { ...rest, params: { ...params, ...(effect.params ?? {}) } }
 }
@@ -467,7 +481,8 @@ export const deviceTools: AgentTool[] = [
       const count = effectsOf(target).length
       const index = Math.min(args.index ?? count, count)
       const owner = scoreOwner(engine, target)
-      if (owner !== null) {
+      const written = owner !== null ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect) : null
+      if (owner !== null && written !== null) {
         // With no index it goes where the Add effect cell puts it.
         const last = args.index === undefined ? addedEffectIndex(engine.arbiter.score, owner) : undefined
         applyScored(
@@ -475,7 +490,7 @@ export const deviceTools: AgentTool[] = [
           {
             type: 'device.add',
             owner,
-            device: scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect),
+            device: written,
             index: last ?? pinnedInScore(engine, target) + index,
           },
           `Add ${effect.deviceId}`,
@@ -486,6 +501,7 @@ export const deviceTools: AgentTool[] = [
         if (index < count) reorder(target, target.pinned + count, target.pinned + index)
       }
       const after = await describeChannel(host, resolved)
+      if (written !== null && !findDevice(engine.arbiter.score, written.id)) fail(goneWhileMade(effect.deviceId))
       // The engine only logs a device it could not make; a chain that did not grow says so.
       if (after.effects.length <= count) {
         fail(
@@ -650,14 +666,11 @@ export const deviceTools: AgentTool[] = [
       })
       checkEffect(host, effect)
       const id = engine.arbiter.deviceIdFor(old)
-      if (id !== undefined) {
+      const written = id !== undefined ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect) : null
+      if (id !== undefined && written !== null) {
         applyScored(
           engine.arbiter,
-          {
-            type: 'device.replace',
-            id,
-            device: scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect),
-          },
+          { type: 'device.replace', id, device: written },
           `Swap ${old.id} for ${effect.deviceId}`,
         )
       } else {
@@ -669,6 +682,7 @@ export const deviceTools: AgentTool[] = [
         reorder(target, target.host.inserts.length - 1, place)
       }
       const after = await describeChannel(host, resolved)
+      if (written !== null && !findDevice(engine.arbiter.score, written.id)) fail(goneWhileMade(effect.deviceId))
       // The engine only logs a device it could not make; a place that does not hold it says so.
       if (after.effects[args.index]?.deviceId !== effect.deviceId) {
         fail(

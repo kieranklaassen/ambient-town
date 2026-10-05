@@ -364,6 +364,16 @@ export function useSavedSessions({
     (): PieceMarks => ({ link: linkRef.current, saved: !touched(arrangement) || arrangement.editMark === savedMarkRef.current }),
     [arrangement],
   )
+  // True while a session is put on the field from here: one opened, or a new one.
+  const swappingRef = useRef(false)
+  const swapIn = useCallback((score: Score | null) => {
+    swappingRef.current = true
+    try {
+      swapRef.current(score)
+    } finally {
+      swappingRef.current = false
+    }
+  }, [])
 
   /** The one place the link changes: state, the ref the callbacks read, and storage. */
   const relink = useCallback(
@@ -651,7 +661,7 @@ export function useSavedSessions({
         if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_OPENING)
         if (lost?.()) throw new Error(CHANGED_BEFORE_OPENING)
         const score = unpackSession({ ...saved, ...brought }, made, brought.moved)
-        swapRef.current(score)
+        swapIn(score)
         fieldRef.current += 1
         setNewer(null)
         const unread = unreadSoundsNote(brought.unread)
@@ -675,7 +685,7 @@ export function useSavedSessions({
         }
       })
     },
-    [arrangement, asking, made, markSaved, mine, relink, requireServer],
+    [arrangement, asking, made, markSaved, mine, relink, requireServer, swapIn],
   )
 
   const remove = useCallback(
@@ -857,7 +867,7 @@ export function useSavedSessions({
         // this one's made sounds are taken into the library.
         if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_OPENING)
         const score = unpackSession(brought, made, brought.moved)
-        swapRef.current(score)
+        swapIn(score)
         fieldRef.current += 1
         // In a browser the file was only where it came from: the session is on none.
         setNewer(null)
@@ -873,19 +883,39 @@ export function useSavedSessions({
         return { name: picked.name, path: picked.path, bytes: picked.bytes.length, ...(unread ? { note: unread } : {}) }
       })
     },
-    [arrangement, asking, made, markSaved, mine, readRecent, relink, requireFiles],
+    [arrangement, asking, made, markSaved, mine, readRecent, relink, requireFiles, swapIn],
   )
 
 
-  const startNew = useCallback(() => {
-    mine()
-    swapRef.current(null)
+  /** The field holds a piece that is saved nowhere, in place of the session that was on it. */
+  const letGo = useCallback(() => {
     fieldRef.current += 1
     setNewer(null)
     setSilent(NO_SILENT_SOUNDS)
     relink(null)
     markSaved(arrangement.editMark)
-  }, [arrangement, markSaved, mine, relink])
+  }, [arrangement, markSaved, relink])
+
+  const startNew = useCallback(() => {
+    mine()
+    swapIn(null)
+    letGo()
+  }, [letGo, mine, swapIn])
+
+  // Another piece was loaded onto the field, and not from here: the engine could not play the one that was
+  // there and put an empty arrangement in its place as it was built (`makePlayable` in `audio/live-engine.ts`).
+  // The session is that piece's and not this one's, so it is let go of, as one whose piece did not come back
+  // from the browser is (`openingScore`): left as it was, Save would write the empty piece over the session,
+  // and so would the save an account is owed, with nobody pressing.
+  useEffect(
+    () =>
+      arrangement.document.onChange((change) => {
+        // Nor is it the engine's doing while the station is a remote: a main station's piece took the field, or
+        // this station's own came back to it, and the session that is put aside keeps its link either way.
+        if (change.kind === 'load' && !swappingRef.current && !follows?.get()) letGo()
+      }),
+    [arrangement, follows, letGo],
+  )
 
   /**
    * Opens the account's copy of the session on the field in its place. A

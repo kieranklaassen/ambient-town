@@ -1024,6 +1024,11 @@ describe('DeviceStrip before audio starts', () => {
     const side = screen.getByTestId('strip-side')
     expect(within(side).getByTestId('strip-view-title').textContent).toBe('Mix')
     expect(within(side).getByTestId('bar-fold')).toBeTruthy()
+    // Neither count is narrower than its words: in equal halves at 320 wide Clear lay under the fold cell and "none" ran into "Soloed".
+    const counts = within(side).getByTestId('mix-side')
+    expect(counts.className).toContain('[&>*]:min-w-max')
+    expect(counts.className).not.toContain('[&>*]:min-w-0')
+    expect(within(side).getByTestId('mix-soloed').classList.contains('pl-1.5')).toBe(true)
     expect(undescribedControls(container)).toEqual([])
   })
 

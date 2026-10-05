@@ -1516,6 +1516,16 @@ describe('LiveEngine follows the arrangement', () => {
     expect(live.clips.name).toBe('clips')
   })
 
+  it('loads the empty arrangement over the one it cannot play, which whoever follows the document hears', async () => {
+    const foreign = new ScoreDocument()
+    const heard: string[] = []
+    foreign.onChange((change) => heard.push(change.kind))
+    const { live } = await build(undefined, foreign)
+    expect(live.unplayable).not.toBeNull()
+    // The page's saved sessions let go of the session the piece was on at this (`use-saved-sessions.ts`).
+    expect(heard[0]).toBe('load')
+  })
+
   it('hands a clip to the graph once its start is inside the lookahead', async () => {
     const { ctx, live } = await build()
     await live.loadSample(7, new ArrayBuffer(2))
@@ -2806,6 +2816,23 @@ describe('LiveEngine chains', () => {
     ).rejects.toThrow(/"bad" cannot be loaded/)
     expect(live.document.score).toBe(before)
     expect(live.document.canUndo).toBe(false)
+    await live.close()
+  })
+
+  it('answers false, and fails nothing, for an effect undone while it was being made', async () => {
+    const { ctx, live } = await build()
+    registerRecorded(live, ctx, 'hall', 'reverb')
+    const adding = live.addEffect('instrument', { deviceId: 'hall' })
+    live.document.undo()
+    await expect(adding).resolves.toBe(false)
+    expect(live.effectIds('instrument')).toEqual([])
+    expect(instrumentInserts(live)).toEqual([])
+    // One that would not load stays written in the piece, and is still said.
+    registerRecorded(live, ctx, 'echo', 'delay', true)
+    await expect(live.addEffect('instrument', { deviceId: 'echo' })).rejects.toThrow(
+      'echo could not be loaded here, so it makes no sound. Undo takes it out of the piece.',
+    )
+    expect(instrumentInserts(live).map((device) => device.id)).toEqual(['echo-1'])
     await live.close()
   })
 

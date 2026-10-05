@@ -92,15 +92,45 @@ describe('the factory sounds as samples', () => {
     expect(library.asked).toBe(0)
   })
 
+  it('waits for the packs before it says an id is no sound’s, for whoever names a sound by its id alone', async () => {
+    const { sounds, fake } = await opened()
+    const [bank] = sounds.FACTORY_SAMPLES
+    // The bank's are known at once, and an id no factory sound or variant of one can have is none without asking: a made sound's, a take's, an upload's.
+    expect(await sounds.factorySampleKnown(bank.id)).toBe(bank)
+    for (const other of [41, -3, 2_000_000_000, 3_000_000_001]) {
+      expect(sounds.isFactoryOrVariantSampleId(other)).toBe(false)
+      expect(await sounds.factorySampleKnown(other)).toBeUndefined()
+    }
+    expect(library.asked).toBe(0)
+    const sampleId = sounds.factorySampleId(fake[4])
+    expect(sounds.isFactorySampleId(sampleId)).toBe(true)
+    const known = sounds.factorySampleKnown(sampleId)
+    expect(sounds.factorySample(sampleId)).toBeUndefined()
+    expect((await known)?.url).toBe(`factory:${fake[4].id}`)
+    expect(await sounds.factorySampleKnown(1_000_099_999)).toBeUndefined()
+    expect(library.asked).toBe(1)
+  })
+
+  it('waits for the packs for a variant of a pack’s sound, named by its id alone', async () => {
+    const { sounds, fake } = await opened()
+    const variant = sounds.variantSampleId(fake[4], 7, { touch: 25 })
+    expect(sounds.isFactoryOrVariantSampleId(variant)).toBe(true)
+    const known = sounds.factorySampleKnown(variant)
+    expect(sounds.factorySample(variant)).toBeUndefined()
+    expect((await known)?.url).toBe(`factory:${fake[4].id}~7~0-0-0-25`)
+    expect(library.asked).toBe(1)
+  })
+
   it('tries again after a fetch that failed: the page was offline as it opened', async () => {
     const { sounds, fake } = await opened()
     library.fetch = () => Promise.reject(new Error('offline'))
     await expect(sounds.loadSoundPacks()).rejects.toThrow('offline')
     expect(await sounds.factorySoundKnown(`factory:${fake[0].id}`)).toBeUndefined()
+    expect(await sounds.factorySampleKnown(sounds.factorySampleId(fake[0]))).toBeUndefined()
     expect(sounds.soundPacksArrived()).toBe(false)
     library.fetch = null
     expect((await sounds.factorySoundKnown(`factory:${fake[0].id}`))?.id).toBe(fake[0].id)
-    expect(library.asked).toBe(3)
+    expect(library.asked).toBe(4)
   })
 
   it('fetches nothing where no pack has sounds: they have arrived, all none of them', async () => {

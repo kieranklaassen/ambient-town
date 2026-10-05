@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalS
 import type { DeviceDescriptor, PatchDevice, PresetSource } from '@kieranklaassen/live-mix'
 
 import { describeFactoryDevice } from '@/audio/factory'
+import { ownKey } from '@/audio/own-key'
 
 import {
   EFFECT_PRESET_NAME_MAX,
@@ -56,10 +57,12 @@ export function fittedEffectPreset(
   const effect = describe(preset.deviceId)
   if (!effect || effect.dynamicParams) return preset
   const names = Object.keys(preset.params)
-  if (names.every((name) => name in effect.params)) return preset
+  // A knob of its own, not a name every object answers to ("constructor"): storage can hold anything.
+  const has = (name: string) => ownKey(effect.params, name)
+  if (names.every(has)) return preset
   return {
     ...preset,
-    params: Object.fromEntries(names.filter((name) => name in effect.params).map((name) => [name, preset.params[name]])),
+    params: Object.fromEntries(names.filter(has).map((name) => [name, preset.params[name]])),
   }
 }
 

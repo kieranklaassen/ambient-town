@@ -13,7 +13,9 @@ import {
 import {
   MASTER_OWNER,
   createPatchDevice,
+  findDevice,
   findStripHost,
+  hasPreset,
   scoreDeviceFromPatch,
   type Device,
   type DeviceCategory,
@@ -42,6 +44,7 @@ import {
 
 import { MASTER_LIMITER, addedEffectIndex } from '@/audio/arrangement-score'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { ownKey } from '@/audio/own-key'
 import type { DeviceChannel } from './device-strip'
 import { carriesEffect, readEffectDragData } from './effect-drag'
 import { PlayCell } from './browser-list'
@@ -424,15 +427,12 @@ function useAddEffect(
       const index =
         at === undefined ? addedEffectIndex(arbiter.score, owner) : pinnedInScore(arbiter, host, pinned) + at
       const before = host.inserts.length
-      arbiter.apply({
-        type: 'device.add',
-        owner,
-        device: scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect),
-        ...(index !== undefined ? { index } : {}),
-      })
+      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect)
+      arbiter.apply({ type: 'device.add', owner, device: fresh, ...(index !== undefined ? { index } : {}) })
       if (!live) return
       await live.whenRendered()
-      if (host.inserts.length <= before) {
+      // Undone while it was being made, it is in no piece to be missing from.
+      if (host.inserts.length <= before && findDevice(arbiter.score, fresh.id)) {
         const name = registry.get(id)?.name ?? id
         setError(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
       }
@@ -470,14 +470,12 @@ function useAddEffect(
     const scored = arbiter?.deviceIdFor(old)
     if (arbiter && scored !== undefined) {
       // One edit: the new effect takes the place, and one undo brings the old one back as it was.
-      arbiter.apply({
-        type: 'device.replace',
-        id: scored,
-        device: scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect),
-      })
+      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect)
+      arbiter.apply({ type: 'device.replace', id: scored, device: fresh })
       if (!live) return
       await live.whenRendered()
-      if (host.inserts[place]?.id !== id) {
+      // Undone while it was being made, the old one is back and nothing is missing.
+      if (host.inserts[place]?.id !== id && findDevice(arbiter.score, fresh.id)) {
         setError(`${name} could not be loaded here, so it makes no sound. Undo brings back what it took the place of.`)
       }
       return
@@ -964,11 +962,13 @@ function AddEffect({
             // On a panel too narrow for both, the list has the width, and the detail is its name and its action under the list.
             className="al-pick__list w-[320px] shrink-0 border-r border-al-border @max-[479px]:w-auto @max-[479px]:flex-1 @max-[479px]:shrink @max-[479px]:border-r-0"
             data-testid="pick-list"
+            // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
+            tabIndex={-1}
             data-warm-list=""
             {...infoProps(
               'Effects',
               infoText(
-                `Every effect the search and the chips leave, in groups. The cursor marks the row that is shown on the right and that return ${words.does}; the arrow keys move it.`,
+                `Every effect the search and the chips leave, in groups. The cursor marks the row that is shown on the right and that return ${words.does}; the arrow keys move it a row, Page Up and Page Down a page.`,
                 keysLine('↑ / ↓'),
               ),
             )}
@@ -1506,11 +1506,18 @@ export default function EffectChain({
     const descriptor = effect ? registry.get(effect.deviceId) : undefined
     // Only what this chain's own list offers: an instrument, or a device it does not know, lands nowhere.
     if (!effect || !descriptor || !filter(descriptor)) return
+    // Nor does a preset the effect does not have (a row out of another build of the app), and a knob it
+    // does not have is left out, as from a saved preset: a piece that names either does not render.
+    if (effect.preset !== undefined && !hasPreset(descriptor, effect.preset)) return
+    const params =
+      effect.params === undefined || descriptor.dynamicParams
+        ? effect.params
+        : Object.fromEntries(Object.entries(effect.params).filter(([name]) => ownKey(descriptor.params, name)))
     picker.current?.add(
       {
         deviceId: effect.deviceId,
         ...(effect.preset !== undefined ? { preset: effect.preset } : {}),
-        ...(effect.params !== undefined ? { params: effect.params } : {}),
+        ...(params !== undefined ? { params } : {}),
       },
       at === 'end' ? undefined : at,
       // One of the person's own presets came as knob values: the row's name is the name it was saved under.

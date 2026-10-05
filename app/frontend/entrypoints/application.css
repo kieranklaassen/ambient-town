@@ -1275,14 +1275,6 @@
     background: var(--lm-sunken);
   }
 
-  /* A stroke with a line drawn on it names the line too, at the line's own
-     height, and on a short stroke that word lands on the stroke's name. The
-     name is the one that says which sound this is, so it stands over the
-     other: the kit draws them the other way round, by their order alone. */
-  .lm-stroke__tag {
-    z-index: 1;
-  }
-
   .al-proposed-stroke[data-hot='true'] {
     outline: 1px solid var(--lm-accent);
     outline-offset: 1px;
@@ -1291,6 +1283,41 @@
 
   .al-proposed-stroke[data-hot='true'] .lm-stroke__svg {
     opacity: 0.7;
+  }
+
+  /* A tall stroke has its name in the top row, starting where the round end
+     has straightened out. On one not much longer than it is tall there is no
+     straight top to speak of, and the round end cuts the name to a letter or
+     two. The kit places the name by the height alone, so the stroke is
+     measured here, and such a stroke has its name a few px lower, where the
+     round end has let go of more of the row, and as far to the left as the
+     end is in at that depth (near enough three fifths of its radius, less
+     10px, for a radius of 30 to 44px). It stays in the top third: across the
+     middle it would lie on a line drawn at half level and hide its points.
+     What the row cannot hold is not cut by the ring: the name ends in an
+     ellipsis and a readout after it is there whole or not at all, as the
+     kit has the word of a line. */
+  .lm-stroke {
+    container: stroke / size;
+  }
+
+  @container stroke (min-height: 60px) and (aspect-ratio < 9 / 4) {
+    .lm-stroke__tag {
+      --al-name-inset: calc(31.5cqmin - 10px);
+      top: 8px !important;
+      left: var(--al-name-inset) !important;
+      flex-wrap: wrap;
+      align-content: flex-start;
+      max-inline-size: calc(100cqw - 2 * var(--al-name-inset));
+      overflow: hidden;
+    }
+
+    /* Less the tag's padding, the sound's mark and the gap after it. */
+    .lm-stroke__name {
+      max-inline-size: calc(100cqw - 2 * var(--al-name-inset) - 21px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
   }
 
   /* A sketch: where a sound is to be, drawn before the sound exists. A dashed
@@ -2067,6 +2094,14 @@
     container-type: inline-size;
   }
 
+  /* A group's head stays at the top of its list and is one row high: where a
+     list holds one, a row brought into view stops that far short of the top,
+     below the head and not under it. A list with no head leaves no gap. */
+  .al-list:has([data-pinned-head]),
+  .al-pick__list:has([data-pinned-head]) {
+    scroll-padding-block-start: 20px;
+  }
+
   /* The list has the keys: up and down pick, Space plays. An accent line
      along its top says so, after a click as much as after Tab. */
   .al-list:focus {
@@ -2696,6 +2731,29 @@
   stays whole and the preset cell keeps the room the name leaves it.
 */
 
+/*
+  A phone's panel is as wide as the window, and at 320 that is less than the
+  five chips of the instrument list take: Starred was cut by the panel's
+  edge. In a panel that narrow a chip row too full breaks into a second, as
+  the kinds do. Each row of it is a cell high, and the line between two is
+  drawn on the row's own ground, where a row of one line has its border, so
+  a row that fits is as it was. Unlayered: the row is written with utilities
+  that would decide over these.
+*/
+@container (max-width: 479px) {
+  .al-pick [role='group']:not(.al-pick-chips--kinds):has(.al-pick-chip) {
+    flex-wrap: wrap;
+    row-gap: 1px;
+    block-size: auto;
+    min-block-size: 20px;
+    background: linear-gradient(var(--lm-border), var(--lm-border)) 0 19px / 100% 1px no-repeat;
+  }
+
+  .al-pick [role='group']:not(.al-pick-chips--kinds) > .al-pick-chip {
+    block-size: 19px;
+  }
+}
+
 /* ---- end of the pickers ---- */
 
 /*
@@ -3072,6 +3130,21 @@
 }
 
 /*
+  On a phone 320 wide the drawer is 180, and the four names of the head with
+  their letters spaced are 180 by themselves: in four equal cells Samples lay
+  over the drawer's edge and the names ran together. There the letters stand
+  as they are set and each cell is as wide as its name and its share of what
+  is left, so every name is whole with the same room each side.
+*/
+@container (max-width: 279px) {
+  .al-browser > .al-bar:first-child > [role='tab'] {
+    flex-basis: auto;
+    padding-inline: 0;
+    letter-spacing: 0;
+  }
+}
+
+/*
   The browser in groups: where to look, what to show, and the list. Samples
   have what to make between the first two. A list stands on its pane; only
   the search box is sunken.
@@ -3120,6 +3193,43 @@
 
 .al-browser > .al-browser__list-head + .al-list {
   margin-block-start: 0;
+}
+
+/*
+  The browser as a drawer, on a phone. An open bottom bar can leave it less
+  height than its own parts take: the list was then left no row at all, and
+  the foot's action ran on under the bar. Here the drawer scrolls as one,
+  and the list keeps four rows: a group's head and three rows of it.
+*/
+.al-browser.al-drawer {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.al-browser.al-drawer > .al-list {
+  min-block-size: 80px;
+}
+
+/*
+  A drawer with more in it than it has height for holds the list and what
+  stands under it (a line on what went wrong, the picked row's foot) at its
+  own foot, in sight, while what narrows the list goes up under them, to be
+  scrolled back. The page says when (`data-held`) and tells each how much
+  stands under it (`drawer-foot.ts`). It says neither in a drawer so low
+  that they would fill it, where every part scrolls in its own place, nor
+  in one with room for everything, which is drawn as it always was.
+  Unlayered, as the rules above are: the list is written with utilities that
+  would decide over these.
+*/
+.al-browser.al-drawer[data-held] > .al-list,
+.al-browser.al-drawer[data-held] > .al-list ~ :is(p, div) {
+  position: sticky;
+  inset-block-end: var(--al-held, auto);
+}
+
+/* The line on what went wrong has no ground of its own: the pane's shows through it, and held so would the cells it lies over. */
+.al-browser.al-drawer[data-held] > .al-list ~ p {
+  background-color: var(--lm-bar);
 }
 
 /*

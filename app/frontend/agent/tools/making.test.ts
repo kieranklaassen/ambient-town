@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
-import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, isVariantSampleId } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
 import { renderJobKey } from '@/audio/render-jobs'
@@ -967,6 +967,26 @@ describe('delete_sound', () => {
     expect((await ok(host, 'create_sound', TWO_SINES)).soundId).toBe(FIRST + 2)
   })
 
+  it('does not give a new sound’s id out again when the sound is deleted before its making has answered', async () => {
+    const host = createTestHost()
+    // The sound is kept, and listed, a moment before create_sound reads it back: another caller deletes it in between.
+    const settle = host.settle
+    let deleted = false
+    host.settle = async () => {
+      if (!deleted && host.made.sound(FIRST)) {
+        deleted = true
+        await ok(host, 'delete_sound', { soundId: FIRST })
+      }
+      return settle()
+    }
+    expect(await refused(host, 'create_sound', TWO_SINES)).toBe(
+      `There is no sound ${FIRST}. Call list_sounds for the ids there are.`,
+    )
+    expect(deleted).toBe(true)
+    // The id was a sound's, if only for a moment: a stroke an undo brings back may name it, so the next sound takes another.
+    expect((await ok(host, 'create_sound', TWO_SINES)).soundId).toBe(FIRST + 1)
+  })
+
   it('is refused while the sound has strokes on the timeline, and allowed once they are gone', async () => {
     const host = createTestHost()
     await ok(host, 'create_sound', TWO_SINES)
@@ -1088,6 +1108,43 @@ describe('a made sound deleted while a tool reads its length', () => {
     expect(host.sketches.snapshot.open.map((sketch) => sketch.id)).toEqual([drawn.id])
     expect(outcome.ok ? 'filled' : outcome.error).toBe(
       '"Two sines" was deleted or closed while it was read, so nothing was put on the field.',
+    )
+  })
+
+  it('paints no stroke of it either when it goes while the variant of another stroke of the call is rendered', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'create_sound', TWO_SINES)
+    await ok(host, 'set_brush', { vary: { touch: 30 } })
+    // The call paints the made sound and a factory sound, whose stroke plays a variant that is rendered first.
+    const factory = FACTORY_SAMPLES[0]
+    let rendering!: () => void
+    const reached = new Promise<void>((resolve) => (rendering = resolve))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const load = host.loadSample
+    host.loadSample = async (sampleId, url) => {
+      if (isVariantSampleId(sampleId)) {
+        rendering()
+        await held
+      }
+      return load(sampleId, url)
+    }
+    const painting = runTool(
+      host,
+      'add_strokes',
+      { strokes: [{ soundId: FIRST, startSec: 0 }, { soundId: factory.id, startSec: 8 }] },
+      'script',
+    )
+    await reached
+    await ok(host, 'delete_sound', { soundId: FIRST })
+    engine.forgetSample(FIRST)
+    release()
+
+    const outcome = await painting
+    expect(host.arrangement.strokes).toEqual([])
+    expect(host.arrangement.snapshot.sounds).toEqual([])
+    expect(outcome.ok ? 'painted' : outcome.error).toBe(
+      '"Two sines" was deleted or closed while it was read, so nothing was painted.',
     )
   })
 })

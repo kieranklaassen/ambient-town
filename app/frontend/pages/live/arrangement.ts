@@ -1095,16 +1095,18 @@ export class Arrangement {
     // The field is read at this document's tempo and length from here on
     // (`audio/tempo.ts`). The length can come back with an undo, so it is kept
     // up with every change, ahead of whoever else listens to the document.
+    // The tempo comes with a piece loaded past `replace` as well: the engine
+    // loads an empty one over a piece it cannot play (`audio/live-engine.ts`).
     this.document.onChange((change) => {
       // Read once and put down: what a later listener does in answer to this change is an edit made here.
       const arrived = this.arriving
       this.arriving = false
-      setFieldBars(barsOf(this.document.score))
       // A change of tempo made here has set the field already (`setTempo`).
       // One another station made comes with its operation, and whoever else
       // hears of this change reads the field at the new tempo too.
-      if (arrived) setFieldTempo(tempoOf(this.document.score))
-      else this.handOver(change)
+      if (arrived || change.kind === 'load') setFieldTempo(tempoOf(this.document.score))
+      setFieldBars(barsOf(this.document.score))
+      if (!arrived) this.handOver(change)
     })
     setFieldBars(barsOf(this.document.score))
     const bpm = tempoOf(this.document.score)

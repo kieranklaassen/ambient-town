@@ -75,7 +75,8 @@ export function cursorStep(at: number, delta: number, count: number): number {
 export function tabStops(panel: HTMLElement): HTMLElement[] {
   return [
     ...panel.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]',
+      // One selector, not a list of them: jsdom gives a list's finds kind by kind, and the stops are wanted in the order of the page.
+      ':is(button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex])',
     ),
   ].filter(
     (control) =>
@@ -84,6 +85,31 @@ export function tabStops(panel: HTMLElement): HTMLElement[] {
       // jsdom lays nothing out and has no checkVisibility: there every control counts.
       (control.checkVisibility?.() ?? true),
   )
+}
+
+/** Hands the focus back to what had it as a panel opened, or to the panel's cell where that is gone or cannot take it. */
+function focusBack(cameFrom: HTMLElement | null, anchor: HTMLElement | null) {
+  if (cameFrom?.isConnected) cameFrom.focus()
+  if (!cameFrom || document.activeElement !== cameFrom) anchor?.focus()
+}
+
+/** Scrolls a row of a list into sight, as little as that takes. */
+function rowIntoView(id: string | null | undefined) {
+  // jsdom has no layout and no scrollIntoView.
+  if (id) document.getElementById(id)?.scrollIntoView?.({ block: 'nearest' })
+}
+
+/**
+ * How many rows Page Up and Page Down move the cursor: what its list shows at
+ * once, less the one a pinned group head lies over, and one row at least in a
+ * list too short for two. Ten where that cannot be measured: no cursor yet,
+ * or nothing laid out.
+ */
+function pageRows(search: HTMLElement | null): number {
+  const row = document.getElementById(search?.getAttribute('aria-activedescendant') ?? '')
+  const list = row?.closest<HTMLElement>('[role="listbox"]')
+  const fit = row && list && row.offsetHeight > 0 ? Math.floor(list.clientHeight / row.offsetHeight) : 0
+  return fit > 0 ? Math.max(fit - 1, 1) : 10
 }
 
 /** A tooltip as a paragraph of the info view: with its full stop. */
@@ -104,8 +130,8 @@ interface PickerPanelProps {
   searchRef: RefObject<HTMLInputElement | null>
   /** A character typed with the focus elsewhere in the panel: it goes on the end of the query. */
   onType: (char: string) => void
-  /** Up and down. */
-  onMove: (delta: 1 | -1) => void
+  /** Up and down, by one row; Page Up and Page Down, by as many as a page of the list holds. */
+  onMove: (delta: number) => void
   /** Return; with shift held the panel is meant to stay open. */
   onEnter: (keepOpen: boolean) => void
   /** Left and right, for a picker with two columns; true when the key was used. */
@@ -119,11 +145,12 @@ interface PickerPanelProps {
 /**
  * The panel: a dialog rendered into the themed shell (the bar clips what
  * hangs out of it), fixed above the bar. Escape and a press outside close
- * it; the arrows and return are the picker's, wherever in the panel the
- * focus is (a chip or a star keeps its own return, a play cell does not),
+ * it; the arrows, the page keys and return are the picker's, wherever in the
+ * panel the focus is (a chip or a star keeps its own return, a play cell does not),
  * and a letter typed anywhere goes to the search field. Tab stays in the
  * panel while it is open: past its last control it goes to its first, and
  * back from the first to the last, so the keys never go to the page under it.
+ * So does the focus: left on nothing, it goes to the search field.
  */
 export function PickerPanel({
   open,
@@ -162,44 +189,75 @@ export function PickerPanel({
       const host = anchor.closest<HTMLElement>('[data-lm-theme]') ?? document.body
       const bar = anchor.closest<HTMLElement>('.workstation-region') ?? anchor
       const cell = anchor.getBoundingClientRect()
-      setPlace({
-        host,
-        ...pickerPlace({
-          anchor: { left: cell.left, right: cell.right },
-          barTop: bar.getBoundingClientRect().top,
-          size: { width, height },
-          viewport: {
-            width: document.documentElement.clientWidth || width,
-            height: document.documentElement.clientHeight || height,
-          },
-          align,
-        }),
+      const next = pickerPlace({
+        anchor: { left: cell.left, right: cell.right },
+        barTop: bar.getBoundingClientRect().top,
+        size: { width, height },
+        viewport: {
+          width: document.documentElement.clientWidth || width,
+          height: document.documentElement.clientHeight || height,
+        },
+        align,
       })
+      // Measured more often than it moves: the panel is drawn again only when its place is another.
+      setPlace((was) =>
+        was?.host === host && was.left === next.left && was.top === next.top && was.width === next.width && was.height === next.height
+          ? was
+          : { host, ...next },
+      )
     }
     measure()
     // The chain scrolls sideways under the panel: it follows its cell.
     window.addEventListener('resize', measure)
     window.addEventListener('scroll', measure, true)
+    // A window that changes size has its panes laid out again a moment later, and the bar moves then without
+    // changing size itself: the panes beside it do, so the place is taken again when any of them does.
+    const region = anchorRef.current?.closest('.workstation-region')
+    const panes = typeof ResizeObserver === 'undefined' || !region ? null : new ResizeObserver(measure)
+    for (const pane of region?.parentElement?.children ?? []) panes?.observe(pane)
     return () => {
       window.removeEventListener('resize', measure)
       window.removeEventListener('scroll', measure, true)
+      panes?.disconnect()
     }
   }, [open, anchorRef, aimedAt, width, height, align])
 
   const shown = place !== null
 
-  // Focus goes to the search field when the panel opens and back to the cell when it closes.
+  // What had the focus as the panel opened. A key can open it from elsewhere (a list of the browser, a knob
+  // of a plate), and the keys go back there when it closes.
+  const cameFromRef = useRef<HTMLElement | null>(null)
+
+  // Focus goes to the search field when the panel opens, and back to where it was when it closes.
   useEffect(() => {
     if (!shown) return
     const anchor = anchorRef.current
     const panel = panelRef.current
+    const active = document.activeElement as HTMLElement | null
+    // Pressed, or with the focus on it, the cell is where the keys were: they go to the cell the panel hangs off then.
+    const cameFrom = active === document.body || active === anchor ? null : active
+    cameFromRef.current = cameFrom
     searchRef.current?.focus()
+    // The list opens on the row of what is loaded, which can be far down it. The rows are in the page only now.
+    rowIntoView(searchRef.current?.getAttribute('aria-activedescendant'))
     return () => {
       // The field left with the panel; a press elsewhere keeps the focus it took.
       const active = document.activeElement
-      if (!active || active === document.body || panel?.contains(active)) anchor?.focus()
+      if (!active || active === document.body || panel?.contains(active)) focusBack(cameFrom, anchor)
     }
   }, [shown, anchorRef, searchRef])
+
+  // The keys are the panel's for as long as it is open: focus left on nothing goes to the search field.
+  const keepFocus = () => {
+    const active = document.activeElement
+    if (panelRef.current && (!active || active === document.body)) searchRef.current?.focus()
+  }
+
+  // A row taken out with the focus on it (by its cross, or by its star under Starred) leaves the focus on
+  // nothing, and no blur tells of it: it is looked for each time the panel is drawn.
+  useEffect(() => {
+    if (open && shown) keepFocus()
+  })
 
   useEffect(() => {
     if (!open) return
@@ -225,13 +283,20 @@ export function PickerPanel({
       case 'Escape':
         event.preventDefault()
         onClose()
-        anchorRef.current?.focus()
+        focusBack(cameFromRef.current, anchorRef.current)
         return
       case 'ArrowDown':
       case 'ArrowUp':
         event.preventDefault()
         onMove(event.key === 'ArrowDown' ? 1 : -1)
         return
+      case 'PageDown':
+      case 'PageUp': {
+        event.preventDefault()
+        const page = pageRows(searchRef.current)
+        onMove(event.key === 'PageDown' ? page : -page)
+        return
+      }
       case 'ArrowLeft':
       case 'ArrowRight':
         if (onSide?.(event.key === 'ArrowLeft' ? 'left' : 'right')) event.preventDefault()
@@ -244,14 +309,16 @@ export function PickerPanel({
         return
       case 'Tab': {
         const stops = panelRef.current ? tabStops(panelRef.current) : []
-        const first = stops[0]
-        const last = stops[stops.length - 1]
-        const edge = event.shiftKey ? first : last
-        // Anywhere else in the panel Tab goes on as it does; from what is no stop (a row pressed) it starts over.
-        if (!first || !last || (target !== edge && stops.includes(target))) return
+        const at = stops.indexOf(target)
+        // Between two controls of the panel Tab goes on as it does.
+        if (stops.length === 0 || (at >= 0 && at !== (event.shiftKey ? 0 : stops.length - 1))) return
         event.preventDefault()
-        const next = event.shiftKey ? last : first
-        next.focus()
+        // From what is no stop (a row pressed, a list that scrolls and took the key itself) it goes on to the
+        // control after that, with Shift to the one before; past either end it comes round to the other.
+        const found = stops.findIndex((stop) => target.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING)
+        const after = found >= 0 ? found : stops.length
+        const next = event.shiftKey ? (at >= 0 ? at : after) - 1 : after
+        stops[(next + stops.length) % stops.length].focus()
         return
       }
     }
@@ -284,11 +351,16 @@ export function PickerPanel({
       onKeyDown={handleKeyDown}
       onKeyUp={(event) => event.stopPropagation()}
       onClick={handleClick}
+      // A press on what cannot take the focus, and whose click never comes here, leaves it on nothing too:
+      // looked at once the press is over, when a panel closed by a press outside is gone.
+      onBlur={(event) => {
+        if (event.relatedTarget === null) requestAnimationFrame(keepFocus)
+      }}
       data-testid={testId}
       {...(info ??
         infoProps(
           label,
-          'A list to search and pick from, open above the bottom bar. A letter typed anywhere in it goes to the search, Up and Down move the cursor and Return does what the cell at its foot says. Tab goes round its controls, and Escape or a press outside closes it.',
+          'A list to search and pick from, open above the bottom bar. A letter typed anywhere in it goes to the search, Up and Down move the cursor, Page Up and Page Down a page of rows at a time, and Return does what the cell at its foot says. Tab goes round its controls, and Escape or a press outside closes it.',
         ))}
     >
       {children}
@@ -445,7 +517,7 @@ export function PickerSearch({
           info={infoProps(
             'Escape',
             infoText(
-              'Closes the panel and puts the focus back on the cell that opened it. A press outside the panel closes it too.',
+              'Closes the panel and puts the focus back where it was: on the cell that opened it, or on what had the keys when a key opened it. A press outside the panel closes it too.',
               keysLine('Escape'),
             ),
           )}
@@ -536,7 +608,13 @@ export function ChipRow({
   )
 }
 
-/** A group's head in a list of results: its name and how many rows are under it. */
+/**
+ * A group's head in a list of results: its name and how many rows are under
+ * it. It stays at the top of the list while its rows scroll under it, and
+ * says so (`data-pinned-head`): a list that holds one brings a row into view
+ * the head's height short of its top (`.al-pick__list` in the stylesheet), so
+ * a row the cursor lands on going up shows below the head, not under it.
+ */
 export function PickGroup({
   label,
   count,
@@ -553,6 +631,7 @@ export function PickGroup({
     <div
       role="presentation"
       className="sticky top-0 z-10 flex h-5 shrink-0 items-center justify-between gap-1.5 border-b border-al-border bg-al-panel px-1.5 text-[10px] uppercase tracking-wide text-al-muted"
+      data-pinned-head=""
       data-testid={testId}
       {...(info ??
         infoProps(label, 'Heads a group of rows in the list. The number at its right counts the rows under it.'))}
@@ -666,11 +745,13 @@ export function ActionCell({ children, onClick, disabled = false, title, testId,
   )
 }
 
-/** Brings the cursor's row into view when the arrows move it past the edge of its list. */
+/**
+ * Brings the cursor's row into view when the arrows move it past the edge of
+ * its list. As the list opens its rows are not in the page yet: the panel
+ * brings the row into view then.
+ */
 export function useRowInView(activeId: string | undefined, open: boolean) {
   useEffect(() => {
-    if (!open || !activeId) return
-    // jsdom has no layout and no scrollIntoView.
-    document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' })
+    if (open) rowIntoView(activeId)
   }, [activeId, open])
 }

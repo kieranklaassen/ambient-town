@@ -137,6 +137,29 @@ const groupRows = (key: string) =>
     row.getAttribute('data-testid')!.replace('pick-row-', ''),
   )
 
+/** What a list is asked to bring into view while `run` goes on. jsdom has no scrollIntoView and lays nothing out: this is the asking. */
+function askedIntoView(run: () => void): Element[] {
+  const asked: Element[] = []
+  const before = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = function (this: Element) {
+    asked.push(this)
+  }
+  try {
+    run()
+  } finally {
+    Element.prototype.scrollIntoView = before
+  }
+  return asked
+}
+/** The heads pinned at a list's top that the list keeps no room under when a row is brought into view: the stylesheet gives that room to `.al-pick__list` holding a head that says it is pinned. */
+const headsWithNoRoom = (list: HTMLElement) =>
+  [...list.querySelectorAll<HTMLElement>('.sticky')]
+    .filter((head) => !head.hasAttribute('data-pinned-head') || !list.classList.contains('al-pick__list'))
+    .map((head) => head.textContent)
+/** Where the cursor is among a list's rows. */
+const cursorAt = (list: HTMLElement) =>
+  [...list.querySelectorAll('[role="option"]')].findIndex((row) => row.getAttribute('aria-selected') === 'true')
+
 const CHAINS = {
   instrument: { label: 'Keys', after: 'Sine' },
   master: { label: 'Master', after: 'Reverb' },
@@ -453,6 +476,22 @@ describe('The Add effect picker', () => {
     expect(live.document.canUndo).toBe(false)
   })
 
+  it('says nothing of an effect that was undone before the engine had made it', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="input" />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    type(search(), 'repeat')
+    // Return, and undo while the effect is still being made: the piece no longer holds it once the chain is drawn.
+    await act(async () => {
+      fireEvent.keyDown(search(), { key: 'Enter' })
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(live.input.strip.inserts).toEqual([])
+    expect(live.document.score.tracks.find((track) => track.id === 'input')!.strip.inserts).toEqual([])
+    expect(screen.queryByTestId('input-chain-add-error')).toBeNull()
+  })
+
   it('closes on escape with the focus back on the cell, and on a press outside', async () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="instrument" />)
@@ -522,6 +561,66 @@ describe('The Add effect picker', () => {
     fireEvent(stops[1], within)
     expect(within.defaultPrevented).toBe(false)
     expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
+  })
+
+  it('opens with the cursor’s row brought into view, clear of the pinned heads, and moves a page on the page keys', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    const asked = askedIntoView(() => fireEvent.click(screen.getByTestId('instrument-chain-add')))
+    const list = screen.getByTestId('pick-list')
+    const row = document.getElementById(search().getAttribute('aria-activedescendant')!)!
+    expect(row.getAttribute('aria-selected')).toBe('true')
+    expect(asked).toContain(row)
+    expect(headsWithNoRoom(list)).toEqual([])
+    // Nothing is laid out here, so a page is ten rows; the cursor stops at both ends.
+    const last = rows().length - 1
+    expect(cursorAt(list)).toBe(0)
+    await press(search(), 'PageDown')
+    expect(cursorAt(list)).toBe(Math.min(10, last))
+    for (let pages = 0; pages * 10 < last; pages++) await press(search(), 'PageDown')
+    expect(cursorAt(list)).toBe(last)
+    await press(screen.getByTestId('pick-action'), 'PageUp')
+    expect(cursorAt(list)).toBe(Math.max(0, last - 10))
+  })
+
+  it('goes on with Tab from its list to the control after it, and back to the one before it', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    const panel = screen.getByTestId('instrument-chain-add-panel')
+    const list = screen.getByTestId('pick-list')
+    const stops = tabStops(panel)
+    // The list is no stop of its own. A browser that makes one of it sends the key from there.
+    expect(stops).not.toContain(list)
+    const after = stops.findIndex((stop) => list.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(after).toBeGreaterThan(0)
+    const on = createEvent.keyDown(list, { key: 'Tab' })
+    fireEvent(list, on)
+    expect(on.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(stops[after])
+    const back = createEvent.keyDown(list, { key: 'Tab', shiftKey: true })
+    fireEvent(list, back)
+    expect(back.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(stops[after - 1])
+    // The controls after the list are reached: the action at the foot is the last of them.
+    expect(stops[stops.length - 1]).toBe(screen.getByTestId('pick-action'))
+    expect(list.compareDocumentPosition(stops[stops.length - 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('keeps the keys when a star taken off under Starred takes the focused row out of the list', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    fireEvent.click(screen.getByTestId('pick-star-fuzz'))
+    fireEvent.click(screen.getByTestId('instrument-chain-add-context-starred'))
+    expect(rows()).toEqual(['fuzz'])
+    // The press is on the star, which takes the focus and keeps the click to itself.
+    const star = screen.getByTestId('pick-star-fuzz')
+    star.focus()
+    fireEvent.click(star)
+    expect(rows()).toEqual([])
+    expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
+    expect(document.activeElement).toBe(search())
   })
 
   it('stars a row without picking it, lists it under Starred, and remembers it', async () => {
@@ -672,6 +771,21 @@ describe('The swap cell on an effect', () => {
     })
     expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
     expect(live.synth.strip.inserts[0].getParam('amount')).toBe(0.9)
+  })
+
+  it('says nothing of a swap that was undone before the engine had made the new effect', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(swapCell(0))
+    type(search(), 'qwert')
+    await act(async () => {
+      fireEvent.keyDown(search(), { key: 'Enter' })
+      live.document.undo()
+      await live.whenRendered()
+    })
+    // Repeat is back where it was, and nothing failed to load.
+    expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
   })
 
   it('swaps in on a preset picked for it, by the action or a double-click', async () => {
@@ -980,6 +1094,28 @@ describe('An effect dragged onto a chain', () => {
       await live.whenRendered()
     })
     expect(keysChain(live)).toEqual(['repeat'])
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
+  })
+
+  it('takes nothing on a preset the effect does not have, and leaves out a knob it does not have', async () => {
+    const { live } = await keysWith('fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const [only] = layOutChain('instrument')
+    const written = () => live.document.score.tracks[0].strip.inserts.map((device) => [device.deviceId, device.params])
+    // A row dragged out of another build of the app can name what this one does not have: written, the piece would not render.
+    drag('drop', only, carrying({ deviceId: 'repeat', preset: 'No such preset', name: 'No such preset' }), 10)
+    await act(async () => {
+      await live.whenRendered()
+    })
+    expect(written()).toEqual([['fuzz', {}]])
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
+    drag('drop', only, carrying({ deviceId: 'qwert', params: { amount: 0.3, bogus: 1, constructor: 2 }, name: 'Mine' }), 10)
+    await waitFor(() => expect(keysChain(live)).toEqual(['qwert', 'fuzz']))
+    expect(written()).toEqual([
+      ['qwert', { amount: 0.3 }],
+      ['fuzz', {}],
+    ])
+    expect(live.synth.strip.inserts[0].getParam('amount')).toBe(0.3)
     expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
   })
 
@@ -1428,9 +1564,28 @@ describe('The preset cell on an effect', () => {
     expect(screen.queryByTestId(`${CELL}-play-dub`)).toBeNull()
   })
 
+  it('opens with the row of the preset that is on brought into view, and moves a page on the page keys', async () => {
+    await withEffectOnMic()
+    await act(async () => fireEvent.click(screen.getByTestId(`${CELL}-next`)))
+    await act(async () => fireEvent.click(screen.getByTestId(`${CELL}-next`)))
+    await waitFor(() => expect(label()).toBe('Dub'))
+    const asked = askedIntoView(() => fireEvent.click(screen.getByTestId(`${CELL}-name`)))
+    const list = screen.getByTestId(`${CELL}-list`)
+    expect(screen.getByTestId(`${CELL}-row-dub`).getAttribute('aria-selected')).toBe('true')
+    expect(asked).toContain(screen.getByTestId(`${CELL}-row-dub`))
+    expect(headsWithNoRoom(list)).toEqual([])
+    const field = screen.getByTestId(`${CELL}-search`)
+    await press(field, 'PageDown')
+    expect(cursorAt(list)).toBe(2)
+    await press(field, 'PageUp')
+    expect(cursorAt(list)).toBe(0)
+  })
+
   it('closes on escape with the focus back on the name', async () => {
     await withEffectOnMic()
     const name = screen.getByTestId(`${CELL}-name`)
+    // A press puts the focus on the cell; until then it is on the Add cell, where the effect came from.
+    name.focus()
     fireEvent.click(name)
     await press(screen.getByTestId(`${CELL}-search`), 'Escape')
     expect(screen.queryByTestId(`${CELL}-picker`)).toBeNull()
@@ -1881,6 +2036,32 @@ describe('The instrument and preset picker', () => {
     expect(screen.queryByTestId('sound-on-row')).toBeNull()
   })
 
+  it('opens with the row the cursor is on brought into view, in either column, and moves a page on the page keys', async () => {
+    const { live } = await withInstruments()
+    render(<Keys live={live} />)
+    const instruments = () => screen.getByTestId('instrument-list')
+    const presets = () => screen.getByTestId('preset-list')
+    let asked = askedIntoView(() => fireEvent.click(screen.getByTestId('instrument-name')))
+    expect(asked).toContain(screen.getByTestId('instrument-pad'))
+    expect(headsWithNoRoom(instruments())).toEqual([])
+    expect(headsWithNoRoom(presets())).toEqual([])
+    // Nothing is laid out here, so a page is ten rows; the cursor stops at both ends.
+    const last = within(instruments()).getAllByRole('option').length - 1
+    const from = cursorAt(instruments())
+    await press(soundSearch(), 'PageDown')
+    expect(cursorAt(instruments())).toBe(Math.min(from + 10, last))
+    await press(soundSearch(), 'PageUp')
+    expect(cursorAt(instruments())).toBe(Math.max(0, Math.min(from + 10, last) - 10))
+    await press(soundSearch(), 'Escape')
+    // From the preset's name the cursor is among the presets.
+    asked = askedIntoView(() => fireEvent.click(screen.getByTestId('instrument-preset')))
+    const row = document.getElementById(soundSearch().getAttribute('aria-activedescendant')!)!
+    expect(presets().contains(row)).toBe(true)
+    expect(asked).toContain(row)
+    await press(soundSearch(), 'PageDown')
+    expect(cursorAt(presets())).toBe(within(presets()).getAllByRole('option').length - 1)
+  })
+
   it('loads an instrument alone with return, as the list did', async () => {
     const { live } = await withInstruments()
     const onPick = vi.fn()
@@ -1916,6 +2097,35 @@ describe('The instrument and preset picker', () => {
     // The rest stay listed under No match, and one of them can still be shown and loaded by hand.
     fireEvent.click(screen.getByTestId('instrument-bell'))
     expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell onto Keys')
+    await press(soundSearch(), 'Enter')
+    expect(onPick).toHaveBeenCalledWith('bell')
+  })
+
+  it('loads nothing on return when a search finds nothing under a chip that leaves out what plays', async () => {
+    const { live } = await withInstruments()
+    const onPick = vi.fn()
+    render(<Keys live={live} onPick={onPick} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    // Bell alone is starred: under Starred the list has no row for Pad, which plays.
+    fireEvent.click(screen.getByTestId('instrument-star-bell'))
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    type(soundSearch(), 'zzzz')
+    await press(soundSearch(), 'Enter')
+    expect(onPick).not.toHaveBeenCalled()
+    expect(live.instrumentId).toBe('pad')
+    // Nothing answers, and what plays is not listed to go back to: the cursor is on no row, not on the first one under No match.
+    expect(screen.getByTestId('instrument-bell').getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Nothing to load')
+    expect((screen.getByTestId('sound-action') as HTMLButtonElement).disabled).toBe(true)
+    // The same search typed first and the chip pressed after it.
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    expect(screen.getByTestId('instrument-pad').getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    await press(soundSearch(), 'Enter')
+    expect(onPick).not.toHaveBeenCalled()
+    // Down puts the cursor on the first row under No match, and Return then loads it.
+    await press(soundSearch(), 'ArrowDown')
+    expect(screen.getByTestId('instrument-bell').getAttribute('aria-selected')).toBe('true')
     await press(soundSearch(), 'Enter')
     expect(onPick).toHaveBeenCalledWith('bell')
   })

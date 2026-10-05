@@ -72,6 +72,7 @@ import {
   ScoreDocument,
   createEngine,
   MASTER_OWNER,
+  findDevice,
   findTrack,
   loadScore,
   patchInstrumentOps,
@@ -1183,8 +1184,9 @@ export class LiveEngine {
    * Add one effect to a channel's chain, after the effects it has: on the
    * master in front of the limiter while that is the last thing there, so the
    * mix stays limited. One edit of the document: saved with it, and one undo
-   * step. Resolves false when the sound has no track yet, or the edit had to
-   * wait; throws when the effect is written and could not be made.
+   * step. Resolves false when the sound has no track yet, the edit had to
+   * wait, or it was undone while the effect was being made; throws when the
+   * effect is written and could not be made.
    */
   async addEffect(
     channel: EffectChannel,
@@ -1205,17 +1207,15 @@ export class LiveEngine {
     if (owner === null || (channel === 'sound' && !findTrack(this.document.score, owner))) return false
     const index = addedEffectIndex(this.document.score, owner)
     const before = this.effectIds(channel, sampleId).length
+    const device = scoreDeviceFromPatch(freshDeviceId(this.document.score, effect.deviceId), effect)
     const applied = this.write(
-      {
-        type: 'device.add',
-        owner,
-        device: scoreDeviceFromPatch(freshDeviceId(this.document.score, effect.deviceId), effect),
-        ...(index !== undefined ? { index } : {}),
-      },
+      { type: 'device.add', owner, device, ...(index !== undefined ? { index } : {}) },
       `Add ${effect.deviceId}`,
       author,
     )
     await this.whenRendered()
+    // Undone while it was being made: it is in no piece to be missing from, and not there to show.
+    if (applied && !findDevice(this.document.score, device.id)) return false
     // The engine only logs a device it could not make: a chain that has not grown says so.
     if (applied && this.effectIds(channel, sampleId).length <= before) {
       const name = this.engine.devices.get(effect.deviceId)?.name ?? effect.deviceId

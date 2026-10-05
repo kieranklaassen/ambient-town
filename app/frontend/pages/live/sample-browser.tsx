@@ -1,6 +1,7 @@
 import { router, useForm } from '@inertiajs/react'
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
+import { holdDrawerFoot } from './drawer-foot'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
@@ -393,10 +394,10 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
   const waiting = sections ? held : visible.length - walkable.length
   const rest = useRef<HTMLButtonElement>(null)
   useDrawAhead(list, rest, waiting > 0, drawn, drawMore)
-  // Another pack is another list: it starts from its top.
+  // Another pack, tab, search, chip or kind is another list: it starts from its top.
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0
-  }, [soundPack])
+  }, [soundPack, tab, filter, scope, narrowed])
   // The row whose play cell was pressed last, while the brush stays what it was: Return is for the sound being heard. Any pick of a brush lets it go.
   const [heardId, setHeardId] = useState<number | null>(null)
   useEffect(() => setHeardId(null), [brushSampleId, tab])
@@ -407,6 +408,8 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
     current: brushSampleId === null ? null : String(brushSampleId),
     // Walking the list is not picking each one to paint with: Recent is left alone.
     onMove: (sample) => { onPickBrush(sample); if (previewMode && enabled) onPlay(sample) },
+    // End is the last row there is, drawn yet or not: what waits is drawn first, so the row is there to be shown.
+    onEnd: () => { if (waiting > 0) drawMore(visible.length); const all = sections ? sections.flatMap(({ group, open }) => (open ? group.rows : [])) : visible; return all[all.length - 1] },
     onToggle: (sample) => {
       if (!enabled) return
       // Whatever sounds is stopped, the brush or one started from its play cell; in silence the brush plays.
@@ -425,7 +428,7 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
   })
   // From the search field into the list: the keys are the list's, on the brush where the search left it in, else on the best match.
   function intoList() {
-    listKeys.focus()
+    listKeys.into()
     const first = walkable[0]
     if (first && !walkable.some((sample) => sample.id === brushSampleId)) { onPickBrush(first); if (previewMode && enabled) onPlay(first) }
   }
@@ -589,7 +592,7 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
   const tabClass = (active: boolean) => `al-cell flex-1 ${active ? 'al-cell--on' : ''}`
 
   return (
-    <aside className={`workstation-region lm-pane al-browser flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser" {...infoProps('Browser', MODE_INFO[mode].pane)}>
+    <aside ref={holdDrawerFoot} className={`workstation-region lm-pane al-browser flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser" {...infoProps('Browser', MODE_INFO[mode].pane)}>
       {(presets || chains || effects) && (
         <div className="al-bar flex h-5 shrink-0 border-b border-al-rule" role="tablist" aria-label="Browser">
           {BROWSER_MODES.filter(({ id }) => id !== 'effects' || effects).map(({ id, label }, index, modes) => (

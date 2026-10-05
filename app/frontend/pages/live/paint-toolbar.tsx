@@ -383,7 +383,7 @@ function DepthField({ depth, onChange }: DepthFieldProps) {
 const VARY_FIELDS: Record<VariationKind, { label: string; says: string }> = {
   chords: {
     label: "Chords",
-    says: "How often a new stroke plays its sound on another chord of the key, and how far away: a third at the low end, a fourth or a fifth above a third of the way, a step above two thirds. At 100, three strokes in four are on another chord. Now and then a note is played an octave away. Every chord is of the piece's key.",
+    says: "How often a new stroke plays its sound on another chord of the key, and how far away: a third at the low end, a fourth or a fifth above a third of the way, a step above two thirds. At 100, three strokes in four are on another chord. Now and then a note is played an octave away.",
   },
   speed: {
     label: "Speed",
@@ -434,7 +434,7 @@ function VaryField({ kind, amount, onChange }: VaryFieldProps) {
           : infoText(
               `In percent. ${says}`,
               "A stroke keeps what it was given, so the piece plays back the same every time. With all four at 0 every stroke plays its sound exactly as it is listed.",
-              "Strokes already on the field stay as they are, and so do the list and its preview. Sounds made here, files and recordings play as they are.",
+              "Strokes already on the field stay as they are, and so do the list and its preview.",
               `The arrow keys step by ${VARY_STEP}.`,
               NUMBER_DRAG_INFO,
             ),
@@ -483,13 +483,14 @@ function VaryFields({ amounts, onChange, line }: VaryFieldsProps) {
     <div
       role="group"
       aria-label="Vary: how far each new stroke is from its sound"
-      className={`flex shrink-0 items-center ${line === "left" ? "border-l" : "border-r"} border-al-border pl-1 text-al-muted`}
+      // Cells of the bar that belong together: each is a cell high, as the bar's own fields are, and in a bar narrower than the four (a phone at 320) they go onto the next row one by one.
+      className={`al-wrapbar__group ${line === "left" ? "border-l" : "border-r"} border-al-border pl-1 text-al-muted`}
       title={off?.text}
       data-testid="vary-field"
       data-off={off ? "" : undefined}
     >
       <span
-        className="whitespace-nowrap text-al-dim"
+        className="flex items-center whitespace-nowrap text-al-dim"
         data-testid="vary-label"
         {...infoProps(
           "Vary",
@@ -498,6 +499,7 @@ function VaryFields({ amounts, onChange, line }: VaryFieldsProps) {
             : infoText(
                 "How far each new stroke of a factory sound is from the sound as listed: its chords, its speed, its pattern and its touch, each in percent. The stroke plays the sound once more, that much differently, and keeps what it was given, so the piece plays back the same every time.",
                 "With all four at 0 every stroke plays its sound exactly as it is listed. Strokes already on the field stay as they are, and so do the list and its preview.",
+                "Sounds made here, files and recordings play as they are.",
               ),
         )}
       >
