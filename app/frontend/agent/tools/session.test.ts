@@ -1349,6 +1349,31 @@ describe('saving to the account', () => {
     expect(saved.sessionId).toBe(host.page.session.current?.id)
   })
 
+  it('does not answer that mine was kept when the account was saved from somewhere else again meanwhile', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    const saved = await call(host, 'save_session', { name: 'Rain study' })
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 8 }] })
+    const theirs = { id: saved.sessionId, name: 'Rain study', updatedAt: '2026-10-02T09:00:00.000Z', revision: 1 }
+    host.page.session = { ...host.page.session, newer: { theirs, mine: true } }
+
+    // As the page does for a session on a file when the other machine saves once more before the
+    // answer: the file is written, the account refuses the save, and the question is there again
+    // about the later save. Nothing is thrown (`settle` in use-saved-sessions.ts).
+    const later = { ...theirs, updatedAt: '2026-10-02T09:05:00.000Z', revision: 2 }
+    host.settleNewerSave = async () => {
+      host.page.session = { ...host.page.session, newer: { theirs: later, mine: true } }
+    }
+    const refused = await refusal(host, 'settle_newer_save', { keep: 'mine' })
+    expect(refused).toMatch(/saved from somewhere else again/)
+    expect(refused).toMatch(/settle_newer_save/)
+    expect((await call(host, 'get_state')).session.newerInAccount).toEqual({
+      savedAt: later.updatedAt,
+      changesHereWouldBeLost: true,
+    })
+  })
+
   it('says which sounds of the opened session are silent here, in the state and in what Open answers', async () => {
     const host = createTestHost({ account: 'kieran@example.com' })
     const [sound] = FACTORY_SAMPLES

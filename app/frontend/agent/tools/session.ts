@@ -1001,7 +1001,7 @@ export const sessionTools: AgentTool[] = [
     name: 'settle_newer_save',
     title: 'Pick this or the newer save',
     description:
-      'Answers session.newerInAccount in get_state: the account\'s copy of this session was saved from somewhere else since it was opened or saved here. keep theirs opens the account\'s copy in place of what is on the field (and writes it to the session\'s file, in the desktop app); what was changed here is lost and undo does not bring it back, so ask the person first when changesHereWouldBeLost. keep mine saves what is on the field over the account\'s copy, which is lost in turn: ask the person first. The panel under File (Save in the Rails app) asks the same.',
+      'Answers session.newerInAccount in get_state: the account\'s copy of this session was saved from somewhere else since it was opened or saved here. keep theirs opens the account\'s copy in place of what is on the field (and writes it to the session\'s file, in the desktop app); what was changed here is lost and undo does not bring it back, so ask the person first when changesHereWouldBeLost. keep mine saves what is on the field over the account\'s copy, which is lost in turn: ask the person first. Refused, saying so, when the account\'s copy was saved from somewhere else once more before the answer landed: the question is then about that later save. The panel under File (Save in the Rails app) asks the same.',
     area: 'session',
     input: object({ keep: choice('Which of the two stays.', ['mine', 'theirs']) }, ['keep']),
     consequential: true,
@@ -1010,6 +1010,15 @@ export const sessionTools: AgentTool[] = [
       if (!host.state().session.newer) fail('The account has no newer save of this session: there is nothing to choose between.')
       await asked(host.settleNewerSave(args.keep))
       await host.settle()
+      // Saved from somewhere else once more before this landed: for a session on a file the page
+      // writes the file, the account refuses the save, and the question is there again about the
+      // later save, with nothing thrown. That is not the one that was asked for having stayed.
+      const still = host.state().session.newer
+      if (still) {
+        fail(
+          `The account's copy was saved from somewhere else again meanwhile (${still.theirs.updatedAt}), so it was not written over. What is on the field is as it was, and on its file where it has one. get_state has the later save as session.newerInAccount: settle_newer_save picks again.`,
+        )
+      }
       const { strokes, sounds } = host.arrangement.snapshot
       return { kept: args.keep, strokes: strokes.length, sounds: sounds.length }
     },
