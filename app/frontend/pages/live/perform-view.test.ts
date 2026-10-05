@@ -322,6 +322,11 @@ describe('names and ids for what is added to a set', () => {
     expect(nextSceneName({ ...taken, scenes: [scene('b', { name: 'Scene 4' })] })).toBe('Scene 2')
   })
 
+  it('passes a name another scene has in other capitals, since a scene is gone to by name however it is typed', () => {
+    expect(nextSceneName({ ...twoScenes(), scenes: [scene('a', { name: 'scene 2' })] })).toBe('Scene 3')
+    expect(nextSceneName({ ...twoScenes(), scenes: [scene('a', { name: 'SCENE 2 ' })] })).toBe('Scene 3')
+  })
+
   it('keeps a name nothing else has, and numbers one that is taken', () => {
     expect(freeName([], 'Dusk')).toBe('Dusk')
     expect(freeName(['Dawn', 'Night'], 'Dusk')).toBe('Dusk')

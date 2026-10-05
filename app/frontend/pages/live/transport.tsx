@@ -947,6 +947,12 @@ function Tick({ on }: { on: boolean }) {
  */
 function LinkMenuCell({ link, menu }: { link: LinkCell; menu: LinkMenu | undefined }) {
   const [open, setOpen] = useState(false)
+  // Link gone (its host went away) takes the menu with it. Left open underneath, it would come
+  // up by itself when Link is back, and take the keys from whatever had them.
+  const there = menu !== undefined
+  useEffect(() => {
+    if (!there) setOpen(false)
+  }, [there])
   const on = link.status === 'on'
   const peers = menu && on ? linkPeerRows(link.peers, menu.named) : []
   const audioOn = menu !== undefined && menu.audio !== 'off'

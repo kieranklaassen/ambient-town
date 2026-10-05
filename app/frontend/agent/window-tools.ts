@@ -145,7 +145,12 @@ export async function runWindowCall(host: AgentHost | null, call: WindowCall): P
   const beside = call.name === USE_TOOL ? Object.keys(call.arguments).filter((key) => key !== 'name' && key !== 'arguments') : []
   if (beside.length > 0) {
     await runTool(host, USE_TOOL, call.arguments, 'window')
-    const given = Object.fromEntries(beside.map((key) => [key, call.arguments[key]]))
+    // What was rightly under "arguments" stays in the call it is told to make: without it the model's next call would drop it.
+    const under: unknown = args
+    const given = {
+      ...(typeof under === 'object' && under !== null && !Array.isArray(under) ? under : {}),
+      ...Object.fromEntries(beside.map((key) => [key, call.arguments[key]])),
+    }
     return {
       ok: false,
       error: `use_tool takes the tool's own arguments under "arguments", and was given ${beside.map((key) => `"${key}"`).join(', ')} beside it. Nothing was run. Call it as {"name": "${name}", "arguments": ${JSON.stringify(given)}}.`,

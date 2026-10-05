@@ -13,6 +13,17 @@ describe('what the page may ask for', () => {
     }
   })
 
+  it('has the microphone and not the camera, which Electron asks for under the same name', () => {
+    // What Electron says of an ask for sound, for picture, and for both at once.
+    assert.equal(permits('media', { mediaTypes: ['audio'] }), true)
+    assert.equal(permits('media', { mediaTypes: ['video'] }), false)
+    assert.equal(permits('media', { mediaTypes: ['audio', 'video'] }), false)
+    // And of a look at what was given: one kind at a time, or neither named.
+    assert.equal(permits('media', { mediaType: 'audio' }), true)
+    assert.equal(permits('media', { mediaType: 'unknown' }), true)
+    assert.equal(permits('media', { mediaType: 'video' }), false)
+  })
+
   it('has the whole screen and writing to the clipboard: Shift+F, and the Copy rows of Settings', () => {
     // Electron asks for both by these names, and the page's own ask is left unanswered or refused without them.
     for (const permission of ['fullscreen', 'clipboard-sanitized-write']) {

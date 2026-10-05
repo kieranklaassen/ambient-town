@@ -174,12 +174,15 @@ export function standingLine(state: PerformSnapshot, queuedInBeats: number | nul
 
 // Editing the set ---------------------------------------------------------------
 
-/** A name for the next scene that no scene has: "Scene 3". */
+/**
+ * A name for the next scene that no scene has: "Scene 3". One typed
+ * "scene 3" has it too: capitals do not tell two names apart (see `freeName`).
+ */
 export function nextSceneName(set: PerformSet): string {
-  const taken = new Set(set.scenes.map((scene) => scene.name))
+  const taken = new Set(set.scenes.map((scene) => scene.name.trim().toLowerCase()))
   for (let n = set.scenes.length + 1; ; n += 1) {
     const name = `Scene ${n}`
-    if (!taken.has(name)) return name
+    if (!taken.has(name.toLowerCase())) return name
   }
 }
 

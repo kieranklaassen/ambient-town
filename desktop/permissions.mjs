@@ -22,10 +22,19 @@ const PERMISSIONS = new Set(['media', 'midi', 'midiSysex', 'usb', 'fullscreen', 
  * reads them where they are. Refused, the dialog shows, the folder is picked,
  * and nothing is listed. Only reading: the page writes nothing through this,
  * and a session file is written by the shell (session-files.mjs).
+ *
+ * The microphone goes by Electron's name `media`, which is the camera's too:
+ * an ask that names picture is refused, with sound beside it or alone.
  */
 export function permits(permission, details) {
   if (permission === 'fileSystem') return details?.fileAccessType === 'readable'
+  if (permission === 'media') return !asksForPicture(details)
   return PERMISSIONS.has(permission)
+}
+
+/** An ask says every kind it wants (`mediaTypes`); a look at what was given says the one it is about (`mediaType`). */
+function asksForPicture(details) {
+  return (Array.isArray(details?.mediaTypes) && details.mediaTypes.includes('video')) || details?.mediaType === 'video'
 }
 
 /**

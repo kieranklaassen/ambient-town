@@ -148,7 +148,10 @@ export interface AgentChatOptions {
 function resultText(outcome: ToolOutcome): string {
   const text = JSON.stringify(outcome.ok ? (outcome.result ?? null) : { error: outcome.error })
   if (text.length <= MAX_RESULT_CHARS) return text
-  return `${text.slice(0, MAX_RESULT_CHARS)}\n[The result was cut here: it was ${text.length} characters. Ask for less at a time: filter, or name what you need.]`
+  // A character of two units is not cut in two: the first half alone is no text the server can read.
+  const last = text.charCodeAt(MAX_RESULT_CHARS - 1)
+  const end = last >= 0xd800 && last <= 0xdbff ? MAX_RESULT_CHARS - 1 : MAX_RESULT_CHARS
+  return `${text.slice(0, end)}\n[The result was cut here: it was ${text.length} characters. Ask for less at a time: filter, or name what you need.]`
 }
 
 const notRun = (why: string) => JSON.stringify({ error: `Not run: ${why}` })

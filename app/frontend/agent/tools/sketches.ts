@@ -181,7 +181,8 @@ export const sketchTools: AgentTool[] = [
       }
       const snap = args.snap !== false
       const startSec = snap ? snapSec(args.startSec) : args.startSec
-      if (startSec >= LOOP_LENGTH_SEC) fail(`startSec ${args.startSec} is at the end of the loop, which is ${round(LOOP_LENGTH_SEC, 2)} seconds long.`)
+      // Room for the shortest sound is the least a sketch needs: a start off the grid a hair before the end has none either.
+      if (startSec > LOOP_LENGTH_SEC - MIN_CLIP_SEC) fail(`startSec ${args.startSec} is at the end of the loop, which is ${round(LOOP_LENGTH_SEC, 2)} seconds long.`)
       const wanted = snap ? Math.max(SNAP_SEC, snapSec(args.durationSec)) : args.durationSec
       const durationSec = Math.min(wanted, LOOP_LENGTH_SEC - startSec)
       const levels = args.levels ?? []
