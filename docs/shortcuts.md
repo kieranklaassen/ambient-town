@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-The keys are Ableton Live's wherever Live has a key for something the app does, bar three: **Mod+K** is the app's own, and Live's Key Map key moved to **Mod+Shift+K** because of it; a bare **M** is the mixer, so Live's M, the computer keyboard's switch, is on **N**, the key beside it; and **0** sends the playhead to the start of the piece, so Live's 0, which mutes what is selected, is on **Shift+0**. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the shortcut sheet (**Mod+/**), the info view and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
+The keys are Ableton Live's wherever Live has a key for something the app does, bar two: **Mod+K** is the app's own, and Live's Key Map key moved to **Mod+Shift+K** because of it; and a bare **M** is the mixer, so Live's M, the computer keyboard's switch, is on **N**, the key beside it. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the shortcut sheet (**Mod+/**), the info view and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
 
 **Mod** is Cmd on a Mac and Ctrl elsewhere.
 
@@ -10,12 +10,12 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 |---|---|---|
 | Space | Play from the start marker, stop | Play from where the playhead was put; stop and return to it |
 | Shift+Space | Continue from the stop point | Continue, or pause where it is |
-| Home (Fn+← on a Mac laptop) | Insert marker to the beginning | Playhead to the start, as a bare **0** does (see the app's own keys). In a browser list that has the keys, Home is the list's: its first row (see ↑ ↓ below) |
+| Home (Fn+← on a Mac laptop) | Insert marker to the beginning | Playhead to the start of the piece. Stopped, it goes there and stays stopped, and the next Space plays from the start; playing, the piece carries on from the start without a stop. Stop pressed again while stopped does the same. In a browser list that has the keys, Home is the list's: its first row (see ↑ ↓ below) |
 | F9 | Record | Record the live input onto the field, and stop |
 | Mod+Shift+C | Capture MIDI | Keep what was just played: every section drawn on the field becomes a stroke (`docs/keep.md`) |
 | Mod+L | Loop selection | Loop on and off. The brace along the top of the ruler is the loop: lit while it is on, as long as the piece, and its end drags |
 | ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker one step of the snap; with none selected, the playhead. Held, it walks on, step by step. In the browser's Effects list, while it has the keys, the two are the list's, as in Live's browser: → opens the picked effect's presets under it, ← folds them away or goes from a preset back to its effect, and a press with nothing to open or fold does nothing. The other three lists have no use for them, so there they still nudge |
-| Shift+0 (0 in Live) | Activate or deactivate the selection | Mute or unmute the selected stroke. Live has it on a bare 0, which is the start of the piece here (see the app's own keys) |
+| 0 | Activate or deactivate the selection | Mute or unmute the selected stroke, on the top row or the number pad. With no stroke selected it does nothing. In a field that takes figures (Length, the seed, a search) a 0 is typed, and a 0 given to a control in Key Map mode does that and not this |
 | R | Reverse the selected audio clip | Play the selected stroke backwards, or forwards again |
 | Mod+C | Copy | Copy the selected stroke |
 | Mod+X | Cut | Cut the selected stroke: it is copied and comes off the field |
@@ -69,12 +69,11 @@ As in Live, the letters do one of two jobs, and **N** switches between them (Liv
 
 ## The app's own keys
 
-Live has no key for these, and leaves the keys free, bar Mod+K, M and 0:
+Live has no key for these, and leaves the keys free, bar Mod+K and M:
 
 | Key | What it does |
 |---|---|
 | M | The mixer along the bottom, on one key. It opens the bottom bar on the mix from wherever the bar was; M again puts the bar back as it was before: on its chain, on the perform deck, or folded. A mixer that was there all along is folded away. In focus mode the mixer comes up under the field, over the whole width, and M again (or Esc, or its fold cell) puts it away and the field is alone again. Mod+Alt+M, Live's own key for its mixer, does the same. This is the second key taken from Live, where M is the computer keyboard's switch: that is on N here |
-| 0 | The playhead to the start of the piece, on the top row or the number pad. Stopped, it goes there and stays stopped, and the next Space plays from the start; playing, the piece carries on from the start without a stop. It is the start of the whole piece whatever is selected and wherever a marker stands. The key works with the computer keyboard on or off, since a digit is no note. In a field that takes figures (Length, the seed, a search) a 0 is typed, and a 0 given to a control in Key Map mode does that and not this. Home, Live's key, does the same, and so does Stop pressed again while stopped. This is the third key taken from Live, where 0 mutes what is selected: that is on Shift+0 here |
 | 1 2 3 4 5 | Select, paint, erase, automate, sketch |
 | Mod+drag on the field | With the Paint tool, or with Select on the open field: sketch a sound to be made, from where it starts to where it ends, up for loud and down for soft; then say what it is (docs/sketch.md). Cmd on a Mac, Ctrl elsewhere. A Mod+click sketches one bar. The Sketch tool does the same with no key held |
 | ` (the key left of 1) | Keep what was just played, on one key |
@@ -102,8 +101,7 @@ Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a
 | Loop | L | Mod+L. L is a note, as in Live. |
 | Record | R | F9 |
 | Reverse | 9 | R |
-| Playhead to the start | Home or . | 0, and Home still. The full stop is the next marker now. |
-| Mute the selected stroke | 0 | Shift+0 |
+| Playhead to the start | Home or . | Home. The full stop is the next marker now. For a day a bare 0 did it and mute was on Shift+0; 0 mutes again, as in Live. |
 | The shortcut sheet | ? | Mod+/. ? shows and hides the info view, as in Live. |
 | Key Map mode | Mod+K | Mod+Shift+K. Mod+K opens Find, the list of everything the app does. |
 | The mixer | Mod+Alt+M, and it switched with the chain | M, and Mod+Alt+M still. It shows the mixer and puts the bar back as it was. |

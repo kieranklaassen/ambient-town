@@ -76,17 +76,14 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: '.', code: 'Period' }))).not.toBe('transport.home')
   })
 
-  it('sends the playhead to the start on 0, on the top row and on the number pad', () => {
-    // Whatever the computer keyboard is doing and whatever is selected: a digit is no note, and the key is the transport's.
+  it('mutes the selected stroke on 0, as Live does, on the top row and on the number pad', () => {
+    // Whatever the computer keyboard is doing: a digit is no note.
     for (const computerKeys of [true, false]) {
-      for (const strokeSelected of [true, false]) {
-        const held = { computerKeys, strokeSelected }
-        expect(resolveShortcutAction(event({ key: '0', code: 'Digit0', ...held }))).toBe('transport.home')
-        expect(resolveShortcutAction(event({ key: '0', code: 'Numpad0', ...held }))).toBe('transport.home')
-      }
+      expect(resolveShortcutAction(event({ key: '0', code: 'Digit0', computerKeys }))).toBe('stroke.mute')
+      expect(resolveShortcutAction(event({ key: '0', code: 'Numpad0', computerKeys }))).toBe('stroke.mute')
     }
     // The top row is read by place: AZERTY types "à" there.
-    expect(resolveShortcutAction(event({ key: 'à', code: 'Digit0' }))).toBe('transport.home')
+    expect(resolveShortcutAction(event({ key: 'à', code: 'Digit0' }))).toBe('stroke.mute')
     // With Num Lock off the number pad's key is Insert, and no figure.
     expect(resolveShortcutAction(event({ key: 'Insert', code: 'Numpad0' }))).toBeNull()
     // A figure typed into a field is the field's, and a held key is one press.
@@ -94,13 +91,13 @@ describe('resolveShortcutAction', () => {
       expect(resolveShortcutAction(event({ key: '0', code: 'Digit0', ...blocked }))).toBeNull()
       expect(resolveShortcutAction(event({ key: '0', code: 'Numpad0', ...blocked }))).toBeNull()
     }
-    for (const modifier of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }]) {
+    for (const modifier of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }]) {
       expect(resolveShortcutAction(event({ key: '0', code: 'Digit0', ...modifier }))).toBeNull()
       expect(resolveShortcutAction(event({ key: '0', code: 'Numpad0', ...modifier }))).toBeNull()
     }
-    expect(resolveShortcutAction(event({ key: '0', code: 'Numpad0', shiftKey: true }))).toBeNull()
-    // The sheet, the Stop cell and Find name the key that is on every keyboard.
-    expect(shortcutKeys('transport.home')).toBe('0')
+    expect(shortcutKeys('stroke.mute')).toBe('0')
+    // The start of the piece is on Live's key for it, and 0 is not the transport's.
+    expect(shortcutKeys('transport.home')).toBe('Home')
     expect(shouldPreventDefault('transport.home')).toBe(true)
   })
 
@@ -610,13 +607,8 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'é', code: 'Digit2' }))).toBe('tool.paint')
   })
 
-  it('maps Shift+0 to stroke.mute and Delete / Backspace to stroke.delete', () => {
-    // Live's 0, moved onto the same key shifted: a bare 0 is the start of the piece.
-    expect(resolveShortcutAction(event({ key: ')', code: 'Digit0', shiftKey: true }))).toBe('stroke.mute')
-    expect(resolveShortcutAction(event({ key: ')', code: 'Digit0', shiftKey: true, repeat: true }))).toBeNull()
-    expect(resolveShortcutAction(event({ key: ')', code: 'Digit0', shiftKey: true, typing: true }))).toBeNull()
-    expect(resolveShortcutAction(event({ key: ')', code: 'Digit0', shiftKey: true, metaKey: true }))).toBeNull()
-    expect(shortcutKeys('stroke.mute')).toBe('Shift+0')
+  it('maps 0 to stroke.mute and Delete / Backspace to stroke.delete', () => {
+    expect(resolveShortcutAction(event({ key: '0', code: 'Digit0' }))).toBe('stroke.mute')
     expect(resolveShortcutAction(event({ key: 'Delete', code: 'Delete' }))).toBe('stroke.delete')
     expect(resolveShortcutAction(event({ key: 'Backspace', code: 'Backspace' }))).toBe(
       'stroke.delete',
@@ -822,16 +814,17 @@ describe('SHORTCUT_HELP', () => {
 
   it('lists the stroke keys as active bindings', () => {
     expect(entry('Delete')?.description).toBe('Remove the selected stroke or marker')
-    expect(entry('Shift+0')?.description).toBe('Mute or unmute the selected stroke (0 in Live)')
-    // A bare 0 is the start of the piece: the app's own, with Live's Home beside it.
-    expect(entry('0')).toMatchObject({ own: true })
-    expect(entry('0')?.description).toMatch(/^Put the playhead at the start of the piece/)
+    expect(entry('0')?.description).toBe('Mute or unmute the selected stroke, on the top row or the number pad')
+    // 0 is Live's own key, and so is Home for the start of the piece.
+    expect(entry('0')?.own).toBeUndefined()
+    expect(entry('Shift+0')).toBeUndefined()
+    expect(entry('Home')?.description).toMatch(/^Put the playhead at the start of the piece/)
     expect(entry('Home')?.own).toBeUndefined()
     expect(entry('Mod+D')?.description).toBe('Duplicate the selected stroke; with none selected, the whole loop')
     expect(entry('Mod+Shift+D')?.description).toMatch(/^Duplicate the loop: the piece is twice as long/)
     expect(shortcutKeys('loop.duplicate')).toBe('Mod+Shift+D')
     expect(entry('Alt+drag')?.description).toBe('Move or trim a stroke freely, off the snap')
-    for (const keys of ['1 / 2 / 3 / 4', 'Delete', '0', 'Shift+0', 'Mod+D', 'Alt+drag']) {
+    for (const keys of ['1 / 2 / 3 / 4', 'Delete', '0', 'Mod+D', 'Alt+drag']) {
       expect(entry(keys)?.deferred, keys).toBeUndefined()
     }
   })
