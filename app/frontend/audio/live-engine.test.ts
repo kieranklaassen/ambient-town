@@ -73,6 +73,7 @@ import {
   brushTracksOf,
   createArrangementScore,
   instrumentOf,
+  masterLimiterOf,
   soundOps,
 } from './arrangement-score'
 import { UnreadableAudio } from './audio-file'
@@ -2083,6 +2084,132 @@ describe('LiveEngine live input', () => {
   })
 })
 
+describe('LiveEngine and the level the master limiter found', () => {
+  /** A limiter in place of the real one that reports its gain as the real one does, and remembers what it was told. */
+  function limiterThatReports() {
+    const state = { lift: 12, told: [] as [string, number][] }
+    const register = (devices: DeviceRegistry) => {
+      const descriptor = devices.describe(MASTER_LIMITER)
+      devices.register(
+        {
+          ...descriptor,
+          create: (context, options) => {
+            const node = (context as unknown as MockAudioContext).createGain() as unknown as AudioNode
+            const values: Record<string, number> = {}
+            for (const [name, spec] of Object.entries(descriptor.params)) values[name] = spec.default
+            Object.assign(values, options.params ?? {})
+            const device = {
+              id: descriptor.id,
+              input: node,
+              output: node,
+              params: descriptor.params,
+              meters: { reduction: { id: 0, name: 'Reduction' }, lift: { id: 2, name: 'Lift' } },
+              bypass: false,
+              latencySec: 0,
+              setParam: (name: string, value: number) => {
+                values[name] = value
+                state.told.push([name, value])
+              },
+              getParam: (name: string) => values[name] ?? 0,
+              meter: (name: string) => (name === 'lift' ? state.lift : 0),
+              watchMeters: () => () => {},
+              dispose: () => {},
+            }
+            return device as unknown as Device
+          },
+        },
+        { replace: true },
+      )
+    }
+    return { state, register }
+  }
+  const AGAIN = [
+    ['autoGain', 0],
+    ['autoGain', 12],
+  ]
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('has it listen again when another piece takes the field', async () => {
+    const { state, register } = limiterThatReports()
+    const { live } = await build(undefined, undefined, register)
+    await live.whenRendered()
+    state.told.length = 0
+    // The same limiter, by its id, in the piece that comes: the engine keeps the device.
+    live.document.load(live.playable(createArrangementScore())!)
+    expect(state.told).toEqual(AGAIN)
+    await live.whenRendered()
+    expect(state.told).toEqual(AGAIN)
+    await live.close()
+  })
+
+  it('has it listen again after an audition that brought the gain down while the piece stood still', async () => {
+    const { state, register } = limiterThatReports()
+    const { live } = await build(undefined, undefined, register)
+    await live.loadSample(7, new ArrayBuffer(2))
+    state.told.length = 0
+    live.playSample(7)
+    state.lift = 10.2
+    live.stopSample()
+    expect(state.told).toEqual(AGAIN)
+
+    // A preview is an audition too, and so is one that plays out.
+    state.told.length = 0
+    state.lift = 12
+    vi.useFakeTimers()
+    live.playSample(7)
+    state.lift = 9
+    vi.advanceTimersByTime(1999)
+    expect(state.told).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(state.told).toEqual(AGAIN)
+    vi.useRealTimers()
+
+    state.told.length = 0
+    state.lift = 12
+    live.playPreview({ sampleRate: 48000, channels: [new Float32Array(480), new Float32Array(480)] })
+    state.lift = 11
+    live.stopPreview()
+    expect(state.told).toEqual(AGAIN)
+    await live.close()
+  })
+
+  it('leaves it be when the piece plays, and when the audition did not move a level it had found', async () => {
+    const { state, register } = limiterThatReports()
+    const { live } = await build(undefined, undefined, register)
+    await live.loadSample(7, new ArrayBuffer(2))
+    state.told.length = 0
+    state.lift = 6
+    live.playSample(7)
+    live.stopSample()
+    expect(state.told).toEqual([])
+
+    live.engine.transport.start()
+    live.playSample(7)
+    state.lift = 3
+    live.stopSample()
+    expect(state.told).toEqual([])
+    await live.close()
+  })
+
+  it('tells a limiter still owed the telling when the piece starts to play', async () => {
+    const { state, register } = limiterThatReports()
+    const { live } = await build(undefined, undefined, register)
+    await live.whenRendered()
+    const level = vi.spyOn(live, 'outputLevel').mockReturnValue(0.3)
+    state.told.length = 0
+    live.document.load(live.playable(createArrangementScore())!)
+    // The last piece still rings.
+    expect(state.told).toEqual([])
+    live.engine.transport.start()
+    expect(state.told).toEqual(AGAIN)
+    level.mockRestore()
+    await live.close()
+  })
+})
+
 describe('LiveEngine keeping what was played', () => {
   const takeDevices = { createNode: mockNodeFactory }
   const captures = (ctx: MockAudioContext) =>
@@ -2146,6 +2273,48 @@ describe('LiveEngine keeping what was played', () => {
     expect(live.keepChannel).toBe('keys')
     expect(fader.isConnectedTo(input!)).toBe(true)
     expect(letGo).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes the whole mix as it goes into a limiter that turns it up, and as it leaves the master otherwise', async () => {
+    const { ctx, live } = await build()
+    await live.keepBuffer({}, takeDevices)
+    const [mix] = captures(ctx)
+    const inserts = () => live.engine.master.inserts
+    const limiter = () => inserts()[inserts().length - 1]
+    const before = () => inserts()[inserts().length - 2].output as unknown as MockAudioNode
+    const after = () => limiter().output as unknown as MockAudioNode
+    expect(limiter().id).toBe(MASTER_LIMITER)
+    live.setKeepSource('mix')
+    // A new piece's limiter has Auto gain on: what it adds is in no take.
+    expect(before().isConnectedTo(mix!)).toBe(true)
+    expect(after().isConnectedTo(mix!)).toBe(false)
+    // An effect put in front of the limiter rewires the chain: the take is still what goes into the limiter.
+    registerRecorded(live, ctx, 'hall', 'reverb')
+    expect(await live.addEffect('master', { deviceId: 'hall' })).toBe(true)
+    expect(inserts().map((device) => device.id).slice(-2)).toEqual(['hall', MASTER_LIMITER])
+    expect(before().isConnectedTo(mix!)).toBe(true)
+    expect(after().isConnectedTo(mix!)).toBe(false)
+    // Auto gain off: the mix as it leaves the master, as it always was.
+    live.document.apply({ type: 'device.setParam', device: masterLimiterOf(live.document.score)!.id, param: 'autoGain', value: 0 })
+    await live.whenRendered()
+    await Promise.resolve()
+    expect(before().isConnectedTo(mix!)).toBe(false)
+    expect(after().isConnectedTo(mix!)).toBe(true)
+    // And on again, then switched off whole: bypassed, it turns nothing up.
+    live.document.apply({ type: 'device.setParam', device: masterLimiterOf(live.document.score)!.id, param: 'autoGain', value: 12 })
+    await live.whenRendered()
+    await Promise.resolve()
+    expect(before().isConnectedTo(mix!)).toBe(true)
+    expect(after().isConnectedTo(mix!)).toBe(false)
+    live.document.apply({ type: 'device.bypass', device: masterLimiterOf(live.document.score)!.id, bypass: true })
+    await live.whenRendered()
+    await Promise.resolve()
+    expect(before().isConnectedTo(mix!)).toBe(false)
+    expect(after().isConnectedTo(mix!)).toBe(true)
+    // Pointed elsewhere, the mix is let go of.
+    live.setKeepSource('keys')
+    expect(after().isConnectedTo(mix!)).toBe(false)
+    expect(before().isConnectedTo(mix!)).toBe(false)
   })
 
   it('holds the input’s own buffer while a take is recorded, and no other', async () => {

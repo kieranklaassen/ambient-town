@@ -245,7 +245,8 @@ describe('arrangement score', () => {
     document.apply({ type: 'batch', ops: chainOps(document.score, 'master', chain), label: 'Load' })
     expect(document.score.master.inserts).toEqual([
       { id: 'utility-1', deviceId: 'utility', params: {}, bypass: false },
-      { id: 'ambient-limiter-2', deviceId: MASTER_LIMITER, params: { ceiling: -2 }, bypass: false },
+      // How far the piece is turned up goes over to it: the chain did not say.
+      { id: 'ambient-limiter-2', deviceId: MASTER_LIMITER, params: { ceiling: -2, autoGain: 12 }, bypass: false },
     ])
     // A sound's chain goes after its trim, and nothing of it stays.
     document.apply({
@@ -264,6 +265,49 @@ describe('arrangement score', () => {
     ])
   })
 
+
+  it('leaves a chain\'s own limiter the Auto gain the chain names, on it or in its preset', () => {
+    const own = (effect: { deviceId: string; preset?: string; params?: Record<string, number> }, named?: Parameters<typeof chainOps>[4]) => {
+      const document = withSound(7)
+      document.apply({ type: 'batch', ops: chainOps(document.score, 'master', { effects: [effect] }, 0, named), label: 'Load' })
+      return document.score.master.inserts[0]
+    }
+    expect(own({ deviceId: MASTER_LIMITER, params: { autoGain: 0 } }).params).toEqual({ autoGain: 0 })
+    expect(own({ deviceId: MASTER_LIMITER, params: { autoGain: 6 } }).params).toEqual({ autoGain: 6 })
+    // The engine knows what a preset names; without it only the device's own settings are read.
+    const presets = (device: { preset?: string; params?: Record<string, number> }) => ({
+      ...(device.preset === 'Full and dense' ? { gain: 3, autoGain: 12 } : {}),
+      ...device.params,
+    })
+    expect(own({ deviceId: MASTER_LIMITER, preset: 'Full and dense' }, presets)).toEqual({
+      id: 'ambient-limiter-2',
+      deviceId: MASTER_LIMITER,
+      preset: 'Full and dense',
+      params: {},
+      bypass: false,
+    })
+    expect(own({ deviceId: MASTER_LIMITER, preset: 'Master' }, presets).params).toEqual({ autoGain: 12 })
+  })
+
+  it('gives the last of a chain\'s limiters the piece\'s Auto gain, and none where the piece has none', () => {
+    const chain = {
+      effects: [{ deviceId: MASTER_LIMITER, params: { ceiling: -6 } }, { deviceId: 'utility' }, { deviceId: MASTER_LIMITER }],
+    }
+    const document = withSound(7)
+    document.apply({ type: 'device.setParam', device: LIMITER.id, param: 'autoGain', value: 7 })
+    document.apply({ type: 'batch', ops: chainOps(document.score, 'master', chain), label: 'Load' })
+    expect(document.score.master.inserts.map((device) => device.params)).toEqual([{ ceiling: -6 }, {}, { autoGain: 7 }])
+
+    // Auto gain off, a limiter switched off, a piece from before it: nothing is added to go over.
+    const off = withSound(7)
+    off.apply({ type: 'device.setParam', device: LIMITER.id, param: 'autoGain', value: 0 })
+    off.apply({ type: 'batch', ops: chainOps(off.score, 'master', chain), label: 'Load' })
+    expect(off.score.master.inserts.map((device) => device.params)).toEqual([{ ceiling: -6 }, {}, {}])
+    const bypassed = withSound(7)
+    bypassed.apply({ type: 'device.bypass', device: LIMITER.id, bypass: true })
+    bypassed.apply({ type: 'batch', ops: chainOps(bypassed.score, 'master', chain), label: 'Load' })
+    expect(bypassed.score.master.inserts.map((device) => device.params)).toEqual([{ ceiling: -6 }, {}, {}])
+  })
   it('starts on seed 1, and gives an arrangement saved before there was a seed the same one', () => {
     const score = createArrangementScore()
     expect(score.transport.seed).toBe(1)

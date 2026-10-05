@@ -76,9 +76,11 @@ import {
   findTrack,
   loadScore,
   patchInstrumentOps,
+  resolvePreset,
   scoreDeviceFromPatch,
   serializeScore,
   validatePatch,
+  isMeteredDevice,
   isNoteDevice,
   type Author,
   type ChannelStrip,
@@ -119,7 +121,9 @@ import {
   CLIPS_GROUP,
   DEFAULT_MASTER_GAIN,
   INPUT_TRACK,
+  LIMITER_AUTO_GAIN,
   LOOP_LENGTH_SEC,
+  MASTER_LIMITER,
   SCHEDULE_LOOKAHEAD_SEC,
   SYNTH_TRACK,
   addedEffectIndex,
@@ -155,6 +159,7 @@ import {
   type SinkContext,
 } from './audio-output'
 import { decodeAudioFile } from './audio-file'
+import { FoundLevel, type ListeningLimiter } from './found-level'
 import { preferPlaybackSession } from './audio-session'
 import { InputFormat, type InputMode } from './input-format'
 import { KEEP_SECTION_GAP_SEC } from './keep-plan'
@@ -176,6 +181,7 @@ import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
 import { REVERB_PARAMS, reverbOf, type ReverbParam, type ReverbValues } from './live-controls'
 import type { InstrumentMessage, InstrumentReply } from './messages'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
+import { LIMITER_LIFT_METER } from './strip-tools'
 import { StrokeEdits } from './stroke-edits'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 import { BEAT_SEC } from './tempo'
@@ -357,7 +363,8 @@ export type LoopRecordingHandlers = Pick<
  * live input, each in a buffer of its own), or one channel alone: what the
  * keys play (after the instrument's effects and level), the live input (as
  * takes are recorded), all painted sound (the clips group, with every
- * stroke's effects and room), or the whole mix as it leaves the master.
+ * stroke's effects and room), or the whole mix as it leaves the master
+ * (before the limiter's Auto gain turns it up, where that is on).
  */
 export type KeepSource = 'played' | 'keys' | 'input' | 'strokes' | 'mix'
 export const KEEP_SOURCES: readonly KeepSource[] = ['played', 'keys', 'input', 'strokes', 'mix']
@@ -534,6 +541,10 @@ export class LiveEngine {
   private renderCountValue = 0
   private readonly stopFollowing: () => void
   private preview: { source: AudioBufferSourceNode; gain: GainNode } | null = null
+  // Set while the audition voice plays a sample: when the sound will have run its length.
+  private sampleEnd: ReturnType<typeof setTimeout> | null = null
+  // Keeps the level the master limiter's Auto gain found the piece's own (`found-level.ts`).
+  private readonly foundLevel: FoundLevel
   private readonly stopFollowingPlugins: () => void
   private readonly stopFollowingTransport: () => void
   // The vibe the graph was last told to be, and the room waiting for it to rest.
@@ -573,6 +584,11 @@ export class LiveEngine {
     this.toneStage = toneStage
     this.audition = audition
     this.fedInstrument = this.synth.device
+    this.foundLevel = new FoundLevel({
+      limiters: () => this.listeningLimiters(),
+      outputLevel: () => this.outputLevel(),
+      playing: () => engine.transport.state === 'playing',
+    })
     // Made once the group and the instrument above were found: an arrangement that did not render
     // has neither, and nothing may be left listening to the document when this throws for it.
     this.arbiter = new Arbiter(document, { renderer })
@@ -582,7 +598,11 @@ export class LiveEngine {
     this.stopFollowing = document.onChange((change) => {
       // Another piece took the field: an instrument or a preset still being tried was picked
       // for the one that left, and is not an edit of this one.
-      if (change.kind === 'load') this.instrumentPick += 1
+      if (change.kind === 'load') {
+        this.instrumentPick += 1
+        // And the level the master limiter found was the level of the one that left.
+        this.foundLevel.anotherPiece()
+      }
       this.noteStrokeEdits()
       this.followVibe()
       this.followReverb()
@@ -593,6 +613,8 @@ export class LiveEngine {
     this.runPassValue = engine.transport.anchor?.iteration ?? null
     this.stopFollowingTransport = engine.transport.onChange((change) => {
       if (change.reason === 'start' || change.reason === 'seek') this.forgetStrokeEdits()
+      if (change.reason === 'start') this.foundLevel.played()
+      else if (change.reason === 'stop' || change.reason === 'pause' || change.reason === 'end') this.foundLevel.stopped()
       // A change of speed pins the transport again where it is: nothing started or moved.
       if (change.reason !== 'rate') this.runPassValue = engine.transport.anchor?.iteration ?? null
     })
@@ -1310,6 +1332,13 @@ export class LiveEngine {
     }
   }
 
+  /** The settings a device of a patch or of the document names: its preset's, and over them the ones written on it. */
+  private namedParams(device: PatchDevice): Readonly<Record<string, number>> {
+    const descriptor = this.engine.devices.get(device.deviceId)
+    const preset = descriptor && device.preset !== undefined ? resolvePreset(descriptor, device.preset).params : {}
+    return { ...preset, ...device.params }
+  }
+
   private async loadScoredChain(
     owner: string,
     pinned: number,
@@ -1320,7 +1349,7 @@ export class LiveEngine {
     const [issue] = validatePatch(chain, this.engine.devices)
     if (issue) throw new Error(`"${chain.name}" cannot be loaded: ${issue.path} ${issue.message}`)
     const label = `Load ${chain.name}`
-    const ops = chainOps(this.document.score, owner, chain, pinned)
+    const ops = chainOps(this.document.score, owner, chain, pinned, (device) => this.namedParams(device))
     const applied = this.write({ type: 'batch', ops, label }, label, author)
     await this.whenRendered()
     return applied
@@ -1344,9 +1373,11 @@ export class LiveEngine {
       if (this.preview !== playing) return
       this.preview = null
       gain.disconnect()
+      this.auditionEnded()
       onEnded?.()
     }
     this.preview = playing
+    this.foundLevel.auditionBegan()
     source.start()
   }
 
@@ -1360,6 +1391,25 @@ export class LiveEngine {
     gain.gain.setValueAtTime(1, now)
     gain.gain.linearRampToValueAtTime(0, now + PREVIEW_STOP_FADE_SEC)
     source.stop(now + PREVIEW_STOP_FADE_SEC)
+    this.auditionEnded()
+  }
+
+  /** A preview or the audition voice fell silent: with neither sounding, the audition is over. */
+  private auditionEnded(): void {
+    if (this.preview === null && this.sampleEnd === null) this.foundLevel.auditionOver()
+  }
+
+  /** The master's limiters whose Auto gain is on: what turns the mix up, and by how much is the piece's to find. */
+  private listeningLimiters(): ListeningLimiter[] {
+    return this.engine.master.inserts
+      .slice(MASTER_PINNED_INSERTS)
+      .filter(
+        (device) =>
+          device.id === MASTER_LIMITER &&
+          LIMITER_AUTO_GAIN in device.params &&
+          device.getParam(LIMITER_AUTO_GAIN) > 0,
+      )
+      .flatMap((device) => (isMeteredDevice(device) && LIMITER_LIFT_METER in device.meters ? [device] : []))
   }
 
   get previewing(): boolean {
@@ -1873,6 +1923,17 @@ export class LiveEngine {
     if (!recorder) return
     const source = this.keepChannel
     if (source === 'mix') {
+      // With Auto gain on, the mix as it goes into the limiter: what the limiter turns it up by is in no
+      // take, or the take, played through the same master, would be turned up a second time.
+      const unlifted = this.mixBeforeAutoGain()
+      if (unlifted) {
+        if (this.keepTapped) this.engine.master.removeTap(recorder.node)
+        this.keepTapped = false
+        // Wired afresh each time: the master cuts every wire out of a node when the chain around it changes.
+        recorder.disconnect()
+        recorder.connect(unlifted)
+        return
+      }
       // After the plate and the master's own effects: the master hands out copies of that.
       recorder.disconnect()
       if (!this.keepTapped) this.engine.master.addTap(recorder.node)
@@ -1890,6 +1951,22 @@ export class LiveEngine {
           : null
     if (node) recorder.connect(node)
     else recorder.disconnect()
+  }
+
+  /** Where the mix goes into the last of the master's limiters that turns it up (Auto gain on, not switched off), if one does. */
+  private mixBeforeAutoGain(): AudioNode | null {
+    const inserts = this.engine.master.inserts
+    for (let index = inserts.length - 1; index >= MASTER_PINNED_INSERTS; index -= 1) {
+      const device = inserts[index]
+      const lifts =
+        device.id === MASTER_LIMITER &&
+        !device.bypass &&
+        LIMITER_AUTO_GAIN in device.params &&
+        device.getParam(LIMITER_AUTO_GAIN) > 0
+      // What the app pins on the master comes first, so something is always before it.
+      if (lifts) return inserts[index - 1].output
+    }
+    return null
   }
 
   /** Whether takes are recorded after the input's effects and level (the default) or as the input comes in. */
@@ -2194,10 +2271,24 @@ export class LiveEngine {
       this.voiceSampleId = sampleId
     }
     playInstrumentSample(this.audition)
+    // The voice plays it once and does not say when it is done.
+    this.dropSampleEnd()
+    this.sampleEnd = setTimeout(() => {
+      this.sampleEnd = null
+      this.auditionEnded()
+    }, loaded.buffer.duration * 1000)
+    this.foundLevel.auditionBegan()
   }
 
   stopSample(): void {
     stopInstrumentSample(this.audition)
+    this.dropSampleEnd()
+    this.auditionEnded()
+  }
+
+  private dropSampleEnd(): void {
+    if (this.sampleEnd !== null) clearTimeout(this.sampleEnd)
+    this.sampleEnd = null
   }
 
   /**
@@ -2241,6 +2332,8 @@ export class LiveEngine {
     this.standInTails.clear()
     this.dropInput()
     this.stopPreview()
+    this.dropSampleEnd()
+    this.foundLevel.dispose()
     for (const { timer } of this.syncs.values()) clearTimeout(timer)
     this.syncs.clear()
     this.stopFollowing()
