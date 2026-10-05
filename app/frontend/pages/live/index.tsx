@@ -167,6 +167,7 @@ import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
+import { adoptMade } from './adopt-made'
 import { backUpArrangement } from './arrangement-storage'
 import type { FingerTapAction } from './finger-taps'
 import { HAND_KINDS, Hand, brushSlot, type HandPick, type HandSound } from './focus-hand'
@@ -198,7 +199,7 @@ import ShortcutOverlay from './shortcut-overlay'
 import { railsSoundcloudServer } from './soundcloud/server'
 import SoundcloudPanel, { ExportUpload, SoundcloudNote } from './soundcloud/soundcloud-panel'
 import { useSoundcloud } from './soundcloud/use-soundcloud'
-import { channelChoice, hostsPlugin, type KeptChain } from './channel-merge'
+import { afterPluginState, channelChoice, type KeptChain } from './channel-merge'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
@@ -217,7 +218,7 @@ import {
   type FollowState,
 } from './timeline-view'
 import SettingsMenu from './settings-menu'
-import { soundTrack, trackSound, type MoveOptions } from './perform'
+import { playOnceRead, soundTrack, trackSound, type MoveOptions } from './perform'
 import PerformDeck, { type CueLook } from './perform-deck'
 import { cueSampleId } from './perform-view'
 import PerformStrip, { FOCUS_PERFORM_STORAGE_KEY, FocusBarTab, type FocusBar } from './perform-strip'
@@ -1282,25 +1283,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     const sampleId = cueSampleId(cue)
     const url = sampleId === null ? null : sampleUrl(sampleId)
     if (sampleId === null || url === null) return null
-    try {
-      await ensureSampleLoaded(sampleId, url)
-    } catch {
-      // It could not be read: its row in the browser says why.
-      return null
-    }
-    return perform.rig.cue(cue.id)
+    return playOnceRead(arrangement, () => ensureSampleLoaded(sampleId, url), () => perform.rig.cue(cue.id))
   }
 
   /** Plays any sound the page lists once, on the cue grid: a sound of the hand on the perform bar of focus mode. */
   async function fireSound(sampleId: number): Promise<number | null> {
     const url = sampleUrl(sampleId)
     if (url === null) return null
-    try {
-      await ensureSampleLoaded(sampleId, url)
-    } catch {
-      return null
-    }
-    return perform.rig.fire(sampleId)
+    return playOnceRead(arrangement, () => ensureSampleLoaded(sampleId, url), () => perform.rig.fire(sampleId))
   }
 
   /** What a cue's pad shows of its sound, and whether the page can play it. */
@@ -2082,30 +2072,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   /** Takes audio rendered in the page as a made sound's audio; `replacing` swaps what its strokes play. */
-  async function adoptMadeSample(
+  function adoptMadeSample(
     sampleId: number,
     audio: PlanarAudio,
     replacing: boolean,
   ): Promise<LoadedSample | null> {
-    const engine = engineRef.current
-    if (!engine) return null
-    if (replacing) {
-      if (playingSampleId === sampleId) stopSample()
-      engine.forgetSample(sampleId)
-    }
-    const loaded = await engine.adoptSample(sampleId, audio)
-    // A sample instrument that was playing the old audio plays the new.
-    if (brushSample?.id === sampleId) engine.setInstrumentSample(sampleId)
-    resetSchedule()
-    setSampleInfo((previous) =>
-      new Map(previous).set(sampleId, {
-        peaks: loaded.peaks,
-        analysis: loaded.analysis,
-        durationSec: loaded.durationSec,
-      }),
+    return adoptMade(
+      {
+        engine: engineRef.current,
+        playingSampleId,
+        stopSample,
+        brushSampleId: brushSample?.id ?? null,
+        resetSchedule,
+        setSampleInfo,
+        setSampleFaults,
+        sourceLoaded: (id, durationSec) => arrangement.sourceLoaded(id, durationSec),
+      },
+      sampleId,
+      audio,
+      replacing,
     )
-    arrangement.sourceLoaded(sampleId, loaded.durationSec)
-    return loaded
   }
 
   /** Made sounds that cannot be deleted now: on the timeline, or what another made sound is made from. */
@@ -2831,9 +2817,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * arrangement holds of it, so what a hosted plug-in in it holds besides its knobs is read in first.
    */
   function withPluginState(sampleIds: number[], edit: () => void) {
-    const engine = engineRef.current
-    if (engine && hostsPlugin(arrangement.score, ...sampleIds)) void engine.capturePluginState().then(edit, edit)
-    else edit()
+    afterPluginState(arrangement, engineRef.current, sampleIds, edit)
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.

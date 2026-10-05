@@ -38,7 +38,7 @@ export interface OpenPlayerOptions {
   into?: HTMLElement | null
   /** A piece to open once the player is up: the bytes of a `.ambient` file, or where the host page can fetch one. */
   piece?: PlayerPiece
-  /** How long to wait for the player's page before giving up, in milliseconds. */
+  /** How long to wait for the player's page before giving up, in milliseconds; `Infinity` to wait without end. */
   timeoutMs?: number
 }
 
@@ -73,6 +73,8 @@ export interface Player {
 }
 
 export const DEFAULT_PLAYER_TIMEOUT_MS = 20_000
+/** The longest a browser's timer counts, in milliseconds. One set for longer, or for a time without end, fires at once. */
+const LONGEST_TIMER_MS = 2 ** 31 - 1
 
 const HIDDEN_FRAME =
   'position:fixed;inset-inline-start:0;inset-block-end:0;inline-size:1px;block-size:1px;border:0;opacity:0;pointer-events:none'
@@ -218,13 +220,17 @@ export function openPlayer(options: OpenPlayerOptions): Promise<Player> {
   }
 
   return new Promise<Player>((resolve, reject) => {
-    const giveUp = view.setTimeout(() => {
-      player.close()
-      reject(new Error(`The player at ${src.href} did not answer within ${Math.round(timeoutMs / 1000)} seconds.`))
-    }, timeoutMs)
+    // A wait no timer can count is a wait without end: none is set for it, where the browser's would end it at once.
+    const giveUp =
+      timeoutMs > LONGEST_TIMER_MS
+        ? null
+        : view.setTimeout(() => {
+            player.close()
+            reject(new Error(`The player at ${src.href} did not answer within ${Math.round(timeoutMs / 1000)} seconds.`))
+          }, timeoutMs)
     up = () => {
       up = null
-      view.clearTimeout(giveUp)
+      if (giveUp !== null) view.clearTimeout(giveUp)
       if (piece === undefined) {
         resolve(player)
         return

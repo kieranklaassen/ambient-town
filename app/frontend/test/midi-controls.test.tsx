@@ -465,6 +465,30 @@ describe('next to a Push', () => {
     expect(live.onmidimessage).not.toBeNull()
   })
 
+  it('leaves out a Push that was connected while the browser was still being asked for MIDI', async () => {
+    const live = port('1', 'Ableton Push 3 Live Port')
+    const pads = port('3', 'Pads')
+    const { access } = midi([live, port('2', 'Ableton Push 3 User Port'), pads])
+    // The browser takes its time to hand MIDI over: a question to the person, a backend to start.
+    let hand!: () => void
+    Object.defineProperty(navigator, 'requestMIDIAccess', {
+      value: () => new Promise((resolve) => (hand = () => resolve(access))),
+      configurable: true,
+    })
+    const { rerender } = render(block())
+    await connect()
+    // The Push's own block connected it meanwhile.
+    rerender(block({ hidePort: (name) => parsePushPortName(name) !== null }))
+    await act(async () => hand())
+    // Its pads are its own block's to play: here they are no keys, and it is not in the list.
+    send(live, 0x90, 36, 100)
+    send(pads, 0x90, 40, 100)
+    expect(played).toEqual(['on 40 0.63'])
+    expect(live.onmidimessage).toBeNull()
+    expect(options()).toEqual(['All inputs', 'Pads', 'None'])
+    expect(picker().value).toBe(ALL_INPUTS)
+  })
+
   it('says in the info view what the picker does, and that a connected Push is left out of it', async () => {
     midi([port('1', 'Ableton Push 3 Live Port'), port('3', 'Pads')])
     const { container } = render(block({ hidePort: (name) => parsePushPortName(name) !== null }))

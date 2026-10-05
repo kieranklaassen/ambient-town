@@ -144,6 +144,8 @@ export function startBridge(options = {}) {
     let requestCount = 0
     /** MCP sessions: session id to `{ name, version }` of the agent. */
     const sessions = new Map()
+    /** The close under way, once asked for: from then on no page is asked anything. */
+    let closing = null
     // What the last page said it has, for when none is open.
     const stored = readState(stateDir)
     let cache = {
@@ -156,6 +158,9 @@ export function startBridge(options = {}) {
     const agents = () => [...sessions.values()]
 
     function emit(page, event, data) {
+      // A stream this bridge has ended is still in the list until its connection goes, and a
+      // write to it is an error thrown a tick later with nobody to catch it.
+      if (page.response.writableEnded) return
       page.response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
     }
 
@@ -200,6 +205,8 @@ export function startBridge(options = {}) {
           }
           const agent = sessions.get(context.sessionId)?.name ?? context.clientName ?? null
           log(`call ${name} from ${agent ?? 'an unnamed agent'}`)
+          // The rest of a batch whose first call the close has just answered: no page is asked now.
+          if (closing) return { ok: false, error: CLOSED }
           const page = currentPage()
           if (!page) return { ok: false, error: NOT_OPEN }
           const id = `r${++requestCount}`
@@ -418,7 +425,6 @@ export function startBridge(options = {}) {
     }, pingMs)
     pinger.unref()
 
-    let closing = null
     function close() {
       closing ??= new Promise((closed) => {
         clearInterval(pinger)

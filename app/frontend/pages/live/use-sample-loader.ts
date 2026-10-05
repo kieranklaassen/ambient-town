@@ -85,7 +85,13 @@ export async function fetchBytes(url: string): Promise<ArrayBuffer> {
     if (ofAFolder) throw new UnreadableAudio(GONE)
     throw new Error(`Sample fetch failed (${response.status})`)
   }
-  return response.arrayBuffer()
+  try {
+    return await response.arrayBuffer()
+  } catch (failure) {
+    // It went while its bytes were read: the answer began and its body broke off.
+    if (ofAFolder) throw new UnreadableAudio(GONE)
+    throw failure
+  }
 }
 
 /**

@@ -715,6 +715,49 @@ describe('the boxes over the page', () => {
     expect(onSelect).toHaveBeenCalledTimes(2)
   })
 
+  // The two ways a switch could be left half pressed by a mode: a press that was down when the mode came
+  // on, and Return in the mode, of which the knob heard the key and never the click.
+  it('leaves a switch its own press that was down when the mode came on, and no Return to act on after the mode', () => {
+    const onSelect = vi.fn()
+    const onChange = vi.fn()
+    const Switch = () => (
+      <div className="workstation-shell">
+        <div data-map-macro="lamp" aria-label="Lamp switch">
+          <Knob label="Lamp" value={0} defaultValue={0} min={0} max={1} step={1} wholeSteps onChange={onChange} />
+        </div>
+      </div>
+    )
+    const overlay = <MapOverlay kind="midi" table={[]} selectedKey={null} waiting={false} live={null} onSelect={onSelect} />
+    const { rerender } = render(<Switch />)
+    const knob = screen.getByRole('slider', { name: 'Lamp' })
+    // Away from where the test before pressed: a press at that place so soon after would be taken for its second.
+    const at = { pointerId: 1, button: 0, clientX: 200, clientY: 120 }
+    // The press goes down, and the mode comes on by its key under it.
+    fireEvent.pointerDown(knob, at)
+    rerender(
+      <>
+        <Switch />
+        {overlay}
+      </>,
+    )
+    // Its end is the switch's, as a fader's is: it goes over once. The click the press ends in picks it.
+    fireEvent.pointerUp(knob, at)
+    fireEvent.click(knob, { ...at, detail: 1 })
+    expect(onChange.mock.calls).toEqual([[1]])
+    expect(onSelect).toHaveBeenCalledTimes(1)
+
+    // Return in the mode: the key is the knob's and its click the mode's, so the knob waits for a click that never came.
+    knob.focus()
+    fireEvent.keyDown(knob, { key: 'Enter', code: 'Enter' })
+    fireEvent.click(knob, { detail: 0 })
+    expect(onSelect).toHaveBeenCalledTimes(2)
+    rerender(<Switch />)
+    // Whatever key is pressed next with the keys still on it ends the wait: Space and the click a browser makes of it switch nothing.
+    fireEvent.keyDown(knob, { key: ' ', code: 'Space' })
+    fireEvent.click(knob, { detail: 0 })
+    expect(onChange.mock.calls).toEqual([[1]])
+  })
+
   it('lets go of the page when the mode ends', () => {
     const onLoop = vi.fn()
     const { rerender } = render(
