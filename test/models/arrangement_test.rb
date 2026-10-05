@@ -2,6 +2,11 @@ require "test_helper"
 
 class ArrangementTest < ActiveSupport::TestCase
   SCORE = { "id" => "ambient-live", "tracks" => [], "groups" => [ { "id" => "clips" } ] }.freeze
+  TAKE_UID = "0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11".freeze
+  OTHER_TAKE_UID = "7c1d2a90-33aa-4b1e-8d6f-5a4e1b2c3d4e".freeze
+  THIRD_TAKE_UID = "3e2f1a0b-9c8d-4e7f-a6b5-c4d3e2f1a0b9".freeze
+  FILE_UID = "9f86d081884c7d659a2feaa0c55ad015".freeze
+  OTHER_FILE_UID = "2c26b46b68ffc68ff99b453c1d304134".freeze
 
   setup { @user = users(:owner) }
 
@@ -122,4 +127,137 @@ class ArrangementTest < ActiveSupport::TestCase
     assert_equal [ opened ], PieceShare.all.to_a
     assert opened.reload.ended_at
   end
+
+  test "a copy for another person is a piece of theirs with the same score and lists, and its audio is theirs on the files the owner's account keeps" do
+    take, file = keep_take(TAKE_UID), keep_file(FILE_UID)
+    made = [ { "sampleId" => 2_000_000_000, "notes" => [ { "note" => 60, "gain" => nil } ] } ]
+    piece = @user.arrangements.create!(name: "Dusk", score: SCORE, made: made, takes: [ take_named(TAKE_UID) ], files: [ file_named(FILE_UID) ])
+    friend = users(:other)
+
+    copy, left_out = assert_no_difference -> { ActiveStorage::Blob.count } do
+      piece.copy_for(friend)
+    end
+
+    assert_equal [ copy ], friend.arrangements.to_a
+    assert_not_equal piece, copy
+    assert_equal [ "Dusk", SCORE, made, [ take_named(TAKE_UID) ], [ file_named(FILE_UID) ] ], copy.reload.then { |kept| [ kept.name, kept.score, kept.made, kept.takes, kept.files ] }
+    assert_equal [], left_out
+    assert_equal take.audio.blob, friend.takes.sole.audio.blob
+    assert_equal file.audio.blob, friend.sound_files.sole.audio.blob
+    assert_equal [ TAKE_UID, FILE_UID ], [ friend.takes.sole.uid, friend.sound_files.sole.uid ]
+    assert_equal({ name: "Robin", you: true }, copy.saved_by(friend))
+  end
+
+  test "a copy for the piece's owner uses the audio they have" do
+    keep_take(TAKE_UID)
+    keep_file(FILE_UID)
+    piece = @user.arrangements.create!(name: "Dusk", score: SCORE, takes: [ take_named(TAKE_UID) ], files: [ file_named(FILE_UID) ])
+
+    copy, left_out = assert_no_difference [ -> { Take.count }, -> { SoundFile.count }, -> { ActiveStorage::Attachment.count } ] do
+      piece.copy_for(@user)
+    end
+
+    assert_equal [ piece, copy ], @user.arrangements.order(:id).to_a
+    assert_equal [ [ TAKE_UID ], [ FILE_UID ], [] ], [ copy.take_uids, copy.file_uids, left_out ]
+  end
+
+  test "a copy has the piece's name where the person has no piece of that name, and else the name counted on" do
+    keep_take(TAKE_UID)
+    piece = @user.arrangements.create!(name: "Dusk", score: SCORE, takes: [ take_named(TAKE_UID) ])
+    friend = users(:other)
+
+    assert_equal [ "Dusk", "Dusk 2", "Dusk 3" ], 3.times.map { piece.copy_for(friend).first.name }
+    assert_equal [ "Dusk 2", "Dusk 3" ], 2.times.map { piece.copy_for(@user).first.name }
+    # The audio went with the first copy, and the later ones use it.
+    assert_equal 1, friend.takes.count
+  end
+
+  test "a counted name is cut to fit, and still names a piece" do
+    long = @user.arrangements.create!(name: "a" * 80, score: SCORE)
+    spaced = @user.arrangements.create!(name: "#{'b' * 77} cc", score: SCORE)
+
+    assert_equal "#{'a' * 78} 2", long.copy_for(@user).first.name
+    assert_equal "#{'a' * 78} 3", long.copy_for(@user).first.name
+    # Cut where the name has a space, the count follows the word before it.
+    assert_equal "#{'b' * 77} 2", spaced.copy_for(@user).first.name
+    assert_equal 5, @user.arrangements.count
+  end
+
+  test "a copy leaves out the sounds whose audio the owner's account no longer has, and names them" do
+    [ TAKE_UID, OTHER_TAKE_UID, THIRD_TAKE_UID ].each { |uid| keep_take(uid) }
+    [ FILE_UID, OTHER_FILE_UID ].each { |uid| keep_file(uid) }
+    piece = @user.arrangements.create!(name: "Dusk", score: SCORE,
+      takes: [ take_named(TAKE_UID, "Take 1"), take_named(OTHER_TAKE_UID, "Take 2"), take_named(THIRD_TAKE_UID, "Take 3") ],
+      files: [ file_named(OTHER_FILE_UID, "Kick.wav"), file_named(FILE_UID, "Rain.mp3") ])
+    @user.takes.find_by!(uid: OTHER_TAKE_UID).destroy!
+    @user.sound_files.find_by!(uid: OTHER_FILE_UID).destroy!
+    # The row is there, and the audio it was for is not.
+    @user.takes.find_by!(uid: THIRD_TAKE_UID).audio.purge
+
+    copy, left_out = piece.copy_for(users(:other))
+
+    assert_equal [ "Take 2", "Take 3", "Kick.wav" ], left_out
+    assert_equal [ [ take_named(TAKE_UID, "Take 1") ], [ file_named(FILE_UID, "Rain.mp3") ], SCORE ], copy.reload.then { |kept| [ kept.takes, kept.files, kept.score ] }
+    assert_equal [ [ TAKE_UID ], [ FILE_UID ] ], [ users(:other).takes.pluck(:uid), users(:other).sound_files.pluck(:uid) ]
+  end
+
+  private
+    def keep_take(uid, user: @user)
+      user.takes.new(uid: uid).tap do |take|
+        take.audio.attach(io: file_fixture("tone.wav").open, filename: "#{uid}.wav", content_type: "audio/wav")
+      end.tap(&:save!)
+    end
+
+    def keep_file(uid, user: @user)
+      user.sound_files.new(uid: uid).tap { |file| file.audio.attach(io: file_fixture("tone.wav").open, filename: uid) }.tap(&:save!)
+    end
+
+    # A take and a file as the page lists them with a saved session; the server reads the uid, and the name for a copy.
+    def take_named(uid, name = "Take 1")
+      { "sampleId" => 3_000_000_001, "uid" => uid, "name" => name, "durationSec" => 1.0 }
+    end
+
+    def file_named(uid, name = "Rain.mp3")
+      { "sampleId" => -1, "uid" => uid, "name" => name, "file" => "audio/files/#{uid}.mp3", "type" => "audio/mpeg" }
+    end
+end
+
+# A copy that fails halfway is taken back by its own transaction, which a test that runs
+# inside one transaction would not show. So this writes for real, and takes what it wrote
+# away again.
+class ArrangementCopyForRealTest < ActiveSupport::TestCase
+  self.use_transactional_tests = false
+
+  teardown do
+    Arrangement.delete_all
+    Take.destroy_all
+    SoundFile.destroy_all
+    ActiveStorage::Blob.find_each(&:purge)
+  end
+
+  test "a copy whose piece could not be written leaves none of its audio in the person's account" do
+    owner, friend = users(:owner), users(:other)
+    owner.takes.new(uid: ArrangementTest::TAKE_UID).tap do |take|
+      take.audio.attach(io: file_fixture("tone.wav").open, filename: "take.wav", content_type: "audio/wav")
+    end.save!
+    owner.sound_files.new(uid: ArrangementTest::FILE_UID).tap { |file| file.audio.attach(io: file_fixture("tone.wav").open, filename: "file") }.save!
+    piece = owner.arrangements.create!(name: "Dusk", score: ArrangementTest::SCORE,
+      takes: [ { "uid" => ArrangementTest::TAKE_UID, "name" => "Take 1" } ], files: [ { "uid" => ArrangementTest::FILE_UID, "name" => "Rain.mp3" } ])
+
+    while_no_piece_can_be_written do
+      assert_raises(ActiveRecord::StatementInvalid) { piece.copy_for(friend) }
+    end
+
+    assert_equal [ 0, 0, 0 ], [ friend.takes.count, friend.sound_files.count, friend.arrangements.count ]
+    assert_equal 2, ActiveStorage::Attachment.count
+  end
+
+  private
+    # The table refuses every new row, as it would with the disk full: what was written before it stands to be taken back.
+    def while_no_piece_can_be_written
+      ActiveRecord::Base.connection.execute "CREATE TEMP TRIGGER no_new_piece BEFORE INSERT ON arrangements BEGIN SELECT RAISE(ABORT, 'no piece can be written'); END"
+      yield
+    ensure
+      ActiveRecord::Base.connection.execute "DROP TRIGGER no_new_piece"
+    end
 end

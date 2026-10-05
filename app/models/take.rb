@@ -26,8 +26,11 @@ class Take < ApplicationRecord
     where(user: user, created_at: ...UNCLAIMED_FOR.ago).where.not(uid: claimed)
   end
 
+  # Which takes are named is read inside the transaction that deletes, and the database
+  # gives that to one writer at a time: a save beside it has gone in before the look, and
+  # its takes are kept, or looks for its takes after the delete.
   def self.prune(user)
-    unclaimed_by(user).destroy_all
+    transaction { unclaimed_by(user).destroy_all }
   end
 
   private

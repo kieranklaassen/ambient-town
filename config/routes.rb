@@ -22,6 +22,13 @@ Rails.application.routes.draw do
     resources :shares, only: %i[ index create destroy ], controller: "piece_shares" do
       delete :mine, on: :collection
     end
+    # A shared piece's audio is in its owner's account, and is asked for through the piece by
+    # whoever may open it. So is a copy of the piece as a piece of one's own.
+    scope module: :pieces do
+      resources :takes, only: %i[ index show create ], param: :uid
+      resources :sound_files, only: %i[ index show create ], param: :uid
+      resource :copy, only: :create
+    end
   end
   resources :takes, only: %i[ index show create ], param: :uid
   resources :sound_files, only: %i[ index show create ], param: :uid

@@ -90,6 +90,33 @@ class Arrangement < ApplicationRecord
     last_save_known? ? own_revision : lock_version
   end
 
+  # A copy of the last save as a piece of this person's own, and the names of the sounds it
+  # was made without. No audio travels for it: for each take and audio file the piece names,
+  # the person's account is given a row of its own on the file the owner's account keeps,
+  # and the file stays for as long as either row does. A sound whose audio the owner's
+  # account no longer has is left out, and is silent in the copy.
+  #
+  # The piece, the audio and the names of the person's pieces are read inside the transaction
+  # that writes, which the database gives to one writer at a time: so no save, delete or
+  # prune comes between the look and the rows, and a copy is made whole or not at all.
+  def copy_for(person)
+    tries ||= 0
+    transaction do
+      reload
+      kept_takes, lost_takes = takes.partition { |take| hand_on user.takes, person.takes, take["uid"] }
+      kept_files, lost_files = files.partition { |file| hand_on user.sound_files, person.sound_files, file["uid"] }
+
+      copy = person.arrangements.new(name: name_free_for(person), score: score, made: made, takes: kept_takes, files: kept_files)
+      raise ActiveRecord::RecordInvalid, copy unless copy.save_by(person)
+
+      [ copy, (lost_takes + lost_files).map { |sound| sound["name"].to_s } ]
+    end
+  rescue ActiveRecord::RecordNotUnique
+    # Where another save took the name after all, the table's index refused this one: made again, the copy takes the next.
+    retry if (tries += 1) < 3
+    raise
+  end
+
   def take_uids
     takes.is_a?(Array) ? takes.filter_map { |take| take["uid"] if take.is_a?(Hash) } : []
   end
@@ -99,6 +126,27 @@ class Arrangement < ApplicationRecord
   end
 
   private
+    # Whether the person's account has this audio, once it is given what the owner's has of it.
+    def hand_on(from, to, uid)
+      return true if to.exists?(uid: uid)
+
+      held = from.find_by(uid: uid)
+      held&.audio&.attached? && to.new(uid: uid).tap { |row| row.audio.attach(held.audio.blob) }.save!
+    end
+
+    # The piece's name where the person has no piece of that name. Where they have, the name
+    # with the first count after it that is free ("Dusk 2", then "Dusk 3"), cut to make room
+    # for the count.
+    def name_free_for(person)
+      taken = person.arrangements.pluck(:name)
+      return name unless taken.include?(name)
+
+      (2..).each do |count|
+        counted = "#{name.first(NAME_LENGTH - " #{count}".length).rstrip} #{count}"
+        return counted unless taken.include?(counted)
+      end
+    end
+
     # Whether the last save said who made it. One that did not went in under a build from
     # before pieces were shared, which takes a save of a piece from its owner alone: so it
     # was the owner's.
