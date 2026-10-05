@@ -23,7 +23,7 @@ import {
   factorySampleKnown,
   factorySoundFromUrl,
   factorySoundKnown,
-  isFactorySampleId,
+  isFactoryOrVariantSampleId,
   isFactoryUrl,
   soundPacksArrived,
 } from './factory-sounds'
@@ -339,7 +339,7 @@ export class SampleLoader {
       // have arrived (a piece that uses the made sound, opened as the page starts): it waits for them.
       const sourceUrl = this.host.sampleUrl(recipe.source) ?? (await factorySampleKnown(recipe.source))?.url ?? null
       // While they cannot be fetched the made sound is left unloaded, as the pack's own sound is: rendered with no source it would fail for good.
-      if (sourceUrl === null && isFactorySampleId(recipe.source) && !soundPacksArrived()) return null
+      if (sourceUrl === null && isFactoryOrVariantSampleId(recipe.source) && !soundPacksArrived()) return null
       const loaded = sourceUrl ? await this.bring(recipe.source, sourceUrl, entry.urgency, entry.asked) : null
       if (loaded) source = { key: this.audioKey(recipe.source), audio: planarFromSample(loaded.buffer) }
     }

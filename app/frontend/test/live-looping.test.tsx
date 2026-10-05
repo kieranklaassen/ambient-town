@@ -993,6 +993,8 @@ describe('useLiveRecording', () => {
     await act(() => hook.result.current.stop())
 
     replaceSession(page)
+    // The old layer is off the field from the moment the new piece arrives.
+    expect(hook.result.current.strokes).toEqual([])
     refuse(new Error('The take could not be read.'))
     await turns()
     // The layer is dropped as it would have been had it been read in: what went wrong with it is not this session's to hear.

@@ -177,6 +177,11 @@ export function isVariantSampleId(sampleId: number): boolean {
   return variantOf(sampleId) !== null
 }
 
+/** True for an id a factory sound or a variant of one has or may have: what the packs' arrival may yet put a sound to. */
+export function isFactoryOrVariantSampleId(sampleId: number): boolean {
+  return isFactorySampleId(sampleId) || isVariantSampleId(sampleId)
+}
+
 /** The sample id of the sound a variant is a variant of, or null for any other sample. */
 export function variantSoundSampleId(sampleId: number): number | null {
   const variant = variantOf(sampleId)
@@ -349,12 +354,13 @@ export async function factorySoundKnown(url: string): Promise<FactorySound | und
  * A factory sound as a sample, by its sample id, once that can be said: for
  * whoever names a sound by its id alone (the recipe of a sound made from it,
  * a cue), where a pack's sound has no url until the packs' sounds have
- * arrived. They are asked for here. Undefined when no factory sound has that
- * id, or the packs could not be fetched now (the next ask tries again).
+ * arrived. They are asked for here, for a variant of a pack's sound as well
+ * as for the sound itself. Undefined when no factory sound has that id, or
+ * the packs could not be fetched now (the next ask tries again).
  */
 export async function factorySampleKnown(sampleId: number): Promise<FactorySample | undefined> {
   const known = factorySample(sampleId)
-  if (known || arrived || !isFactorySampleId(sampleId)) return known
+  if (known || arrived || !isFactoryOrVariantSampleId(sampleId)) return known
   try {
     await loadSoundPacks()
   } catch {

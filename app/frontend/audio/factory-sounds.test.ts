@@ -95,10 +95,10 @@ describe('the factory sounds as samples', () => {
   it('waits for the packs before it says an id is no sound’s, for whoever names a sound by its id alone', async () => {
     const { sounds, fake } = await opened()
     const [bank] = sounds.FACTORY_SAMPLES
-    // The bank's are known at once, and an id no factory sound can have is none without asking: a made sound's, a take's, an upload's, a variant's.
+    // The bank's are known at once, and an id no factory sound or variant of one can have is none without asking: a made sound's, a take's, an upload's.
     expect(await sounds.factorySampleKnown(bank.id)).toBe(bank)
-    for (const other of [41, -3, 2_000_000_000, 3_000_000_001, sounds.variantSampleId(fake[0], 7, { touch: 25 })]) {
-      expect(sounds.isFactorySampleId(other)).toBe(false)
+    for (const other of [41, -3, 2_000_000_000, 3_000_000_001]) {
+      expect(sounds.isFactoryOrVariantSampleId(other)).toBe(false)
       expect(await sounds.factorySampleKnown(other)).toBeUndefined()
     }
     expect(library.asked).toBe(0)
@@ -108,6 +108,16 @@ describe('the factory sounds as samples', () => {
     expect(sounds.factorySample(sampleId)).toBeUndefined()
     expect((await known)?.url).toBe(`factory:${fake[4].id}`)
     expect(await sounds.factorySampleKnown(1_000_099_999)).toBeUndefined()
+    expect(library.asked).toBe(1)
+  })
+
+  it('waits for the packs for a variant of a pack’s sound, named by its id alone', async () => {
+    const { sounds, fake } = await opened()
+    const variant = sounds.variantSampleId(fake[4], 7, { touch: 25 })
+    expect(sounds.isFactoryOrVariantSampleId(variant)).toBe(true)
+    const known = sounds.factorySampleKnown(variant)
+    expect(sounds.factorySample(variant)).toBeUndefined()
+    expect((await known)?.url).toBe(`factory:${fake[4].id}~7~0-0-0-25`)
     expect(library.asked).toBe(1)
   })
 

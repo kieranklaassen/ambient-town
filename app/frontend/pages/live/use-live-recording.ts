@@ -440,10 +440,13 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
 
   /**
    * The session was replaced (New, or a saved one opened): a layer still on
-   * its way to the field belonged to the one that left, and is not laid.
+   * its way to the field belonged to the one that left, and is not laid. Its
+   * stroke goes at once, so the piece that came is not drawn with it.
    */
   const clear = useCallback(() => {
     sessionRef.current += 1
+    passesRef.current.clear()
+    setStrokes([])
   }, [])
 
   /** Ends the take here. The loop plays on, with the take in it. */
