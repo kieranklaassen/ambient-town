@@ -564,7 +564,10 @@ export class LiveEngine {
     this.strokeEdits = new StrokeEdits(document.score)
     // Registered after the renderer's own listener, so by the time this one
     // asks, the render the change caused is already queued.
-    this.stopFollowing = document.onChange(() => {
+    this.stopFollowing = document.onChange((change) => {
+      // Another piece took the field: an instrument or a preset still being tried was picked
+      // for the one that left, and is not an edit of this one.
+      if (change.kind === 'load') this.instrumentPick += 1
       this.noteStrokeEdits()
       this.followVibe()
       this.followReverb()

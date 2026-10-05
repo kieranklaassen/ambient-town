@@ -712,6 +712,19 @@ describe('LiveEngine instruments', () => {
     expect(live.document.canUndo).toBe(false)
   })
 
+  it('drops a pick when another piece takes the field while the instrument is being tried', async () => {
+    const { ctx, live } = await build()
+    registerInstrument(live, ctx, 'pad', [])
+    const picking = live.setInstrument('pad')
+    // A saved session opened in the same moment: the pick was made for the piece that left.
+    live.document.load(live.playable(createArrangementScore())!)
+    await expect(picking).resolves.toBe(false)
+    await live.whenRendered()
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    // The piece that came is as it was opened: nothing in it to undo.
+    expect(live.document.canUndo).toBe(false)
+  })
+
   it('refuses a device that plays no notes or does not load, and keeps the instrument it had', async () => {
     const { ctx, live } = await build()
     const before = live.document.score
@@ -2809,6 +2822,19 @@ describe('LiveEngine presets', () => {
     expect(standing(halls)).toEqual([kept])
     expect(live.document.score).toBe(before)
     await live.close()
+  })
+
+  it('drops a preset when another piece takes the field while its devices are being tried', async () => {
+    const { ctx, live } = await build()
+    registerRecorded(live, ctx, 'pad', 'instrument')
+    registerRecorded(live, ctx, 'hall', 'reverb')
+    const loading = live.loadPreset(preset('first', { deviceId: 'pad' }, [{ deviceId: 'hall' }]))
+    live.document.load(live.playable(createArrangementScore())!)
+    await expect(loading).resolves.toBe('superseded')
+    await live.whenRendered()
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.synth.strip.inserts).toEqual([])
+    expect(live.document.canUndo).toBe(false)
   })
 
   it('lets the last preset win when two load at once', async () => {
