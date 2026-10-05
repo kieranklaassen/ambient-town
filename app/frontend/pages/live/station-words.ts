@@ -309,7 +309,7 @@ export const PLAYING_LINE_DOWN_NOTE: StationNote = {
 export const NO_MAIN_NOTE: StationNote = {
   text: 'No main station is open. This one plays on its own until one is.',
   heading: 'No main station',
-  info: `This browser is remembered as a remote, and no other station of the account plays, so there is nothing to control. This station works on its own piece meanwhile, with its own sound. When a main station opens, this one goes into control mode by itself if nothing was pressed here since it opened, and asks first if something was. ${WAY_BACK} keeps this station playing on its own, and it waits no more.`,
+  info: `This browser is remembered as a remote, and no other station of the account plays, so there is nothing to control. This station works on its own piece meanwhile, with its own sound. When a main station opens, this one goes into control mode by itself if nothing was done here since it opened, and asks first if something was: a press, or a change an agent made. ${WAY_BACK} keeps this station playing on its own, and it waits no more.`,
 }
 
 /** A remote the server has turned away: it left control mode with its line. */

@@ -12,6 +12,12 @@
 // of an audio engine the remote does not have: the call is refused in a
 // sentence that names the main station, sent there and answered with what the
 // main station answered, or run here against the piece this station follows.
+//
+// Two things follow from the stations for an agent that works over many
+// calls. One that comes from outside the window is told, once, when another
+// piece has taken the field since its last call (`fieldSurprise`). And what
+// any agent changed counts as something done on this station, as a press of
+// the person's does.
 
 import { validateSchema } from '@kieranklaassen/live-mix'
 
@@ -252,6 +258,105 @@ async function runOnRemote(
   return { outcome, steps: [] }
 }
 
+// The piece on the field -------------------------------------------------------------
+
+/**
+ * Whose piece is on the field, as far as the stations go: this station's own
+ * (`main` null), or that of the main station it follows in control mode, by
+ * that station's id, with its name for a sentence. `main` is empty while a
+ * remote has no main station to name: the one it followed is gone for good,
+ * and its piece is still what the field holds.
+ */
+export interface FieldPiece {
+  main: string | null
+  name: string | null
+}
+
+/** The piece on the field of a page now; this station's own where the page has no station, or is still opening. */
+export function fieldOf(host: AgentHost | null): FieldPiece {
+  const snapshot = host?.station?.snapshot()
+  return snapshot?.follows ? { main: snapshot.main?.id ?? '', name: snapshot.main?.name ?? null } : { main: null, name: null }
+}
+
+/** Whether another piece has taken the field since `was` was read. A remote left with no main station still has the piece it had. */
+export function fieldReplaced(was: FieldPiece, now: FieldPiece): boolean {
+  return now.main !== '' && now.main !== was.main
+}
+
+/**
+ * Why a call is not run once another piece has taken the field under whoever
+ * made it: this station entered or left control mode, or follows another main
+ * station. Said once: to the agent window's model for each call of its
+ * message that was still to run (`chat.ts`), and to an agent outside the
+ * window for its next call that changes something.
+ */
+export function fieldMoved(was: FieldPiece, now: FieldPiece): string {
+  const named = now.name === null ? '' : `, ${now.name}`
+  const how =
+    now.main === null
+      ? 'this station left control mode, and its own piece is back on the field'
+      : was.main === null
+        ? `this station entered control mode, and the field now shows the piece of the main station${named}`
+        : `this station follows another main station now${named}, and the field shows the piece of that one`
+  return `Not run: the piece on the field was replaced before this call ran: ${how}. The call was meant for the piece before. Read the state again (get_state), then go on from what is there now.`
+}
+
+/**
+ * An agent that reaches the tools from outside the agent window: over WebMCP,
+ * by script or over the bridge. It plans over many calls and is told nothing
+ * between them. Not the window's model, which its conversation tells
+ * (`chat.ts`); and not a station, whose calls are what was pressed or asked
+ * for on a remote, run here because this station plays.
+ */
+function fromOutside(caller: ToolCaller): boolean {
+  return caller !== 'window' && caller !== 'station'
+}
+
+/**
+ * The field each agent from outside last saw, page by page. A page is known
+ * by its arrangement, which is there through every station the page opens
+ * and closes; an agent by how it came in and, over the bridge, the name it
+ * gave.
+ */
+const fieldsSeen = new WeakMap<AgentHost['arrangement'], Map<string, FieldPiece>>()
+
+function seenBy(host: AgentHost, context: ToolContext): { was: FieldPiece | undefined; see: (field: FieldPiece) => void } {
+  let seen = fieldsSeen.get(host.arrangement)
+  if (!seen) fieldsSeen.set(host.arrangement, (seen = new Map()))
+  const callers = seen
+  const key = `${context.caller}\n${context.agent ?? ''}`
+  return { was: callers.get(key), see: (field) => void callers.set(key, field) }
+}
+
+/**
+ * What an agent from outside is refused with, once, when another piece has
+ * taken the field since its last call; null for a call that runs. Without
+ * it, a switch the person makes in the middle of the agent's work has its
+ * next edit land in a piece it never read.
+ */
+function fieldSurprise(host: AgentHost, tool: AgentTool, context: ToolContext): string | null {
+  if (!fromOutside(context.caller)) return null
+  const { was, see } = seenBy(host, context)
+  const now = fieldOf(host)
+  // Its very first call: it has seen no field, and starts from the one there is.
+  if (!was) {
+    see(now)
+    return null
+  }
+  // A call that only reads is safe on any piece, and does not count as having been told.
+  if (tool.readOnly || !fieldReplaced(was, now)) return null
+  see(now)
+  return fieldMoved(was, now)
+}
+
+/** A switch an agent from outside made itself is no surprise to it: set_station has answered with where the station now stands. */
+function sawOwnSwitch(host: AgentHost, context: ToolContext): void {
+  if (!fromOutside(context.caller)) return
+  const { was, see } = seenBy(host, context)
+  const now = fieldOf(host)
+  if (was && fieldReplaced(was, now)) see(now)
+}
+
 /**
  * Runs one call, tells the listeners of it when `listed`, and answers with
  * what `answer` makes of the outcome and of the undo steps the call left in
@@ -269,7 +374,11 @@ async function run<Answer>(
   if (typeof name !== 'string') name = ''
   const tool = agentTool(name)
   const before = new Set(host?.arrangement.undoSteps)
-  const tried = await attempt(host, tool, name, args, context)
+  const surprise = host && tool ? fieldSurprise(host, tool, context) : null
+  const tried = await (surprise !== null ? refused(surprise) : attempt(host, tool, name, args, context))
+  if (host && surprise === null && name === 'set_station' && tried.outcome.ok) sawOwnSwitch(host, context)
+  // What an agent changed counts as something done on this station, as a press of the person's does: a browser remembered as a remote then asks before it puts the piece aside. What a station asked for was pressed there, not here.
+  if (tried.outcome.ok && tool && !tool.readOnly && context.caller !== 'station') host?.station?.pressed()
   const outcome = context.caller === 'station' ? forAnotherStation(tried.outcome) : tried.outcome
   // On a remote the steps are the ones the main station counted; elsewhere the ones this call left in the history here.
   const steps = tried.steps ?? (host?.arrangement.undoSteps ?? []).filter((step) => !before.has(step))

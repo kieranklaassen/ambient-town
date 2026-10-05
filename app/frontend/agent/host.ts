@@ -422,6 +422,8 @@ export interface AgentStation {
   snapshot(): StationSnapshot
   /** Control mode or Play here, as the switch in the station cell does it: the browser keeps the answer. */
   choose(choice: StationChoice): ChooseResult
+  /** Something was done on this station, as a press on its page says it: a browser remembered as a remote is then asked before its piece is put aside. */
+  pressed(): void
   /** Whether a remote may paint with a sound: one the piece has or the main station can play (`pages/live/remote-sounds.ts`). */
   mayPaint(soundId: number): RemotePaint
 }

@@ -12,15 +12,21 @@ import { inControlMode, otherMain } from '@/station/roster'
 import type { AgentHost, AgentStation } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, object, type AgentTool } from '../tool'
 import { describeStation } from './session'
-import { requireAccount } from './shared'
 
 /** How long set_station waits for the main station's piece after control mode was chosen. */
 const ENTER_WAIT_MS = 5_000
 const ENTER_POLL_MS = 50
 
-/** Stops a station tool where the page has no stations, as the session tools stop where there is no account. */
+const NO_ACCOUNT =
+  'There are no stations here: a station is an open copy of Ambient Town signed in to an account, and there is no account here. The static build has none, and the desktop app has one only once its server has answered. This copy plays on its own, and nothing is to be switched.'
+const SIGNED_OUT =
+  'Nobody is signed in, so this copy of Ambient Town is no station and knows of no other: a station is an open copy signed in to an account. Signing in is the person\'s: ask them to use Sign in at the top right, or under File in the desktop app. Until then this copy plays on its own.'
+
+/** Stops a station tool where the page has no stations, in words about stations: no account, or nobody signed in to it. */
 function stationOf(host: AgentHost): AgentStation {
-  requireAccount(host)
+  const { session } = host.state()
+  if (!session.available) fail(NO_ACCOUNT)
+  if (session.account === null) fail(SIGNED_OUT)
   return (
     host.station ??
     fail('The stations are not known yet: this page is still opening its line to the account. Try again in a moment.')
@@ -123,7 +129,7 @@ export const stationTools: AgentTool[] = [
       return {
         ...(await describeStations(host)),
         note: inside
-          ? 'This station is in control mode: silent, showing the main station\'s piece, with its own put aside until mode "alone" brings it back. get_state says what each tool does from here.'
+          ? 'This station is in control mode: silent, showing the main station\'s piece, with its own put aside until mode "alone" brings it back. get_state says what is run on the main station, what is done here and what is refused.'
           : 'Control mode is chosen, and the main station\'s piece has not arrived yet: until it has, this station plays its own piece. get_stations says how it stands.',
       }
     },

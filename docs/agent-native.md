@@ -171,8 +171,12 @@ audio engine the remote does not have.
 
 The main station runs for another station only what the table sends to it,
 so a call put on the line by hand for anything else is refused there too. A
-call an agent made on a remote is a step in the main station's agent pane
-under that station's name; what a person pressed on a remote is not listed.
+call an agent made on a remote that the main station ran is a step in the
+main station's agent pane under that station's name; an edit the agent made
+on the remote itself arrives as an edit and is listed on the remote alone,
+and what a person pressed on a remote is not listed. The remote's hint in
+`get_state` names what is refused from it, in a list made from the same
+table.
 
 What a remote's `get_state` says of the sound, the transport, the history and
 unsaved changes is the main station's, as its status last said it. What the
@@ -182,13 +186,34 @@ remote tells an agent to start audio: there is none there to start.
 A remote paints the sounds its main station can play. A sound kept in this
 browser alone (made here, a take, a local file) is refused with a sentence,
 and `list_sounds` leaves it out. A new stroke takes its sound as listed,
-whatever Vary is set to.
+whatever Vary is set to, and `set_brush` says so when it is given `vary`
+there.
 
 The steps of a call are counted in the main station's history, so a step in
 a remote's agent pane has no Undo of its own: Undo in the top bar takes the
-main station's last step back. When the station enters or leaves control
-mode while the model is writing, the calls of that message are not run: they
-were meant for the piece that was on the field, and the model is told so.
+main station's last step back.
+
+An agent is told when another piece takes the field under it: the station
+entered or left control mode, or follows another main station.
+
+- In the agent window, the calls of a message that were still to run are not
+  run, whether the switch came while the model was writing or while one of
+  its calls ran (`agent/chat.ts`). They were meant for the piece that was on
+  the field, and each answers with a sentence that says so.
+- An agent from outside (the bridge, WebMCP, `window.ambientLive`) has its
+  next call that changes something refused with the same sentence, once,
+  and the call after that runs (`runTool`). Each agent is told for itself,
+  an agent over the bridge by the name it gave. A call that only reads is
+  never refused, an agent's first call has no piece behind it to be wrong
+  about, and a switch the agent made itself with `set_station` is no
+  surprise to it.
+
+What an agent changes counts as something done on the station, as a press of
+the person's does. A browser remembered as a remote enters control mode by
+itself when a station starts to play, but only while nothing was done on it;
+after a tool call that changed something, the person is offered control mode
+instead, and the piece the agent worked on stays on the field. A call that
+only read, or that came to nothing, does not count.
 
 ## Setting up the model
 

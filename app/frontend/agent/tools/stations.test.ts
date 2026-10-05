@@ -9,15 +9,15 @@ import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
 import { PRESETS } from '@/audio/factory'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
-import { ROSTER_WAIT_MS } from '@/station/roster'
+import { CLAIM_KEPT_MS, ROSTER_WAIT_MS } from '@/station/roster'
 
 import { AgentChat, type SendTurn, type TurnReply, type WireMessage, type WireToolCall } from '../chat'
-import { onToolActivity, runTool, type ToolActivity } from '../run'
-import { refusalSentence, toolRoute } from '../station-routes'
+import { onToolActivity, runStationTool, runTool, type ToolActivity } from '../run'
+import { refusalSentence, refusedOnRemote, toolRoute } from '../station-routes'
 import { createTestStations, type TestStation, type TestStations } from '../station-testing'
 import { createTestHost } from '../testing'
 import { createAudioTestHost } from '../testing-engine'
-import type { ToolOutcome } from '../tool'
+import type { ToolCaller, ToolOutcome } from '../tool'
 import { AGENT_TOOLS } from './index'
 import { AUDIO_OFF } from './shared'
 
@@ -41,7 +41,12 @@ function watch<T>(promise: Promise<T>): { value: T | undefined } {
 
 /** Runs a tool on a station as a script in its page does, and gives the line `ms` to carry what comes of it. */
 async function call(on: TestStation, name: string, args: unknown = {}, ms = 600): Promise<ToolOutcome> {
-  const answered = watch(runTool(on.host, name, args, 'script'))
+  return callAs('script', on, name, args, ms)
+}
+
+/** The same for any caller, with the name it gave when it gave one. */
+async function callAs(caller: ToolCaller, on: TestStation, name: string, args: unknown = {}, ms = 600, agent: string | null = null): Promise<ToolOutcome> {
+  const answered = watch(runTool(on.host, name, args, caller, agent))
   await settle(ms)
   if (!answered.value) throw new Error(`${name} was not answered in ${ms} ms`)
   return answered.value
@@ -160,16 +165,19 @@ describe('the stations as an agent reads them', () => {
     expect(remote.station.snapshot.role).toBe('remote')
   })
 
-  it('refuses where there is no account, and where nobody is signed in, as the session tools do', async () => {
+  it('refuses where there is no account, and where nobody is signed in, in words about stations', async () => {
     const still = createTestHost()
     const signedOut = createTestHost({ server: true })
     for (const name of ['get_stations', 'set_station']) {
-      const noServer = await runTool(still, name, {}, 'script')
-      expect(noServer).toEqual(await runTool(still, 'list_saved_sessions', {}, 'script'))
-      expect(refusal(noServer)).toContain('no account')
-      const nobody = await runTool(signedOut, name, {}, 'script')
-      expect(nobody).toEqual(await runTool(signedOut, 'list_saved_sessions', {}, 'script'))
-      expect(refusal(nobody)).toContain('Nobody is signed in')
+      const noServer = refusal(await runTool(still, name, {}, 'script'))
+      expect(noServer).toContain('no account')
+      const nobody = refusal(await runTool(signedOut, name, {}, 'script'))
+      expect(nobody).toContain('Nobody is signed in')
+      for (const said of [noServer, nobody]) {
+        expect(said).toContain('station')
+        // The question was about stations: what there is to save with is the session tools' to say.
+        expect(said).not.toMatch(/\bsav(e|ed|ing)\b|save_session_file|new_session/)
+      }
     }
   })
 })
@@ -248,6 +256,26 @@ describe('get_state on a remote', () => {
     expect(state.hints.join('\n')).toContain(MAIN)
   })
 
+  it('names what is refused from a remote, as the routes table has it', async () => {
+    const { remote } = await pair()
+    const state = result(await call(remote, 'get_state'))
+    const refused = refusedOnRemote()
+    expect(state.hints.filter((hint: string) => hint.includes(refused))).toHaveLength(1)
+    for (const named of ['sessions', 'the mixer', 'recording']) expect(refused).toContain(named)
+  })
+
+  it('is what get_guide and set_station point to, for what it does say', async () => {
+    await playing()
+    const phone = stations.open('phone', { name: REMOTE })
+    await decided()
+    const entered = result(await call(phone, 'set_station', { mode: 'control' }, 2000))
+    const guide = result(await call(phone, 'get_guide'))
+    for (const said of [entered.note, guide.station]) {
+      expect(said).toContain('get_state says what is run on the main station, what is done here and what is refused')
+      expect(said).not.toContain('what each tool does')
+    }
+  })
+
   it('reports the main station\'s sound, transport, history and unsaved changes', async () => {
     const { main, remote } = await pair()
     expect(result(await call(remote, 'get_state'))).toMatchObject({
@@ -287,6 +315,9 @@ describe('get_state on a remote', () => {
     const there = result(await call(main, 'get_state'))
     expect(there.station).toMatchObject({ mode: 'alone', role: 'main', remotes: [REMOTE] })
     expect(there.hints.join('\n')).toContain(REMOTE)
+    // Listed here is what is run here: an edit an agent makes on the remote arrives as an edit, and is in no pane of this station.
+    expect(there.hints.join('\n')).toContain('a call that is run here is listed here')
+    expect(there.hints.join('\n')).not.toContain('A call an agent makes there is listed')
     const other = stations.open('ipad', { name: 'iPad', silent: true })
     await decided()
     const offered = result(await call(other, 'get_state'))
@@ -399,6 +430,19 @@ describe('a tool on a remote', () => {
     result(await call(remote, 'add_strokes', { strokes: [{ soundId: DRONE.id, startSec: 0 }, { soundId: DRONE.id, startSec: 8 }] }))
     expect(main.host.arrangement.strokes).toHaveLength(2)
     for (const stroke of main.host.arrangement.strokes) expect(stroke.variant).toBeUndefined()
+  })
+
+  it('says that Vary is off here when set_brush is given it, and only then', async () => {
+    const { main, remote } = await pair()
+    const set = result(await call(remote, 'set_brush', { vary: { chords: 50 } }))
+    expect(set.vary).toMatchObject({ chords: 50 })
+    expect(set.note).toContain('Vary is off on a station in control mode')
+    expect(set.note).toContain('as it is listed')
+    // Asked for the size alone, it has nothing to say of Vary; and a station that plays varies as it is set.
+    expect(result(await call(remote, 'set_brush', { rows: 2 }))).not.toHaveProperty('note')
+    expect(result(await call(main, 'set_brush', { vary: { chords: 50 } }))).not.toHaveProperty('note')
+    // Nor does the tool promise a remote what only a station that plays does.
+    expect(AGENT_TOOLS.find((tool) => tool.name === 'set_brush')?.description).toContain('On a station in control mode Vary is off')
   })
 
   it('refuses to paint with a sound of its own that the piece does not have', async () => {
@@ -736,5 +780,289 @@ describe('a turn of the agent window in flight', () => {
     const [switched, read] = answers(chat.messages)
     expect(switched.station).toMatchObject({ mode: 'control' })
     expect(read.station).toMatchObject({ mode: 'control', mainStation: MAIN })
+  })
+
+  const DRONE_STROKE = { strokes: [{ soundId: DRONE.id, startSec: 0 }] }
+
+  it('gets one for the calls of its message still to run when the person switches the station while one of them runs', async () => {
+    const main = await playing()
+    const phone = stations.open('phone', { name: REMOTE, silent: true })
+    await decided()
+    const heard: ToolActivity[] = []
+    const stop = onToolActivity((activity) => heard.push(activity))
+    /** The calls the window was told are to come, each time it was told. */
+    const shown: string[][] = []
+    const chat = new AgentChat({
+      host: () => phone.host,
+      send: scripted(
+        {
+          reply: asks(
+            toolCall('1', 'propose_strokes', DRONE_STROKE),
+            // Waits for the person's answer to the proposal, which is when they may well touch something else.
+            toolCall('2', 'list_proposals', { waitSec: 10 }),
+            toolCall('3', 'add_strokes', DRONE_STROKE),
+            toolCall('4', 'set_seed', { seed: 5 }),
+          ),
+        },
+        { reply: asks(toolCall('5', 'set_seed', { seed: 9 })) },
+        { reply: says('Done.') },
+      ),
+    })
+    const turn = watch(
+      chat.ask('Suggest a drone, then paint it', new AbortController().signal, (event) => {
+        if (event.type === 'calls') shown.push(event.calls.map((each) => each.name))
+      }),
+    )
+    await settle(2000)
+    expect(heard.map((activity) => activity.tool)).toEqual(['propose_strokes'])
+    // The person presses Control mode while the agent waits for them.
+    expect(phone.station.choose('control')).toEqual({ ok: true })
+    await settle(15_000)
+    stop()
+    expect(turn.value).toBe('answered')
+    const [proposed, waited, painted, seeded, after] = answers(chat.messages)
+    expect(proposed).not.toHaveProperty('error')
+    expect(waited).not.toHaveProperty('error')
+    // What the message still had to run was written for the piece that was on the field: none of it reaches the main station's.
+    for (const refused of [painted, seeded]) {
+      expect(refused.error).toContain('Not run')
+      expect(refused.error).toContain('entered control mode')
+      expect(refused.error).toContain(MAIN)
+    }
+    expect(main.host.arrangement.strokes).toHaveLength(0)
+    expect(main.host.arrangement.snapshot.seed).not.toBe(5)
+    // The next message is written knowing, and runs.
+    expect(after).not.toHaveProperty('error')
+    expect(heard.map((activity) => activity.tool)).toEqual(['propose_strokes', 'list_proposals', 'set_seed'])
+    expect(main.host.arrangement.snapshot.seed).toBe(9)
+    // And the window is not left showing a call that will not run: it is told that none of those is still to come.
+    expect(shown).toEqual([['propose_strokes', 'list_proposals', 'add_strokes', 'set_seed'], [], ['set_seed']])
+  })
+
+  it('gets one for its next message when the switch came while the last call of a message ran', async () => {
+    const main = await playing()
+    const phone = stations.open('phone', { name: REMOTE, silent: true })
+    await decided()
+    const chat = new AgentChat({
+      host: () => phone.host,
+      send: scripted(
+        { reply: asks(toolCall('1', 'propose_strokes', DRONE_STROKE), toolCall('2', 'list_proposals', { waitSec: 10 })) },
+        { reply: asks(toolCall('3', 'add_strokes', DRONE_STROKE)) },
+        { reply: asks(toolCall('4', 'set_seed', { seed: 9 })) },
+        { reply: says('Done.') },
+      ),
+    })
+    const turn = watch(chat.ask('Suggest a drone, then paint it', new AbortController().signal, () => {}))
+    await settle(2000)
+    expect(phone.station.choose('control')).toEqual({ ok: true })
+    await settle(15_000)
+    expect(turn.value).toBe('answered')
+    const [, , painted, seeded] = answers(chat.messages)
+    expect(painted.error).toContain('Not run')
+    expect(painted.error).toContain('entered control mode')
+    expect(main.host.arrangement.strokes).toHaveLength(0)
+    expect(seeded).not.toHaveProperty('error')
+    expect(main.host.arrangement.snapshot.seed).toBe(9)
+  })
+})
+
+describe('an agent outside the agent window, when another piece takes the field under it', () => {
+  const STROKE = { strokes: [{ soundId: DRONE.id, startSec: 0 }] }
+
+  /** A station that plays its own piece beside a main station, where an agent from outside has begun to work. */
+  async function atWork(): Promise<{ main: TestStation; phone: TestStation }> {
+    const main = await playing()
+    const phone = stations.open('phone', { name: REMOTE })
+    await decided()
+    result(await call(phone, 'set_seed', { seed: 7 }))
+    return { main, phone }
+  }
+
+  /** The person presses Control mode on a station, and the main station's piece takes its field. */
+  async function personEnters(on: TestStation): Promise<void> {
+    expect(on.station.choose('control')).toEqual({ ok: true })
+    await settle()
+    expect(on.station.snapshot.follows).toBe(true)
+  }
+
+  it('is refused once, in the sentence the agent window gets, on its first call that changes something, and its next one runs', async () => {
+    const { main, phone } = await atWork()
+    await personEnters(phone)
+    const said = refusal(await call(phone, 'add_strokes', STROKE))
+    expect(said).toMatch(/^Not run: the piece on the field was replaced/)
+    expect(said).toContain('entered control mode')
+    expect(said).toContain(MAIN)
+    expect(said).toContain('get_state')
+    expect(main.host.arrangement.strokes).toHaveLength(0)
+    expect(phone.host.arrangement.strokes).toHaveLength(0)
+    // Told once: the call after that is made knowing.
+    expect(result(await call(phone, 'add_strokes', STROKE)).painted).toHaveLength(1)
+    expect(main.host.arrangement.strokes).toHaveLength(1)
+  })
+
+  it('is never refused a call that only reads, and reading does not use the refusal up', async () => {
+    const { main, phone } = await atWork()
+    await personEnters(phone)
+    expect(result(await call(phone, 'get_state')).station).toMatchObject({ mode: 'control' })
+    result(await call(phone, 'list_strokes'))
+    expect(refusal(await call(phone, 'set_seed', { seed: 9 }))).toContain('Not run')
+    expect(main.host.arrangement.snapshot.seed).not.toBe(9)
+  })
+
+  it('is refused once when the station leaves control mode', async () => {
+    const { main, remote } = await pair()
+    result(await call(remote, 'set_seed', { seed: 5 }))
+    expect(main.host.arrangement.snapshot.seed).toBe(5)
+    // The person presses Play here.
+    remote.station.choose('play')
+    await settle()
+    expect(remote.station.snapshot.follows).toBe(false)
+    const said = refusal(await call(remote, 'set_seed', { seed: 9 }))
+    expect(said).toContain('Not run')
+    expect(said).toContain('left control mode')
+    expect(remote.host.arrangement.snapshot.seed).not.toBe(9)
+    result(await call(remote, 'set_seed', { seed: 9 }))
+    expect(remote.host.arrangement.snapshot.seed).toBe(9)
+    expect(main.host.arrangement.snapshot.seed).toBe(5)
+  })
+
+  it('is refused once when the station moves to another main station', async () => {
+    const { main, remote } = await pair()
+    const other = stations.open('ipad', { name: 'iPad' })
+    await decided()
+    other.station.choose('play')
+    await settle()
+    result(await call(remote, 'set_seed', { seed: 5 }))
+    expect(main.host.arrangement.snapshot.seed).toBe(5)
+    // The main station goes for good: once its place is no longer kept, the remote follows the other station that plays.
+    stations.line.cut('mac')
+    stations.line.gone('mac')
+    await settle(CLAIM_KEPT_MS + 5000)
+    expect(remote.station.snapshot).toMatchObject({ role: 'remote', follows: true, main: { name: 'iPad' } })
+    const said = refusal(await call(remote, 'set_seed', { seed: 9 }))
+    expect(said).toContain('Not run')
+    expect(said).toContain('another main station')
+    expect(said).toContain('iPad')
+    expect(other.host.arrangement.snapshot.seed).not.toBe(9)
+    result(await call(remote, 'set_seed', { seed: 9 }))
+    expect(other.host.arrangement.snapshot.seed).toBe(9)
+  })
+
+  it('is not told of another piece while its main station is gone and none has taken its place: the field holds the piece it had', async () => {
+    const { remote } = await pair()
+    result(await call(remote, 'set_seed', { seed: 5 }))
+    stations.line.cut('mac')
+    stations.line.gone('mac')
+    await settle(CLAIM_KEPT_MS + 5000)
+    expect(remote.station.snapshot).toMatchObject({ role: 'waiting', follows: true, main: null })
+    const said = refusal(await call(remote, 'set_seed', { seed: 9 }))
+    expect(said).not.toContain('Not run')
+    expect(said).toContain('main station is not there')
+  })
+
+  it('is not refused its very first call: it has seen no field', async () => {
+    const { main, phone } = await atWork()
+    await personEnters(phone)
+    // Two that come only now: one over WebMCP, and one over the bridge under a name of its own.
+    result(await callAs('webmcp', phone, 'set_seed', { seed: 11 }))
+    expect(main.host.arrangement.snapshot.seed).toBe(11)
+    result(await callAs('bridge', phone, 'set_seed', { seed: 12 }, 600, 'Codex'))
+    expect(main.host.arrangement.snapshot.seed).toBe(12)
+    // The script that was at work before the switch is told, whoever else has called since.
+    expect(refusal(await call(phone, 'set_seed', { seed: 13 }))).toContain('Not run')
+    expect(main.host.arrangement.snapshot.seed).toBe(12)
+  })
+
+  it('keeps two agents that come over the bridge apart by their names', async () => {
+    const main = await playing()
+    const phone = stations.open('phone', { name: REMOTE })
+    await decided()
+    result(await callAs('bridge', phone, 'set_seed', { seed: 7 }, 600, 'Claude Code'))
+    await personEnters(phone)
+    result(await callAs('bridge', phone, 'set_seed', { seed: 11 }, 600, 'Codex'))
+    expect(refusal(await callAs('bridge', phone, 'set_seed', { seed: 12 }, 600, 'Claude Code'))).toContain('Not run')
+    expect(main.host.arrangement.snapshot.seed).toBe(11)
+  })
+
+  it('does not refuse what a station asks for: a press on a remote, run as a tool call', async () => {
+    const { main, phone } = await atWork()
+    const before = watch(runStationTool(phone.host, 'set_seed', { seed: 3 }, { name: 'iPad', by: 'person' }))
+    await settle()
+    expect(before.value?.outcome).toMatchObject({ ok: true })
+    await personEnters(phone)
+    for (const by of ['person', 'agent'] as const) {
+      const after = watch(runStationTool(phone.host, 'set_seed', { seed: by === 'person' ? 4 : 6 }, { name: 'iPad', by }))
+      await settle()
+      expect(after.value?.outcome, by).toMatchObject({ ok: true })
+    }
+    expect(main.host.arrangement.snapshot.seed).toBe(6)
+  })
+
+  it('is not refused for the station it switched itself', async () => {
+    const { main, phone } = await atWork()
+    expect(result(await call(phone, 'set_station', { mode: 'control' }, 2000)).station).toMatchObject({ mode: 'control' })
+    expect(result(await call(phone, 'add_strokes', STROKE)).painted).toHaveLength(1)
+    expect(main.host.arrangement.strokes).toHaveLength(1)
+    expect(result(await call(phone, 'set_station', { mode: 'alone' })).station).toMatchObject({ mode: 'alone' })
+    result(await call(phone, 'set_seed', { seed: 8 }))
+    expect(phone.host.arrangement.snapshot.seed).toBe(8)
+  })
+})
+
+describe('what an agent does on a station, counted as something done there', () => {
+  /** A browser remembered as a remote that opens while no station plays: it plays its own piece until one does. */
+  async function remembered(): Promise<TestStation> {
+    const phone = stations.open('phone', { name: REMOTE, choice: 'control' })
+    await decided()
+    expect(phone.station.snapshot.role).toBe('alone-unclaimed')
+    return phone
+  }
+
+  /** Another station opens, and plays. */
+  async function mainOpens(): Promise<void> {
+    const main = stations.open('mac', { name: MAIN })
+    await decided()
+    expect(main.station.snapshot.role).toBe('main')
+  }
+
+  it.each(['script', 'webmcp', 'bridge', 'window'] as const)(
+    'offers control mode in place of putting the piece aside, once a call from %s has changed something',
+    async (caller) => {
+      const phone = await remembered()
+      result(await callAs(caller, phone, 'set_seed', { seed: 7 }))
+      await mainOpens()
+      // As after a press of the person's own: the piece the agent worked on stays on the field, and the offer asks.
+      expect(phone.station.snapshot).toMatchObject({ role: 'offered', follows: false })
+      expect(phone.host.arrangement.snapshot.seed).toBe(7)
+    },
+  )
+
+  it('puts the piece aside unasked after calls that only read, or that came to nothing', async () => {
+    const phone = await remembered()
+    result(await call(phone, 'list_strokes'))
+    refusal(await call(phone, 'set_seed', { seed: 'seven' }))
+    refusal(await call(phone, 'update_strokes', { updates: [{ strokeId: 'none', startSec: 1 }] }))
+    await mainOpens()
+    expect(phone.station.snapshot).toMatchObject({ role: 'remote', follows: true })
+  })
+
+  it('is what the hint of get_state says of a browser remembered as a remote', async () => {
+    // The state reads the engine itself, and the stand-in for a started one is not that much of an engine.
+    const phone = stations.open('phone', { name: REMOTE, choice: 'control', silent: true })
+    await decided()
+    const state = result(await call(phone, 'get_state'))
+    expect(state.station).toMatchObject({ role: 'alone-unclaimed' })
+    const hint = state.hints.filter((each: string) => each.includes('remembered as a remote'))
+    expect(hint).toHaveLength(1)
+    expect(hint[0]).toContain('a call of an agent\'s that changed something')
+  })
+
+  it('does not count what a station asked for', async () => {
+    const phone = await remembered()
+    const ran = watch(runStationTool(phone.host, 'set_seed', { seed: 3 }, { name: 'iPad', by: 'agent' }))
+    await settle()
+    expect(ran.value?.outcome).toMatchObject({ ok: true })
+    await mainOpens()
+    expect(phone.station.snapshot).toMatchObject({ role: 'remote', follows: true })
   })
 })

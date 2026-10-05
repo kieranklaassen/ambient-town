@@ -13,6 +13,7 @@ import {
   keymapRoute,
   mainStationCheck,
   refusalSentence,
+  refusedOnRemote,
   toolRoute,
   type RefusalReason,
   type Routed,
@@ -263,6 +264,14 @@ describe('a refusal on a station in control mode', () => {
 
   it('uses no word that means something else in the app', () => {
     expect(reasons().flatMap((why) => [...otherMeanings(refusalSentence(why, MAIN)), ...otherMeanings(refusalSentence(why, null))])).toEqual([])
+  })
+
+  it('lists what is refused in a few words each, one entry for every reason some tool is refused for', () => {
+    const listed = refusedOnRemote().split('; ')
+    expect(listed).toHaveLength(reasons().length)
+    expect(new Set(listed).size).toBe(listed.length)
+    for (const named of ['sessions', 'the mixer', 'recording and takes', 'the audio output and plug-ins']) expect(listed).toContain(named)
+    expect(otherMeanings(refusedOnRemote())).toEqual([])
   })
 
   it('finds those words where they are', () => {

@@ -24,7 +24,7 @@ import { describeMarkers } from './markers'
 import { describePerformBriefly } from './perform'
 import type { KeySource, ModelFrom } from '../desktop'
 import type { AgentHost, AgentStationState } from '../host'
-import { mainStationNamed } from '../station-routes'
+import { mainStationNamed, refusedOnRemote } from '../station-routes'
 import {
   NO_ARGUMENTS,
   boolean,
@@ -312,7 +312,7 @@ function stationHints(host: AgentHost, remote: Remote | null): string[] {
   if (remote) {
     const audio = mainAudioHint(state, main)
     return [
-      `This station is in control mode: it is silent and shows the piece of ${main}, where everything is heard. A tool that sounds, moves the transport, steps the history or performs is run there and answers from there; an edit to the piece is made here and handed over; what is worked on the main station alone refuses in a sentence that says so. Nothing is to be started here. set_station with mode "alone" plays here again, on this station's own piece.`,
+      `This station is in control mode: it is silent and shows the piece of ${main}, where everything is heard. A tool that sounds, moves the transport, steps the history or performs is run there and answers from there; an edit to the piece is made here and handed over; what is worked on the main station alone refuses in a sentence that says so: ${refusedOnRemote()}. Nothing is to be started here. set_station with mode "alone" plays here again, on this station's own piece.`,
       ...(lineDown ? ['This station\'s line is down right now, so nothing reaches the main station: a call there is refused until the line is back, which it tries by itself.'] : []),
       ...(audio ? [audio] : []),
       `What this state says of the sound, the transport, the history and the session is the main station's. Left out, because the main station does not send them to a station in control mode: ${NOT_SENT}. set_transport and seek answer with the position; get_mix, get_channel and get_live_input read the main station's own.`,
@@ -327,7 +327,7 @@ function stationHints(host: AgentHost, remote: Remote | null): string[] {
     case 'main':
       if (station.remotes.length === 0) return []
       return [
-        `This is the main station: ${station.remotes.join(', ')} ${station.remotes.length === 1 ? 'is' : 'are'} in control mode on it, silent, and what is pressed there is heard here. A call an agent makes there is listed here under that station's name.`,
+        `This is the main station: ${station.remotes.join(', ')} ${station.remotes.length === 1 ? 'is' : 'are'} in control mode on it, silent, and what is pressed there is heard here. Of what an agent does there, a call that is run here is listed here under that station's name.`,
       ]
     case 'offered':
       return [
@@ -337,7 +337,7 @@ function stationHints(host: AgentHost, remote: Remote | null): string[] {
       return [`This station plays its own piece beside ${main}. set_station with mode "control" makes it a remote of that one.`]
     case 'alone-unclaimed':
       return [
-        'This browser is remembered as a remote, and no station plays for it to follow: it plays its own piece until one does, and then enters control mode by itself if nothing was pressed here meanwhile.',
+        'This browser is remembered as a remote, and no station plays for it to follow: it plays its own piece until one does, and then enters control mode by itself if nothing was done here meanwhile. A press of the person\'s counts as done here, and so does a call of an agent\'s that changed something: the person is then offered control mode instead.',
       ]
     case 'signed-out':
       return [
@@ -673,7 +673,7 @@ export const sessionTools: AgentTool[] = [
       ...(remoteOf(host)
         ? {
             station:
-              'This station is in control mode: it is silent and shows the piece of the main station. Where the guide says audio starts with the page, that is the main station\'s audio here, and nothing is to be started on this station. get_state says what each tool does from here.',
+              'This station is in control mode: it is silent and shows the piece of the main station. Where the guide says audio starts with the page, that is the main station\'s audio here, and nothing is to be started on this station. get_state says what is run on the main station, what is done here and what is refused.',
           }
         : {}),
     }),

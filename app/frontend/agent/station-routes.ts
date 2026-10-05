@@ -367,6 +367,33 @@ export function refusalSentence(reason: RefusalReason, main: string | null): str
   return SENTENCES[reason](main)
 }
 
+/** Each thing a remote refuses, in the few words a list has room for. */
+const REFUSED: Readonly<Record<RefusalReason, string>> = {
+  session: 'sessions',
+  export: 'export',
+  upload: 'the upload of a track',
+  recording: 'recording and takes',
+  keep: 'Keep',
+  'live-input': 'live input',
+  mixer: 'the mixer',
+  chain: 'instruments, effects, presets and chains',
+  sounds: 'making, uploading and deleting sounds',
+  audio: 'the audio output and plug-ins',
+}
+
+/**
+ * What a remote refuses, as one list for a sentence: the things some tool's
+ * row is refused for, so a thing no row refuses any more is not named and a
+ * new one cannot be left out.
+ */
+export function refusedOnRemote(): string {
+  const refused = new Set(Object.values(ROWS).flatMap((row: ToolRow) => (row.route === 'refuse' ? [row.reason] : [])))
+  return (Object.keys(REFUSED) as RefusalReason[])
+    .filter((reason) => refused.has(reason))
+    .map((reason) => REFUSED[reason])
+    .join('; ')
+}
+
 /**
  * The main station's side: whether a tool another station asks for is run
  * here. Null when it is, which is only for a tool the table sends to the main

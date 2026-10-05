@@ -3,10 +3,10 @@
 // The tools reach the page through its host (`agent/host.ts`), and the host
 // has two things of the station: what the page last drew of it, in the page
 // state, and the station itself, to read as it stands now, to switch between
-// control mode and playing here, and on a remote to ask whether a sound may be
-// painted. Both are made here from the station and its snapshot, so the page
-// adds a line for each where it builds the host, and the tools' tests make the
-// same two for a station of their own.
+// control mode and playing here, to say that something was done here, and on
+// a remote to ask whether a sound may be painted. Both are made here from the
+// station and its snapshot, so the page adds a line for each where it builds
+// the host, and the tools' tests make the same two for a station of their own.
 //
 // What a remote may paint is worked out from the piece, from what the main
 // station says it can play and from this page's own factory sounds and
@@ -71,6 +71,8 @@ export function agentStation(station: Station, arrangement: Arrangement, own: ()
     snapshot: () => station.snapshot,
     // As the switch in the station cell: the browser keeps the answer.
     choose: (choice) => station.choose(choice, { remember: true }),
+    // As a pointer or a key on the page (`use-station.ts`): what an agent changed here was done here.
+    pressed: () => station.pressed(),
     mayPaint: (soundId) => remoteMayPaint(offer(), soundId),
   }
 }
