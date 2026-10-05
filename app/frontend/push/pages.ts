@@ -524,7 +524,21 @@ export class PushPages {
         // As a click on the mixer row: the sound becomes the brush, and the one Mute and Solo act on.
         press: () => {
           const entry = state.sounds.find((item) => item.id === sound.sampleId)
-          if (entry) page.pickBrush(entry)
+          if (entry) {
+            page.pickBrush(entry)
+            return
+          }
+          // A sound no list holds any more (deleted, and a stroke of it brought back by an undo; a file whose
+          // folder is not open) cannot be the brush. One of its strokes is selected, as the mixer row does,
+          // so Mute and Solo act on it and not on whatever was picked before. A channel whose own sound has
+          // no stroke left is shown by a stroke of a sound merged into it.
+          const { strokes, snapshot } = page.arrangement
+          const stroke =
+            strokes.find((item) => item.sampleId === sound.sampleId) ??
+            strokes.find(
+              (item) => snapshot.sounds.find((other) => other.sampleId === item.sampleId)?.channel === sound.sampleId,
+            )
+          if (stroke) page.select(stroke.id)
         },
         does: `Picks ${sound.name}: it becomes the brush, and the sound Mute and Solo act on`,
       }
