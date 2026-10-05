@@ -29,3 +29,38 @@ export function visitSettled(start: (ends: VisitEnds) => void): Promise<void> {
     })
   })
 }
+
+// The page's own visits wait here: each has its turn once the one asked before it is over.
+let turn: Promise<void> = Promise.resolve()
+
+/**
+ * `visitSettled` for the page's own visits, one after another in the order
+ * they were asked for. Inertia lets go of a visit when the next one starts,
+ * so two side by side (two calls of an agent at once) ended the first with
+ * `NO_ANSWER`, though the server may have taken it. Each waits until Inertia
+ * is done with the one before it (`onFinish`), however that one ended, and
+ * is then started. A visit made past this (the Library tab's own Upload)
+ * still takes the place of the one that is on its way.
+ */
+export function visitInTurn(start: (ends: VisitEnds) => void): Promise<void> {
+  let over = () => {}
+  const visit = turn.then(() =>
+    visitSettled((ends) => {
+      try {
+        start({
+          ...ends,
+          onFinish: () => {
+            ends.onFinish()
+            over()
+          },
+        })
+      } catch (error) {
+        // Never started: there is no end of it to wait for.
+        over()
+        throw error
+      }
+    }),
+  )
+  turn = new Promise((resolve) => (over = resolve))
+  return visit
+}
