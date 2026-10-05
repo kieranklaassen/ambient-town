@@ -46,6 +46,7 @@ import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 
 import {
   KEY_META,
+  LIMITER_AUTO_GAIN,
   MASTER_LIMITER,
   MASTER_LIMITER_PARAMS,
   REVERB_META,
@@ -615,7 +616,12 @@ export function describeStart(start: PieceStart): string {
   return `${keyName(start.key)}, ${spaceName(start)}, seed ${start.seed}`
 }
 
-/** A start's chain as a patch, for measuring it: the reverb, the Master's tools and the limiter, as a new piece has them. */
+/**
+ * A start's chain as a patch, for measuring it: the reverb, the Master's
+ * tools and the limiter, as a new piece has them, but for the limiter's Auto
+ * gain, which is left off. What is measured is how far a space and the tools
+ * move the level, and the auto gain would make all of it up.
+ */
 export function startChain(space: StartSpace, size: number): Patch {
   const params = spaceParams(space, size)
   return {
@@ -626,7 +632,7 @@ export function startChain(space: StartSpace, size: number): Patch {
     effects: [
       { deviceId: space.deviceId ?? 'plate-reverb', params },
       ...START_TOOLS.map((tool) => ({ deviceId: tool.deviceId, params: startToolParams(tool.deviceId, tool.preset) })),
-      { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS } },
+      { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS, [LIMITER_AUTO_GAIN]: 0 } },
     ],
   }
 }

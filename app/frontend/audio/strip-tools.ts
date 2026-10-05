@@ -7,7 +7,8 @@
 //   Comp   a slow hand on the fader. It rides swells over seconds, is not
 //          driven by sub rumble, and leaves a dying tail to die away.
 //   Limit  a true-peak ceiling that turns a sustained swell down smoothly
-//          first, so a drone leaning on it stays clean.
+//          first, so a drone leaning on it stays clean, and with Auto gain
+//          turns a quiet mix up to that ceiling and holds it there.
 //
 // A tool is an ordinary device of the channel's chain, found there by its
 // device id: its knobs are in the Chain view, it can be moved or removed like
@@ -15,9 +16,10 @@
 // with the arrangement. The strip only adds it, in the place and with the
 // settings that fit the channel, and switches it on and off.
 //
-// The master's limiter is the one tool a piece starts with, on and set very
-// soft (`arrangement-score.ts`): its cell is lit from the first sound, and a
-// click there switches it off like any other.
+// The master's limiter is the one tool a piece starts with, on, with its Auto
+// gain bringing the mix up to a ceiling at -0.3 dB (`arrangement-score.ts`):
+// its cell is lit from the first sound, and a click there switches it off
+// like any other. A piece saved before Auto gain keeps the limiter it has.
 
 import {
   MASTER_OWNER,
@@ -80,7 +82,7 @@ export const STRIP_TOOLS: readonly StripTool[] = [
     deviceId: MASTER_LIMITER,
     label: 'Limit',
     name: 'Ambient Limiter',
-    does: 'A true-peak ceiling that turns a sustained swell down smoothly, so drones stay clean',
+    does: 'A true-peak ceiling that turns a sustained swell down smoothly, and with Auto gain turns a quiet mix up to it',
     reading: 'Turning down',
     channels: ['master'],
   },
@@ -88,6 +90,8 @@ export const STRIP_TOOLS: readonly StripTool[] = [
 
 /** The name of the meter each tool's device reports: dB taken off, 0 or below. */
 export const STRIP_TOOL_METER = 'reduction'
+/** The meter the limiter reports beside it: what its Auto gain adds now, dB, 0 or above. */
+export const LIMITER_LIFT_METER = 'lift'
 
 export function stripTool(id: StripToolId): StripTool {
   return STRIP_TOOLS.find((tool) => tool.id === id)!
@@ -130,7 +134,8 @@ export function stripToolPreset(
       if (channel === 'master') return 'Glue'
       return 'Level'
     case 'limit':
-      return 'Master'
+      // Auto gain on, a ceiling at -0.3 dB: what a new piece starts with.
+      return 'Full level'
   }
 }
 

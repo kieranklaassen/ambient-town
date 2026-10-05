@@ -13,10 +13,11 @@ import {
   type Operation,
 } from '@kieranklaassen/live-mix'
 
-import { INPUT_TRACK, SYNTH_TRACK } from '@/audio/arrangement-score'
+import { INPUT_TRACK, LIMITER_AUTO_GAIN, SYNTH_TRACK } from '@/audio/arrangement-score'
 import { LIVE_CONTROLS, liveControl, type LiveControlId } from '@/audio/live-controls'
 import { HELD_NOTICE, brushTrackName, type EffectChannel, type LiveEngine } from '@/audio/live-engine'
 import {
+  LIMITER_LIFT_METER,
   STRIP_TOOLS,
   STRIP_TOOL_METER,
   findStripTool,
@@ -134,16 +135,23 @@ function describeFixedStrips(host: AgentHost) {
 /** How long a tool is listened to for its reading: a few of the reports it sends 30 times a second. */
 const READING_MS = 120
 
+/** What a strip's tools report: what each takes off, and on the master what the limiter's Auto gain adds. */
+interface ToolReadings {
+  reductionDb?: Partial<Record<StripToolId, number>>
+  autoGainDb?: number
+}
+
 /**
  * What a channel's tools that are on are taking off right now, in dB (0 or
- * below), by tool. A tool that reports nothing (it is off, or it is a
+ * below), by tool, and what the limiter's Auto gain is adding (0 or above)
+ * while that is on. A tool that reports nothing (it is off, or it is a
  * stand-in for a device this machine cannot run) is left out.
  */
-async function toolReductions(
+async function toolReadings(
   engine: LiveEngine,
   channel: EffectChannel,
   sampleId: number | null = null,
-): Promise<Partial<Record<StripToolId, number>>> {
+): Promise<ToolReadings> {
   const target = engine.effectHost(channel, sampleId)
   if (!target) return {}
   const watched = stripToolsFor(channel).flatMap((tool) => {
@@ -154,13 +162,19 @@ async function toolReductions(
   })
   if (watched.length === 0) return {}
   await new Promise((resolve) => setTimeout(resolve, READING_MS))
-  return Object.fromEntries(
-    watched.map(({ tool, device, stop }) => {
-      const reading = round(device.meter(STRIP_TOOL_METER), 1)
-      stop()
-      return [tool.id, reading]
-    }),
-  )
+  const reductionDb: Partial<Record<StripToolId, number>> = {}
+  const readings: ToolReadings = { reductionDb }
+  for (const { tool, device, stop } of watched) {
+    reductionDb[tool.id] = round(device.meter(STRIP_TOOL_METER), 1)
+    const lifts =
+      tool.id === 'limit' &&
+      LIMITER_LIFT_METER in device.meters &&
+      LIMITER_AUTO_GAIN in device.params &&
+      device.getParam(LIMITER_AUTO_GAIN) > 0
+    if (lifts) readings.autoGainDb = round(device.meter(LIMITER_LIFT_METER), 1)
+    stop()
+  }
+  return readings
 }
 
 /** A strip's tools as get_mix shows them, with what each is taking off when any reports it. */
@@ -169,9 +183,8 @@ async function withReductions<Row extends object>(
   row: Row,
   channel: EffectChannel,
   sampleId: number | null = null,
-): Promise<Row & { reductionDb?: Partial<Record<StripToolId, number>> }> {
-  const reductionDb = await toolReductions(engine, channel, sampleId)
-  return Object.keys(reductionDb).length > 0 ? { ...row, reductionDb } : row
+): Promise<Row & ToolReadings> {
+  return { ...row, ...(await toolReadings(engine, channel, sampleId)) }
 }
 
 const TOOL_LIST = STRIP_TOOLS.map(
@@ -183,7 +196,7 @@ export const mixTools: AgentTool[] = [
     name: 'get_mix',
     title: 'Read the mix',
     description:
-      'The mixer as the person sees it in the bottom bar\'s Mix view: a strip for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects; mute and solo of the Keys ("instrument") and Mic ("input") strips; on every strip and on the master, its tools (eq, comp, and limit on the master: "none", "on", or "off" for one that is there but bypassed) and, for a tool that is on, reductionDb: how many dB it is taking off right now; the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips).',
+      'The mixer as the person sees it in the bottom bar\'s Mix view: a strip for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects; mute and solo of the Keys ("instrument") and Mic ("input") strips; on every strip and on the master, its tools (eq, comp, and limit on the master: "none", "on", or "off" for one that is there but bypassed) and, for a tool that is on, reductionDb: how many dB it is taking off right now; on the master, while the limiter\'s Auto gain is on, autoGainDb: how many dB it is turning the mix up by right now (it finds that from the sound and then holds it, so read it after the piece has played); the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips).',
     area: 'mix',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -277,7 +290,7 @@ export const mixTools: AgentTool[] = [
     name: 'set_strip_tools',
     title: 'Switch a strip\'s EQ, compressor or limiter',
     description:
-      `The EQ, Comp and Limit cells of a mixer strip: tools made for ambient sound, which is long, layered and sustained where ordinary mix tools expect transients. ${TOOL_LIST}. true switches a tool on, adding it after the channel's other effects when it is not there yet, with settings that fit the channel (a sound's EQ goes by its kind: a drone keeps its weight, a texture loses its rumble); false bypasses it and keeps its settings. The master's limiter is the one tool a piece starts with: on, last in the master's chain and very soft (nothing pushed into it, a ceiling at -1 dB), so the mix is limited unless it is switched off here. Give only the tools to change. A tool is an effect like any other from then on: get_channel finds it, update_effect turns its knobs and picks its presets, remove_effect takes it away. The tools named in one call are switched together or not at all: one edit of the arrangement, saved and one undo step. Returns the strip's tools as they stand.`,
+      `The EQ, Comp and Limit cells of a mixer strip: tools made for ambient sound, which is long, layered and sustained where ordinary mix tools expect transients. ${TOOL_LIST}. true switches a tool on, adding it after the channel's other effects when it is not there yet, with settings that fit the channel (a sound's EQ goes by its kind: a drone keeps its weight, a texture loses its rumble); false bypasses it and keeps its settings. The master's limiter is the one tool a piece starts with: on, last in the master's chain, with a true-peak ceiling at -0.3 dB and Auto gain at 12 dB, so a quiet mix is turned up by as much as that until its loudest part sits at the ceiling, and held there (a quiet passage stays quiet; the Master fader, which comes before it, is made up for). update_effect sets how far it may go (autoGain, 0 is off), the ceiling, and gain, which pushes the levelled mix into the ceiling. A piece saved before Auto gain keeps the limiter it had (a ceiling at -1 dB, nothing turned up) until its autoGain is turned up or its preset "Full level" is picked. The mix is limited unless the limiter is switched off here. Give only the tools to change. A tool is an effect like any other from then on: get_channel finds it, update_effect turns its knobs and picks its presets, remove_effect takes it away. The tools named in one call are switched together or not at all: one edit of the arrangement, saved and one undo step. Returns the strip's tools as they stand.`,
     area: 'mix',
     input: object(
       {

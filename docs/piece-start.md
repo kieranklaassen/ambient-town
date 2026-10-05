@@ -13,7 +13,7 @@ settings in front of the limiter. The empty field says what was drawn:
 | A size | From small to large. It sets the space's decay, pre-delay, damping and how far it is mixed in, between two settings each space names; never mixed in over 42%. |
 | A key | Any root, in major or minor most often, then dorian and lydian, then mixolydian and the two pentatonics. The factory sounds and the chords follow it as they follow any key. |
 | A seed | 1 to 9999. |
-| EQ and compressor | The Master's own tools at the settings their cells start on (`Master`, `Glue`), written out in the piece. The limiter stays last. |
+| EQ and compressor | The Master's own tools at the settings their cells start on (`Master`, `Glue`), written out in the piece. The limiter stays last, with a ceiling at -0.3 dB and its Auto gain at 12 dB. |
 
 All of it is the piece's own and is saved with it: Key, Seed, the Reverb panel
 and the Master's chain change it like anything else. `meta.start` in the
@@ -74,7 +74,9 @@ and can be turned up.
 ## Loudness
 
 A start may not make a piece loud. Two measures in `piece-start.test.ts`, both
-on the real modules:
+on the real modules, and both with the limiter's Auto gain left off: it brings
+any mix up to the ceiling, which would make up exactly what is measured here
+(what a space and the tools do to the level in front of it):
 
 - **A held pad.** Painted pads and drones are held, and a long reverb fills up
   under a held sound in a way a phrase of short notes does not show. Ten
@@ -96,7 +98,9 @@ less than its small one (25% small, 20% large).
 In the built app (headless Chromium, three painted factory sounds, a one-pass
 export of each space small and large, `/mnt/project-files/ambient-live/start/check.mjs`):
 every start between 2.6 LU under and 0.2 LU over the same piece with no reverb
-at all, true peaks under -4 dBTP; the plain start 2.0 to 2.5 LU under. The
+at all, true peaks under -4 dBTP; the plain start 2.0 to 2.5 LU under (measured
+before the limiter had Auto gain; with it on, every export is brought to the
+ceiling, so those differences are no longer in the file). The
 factory sounds are rendered in the piece's key, so the largest Hall, Wash,
 Expanse and Shimmer were also exported in seven keys (`keys.mjs` there): from
 0.9 LU under to 1.3 LU over dry.

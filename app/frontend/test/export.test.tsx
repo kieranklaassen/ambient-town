@@ -91,6 +91,7 @@ function result(overrides: Partial<ExportResult> = {}): ExportResult {
     peak: 0.7,
     truePeak: 0.71,
     integratedLufs: -18.24,
+    autoGainDb: null,
     tookMs: 6240,
     at: new Date(2026, 9, 2, 7, 12),
     silentNote: null,
@@ -836,6 +837,8 @@ describe('runExport', () => {
             fadeInSec: options.fadeIn === 'off' ? 0 : Math.min(settings.fadeInSec, settings.passes * 32),
             fadeInLayers: options.fadeIn === 'layers' ? 2 : 0,
             peak: 0.25,
+            // What the Master limiter's Auto gain turned the render up by.
+            autoGainDb: 4.5,
             silent: [],
           }
           return rendered
@@ -875,6 +878,8 @@ describe('runExport', () => {
       peak: 0.25,
       truePeak: 0.26,
       integratedLufs: -12.5,
+      // The render's own word on its auto gain, carried to the result.
+      autoGainDb: 4.5,
       at: new Date(2026, 9, 2, 7, 12),
     })
     expect(done.tookMs).toBe(500)
@@ -1082,6 +1087,34 @@ describe('export file', () => {
     expect(levelWarning({ peak: 1.5, truePeak: 1.6, files: both })).toBe(
       'Clips by 3.5 dB: lower the master and export again.',
     )
+  })
+
+  it('names the limiter\'s ceiling as the cure where its Auto gain set the level: the fader would be made up for', () => {
+    const both = [file('wav', 10), file('mp3', 10)]
+    // A new piece rests on a ceiling of -0.3 dB.
+    const resting = { peak: 0.93, truePeak: 10 ** (-0.3 / 20), files: both }
+    expect(levelWarning({ ...resting, autoGainDb: 5.2 })).toBe(
+      "Peaks reach -0.3 dB: the MP3 may clip. Set the Master limiter's Ceiling to -1 dB.",
+    )
+    // Also when the auto gain found nothing to add.
+    expect(levelWarning({ ...resting, autoGainDb: 0 })).toContain("Set the Master limiter's Ceiling to -1 dB.")
+    expect(levelWarning({ ...resting, autoGainDb: null })).toBe(
+      'Peaks reach -0.3 dB: the MP3 may clip. Lower the master a little.',
+    )
+    // With the ceiling there, nothing is said.
+    expect(levelWarning({ peak: 0.88, truePeak: 10 ** (-1 / 20), files: both, autoGainDb: 5.2 })).toBeNull()
+  })
+
+  it('says how far the limiter\'s Auto gain turned the file up, in the line and to whoever asks', () => {
+    const plain = result()
+    expect(resultLine(plain)).toBe('1:11 · -18.2 LUFS · peak -3.0 dB · took 6.2 s')
+    expect(summarizeExport(plain)).not.toHaveProperty('autoGainDb')
+    const lifted = result({ autoGainDb: 5.234 })
+    expect(resultLine(lifted)).toBe('1:11 · -18.2 LUFS · peak -3.0 dB · auto gain +5.2 dB · took 6.2 s')
+    expect(summarizeExport(lifted).autoGainDb).toBe(5.2)
+    // On, with nothing to add: said, so a file at the ceiling already is not a puzzle.
+    expect(resultLine(result({ autoGainDb: 0 }))).toContain('auto gain 0.0 dB')
+    expect(summarizeExport(result({ autoGainDb: 0 })).autoGainDb).toBe(0)
   })
 
   it('warns of the sounds that are silent in a file beside what it says of its level', () => {
