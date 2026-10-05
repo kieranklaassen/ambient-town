@@ -59,6 +59,7 @@ import {
   type VaryAmounts,
 } from '@/audio/factory-sounds'
 import { soundJob } from '@/audio/render-jobs'
+import { auditionSeconds } from '@/audio/instrument'
 import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
@@ -2050,12 +2051,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /**
    * Marks the sample the audition voice just started. The voice plays it once
    * and does not say when it is done, so the mark is cleared here when the
-   * sound has run its length: the row's play cell is play again.
+   * voice has played what it holds of the sound: the row's play cell is play
+   * again.
    */
   function markSamplePlaying(sampleId: number) {
     clearAuditionEnd()
     setPlayingSampleId(sampleId)
-    const durationSec = engineRef.current?.sample(sampleId)?.buffer.duration
+    const buffer = engineRef.current?.sample(sampleId)?.buffer
+    const durationSec = buffer && auditionSeconds(buffer)
     if (!durationSec) return
     auditionEndRef.current = setTimeout(() => {
       auditionEndRef.current = null

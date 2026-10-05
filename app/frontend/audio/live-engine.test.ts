@@ -2190,6 +2190,26 @@ describe('LiveEngine and the level the master limiter found', () => {
     await live.close()
   })
 
+  // The audition voice holds 2^21 frames of a sound and plays no more of it
+  // (instrument.ts): the audition of a longer one is over there, not at its length.
+  it('takes the audition of a sound longer than the voice holds to be over when the voice is', async () => {
+    const { state, register } = limiterThatReports()
+    const { live } = await build(undefined, undefined, register)
+    const long = (1 << 21) + 10 * 48000
+    await live.adoptSample(8, { sampleRate: 48000, channels: [new Float32Array(long)] })
+    state.told.length = 0
+    vi.useFakeTimers()
+    live.playSample(8)
+    state.lift = 9
+    const heardMs = ((1 << 21) / 48000) * 1000
+    vi.advanceTimersByTime(Math.floor(heardMs) - 1)
+    expect(state.told).toEqual([])
+    vi.advanceTimersByTime(2)
+    expect(state.told).toEqual(AGAIN)
+    vi.useRealTimers()
+    await live.close()
+  })
+
   it('leaves it be when the piece plays, and when the audition did not move a level it had found', async () => {
     const { state, register } = limiterThatReports()
     const { live } = await build(undefined, undefined, register)
@@ -2203,6 +2223,32 @@ describe('LiveEngine and the level the master limiter found', () => {
     live.engine.transport.start()
     live.playSample(7)
     state.lift = 3
+    live.stopSample()
+    expect(state.told).toEqual([])
+    await live.close()
+  })
+
+  it('watches an audition that began beside the piece from the moment the piece stops', async () => {
+    const { state, register } = limiterThatReports()
+    const { live } = await build(undefined, undefined, register)
+    await live.loadSample(7, new ArrayBuffer(2))
+    state.told.length = 0
+    state.lift = 6
+    live.engine.transport.start()
+    live.playSample(7)
+    // The piece stops and the sound goes on alone: what it does to the level from here is its own doing.
+    live.engine.transport.stop()
+    state.lift = 3
+    live.stopSample()
+    expect(state.told).toEqual(AGAIN)
+
+    // One that left the level alone after the stop leaves it found.
+    state.told.length = 0
+    state.lift = 6
+    live.engine.transport.start()
+    live.playSample(7)
+    state.lift = 4
+    live.engine.transport.stop()
     live.stopSample()
     expect(state.told).toEqual([])
     await live.close()
@@ -2320,6 +2366,25 @@ describe('LiveEngine keeping what was played', () => {
     await Promise.resolve()
     expect(before().isConnectedTo(mix!)).toBe(true)
     expect(after().isConnectedTo(mix!)).toBe(false)
+    // A second limiter that turns the mix up, in front of everything: what it adds is in no take either.
+    live.document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'ambient-limiter-2', deviceId: MASTER_LIMITER, params: { autoGain: 12 }, bypass: false },
+      index: 0,
+    })
+    await live.whenRendered()
+    await Promise.resolve()
+    expect(inserts().map((device) => device.id).slice(-3)).toEqual([MASTER_LIMITER, 'hall', MASTER_LIMITER])
+    const intoFirst = inserts()[MASTER_PINNED_INSERTS - 1].output as unknown as MockAudioNode
+    expect(intoFirst.isConnectedTo(mix!)).toBe(true)
+    expect(before().isConnectedTo(mix!)).toBe(false)
+    expect(after().isConnectedTo(mix!)).toBe(false)
+    live.document.apply({ type: 'device.remove', id: 'ambient-limiter-2' })
+    await live.whenRendered()
+    await Promise.resolve()
+    expect(intoFirst.isConnectedTo(mix!)).toBe(false)
+    expect(before().isConnectedTo(mix!)).toBe(true)
     live.document.apply({ type: 'device.bypass', device: masterLimiterOf(live.document.score)!.id, bypass: true })
     await live.whenRendered()
     await Promise.resolve()

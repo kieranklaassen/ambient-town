@@ -112,7 +112,9 @@ export class FoundLevel {
    * Something is auditioned: a sound, a preset, a chain, the brush as it
    * paints. While the piece plays it is heard beside it and nothing is kept
    * of this; while it stands still the gain is read, to tell at the end
-   * whether the audition moved it.
+   * whether the audition moved it. One still sounding when the piece stops
+   * is begun again then, by whoever knows it sounds: from there it is heard
+   * alone.
    */
   auditionBegan(): void {
     if (this.audition || this.options.playing()) return

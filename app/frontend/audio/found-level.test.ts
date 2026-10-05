@@ -282,6 +282,54 @@ describe('an audition while the piece stands still', () => {
     expect(limiter.told).toEqual([])
   })
 
+  it('begun beside the piece and begun again as the piece stops is watched from there', () => {
+    const { limiter, state, found } = rig()
+    limiter.lift = 6.4
+    state.playing = true
+    found.auditionBegan()
+    limiter.lift = 5
+    // The piece stops and the sound goes on alone: where the gain stood then is what it is held to.
+    state.playing = false
+    found.stopped()
+    found.auditionBegan()
+    expect(limiter.watchers).toBe(1)
+    vi.advanceTimersByTime(AFTER_FIRST_READINGS)
+    found.auditionOver()
+    expect(limiter.told).toEqual([])
+    // And one that brought it down after the stop has it found again.
+    state.playing = true
+    found.played()
+    found.auditionBegan()
+    state.playing = false
+    found.stopped()
+    found.auditionBegan()
+    vi.advanceTimersByTime(AFTER_FIRST_READINGS)
+    limiter.lift = 3
+    found.auditionOver()
+    expect(limiter.listenedAgain).toBe(1)
+    expect(limiter.watchers).toBe(0)
+  })
+
+  it('begun again as the piece stops with the limiter still owed the telling has it told when the sound has ended', () => {
+    const { limiter, state, found } = rig()
+    state.output = 0.2
+    found.anotherPiece()
+    state.playing = true
+    found.played()
+    expect(limiter.listenedAgain).toBe(1)
+    found.auditionBegan()
+    state.playing = false
+    found.stopped()
+    found.auditionBegan()
+    // Not while the sound goes on, however long.
+    vi.advanceTimersByTime(GIVE_UP_MS * 2)
+    expect(limiter.listenedAgain).toBe(1)
+    state.output = 0
+    found.auditionOver()
+    expect(limiter.listenedAgain).toBe(2)
+    expect(found.owing).toBe(false)
+  })
+
   it('is judged when the piece starts to play, and the limiter told at once', () => {
     const { limiter, state, found } = rig()
     found.auditionBegan()

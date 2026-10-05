@@ -15,6 +15,7 @@ import {
   STRIP_TOOL_METER,
   setStripTool,
   stripTool,
+  stripToolDevice,
   stripToolPreset,
   stripToolsFor,
   type StripTool,
@@ -102,7 +103,7 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
   return (
     <div className="al-strip__row al-strip__cells" data-testid={`mixer-strip-${id}-tools`}>
       {tools.map((tool, index) => {
-        const device = devices.find((found) => found.id === tool.deviceId)
+        const device = stripToolDevice(devices, tool)
         const shared = {
           tool,
           name,

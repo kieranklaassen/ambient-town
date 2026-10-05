@@ -143,6 +143,7 @@ import {
 } from './arrangement-score'
 import {
   SINE_DESCRIPTOR,
+  auditionSeconds,
   createInstrument,
   loadInstrumentsWith,
   loadSampleIntoInstrument,
@@ -614,7 +615,11 @@ export class LiveEngine {
     this.stopFollowingTransport = engine.transport.onChange((change) => {
       if (change.reason === 'start' || change.reason === 'seek') this.forgetStrokeEdits()
       if (change.reason === 'start') this.foundLevel.played()
-      else if (change.reason === 'stop' || change.reason === 'pause' || change.reason === 'end') this.foundLevel.stopped()
+      else if (change.reason === 'stop' || change.reason === 'pause' || change.reason === 'end') {
+        this.foundLevel.stopped()
+        // A sound auditioned beside the piece is heard alone from here: what it does to the level now is its own doing.
+        if (this.preview !== null || this.sampleEnd !== null) this.foundLevel.auditionBegan()
+      }
       // A change of speed pins the transport again where it is: nothing started or moved.
       if (change.reason !== 'rate') this.runPassValue = engine.transport.anchor?.iteration ?? null
     })
@@ -1953,10 +1958,13 @@ export class LiveEngine {
     else recorder.disconnect()
   }
 
-  /** Where the mix goes into the last of the master's limiters that turns it up (Auto gain on, not switched off), if one does. */
+  /**
+   * Where the mix goes into the first of the master's limiters that turns it up (Auto gain on, not switched off),
+   * if one does: with two of them, what the first adds is in no take either.
+   */
   private mixBeforeAutoGain(): AudioNode | null {
     const inserts = this.engine.master.inserts
-    for (let index = inserts.length - 1; index >= MASTER_PINNED_INSERTS; index -= 1) {
+    for (let index = MASTER_PINNED_INSERTS; index < inserts.length; index += 1) {
       const device = inserts[index]
       const lifts =
         device.id === MASTER_LIMITER &&
@@ -2277,7 +2285,7 @@ export class LiveEngine {
     this.sampleEnd = setTimeout(() => {
       this.sampleEnd = null
       this.auditionEnded()
-    }, loaded.buffer.duration * 1000)
+    }, auditionSeconds(loaded.buffer) * 1000)
     this.foundLevel.auditionBegan()
   }
 

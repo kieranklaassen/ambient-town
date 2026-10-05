@@ -43,6 +43,15 @@ export type InstrumentDevice = WasmDevice<InstrumentParams>
 export const AUDITION_MAX_FRAMES = 1 << 21
 
 /**
+ * How long the audition voice sounds for: the length of the sound, or as much
+ * of it as the voice holds. The voice does not say when it is done, so
+ * whatever waits for its end counts this long.
+ */
+export function auditionSeconds(audioBuffer: AudioBuffer): number {
+  return Math.min(audioBuffer.duration, AUDITION_MAX_FRAMES / audioBuffer.sampleRate)
+}
+
+/**
  * Ships decoded PCM to the core's single audition voice (codec-free core,
  * plan KTD-6 / R17): as much of the sound as the voice holds. A long file is
  * not gone through to its end on the calling thread, nor handed to the audio
