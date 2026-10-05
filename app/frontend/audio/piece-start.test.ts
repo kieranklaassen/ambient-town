@@ -23,6 +23,7 @@ import { compileFromDisk } from '@/agent/testing'
 
 import {
   KEY_META,
+  LIMITER_AUTO_GAIN,
   MASTER_LIMITER,
   MASTER_LIMITER_PARAMS,
   REVERB_META,
@@ -480,7 +481,7 @@ describe('a new piece', () => {
 
 describe('what a start does to the sound', () => {
   const context = { sampleRate: 48_000, compile: compileFromDisk }
-  /** What a new piece had on its master before it was given a start: the plate as it stands, and the limiter. */
+  /** What a new piece had on its master before it was given a start: the plate as it stands, and the limiter, its auto gain left off as `startChain` leaves it. */
   const PLAIN: Patch = {
     id: 'start-plain',
     name: 'Plain',
@@ -488,7 +489,7 @@ describe('what a start does to the sound', () => {
     description: 'A plain start.',
     effects: [
       { deviceId: 'plate-reverb', params: {} },
-      { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS } },
+      { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS, [LIMITER_AUTO_GAIN]: 0 } },
     ],
   }
 

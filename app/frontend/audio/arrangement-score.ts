@@ -50,8 +50,10 @@
 // library's level of 1 in its document where the app played it at
 // `DEFAULT_MASTER_GAIN`; `upgradeOps` writes that in, once (`meta.mix`).
 //
-// So is a limiter on the master, set very soft: the mix cannot leave the page
-// over full scale, and under that it is left alone. It is an effect of the
+// So is a limiter on the master: the mix cannot leave the page over full
+// scale, and its Auto gain turns a quiet mix up to that ceiling and holds it
+// there (a piece from before Auto gain keeps the soft limiter it had, which
+// leaves the mix alone under the ceiling). It is an effect of the
 // master's chain like any other, so it can be switched off, turned or taken
 // away, and that is kept: a piece is given its limiter once (`upgradeOps` for
 // one saved before there was one) and `meta.masterLimiter` says it has been.
@@ -163,18 +165,36 @@ export const BUILT_IN_INSTRUMENT = 'sine'
 /** The registry device that limits the master: the Limit cell of the Master strip. */
 export const MASTER_LIMITER = 'ambient-limiter'
 /**
- * What it is set to in a piece that starts with it, very soft: nothing is
- * pushed into it, so it does nothing until the mix comes within 1.5 dB of
- * full scale, and then it rides a sustained over down slowly ahead of a
- * true-peak ceiling at -1 dB. These are the device's own "Master" settings,
- * written out so a saved piece keeps them whatever that preset becomes.
+ * What it is set to in a piece that starts with it: a true-peak ceiling at
+ * -0.3 dB, and Auto gain, which turns a quiet mix up by as much as 12 dB until
+ * its loudest part sits at that ceiling and then holds the setting, so a
+ * quiet passage stays quiet and a tail dies away as it would. Nothing is
+ * pushed into it by hand (Gain at 0). These are the device's own "Full level"
+ * settings, written out so a saved piece keeps them whatever that preset
+ * becomes.
  */
 export const MASTER_LIMITER_PARAMS: Readonly<Record<string, number>> = {
+  ceiling: -0.3,
+  gain: 0,
+  release: 1.5,
+  ride: 1,
+  autoGain: 12,
+}
+/**
+ * What a piece saved before the Master had a limiter is given: the limiter as
+ * it was then, very soft, with a ceiling at -1 dB and no auto gain (the
+ * device's "Master" settings). It does nothing until the mix comes within
+ * 1.5 dB of full scale, so the piece sounds as it did. A piece saved with a
+ * limiter keeps its own, whatever it is set to.
+ */
+export const EARLIER_MASTER_LIMITER_PARAMS: Readonly<Record<string, number>> = {
   ceiling: -1,
   gain: 0,
   release: 1.5,
   ride: 1,
 }
+/** The limiter's parameter that turns a quiet mix up by itself, in dB; 0 is off. */
+export const LIMITER_AUTO_GAIN = 'autoGain'
 
 const BRUSH_PREFIX = 'brush-'
 
@@ -235,11 +255,14 @@ function inputTrack(): ScoreLiveTrack {
   }
 }
 
-function masterLimiter(score: Score): ScoreDevice {
+function masterLimiter(
+  score: Score,
+  params: Readonly<Record<string, number>> = MASTER_LIMITER_PARAMS,
+): ScoreDevice {
   return {
     id: freshDeviceId(score, MASTER_LIMITER),
     deviceId: MASTER_LIMITER,
-    params: { ...MASTER_LIMITER_PARAMS },
+    params: { ...params },
     bypass: false,
   }
 }
@@ -378,9 +401,10 @@ export function mixUpgradeOps(score: Score, index?: number): Operation[] {
 /**
  * What it takes to bring a document written by an earlier build up to this
  * one: the synth track, the live input's track and the seed, when it has
- * none, the master's limiter for a piece that was never given one, and the
- * level the Master fader stood at while the document did not keep it. A piece
- * saved with a limiter on its master keeps that one as it is, on or off.
+ * none, the master's limiter for a piece that was never given one (the soft
+ * one of `EARLIER_MASTER_LIMITER_PARAMS`, without auto gain), and the level
+ * the Master fader stood at while the document did not keep it. A piece saved
+ * with a limiter on its master keeps that one as it is, on or off.
  * Nothing for a current document.
  */
 export function upgradeOps(score: Score): Operation[] {
@@ -396,7 +420,12 @@ export function upgradeOps(score: Score): Operation[] {
   }
   if (score.meta?.[MASTER_LIMITER_META] === undefined) {
     if (!masterLimiterOf(score)) {
-      ops.push({ type: 'device.add', owner: MASTER_OWNER, device: masterLimiter(score) })
+      // As the limiter was when older pieces were first given one: the piece sounds as it did.
+      ops.push({
+        type: 'device.add',
+        owner: MASTER_OWNER,
+        device: masterLimiter(score, EARLIER_MASTER_LIMITER_PARAMS),
+      })
     }
     ops.push({ type: 'score.setMeta', patch: { [MASTER_LIMITER_META]: { given: true } } })
   }

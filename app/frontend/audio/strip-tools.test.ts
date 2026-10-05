@@ -99,7 +99,7 @@ describe('the strip tools', () => {
     ])
     expect(CHANNELS.map((channel) => stripToolPreset('eq', channel))).toEqual(['Keys', 'Layer', 'Voice', 'Master'])
     expect(CHANNELS.map((channel) => stripToolPreset('comp', channel))).toEqual(['Keys', 'Level', 'Mic', 'Glue'])
-    expect(stripToolPreset('limit', 'master')).toBe('Master')
+    expect(stripToolPreset('limit', 'master')).toBe('Full level')
     // A drone's low cut stays under its fundamental; a texture's takes the rumble off.
     const lowCut = (preset: string) =>
       patchDeviceParams(descriptor('ambient-eq'), { deviceId: 'ambient-eq', preset }).lowCut
@@ -314,10 +314,13 @@ describe('setStripTool on the master', () => {
     const { engine } = await audio({ limited: true })
     expect(stripToolStates(engine, 'master')).toEqual({ eq: 'none', comp: 'none', limit: 'on' })
     const limiter = findStripTool(engine.effectHost('master')!, stripTool('limit'))!
-    // Set as the cell would set it: the device's own Master, with nothing pushed into it.
-    const preset = patchDeviceParams(descriptor('ambient-limiter'), { deviceId: 'ambient-limiter', preset: 'Master' })
+    // Set as the cell would set it: the device's own Full level, with nothing pushed into it by hand.
+    const preset = patchDeviceParams(descriptor('ambient-limiter'), {
+      deviceId: 'ambient-limiter',
+      preset: stripToolPreset('limit', 'master'),
+    })
     expect(engine.arbiter.score.master.inserts[0].params).toEqual(preset)
-    expect([limiter.getParam('gain'), limiter.getParam('ceiling')]).toEqual([0, -1])
+    expect(['gain', 'ceiling', 'autoGain'].map((name) => limiter.getParam(name))).toEqual([0, expect.closeTo(-0.3, 5), 12])
 
     expect(await setStripTool(engine, { channel: 'master', tool: 'limit', on: true })).toBe('unchanged')
     expect(engine.document.canUndo).toBe(false)

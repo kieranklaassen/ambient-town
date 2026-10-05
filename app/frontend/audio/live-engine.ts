@@ -40,7 +40,7 @@
 // that auditions samples are made by hand and stay outside the document.
 //
 // The limiter is one of the master's effects in the document: every piece
-// starts with it there, on and very soft, and it stays last when an effect or
+// starts with it there, on, turning a quiet mix up to its ceiling, and it stays last when an effect or
 // a chain is added to the master (`arrangement-score.ts`).
 //
 // So what the keys play is the document's: picking an instrument replaces the

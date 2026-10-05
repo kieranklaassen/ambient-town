@@ -1,7 +1,7 @@
 // What the page does with a finished export: names its files, hands them to
 // the browser as downloads, and says in a line what was written.
 
-import { levelDb, overLossyCeiling } from '@/audio/loudness'
+import { LOSSY_PEAK_CEILING_DB, levelDb, overLossyCeiling } from '@/audio/loudness'
 import { fadeInFor, type ExportSettings } from './export-settings'
 
 /** What the header shows after an export: the file that was written, or why none was. */
@@ -31,6 +31,11 @@ export interface ExportResult {
   truePeak: number
   /** Loudness of the whole file, LUFS; -Infinity when too quiet to measure. */
   integratedLufs: number
+  /**
+   * How far the Master limiter's Auto gain turned the whole file up, in dB;
+   * null when it is off (or the limiter is off, or not last on the master).
+   */
+  autoGainDb: number | null
   /** How long the export took, from the press to the files. */
   tookMs: number
   at: Date
@@ -127,16 +132,22 @@ export function overFullScaleDb(peak: number): number {
  * A file over full scale clips in any format. An MP3 is also told when its
  * peaks are within a decibel of full scale: encoding moves them, and what
  * goes over is clipped by whatever plays the file. A piece held at that
- * decibel by the master's limiter is not told.
+ * decibel by the master's limiter is not told. Where the limiter's Auto gain
+ * set the file's level, the Master fader would only be made up for: it is
+ * the limiter's ceiling that brings the peaks down.
  */
 export function levelWarning(
-  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files'>,
+  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files'> & Partial<Pick<ExportResult, 'autoGainDb'>>,
 ): string | null {
   const over = overFullScaleDb(result.peak)
   if (over > 0) return `Clips by ${over.toFixed(1)} dB: lower the master and export again.`
   const lossy = result.files.some((file) => file.format === 'mp3')
   if (lossy && overLossyCeiling(result.truePeak)) {
-    return `Peaks reach ${formatDb(levelDb(result.truePeak))}: the MP3 may clip. Lower the master a little.`
+    const cure =
+      typeof result.autoGainDb === 'number'
+        ? `Set the Master limiter's Ceiling to ${LOSSY_PEAK_CEILING_DB} dB.`
+        : 'Lower the master a little.'
+    return `Peaks reach ${formatDb(levelDb(result.truePeak))}: the MP3 may clip. ${cure}`
   }
   return null
 }
@@ -146,7 +157,8 @@ export function levelWarning(
  * its level (`levelWarning`), and the sounds that are silent in it.
  */
 export function exportWarning(
-  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files' | 'silentNote'>,
+  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files' | 'silentNote'> &
+    Partial<Pick<ExportResult, 'autoGainDb'>>,
 ): string | null {
   const said = [levelWarning(result), result.silentNote].filter((line) => line !== null)
   return said.length > 0 ? said.join(' ') : null
@@ -160,6 +172,8 @@ export interface ExportSummary {
   loudnessLufs: number | null
   /** The highest the wave goes between samples, dB below full scale; null for silence. */
   truePeakDb: number | null
+  /** How far the Master limiter's Auto gain turned the whole file up, dB; left out when it is off. */
+  autoGainDb?: number
   /** What is wrong with the level, and which sounds are silent in the file, if anything; see `exportWarning`. */
   warning: string | null
   tookSec: number
@@ -182,6 +196,7 @@ export function summarizeExport(result: ExportResult): ExportSummary {
     lengthSec: tenth(result.durationSec),
     loudnessLufs: Number.isFinite(result.integratedLufs) ? tenth(result.integratedLufs) : null,
     truePeakDb: Number.isFinite(peakDb) ? tenth(peakDb) : null,
+    ...(typeof result.autoGainDb === 'number' ? { autoGainDb: tenth(result.autoGainDb) } : {}),
     warning: exportWarning(result),
     tookSec: tenth(result.tookMs / 1000),
     ...(how === 'whole' || how === 'layers'

@@ -169,6 +169,8 @@ export function resultLine(result: ExportResult): string {
     formatDuration(result.durationSec),
     formatLufs(result.integratedLufs),
     `peak ${formatDb(levelDb(result.truePeak))}`,
+    // What the Master limiter's Auto gain turned the whole file up by.
+    ...(typeof result.autoGainDb === 'number' ? [`auto gain ${formatDb(result.autoGainDb)}`] : []),
     `took ${formatTook(result.tookMs)}`,
   ].join(' · ')
 }

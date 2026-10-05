@@ -490,7 +490,7 @@ message.
 | Level, pan, mute and solo a sound | Mixer strip; F1 to F8 mute the first eight strips; S solos the selected sound | `set_sound_mix` |  |
 | Mute and solo the keys and the mic | Mixer strip; the F key of the strip's place | `set_channel_mix` | Saved with the piece, and an undo step each. |
 | Take solo off every strip | Bottom bar, Mix, Clear | `set_sound_mix`, `set_channel_mix` |  |
-| Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | Mixer strip, EQ, Comp and Limit | `set_strip_tools` | Each is an effect in the channel's chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off. The master's limiter is there and on in every piece from the start, last in its chain; add_effect and load_chain put what they add in front of it. |
+| Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | Mixer strip, EQ, Comp and Limit | `set_strip_tools` | Each is an effect in the channel's chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off. The master's limiter is there and on in every piece from the start, last in its chain, with Auto gain turning a quiet mix up to its ceiling (update_effect sets autoGain, 0 is off; get_mix reads autoGainDb); add_effect and load_chain put what they add in front of it. |
 | Master gain; reverb mix, decay, damping, predelay | Chain, Master; Master strip of the mix | `set_control` | Saved with the piece; a turn of a fader or a knob is one undo step. |
 | Synth, clips and input level and pan | Keys and Mic strips of the mix; MIDI-mapped controls | `set_control` | Saved with the piece; a turn is one undo step. |
 
