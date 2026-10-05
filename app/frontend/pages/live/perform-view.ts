@@ -191,15 +191,22 @@ export function nextSceneName(set: PerformSet): string {
  * number after it that is free ("Dusk 2", then "Dusk 3"). A name that ends in
  * a number counts on from it ("Dusk 2" gives "Dusk 3", not "Dusk 2 2").
  * Capitals do not tell two names apart: a scene is gone to by name, however
- * it is typed.
+ * it is typed. A number too long to count on from (a date and a time to the
+ * millisecond) is part of the name: past 2^53 one more is the same number
+ * again, and the count would stand still on a name that is taken.
  */
 export function freeName(taken: readonly string[], name: string): string {
   const used = new Set(taken.map((other) => other.toLowerCase()))
   if (!used.has(name.toLowerCase())) return name
   const numbered = /^(.*\S) (\d+)$/.exec(name)
-  const stem = numbered ? numbered[1] : name
-  for (let n = numbered ? Number(numbered[2]) + 1 : 2; ; n += 1) {
-    const next = `${stem} ${n}`
+  if (numbered) {
+    for (let n = Number(numbered[2]) + 1; Number.isSafeInteger(n); n += 1) {
+      const next = `${numbered[1]} ${n}`
+      if (!used.has(next.toLowerCase())) return next
+    }
+  }
+  for (let n = 2; ; n += 1) {
+    const next = `${name} ${n}`
     if (!used.has(next.toLowerCase())) return next
   }
 }

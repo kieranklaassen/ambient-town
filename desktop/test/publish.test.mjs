@@ -735,4 +735,17 @@ describe('run as a program', () => {
     assert.match(unnamed.stderr, /does not say which chips it is for/)
     assert.deepEqual(rails.state.asked, [])
   })
+
+  it('says so when a folder is named in place of the file, and asks the server nothing', async () => {
+    // The folder the packager leaves the app in, beside the disk image: its name says the chips too.
+    const folder = join(dir, 'mac-arm64')
+    mkdirSync(folder)
+    const account = await appSignedIn()
+    rails.state.asked.length = 0
+    const { code, stdout, stderr } = await run([folder, '--account', account])
+    assert.equal(stderr.trim(), `${folder} is a folder, not a disk image.`)
+    assert.equal(stdout, '')
+    assert.equal(code, 1)
+    assert.deepEqual(rails.state.asked, [])
+  })
 })

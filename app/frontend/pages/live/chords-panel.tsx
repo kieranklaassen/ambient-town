@@ -177,7 +177,8 @@ export default function ChordsPanel({
   onFeelChange,
   onSetupChange,
 }: ChordsPanelProps) {
-  const names = useMemo(() => chordNames(setup, scale), [setup, scale])
+  // A held loop plays its chord voiced for itself: the notes a place names are the ones it sounds with then.
+  const names = useMemo(() => chordNames(setup, scale, hold), [setup, scale, hold])
   // While the loop stays on a chord, a swap is heard against that chord itself.
   const rows = useMemo(
     () =>
