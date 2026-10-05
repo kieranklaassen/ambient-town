@@ -4304,6 +4304,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       {!stationNotes.session && (
         <SharedNote
           showing={sharedNote.showing}
+          waits={sessionError !== null || saved.ended !== null}
           onShow={() => setSessionPanel(hosted ? 'open' : 'account')}
           onDismiss={sharedNote.dismiss}
         />

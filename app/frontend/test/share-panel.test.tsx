@@ -180,7 +180,12 @@ function setup({ account, as = account.people.me, files = null, menu }: Setup) {
             menu={menu}
             serverName={menu ? 'ambient.town' : null}
           />
-          <SharedNote showing={sharedNote.showing} onShow={() => setPanel('open')} onDismiss={sharedNote.dismiss} />
+          <SharedNote
+            showing={sharedNote.showing}
+            waits={error !== null || sessions.ended !== null}
+            onShow={() => setPanel('open')}
+            onDismiss={sharedNote.dismiss}
+          />
           {error && <span data-testid="session-error">{error}</span>}
           {!error &&
             (sessions.ended ? (
@@ -958,6 +963,27 @@ describe('the note that a piece was shared with the account', () => {
 
     await act(async () => void (await page.sessions.open(piece.id)))
     expect(screen.queryByTestId('shared-note')).toBeNull()
+  })
+
+  it('gives its room to the line that says a share ended, and is back once the piece is kept', async () => {
+    const account = fakeServer({ shares: true })
+    const { page, robin, piece } = await onMyField(account)
+    // Another piece of Robin's, shared since and not opened: the note is up for it.
+    const morning = await robin.save(draft('Morning', ['b']))
+    await robin.share(morning.id, account.people.me.email)
+    await act(async () => void (await page.sessions.sync()))
+    expect(noteLine()).toBe('Robin shared “Morning” with you')
+
+    const [share] = await robin.shares(piece.id)
+    await robin.endShare(piece.id, share.id)
+    fireEvent.click(screen.getByTestId('session-save'))
+    await waitFor(() => expect(screen.getByTestId('share-ended-note')).toBeTruthy())
+    // Two notes side by side have no room in the top bar: the session's own line is the one said.
+    expect(screen.queryByTestId('shared-note')).toBeNull()
+
+    fireEvent.submit(await screen.findByTestId('save-session-form'))
+    await waitFor(() => expect(screen.queryByTestId('share-ended-note')).toBeNull())
+    expect(noteLine()).toBe('Robin shared “Morning” with you')
   })
 
   it('is not there for a piece that was opened before, nor on a server that shares no pieces', async () => {

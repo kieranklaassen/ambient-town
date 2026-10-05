@@ -345,6 +345,7 @@ function setup({
           />
           <SharedNote
             showing={sharedNote.showing}
+            waits={error !== null || sessions.ended !== null}
             onShow={() => setPanel(menu ? 'account' : 'open')}
             onDismiss={sharedNote.dismiss}
           />

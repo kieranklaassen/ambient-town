@@ -51,6 +51,12 @@ export function useSharedNote(unopened: readonly SharedSummary[]) {
 interface SharedNoteProps {
   /** The pieces the note is up for, the latest first; nothing is drawn for none. */
   showing: readonly SharedSummary[]
+  /**
+   * The session's own line is up beside it, a refusal or a share that ended:
+   * the top bar has room for one of the two, so the note is not drawn until
+   * that line has gone. It is still up for the same pieces then.
+   */
+  waits?: boolean
   /** Opens the list of saved sessions, where Shared with you is. */
   onShow: () => void
   onDismiss: () => void
@@ -63,9 +69,9 @@ interface SharedNoteProps {
  * that shows the list. It stays until it is shown or put away, or the piece
  * is opened.
  */
-export function SharedNote({ showing, onShow, onDismiss }: SharedNoteProps) {
+export function SharedNote({ showing, waits = false, onShow, onDismiss }: SharedNoteProps) {
   const [first] = showing
-  if (!first) return null
+  if (!first || waits) return null
   const one = showing.length === 1
   const text = one ? `${first.by} shared “${first.name}” with you` : `${showing.length} pieces were shared with you`
   return (
