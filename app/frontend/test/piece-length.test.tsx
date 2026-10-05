@@ -640,6 +640,20 @@ describe('Dragging the end of the brace', () => {
     expect(calls.onGestureEnd).toHaveBeenCalledTimes(1)
   })
 
+  it('reads a press from where it was made when only the pane has scrolled under it, as before', () => {
+    const { pane, calls, pointer, handle } = setup()
+    // The pane stands half way along, and the end is pressed two pixels short of it.
+    pane.scrollLeft = 400
+    act(() => handle().onPointerDown(pointer(398)))
+    // Following takes the pane back to the start under the held press: neither the length nor the scale moved.
+    pane.scrollLeft = 0
+    act(() => handle().onPointerMove(pointer(394)))
+    // The end goes to where the pointer is by now, four pixels left of the press: eight bars.
+    expect(calls.onBarsChange).toHaveBeenLastCalledWith(8)
+    act(() => handle().onPointerUp(pointer(394)))
+    expect(calls.onGestureEnd).toHaveBeenCalledTimes(1)
+  })
+
   it('scrolls on while the pointer is held at the edge of the pane, so the piece can be made longer than what is in view', () => {
     vi.useFakeTimers()
     const { pane, extent, calls, hook, pointer, handle } = setup()
