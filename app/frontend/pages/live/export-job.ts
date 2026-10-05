@@ -158,6 +158,7 @@ export async function runExport(
     peak: rendered.peak,
     truePeak: loudness.truePeak,
     integratedLufs: loudness.integratedLufs,
+    autoGainDb: rendered.autoGainDb ?? null,
     tookMs: now() - started,
     at,
     silentNote: unreadSoundsNote(silent),

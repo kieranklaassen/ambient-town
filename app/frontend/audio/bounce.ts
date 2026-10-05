@@ -82,6 +82,7 @@ import {
   type Score,
   type WavBitDepth,
 } from '@kieranklaassen/live-mix'
+import { limitRendered } from '@kieranklaassen/live-mix/dsp'
 import {
   NativeDevice,
   isMissingNativeDevice,
@@ -107,6 +108,8 @@ import {
   BRUSH_TRIM_DEVICE,
   BRUSH_TRIM_PARAM,
   CLIPS_GROUP,
+  LIMITER_AUTO_GAIN,
+  MASTER_LIMITER,
   REVERB_META,
   SYNTH_TRACK,
   brushLaneId,
@@ -1112,6 +1115,8 @@ export interface BounceOptions {
   /** Device-loading overrides and the context factory, which tests replace. */
   devices?: LiveEngineDeviceOptions
   createContext?: OfflineContextFactory
+  /** How the Master's limiter is run over the finished render when its Auto gain is on. Default: live-mix's `limitRendered`. */
+  limit?: RenderLimit
   /** How a note is sent at its time in the render. Default: `holdRender`. */
   hold?: RenderHold
   /** Told how far the render is, every `BOUNCE_PROGRESS_MS` while it runs and once when it is done. */
@@ -1148,6 +1153,12 @@ export interface Rendered {
   fadeInLayers: number
   /** Highest sample in the file, linear; above 1 the file clips. */
   peak: number
+  /**
+   * How far the Master limiter's Auto gain turned the whole file up, in dB:
+   * one gain from the first sample to the last. Null when the file was not
+   * levelled that way (`wholeFileLimiter`).
+   */
+  autoGainDb: number | null
   /** The sounds whose strokes are silent in the file because they have no audio here (`BounceOptions.gone`). */
   silent: number[]
 }
@@ -1193,6 +1204,32 @@ function onePassScore(mix: MixState, instrument?: InstrumentState): Score {
 const browserContext: OfflineContextFactory = ({ numberOfChannels, length, sampleRate }) =>
   new OfflineAudioContext(numberOfChannels, length, sampleRate)
 
+/** Runs the limiter at `params` over finished audio where it lies, and says how far its auto gain turned it up. */
+export type RenderLimit = (
+  audio: PlanarAudio,
+  params: Readonly<Record<string, number>>,
+) => Promise<{ autoGainDb: number }>
+
+/**
+ * The Master's limiter, when a render runs it over the finished file and not
+ * in the mix: it is the last thing on the master and its Auto gain is on.
+ *
+ * Live, the auto gain finds its level as the piece plays and keeps it. A
+ * render starts from nothing: left in the mix, the limiter would turn the
+ * opening all the way up and come down over the first swell, and the file
+ * would not be the piece. So the mix is rendered without it, the limiter
+ * hears the whole of that, and the file gets the one gain it came down to,
+ * the level the piece has live once the limiter has heard it through.
+ *
+ * With anything after it on the master the limiter stays where it is: what
+ * follows has to hear what the limiter puts out.
+ */
+export function wholeFileLimiter(effects: readonly DeviceState[]): DeviceState | null {
+  const last = effects[effects.length - 1]
+  if (!last || last.id !== MASTER_LIMITER) return null
+  return (last.params[LIMITER_AUTO_GAIN] ?? 0) > 0 ? last : null
+}
+
 /**
  * Render what the engine is playing: the timeline from the piece's first
  * pass, through the same mixer and effects. `passes` is how many times round
@@ -1208,7 +1245,12 @@ export async function renderBounce(
   live: LiveEngine,
   options: BounceOptions = {},
 ): Promise<Rendered> {
-  const captured = captureMix(live, await capturePluginStates(live))
+  const heard = captureMix(live, await capturePluginStates(live))
+  // With its Auto gain on, the Master's limiter is run over the finished render instead (below).
+  const limiter = wholeFileLimiter(heard.masterEffects)
+  const captured: MixState = limiter
+    ? { ...heard, masterEffects: heard.masterEffects.slice(0, -1) }
+    : heard
   const passes = clampExportPasses(options.passes ?? 1)
   const shape = options.shape ?? 'one-shot'
   const loop = shape === 'loop'
@@ -1338,6 +1380,10 @@ export async function renderBounce(
       },
     })
     if (failure) throw failure
+    // The whole render, its lead-in and its tail too: the limiter hears what the mix would have fed it.
+    const autoGainDb = limiter
+      ? (await (options.limit ?? limitRendered)(rendered.audio, limiter.params)).autoGainDb
+      : null
     // The render's own copy, read by nothing else: cut where it lies.
     const audio = loop
       ? keepLoop(rendered.audio, leadSec, passSec)
@@ -1362,6 +1408,7 @@ export async function renderBounce(
       fadeInSec,
       fadeInLayers: layered?.layers.length ?? 0,
       peak,
+      autoGainDb,
       silent,
     }
   } finally {

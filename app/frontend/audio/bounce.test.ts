@@ -86,6 +86,7 @@ import {
   trimToSound,
   undecodedSamples,
   unrollPasses,
+  wholeFileLimiter,
   type BrushState,
   type RenderHold,
   type RenderProgress,
@@ -109,6 +110,26 @@ import { MEDIUM_DEVICE, NO_VIBE, VIBE_META, vibeMedium, vibeRoom, type VibeSetti
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
+
+/**
+ * What stands in for the limiter run over a finished render (live-mix's
+ * `limitRendered`, whose module node cannot load): it lists what it was
+ * handed and leaves the audio as it is, unless a test turns it up by `gain`.
+ */
+const wholeFile = vi.hoisted(() => ({
+  runs: [] as { frames: number; channels: number; params: Record<string, number> }[],
+  gain: 1,
+}))
+vi.mock('@kieranklaassen/live-mix/dsp', async (original) => ({
+  ...(await original<typeof import('@kieranklaassen/live-mix/dsp')>()),
+  limitRendered: async (audio: PlanarAudio, params: Record<string, number> = {}) => {
+    wholeFile.runs.push({ frames: audio.channels[0].length, channels: audio.channels.length, params: { ...params } })
+    for (const channel of audio.channels) {
+      if (wholeFile.gain !== 1) for (let i = 0; i < channel.length; i += 1) channel[i] *= wholeFile.gain
+    }
+    return { autoGainDb: 20 * Math.log10(wholeFile.gain) }
+  },
+}))
 
 const SAMPLE_RATE = 48000
 const here = dirname(fileURLToPath(import.meta.url))
@@ -141,7 +162,10 @@ beforeAll(async () => {
 
 /** The master's limiter as a piece starts with it, in the document and as an export captures it. */
 const LIMITER = 'ambient-limiter-1'
-const LIMITER_STATE = { id: MASTER_LIMITER, params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 } }
+const LIMITER_STATE = {
+  id: MASTER_LIMITER,
+  params: { ceiling: -0.3, gain: 0, release: 1.5, ride: 1, autoGain: 12 },
+}
 
 async function build(document?: ScoreDocument) {
   const { LiveEngine } = await import('./live-engine')
@@ -155,6 +179,12 @@ async function build(document?: ScoreDocument) {
     document,
   )
   return { ctx, live, limiters }
+}
+
+/** Turns the piece's limiter into the one an older piece has, without auto gain: a render keeps that one in its mix. */
+async function withoutAutoGain(live: LiveEngine): Promise<void> {
+  live.document.apply({ type: 'device.setParams', device: LIMITER, params: { autoGain: 0 } })
+  await live.whenRendered()
 }
 
 /** A piece whose master has had its limiter taken off. */
@@ -207,6 +237,8 @@ beforeEach(() => {
   offline = []
   holds = []
   render = blip
+  wholeFile.runs = []
+  wholeFile.gain = 1
 })
 
 function clip(id: string, sampleId: number, startSec = 0, extra: Partial<Clip> = {}): Clip {
@@ -498,6 +530,7 @@ describe('bounce', () => {
   it('disposes every device it made when the file is done, and none of the piece’s', async () => {
     const { ctx: page, live, limiters } = await build()
     await arrange(live)
+    await withoutAutoGain(live)
     await bounce(live, { devices, createContext })
 
     const [ctx] = offline
@@ -608,25 +641,96 @@ describe('bounce', () => {
     await expect(bounce(live, { devices, createContext })).resolves.toBeDefined()
   })
 
-  it('renders through the master’s limiter as it stands: one, on its settings, and none when it is off', async () => {
+  it('renders through a limiter without auto gain as it stands: one, on its settings, and none when it is off', async () => {
     const { live, limiters } = await build()
     await arrange(live)
     expect(limiters).toHaveLength(1)
     live.document.apply({ type: 'device.setParams', device: LIMITER, params: { ceiling: -3 } })
-    await live.whenRendered()
+    await withoutAutoGain(live)
 
-    await bounce(live, { devices, createContext })
+    const result = await renderBounce(live, { devices, createContext })
     // The render's own, and only one: the one a new piece starts with is not a second.
     expect(limiters).toHaveLength(2)
     expect(limiters[1].device.getParam('ceiling')).toBe(-3)
     expect(limiters[1].device.getParam('gain')).toBe(0)
     expect(limiters[0].disposed).toBe(false)
+    // In the mix, as it plays: nothing is run over the file afterwards.
+    expect(wholeFile.runs).toEqual([])
+    expect(result.autoGainDb).toBeNull()
 
     live.document.apply({ type: 'device.bypass', device: LIMITER, bypass: true })
     await live.whenRendered()
     expect(captureMix(live).masterEffects).toEqual([])
-    await bounce(live, { devices, createContext })
+    expect((await renderBounce(live, { devices, createContext })).autoGainDb).toBeNull()
     expect(limiters).toHaveLength(2)
+    expect(wholeFile.runs).toEqual([])
+  })
+
+  it('runs a limiter with auto gain over the finished render, and leaves it out of the mix', async () => {
+    const { live, limiters } = await build()
+    await arrange(live)
+    live.document.apply({ type: 'device.setParams', device: LIMITER, params: { ceiling: -2 } })
+    await live.whenRendered()
+    wholeFile.gain = 2
+
+    const result = await renderBounce(live, { devices, createContext })
+    // The render made no limiter of its own: the piece's is the only one there is.
+    expect(limiters).toHaveLength(1)
+    // It was handed the whole render, tail and all, with the limiter's settings as they stand.
+    expect(wholeFile.runs).toEqual([
+      { frames: offline[0].length, channels: 2, params: { ...LIMITER_STATE.params, ceiling: -2 } },
+    ])
+    expect(result.audio.channels[0].length).toBeLessThan(offline[0].length)
+    // The file is what came back: the second of sound at 0.25, turned up by the one gain.
+    expect(result.autoGainDb).toBeCloseTo(6.02, 2)
+    expect(result.peak).toBeCloseTo(0.5, 6)
+    expect(result.audio.channels[0][0]).toBeCloseTo(0.5, 6)
+    // The piece itself is as it was.
+    expect(captureMix(live).masterEffects).toEqual([
+      { ...LIMITER_STATE, params: { ...LIMITER_STATE.params, ceiling: -2 } },
+    ])
+  })
+
+  it('hands the whole-file limiter a loop with its lead-in, before the file is cut out of it', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = (ctx) => rendered(ctx, () => 0.25)
+    const result = await renderBounce(live, { devices, createContext, shape: 'loop' })
+    expect(wholeFile.runs).toHaveLength(1)
+    expect(wholeFile.runs[0].frames).toBe(offline[0].length)
+    expect(result.audio.channels[0].length).toBe(LOOP_LENGTH_SEC * SAMPLE_RATE)
+    expect(wholeFile.runs[0].frames).toBe(2 * LOOP_LENGTH_SEC * SAMPLE_RATE)
+    expect(result.autoGainDb).toBe(0)
+  })
+
+  it('keeps a limiter with auto gain in the mix when something on the master comes after it', async () => {
+    const { live, limiters } = await build()
+    await arrange(live)
+    // At the end of the master's chain, where only a deliberate move puts an effect.
+    await edit(live, {
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'after', deviceId: 'utility', params: {}, bypass: false },
+    })
+    const captured = captureMix(live).masterEffects
+    expect(captured.map((device) => device.id)).toEqual([MASTER_LIMITER, 'utility'])
+    expect(wholeFileLimiter(captured)).toBeNull()
+
+    const result = await renderBounce(live, { devices, createContext })
+    expect(wholeFile.runs).toEqual([])
+    expect(result.autoGainDb).toBeNull()
+    expect(limiters).toHaveLength(2)
+    expect(limiters[1].device.getParam('autoGain')).toBe(12)
+  })
+
+  it('knows the limiter a render runs over the whole file: last on the master, its auto gain on', () => {
+    const eq = { id: 'ambient-eq', params: { lowCut: 30 } }
+    expect(wholeFileLimiter([eq, LIMITER_STATE])).toBe(LIMITER_STATE)
+    expect(wholeFileLimiter([LIMITER_STATE, eq])).toBeNull()
+    expect(wholeFileLimiter([])).toBeNull()
+    // An older piece's limiter: no auto gain in what it saved, or auto gain at 0.
+    expect(wholeFileLimiter([{ id: MASTER_LIMITER, params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 } }])).toBeNull()
+    expect(wholeFileLimiter([{ ...LIMITER_STATE, params: { ...LIMITER_STATE.params, autoGain: 0 } }])).toBeNull()
   })
 
   it('stops when a plug-in that is playing does not load for the file', async () => {

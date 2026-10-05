@@ -123,7 +123,7 @@ describe('get_channel', () => {
           deviceId: 'ambient-limiter',
           name: 'Ambient Limiter',
           bypass: false,
-          params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 },
+          params: { ceiling: -0.3, gain: 0, release: 1.5, ride: 1, autoGain: 12 },
         },
       ],
       undoable: true,

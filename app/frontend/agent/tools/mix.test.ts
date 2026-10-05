@@ -741,7 +741,7 @@ describe('set_strip_tools', () => {
       {
         id: 'ambient-limiter-1',
         deviceId: 'ambient-limiter',
-        params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 },
+        params: { ceiling: -0.3, gain: 0, release: 1.5, ride: 1, autoGain: 12 },
         bypass: true,
       },
     ])
@@ -821,6 +821,27 @@ describe('set_strip_tools', () => {
       reductionDb: { limit: -3.2 },
     })
     // It listened only for as long as it took to read.
+    expect(watching).toBe(0)
+    // The limiter says what its Auto gain adds too: read while that is on, and left out when it is at 0.
+    const limiter = tools.limit.at(-1)!.device
+    Object.assign(limiter, {
+      meters: {
+        reduction: { id: 0, name: 'Gain reduction', unit: 'dB' },
+        lift: { id: 2, name: 'Auto gain', unit: 'dB' },
+      },
+      meter: (name: string) => (name === 'lift' ? 5.26 : -3.24),
+    })
+    expect(limiter.getParam('autoGain')).toBe(12)
+    expect((await ok(host, 'get_mix')).master).toEqual({
+      tools: { eq: 'none', comp: 'on', limit: 'on' },
+      reductionDb: { limit: -3.2 },
+      autoGainDb: 5.3,
+    })
+    await ok(host, 'update_effect', { channel: 'master', index: 1, params: { autoGain: 0 } })
+    expect((await ok(host, 'get_mix')).master).toEqual({
+      tools: { eq: 'none', comp: 'on', limit: 'on' },
+      reductionDb: { limit: -3.2 },
+    })
     expect(watching).toBe(0)
     // A bypassed tool takes nothing off, and is not asked.
     await ok(host, 'set_strip_tools', { channel: 'master', limit: false })

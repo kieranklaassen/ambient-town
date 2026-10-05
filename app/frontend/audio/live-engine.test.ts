@@ -248,9 +248,13 @@ describe('LiveEngine graph', () => {
     const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS]
     expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 1)
     expect(limiter.id).toBe(MASTER_LIMITER)
-    // On, and very soft: nothing pushed into it, a ceiling 1 dB under full scale.
+    // On: nothing pushed into it by hand, a ceiling 0.3 dB under full scale, and up to 12 dB of auto gain.
     expect(limiter.bypass).toBe(false)
-    expect([limiter.getParam('gain'), limiter.getParam('ceiling')]).toEqual([0, -1])
+    expect(['gain', 'ceiling', 'autoGain'].map((name) => limiter.getParam(name))).toEqual([
+      0,
+      expect.closeTo(-0.3, 5),
+      12,
+    ])
     expect(asNode(live.vibeStage.output).isConnectedTo(asNode(live.toneStage.input))).toBe(true)
     expect(asNode(live.toneStage.output).isConnectedTo(asNode(limiter.input))).toBe(true)
     expect(asNode(limiter.output).isConnectedTo(meter)).toBe(true)
@@ -1259,7 +1263,7 @@ describe('LiveEngine follows the arrangement', () => {
     const track = findTrack(live.document.score, 'brush-7')!
     expect(track.strip.inserts.map((device) => device.deviceId)).toEqual(['utility'])
     expect(live.document.score.master.inserts.map((device) => [device.id, device.params])).toEqual([
-      ['ambient-limiter-1', { ceiling: -1, gain: 0, release: 1.5, ride: 1 }],
+      ['ambient-limiter-1', { ceiling: -0.3, gain: 0, release: 1.5, ride: 1, autoGain: 12 }],
       ['trim-1', { gainDb: -3 }],
     ])
     expect(live.brushTrack(7)?.track.clips.all()).toHaveLength(1)
