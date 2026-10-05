@@ -606,6 +606,22 @@ describe('the Rails app, asked with fetch', () => {
     })
   })
 
+  it('sends no take the server would refuse for its size, and says how large it is', async () => {
+    const { server, asked } = answering()
+    // 330 seconds in stereo at 48 kHz, as a 32-bit float WAV: only its size is read.
+    const wav = { size: 330 * 48_000 * 2 * 4 + 44 } as Blob
+    const refused = await server.uploadTake('uid-3', wav).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(ServerError)
+    expect(refused).toMatchObject({
+      status: 422,
+      message: 'It comes to 121 MB as a recording, and the account takes none over 96 MB.',
+    })
+    expect(asked).toEqual([])
+    // Through a piece that is someone else's it is the same.
+    await expect(server.forPiece(7).uploadTake('uid-3', wav)).rejects.toMatchObject({ status: 422 })
+    expect(asked).toEqual([])
+  })
+
   it('lists the audio files the account has, uploads one as it is and fetches one as it was uploaded', async () => {
     vi.stubGlobal('document', { querySelector: () => ({ content: 'token-1' }) })
     const mp3 = Uint8Array.from([0x49, 0x44, 0x33, 64, 128, 32])
@@ -1136,13 +1152,39 @@ describe('saving a session that uses takes', () => {
     expect(await keepTakes(account, shelf, [takeSampleId(1)])).toEqual([savedTake(1, 'uid-a')])
   })
 
-  it('does not save the session when an upload fails', async () => {
+  it('does not save the session when an upload fails, and names the take the account would not store', async () => {
+    const { shelf } = memoryTakeShelf([
+      { number: 1, audio: tone(0.25) },
+      { number: 2, audio: tone(0.5) },
+    ])
+    const account = takeAccount()
+    const upload = account.uploadTake
+    account.uploadTake = async (uid, wav) => {
+      if (uid === 'uid-2') throw new ServerError('Audio must be smaller than 96MB', 422)
+      await upload(uid, wav)
+    }
+    const refused = await keepTakes(account, shelf, [takeSampleId(1), takeSampleId(2)]).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(ServerError)
+    expect(refused).toMatchObject({
+      status: 422,
+      message: '“Take 2” could not be stored. Audio must be smaller than 96MB',
+    })
+  })
+
+  it('passes on a share that ended, and a server that could not be reached, as they were said', async () => {
     const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25) }])
     const account = takeAccount()
+    const ended = new ShareEnded('This piece is no longer shared with you.', 7)
     account.uploadTake = async () => {
-      throw new ServerError('Audio must be smaller than 96MB', 422)
+      throw ended
     }
-    await expect(keepTakes(account, shelf, [takeSampleId(1)])).rejects.toMatchObject({ status: 422 })
+    await expect(keepTakes(account, shelf, [takeSampleId(1)])).rejects.toBe(ended)
+
+    const unreachable = new ServerError('The server could not be reached.', 0)
+    account.uploadTake = async () => {
+      throw unreachable
+    }
+    await expect(keepTakes(account, shelf, [takeSampleId(1)])).rejects.toBe(unreachable)
   })
 })
 

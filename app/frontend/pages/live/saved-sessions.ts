@@ -307,6 +307,10 @@ function shareFrom(value: unknown): PieceShare[] {
   ]
 }
 
+const MEGABYTE = 1024 * 1024
+/** The largest take the server keeps, as the WAV file it is uploaded as: `Take::MAX_FILE_SIZE` (app/models/take.rb). */
+const TAKE_BYTES_MAX = 96 * MEGABYTE
+
 /** The Rails app, reached with `fetch`: nothing navigates, so what is playing carries on. */
 export function railsSessionServer(
   send: typeof fetch = (input, init) => fetch(input, init),
@@ -424,6 +428,13 @@ export function railsSessionServer(
       return listed.filter((uid): uid is string => typeof uid === 'string')
     },
     async uploadTake(uid, wav) {
+      // What the server would refuse for its size is not sent only to be refused.
+      if (wav.size > TAKE_BYTES_MAX) {
+        throw new ServerError(
+          `It comes to ${Math.ceil(wav.size / MEGABYTE)} MB as a recording, and the account takes none over ${TAKE_BYTES_MAX / MEGABYTE} MB.`,
+          422,
+        )
+      }
       const form = new FormData()
       form.set('uid', uid)
       form.set('audio', wav, `${uid}.wav`)
@@ -803,7 +814,8 @@ export interface TakeShelf {
  * Sees to it that the account has the audio of these takes, uploading the
  * ones it lacks, and answers with what the saved session says of each. A
  * take this browser no longer has the audio of is left out: its strokes are
- * silent wherever the session is opened, as they are here.
+ * silent wherever the session is opened, as they are here. One the account
+ * will not store stops it, in a sentence that names the take.
  */
 export async function keepTakes(
   server: Pick<SessionServer, 'takes' | 'uploadTake'>,
@@ -819,8 +831,14 @@ export async function keepTakes(
     if (!inAccount.has(take.uid)) {
       const audio = await shelf.audio(sampleId)
       if (!audio) continue
-      // As it was recorded: 32-bit float, at the rate it was captured at.
-      await server.uploadTake(take.uid, wavBlob(audio, { bitDepth: 32 }))
+      try {
+        // As it was recorded: 32-bit float, at the rate it was captured at.
+        await server.uploadTake(take.uid, wavBlob(audio, { bitDepth: 32 }))
+      } catch (error) {
+        // A refusal of the audio itself says nothing of which sound it was, and a session can have many.
+        if (!(error instanceof ServerError) || error.status !== 422) throw error
+        throw new ServerError(`“${take.name}” could not be stored. ${error.message}`, 422)
+      }
       inAccount.add(take.uid)
     }
     const { id: _id, ...summary } = take

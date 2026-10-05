@@ -1206,7 +1206,9 @@ describe('recorded takes', () => {
     type('save-session-name', 'With a take')
     fireEvent.submit(screen.getByTestId('save-session-form'))
     await waitFor(() =>
-      expect(screen.getByTestId('save-session-error').textContent).toBe('Audio must be smaller than 96MB'),
+      expect(screen.getByTestId('save-session-error').textContent).toBe(
+        '“Take 1” could not be stored. Audio must be smaller than 96MB',
+      ),
     )
     expect(kept.size).toBe(0)
     expect(page.sessions.current).toBeNull()
