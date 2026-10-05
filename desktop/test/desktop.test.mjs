@@ -2198,6 +2198,8 @@ async function standInAccount({ email, password, name = null }) {
         if (theirs && !Number.isInteger(sent.revision)) {
           return answer(422, { error: 'A save of a piece that is shared with you says which save it started from.' })
         }
+        // Whoever saves it has it open, whatever becomes of the save.
+        if (theirs) theirs.opened = true
         if (typeof sent.revision === 'number' && sent.revision !== kept.revision) {
           return answer(409, {
             error: 'This session was saved from somewhere else since it was opened here.',

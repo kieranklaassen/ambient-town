@@ -20,15 +20,7 @@ import { takeSampleId, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
 import type { SaveState } from '@/pages/live/arrangement-storage'
 import { MadeLibrary } from '@/pages/live/made-library'
-import {
-  SESSION_LINK_KEY,
-  ServerError,
-  packSession,
-  readSessionLink,
-  type Account,
-  type SessionServer,
-  type TakeShelf,
-} from '@/pages/live/saved-sessions'
+import { ServerError, packSession, type Account, type SessionServer, type TakeShelf } from '@/pages/live/saved-sessions'
 import { decodeSoundFile, soundFileUid, type SoundFileHost } from '@/pages/live/session-audio-files'
 import SessionControls, {
   ShareEndedNote,
@@ -41,6 +33,7 @@ import SessionControls, {
 } from '@/pages/live/session-controls'
 import { readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
+import { SESSION_LINK_KEY, readSessionLink } from '@/pages/live/session-link'
 import { SharedNote, useSharedNote } from '@/pages/live/shared-note'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
@@ -3272,6 +3265,37 @@ describe('Save, pressed again before the first save has landed', () => {
     expect(strokesOf(kept.get(1)!.score)).toEqual(['a', 'b'])
     expect(page.sessions.current).toMatchObject({ id: 1, edited: false })
   })
+
+  it('saves in turn where it is pressed twice more: each save starts from what the one before left', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    // The revision each save says it started from, in the order the server was asked.
+    const from: (number | undefined)[] = []
+    const more: Promise<unknown>[] = []
+    const save = server.save.bind(server)
+    vi.spyOn(server, 'save').mockImplementation(async (draft) => {
+      from.push(draft.revision)
+      if (from.length > 1) return save(draft)
+      // Mod+S twice more while the request is out.
+      more.push(page.sessions.save(), page.sessions.save())
+      // What the server answers with after both presses have had their turn.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return save(draft)
+    })
+    await act(async () => {
+      await page.sessions.save()
+      await Promise.all(more)
+    })
+    expect(from).toEqual([0, 1, 2])
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(kept.get(1)).toMatchObject({ revision: 3 })
+    expect(page.sessions.current).toMatchObject({ id: 1, edited: false, revision: 3 })
+  })
 })
 
 describe('another session takes the field while the account is given a save it was owed', () => {
@@ -3342,6 +3366,40 @@ describe('Save to the file, asked for again before the first save has landed', (
     expect(screen.queryByTestId('session-newer')).toBeNull()
     expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'b'])
     expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, revision: 2, behind: false })
+  })
+
+  it('gives the account each save in turn where it is asked for twice more', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true })
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile({ account: true })))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    // The revision each save says it started from, in the order the server was asked.
+    const from: (number | undefined)[] = []
+    const more: Promise<unknown>[] = []
+    const save = account.server.save.bind(account.server)
+    vi.spyOn(account.server, 'save').mockImplementation(async (draft) => {
+      from.push(draft.revision)
+      if (from.length > 1) return save(draft)
+      // An agent's save_session_file twice while the person's Save is giving the account its own.
+      more.push(page.sessions.saveFile(), page.sessions.saveFile())
+      // What the server answers with after both have had their turn.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return save(draft)
+    })
+    await act(async () => {
+      await page.sessions.saveFile()
+      await Promise.all(more)
+    })
+    expect(from).toEqual([0, 1, 2])
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(account.kept.get(1)).toMatchObject({ revision: 3 })
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, revision: 3, behind: false })
   })
 })
 

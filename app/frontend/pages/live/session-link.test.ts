@@ -1,6 +1,7 @@
 // The link to the saved session on the field, as the browser keeps it: which
-// account it was made under, and a piece that is someone else's kept where a
-// page of the build before this one reads no link at all.
+// account it was made under, a piece that is someone else's kept where a
+// page of the build before this one reads no link at all, and what a page
+// that starts makes of a link whose piece is not the one kept beside it.
 
 import { describe, expect, it } from 'vitest'
 
@@ -8,7 +9,9 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 
 import { earlierSessionLinkOf } from '@/test/earlier-build'
 
-import { SESSION_LINK_KEY, readSessionLink, storeSessionLink, type SessionLink } from './saved-sessions'
+import { Arrangement } from './arrangement'
+import { storeArrangement } from './arrangement-storage'
+import { SESSION_LINK_KEY, keptLink, readSessionLink, storeSessionLink, type SessionLink } from './session-link'
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const items = new Map(Object.entries(initial))
@@ -112,5 +115,41 @@ describe('the account a link was made under', () => {
     expect(link).toEqual({ ...before, account: null, shared: null, mark: null })
     storeSessionLink(storage, link)
     expect(kept()).toEqual({ ...before, account: null, shared: null, mark: null })
+  })
+})
+
+describe('a link to a piece of the account’s own, when the page starts', () => {
+  const PLACE = '/music/Rain study.ambient'
+
+  /** A browser that kept `link`, and beside it a piece written with `mark`. */
+  function browserWith(link: SessionLink, mark: string | null) {
+    const { storage } = memoryStorage()
+    storeSessionLink(storage, link)
+    storeArrangement(storage, new Arrangement().serialize(), undefined, mark)
+    return storage
+  }
+
+  it('is cut where the piece kept beside it carries a mark, which only someone else’s piece does: on its file alone where it has one', () => {
+    const storage = browserWith(OWN, 'mark-1')
+    expect(keptLink(storage)).toBeNull()
+    expect(readSessionLink(storage)).toBeNull()
+
+    const onFile = browserWith({ ...OWN, file: PLACE, edited: false, behind: true }, 'mark-1')
+    const cut = { ...OWN, id: null, file: PLACE, edited: true, revision: null, behind: false, account: null }
+    expect(keptLink(onFile)).toEqual(cut)
+    expect(readSessionLink(onFile)).toEqual(cut)
+  })
+
+  it('stays where the piece kept beside it carries no mark', () => {
+    const storage = browserWith(OWN, null)
+    expect(keptLink(storage)).toEqual(OWN)
+    expect(readSessionLink(storage)).toEqual(OWN)
+  })
+
+  it('is left alone where it names no session of the account, whatever the piece kept beside it carries', () => {
+    const onFile = { ...OWN, id: null, file: PLACE, revision: null, account: null }
+    const storage = browserWith(onFile, 'mark-1')
+    expect(keptLink(storage)).toEqual(onFile)
+    expect(readSessionLink(storage)).toEqual(onFile)
   })
 })

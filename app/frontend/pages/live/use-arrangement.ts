@@ -24,8 +24,9 @@ interface UseArrangement extends ArrangementSnapshot {
    * someone else's piece (`SessionLink.mark`), or null for any other piece.
    * Every write from then on carries it (`storeArrangement`), and with `now`
    * the piece is written at once: a link that has just been given its mark
-   * is not left beside a piece that lacks it, which the next start would
-   * take for a piece that is not the link's.
+   * is not left beside a piece that lacks it, nor one that has just dropped
+   * its mark beside a piece that still carries it. The next start would take
+   * either for a piece that is not the link's.
    */
   setStoredMark: (mark: string | null, now?: boolean) => void
   /** The piece was made as the page opened, on a start drawn then, and not read back from the browser. */

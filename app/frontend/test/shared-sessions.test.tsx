@@ -13,25 +13,19 @@ import { act, cleanup, render } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { encodeWav, wavBlob } from '@kieranklaassen/live-mix'
+import { encodeWav, parseScore, wavBlob } from '@kieranklaassen/live-mix'
 
 import { memoryStorage } from '@/agent/testing'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
 import { readStoredMark, storeArrangement } from '@/pages/live/arrangement-storage'
 import { MadeLibrary } from '@/pages/live/made-library'
-import {
-  SESSION_LINK_KEY,
-  SessionConflict,
-  packSession,
-  readSessionLink,
-  storeSessionLink,
-  type Account,
-  type TakeShelf,
-} from '@/pages/live/saved-sessions'
+import { ServerError, SessionConflict, packSession, type Account, type TakeShelf } from '@/pages/live/saved-sessions'
 import type { SessionsStation } from '@/pages/live/saved-sessions-contract'
 import { soundFileUid } from '@/pages/live/session-audio-files'
+import { readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
+import { SESSION_LINK_KEY, readSessionLink, storeSessionLink } from '@/pages/live/session-link'
 import { useArrangement } from '@/pages/live/use-arrangement'
 import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
 import { createValueStore } from '@/pages/live/value-store'
@@ -295,9 +289,9 @@ describe('a piece someone else shares with the account', () => {
     const account = fakeServer({ shares: true })
     const { robin, page } = await onMyField(account)
     act(() => page.arrangement.commit([stroke('mine')], 'Paint'))
-    // The share ends without the server having it as opened: to this account the piece is then gone.
+    // The share ends without the server having it as one an account ever opened: to this account the piece is then gone.
     const [share] = account.sharesOf(1)
-    share.opened = false
+    Object.assign(share, { opened: false, stays: false })
     await robin.endShare(1, share.id)
 
     expect((await refusal(() => page.sessions.save())).message).toBe(GONE)
@@ -673,6 +667,74 @@ describe('a link to someone else’s piece, when the page starts', () => {
   })
 })
 
+describe('a link to a piece of the account’s own that was someone else’s piece just before, when the page starts', () => {
+  /** A page that starts on what the browser holds at this moment, and the link the first page had. */
+  async function startedAgain(account: ReturnType<typeof fakeServer>, first: ReturnType<typeof setup>) {
+    const link = first.sessions.current
+    const kept = asKept(first.storage)
+    first.unmount()
+    const second = setup({ account, storage: kept })
+    await settle()
+    return { link, kept, second }
+  }
+
+  it('is still that link straight after it was opened in place of someone else’s piece: the browser keeps that piece, and not the other', async () => {
+    const account = fakeServer({ shares: true })
+    const mine = await account.as('me').save(draft('Mine', ['mine']))
+    const { page: first } = await onMyField(account)
+    await act(async () => void (await first.sessions.open(mine.id)))
+    expect(first.sessions.current).toMatchObject({ id: mine.id, name: 'Mine', shared: null, mark: null })
+
+    const { link, kept, second } = await startedAgain(account, first)
+    expect(readStoredMark(kept)).toBeNull()
+    expect(second.sessions.current).toEqual(link)
+    expect(ids(second.arrangement)).toEqual(['mine'])
+    expect(second.sessions.unsaved).toBe(false)
+  })
+
+  it('is still that link straight after Save a copy: the piece the browser keeps carries the other piece’s mark no longer', async () => {
+    const account = fakeServer({ shares: true })
+    const { page: first } = await onMyField(account)
+    await act(async () => void (await first.sessions.save(undefined, { copy: true })))
+    expect(first.sessions.current).toMatchObject({ id: 2, name: 'Evening', shared: null, mark: null })
+
+    const { link, kept, second } = await startedAgain(account, first)
+    expect(readStoredMark(kept)).toBeNull()
+    expect(second.sessions.current).toEqual(link)
+    expect(second.sessions.unsaved).toBe(false)
+    expect(ids(second.arrangement)).toEqual(['a'])
+  })
+
+  it('is still that link straight after the first save under a name, once the share had ended', async () => {
+    const account = fakeServer({ shares: true })
+    const { robin, page: first } = await onMyField(account)
+    const [share] = await robin.shares(1)
+    await robin.endShare(1, share.id)
+    await act(async () => void (await first.sessions.sync()))
+    await act(async () => void (await first.sessions.save('Evening')))
+    expect(first.sessions.current).toMatchObject({ id: 2, name: 'Evening', shared: null, mark: null })
+
+    const { link, second } = await startedAgain(account, first)
+    expect(second.sessions.current).toEqual(link)
+    expect(second.sessions.unsaved).toBe(false)
+  })
+
+  it('is still that link straight after its owner signed in on the page', async () => {
+    const account = fakeServer({ shares: true })
+    const { page: first } = await onMyField(account)
+    await signInAs(first, account.people.other)
+    expect(first.sessions.current).toMatchObject({ id: 1, shared: null, mark: null, account: account.people.other.id })
+
+    const link = first.sessions.current
+    const kept = asKept(first.storage)
+    first.unmount()
+    const second = setup({ account, as: account.people.other, storage: kept })
+    await settle()
+    expect(second.sessions.current).toEqual(link)
+    expect(second.sessions.unsaved).toBe(false)
+  })
+})
+
 describe('a newer save by someone else', () => {
   it('is asked about before it is opened, with nothing changed here', async () => {
     const account = fakeServer({ shares: true })
@@ -937,6 +999,44 @@ describe('the pieces shared with the account', () => {
   })
 })
 
+describe('a list that is answered after the person signed out', () => {
+  it('is the list of nobody: nothing of it is listed', async () => {
+    const account = fakeServer({ shares: true })
+    await sharedWithMe(account)
+    await account.as('me').save(draft('Mine', ['mine']))
+    const page = setup({ account })
+    await settle()
+    expect(page.sessions.sessions.map((row) => row.name)).toEqual(['Mine'])
+    expect(page.sessions.shared?.map((row) => row.name)).toEqual(['Evening'])
+
+    // The next list is answered late: after the person has signed out.
+    const { list } = account.server
+    let answer: (() => void) | null = null
+    account.server.list = async () => {
+      account.server.list = list
+      const lists = await list()
+      await new Promise<void>((resolve) => (answer = resolve))
+      return lists
+    }
+    let listed: unknown
+    const asked = page.sessions.refresh().then((rows) => void (listed = rows))
+    await act(async () => void (await page.sessions.signOut()))
+    expect(page.sessions.sessions).toEqual([])
+    expect(page.sessions.shared).toBeNull()
+
+    await act(async () => {
+      answer?.()
+      await asked
+    })
+    // Whoever asked is still answered.
+    expect(listed).toMatchObject([{ name: 'Mine' }])
+    expect(page.sessions.account).toBeNull()
+    expect(page.sessions.sessions).toEqual([])
+    expect(page.sessions.shared).toBeNull()
+    expect(page.sessions.unopened).toEqual([])
+  })
+})
+
 describe('sharing a piece of the account’s own', () => {
   it('shares it with an address, says who it is shared with, and ends a share', async () => {
     const account = fakeServer({ shares: true })
@@ -987,5 +1087,65 @@ describe('on a remote', () => {
       )
     }
     expect(account.calls).toEqual([])
+  })
+
+  /** The station goes into control mode: the main station's piece takes the field. */
+  const enter = (page: ReturnType<typeof setup>, follows: { set(value: boolean): void }) => {
+    follows.set(true)
+    page.arrangement.adopt(parseScore(field(['theirs'])))
+  }
+  const SWITCHED_OFF = 'Sessions are opened and saved on the main station, Studio. Or press Play here.'
+
+  it('refuses a save that waited behind another while the station became one: the main station’s piece goes over nothing in the account', async () => {
+    const account = fakeServer({ shares: true })
+    const follows = createValueStore(false)
+    const page = setup({ account, station: { follows, main: () => 'Studio', own: null } })
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    await act(async () => void (await page.sessions.save('Mine')))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    // Save is pressed again while a save is out, the station becomes a remote, and the save that was out does not land.
+    // What the second press comes to is kept: nothing waits for it until the first has been refused.
+    let second: Promise<unknown> = Promise.resolve()
+    const { save } = account.server
+    account.server.save = async () => {
+      account.server.save = save
+      second = page.sessions.save().catch((error: unknown) => error)
+      enter(page, follows)
+      throw new ServerError('The server could not be reached.', 0)
+    }
+    expect(await refusal(() => page.sessions.save())).toBeInstanceOf(ServerError)
+    await settle()
+    expect(await second).toEqual(new Error(SWITCHED_OFF))
+    expect(account.kept.get(1)).toMatchObject({ revision: 0 })
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a'])
+    expect(page.sessions.current).toMatchObject({ id: 1, name: 'Mine', revision: 0 })
+  })
+
+  it('refuses a save to the file that waited behind another while the station became one: the file keeps this station’s piece', async () => {
+    const account = fakeServer({ shares: true })
+    const files = disk()
+    const follows = createValueStore(false)
+    const page = setup({ account, files, station: { follows, main: () => 'Studio', own: null } })
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    await act(async () => void (await page.sessions.saveFile({ as: true })))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    // The file is asked to be saved again while it is being written, and the station becomes a remote meanwhile.
+    let second: Promise<unknown> = Promise.resolve()
+    const { save } = files
+    files.save = async (file) => {
+      files.save = save
+      second = page.sessions.saveFile().catch((error: unknown) => error)
+      enter(page, follows)
+      return save(file)
+    }
+    await act(async () => void (await page.sessions.saveFile()))
+    await settle()
+    expect(await second).toEqual(new Error(SWITCHED_OFF))
+    expect(strokesOf((await readSessionFile((await files.open(PLACE))!.bytes)).score)).toEqual(['a', 'b'])
+    expect(page.sessions.current).toMatchObject({ file: PLACE, name: 'Evening' })
   })
 })

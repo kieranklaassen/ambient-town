@@ -22,7 +22,6 @@ import { memoryTakeShelf, tone } from '@/test/take-shelf'
 import { Arrangement, soundsOf } from './arrangement'
 import { MadeLibrary } from './made-library'
 import {
-  SESSION_LINK_KEY,
   SESSION_NAME_LENGTH,
   ServerError,
   SessionConflict,
@@ -35,16 +34,15 @@ import {
   madeSoundsIn,
   packSession,
   railsSessionServer,
-  readSessionLink,
   renumberSounds,
   savedWhen,
   sessionName,
-  storeSessionLink,
   takesIn,
   takesNamedBy,
   unpackSession,
   type SavedTake,
 } from './saved-sessions'
+import { SESSION_LINK_KEY, readSessionLink, storeSessionLink } from './session-link'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 const MADE = MADE_SAMPLE_ID_BASE

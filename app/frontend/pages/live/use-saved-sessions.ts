@@ -3,24 +3,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { parseScore, type Score, type StorageLike } from '@kieranklaassen/live-mix'
 
 import type { Arrangement } from './arrangement'
-import { readStoredMark } from './arrangement-storage'
 import type { MadeLibrary } from './made-library'
 import {
-  IN_NO_ACCOUNT,
   SESSION_NAME_LENGTH,
   ServerError,
   SessionConflict,
   ShareEnded,
-  cutLink,
   fetchTakes,
   isReadableSession,
   keepTakes,
   messageOf,
-  newerSave,
+  noSuchPiece,
   packSession,
-  readSessionLink,
   sessionName,
-  storeSessionLink,
   takesForFile,
   takesFromFile,
   takesIn,
@@ -29,7 +24,6 @@ import {
   type Account,
   type SavedLists,
   type SavedSummary,
-  type SessionLink,
   type SessionServer,
   type SharedSummary,
   type TakeShelf,
@@ -61,8 +55,19 @@ import {
 } from './session-audio-files'
 import { packSessionFile, readSessionFile } from './session-file'
 import type { RecentFile, SessionFiles } from './session-files'
+import {
+  IN_NO_ACCOUNT,
+  cutLink,
+  keptLink,
+  newMark,
+  newerSave,
+  serverFor,
+  storeSessionLink,
+  type SessionLink,
+} from './session-link'
 import { startOf } from './soundcloud/track-text'
 import { switchedOffLine } from './station-words'
+import { usePieceShares } from './use-piece-shares'
 
 // What the saved sessions are to the rest of the page is declared in a file of its own, which has no
 // hook in it, and is still had from here.
@@ -157,40 +162,14 @@ interface UseSavedSessionsOptions {
    * Tells the autosave which link the piece on the field goes with
    * (`setStoredMark` of `useArrangement`): the link's mark while the piece
    * is someone else's, null otherwise, and `now` when the piece is to be
-   * written at once with a mark the link has just been given.
+   * written at once: with a mark the link has just been given, or without
+   * the one it has just dropped.
    */
   setStoredMark?: (mark: string | null, now?: boolean) => void
 }
 
 /** The saved session a save goes over, as the link on the field has it. */
 type Over = Pick<SessionLink, 'revision' | 'account' | 'shared'> & { id: number }
-
-/** A value no other link has: what ties a link to someone else's piece to the piece the browser keeps beside it. */
-function newMark(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
-}
-
-/**
- * The link the browser kept, as the page takes it up. One to someone else's
- * piece is that piece's only while the piece kept beside it carries the
- * link's mark. A page from before pieces were shared read no such link, and
- * wrote the piece without a mark: what it left on the field is not the piece
- * the link names, and must never be saved over it. The link is cut then, and
- * the field stays as a piece saved nowhere in the account.
- */
-function keptLink(storage: StorageLike | null): SessionLink | null {
-  const kept = readSessionLink(storage)
-  if (!kept?.shared || (kept.mark !== null && readStoredMark(storage) === kept.mark)) return kept
-  const cut = cutLink(kept)
-  storeSessionLink(storage, cut)
-  return cut
-}
-
-/** The server a piece is asked of. Someone else's piece keeps its audio with its owner, so that goes through the piece. */
-function serverFor(server: SessionServer, piece: Pick<SessionLink, 'id' | 'shared'> | null): SessionServer {
-  return piece?.shared && piece.id !== null ? server.forPiece(piece.id) : server
-}
 
 /**
  * `name`, or where `taken` has it, the name with the first count after it
@@ -343,10 +322,11 @@ export function useSavedSessions({
       linkRef.current = next
       setLink(next)
       storeSessionLink(storage, next)
-      // The piece the browser keeps says which link it goes with, and is written anew for a mark just given:
+      // The piece the browser keeps says which link it goes with, and is written anew for a mark just given
+      // and for one just dropped, which the next start would take for someone else's piece beside this link:
       // after the link, so that what a restart in between finds is a link without its piece, which it drops.
       const mark = next?.mark ?? null
-      if (mark !== before) setStoredMarkRef.current?.(mark, mark !== null)
+      if (mark !== before) setStoredMarkRef.current?.(mark, true)
     },
     [storage],
   )
@@ -413,8 +393,12 @@ export function useSavedSessions({
     whoRef.current = servedAccount?.id ?? null
   }, [servedAccount])
 
+  // Counts the times the lists were let go of: a list that is answered after the person signed out is nobody's.
+  const eraRef = useRef(0)
+
   /** The lists go, and so does any question about the account's copy. */
   const forget = useCallback(() => {
+    eraRef.current += 1
     setSessions([])
     sharing(null, false)
     setNewer(null)
@@ -430,7 +414,8 @@ export function useSavedSessions({
 
   /** An account that has no such piece says which account it is: another may have signed in, in another tab. */
   const answeredAs = useCallback((error: unknown) => {
-    if (error instanceof ServerError && error.status === 404 && error.account !== null) whoRef.current = error.account
+    const by = noSuchPiece(error)?.by ?? null
+    if (by !== null) whoRef.current = by
   }, [])
 
   /** The piece on the field is in no account any more: its link is cut, and what is on the field would be lost. */
@@ -528,7 +513,10 @@ export function useSavedSessions({
   /** Reads what the account holds, its own sessions and what is shared with it, and aims the link by it. */
   const read = useCallback(async (): Promise<SavedLists> => {
     const asked = linkRef.current?.id ?? null
+    const era = eraRef.current
     const lists = await asking(null, () => requireServer().list())
+    // Signed out since it was asked for: nothing of it is taken, and whoever asked is still answered.
+    if (eraRef.current !== era) return lists
     setSessions(lists.own)
     // No list of shared pieces at all is a server from before pieces were shared.
     sharing(lists.shared, lists.shared === null)
@@ -625,20 +613,21 @@ export function useSavedSessions({
           if (error instanceof SessionConflict && onField()) setNewer(newerSave(error.theirs, true, theirs !== null))
           // Deleted from the account meanwhile (in another browser): it is saved afresh. Only a piece of the
           // account's own is, and only where the account that has no such piece is the one it was saved under.
-          const gone = error instanceof ServerError && error.status === 404 ? error : null
-          if (!gone || over === null || theirs || gone.account !== over.account) throw error
+          const gone = noSuchPiece(error)
+          if (!gone || over === null || theirs || gone.by !== over.account) throw error
           saved = await target.save({ name, ...packed })
         }
       } catch (error) {
         // Someone else's piece is never saved afresh, wherever in the save the server had no such piece.
-        if (!(theirs && error instanceof ServerError && error.status === 404)) throw error
+        const gone = noSuchPiece(error)
+        if (!theirs || !gone) throw error
         // A server that names no account is one from before pieces were shared: the piece is not gone, and it cannot be saved there.
-        if (error.account === null) {
+        if (gone.by === null) {
           sharing(null, true)
           throw new SharesNone()
         }
         // The account the piece was opened under has it no longer: its share ended, by another name.
-        if (error.account === theirs.account) throw new ShareEnded(error.message, theirs.id)
+        if (gone.by === theirs.account) throw new ShareEnded(messageOf(error), theirs.id)
         throw error
       }
       if (onField()) {
@@ -723,9 +712,15 @@ export function useSavedSessions({
       const target = requireServer()
       for (let again = false; ; again = true) {
         // Asked for again while a save is out (the key, pressed twice): it starts from what that
-        // save leaves, or the account would take the first for a save from somewhere else.
-        while (savingRef.current) await savingRef.current.catch(() => {})
-        await aimed()
+        // save leaves, or the account would take the first for a save from somewhere else. Another
+        // that waited may go out while the link is aimed, so the wait is looked at again after it:
+        // nothing is waited for between the last look and this save being the one that is out.
+        do {
+          while (savingRef.current) await savingRef.current.catch(() => {})
+          await aimed()
+        } while (savingRef.current)
+        // The station may have become a remote while this waited: the piece on the field is a main station's then.
+        requireOwnPiece()
         const current = linkRef.current
         const over = options.copy || current?.id == null ? null : { ...current, id: current.id }
         // Asked once more of an account that has no such piece: nothing goes there under a name nobody gave.
@@ -781,8 +776,8 @@ export function useSavedSessions({
         } catch (error) {
           // Answered by another account than the one the piece was saved under, which has no such piece:
           // nothing was saved afresh. The save is asked once more, of what the piece is to that account.
-          const elsewhere =
-            error instanceof ServerError && error.status === 404 && error.account !== null && error.account !== over?.account
+          const by = noSuchPiece(error)?.by ?? null
+          const elsewhere = by !== null && by !== over?.account
           if (again || over === null || !elsewhere) throw error
         } finally {
           if (savingRef.current === saving) savingRef.current = null
@@ -1006,9 +1001,15 @@ export function useSavedSessions({
       requireOwnPiece()
       const target = requireFiles()
       // Asked for again while a save is out (an agent's, beside the person's): it starts from what
-      // that save leaves, or the account would take the first for a save from somewhere else.
-      while (savingRef.current) await savingRef.current.catch(() => {})
-      await aimed()
+      // that save leaves, or the account would take the first for a save from somewhere else. Another
+      // that waited may go out while the link is aimed, so the wait is looked at again after it:
+      // nothing is waited for between the last look and this save being the one that is out.
+      do {
+        while (savingRef.current) await savingRef.current.catch(() => {})
+        await aimed()
+      } while (savingRef.current)
+      // The station may have become a remote while this waited: the piece on the field is a main station's then.
+      requireOwnPiece()
       const current = linkRef.current
       const field = fieldRef.current
       const saving = asking('saving', async () => {
@@ -1294,71 +1295,16 @@ export function useSavedSessions({
     void syncRef.current({ pull: true })
   }, [server, email, forget])
 
-  const shares = useCallback(
-    async (id: number) => {
-      requireOwnPiece()
-      const target = requireServer()
-      const listed = await asking(null, () => target.shares(id))
-      // How many it is shared with is on its row too.
-      setSessions((rows) =>
-        rows.some((row) => row.id === id && row.sharedWith !== listed.length)
-          ? rows.map((row) => (row.id === id ? { ...row, sharedWith: listed.length } : row))
-          : rows,
-      )
-      return listed
-    },
-    [asking, requireOwnPiece, requireServer],
-  )
-
-  const share = useCallback(
-    async (id: number, address: string) => {
-      requireOwnPiece()
-      const target = requireServer()
-      return asking(null, () => target.share(id, address))
-    },
-    [asking, requireOwnPiece, requireServer],
-  )
-
-  const endShare = useCallback(
-    async (id: number, ending: number) => {
-      requireOwnPiece()
-      const target = requireServer()
-      await asking(null, () => target.endShare(id, ending))
-      setSessions((rows) => rows.map((row) => (row.id === id && row.sharedWith ? { ...row, sharedWith: row.sharedWith - 1 } : row)))
-    },
-    [asking, requireOwnPiece, requireServer],
-  )
-
-  const leaveShared = useCallback(
-    async (id: number) => {
-      requireOwnPiece()
-      const target = requireServer()
-      await asking('deleting', async () => {
-        try {
-          await target.leave(id)
-        } catch (error) {
-          // No longer shared with the account, or gone, is what was asked for.
-          if (!(error instanceof ShareEnded || (error instanceof ServerError && error.status === 404))) throw error
-        }
-      })
-      sharing(sharedRef.current?.filter((row) => row.id !== id) ?? null, sharesNoneRef.current)
-      // What is on the field stays, as a piece saved nowhere in the account. Nobody but the person ended this share.
-      unshared(id, false)
-    },
-    [asking, requireOwnPiece, requireServer, sharing, unshared],
-  )
-
-  const copyShared = useCallback(
-    async (id: number) => {
-      requireOwnPiece()
-      const target = requireServer()
-      const copy = await asking('saving', () => target.copy(id))
-      const { leftOut: _leftOut, ...row } = copy
-      setSessions((rows) => [row, ...rows.filter((entry) => entry.id !== row.id)])
-      return copy
-    },
-    [asking, requireOwnPiece, requireServer],
-  )
+  const { shares, share, endShare, leaveShared, copyShared } = usePieceShares({
+    asking,
+    requireOwnPiece,
+    requireServer,
+    setSessions,
+    sharing,
+    sharedRef,
+    sharesNoneRef,
+    unshared,
+  })
 
   const unopened = useMemo(() => (shared ?? []).filter((row) => !row.opened), [shared])
 

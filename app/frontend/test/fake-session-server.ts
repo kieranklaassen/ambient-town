@@ -38,7 +38,10 @@ export interface FakeShare {
   piece: number
   email: string
   since: string
+  /** Opened or saved by the person since it was last made. */
   opened: boolean
+  /** An account opened it at some time: it stays with that account when it is ended and made again. */
+  stays: boolean
   ended: boolean
 }
 
@@ -98,10 +101,14 @@ export function fakeServer({ signedIn = true, shares = false }: { signedIn?: boo
     return saver === null ? null : { name: people[saver].name, you: saver === asking }
   }
   const sharesOf = (id: number) => standing.filter((share) => share.piece === id)
-  /** One nobody opened goes altogether; one that was opened is kept, so that the person is told it ended. */
+  /** One no account ever opened goes altogether; one that stays with an account is kept, so that the person is told it ended. */
   const end = (share: FakeShare) => {
-    if (share.opened) share.ended = true
+    if (share.stays) share.ended = true
     else standing = standing.filter((entry) => entry !== share)
+  }
+  /** Its owner is shown the person's name from here on. */
+  const opening = (share: FakeShare | null | undefined) => {
+    if (share) Object.assign(share, { opened: true, stays: true })
   }
   const gone = (who: FakePerson) =>
     new ServerError('That saved session is gone.', 404, state.shares ? people[who].id : null)
@@ -174,8 +181,7 @@ export function fakeServer({ signedIn = true, shares = false }: { signedIn?: boo
         async open(id) {
           enter(`open ${id}`)
           const { piece, share } = reach(id, person())
-          // Its owner is shown their name from here on.
-          if (share) share.opened = true
+          opening(share)
           return copyOf(piece)
         },
         async save({ id, revision, name, score, made, takes, files = [] }: SessionDraft) {
@@ -187,6 +193,8 @@ export function fakeServer({ signedIn = true, shares = false }: { signedIn?: boo
           if (found?.share && revision === undefined) {
             throw new ServerError('A save of a piece that is shared with you says which save it started from.', 422)
           }
+          // Whoever saves it has it open, whatever becomes of the save.
+          opening(found?.share)
           // Saved from somewhere else since the revision this save started from: refused, as the Rails app does.
           if (before && revision !== undefined && revision !== before.revision) {
             throw new SessionConflict('This session was saved from somewhere else since it was opened here.', {
@@ -248,9 +256,10 @@ export function fakeServer({ signedIn = true, shares = false }: { signedIn?: boo
           owned(id, person())
           const to = email.trim().toLowerCase()
           if (!sharesOf(id).some((share) => share.email === to && !share.ended)) {
-            // One that ended is taken up again as one nobody has opened.
-            const others = standing.filter((share) => !(share.piece === id && share.email === to))
-            standing = [...others, { id: ++lastShare, piece: id, email: to, since: when(), opened: false, ended: false }]
+            // One that ended is taken up again as one not opened yet, which stays with the account that opened it before.
+            const before = standing.find((share) => share.piece === id && share.email === to)
+            const others = standing.filter((share) => share !== before)
+            standing = [...others, { id: ++lastShare, piece: id, email: to, since: when(), opened: false, stays: before?.stays ?? false, ended: false }]
           }
           return 'This piece is shared with that address. An account that has it finds the piece under Shared with you. No mail is sent, so tell them yourself.'
         },

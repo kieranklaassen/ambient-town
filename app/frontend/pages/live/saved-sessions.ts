@@ -12,9 +12,10 @@
 // once, under a uid, and the session names it by that. A file carries the
 // audio beside the session instead.
 //
-// This module is the part with no React in it: what the server is asked, what
-// is remembered about the session on the field, and how a saved session's
-// made sounds and takes are brought into the browser that opens it.
+// This module is the part with no React in it: what the server is asked, and
+// how a saved session's made sounds and takes are brought into the browser
+// that opens it. What is remembered about the session on the field is in
+// session-link.ts.
 
 import {
   PERFORM_META_KEY,
@@ -25,7 +26,6 @@ import {
   type JsonValue,
   type PlanarAudio,
   type Score,
-  type StorageLike,
 } from '@kieranklaassen/live-mix'
 
 import {
@@ -40,7 +40,6 @@ import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeUrl } from '@/audio/takes'
 
 import { currentMadeSound, isMadeSound, type MadeLibrary } from './made-library'
-import type { NewerSave } from './saved-sessions-contract'
 import type { SavedSoundFile } from './session-audio-files'
 
 /** Who is signed in, as the page shows it. */
@@ -193,6 +192,18 @@ export class ServerError extends Error {
     super(message)
     this.name = 'ServerError'
   }
+}
+
+/**
+ * What the account's server says where it has no such piece (`status` 404),
+ * or null for anything else. `by` is the account that answered, and is read
+ * three ways. Null is a server from before pieces were shared, which names no
+ * account. The account the link names is a piece gone from that account. Any
+ * other is another account having answered than the one the piece was opened
+ * or saved under.
+ */
+export function noSuchPiece(error: unknown): { by: string | null } | null {
+  return error instanceof ServerError && error.status === 404 ? { by: error.account } : null
 }
 
 /**
@@ -456,7 +467,7 @@ export function railsSessionServer(
       } catch (error) {
         // A server from before it kept audio files has no such place. One that names the account
         // that asked has the place, and no such piece.
-        if (error instanceof ServerError && error.status === 404 && error.account === null) return null
+        if (noSuchPiece(error)?.by === null) return null
         throw error
       }
       const listed = isRecord(answer) && Array.isArray(answer.sound_files) ? answer.sound_files : []
@@ -476,117 +487,17 @@ export function railsSessionServer(
   return at('')
 }
 
-// Which saved session is on the field ------------------------------------------------
-
-export const SESSION_LINK_KEY = 'ambient-live.session'
-
-/**
- * Where the arrangement on the field was opened from or last saved to: a
- * session in the account, a file on disk, or both. One that has been saved to
- * neither has no link.
- */
-export interface SessionLink {
-  /** The saved session in the account; null when it is in none. */
-  id: number | null
-  /** The file on disk, where the app can find a file again by its path (the desktop app); null otherwise. */
-  file: string | null
-  name: string
-  /** Changed since it was last saved there (the browser has the changes either way). */
-  edited: boolean
-  /** The account's revision of it that the field was opened from or last saved as; null when it is in no account or the server does not count. */
-  revision: number | null
-  /** Its file has a save the account does not: the account could not be reached then, and gets it at the next chance. */
-  behind: boolean
-  /** The opaque id of the account it was opened or saved under (`Account.id`); null for a link made before links said, or under a server that names none. */
-  account: string | null
-  /** Set when the piece is someone else's, shared with that account: `by` is the name of the person whose piece it is. Null for an own piece. */
-  shared: { by: string } | null
-  /**
-   * What a shared link is told apart by from an older one to the same piece:
-   * a value it is given each time a shared piece's content takes the field,
-   * and that the piece kept in the browser carries too (`storeArrangement`).
-   * Null for an own piece.
-   */
-  mark: string | null
-}
-
-/**
- * A link as storage keeps it. A build from before pieces were shared reads
- * `id` and `revision` at the top and would save over, or afresh, whatever it
- * found there. So a link to someone else's piece is kept with both null and
- * the two inside `shared`, which that build does not read: to it the piece is
- * on its file alone, or saved nowhere.
- */
-export interface KeptSessionLink extends Omit<SessionLink, 'shared'> {
-  shared: { id: number; revision: number | null; by: string } | null
-}
-
-/** The link as it goes into storage: wherever one is kept, it is kept in this form. */
-export function keptSessionLink(link: SessionLink): KeptSessionLink {
-  if (link.shared === null || link.id === null) return { ...link, shared: null }
-  return { ...link, id: null, revision: null, shared: { id: link.id, revision: link.revision, by: link.shared.by } }
-}
-
-/** The link in what was kept of one, as it was parsed; null for what is none. */
-export function sessionLinkOf(saved: unknown): SessionLink | null {
-  if (!isRecord(saved) || typeof saved.name !== 'string') return null
-  // Someone else's piece is named inside `shared`, and an own one at the top.
-  const shared = isRecord(saved.shared) && typeof saved.shared.id === 'number' ? saved.shared : null
-  const { id, revision } = shared ?? saved
-  const file = typeof saved.file === 'string' && saved.file !== '' ? saved.file : null
-  if (typeof id !== 'number' && file === null) return null
-  const inAccount = typeof id === 'number'
-  return {
-    id: inAccount ? id : null,
-    file,
-    name: saved.name,
-    edited: saved.edited === true,
-    revision: inAccount && typeof revision === 'number' ? revision : null,
-    behind: inAccount && saved.behind === true,
-    account: typeof saved.account === 'string' ? saved.account : null,
-    shared: shared ? { by: typeof shared.by === 'string' ? shared.by : '' } : null,
-    mark: typeof saved.mark === 'string' ? saved.mark : null,
-  }
-}
-
-export function readSessionLink(storage: StorageLike | null): SessionLink | null {
-  try {
-    return sessionLinkOf(JSON.parse(storage?.getItem(SESSION_LINK_KEY) ?? 'null'))
-  } catch {
-    return null
-  }
-}
-
-export function storeSessionLink(storage: StorageLike | null, link: SessionLink | null): void {
-  try {
-    if (link) storage?.setItem(SESSION_LINK_KEY, JSON.stringify(keptSessionLink(link)))
-    else storage?.removeItem(SESSION_LINK_KEY)
-  } catch {
-    // Storage blocked: the link lasts as long as the page.
-  }
-}
-
-/** What a link to a file alone says of the account: the piece is in none. */
-export const IN_NO_ACCOUNT = { account: null, shared: null, mark: null } as const
-
-/** The link once its piece is in no account: still on its file where it has one, and changed since; otherwise none. */
-export function cutLink(link: SessionLink): SessionLink | null {
-  if (link.file === null) return null
-  return { ...link, id: null, revision: null, behind: false, edited: true, ...IN_NO_ACCOUNT }
-}
-
-/**
- * What a newer save in the account asks. A save by another person is never
- * one that loses nothing to open: there is one copy for everyone, and theirs
- * went over the one the field started from. On someone else's piece a saver
- * the server cannot name is another person too: such a save went in under a
- * build that takes a piece's saves from its owner alone.
- */
-export function newerSave(theirs: SavedSummary, mine: boolean, shared: boolean): NewerSave {
-  const by = theirs.savedBy
-  if (by?.you === true || (!by && !shared)) return { theirs, mine }
-  return { theirs, mine: true, savedBy: { name: by?.name ?? null } }
-}
+// Which saved session is on the field is kept track of in a file of its own (session-link.ts), and is still had from here.
+export {
+  SESSION_LINK_KEY,
+  cutLink,
+  keptSessionLink,
+  newerSave,
+  readSessionLink,
+  sessionLinkOf,
+  storeSessionLink,
+} from './session-link'
+export type { SessionLink } from './session-link'
 
 /** A name as it will be saved, or null when there is nothing left of it. */
 export function sessionName(typed: string): string | null {
