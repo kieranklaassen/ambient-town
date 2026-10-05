@@ -12,6 +12,17 @@ class InviteRequestsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a browser too old for the instrument leaves an address all the same" do
+    with_early_access do
+      TOO_OLD_FOR_THE_INSTRUMENT.each_with_index do |(name, user_agent), index|
+        assert_difference -> { InviteRequest.count }, +1, name do
+          post invite_requests_path, params: { email_address: "someone#{index}@example.com" }, headers: { "User-Agent" => user_agent }
+        end
+        assert_redirected_to welcome_url
+      end
+    end
+  end
+
   test "they are thanked on the page they asked from" do
     with_early_access do
       post invite_requests_path, params: { email_address: "someone@example.com" }, headers: { "Referer" => root_url }

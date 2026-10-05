@@ -77,6 +77,32 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     assert Rails.public_path.join("welcome.jpg").file?
   end
 
+  test "the door answers a browser too old for the instrument, and what reads a link to preview it" do
+    with_early_access do
+      TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
+        get root_path, headers: { "User-Agent" => user_agent }
+
+        assert_response :success, name
+        assert_equal "welcome/show", inertia_props["component"], name
+        assert_select "title", WelcomesController::TITLE
+        assert_select "meta[property='og:title']"
+        assert_select "meta[property='og:image']"
+      end
+    end
+  end
+
+  test "the instrument and the way in to it still turn such a browser away" do
+    TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
+      get root_path, headers: { "User-Agent" => user_agent }
+      assert_response :not_acceptable, name
+
+      with_early_access do
+        get new_early_access_path, headers: { "User-Agent" => user_agent }
+        assert_response :not_acceptable, name
+      end
+    end
+  end
+
   test "the stylesheet is written into the page, and the typeface is asked for ahead of it" do
     get welcome_path
 

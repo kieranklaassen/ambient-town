@@ -51,6 +51,10 @@ RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y nodejs && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
+# The final image keeps the node program alone (see there). It is set apart here, from
+# wherever the package put it, so that the copy does not have to know.
+RUN install -D "$(command -v node)" /opt/node/bin/node
+
 # Install application gems
 COPY vendor/* ./vendor/
 COPY Gemfile Gemfile.lock ./
@@ -98,7 +102,7 @@ COPY --chown=rails:rails --from=build /rails /rails
 # needs. Only the program is brought over from the build stage, without npm. Its heap is
 # kept small: it renders one page, and the machine is shared. Without Node the page still
 # goes out, for the browser to render.
-COPY --from=build /usr/bin/node /usr/local/bin/node
+COPY --from=build /opt/node/bin/node /usr/local/bin/node
 ENV NODE_OPTIONS="--max-old-space-size=64"
 
 # Entrypoint prepares the database.

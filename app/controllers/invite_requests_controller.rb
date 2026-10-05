@@ -28,6 +28,11 @@ class InviteRequestsController < ApplicationController
   end
 
   private
+    # The form is on a page any browser is given, so any browser may send it.
+    def for_any_browser?
+      action_name == "create"
+    end
+
     def require_owner
       head :not_found unless Current.user.owner?
     end

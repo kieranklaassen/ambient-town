@@ -18,6 +18,13 @@ class WelcomesController < InertiaController
   end
 
   private
+    # The page is words and pictures, sent whole, and it is read by more than browsers: what
+    # makes the preview of a link calls itself whatever it likes, a Safari of ten years ago
+    # among them. All of them get the page.
+    def for_any_browser?
+      true
+    end
+
     # A kept rendering is found by what the page was asked with, its address included. The
     # page takes no query, so one is dropped: any number of made-up addresses stay one page,
     # and one kept rendering.

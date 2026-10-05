@@ -151,6 +151,11 @@ and takes an email address from anyone who wants an invite. It links to
 instrument and the landing page stays at `/welcome`. With
 `AMBIENT_OWNER_ONLY=true` there is no landing page: the door stays shut.
 
+The landing page and its form answer any browser, and whatever reads a link to
+make a preview of it. Every other page still answers a browser too old for the
+instrument with `406` (Safari before 17.2, Chrome before 120, Firefox before
+121), the code page among them.
+
 The addresses are kept in the `invite_requests` table and nothing is sent to
 them. Signed in as the owner, `/invites` lists them as plain text, oldest
 first. The form takes five addresses a minute from one address on the network.
