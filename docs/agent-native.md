@@ -9,15 +9,13 @@ The pane docks at the right of the field and is sized by its divider; Float
 pops it out as a window, Dock puts it back, and the choice is remembered.
 Each tool call is a step in it. A step that left something in the
 arrangement's history has Undo, which takes back that step and every change
-made after it, since the history is one line. A step made in a piece that is
-no longer on the field (a session opened since, a new one begun) has none: a
-piece numbers its steps from the start. While the agent works the pane
+made after it, since the history is one line. While the agent works the pane
 says which step it is on, with Stop beside it; the model never says how many
 steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-246 things a person can do: 237 an agent can do too, through 155 tools, and 9 only a person can.
+249 things a person can do: 240 an agent can do too, through 155 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -463,7 +461,8 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Play, pause, stop | Header transport; Space, Shift+Space; in focus mode, Play on the bar under the field | `set_transport` | Play starts inside whatever stroke the playhead is in. Space plays from where the playhead was last put, and Stop returns to it. |
-| Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; Home; left and right arrows with no stroke selected | `seek` |  |
+| Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; left and right arrows with no stroke selected | `seek` |  |
+| Jump back to the start of the piece | 0, on the top row or the number pad; Home; Stop pressed again while stopped | `seek` | positionSec 0. Playing, the piece carries on from the start; stopped, it stays stopped. |
 | Push and pull the tape: play a little faster or slower, by hand | Header transport: hold Play and drag right or left | `set_tape_speed` | A hand lets go and the tape comes back up to speed; the agent holds a speed until it sets 1 again. Not while a take is recorded. |
 | Have the timeline follow the playhead, or stay put | The row over the field, Follow at its end; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | The row over the field, zoom at its end; + and -; W for the whole loop; Mod+wheel; wheel or trackpad; on a touch screen two fingers on the field, pinched or moved together, and one finger dragged across the open field | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
@@ -478,8 +477,9 @@ message.
 | Set the piece's seed, or have another picked | The row over the field, Piece, Seed and Reseed | `set_seed` | One seed always plays the same passes, live and exported; another is another take of the same piece. Saved with the piece, and an undo step. |
 | Set the tempo | Find (Mod+K), typed as "tempo 96"; or ask the agent. The Link cell in the top bar says what the tempo is | `set_tempo` | The tempo has no control on the page. The piece keeps its bars at any tempo. Strokes keep their bar and beat and play at their own speed; it is saved with the arrangement and is not an undo step. |
 | Keep in time with Ableton Live and other Link apps: join and leave the session | Header transport, Link (the desktop app) | `set_link` | Ableton Link runs in the desktop app's plug-in host. A browser tab cannot reach the network Link uses: the cell is there and says so, and the tool reports "absent". |
-| Share play and stop with Link peers | Settings menu, Link (the desktop app) | `set_link` |  |
-| Send the master to Link peers as audio | Settings menu, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
+| Share play and stop with Link peers | Header transport, the arrow beside Link, Link Start Stop Sync; Settings menu, Link (the desktop app) | `set_link` |  |
+| Send the master to Link peers as audio | Header transport, the arrow beside Link, Link Audio; Settings menu, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
+| See which programs are in the Link session, by name where they have one | Header transport, the arrow beside Link (the desktop app) | `set_link` | Link counts its peers and names none; a program that sends a Link Audio channel is named, and the rest are a count. Configure Link… in the same menu opens the settings. |
 | Undo and redo | Status bar (the top bar on a small screen); Mod+Z, Mod+Shift+Z or Ctrl+Y; held, the keys step on; in focus mode, the bar under the field; on a touch screen two fingers tapped together on the field undo and three redo | `undo`, `redo` | One history, shared with the person: strokes, the piece, markers, every mixer strip, the master reverb, the instrument and every channel's effects. Not on it: the tempo, the scale lock, latch and computer-keys switches, mappings, the view. In a text field the keys are the field's own. |
 | Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 
@@ -695,6 +695,7 @@ message.
 | See how far an export is, and how loud the file came out | Export cell and panel | `get_state`, `export_audio` | get_state says whether one is rendering and what the last one measured; the tool returns when the files are written. |
 | Play an exported file back, or save it again | Export panel, a file's Play and Save | Person only | Listening is the person's, and a second download is theirs to ask for. An agent exports again. |
 | See the SoundCloud account that is connected, the cover and the text made from the piece, and where its upload is, with the links to the profile and the track | Status bar, Upload (in the top bar's menu on a small screen), which opens the panel; the note in the top bar while an upload runs; in the panel, the account's name and the link to the track | `get_soundcloud` | The tool returns what the panel shows, both links included. The cover is its variation number: no picture is in a tool's answer. Opening the panel is the person's view. |
+| Find the site where uploading to SoundCloud is done, from the desktop app or a copy with no server | Upload panel, Open ambient.town (in the desktop app, the site its account is on) | `get_soundcloud` | The tool's answer has the site's address as uploadsAt, and needs says how the piece gets there. Opening it in a browser and signing in there are the person's. |
 | Connect a SoundCloud account, connect it again when SoundCloud no longer takes the sign-in, and disconnect it | Upload panel, Connect, Connect again and Disconnect | Person only | Connecting is the person approving the app on SoundCloud's own page, and the account is theirs to let go of. get_soundcloud says which account is connected, and with waitSec waits for the person to connect one. |
 | Write the title, the description and the tags that go up with the track | Upload panel, Title, Description and Tags | `set_soundcloud` | They start as text written from the piece. A field that was set stops following the piece, for a person and an agent alike. |
 | Have the model draft the title, the description and the tags | Upload panel, Draft | `set_soundcloud` | With draft. Rails app, signed in, with a model key on the server; otherwise the tool says why and the text stays. |

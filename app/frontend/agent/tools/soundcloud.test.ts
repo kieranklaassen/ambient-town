@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { TITLE_LIMIT } from '@/pages/live/soundcloud/track-text'
-import { CARRY_ON, NO_SERVER } from '@/pages/live/soundcloud/use-soundcloud'
+import { CARRY_ON, HOSTED_SITE, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
+
+/** What a build with no server says where Upload would be. */
+const NO_SERVER = noServerNote()
 
 import { COVERAGE, coverageCounts } from '../coverage'
 import { runTool } from '../run'
@@ -104,11 +107,14 @@ function expectNothingSecret(result: unknown, words: readonly string[] = [...SEC
 }
 
 describe('get_soundcloud', () => {
-  it('says uploading is unavailable in the static build, where the text and the cover still work', async () => {
+  it('says where uploading is done in the static build, where the text and the cover still work', async () => {
     const host = createTestHost({ server: false })
     const read = await call(host, 'get_soundcloud')
     expect(read.available).toBe(false)
     expect(read.needs).toContain(NO_SERVER)
+    expect(read.needs).toContain(HOSTED_SITE.name)
+    expect(read.uploadsAt).toBe(HOSTED_SITE.url)
+    expect((await call(createTestHost({ server: true }), 'get_soundcloud')).uploadsAt).toBeUndefined()
     expect(read.account).toBeNull()
     expect(read.text).toEqual(host.soundcloud.text)
     expect(read.cover).toEqual({ variation: 0 })

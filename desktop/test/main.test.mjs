@@ -142,6 +142,92 @@ describe('a second launch with a session file', () => {
     // Once: a reload does not open it again.
     assert.equal(await electron.invoke('ambient-live:session-pending'), null)
   })
+
+  it('finds a file named from the folder that launch was made in, which is not this one’s', async () => {
+    const folder = join(electron.userDir, 'pieces')
+    mkdirSync(folder)
+    const file = join(folder, 'Morning.ambient')
+    writeFileSync(file, 'a session')
+
+    // From a terminal standing in that folder: `ambient-town Morning.ambient`.
+    electron.app.emit('second-instance', {}, [process.execPath, 'Morning.ambient'], folder)
+
+    assert.equal(await electron.invoke('ambient-live:session-pending'), file)
+  })
+})
+
+describe('a session file handed over once the window is there', () => {
+  let window
+  /** What the window's page was sent. */
+  let sent
+
+  before(async () => {
+    electron.app.becomeReady()
+    for (let tries = 0; electron.BrowserWindow.getAllWindows().length === 0; tries += 1) {
+      assert.ok(tries < 500, 'the app made no window')
+      await wait(10)
+    }
+    ;[window] = electron.BrowserWindow.getAllWindows()
+    sent = []
+    window.webContents.send = (channel, request) => sent.push([channel, request])
+  })
+
+  /** A session file of this name, there to be opened. */
+  function sessionFile(name) {
+    const file = join(electron.userDir, name)
+    writeFileSync(file, 'a session')
+    return file
+  }
+
+  it('waits for a page that is in the window and does not listen for one yet', async () => {
+    const file = sessionFile('Night.ambient')
+    // The page has come in and is done loading; what hears of a file is set up a moment later.
+    window.webContents.emit('did-navigate')
+    window.webContents.isLoading = () => false
+
+    electron.app.emit('second-instance', {}, [process.execPath, file])
+
+    assert.deepEqual(sent, [])
+    assert.equal(await electron.invoke('ambient-live:session-pending'), file)
+  })
+
+  it('is sent to a page that listens', async () => {
+    const file = sessionFile('Noon.ambient')
+
+    electron.app.emit('second-instance', {}, [process.execPath, file])
+
+    assert.deepEqual(sent, [['ambient-live:file-request', { action: 'open-file', path: file }]])
+    assert.equal(await electron.invoke('ambient-live:session-pending'), null)
+  })
+
+  it('is sent to a page that had asked before the window was done loading, once it is', async () => {
+    const file = sessionFile('Dusk.ambient')
+    sent.length = 0
+    // The page is up and has asked; something of it (a font, a frame) is still on its way in.
+    window.webContents.isLoading = () => true
+
+    electron.app.emit('second-instance', {}, [process.execPath, file])
+    window.webContents.isLoading = () => false
+    window.webContents.emit('did-stop-loading')
+
+    // The page asks once: nothing is left waiting for a question that will not come.
+    assert.deepEqual(sent, [['ambient-live:file-request', { action: 'open-file', path: file }]])
+    assert.equal(await electron.invoke('ambient-live:session-pending'), null)
+    // Sent once, however often the window says it is done.
+    window.webContents.emit('did-stop-loading')
+    assert.equal(sent.length, 1)
+  })
+
+  it('waits again for the page a reload brings in', async () => {
+    const file = sessionFile('Dawn.ambient')
+    sent.length = 0
+    window.webContents.emit('did-navigate')
+
+    electron.app.emit('second-instance', {}, [process.execPath, file])
+
+    assert.deepEqual(sent, [])
+    assert.equal(await electron.invoke('ambient-live:session-pending'), file)
+  })
 })
 
 /** The app is ready and has made its window. */

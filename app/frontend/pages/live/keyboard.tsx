@@ -152,12 +152,14 @@ export default function Keyboard({
     }
 
     window.addEventListener('keydown', handleDown)
-    window.addEventListener('keyup', handleUp)
+    // On its way down, ahead of whatever has the keys by then: a list opened with the mouse under a held
+    // note keeps its key-ups to itself, and the note would sound on until its key was pressed and let go again.
+    window.addEventListener('keyup', handleUp, true)
     // Another window took the keyboard with keys down: their key-ups go there.
     window.addEventListener('blur', releaseKeys)
     return () => {
       window.removeEventListener('keydown', handleDown)
-      window.removeEventListener('keyup', handleUp)
+      window.removeEventListener('keyup', handleUp, true)
       window.removeEventListener('blur', releaseKeys)
     }
   }, [enabled, computerKeys, press, release, releaseKeys])

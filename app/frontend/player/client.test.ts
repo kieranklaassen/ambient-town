@@ -441,6 +441,37 @@ describe('what the host page asks', () => {
     expect(sent).toEqual([])
   })
 
+  it('sends what is asked while a piece is still being read after that piece, in the order it was asked', async () => {
+    let fetched: (response: Response) => void = () => {}
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => (fetched = resolve))))
+    const { player, calls } = await up()
+    // A piece that has to be fetched, a scene to start it in, and then another piece whose bytes are at hand.
+    void player.open('pieces/town.ambient').catch(() => {})
+    void player.play('Dusk').catch(() => {})
+    void player.open(Uint8Array.from([4, 5, 6]).buffer).catch(() => {})
+    void player.stop().catch(() => {})
+    await settle()
+    expect(calls()).toEqual([])
+    fetched(new Response(Uint8Array.from([9, 9, 9]), { status: 200 }))
+    await vi.waitFor(() => expect(calls()).toHaveLength(4))
+    expect(calls().map(({ call }) => call)).toEqual(['open', 'play', 'open', 'stop'])
+    const files = calls().map(({ args }) => [...new Uint8Array((args as { file?: ArrayBuffer }).file ?? new ArrayBuffer(0))])
+    expect(files).toEqual([[9, 9, 9], [], [4, 5, 6], []])
+  })
+
+  it('still sends what was asked after a piece that could not be fetched', async () => {
+    let fetched: (response: Response) => void = () => {}
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => (fetched = resolve))))
+    const { player, calls } = await up()
+    const opening = player.open('gone.ambient')
+    opening.catch(() => {})
+    void player.play().catch(() => {})
+    fetched(new Response(null, { status: 404 }))
+    await expect(opening).rejects.toThrow('The piece at gone.ambient could not be fetched (404).')
+    await vi.waitFor(() => expect(calls()).toHaveLength(1))
+    expect(calls().map(({ call }) => call)).toEqual(['play'])
+  })
+
   it('cannot ask a frame that has no page', async () => {
     const { player, frame, sent } = await up()
     // What a browser answers for a frame that was taken out of the page; jsdom goes on giving it a window.

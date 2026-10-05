@@ -138,6 +138,126 @@ describe('undo and redo on the keys', () => {
   })
 })
 
+describe('a key held down', () => {
+  const SPACE = { key: ' ', code: 'Space' }
+  const held = (init: KeyboardEventInit) => ({ ...init, repeat: true })
+
+  it('is kept from the browser for as long as it is held, and acts once: Space held on a button does not press the button', () => {
+    const actions = listen()
+    const button = add('button')
+    expect(press(button, SPACE)).toBe(true)
+    // What comes while the key stays down: left to the browser, the button would be pressed as the key comes up.
+    expect(press(button, held(SPACE))).toBe(true)
+    expect(press(button, held(SPACE))).toBe(true)
+    // A function key and the save key: the browser's reload and its own save dialog stay away.
+    const F5 = { key: 'F5', code: 'F5' }
+    const SAVE = { key: 's', code: 'KeyS', ctrlKey: true }
+    expect(press(document.body, F5)).toBe(true)
+    expect(press(document.body, held(F5))).toBe(true)
+    expect(press(document.body, SAVE)).toBe(true)
+    expect(press(document.body, held(SAVE))).toBe(true)
+    expect(actions).toEqual(['transport.spaceStop', 'mixer.mute.5', 'session.save'])
+  })
+
+  it('stays kept where its first press sent the keys: the rename key is not the reload of the field it opened, nor Q a letter in the list it opened', () => {
+    const actions = listen({ markerSelected: true })
+    const RENAME = { key: 'r', code: 'KeyR', ctrlKey: true }
+    const SWAP = { key: 'q', code: 'KeyQ' }
+    expect(press(document.body, RENAME)).toBe(true)
+    // The first press opened a field of text and the keys are there now.
+    const name = add('input', (input) => (input.type = 'text'))
+    expect(press(name, held(RENAME))).toBe(true)
+    expect(press(document.body, SWAP)).toBe(true)
+    // A picker's search, which lets no key out to the page.
+    const search = add('input', (input) => (input.type = 'text'))
+    search.addEventListener('keydown', (event) => event.stopPropagation())
+    expect(press(search, held(SWAP))).toBe(true)
+    expect(actions).toEqual(['marker.rename', 'device.swap'])
+    // Let go and pressed again in the field, the key is the field's: typed, and typed on while it is held.
+    expect(press(search, SWAP)).toBe(false)
+    expect(press(search, held(SWAP))).toBe(false)
+  })
+
+  it('is kept whoever kept its first press: a list or a picker that lets no key out to the page', () => {
+    listen()
+    const list = add('div', (div) => (div.tabIndex = 0))
+    // As the browser's lists and Find do: the first press acts and is kept, what comes after it is let through.
+    list.addEventListener('keydown', (event) => {
+      event.stopPropagation()
+      if (!event.repeat) event.preventDefault()
+    })
+    const FIND = { key: 'k', code: 'KeyK', ctrlKey: true }
+    expect(press(list, FIND)).toBe(true)
+    expect(press(list, held(FIND))).toBe(true)
+  })
+
+  it('does not press the cell the keys go back to: Return held in a list that closes on it', () => {
+    listen()
+    const cell = add('button')
+    const search = add('input', (input) => (input.type = 'text'))
+    // As a picker and Find do: Return picks, the list closes, and what had the keys before has them again.
+    search.addEventListener('keydown', (event) => {
+      event.stopPropagation()
+      if (event.key !== 'Enter') return
+      event.preventDefault()
+      cell.focus()
+    })
+    const RETURN = { key: 'Enter', code: 'Enter' }
+    expect(press(search, RETURN)).toBe(true)
+    expect(document.activeElement).toBe(cell)
+    // Left to the browser, each of these presses the cell: the list opens again, and the one after picks from it again.
+    expect(press(cell, held(RETURN))).toBe(true)
+    expect(press(cell, held(RETURN))).toBe(true)
+    // Let go and pressed on the cell, Return is the cell's own press.
+    expect(press(cell, RETURN)).toBe(false)
+  })
+
+  it('stays the browser’s where its first press was: a letter typed in a field, a shortcut that keeps nothing, and another key than the one kept', () => {
+    const actions = listen({ computerKeys: false })
+    const text = add('input', (input) => (input.type = 'text'))
+    expect(press(text, { key: 'a', code: 'KeyA' })).toBe(false)
+    expect(press(text, held({ key: 'a', code: 'KeyA' }))).toBe(false)
+    // B changes the tool and takes nothing from the browser, held or not.
+    expect(press(document.body, { key: 'b', code: 'KeyB' })).toBe(false)
+    expect(press(document.body, held({ key: 'b', code: 'KeyB' }))).toBe(false)
+    // Space was kept; a repeat of some other key is not its repeat.
+    expect(press(document.body, SPACE)).toBe(true)
+    expect(press(text, held({ key: 'a', code: 'KeyA' }))).toBe(false)
+    expect(actions).toEqual(['tool.drawMode', 'transport.spaceStop'])
+  })
+
+  it('leaves Tab and the arrows to whoever takes each as it comes: they are held down to walk', () => {
+    listen()
+    const first = add('button')
+    const last = add('button')
+    // As a picker's panel does: Tab past its last control comes round to the first, and between two controls it goes on by itself.
+    last.addEventListener('keydown', (event) => {
+      if (event.key !== 'Tab') return
+      event.preventDefault()
+      first.focus()
+    })
+    const TAB = { key: 'Tab', code: 'Tab' }
+    expect(press(last, TAB)).toBe(true)
+    expect(document.activeElement).toBe(first)
+    // Still held: from the first control the browser moves the focus on, as for any Tab there.
+    expect(press(first, held(TAB))).toBe(false)
+    // An arrow that nudged, with the keys since gone into a field: there it moves the caret.
+    const RIGHT = { key: 'ArrowRight', code: 'ArrowRight' }
+    expect(press(document.body, RIGHT)).toBe(true)
+    const text = add('input', (input) => (input.type = 'text'))
+    expect(press(text, held(RIGHT))).toBe(false)
+  })
+
+  it('still steps undo on, and still acts once for every other key', () => {
+    const actions = listen()
+    expect(press(document.body, UNDO)).toBe(true)
+    expect(press(document.body, held(UNDO))).toBe(true)
+    expect(press(document.body, SPACE)).toBe(true)
+    expect(press(document.body, held(SPACE))).toBe(true)
+    expect(actions).toEqual(['history.undo', 'history.undo', 'transport.spaceStop'])
+  })
+})
+
 describe('copy, cut and paste on the keys', () => {
   const COPY = { key: 'c', code: 'KeyC', metaKey: true }
   const CUT = { key: 'x', code: 'KeyX', metaKey: true }

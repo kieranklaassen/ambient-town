@@ -323,14 +323,6 @@
   --lm-brush-ink-6: #2c3743;
 }
 
-[data-lm-theme='paper'],
-[data-lm-theme='sand'],
-[data-lm-theme='groovebox'],
-[data-lm-theme='chalk'],
-[data-lm-theme='mist'] {
-  color-scheme: light;
-}
-
 :root {
   color-scheme: dark;
   --sans: Jost, 'Jost fallback', ui-sans-serif, system-ui, sans-serif;
@@ -338,6 +330,15 @@
   /* A line between things: the ink of the theme, thinned, so it reads the same on all nine. */
   --rule: color-mix(in srgb, var(--lm-text) 15%, transparent);
   --gutter: clamp(16px, 3vw, 40px);
+}
+
+/* After the dark default above: the theme attribute sits on html, which is also :root. */
+[data-lm-theme='paper'],
+[data-lm-theme='sand'],
+[data-lm-theme='groovebox'],
+[data-lm-theme='chalk'],
+[data-lm-theme='mist'] {
+  color-scheme: light;
 }
 
 *,

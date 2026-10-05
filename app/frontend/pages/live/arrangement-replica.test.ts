@@ -461,6 +461,26 @@ describe('an arrangement that follows the main station', () => {
     expect(ids(remote.strokes)).toEqual(['a', 'far'])
   })
 
+  it('numbers its own steps on past the ones it made before it followed, however short the followed piece was', () => {
+    const own = new Arrangement()
+    own.commit([stroke()], 'Paint')
+    own.setDepth(0.5)
+    own.commit([stroke(), stroke({ id: 'b', startSec: 12 })], 'Paint')
+    const before = own.undoSteps
+    expect(before).toHaveLength(3)
+
+    // Into control mode on a piece with nothing done in it, and out again.
+    own.adopt(parseScore(serializeScore(new Arrangement().score)))
+    own.follow(null)
+    own.replace()
+    own.commit([stroke({ id: 'c' })], 'Paint')
+    own.setDepth(0.25)
+    own.commit([stroke({ id: 'c' }), stroke({ id: 'd', startSec: 12 })], 'Paint')
+    // Whoever kept the number of a step made before control mode does not find it among these.
+    expect(own.undoSteps).toHaveLength(3)
+    expect(own.undoSteps.filter((step) => before.includes(step))).toEqual([])
+  })
+
   it('keeps its own history again once it follows nobody', () => {
     const main = new Arrangement()
     const { remote, station, sent } = remoteOf(main)

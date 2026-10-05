@@ -245,7 +245,7 @@ import {
   snapSec,
   type SampleRegion,
 } from './timeline-model'
-import Transport, { FollowCell, ZoomCells, type TransportState } from './transport'
+import Transport, { FollowCell, ZoomCells, type LinkMenu, type TransportState } from './transport'
 import { agentOut, useAgent, type AgentServer } from './use-agent'
 import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-account-key'
 import { useAgentKey } from './use-agent-key'
@@ -349,6 +349,8 @@ const AUDIO_STATUS_INFO: Record<Exclude<AudioStatus, 'remote'>, string> = {
 
 /** How many brush colours the kit's themes carry; a seventh sample starts over at the first. */
 const BRUSH_COLOURS = 6
+/** No program in the Link session has a name: the one list every such state shares. */
+const NO_LINK_NAMES: readonly string[] = []
 /** How long the bar under the field in focus mode says what a press did. */
 const HAND_SAY_MS = 4500
 /** How long the line that says what a tap of two or three fingers did stays. */
@@ -1191,6 +1193,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
   })
 
+  // Link names no peer; a program that sends a channel names itself there. The same list while the channels are the same.
+  const linkSenders = linkPresence?.channels ?? NO_LINK_CHANNELS
+  const linkNamed = useMemo(
+    () => (linkSenders.length === 0 ? NO_LINK_NAMES : [...new Set(linkSenders.map((channel) => channel.peerName))]),
+    [linkSenders],
+  )
   // What the header's Link cell, the settings and the agent are shown.
   const linkState: AgentLinkState = useMemo(() => {
     if (!linkPresence) {
@@ -1205,11 +1213,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         startStopSync: false,
         audio: 'off',
         audioError: null,
+        named: NO_LINK_NAMES,
       }
     }
     const { bpm: sessionBpm, ...rest } = linkPresence
-    return { ...rest, sessionBpm }
-  }, [linkPresence, pluginHost, bpm])
+    return { ...rest, sessionBpm, named: linkNamed }
+  }, [linkPresence, linkNamed, pluginHost, bpm])
   const changeLink = useCallback(
     async (change: { enabled?: boolean; startStopSync?: boolean; audio?: boolean }) => {
       if (!link) return
@@ -1218,6 +1227,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       if (change.audio !== undefined) await link.setAudio(change.audio)
     },
     [link],
+  )
+  // What the arrow beside the Link cell opens.
+  const linkMenu: LinkMenu | undefined = useMemo(
+    () =>
+      link
+        ? {
+            startStopSync: linkState.startStopSync,
+            audio: linkState.audio,
+            audioError: linkState.audioError,
+            named: linkState.named,
+            onStartStopSyncChange: (on) => void changeLink({ startStopSync: on }),
+            onAudioChange: (on) => void changeLink({ audio: on }),
+            onConfigure: () => setSettingsOpen(true),
+          }
+        : undefined,
+    [link, linkState.startStopSync, linkState.audio, linkState.audioError, linkState.named, changeLink],
   )
 
   // Play picks the view up again: following that was waiting follows from here.
@@ -2863,8 +2888,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     return { background: theme.sunken, ink: theme.text, brushes: brushes.map((brush) => theme[brush]) }
   }, [scheme])
   const loadedPreset = factory.presetId
+  // The desktop app cannot upload: it names the site its account is on, where a piece saved here opens.
+  const { serverName, serverAddress } = desktopAccount
+  const uploadSite = useMemo(
+    () => (serverName !== null && serverAddress !== null ? { name: serverName, url: serverAddress } : undefined),
+    [serverName, serverAddress],
+  )
   const soundcloud = useSoundcloud({
     server: soundcloudServer,
+    site: uploadSite,
+    desktop: desktopAccountShell !== null,
     signedIn,
     // The list of saved sessions is asked for: refused as this was, it shows the page signed out.
     onSignedOut: () => void saved.refresh().catch(() => {}),
@@ -3238,16 +3271,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           setSettingsOpen(false)
           return
         }
+        // The sheet of keys opens over the performance and the export panel, so it is the first of the three to go.
+        if (shortcutsOpen) {
+          setShortcutsOpen(false)
+          return
+        }
         if (performanceOpen) {
           setPerformanceOpen(false)
           return
         }
         if (exportOpen) {
           setExportOpen(false)
-          return
-        }
-        if (shortcutsOpen) {
-          setShortcutsOpen(false)
           return
         }
         if (menuOpen) {
@@ -4745,6 +4779,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             bars={bars}
             link={linkState}
             onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
+            linkMenu={linkMenu}
           />
           <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}

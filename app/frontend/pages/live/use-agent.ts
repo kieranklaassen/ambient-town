@@ -83,8 +83,7 @@ export interface AgentProgress {
  * What Undo on a tool call would do. History is one line, so taking a step
  * back takes back every change made after it too: `changes` counts them all.
  * `undone` is a call whose steps are no longer there to take back, and null
- * one that never left any (reading, the instrument, a made sound) or left
- * them in a piece that is no longer the one on the field.
+ * one that never left any (reading, the instrument, a made sound).
  */
 export type StepUndo = { changes: number } | 'undone' | null
 
@@ -356,9 +355,8 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
     const history = pageRef.current?.arrangement.undoSteps
     if (steps.length === 0 || !history) return null
     // On a remote the steps are the main station's, and its history is not counted here: Undo in the top bar takes its last step back.
-    if (pageRef.current?.station?.snapshot().follows) return null
-    // Another piece has taken the field since: a session opened, or control mode left. Its steps are numbered from the start again, and one of them is not this call's for having its number.
-    if (activity.piece !== undefined && activity.piece !== pageRef.current?.arrangement.piece) return null
+    // A call the main station ran keeps that station's numbers after Play here too, when this station's own history is back and may hold the same ones.
+    if (activity.stepsOf === 'main' || pageRef.current?.station?.snapshot().follows) return null
     const first = history.findIndex((step) => steps.includes(step))
     return first < 0 ? 'undone' : { changes: history.length - first }
   }, [])

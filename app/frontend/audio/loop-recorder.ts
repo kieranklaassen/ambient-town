@@ -401,6 +401,10 @@ export class LoopRecorder {
           // A recording already ending was told the transport plays on: it has not.
           session.left = true
         }
+        // A stop ends the recording for good, as a press on Record does: only a move under a
+        // transport that plays on is carried on from. Started again while the layer in hand is
+        // still arriving, the transport would otherwise look as if it had never stopped.
+        if (options.transport.state !== 'playing') this.wanted = false
         if (this.stateValue === 'recording') void this.finish(false)
       }),
     ]

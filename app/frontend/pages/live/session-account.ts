@@ -18,9 +18,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ServerError, railsSessionServer, type Account, type SessionServer } from './saved-sessions'
 
-/** What the shell says of the account: the server's name, whether it has ever answered, and who is signed in. */
+/** What the shell says of the account: the server's name and address, whether it has ever answered, and who is signed in. */
 export interface AccountStatus {
   server: string
+  /** `https://ambient.town`: where a browser finds that server. */
+  address?: string
   available: boolean
   account: Account | null
 }
@@ -133,6 +135,8 @@ export interface DesktopAccountState {
   account: Account | null
   /** The server as a person would name it: "ambient.town". */
   serverName: string | null
+  /** Where a browser finds that server: "https://ambient.town". */
+  serverAddress: string | null
   /** Asks the shell again: after signing in or out, and when the window comes back to the front. */
   look: () => void
 }
@@ -176,6 +180,7 @@ export function useDesktopAccount(shell: DesktopAccount | null): DesktopAccountS
     reachable: status !== null && (status.available || status.account !== null),
     account: status?.account ?? null,
     serverName: status?.server ?? null,
+    serverAddress: status?.address ?? null,
     look,
   }
 }

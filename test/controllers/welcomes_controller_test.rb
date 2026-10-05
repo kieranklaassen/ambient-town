@@ -163,6 +163,41 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     silent&.close
   end
 
+  test "an address written another way is sent to the page's own, and nothing is rendered for it" do
+    asked = rendering do
+      get welcome_path
+      assert_includes response.body, RENDERED
+
+      get "/welcome/"
+      assert_redirected_to welcome_path
+
+      get "/welcome", env: { "PATH_INFO" => "//welcome" }
+      assert_redirected_to welcome_path
+
+      get "/welcome.txt"
+      assert_response :not_found
+
+      with_early_access do
+        get "/", env: { "PATH_INFO" => "//" }
+        assert_redirected_to "/"
+      end
+    end
+
+    assert_equal [ "/welcome" ], asked.map { |page| page["url"] }
+  end
+
+  test "an owner-only site has no landing page at its own address either" do
+    with_owner_only do
+      get welcome_path
+      assert_redirected_to new_session_path
+
+      with_early_access do
+        get welcome_path
+        assert_redirected_to new_early_access_path
+      end
+    end
+  end
+
   private
     # Stands in for the Node process: answers each page it is asked to render with RENDERED,
     # and returns the pages it was asked for.

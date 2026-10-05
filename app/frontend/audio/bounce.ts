@@ -666,23 +666,27 @@ async function createEffects(
   effects: readonly DeviceState[],
 ): Promise<Device[]> {
   const created: Device[] = []
-  for (const effect of effects) {
-    if (!registry.has(effect.id)) {
-      for (const device of created) device.dispose()
-      throw new Error(`The effect "${effect.id}" cannot be rendered to a file.`)
+  try {
+    for (const effect of effects) {
+      if (!registry.has(effect.id)) {
+        throw new Error(`The effect "${effect.id}" cannot be rendered to a file.`)
+      }
+      const device = await registry.create(effect.id, context, {
+        params: effect.params,
+        ...(effect.state === undefined ? {} : { state: effect.state }),
+      })
+      created.push(device)
+      if (isMissingNativeDevice(device)) {
+        // The plug-in played a moment ago and did not load for the file: a
+        // stand-in would leave it out of the export without a word.
+        throw new Error(`The export stopped: ${device.notice}`)
+      }
     }
-    const device = await registry.create(effect.id, context, {
-      params: effect.params,
-      ...(effect.state === undefined ? {} : { state: effect.state }),
-    })
-    created.push(device)
-    if (isMissingNativeDevice(device)) {
-      // The plug-in played a moment ago and did not load for the file: a
-      // stand-in would leave it out of the export without a word.
-      const notice = device.notice
-      for (const made of created) made.dispose()
-      throw new Error(`The export stopped: ${notice}`)
-    }
+  } catch (error) {
+    // The caller never gets these, whatever stopped the chain: also an
+    // effect that could not be made at all (its module did not load).
+    for (const device of created) device.dispose()
+    throw error
   }
   return created
 }
@@ -962,6 +966,12 @@ export function holdRender(onError: (error: unknown) => void): RenderHold {
  * now, and have arrived when this resolves; the rest are grouped by the
  * render block they land on, since a context can be held once per block, and
  * each group goes out in order.
+ *
+ * A note whose block starts at or after the render's last frame is left out,
+ * as one at or after its end is: it would land past the file. The chords'
+ * last note-off is one, where the beat does not divide the render's length to
+ * the bit and it is worked out a hair under the end. A browser refuses to be
+ * held there, and the export would fail on it.
  */
 export async function scheduleNotes(
   offline: LiveEngine,
@@ -970,10 +980,13 @@ export async function scheduleNotes(
   hold: RenderHold,
 ): Promise<void> {
   const { sampleRate } = offline.context
+  // As the library sizes the render's context.
+  const frames = Math.ceil(durationSec * sampleRate)
   const groups = new Map<number, NoteEvent[]>()
   for (const event of events) {
     if (event.timeSec >= durationSec) continue
     const block = Math.ceil((event.timeSec * sampleRate) / RENDER_QUANTUM_FRAMES - 1e-6)
+    if (block * RENDER_QUANTUM_FRAMES >= frames) continue
     const group = groups.get(block)
     if (group) group.push(event)
     else groups.set(block, [event])
@@ -1194,8 +1207,9 @@ export async function renderBounce(
     )
   }
   // A sound that is gone will never load: its strokes are left silent, as
-  // they are live. Any other without audio is on its way.
-  const silent = undecodedSamples(mix)
+  // they are live. Any other without audio is on its way. Read before the
+  // layers are cut: a band's own track goes by a number that is no sound's.
+  const silent = undecodedSamples({ ...mix, brushes: laid })
   if (silent.some((sampleId) => !options.gone?.(sampleId))) {
     throw new Error('A sound is still loading. Try again in a moment.')
   }

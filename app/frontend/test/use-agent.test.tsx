@@ -616,11 +616,16 @@ describe('useAgent: the agent window', () => {
     expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 
-  it('offers no undo of a call made in another piece: a session opened since, or control mode left, numbers its steps from the start again', async () => {
+  it('does not take a change to a new piece for a step made in the piece before it', async () => {
     const host = createTestHost()
     const sound = FACTORY_SAMPLES[0].id
     const { send } = fakeSend(
-      { message: { role: 'assistant', tool_calls: [call('call_1', 'add_strokes', { strokes: [{ soundId: sound, startSec: 0 }] })] } },
+      {
+        message: {
+          role: 'assistant',
+          tool_calls: [call('call_1', 'add_strokes', { strokes: [{ soundId: sound, startSec: 0 }] })],
+        },
+      },
       says('Painted.'),
     )
     const page = setup({ page: host, send })
@@ -630,17 +635,35 @@ describe('useAgent: the agent window', () => {
       .map((entry) => (entry as { activity: ToolActivity }).activity)
     expect(page.model.undoFor(painted)).toEqual({ changes: 1 })
 
-    // Another piece takes the field, and what is done in it is numbered as the steps before were.
-    host.arrangement.replace()
-    const undo = vi.spyOn(host.arrangement, 'undo')
-    const reach: unknown[] = []
-    for (let edits = 0; edits < 6; edits += 1) {
-      await runTool(host, 'add_strokes', { strokes: [{ soundId: sound, startSec: edits * 4 }] }, 'script')
-      reach.push(page.model.undoFor(painted))
-    }
-    expect(reach).toEqual([null, null, null, null, null, null])
+    // A new session: the stroke is gone with the piece it was in, and there is nothing to take back.
+    await runTool(host, 'new_session', {}, 'script')
+    expect(host.arrangement.strokes).toHaveLength(0)
+    expect(page.model.undoFor(painted)).toBe('undone')
+
+    // The first stroke painted in the new piece is the same kind of step, made at the same point in
+    // its piece. It is not that step come back: the row's Undo stays away, and a press on it takes
+    // nothing of the new piece.
+    await runTool(host, 'add_strokes', { strokes: [{ soundId: sound, startSec: 8 }] }, 'script')
+    expect(host.arrangement.strokes).toHaveLength(1)
+    expect(page.model.undoFor(painted)).toBe('undone')
     act(() => page.model.undo(painted))
+    expect(host.arrangement.strokes).toHaveLength(1)
+  })
+
+  it('offers no undo of a call the main station ran, once this station plays its own piece again: the steps were numbered there', async () => {
+    const host = createTestHost()
+    const sound = FACTORY_SAMPLES[0].id
+    // What this station's own history holds carries the very number the main station gave its step.
+    await runTool(host, 'add_strokes', { strokes: [{ soundId: sound, startSec: 0 }] }, 'script')
+    const [own] = host.arrangement.undoSteps
+    const undo = vi.spyOn(host.arrangement, 'undo')
+    const page = setup({ page: host })
+    const ran = { id: 1, caller: 'window', tool: 'set_start', title: 'Set the start', arguments: {}, outcome: { ok: true, result: null }, at: 0, steps: [own], stepsOf: 'main' } satisfies ToolActivity
+    expect(page.model.undoFor(ran)).toBeNull()
+    act(() => page.model.undo(ran))
     expect(undo).not.toHaveBeenCalled()
+    // The same number from a call run here is this station's own step.
+    expect(page.model.undoFor({ ...ran, stepsOf: undefined })).toEqual({ changes: 1 })
   })
 
   it('offers no undo of a call on a station in control mode: the history is the main station\'s', () => {

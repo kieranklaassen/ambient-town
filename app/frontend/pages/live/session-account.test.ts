@@ -198,13 +198,24 @@ describe('the account, asked through the shell', () => {
 describe('useDesktopAccount', () => {
   it('has no account to offer in a browser', () => {
     const { result } = renderHook(() => useDesktopAccount(null))
-    expect(result.current).toMatchObject({ server: null, reachable: false, account: null, serverName: null })
+    expect(result.current).toMatchObject({
+      server: null,
+      reachable: false,
+      account: null,
+      serverName: null,
+      serverAddress: null,
+    })
   })
 
   it('says what the shell has on file first, then what the server answers', async () => {
     const { account } = shell()
     const onFile: AccountStatus = { server: 'ambient.town', available: false, account: null }
-    const answered: AccountStatus = { server: 'ambient.town', available: true, account: null }
+    const answered: AccountStatus = {
+      server: 'ambient.town',
+      address: 'https://ambient.town',
+      available: true,
+      account: null,
+    }
     let finishLook: (status: AccountStatus) => void = () => {}
     vi.mocked(account.status).mockResolvedValue(onFile)
     vi.mocked(account.look).mockImplementation(() => new Promise((resolve) => (finishLook = resolve)))
@@ -214,10 +225,12 @@ describe('useDesktopAccount', () => {
     // The server has never answered: nothing says there is an account.
     await waitFor(() => expect(result.current.serverName).toBe('ambient.town'))
     expect(result.current.reachable).toBe(false)
+    // A shell that says no address gives none: the page then names the app's own site.
+    expect(result.current.serverAddress).toBeNull()
 
     await waitFor(() => expect(account.look).toHaveBeenCalledTimes(1))
     await act(async () => finishLook(answered))
-    expect(result.current).toMatchObject({ reachable: true, account: null })
+    expect(result.current).toMatchObject({ reachable: true, account: null, serverAddress: 'https://ambient.town' })
 
     // Signed in since: a look says who.
     vi.mocked(account.look).mockResolvedValue({ ...answered, account: OWNER })

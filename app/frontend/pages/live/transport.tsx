@@ -2,10 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import type { LinkAudioState } from '@/audio/link-sync'
 import { tapeLabel, tapeReach } from '@/audio/tape'
+import HeaderPanel from './header-panel'
 import { keyLine } from './info-keys'
 import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, bpmLabel, loopLengthAt } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
+import { ChevronDown } from './picker'
 import type { PlayheadStore } from './playhead-store'
 import RecordNote from './record-note'
 import { ZOOM_MIN, stepZoom, zoomLabel, zoomMax, type FollowState } from './timeline-view'
@@ -40,6 +43,26 @@ export interface LinkCell {
   unfollowedBpm: number | null
   /** How far ahead of the session's bar a hand on the tape left the field, in beats. */
   offsetBeats: number
+}
+
+/**
+ * What the arrow beside the Link cell opens, as Ableton Live's does: Link's
+ * two switches, the programs in the session that have a name, and the way to
+ * the rest of Link in the settings.
+ */
+export interface LinkMenu {
+  /** Play and Stop are shared with the session. */
+  startStopSync: boolean
+  /** Sending the master to the session as a channel. */
+  audio: LinkAudioState
+  /** Why it is not sending, when the host said so. */
+  audioError: string | null
+  /** The programs that send a channel, by the names they send under: Link names no other. */
+  named: readonly string[]
+  onStartStopSyncChange: (on: boolean) => void
+  onAudioChange: (on: boolean) => void
+  /** Opens the settings, where Link's rows are. */
+  onConfigure: () => void
 }
 
 interface TransportProps {
@@ -95,12 +118,51 @@ interface TransportProps {
   /** Ableton Link; left out, the bar has no Link cell. */
   link?: LinkCell
   onLinkToggle?: () => void
+  /** What the arrow beside the Link cell opens; left out where Link cannot run, and the arrow is there and does nothing. */
+  linkMenu?: LinkMenu
 }
 
 /** What the Link cell says in it: "Link" while it is off, and the count of other programs in the session while it is on. */
 export function linkLabel(link: LinkCell): string {
   if (link.status !== 'on') return 'Link'
   return link.peers === 1 ? '1 Link' : `${link.peers} Links`
+}
+
+/** A program in the Link session, as the menu's row says it. */
+export interface LinkPeerRow {
+  name: string
+  /** What the row says at its right edge. */
+  stands: string
+}
+
+/**
+ * The session's other programs, a row each. Link counts its peers and names
+ * none; a program that sends a channel names itself there. So the named ones
+ * come first, each once, and the rest of the count is one row.
+ */
+export function linkPeerRows(peers: number, named: readonly string[]): LinkPeerRow[] {
+  const names = [...new Set(named)]
+  const rows = names.map((name) => ({ name, stands: 'Connected' }))
+  const others = Math.max(0, peers - names.length)
+  if (others > 0) {
+    const programs = others === 1 ? 'program' : 'programs'
+    rows.push({ name: names.length > 0 ? `${others} other ${programs}` : `${others} ${programs}`, stands: 'In time' })
+  }
+  return rows
+}
+
+/** What the Link Audio row says at its right edge: nothing while it does what its tick says. */
+export function linkAudioStands(audio: LinkAudioState): string {
+  switch (audio) {
+    case 'off':
+    case 'open':
+      return ''
+    case 'closed':
+      return 'Stopped'
+    case 'waiting':
+    case 'connecting':
+      return 'Waiting'
+  }
 }
 
 /**
@@ -308,6 +370,7 @@ export default function Transport({
   bars = FIELD_BARS,
   link,
   onLinkToggle,
+  linkMenu,
 }: TransportProps) {
   // On a remote Record waits for no audio engine: a recording is made on the main station.
   const recordOff = useSwitchedOff('recording')
@@ -648,23 +711,26 @@ export default function Transport({
       )}
       {/* What keeps the piece in time with others, after where it is. The tempo has no cell: this one says what it is. */}
       {link !== undefined && (
-        <button
-          type="button"
-          onClick={onLinkToggle}
-          disabled={!linkable}
-          className={`al-cell min-w-10 ${link.status === 'on' ? 'al-cell--on' : ''} ${
-            link.status === 'on' && (link.unfollowedBpm !== null || link.offsetBeats !== 0) ? 'al-cell--target' : ''
-          }`}
-          aria-pressed={link.status === 'on'}
-          aria-label="Ableton Link"
-          data-testid="transport-link"
-          data-link={link.status}
-          data-peers={link.peers}
-          title={linkTitle(link, bpm)}
-          {...infoProps('Ableton Link', linkInfo(link, bpm))}
-        >
-          {linkLabel(link)}
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={onLinkToggle}
+            disabled={!linkable}
+            className={`al-cell min-w-10 ${link.status === 'on' ? 'al-cell--on al-cell--session' : ''} ${
+              link.status === 'on' && (link.unfollowedBpm !== null || link.offsetBeats !== 0) ? 'al-cell--target' : ''
+            }`}
+            aria-pressed={link.status === 'on'}
+            aria-label="Ableton Link"
+            data-testid="transport-link"
+            data-link={link.status}
+            data-peers={link.peers}
+            title={linkTitle(link, bpm)}
+            {...infoProps('Ableton Link', linkInfo(link, bpm))}
+          >
+            {linkLabel(link)}
+          </button>
+          <LinkMenuCell link={link} menu={linkable ? linkMenu : undefined} />
+        </>
       )}
       {zoom !== undefined && onZoomChange && <ZoomCells zoom={zoom} onZoomChange={onZoomChange} bars={bars} />}
     </div>
@@ -858,5 +924,123 @@ function PlayheadSeconds({ playhead, figures: width }: { playhead: PlayheadStore
     <span ref={cellRef} className="al-ticking text-al-control-value">
       <span ref={figuresRef} />
     </span>
+  )
+}
+
+const LINK_MENU_INFO =
+  'Opens Link\'s menu: whether Play and Stop are shared with the session, whether the master is sent to it as audio, the programs in it, and the way to the rest of Link in the settings.'
+
+/** The mark a row of the menu has while it is on, in a column of its own so the words line up. */
+function Tick({ on }: { on: boolean }) {
+  return (
+    <span className="w-3 shrink-0" aria-hidden="true">
+      {on ? '\u2713' : ''}
+    </span>
+  )
+}
+
+/**
+ * The arrow beside the Link cell and the menu under it, as Ableton Live has
+ * them: lit with the cell while Link is on, and a cell of its own, so a press
+ * on Link still joins and leaves the session. Where Link cannot run the arrow
+ * is there and does nothing, like the cell.
+ */
+function LinkMenuCell({ link, menu }: { link: LinkCell; menu: LinkMenu | undefined }) {
+  const [open, setOpen] = useState(false)
+  const on = link.status === 'on'
+  const peers = menu && on ? linkPeerRows(link.peers, menu.named) : []
+  const audioOn = menu !== undefined && menu.audio !== 'off'
+  const audioStands = menu ? linkAudioStands(menu.audio) : ''
+  const whenOn = on ? '' : ' It takes effect once Link is on.'
+  return (
+    <HeaderPanel
+      open={open && menu !== undefined}
+      onOpenChange={setOpen}
+      label={<ChevronDown />}
+      title={menu ? 'Link: start and stop, audio, who is in the session' : linkTitle(link)}
+      cellClassName={`w-4 ${on ? 'al-cell--on al-cell--session' : ''}`}
+      disabled={menu === undefined}
+      name="Ableton Link"
+      width={220}
+      testId="transport-link-menu"
+      cellProps={{ 'aria-label': 'Link menu' }}
+      info={infoProps('Link menu', LINK_MENU_INFO)}
+    >
+      {menu && (
+        <>
+          <button
+            type="button"
+            onClick={() => menu.onStartStopSyncChange(!menu.startStopSync)}
+            aria-pressed={menu.startStopSync}
+            className="al-tab w-full gap-1"
+            title={`Play and Stop here start and stop Live and other Link apps that have Start Stop Sync on too, and theirs start and stop this.${whenOn}`}
+            data-testid="link-menu-start-stop"
+            data-autofocus
+            {...infoProps(
+              'Link Start Stop Sync',
+              infoText(
+                'Play and Stop here start and stop Ableton Live and other Link apps that have Start Stop Sync on, and theirs start and stop this.',
+                !on && 'It takes effect once Link is on: the Link cell beside the arrow.',
+              ),
+            )}
+          >
+            <Tick on={menu.startStopSync} />
+            Link Start Stop Sync
+          </button>
+          <button
+            type="button"
+            onClick={() => menu.onAudioChange(menu.audio === 'off')}
+            aria-pressed={audioOn}
+            className="al-tab w-full gap-1"
+            title={
+              menu.audioError ??
+              `Link Audio: the master goes to the session as a channel named Main, on the beat, for Live to monitor or record.${on ? '' : ' It sends once Link is on.'}`
+            }
+            data-testid="link-menu-audio"
+            data-audio={menu.audio}
+            {...infoProps(
+              'Link Audio',
+              infoText(
+                'The master goes to the Link session as a channel named Main, on the beat, for Ableton Live to monitor or record.',
+                menu.audioError !== null && `It is not sending: ${menu.audioError}`,
+                !on && 'It sends once Link is on: the Link cell beside the arrow.',
+              ),
+            )}
+          >
+            <Tick on={audioOn} />
+            Link Audio
+            {audioStands !== '' && <span className="ml-auto text-al-dim">{audioStands}</span>}
+          </button>
+          {peers.map((peer) => (
+            <p
+              key={peer.name}
+              className="flex h-5 items-center gap-1 border-b border-al-border px-1.5 text-al-text"
+              data-testid="link-menu-peer"
+            >
+              <Tick on={false} />
+              <span className="min-w-0 truncate">{peer.name}</span>
+              <span className="ml-auto shrink-0 pl-1.5 text-al-dim">{peer.stands}</span>
+            </p>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              menu.onConfigure()
+            }}
+            className="al-tab w-full gap-1"
+            title="Opens the settings, where the rest of Link is"
+            data-testid="link-menu-configure"
+            {...infoProps(
+              'Configure Link',
+              'Opens the settings, where the rest of Link is: its two switches again, and where audio from the session comes in.',
+            )}
+          >
+            <Tick on={false} />
+            Configure Link…
+          </button>
+        </>
+      )}
+    </HeaderPanel>
   )
 }

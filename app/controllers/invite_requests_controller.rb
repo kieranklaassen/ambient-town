@@ -4,8 +4,8 @@ class InviteRequestsController < ApplicationController
   NOT_AN_ADDRESS = "That does not look like an email address."
   TOO_MANY = "Too many requests. Try again in a minute."
 
-  allow_without_early_access only: :create
-  allow_unauthenticated_access only: :create
+  allow_without_early_access if: :open_to_anyone?
+  allow_unauthenticated_access if: :open_to_anyone?
   # Asking carries nobody's authority: there is no account behind it for another site to
   # borrow. So the form also works posted as plain HTML, before the page's script has loaded.
   skip_forgery_protection only: :create
@@ -31,6 +31,11 @@ class InviteRequestsController < ApplicationController
     # The form is on a page any browser is given, so any browser may send it.
     def for_any_browser?
       action_name == "create"
+    end
+
+    # Anyone may ask, except of a site that is the owner's alone: it has no page to ask from.
+    def open_to_anyone?
+      action_name == "create" && !owner_only?
     end
 
     def require_owner

@@ -174,13 +174,14 @@ export class Account {
   }
 
   /**
-   * What the page shows: the server's name, whether there is one to sign in
-   * to (it has answered at some time, here or at an earlier launch), and who
-   * is signed in. Never the token.
+   * What the page shows: the server's name and its address, for a link to
+   * what is only done there, whether there is one to sign in to (it has
+   * answered at some time, here or at an earlier launch), and who is signed
+   * in. Never the token.
    */
   status() {
     const { email, token, seen } = this.#kept
-    return { server: serverName(this.#server), available: seen, account: token ? { email } : null }
+    return { server: serverName(this.#server), address: this.#server, available: seen, account: token ? { email } : null }
   }
 
   async #send(method, path, { headers = {}, body, timeoutMs } = {}) {

@@ -527,7 +527,7 @@ describe('PaintToolbar selection', () => {
   it('has the info view follow what a click on a lit cell would do', () => {
     const text = (name: string) => resolveInfo(screen.getByRole('button', { name }), document.body)?.text
     toolbar({ compact: true, selected: stroke() })
-    expect(text('Mute')).toMatch(/^Silences the selected stroke.*\nKey: 0\.$/)
+    expect(text('Mute')).toMatch(/^Silences the selected stroke.*\nKey: Shift\+0\.$/)
     expect(text('Reverse')).toMatch(/^Plays the selected stroke backwards.*\nKey: R\.$/)
     expect(text('Automate')).toMatch(/^Switches to the Automate tool.*\nKey: 4\.$/)
     expect(text('Delete')).toMatch(/\nKey: Delete\.$/)

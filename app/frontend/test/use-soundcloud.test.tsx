@@ -24,7 +24,13 @@ import {
   type SoundcloudUpload,
 } from '@/pages/live/soundcloud/server'
 import { pieceFacts, textFromFacts, type PieceFacts, type TextPiece, type TrackText } from '@/pages/live/soundcloud/track-text'
-import { CARRY_ON, isRunning, useSoundcloud, type Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
+import {
+  CARRY_ON,
+  isRunning,
+  useSoundcloud,
+  type Soundcloud,
+  type UploadSite,
+} from '@/pages/live/soundcloud/use-soundcloud'
 
 const MB = 1024 * 1024
 const LINK = 'https://soundcloud.com/kieran/low-tide'
@@ -345,10 +351,22 @@ interface Setup {
   canRender?: boolean
   /** What the page's render gives; a function is asked each time. */
   file?: RenderedFile | (() => Promise<RenderedFile>)
+  /** With no server: the site that uploads, as the desktop app's shell names it. */
+  site?: UploadSite
+  /** With no server: the page is the desktop app's. */
+  desktop?: boolean
 }
 
 /** A page with the hook on it, wired the way the live page wires it. */
-async function setup({ fake = fakeServer(), signedIn = true, of = piece(), canRender = true, file }: Setup = {}) {
+async function setup({
+  fake = fakeServer(),
+  signedIn = true,
+  of = piece(),
+  canRender = true,
+  file,
+  site,
+  desktop,
+}: Setup = {}) {
   const held: {
     soundcloud: Soundcloud | null
     sign: (signedIn: boolean) => void
@@ -364,6 +382,8 @@ async function setup({ fake = fakeServer(), signedIn = true, of = piece(), canRe
     held.change = setCurrent
     held.soundcloud = useSoundcloud({
       server: fake?.server ?? null,
+      site,
+      desktop,
       signedIn: account,
       onSignedOut,
       render: renderPiece,
@@ -426,12 +446,13 @@ function canvasThatDraws() {
 }
 
 describe('with no server', () => {
-  it('says uploading needs the hosted app, and the text and the cover still work', async () => {
+  it('says where uploading is done, and the text and the cover still work', async () => {
     const page = await setup({ fake: null })
     expect(page.soundcloud.available).toBe(false)
     expect(page.soundcloud.unavailable).toBe(
-      'Uploading needs the signed-in hosted app. The cover and the text work here.',
+      'Uploading is done on ambient.town, signed in to your account. This copy of the app has no server to send it through. The cover and the text work here.',
     )
+    expect(page.soundcloud.site).toEqual({ name: 'ambient.town', url: 'https://ambient.town' })
     expect(page.soundcloud.connection).toBeNull()
 
     expect(page.soundcloud.text).toEqual(written(piece()))
@@ -454,6 +475,22 @@ describe('with no server', () => {
     canvasThatDraws()
     const jpeg = await page.soundcloud.coverJpeg()
     expect(jpeg.type).toBe('image/jpeg')
+  })
+
+  it('in the desktop app, names the site its account is on and how the piece gets there', async () => {
+    const site = { name: 'studio.example', url: 'https://studio.example' }
+    const page = await setup({ fake: null, site, desktop: true })
+    expect(page.soundcloud.unavailable).toBe(
+      'Uploading is done on studio.example in a browser, signed in to your account. Save the piece here, open it there and press Upload. The cover and the text work here.',
+    )
+    expect(page.soundcloud.site).toEqual(site)
+    await expect(page.soundcloud.disconnect()).rejects.toThrow(page.soundcloud.unavailable ?? 'no sentence')
+  })
+
+  it('names no other site where there is a server', async () => {
+    const page = await setup({ site: { name: 'studio.example', url: 'https://studio.example' }, desktop: true })
+    expect(page.soundcloud.unavailable).toBeNull()
+    expect(page.soundcloud.site).toBeNull()
   })
 
   it('uploads nothing and drafts nothing', async () => {

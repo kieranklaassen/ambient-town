@@ -66,7 +66,7 @@ Title 100 characters, description 4,000, 12 tags of 30 characters each, a WAV or
 
 ## Where it does not work
 
-The static build, the desktop app and the try-it page have no server to hold the sign-in. There the panel still gives the cover and the text, and says that uploading needs the signed-in hosted app. So a piece made in the desktop app, which is every piece that plays a VST3 or Audio Unit plug-in, cannot be uploaded from there: export it, download the cover, copy the text and put it up on SoundCloud's own page.
+The static build, the desktop app and the try-it page have no server to hold the sign-in, and signing in to your account in the desktop app does not change that: it reaches saved sessions there and nothing else. There the panel still gives the cover and the text, says that uploading is done on ambient.town, signed in to your account, and has **Open ambient.town** to go there in your browser (the desktop app names the site its account is on). A piece saved in the desktop app opens on the site, so save it, open it there and press Upload. A piece that plays a VST3 or Audio Unit plug-in cannot be rendered in a browser: export it in the desktop app, download the cover, copy the text and put it up on SoundCloud's own page.
 
 ## Agents
 

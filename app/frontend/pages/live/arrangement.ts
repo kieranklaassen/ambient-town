@@ -1070,10 +1070,16 @@ export class Arrangement {
   private readonly held = new Set<string>()
   /** The step `undoSince` took back for good, by its number: redo does not bring it back. */
   private takenBack: number | null = null
+  /**
+   * How many numbers the pieces before this one used up. The document numbers
+   * a new piece's steps from one again, and whoever kept a step's number (the
+   * agent pane's Undo on a row, a throw Scatter would take back) would find it
+   * again on a step of the new piece and take that back. Added to every
+   * number handed out, so one is never given twice while the page is up.
+   */
+  private stepsBefore = 0
   // Tempo changes since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
-  // The pieces held before this one; see `piece`.
-  private piecesBefore = 0
   /**
    * The piece as it was when the open gesture first changed its length. Every
    * length the gesture tries is cut from this, so a handle dragged in and back
@@ -1714,23 +1720,14 @@ export class Arrangement {
   }
 
   /**
-   * The steps undo would take back, oldest first, each by the number the
-   * document gave it. Whoever made a step can find it here again later, and
-   * count how many undos reach it.
+   * The steps undo would take back, oldest first, each by a number of its
+   * own: the one the document gave it, counted on from the pieces before
+   * (`stepsBefore`). Whoever made a step can find it here again later, and
+   * count how many undos reach it; a step of a piece since replaced is never
+   * found.
    */
   get undoSteps(): readonly number[] {
-    return this.document.history.undoStack.map((entry) => entry.seq)
-  }
-
-  /**
-   * Which of its pieces this arrangement holds, counted from the first: a
-   * saved session opened, a new one begun and another station's piece taken
-   * each start the next. History starts over with a piece and numbers its
-   * steps from the start again, so a step kept by its number is found in
-   * `undoSteps` only while the piece is the one it was made in.
-   */
-  get piece(): number {
-    return this.piecesBefore
+    return this.document.history.undoStack.map((entry) => this.stepsBefore + entry.seq)
   }
 
   /** What the next undo would take back, as its step was named; null when it has no name or there is none. */
@@ -1769,7 +1766,8 @@ export class Arrangement {
   private get canRedo(): boolean {
     if (this.main) return this.main.canRedo
     if (!this.document.canRedo) return false
-    return this.takenBack === null || this.document.history.peekRedo()?.seq !== this.takenBack
+    const next = this.document.history.peekRedo()
+    return this.takenBack === null || next === undefined || this.stepsBefore + next.seq !== this.takenBack
   }
 
   /** Brings the last step taken back. On a remote the press is sent to the main station, as with `undo`. */
@@ -1846,6 +1844,8 @@ export class Arrangement {
     setFieldBars(barsOf(next))
     const bpm = tempoOf(next)
     setFieldTempo(bpm)
+    // Before the load: the document's count starts over with it.
+    this.stepsBefore += this.document.log.lastSeq
     this.document.load(next)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
     // A piece from before the document kept the mix gets its strips now, before anything is turned.
@@ -1875,6 +1875,8 @@ export class Arrangement {
     this.forget()
     setFieldBars(barsOf(score))
     setFieldTempo(tempoOf(score))
+    // As in `replace`: a step this station made before it followed keeps a number that is never given again.
+    this.stepsBefore += this.document.log.lastSeq
     this.document.load(score)
   }
 
@@ -2005,7 +2007,6 @@ export class Arrangement {
     this.takenBack = null
     this.tempoEdits = 0
     this.lengthBase = null
-    this.piecesBefore += 1
   }
 
   /**

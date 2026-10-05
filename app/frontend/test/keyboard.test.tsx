@@ -115,6 +115,23 @@ describe('Keyboard under fingers', () => {
     expect(onNoteOff.mock.calls.map(([note]) => note)).toEqual([48, 55])
   })
 
+  it('lets a note go when its key comes up in a list that opened under it and keeps its key-ups to itself', () => {
+    const onNoteOn = vi.fn()
+    const onNoteOff = vi.fn()
+    render(<Keyboard enabled onNoteOn={onNoteOn} onNoteOff={onNoteOff} />)
+    fireEvent.keyDown(window, { key: 'a', code: 'KeyA' })
+    // A picker opened with the mouse while the note is held: the keys are in its search, and no key of its own goes on to the page.
+    const search = document.createElement('input')
+    document.body.append(search)
+    search.addEventListener('keyup', (event) => event.stopPropagation())
+    fireEvent.keyUp(search, { key: 'a', code: 'KeyA' })
+    expect(onNoteOff.mock.calls.map(([note]) => note)).toEqual([48])
+    // The key is free again: the next press of it is a note.
+    fireEvent.keyDown(window, { key: 'a', code: 'KeyA' })
+    expect(onNoteOn.mock.calls.map(([note]) => note)).toEqual([48, 48])
+    search.remove()
+  })
+
   it('lets go of a note whose touch the browser took away', () => {
     const onNoteOff = vi.fn()
     render(<Keyboard enabled compact onNoteOn={vi.fn()} onNoteOff={onNoteOff} />)

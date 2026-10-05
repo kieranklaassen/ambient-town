@@ -53,11 +53,11 @@ export interface ToolActivity {
    */
   steps?: readonly number[]
   /**
-   * Which of the page's pieces was on the field when the steps were left
-   * (`Arrangement.piece`). The numbers start over with each piece, so the
-   * steps are looked for only while that piece is still the one there.
+   * Set where the steps are the main station's: it counted them in its own
+   * history, and they are never looked for in this station's, whose numbers
+   * are its own.
    */
-  piece?: number
+  stepsOf?: 'main'
 }
 
 type ActivityListener = (activity: ToolActivity) => void
@@ -399,7 +399,7 @@ async function run<Answer>(
       arguments: args ?? {},
       outcome,
       at: Date.now(),
-      ...(steps.length > 0 ? { steps, ...(host ? { piece: host.arrangement.piece } : {}) } : {}),
+      ...(steps.length > 0 ? { steps, ...(tried.steps ? { stepsOf: 'main' as const } : {}) } : {}),
     }
     for (const listener of [...listeners]) listener(activity)
   }
