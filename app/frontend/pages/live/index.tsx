@@ -182,7 +182,7 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { SavedEffectPresetsProvider, fittedEffectPreset, moveOffShippedNames, moveStar } from './saved-effect-presets'
 import { railsSessionServer, type Account } from './saved-sessions'
-import { findDesktopAccount, useDesktopAccount } from './session-account'
+import { desktopSend, findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, {
   SignInCell,
   SilentSoundsNote,
@@ -376,8 +376,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const hosted = sessionServer !== null
   // A session also goes to a file on disk: through the desktop app's shell, or the browser's own dialogs.
   const [sessionFiles] = useState(findSessionFiles)
-  // It also holds the SoundCloud sign-in and sends a piece there.
+  // It also holds the SoundCloud sign-in and sends a piece there. The desktop app asks the same of the account's server, through its shell.
   const [soundcloudServer] = useState(() => (agentServer !== undefined ? railsSoundcloudServer() : null))
+  const [desktopSoundcloud] = useState(() =>
+    desktopAccountShell ? railsSoundcloudServer(desktopSend(desktopAccountShell)) : null,
+  )
   // One surface for the page's life: it holds the stored mapping table (U27's
   // format-1 table included) before audio starts and binds to the engine once
   // there is one; every edit saves.
@@ -2648,14 +2651,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     return { background: theme.sunken, ink: theme.text, brushes: brushes.map((brush) => theme[brush]) }
   }, [scheme])
   const loadedPreset = factory.presetId
-  // The desktop app cannot upload: it names the site its account is on, where a piece saved here opens.
+  // The desktop app uploads through the account once its server has answered; SoundCloud is connected on that site, in a browser.
   const { serverName, serverAddress } = desktopAccount
   const uploadSite = useMemo(
     () => (serverName !== null && serverAddress !== null ? { name: serverName, url: serverAddress } : undefined),
     [serverName, serverAddress],
   )
   const soundcloud = useSoundcloud({
-    server: soundcloudServer,
+    server: soundcloudServer ?? (desktopAccount.reachable ? desktopSoundcloud : null),
     site: uploadSite,
     desktop: desktopAccountShell !== null,
     signedIn,

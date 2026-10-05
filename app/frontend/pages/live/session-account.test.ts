@@ -3,7 +3,9 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ServerError, SessionConflict } from './saved-sessions'
+import { WrongOffset, railsSoundcloudServer } from './soundcloud/server'
 import {
+  desktopSend,
   desktopSessionServer,
   findDesktopAccount,
   useDesktopAccount,
@@ -108,7 +110,7 @@ describe('the account, asked through the shell', () => {
     expect(asked[1].json).toBeUndefined()
     expect(asked[1].form?.fields).toEqual({ uid: 'uid-2' })
     expect(asked[1].form?.file).toMatchObject({ field: 'audio', name: 'uid-2.wav', type: 'audio/wav' })
-    expect([...asked[1].form!.file.bytes]).toEqual([...wav])
+    expect([...asked[1].form!.file!.bytes]).toEqual([...wav])
 
     expect([...new Uint8Array(await server.takeAudio('uid-2'))]).toEqual([...wav])
     expect(asked[2]).toMatchObject({ method: 'GET', path: '/takes/uid-2' })
@@ -130,7 +132,7 @@ describe('the account, asked through the shell', () => {
     expect(asked[1]).toMatchObject({ method: 'POST', path: '/sound_files' })
     expect(asked[1].form?.fields).toEqual({ uid })
     expect(asked[1].form?.file).toMatchObject({ field: 'audio', name: uid, type: 'audio/mpeg' })
-    expect([...asked[1].form!.file.bytes]).toEqual([...mp3])
+    expect([...asked[1].form!.file!.bytes]).toEqual([...mp3])
 
     expect([...new Uint8Array(await server.soundFile(uid))]).toEqual([...mp3])
     expect(asked[2]).toMatchObject({ method: 'GET', path: `/sound_files/${uid}` })
@@ -188,6 +190,107 @@ describe('the account, asked through the shell', () => {
     expect(account.signOut).toHaveBeenCalledTimes(1)
     // Nothing of signing in goes to the server as a request of the page's.
     expect(account.request).not.toHaveBeenCalled()
+  })
+})
+
+describe('the account\'s SoundCloud, asked through the shell', () => {
+  const UID = '3f2b8c1e-7a4d-4e0b-9c6f-1d2e3f4a5b6c'
+  const status = {
+    configured: true,
+    setup: null,
+    redirect_uri: 'https://ambient.town/soundcloud/callback',
+    draft: false,
+    connection: { username: 'kieran', permalink_url: 'https://soundcloud.com/kieran', needs_reconnect: false },
+    upload: null,
+  }
+  const upload = { uid: UID, status: 'receiving', title: 'Low tide', byte_size: 12, bytes_received: 0 }
+
+  it('reads who is connected and has the account let go, as the page of the site does', async () => {
+    const { account, asked } = shell(json(status), json({ ...status, connection: null }))
+    const server = railsSoundcloudServer(desktopSend(account))
+
+    expect((await server.status()).connection).toEqual({
+      username: 'kieran',
+      permalinkUrl: 'https://soundcloud.com/kieran',
+      needsReconnect: false,
+    })
+    expect((await server.disconnect()).connection).toBeNull()
+    expect(asked).toEqual([
+      { method: 'GET', path: '/soundcloud/connection' },
+      { method: 'DELETE', path: '/soundcloud/connection' },
+    ])
+  })
+
+  it('creates an upload with each tag and the cover in the form, and one with neither', async () => {
+    const cover = new Uint8Array([0xff, 0xd8, 0xff, 0, 13, 10])
+    const { account, asked } = shell(json(upload, 201), json(upload, 201))
+    const server = railsSoundcloudServer(desktopSend(account))
+    const made = {
+      uid: UID,
+      title: 'Low tide',
+      description: 'An ambient piece.',
+      sharing: 'private' as const,
+      byteSize: 12,
+      contentType: 'audio/wav',
+      durationSec: 32,
+    }
+
+    await server.create({ ...made, tags: ['ambient', 'low tide'], cover: new Blob([cover], { type: 'image/jpeg' }) })
+    expect(asked[0]).toMatchObject({ method: 'POST', path: '/soundcloud/uploads' })
+    expect(asked[0].form?.fields).toEqual({
+      uid: UID,
+      title: 'Low tide',
+      description: 'An ambient piece.',
+      'tags[]': ['ambient', 'low tide'],
+      sharing: 'private',
+      byte_size: '12',
+      content_type: 'audio/wav',
+      duration: '32',
+    })
+    expect(asked[0].form?.file).toMatchObject({ field: 'cover', name: 'cover.jpg', type: 'image/jpeg' })
+    expect([...asked[0].form!.file!.bytes]).toEqual([...cover])
+
+    // One tag stays text, and a form with no cover is still the form.
+    await server.create({ ...made, tags: ['ambient'], cover: null })
+    expect(asked[1].form?.fields).toMatchObject({ uid: UID, 'tags[]': 'ambient' })
+    expect(asked[1].form?.file).toBeUndefined()
+    expect(asked[1].json).toBeUndefined()
+  })
+
+  it('puts a slice of the audio as bytes at its offset, and hears where the server is', async () => {
+    const audio = new Uint8Array([82, 73, 70, 70, 0, 13, 10, 255])
+    const { account, asked } = shell(
+      json({ ...upload, bytes_received: 8 }),
+      json({ error: 'The server has 4 bytes of this upload. Carry on from there.', bytes_received: 4 }, 409),
+      json({ ...upload, status: 'done', permalink_url: 'https://soundcloud.com/kieran/low-tide' }),
+      json({ ...upload, status: 'queued' }),
+    )
+    const server = railsSoundcloudServer(desktopSend(account))
+
+    expect((await server.sendSlice(UID, 0, new Blob([audio]))).bytesReceived).toBe(8)
+    expect(asked[0]).toMatchObject({ method: 'PUT', path: `/soundcloud/uploads/${UID}/audio?offset=0` })
+    expect([...asked[0].bytes!]).toEqual([...audio])
+    expect(asked[0].form).toBeUndefined()
+
+    const refused = await server.sendSlice(UID, 8, new Blob([audio])).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(WrongOffset)
+    expect((refused as WrongOffset).bytesReceived).toBe(4)
+
+    expect((await server.read(UID)).permalinkUrl).toBe('https://soundcloud.com/kieran/low-tide')
+    expect(asked[2]).toEqual({ method: 'GET', path: `/soundcloud/uploads/${UID}` })
+    await server.retry(UID, { title: 'Low tide', description: '', tags: [] }, 'private')
+    expect(asked[3]).toEqual({
+      method: 'POST',
+      path: `/soundcloud/uploads/${UID}/retry`,
+      json: '{"title":"Low tide","description":"","tags":[],"sharing":"private"}',
+    })
+  })
+
+  it('says the server could not be reached when the shell got no answer, and what the shell refused', async () => {
+    const { account } = shell(null, json({ error: 'Sign in to save sessions and open them again.' }, 401))
+    const server = railsSoundcloudServer(desktopSend(account))
+    await expect(server.status()).rejects.toMatchObject({ message: 'The server could not be reached.', status: 0 })
+    await expect(server.status()).rejects.toMatchObject({ status: 401 })
   })
 })
 

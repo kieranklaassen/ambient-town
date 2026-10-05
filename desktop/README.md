@@ -239,6 +239,11 @@ kept nowhere, the page never sees the token, and **Sign out** ends it on the
 server too. `docs/cloud-sync.md` says what
 travels and what happens when two machines change the same session.
 
+Signed in, **Upload** puts the piece on SoundCloud through the same account,
+plug-ins and all, once a SoundCloud account has been connected on the site in
+a browser: the panel says so and opens the site, and shows the account when
+you come back (`docs/soundcloud.md`).
+
 A plug-in on the instrument, a sound or the master is part of the
 arrangement, with its parameters and its own internal state (a loaded sample,
 a program that is not expressed in its parameters): it is there on the next
@@ -277,7 +282,7 @@ engine's load. `docs/performance-meter.md` has the rest.
 `npm --prefix desktop test` drives the real window: joining and leaving an
 Ableton Link session, scan, a plug-in on the master with sound through it, its editor, a plug-in instrument, export
 through both, the CPU and memory figures, a restart, the menu's keys, a
-launch without the host, a session saved to a file, saved over it, saved as another, opened from the menu and from the dialog, and opened by starting the app with the file (the system's dialogs are answered by the test), the account (signing in under File, a save to the file and the account, a newer save opened, a clash settled, signing out, and the same items in the menu bar, against a stand-in for the server), a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
+launch without the host, a session saved to a file, saved over it, saved as another, opened from the menu and from the dialog, and opened by starting the app with the file (the system's dialogs are answered by the test), the account (signing in under File, a save to the file and the account, a newer save opened, a clash settled, signing out, the same items in the menu bar, and an upload to SoundCloud with the way to the site to connect, against a stand-in for the server), a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
 key from the clipboard, a conversation with a tool call through it, a key a
 login bash exports, the switch, and another model picked in Settings and by
 an agent. The keys there are made up and the model
@@ -289,7 +294,7 @@ against the packaged app, taken out of the disk image as a person would
 
 A Mac runner is a machine without a screen anyone looks at, a sound card or
 anything plugged in. Not checked anywhere yet: the app on a real Mac, the Mac's own Save and Open
-dialogs and a double click on a session file in the Finder, the account against the deployed server, the
+dialogs and a double click on a session file in the Finder, the account and an upload to SoundCloud against the deployed server, the
 Mac's question about an unsigned download, sound out of a real audio device,
 plug-in editor windows on a real desktop, commercial plug-ins such as
 ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, Link with Ableton Live or across two

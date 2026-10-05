@@ -562,6 +562,71 @@ describe('a sign-in SoundCloud no longer takes', () => {
   })
 })
 
+describe('in the desktop app, which uploads through the account', () => {
+  const STUDIO = { name: 'studio.example', url: 'https://studio.example' }
+
+  it('asks for the sign-in to the site by its name', async () => {
+    const page = await setup({ signedIn: false, site: STUDIO, desktop: true })
+    expect(screen.getByTestId('sign-in-form').textContent).toContain('Sign in to studio.example to upload to SoundCloud.')
+    expect(screen.queryByTestId('soundcloud-unavailable')).toBeNull()
+    expect(screen.queryByTestId('soundcloud-site')).toBeNull()
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('sends the person to the site to connect, with no form of its own, and shows the account once it is there', async () => {
+    const fake = fakeServer({ status: { ...CONNECTED, connection: null } })
+    const page = await setup({ fake, site: STUDIO, desktop: true })
+    expect(words('soundcloud-connect-elsewhere')).toBe(
+      'No SoundCloud account is connected. Connect one on studio.example in a browser: sign in there, open Upload and press Connect. It shows here when you come back.',
+    )
+    // SoundCloud sends the person back to a browser on the site: nothing here starts that.
+    expect(screen.queryByTestId('soundcloud-connect-form')).toBeNull()
+    expect(screen.queryByTestId('soundcloud-connect')).toBeNull()
+    const link = screen.getByTestId('soundcloud-site') as HTMLAnchorElement
+    expect(link.textContent).toBe('Open studio.example')
+    expect(link.getAttribute('href')).toBe('https://studio.example')
+    expect(link.target).toBe('_blank')
+    expect(link.getAttribute('data-lm-info')).toContain('you connect your SoundCloud account')
+    expect(screen.queryByTestId('soundcloud-upload')).toBeNull()
+    expectCoverAndText()
+    expect(undescribedControls(page.container)).toEqual([])
+
+    // Connected in the browser meanwhile: the window has the focus again, and the panel reads it.
+    fake.state.status = CONNECTED
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await run()
+    })
+    expect(words('soundcloud-account')).toBe('Connected as kieran')
+    expect(screen.queryByTestId('soundcloud-site')).toBeNull()
+    expect(button('soundcloud-upload').disabled).toBe(false)
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('sends the person to the site to connect again when SoundCloud no longer takes the sign-in', async () => {
+    const status = { ...CONNECTED, connection: { username: 'kieran', permalinkUrl: PROFILE, needsReconnect: true } }
+    const page = await setup({ fake: fakeServer({ status }), site: STUDIO, desktop: true })
+    expect(words('soundcloud-account')).toBe(
+      'SoundCloud no longer accepts the sign-in for kieran. Connect again on studio.example in a browser to go on uploading: Upload, then Connect again.',
+    )
+    expect(screen.queryByTestId('soundcloud-connect-form')).toBeNull()
+    expect(screen.getByTestId('soundcloud-site').getAttribute('href')).toBe('https://studio.example')
+    expect(screen.queryByTestId('soundcloud-upload')).toBeNull()
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('uploads as the page of the site does once an account is connected', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake, site: STUDIO, desktop: true })
+    expect(words('soundcloud-account')).toBe('Connected as kieran')
+    expect(screen.queryByTestId('soundcloud-site')).toBeNull()
+    await press('soundcloud-upload')
+    expect(fake.created).toHaveLength(1)
+    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+})
+
 describe('connected', () => {
   it('shows the account, the text from the facts, Private, and Upload ready', async () => {
     const page = await setup()

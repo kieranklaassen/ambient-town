@@ -57,8 +57,12 @@ function awaitsAccount(soundcloud: AgentSoundcloud): boolean {
 function standsInTheWay(soundcloud: AgentSoundcloud): string | null {
   const { service, connection } = soundcloud
   if (soundcloud.unavailable !== null) return `${soundcloud.unavailable} ${BY_HAND}`
+  // The desktop app is no page of the site: it signs in under File, and SoundCloud is connected in a browser on the site.
+  const elsewhere = soundcloud.connectAt
   if (!soundcloud.signedIn) {
-    return 'Nobody is signed in, so nothing can be uploaded to SoundCloud. Signing in is the person\'s: ask them to use Sign in at the top right, or in the Upload panel.'
+    return elsewhere
+      ? `Nobody is signed in, so nothing can be uploaded to SoundCloud. Signing in is the person's: ask them to sign in to ${elsewhere.name} under File, or in the Upload panel.`
+      : 'Nobody is signed in, so nothing can be uploaded to SoundCloud. Signing in is the person\'s: ask them to use Sign in at the top right, or in the Upload panel.'
   }
   if (!service) {
     return soundcloud.serviceError === null
@@ -69,10 +73,14 @@ function standsInTheWay(soundcloud: AgentSoundcloud): string | null {
     return `The server has no SoundCloud app set up, which is the owner's to do. ${service.setup ?? ''} Register this redirect address for the app on SoundCloud: ${service.redirectUri}`
   }
   if (!connection) {
-    return `No SoundCloud account is connected. Connecting is the person's: ask them to press Connect in the Upload panel and approve Ambient Town on SoundCloud, in the tab that opens. ${WAIT_FOR_IT}`
+    return elsewhere
+      ? `No SoundCloud account is connected. Connecting is the person's, and is done on the site, not in this app: ask them to open ${elsewhere.url} in a browser, sign in, open Upload there, press Connect and approve Ambient Town on SoundCloud. It shows here once they come back to the app. ${WAIT_FOR_IT}`
+      : `No SoundCloud account is connected. Connecting is the person's: ask them to press Connect in the Upload panel and approve Ambient Town on SoundCloud, in the tab that opens. ${WAIT_FOR_IT}`
   }
   if (connection.needsReconnect) {
-    return `SoundCloud no longer accepts the stored sign-in. Connecting again is the person's: ask them to press Connect again in the Upload panel. ${WAIT_FOR_IT}`
+    return elsewhere
+      ? `SoundCloud no longer accepts the stored sign-in. Connecting again is the person's, and is done on the site, not in this app: ask them to open ${elsewhere.url} in a browser, sign in, open Upload there and press Connect again. It shows here once they come back to the app. ${WAIT_FOR_IT}`
+      : `SoundCloud no longer accepts the stored sign-in. Connecting again is the person's: ask them to press Connect again in the Upload panel. ${WAIT_FOR_IT}`
   }
   return null
 }
@@ -119,6 +127,7 @@ function describeSoundcloud(host: AgentHost) {
   return {
     available: soundcloud.available,
     ...(soundcloud.site === null ? {} : { uploadsAt: soundcloud.site.url }),
+    ...(soundcloud.connectAt === null ? {} : { connectsAt: soundcloud.connectAt.url }),
     signedIn: soundcloud.signedIn,
     account: connection ? { username: connection.username, profile: connection.permalinkUrl } : null,
     ...(needs === null ? {} : { needs }),
@@ -192,7 +201,7 @@ export const soundcloudTools: AgentTool[] = [
   {
     name: 'get_soundcloud',
     title: 'Read SoundCloud',
-    description: `The Upload panel as it stands: what would go up to the person's SoundCloud account with the piece, and where its upload is. account is the SoundCloud account that is connected; SoundCloud may not have given its username or its profile link. text is the title, the description and the tags, and writtenBy says of each whether it was written from the piece, drafted by the model, or edited; drafting is there while the model writes a draft, and draftError says why the last one gave no text. cover is the cover's variation number: no tool hands over the picture. file is the exported file picked to go up, with its size and length (set_soundcloud file picks one); null means an upload renders the piece first, as the export panel is set (get_state().export). sharing is what the panel is set to. upload is where the upload stands: its stage (idle, rendering, clipped, sending, publishing, done, failed, or interrupted, which the panel calls Cut off); sending with elsewhere is audio another tab sends, or this page did before a reload, and an upload from here takes its place; done, the track's link, sharing, length and what became of its cover; failed or interrupted, why; and canSendAgain while the server still has the file. needs is there when something on the account's side stands in the way of an upload, and says what it is and whose step it is: connecting and disconnecting the account are the person's alone. uploadsAt is there in a build that cannot upload (the desktop app, a copy with no server): the address of the site where uploading is done, for the person to open in a browser and sign in. This is also where you read the text the person would copy. With waitSec it first waits, up to ${SOUNDCLOUD_WAIT_MAX_SEC} seconds, for a running upload to end or, when no account is connected, for the person to connect one.`,
+    description: `The Upload panel as it stands: what would go up to the person's SoundCloud account with the piece, and where its upload is. account is the SoundCloud account that is connected; SoundCloud may not have given its username or its profile link. text is the title, the description and the tags, and writtenBy says of each whether it was written from the piece, drafted by the model, or edited; drafting is there while the model writes a draft, and draftError says why the last one gave no text. cover is the cover's variation number: no tool hands over the picture. file is the exported file picked to go up, with its size and length (set_soundcloud file picks one); null means an upload renders the piece first, as the export panel is set (get_state().export). sharing is what the panel is set to. upload is where the upload stands: its stage (idle, rendering, clipped, sending, publishing, done, failed, or interrupted, which the panel calls Cut off); sending with elsewhere is audio another tab sends, or this page did before a reload, and an upload from here takes its place; done, the track's link, sharing, length and what became of its cover; failed or interrupted, why; and canSendAgain while the server still has the file. needs is there when something on the account's side stands in the way of an upload, and says what it is and whose step it is: connecting and disconnecting the account are the person's alone. uploadsAt is there in a build that cannot upload (a copy with no server, or the desktop app before its account's site has answered): the address of the site where uploading is done, for the person to open in a browser and sign in. connectsAt is there in the desktop app, which uploads through the account but cannot connect it: the address of the site where the person connects their SoundCloud account, in a browser. This is also where you read the text the person would copy. With waitSec it first waits, up to ${SOUNDCLOUD_WAIT_MAX_SEC} seconds, for a running upload to end or, when no account is connected, for the person to connect one.`,
     area: 'input',
     input: object({
       waitSec: WAIT_SEC('Wait up to this many seconds for a running upload to end, or for the person to connect an account.'),

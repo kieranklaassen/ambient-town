@@ -333,6 +333,52 @@ class Soundcloud::UploadsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # The desktop app is no page of this site: it has no cookie, no page token and no early access
+  # cookie, and sends the token it was handed at /device (DevicesController).
+  test "the desktop app's sign-in goes the whole way, behind the early access password and the forgery check" do
+    sign_out
+    post device_path, params: { email_address: @user.email_address, password: "password" }, as: :json
+    device = { "Authorization" => "Bearer #{response.parsed_body["token"]}" }
+    cookies.delete :session_id
+
+    with_fake_soundcloud do |fake|
+      connect_to(fake)
+
+      with_early_access do
+        with_forgery_protection do
+          get soundcloud_connection_path, headers: device
+          assert_response :success
+          assert_equal [ true, "fake-artist", nil ],
+            [ response.parsed_body["configured"], response.parsed_body.dig("connection", "username"), response.parsed_body["upload"] ]
+
+          post soundcloud_uploads_path, params: form(cover: jpeg, sharing: "private"), headers: device
+          assert_response :created
+          put audio_soundcloud_upload_path(UID, offset: 0), params: AUDIO[0, 25_000], headers: device.merge(OCTETS)
+          assert_response :success
+          assert_equal 25_000, response.parsed_body["bytes_received"]
+
+          perform_enqueued_jobs do
+            put audio_soundcloud_upload_path(UID, offset: 25_000), params: AUDIO[25_000..], headers: device.merge(OCTETS)
+          end
+
+          get soundcloud_upload_path(UID), headers: device
+          assert_response :success
+          assert_equal [ "done", "https://soundcloud.com/fake-artist/track-1", "attached" ],
+            response.parsed_body.values_at("status", "permalink_url", "cover")
+
+          # Without the token the password stands in front, and a token that is none is a signed-out device.
+          get soundcloud_upload_path(UID), headers: { "Accept" => "application/json" }
+          assert_response :forbidden
+          get soundcloud_upload_path(UID), headers: { "Authorization" => "Bearer nonsense", "Accept" => "application/json" }
+          assert_response :unauthorized
+        end
+      end
+
+      assert_equal AUDIO, fake.requests.first.files["track[asset_data]"].body
+      assert_equal @user, SoundcloudUpload.sole.user
+    end
+  end
+
   test "show cannot reach another account's upload, or one that is not there" do
     create_upload(user: users(:other))
 

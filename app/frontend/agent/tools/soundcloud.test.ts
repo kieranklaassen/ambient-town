@@ -201,6 +201,40 @@ describe('get_soundcloud', () => {
     expect((await call(lapsed, 'get_soundcloud')).needs).toMatch(/no longer accepts.*Connect again/)
   })
 
+  it('in the desktop app, sends the person to the site to connect and uploads through the account once they have', async () => {
+    const signedOut = createTestHost({ engine, server: true, soundcloudFromDesktop: true })
+    expect((await call(signedOut, 'get_soundcloud')).needs).toMatch(/Nobody is signed in.*sign in to ambient\.town under File/)
+
+    const notConnected = createTestHost({ engine, account: ACCOUNT, soundcloudFromDesktop: true })
+    const read = await call(notConnected, 'get_soundcloud')
+    expect(read.available).toBe(true)
+    expect(read.uploadsAt).toBeUndefined()
+    expect(read.connectsAt).toBe(HOSTED_SITE.url)
+    expect(read.needs).toMatch(
+      /No SoundCloud account is connected.*done on the site, not in this app.*open https:\/\/ambient\.town in a browser.*press Connect.*get_soundcloud with waitSec/,
+    )
+    expect(read.needs).not.toMatch(/in the tab that opens/)
+    expect(await refusal(notConnected, 'upload_to_soundcloud')).toMatch(/open https:\/\/ambient\.town in a browser/)
+
+    const lapsed = createTestHost({ engine, account: ACCOUNT, soundcloud: 'kieran', soundcloudFromDesktop: true })
+    lapsed.soundcloud.connection = { username: 'kieran', permalinkUrl: null, needsReconnect: true }
+    expect((await call(lapsed, 'get_soundcloud')).needs).toMatch(/no longer accepts.*open https:\/\/ambient\.town.*Connect again/)
+
+    // Connected: it uploads as the page of the site does, and still says where the account was connected.
+    const ready = createTestHost({ engine, account: ACCOUNT, soundcloud: 'kieran', soundcloudFromDesktop: true })
+    await call(ready, 'add_strokes', { strokes: [{ soundId: SOUND, startSec: 0 }] })
+    const before = await call(ready, 'get_soundcloud')
+    expect(before.needs).toBeUndefined()
+    expect(before.connectsAt).toBe(HOSTED_SITE.url)
+    await call(ready, 'upload_to_soundcloud')
+    expect((await call(ready, 'get_soundcloud')).upload).toMatchObject({
+      stage: 'done',
+      link: 'https://soundcloud.com/kieran/upload-1',
+    })
+    // A page of the site names no other place.
+    expect((await call(connected(), 'get_soundcloud')).connectsAt).toBeUndefined()
+  })
+
   it('reads an account SoundCloud gave no name or profile for', async () => {
     const host = connected()
     host.soundcloud.connection = { username: null, permalinkUrl: null, needsReconnect: false }

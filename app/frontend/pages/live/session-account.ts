@@ -6,7 +6,8 @@
 // the shell signs in, keeps the sign-in, and makes each request. What comes
 // back is the same server the page knows, so saving, opening and the takes of
 // a session work as they do in a browser, and a session saved in one opens in
-// the other.
+// the other. The account's SoundCloud goes the same way (`desktopSend`): who
+// is connected, and an upload with its audio.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -32,7 +33,13 @@ interface ShellRequest {
   method: string
   path: string
   json?: string
-  form?: { fields: Record<string, string>; file: { field: string; name: string; type: string; bytes: Uint8Array } }
+  /** A form's fields, one given more than once as a list, and its one file when it has one. */
+  form?: {
+    fields: Record<string, string | string[]>
+    file?: { field: string; name: string; type: string; bytes: Uint8Array }
+  }
+  /** A body sent as it is: a slice of an upload's audio. */
+  bytes?: Uint8Array
 }
 
 /** `ambientLiveDesktop.account`, as the preload script exposes it. */
@@ -58,17 +65,23 @@ export function findDesktopAccount(): DesktopAccount | null {
     : null
 }
 
-/** What `fetch` was given to send, as the shell takes it: JSON as it is, or a form's fields and its one file. */
-async function shellRequest(path: string, init: RequestInit = {}): Promise<ShellRequest> {
+/**
+ * What `fetch` was given to send, as the shell takes it: JSON as it is, a
+ * form's fields and its one file, or bytes as they are.
+ */
+export async function shellRequest(path: string, init: RequestInit = {}): Promise<ShellRequest> {
   const request: ShellRequest = { method: init.method ?? 'GET', path }
   const { body } = init
   if (typeof body === 'string') return { ...request, json: body }
   if (typeof FormData !== 'undefined' && body instanceof FormData) {
-    const fields: Record<string, string> = {}
-    let file: NonNullable<ShellRequest['form']>['file'] | null = null
+    const fields: Record<string, string | string[]> = {}
+    let file: NonNullable<ShellRequest['form']>['file']
     for (const [field, value] of body.entries()) {
-      if (typeof value === 'string') fields[field] = value
-      else {
+      if (typeof value === 'string') {
+        // A field given twice is a list: the tags of a track.
+        const before = fields[field]
+        fields[field] = before === undefined ? value : [...(Array.isArray(before) ? before : [before]), value]
+      } else {
         file = {
           field,
           name: value.name,
@@ -77,18 +90,21 @@ async function shellRequest(path: string, init: RequestInit = {}): Promise<Shell
         }
       }
     }
-    if (file) return { ...request, form: { fields, file } }
+    return { ...request, form: file ? { fields, file } : { fields } }
+  }
+  if (typeof Blob !== 'undefined' && body instanceof Blob) {
+    return { ...request, bytes: new Uint8Array(await body.arrayBuffer()) }
   }
   return request
 }
 
 /**
- * The account's server as the desktop app reaches it: every request goes to
- * the shell, which adds the sign-in. A request the shell could not get an
- * answer to fails as a `fetch` does when the network is down.
+ * `fetch` to the account's server as the desktop app has it: every request
+ * goes to the shell, which adds the sign-in. A request the shell could not
+ * get an answer to fails as a `fetch` does when the network is down.
  */
-export function desktopSessionServer(shell: DesktopAccount): SessionServer {
-  const send = (async (input: RequestInfo | URL, init?: RequestInit) => {
+export function desktopSend(shell: DesktopAccount): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const answer = await shell.request(await shellRequest(String(input), init))
     if (!answer || answer.status === 0) throw new TypeError('The server could not be reached.')
     // A status that says there is no body takes none.
@@ -98,9 +114,12 @@ export function desktopSessionServer(shell: DesktopAccount): SessionServer {
       headers: answer.type ? { 'Content-Type': answer.type } : {},
     })
   }) as typeof fetch
+}
 
+/** The account's server as the desktop app reaches it, with the sign-in the shell keeps. */
+export function desktopSessionServer(shell: DesktopAccount): SessionServer {
   return {
-    ...railsSessionServer(send),
+    ...railsSessionServer(desktopSend(shell)),
     async signIn(email, password) {
       const answer = await shell.signIn(email, password)
       if (!answer) throw new ServerError('The app has no account to sign in to.', 0)

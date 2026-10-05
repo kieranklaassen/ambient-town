@@ -64,13 +64,23 @@ The staged file lives under `storage/soundcloud/` on the server's volume, at mos
 
 Title 100 characters, description 4,000, 12 tags of 30 characters each, a WAV or an MP3 of up to 500 MB, a JPEG cover under 2 MB. The file and cover sizes are assumed, not taken from SoundCloud's description; they are constants in `app/models/soundcloud.rb` and `track-text.ts`. Where SoundCloud's real limit is lower, it refuses and its message is shown. Every track is sent with the genre Ambient.
 
+## From the desktop app
+
+The desktop app uploads through your account on the site. It has no server of its own: its shell asks the Rails app, with the sign-in the app keeps for saved sessions (**File**, **Sign in to ambient.town…**, or the form the Upload panel shows while nobody is signed in), and the Rails app holds the SoundCloud sign-in and sends the track as it does for a browser. So a piece that plays a VST3 or Audio Unit plug-in, which no browser can render, goes up from there.
+
+- **Connecting stays on the site.** SoundCloud sends you back to the one address registered with it, and that is a page of the site, in a browser, where you are signed in with a cookie. The app's panel says so and has **Open ambient.town**: sign in there, open Upload, press Connect. The app reads the account again each time its window comes to the front, so the panel shows it when you come back. **Connect again**, after SoundCloud stops taking the sign-in, is done the same way. **Disconnect** works in the app.
+- **Everything after that is the same panel**: the text, Draft, the cover, Private and Public, Upload, Upload anyway, Send again, and an upload that carries on with the panel closed. The app and the site show the same latest upload, since it is the account's.
+- **What the shell may ask** is a short list (`desktop/account.mjs`): who is connected, Disconnect, a draft, a new upload, its audio at a byte offset, reading it, and sending it again. It refuses the two addresses of the connect itself, and the page never sees the token. On the server nothing is special about the app: every controller already takes the token in place of the cookie, the forgery check and the early access password (`test/controllers/soundcloud/uploads_controller_test.rb`).
+
+When the site cannot be reached, or the app has no account (`AMBIENT_LIVE_SERVER` set to nothing), the panel is as in the next section.
+
 ## Where it does not work
 
-The static build, the desktop app and the try-it page have no server to hold the sign-in, and signing in to your account in the desktop app does not change that: it reaches saved sessions there and nothing else. There the panel still gives the cover and the text, says that uploading is done on ambient.town, signed in to your account, and has **Open ambient.town** to go there in your browser (the desktop app names the site its account is on). A piece saved in the desktop app opens on the site, so save it, open it there and press Upload. A piece that plays a VST3 or Audio Unit plug-in cannot be rendered in a browser: export it in the desktop app, download the cover, copy the text and put it up on SoundCloud's own page.
+The static build and the try-it page have no server to hold the sign-in, and neither has the desktop app while it cannot reach the site. There the panel still gives the cover and the text, says that uploading is done on ambient.town, signed in to your account, and has **Open ambient.town** to go there in your browser (the desktop app names the site its account is on).
 
 ## Agents
 
-An agent has three tools for the panel. `get_soundcloud` reads it, and can wait for a running upload to end or for you to connect. `set_soundcloud` sets the text, the sharing and which cover is used, presses Draft, saves the cover to your downloads, and picks which file of the last export goes up (`file: wav`, `mp3`, or `render` to let the pick go). `upload_to_soundcloud` is Upload, Upload anyway and Send again. It always sends a private track and refuses while the panel is set to Public: publishing publicly is your own press. After a cut-off it sends nothing, by any path, until you have looked on SoundCloud and it is told the track is not there (`notOnSoundcloud: true`). How long a render is and what format it has are the export's settings, which `export_audio` sets. Connecting and disconnecting are yours alone. See `docs/agent-native.md`.
+An agent has three tools for the panel. `get_soundcloud` reads it, and can wait for a running upload to end or for you to connect. `set_soundcloud` sets the text, the sharing and which cover is used, presses Draft, saves the cover to your downloads, and picks which file of the last export goes up (`file: wav`, `mp3`, or `render` to let the pick go). `upload_to_soundcloud` is Upload, Upload anyway and Send again. It always sends a private track and refuses while the panel is set to Public: publishing publicly is your own press. After a cut-off it sends nothing, by any path, until you have looked on SoundCloud and it is told the track is not there (`notOnSoundcloud: true`). How long a render is and what format it has are the export's settings, which `export_audio` sets. Connecting and disconnecting are yours alone. In the desktop app `get_soundcloud` also says where connecting is done (`connectsAt`, the site's address), and what it says is needed names the site instead of the Connect cell. See `docs/agent-native.md`.
 
 The Draft's request to the model has only been checked against a stand-in (`test/support/fake_anthropic.rb`), like the rest of this page.
 
@@ -91,6 +101,8 @@ curl "http://127.0.0.1:4020/fake/hang_up?on=track"
 
 It keeps what it is sent in memory, so use short pieces.
 
+The desktop app against the same pair: `AMBIENT_LIVE_SERVER=http://localhost:3000 npm run desktop`, sign in, connect in a browser at that address, and upload from the app.
+
 ## Never run against the real SoundCloud: look at these on the first upload
 
 - **The track is still private and not downloadable after its cover was set.** The cover goes up in a second request, and SoundCloud's description does not say whether a field left out of an update keeps its value, so the app repeats the sharing and "not downloadable" there. Open the track's page signed out, or its settings, and check both.
@@ -99,3 +111,4 @@ It keeps what it is sent in memory, so use short pieces.
 - **What a full account says.** On a free plan SoundCloud's example quota is three hours of audio in all. A full account refuses only after the whole file has been sent; the panel should show SoundCloud's own sentence.
 - **The private track's link** opens for you when signed in to SoundCloud.
 - **The consent page** comes back to `/soundcloud/callback` with the app's tab untouched.
+- **From the desktop app**, which has only been run on Linux against a server on the same machine: sign in under File, connect on ambient.town in your browser, come back to the app and see the account in the panel, then upload a piece that plays a plug-in.

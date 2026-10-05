@@ -341,7 +341,67 @@ describe('signed in', () => {
     assert.equal((await account.request({ method: 'GET', path: `/takes/${uid}-2` })).status, 404)
   })
 
-  it('asks for nothing but the saved sessions, their takes and their audio files', async () => {
+  it('asks the account’s SoundCloud who is connected, for a draft, and to take an upload with its audio', async () => {
+    const uid = '3f2b8c1e-7a4d-4e0b-9c6f-1d2e3f4a5b6c'
+    const cover = Uint8Array.from([0xff, 0xd8, 0xff, 0, 13, 10, 45, 45])
+    const slice = Uint8Array.from([82, 73, 70, 70, 0, 13, 10, 255, 45, 45, 0, 1])
+    const asks = [
+      { method: 'GET', path: '/soundcloud/connection' },
+      { method: 'POST', path: '/soundcloud/draft', json: '{"facts":{},"text":{}}' },
+      {
+        method: 'POST',
+        path: '/soundcloud/uploads',
+        form: {
+          fields: { uid, title: 'Low tide', 'tags[]': ['ambient', 'low tide'], sharing: 'private', byte_size: '12' },
+          file: { field: 'cover', name: 'cover.jpg', type: 'image/jpeg', bytes: cover },
+        },
+      },
+      { method: 'PUT', path: `/soundcloud/uploads/${uid}/audio?offset=0`, bytes: slice },
+      { method: 'GET', path: `/soundcloud/uploads/${uid}` },
+      { method: 'POST', path: `/soundcloud/uploads/${uid}/retry`, json: '{"title":"Low tide","sharing":"private"}' },
+      { method: 'DELETE', path: '/soundcloud/connection' },
+    ]
+    // The stand-in keeps none of it: that each got there with the sign-in is what is asked here.
+    for (const ask of asks) assert.equal((await account.request(ask)).status, 404, `${ask.method} ${ask.path}`)
+    assert.deepEqual(
+      rails.state.asked.map((asked) => `${asked.method} ${asked.path}`),
+      asks.map((ask) => `${ask.method} ${ask.path}`),
+    )
+    for (const asked of rails.state.asked) assert.match(asked.headers.authorization, /^Bearer made-up-token-\d+$/)
+
+    // The form as a browser's: each tag a part of its own, and the cover byte for byte.
+    const created = rails.state.asked[2]
+    const form = await new Response(created.body, { headers: { 'Content-Type': created.headers['content-type'] } }).formData()
+    assert.deepEqual(form.getAll('tags[]'), ['ambient', 'low tide'])
+    assert.equal(form.get('uid'), uid)
+    assert.equal(form.get('cover').type, 'image/jpeg')
+    assert.deepEqual(new Uint8Array(await form.get('cover').arrayBuffer()), cover)
+
+    // A slice of the audio goes as it is.
+    const put = rails.state.asked[3]
+    assert.equal(put.headers['content-type'], 'application/octet-stream')
+    assert.deepEqual(new Uint8Array(put.body), slice)
+  })
+
+  it('sends an upload’s form with no cover, and a slice cut from a longer run of bytes', async () => {
+    const uid = '3f2b8c1e-7a4d-4e0b-9c6f-1d2e3f4a5b6c'
+    await account.request({ method: 'POST', path: '/soundcloud/uploads', form: { fields: { uid, 'tags[]': [] } } })
+    const [created] = rails.state.asked
+    const form = await new Response(created.body, { headers: { 'Content-Type': created.headers['content-type'] } }).formData()
+    assert.deepEqual([...form.keys()], ['uid'])
+
+    const whole = Uint8Array.from([9, 9, 1, 2, 3, 9])
+    await account.request({ method: 'PUT', path: `/soundcloud/uploads/${uid}/audio?offset=8388608`, bytes: whole.subarray(2, 5) })
+    assert.deepEqual(new Uint8Array(rails.state.asked[1].body), Uint8Array.from([1, 2, 3]))
+
+    // Nothing that is not bytes goes as bytes.
+    const refused = await account.request({ method: 'PUT', path: `/soundcloud/uploads/${uid}/audio?offset=0`, bytes: 'RIFF' })
+    assert.equal(refused.status, 422)
+    assert.equal(rails.state.asked.length, 2)
+  })
+
+  it('asks for nothing but the saved sessions, their takes, their audio files and the account’s SoundCloud', async () => {
+    const uid = '3f2b8c1e-7a4d-4e0b-9c6f-1d2e3f4a5b6c'
     for (const [method, path] of [
       ['GET', '/'],
       ['GET', '/device'],
@@ -357,7 +417,21 @@ describe('signed in', () => {
       ['GET', '/sound_files/9F86D081'],
       ['DELETE', '/sound_files/9f86d081884c7d659a2feaa0c55ad015'],
       ['GET', '/sound_files?x=1'],
-      ['POST', '/soundcloud/uploads'],
+      // Connecting to SoundCloud is a browser's, on the site: the app never starts it and never sees its answer.
+      ['POST', '/soundcloud/connection'],
+      ['GET', '/soundcloud/callback'],
+      ['GET', '/soundcloud/callback?code=abc&state=def'],
+      ['GET', '/soundcloud/connection?x=1'],
+      ['GET', '/soundcloud/uploads'],
+      ['DELETE', `/soundcloud/uploads/${uid}`],
+      ['GET', `/soundcloud/uploads/${uid}/../../connection`],
+      ['GET', '/soundcloud/uploads/short'],
+      ['PUT', `/soundcloud/uploads/${uid}/audio`],
+      ['PUT', `/soundcloud/uploads/${uid}/audio?offset=-1`],
+      ['PUT', `/soundcloud/uploads/${uid}/audio?offset=0&uid=other`],
+      ['PUT', `/soundcloud/uploads/${uid}/audio?offset=0#x`],
+      ['POST', `/soundcloud/uploads/${uid}/audio?offset=0`],
+      ['POST', `/soundcloud/uploads/${uid}/retry?x=1`],
       // The account's API key is the shell's to ask about, never the page's.
       ['GET', '/agent/key'],
       ['POST', '/agent/key'],

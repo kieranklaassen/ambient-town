@@ -93,6 +93,8 @@ export interface TestHostOptions {
   account?: string
   /** Connected to SoundCloud as this username: a signed-in host then has an account to upload to. */
   soundcloud?: string
+  /** The page is the desktop app's, which uploads through the account and connects SoundCloud on the site. */
+  soundcloudFromDesktop?: boolean
   engine?: LiveEngine | null
   storage?: StorageLike | null
   /** What the header's meter reads; nothing measured unless a test says. */
@@ -440,6 +442,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     available: server,
     unavailable: server ? null : noServerNote(),
     site: server ? null : HOSTED_SITE,
+    connectAt: server && options.soundcloudFromDesktop ? HOSTED_SITE : null,
     signedIn: options.account !== undefined,
     service:
       server && options.account !== undefined

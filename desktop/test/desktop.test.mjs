@@ -1805,10 +1805,30 @@ async function standInAccount({ email, password }) {
     sessions.set(id, kept)
     return kept
   }
+  /** The account's SoundCloud: who is connected, and the uploads it was sent, each with its form and its audio. */
+  const soundcloud = { username: null, uploads: new Map(), latest: null }
+  const uploadSummary = (upload) => ({
+    uid: upload.uid,
+    status: upload.status,
+    title: upload.fields.get('title'),
+    description: upload.fields.get('description'),
+    tags: upload.fields.getAll('tags[]'),
+    sharing: upload.fields.get('sharing'),
+    byte_size: upload.byteSize,
+    bytes_received: upload.audio.length,
+    duration: Number(upload.fields.get('duration')),
+    permalink_url: upload.status === 'done' ? `https://soundcloud.com/${soundcloud.username}/${upload.uid}` : null,
+    cover: upload.cover ? (upload.status === 'done' ? 'attached' : 'pending') : 'none',
+    error: null,
+    can_retry: false,
+    username: soundcloud.username,
+  })
   const server = createServer((request, response) => {
-    let body = ''
-    request.on('data', (chunk) => (body += chunk))
-    request.on('end', () => {
+    const chunks = []
+    request.on('data', (chunk) => chunks.push(chunk))
+    request.on('end', async () => {
+      const raw = Buffer.concat(chunks)
+      const body = raw.toString()
       const answer = (status, value) => {
         response.writeHead(status, value === undefined ? {} : { 'Content-Type': 'application/json; charset=utf-8' })
         response.end(value === undefined ? undefined : JSON.stringify(value))
@@ -1838,6 +1858,56 @@ async function standInAccount({ email, password }) {
         if (method === 'DELETE') agentKey = null
         const kept = agentKey ? { source: 'account', hint: `…${agentKey.slice(-4)}` } : { source: null, hint: null }
         return answer(method === 'POST' ? 201 : 200, { available: agentKey !== null, model: 'claude-test', key: kept })
+      }
+      if (url === '/soundcloud/connection') {
+        if (method === 'DELETE') soundcloud.username = null
+        return answer(200, {
+          configured: true,
+          setup: null,
+          redirect_uri: `http://${request.headers.host}/soundcloud/callback`,
+          draft: false,
+          connection: soundcloud.username
+            ? { username: soundcloud.username, permalink_url: `https://soundcloud.com/${soundcloud.username}`, needs_reconnect: false }
+            : null,
+          upload: soundcloud.latest ? uploadSummary(soundcloud.latest) : null,
+        })
+      }
+      if (url === '/soundcloud/uploads' && method === 'POST') {
+        // As Rails reads it: the form a browser would send.
+        const fields = await new Response(raw, { headers: { 'Content-Type': request.headers['content-type'] } }).formData()
+        const cover = fields.get('cover')
+        const upload = {
+          uid: fields.get('uid'),
+          status: 'receiving',
+          fields,
+          byteSize: Number(fields.get('byte_size')),
+          cover: cover ? Buffer.from(await cover.arrayBuffer()) : null,
+          audio: Buffer.alloc(0),
+          slices: [],
+        }
+        soundcloud.uploads.set(upload.uid, upload)
+        soundcloud.latest = upload
+        return answer(201, uploadSummary(upload))
+      }
+      const [, uploadId, audioAt] = /^\/soundcloud\/uploads\/([A-Za-z0-9_-]+)(?:\/audio\?offset=(\d+))?$/.exec(url) ?? []
+      if (uploadId) {
+        const upload = soundcloud.uploads.get(uploadId)
+        if (!upload) return answer(404, { error: 'That upload is not in your account.' })
+        if (method === 'PUT' && audioAt !== undefined) {
+          if (Number(audioAt) !== upload.audio.length) {
+            return answer(409, { error: 'Carry on from where the server is.', bytes_received: upload.audio.length })
+          }
+          upload.slices.push({ type: request.headers['content-type'], bytes: raw.length })
+          upload.audio = Buffer.concat([upload.audio, raw])
+          // The whole piece is in: the job would send it on, and the next look finds it done.
+          if (upload.audio.length === upload.byteSize) upload.status = 'queued'
+          return answer(200, uploadSummary(upload))
+        }
+        if (method === 'GET') {
+          const summary = uploadSummary(upload)
+          if (upload.status === 'queued') upload.status = 'done'
+          return answer(200, summary)
+        }
       }
       if (url === '/arrangements') {
         if (method === 'POST') return answer(201, summary(keep((made += 1), sent, 0)))
@@ -1869,6 +1939,7 @@ async function standInAccount({ email, password }) {
     sessions,
     keys,
     agentKey: () => agentKey,
+    soundcloud,
     saveElsewhere: (id, score) => keep(id, { ...sessions.get(id), score }, sessions.get(id).revision + 1),
     close() {
       server.closeAllConnections()
@@ -2091,13 +2162,14 @@ describe(
       await page.getByTestId('saved-session-open').waitFor({ state: 'detached' })
     })
 
-    it('says where uploading is done, signed in as it is, and opens that site in the person’s browser', async () => {
-      // Signing in here reaches saved sessions and no more: the upload is the site's own.
+    it('sends the person to the site to connect SoundCloud, in their own browser', async () => {
+      // Signed in, the app uploads through the account; SoundCloud sends the person back to a browser, so Connect is the site's.
       await page.getByTestId('soundcloud').click()
       assert.equal(
-        await page.getByTestId('soundcloud-unavailable').textContent(),
-        `Uploading is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there and press Upload. The cover and the text work here.`,
+        await page.getByTestId('soundcloud-connect-elsewhere').textContent(),
+        `No SoundCloud account is connected. Connect one on ${account.host} in a browser: sign in there, open Upload and press Connect. It shows here when you come back.`,
       )
+      assert.equal(await page.getByTestId('soundcloud-connect').count(), 0)
       const link = page.getByTestId('soundcloud-site')
       assert.equal(await link.textContent(), `Open ${account.host}`)
       assert.equal(await link.getAttribute('href'), account.url)
@@ -2114,11 +2186,46 @@ describe(
       }
       // The shell hands the address to the system as the link has it, whatever a browser would make of it.
       assert.deepEqual((await opened()).map((url) => new URL(url).origin), [account.url])
-      // No window of the app's own, and the page is where it was.
+      // No window of the app's own, and the page is where it was. Nothing was asked of SoundCloud's connect.
       assert.equal(app.windows().length, windows)
-      await page.getByTestId('soundcloud-unavailable').waitFor()
+      await page.getByTestId('soundcloud-connect-elsewhere').waitFor()
+      assert.deepEqual(account.asked.filter((asked) => /^POST \/soundcloud\/connection|callback/.test(asked)), [])
+    })
+
+    it('uploads the piece through the account once SoundCloud is connected there', async () => {
+      // Connected in the browser meanwhile: back in the app, the panel reads it.
+      account.soundcloud.username = 'fake-artist'
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await page.getByTestId('soundcloud-account').waitFor()
+      assert.equal(await page.getByTestId('soundcloud-account').textContent(), 'Connected as fake-artist')
+      assert.equal(await page.getByTestId('soundcloud-site').count(), 0)
+
+      // Audio starts with the app; the header's dot says when it is running.
+      await page.getByTestId('audio-started').waitFor()
+      const title = await page.getByTestId('soundcloud-title').inputValue()
+      await page.getByTestId('soundcloud-upload').click()
+      const track = page.getByTestId('soundcloud-track')
+      await track.waitFor({ timeout: 120000 })
+
+      const upload = account.soundcloud.latest
+      assert.equal(await track.getAttribute('href'), `https://soundcloud.com/fake-artist/${upload.uid}`)
+      assert.equal(upload.status, 'done')
+      assert.deepEqual(
+        [upload.fields.get('title'), upload.fields.get('sharing'), upload.fields.get('content_type')],
+        [title, 'private', 'audio/wav'],
+      )
+      assert.ok(upload.fields.getAll('tags[]').length > 1, 'each tag is a field of its own')
+      // The cover is a JPEG, and the audio a WAV, whole: every slice as bytes, in order.
+      assert.deepEqual([...upload.cover.subarray(0, 3)], [0xff, 0xd8, 0xff])
+      assert.equal(upload.audio.subarray(0, 4).toString('latin1'), 'RIFF')
+      assert.equal(upload.audio.length, upload.byteSize)
+      assert.equal(upload.audio.readUInt32LE(4), upload.byteSize - 8)
+      assert.ok(upload.slices.length >= 1)
+      for (const slice of upload.slices) assert.equal(slice.type, 'application/octet-stream')
+      assert.deepEqual(problems, [])
+
       await page.keyboard.press('Escape')
-      await page.getByTestId('soundcloud-unavailable').waitFor({ state: 'detached' })
+      await page.getByTestId('soundcloud-track').waitFor({ state: 'detached' })
     })
 
     it('is still signed in when the app is started again', async () => {
