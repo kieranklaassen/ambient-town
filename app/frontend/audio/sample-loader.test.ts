@@ -779,6 +779,38 @@ describe('SampleLoader', () => {
       expect((run.mock.calls[1][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(moved)
     })
 
+    it('renders a predicted sound again when the key moved while it waited for a moment to be taken in', async () => {
+      const { loader, engine, run, host, recipe, made, state } = setup()
+      const first: MadeSound = {
+        ...recipe(GENERATED, null),
+        generated: { seed: 1, kind: 'pad', degree: 0, key: { root: 0, mode: 'major' }, chord: 'C', pitched: true },
+      }
+      made.set(GENERATED, first)
+      let spare: () => void = () => {}
+      state.spare = () => new Promise<void>((resolve) => (spare = resolve))
+      loader.preload(GENERATED, madeSoundUrl(GENERATED), 'near')
+      await settle()
+      // Rendered, and not in the engine yet: whoever follows the key changes its recipe and renders nothing.
+      expect(run).toHaveBeenCalledTimes(1)
+      expect(engine.sample(GENERATED)).toBeUndefined()
+      const moved: MadeSound = { ...first, name: 'Made in D', notes: [{ atSec: 0, durSec: 1, note: 62 }] }
+      made.set(GENERATED, moved)
+      spare()
+      await settle()
+      expect(run).toHaveBeenCalledTimes(2)
+      expect((run.mock.calls[1][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(moved)
+      expect(engine.adoptSample).toHaveBeenCalledTimes(1)
+
+      // A factory sound too: it is taken in where the key is now, and says so.
+      loader.preload(pad.id, pad.url, 'near')
+      await settle()
+      state.shift = 4
+      spare()
+      await settle()
+      expect(run.mock.calls[3][0]).toEqual({ kind: 'sound', soundId: pad.sound.id, transpose: 4 })
+      expect(host.factoryRendered.mock.calls).toEqual([[pad.id, 4]])
+    })
+
     it('leaves a made sound nobody generated as it was asked for', async () => {
       const { loader, run, recipe, made } = setup()
       const first = recipe(BY_HAND, null)

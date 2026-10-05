@@ -396,10 +396,11 @@ export class SampleLoader {
     const takeId = takeSampleIdFromUrl(url)
     let audio: PlanarAudio | null = null
     let encoded: ArrayBuffer | null = null
+    const raiseRender = (urgency: Urgency) => {
+      if (job) void renders.audio(job, urgency).catch(() => {})
+    }
     if (job) {
-      entry.raise = (urgency) => {
-        if (job) void renders.audio(job, urgency).catch(() => {})
-      }
+      entry.raise = raiseRender
       audio = await renders.audio(job, entry.urgency)
       // The key moved on while it rendered: it is rendered again where the key is now.
       for (let now = jobNow(); now && !sameRender(now, job); now = jobNow()) {
@@ -437,6 +438,14 @@ export class SampleLoader {
         }),
       ])
       entry.hurry = null
+      // The key may have moved on while it waited as well, and whoever follows the key swaps only what the
+      // engine has by then: it is rendered again where the key is now, as above.
+      for (let now = jobNow(); job && now && !sameRender(now, job); now = jobNow()) {
+        job = now
+        entry.raise = raiseRender
+        audio = await renders.audio(job, entry.urgency)
+        entry.raise = () => {}
+      }
     }
     if (this.host.engine() !== engine) return null
     // It went, or was written again, while it was rendered or fetched: the page has let go of it by now.
