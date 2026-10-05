@@ -198,7 +198,7 @@ import ShortcutOverlay from './shortcut-overlay'
 import { railsSoundcloudServer } from './soundcloud/server'
 import SoundcloudPanel, { ExportUpload, SoundcloudNote } from './soundcloud/soundcloud-panel'
 import { useSoundcloud } from './soundcloud/use-soundcloud'
-import { channelChoice, hostsPlugin, type KeptChain } from './channel-merge'
+import { afterPluginState, channelChoice, type KeptChain } from './channel-merge'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
@@ -2831,9 +2831,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * arrangement holds of it, so what a hosted plug-in in it holds besides its knobs is read in first.
    */
   function withPluginState(sampleIds: number[], edit: () => void) {
-    const engine = engineRef.current
-    if (engine && hostsPlugin(arrangement.score, ...sampleIds)) void engine.capturePluginState().then(edit, edit)
-    else edit()
+    afterPluginState(arrangement, engineRef.current, sampleIds, edit)
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
