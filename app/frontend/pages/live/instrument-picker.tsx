@@ -34,6 +34,7 @@ import {
   useRowInView,
 } from './picker'
 import { usePickPrefs } from './use-pick-prefs'
+import { useSwitchedOff } from './use-station-notes'
 import { warmTarget } from './warm-intent'
 
 // What the keys play, in one block at the head of the Keys chain: the
@@ -246,6 +247,8 @@ interface InstrumentBlockProps {
  * instrument to change, so the names are there and the cells are off.
  */
 export default function InstrumentBlock(props: InstrumentBlockProps) {
+  // On a remote there is no instrument here to change: it is chosen on the main station.
+  const chainOff = useSwitchedOff('chain')
   return props.device ? (
     <LoadedBlock {...props} device={props.device} />
   ) : (
@@ -254,7 +257,10 @@ export default function InstrumentBlock(props: InstrumentBlockProps) {
       preset="No preset"
       position=""
       disabled
-      offInfo="Sound is off, so there is no instrument to change yet. Sound turns on with your first click on the page."
+      offInfo={
+        chainOff?.info ??
+        'Sound is off, so there is no instrument to change yet. Sound turns on with your first click on the page.'
+      }
     />
   )
 }

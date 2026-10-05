@@ -14,6 +14,7 @@ import { formatMs, type ContextLatency } from '@/audio/latency'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
 import { linkEntryInfo } from './live-input-settings'
 import type { InputDevice } from './use-live-input'
+import { useSwitchedOff } from './use-station-notes'
 
 /** The audio devices and the buffer, as the settings panel shows and changes them. */
 export interface AudioSettings {
@@ -170,6 +171,8 @@ const LABEL_CELL = 'flex w-[30px] shrink-0 items-center border-r border-al-borde
  * this browser; none is part of a piece.
  */
 export default function AudioRows({ audio }: { audio: AudioSettings }) {
+  // On a remote the rows are switched off: the audio is the main station's, and the line under them says so.
+  const off = useSwitchedOff('audio')
   const { output, input } = audio
   const outputValue = output.deviceId ?? SYSTEM
   const outputListed = output.devices.some((device) => device.id === output.deviceId)
@@ -227,7 +230,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
         <select
           aria-label="Output device"
           value={outputValue}
-          disabled={!output.supported}
+          disabled={!output.supported || off !== null}
           onChange={(event) => output.onDeviceChange(event.target.value === SYSTEM ? null : event.target.value)}
           className="al-field min-w-0 flex-1"
           data-testid="audio-output-select"
@@ -253,6 +256,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
         <select
           aria-label="Input device"
           value={inputValue}
+          disabled={off !== null}
           onChange={(event) => input.onDeviceChange(event.target.value === SYSTEM ? null : event.target.value)}
           className="al-field min-w-0 flex-1"
           data-testid="audio-input-select"
@@ -288,6 +292,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
             type="button"
             role="radio"
             aria-checked={audio.buffer === buffer}
+            disabled={off !== null}
             onClick={() => audio.onBufferChange(buffer)}
             className={`al-cell w-[30px] px-0 last:border-r-0 ${audio.buffer === buffer ? 'al-cell--on' : ''}`}
             data-testid={`audio-buffer-${buffer}`}
@@ -302,11 +307,13 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
         role="status"
         data-testid="audio-status"
         {...infoProps(
-          'Running at',
-          'What the output is running at now: its sample rate, the buffer the device gave, and how long sound takes from the app to the device, as the browser reports it. The Mic tab adds the input and the measured round trip.',
+          off ? off.heading : 'Running at',
+          off
+            ? off.info
+            : 'What the output is running at now: its sample rate, the buffer the device gave, and how long sound takes from the app to the device, as the browser reports it. The Mic tab adds the input and the measured round trip.',
         )}
       >
-        {audioStatusLine(audio.latency)}
+        {off ? off.text : audioStatusLine(audio.latency)}
       </p>
       {notes.map((note) => (
         <p

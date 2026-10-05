@@ -21,6 +21,7 @@ import {
   type StripToolId,
 } from '@/audio/strip-tools'
 import { useHeldReading } from './signal-flow'
+import { useSwitchedOff } from './use-station-notes'
 
 /** The reading that fills a cell's bar: this many dB taken off, and anything past it. */
 export const TOOL_BAR_DB = 12
@@ -90,6 +91,8 @@ function LiveCells(props: CellsProps & { live: LiveEngine; target: EffectHost })
 
 function Cells({ live, channel, sampleId, kind = null, name, id, devices }: CellsProps & { devices: readonly Device[] }) {
   const tools = stripToolsFor(channel)
+  // On a remote the cells wait for no audio: the mix is the main station's.
+  const mixOff = useSwitchedOff('mixer')
   // A tool being added: its device is on its way into the chain.
   const [adding, setAdding] = useState<readonly string[]>([])
   const set = (tool: StripTool, on: boolean) => {
@@ -129,7 +132,7 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
               infoText(
                 TOOL_INFO[tool.id],
                 `Not on this channel yet. Adds it after the other effects of the channel, starting from its ${stripToolPreset(tool.id, channel, kind)} preset, and switches it on.`,
-                !live && 'Works once audio has started.',
+                !live && (mixOff?.info ?? 'Works once audio has started.'),
               ),
             )}
           >

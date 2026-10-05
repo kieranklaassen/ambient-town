@@ -33,6 +33,7 @@ import { palettePlaces, type PaletteAsk } from './palette'
 import { usePaletteCommands } from './use-palette-commands'
 import { usePassingLine } from './use-passing-line'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
+import { findRoute, keymapRoute } from '@/agent/station-routes'
 import { isArrangementScore } from '@/audio/arrangement-score'
 import { clampFadeSec } from '@/audio/bounce'
 import { clampFadeInSec } from '@/audio/fade-in'
@@ -256,7 +257,9 @@ import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { SeedControl } from './seed-control'
 import StatusBar from './status-bar'
 import { StartNote } from './start-note'
-import { PASSING_NOTE, remoteDot } from './station-words'
+import StationCell, { StationMark } from './station-cell'
+import StationOffer, { StationNoteLine, SwitchedOffLine } from './station-offer'
+import { remoteDot } from './station-words'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
@@ -284,6 +287,7 @@ import { useOpeningStart } from './use-opening-start'
 import { useStartPlugins } from './use-start-plugins'
 import { useSavedSessions } from './use-saved-sessions'
 import { desktopLine, pageLine, useStation, useStationSwitches, type LineOpener } from './use-station'
+import { SwitchedOffContext, useStationNotes, useSwitchedOff } from './use-station-notes'
 import { createValueStore, useValue } from './value-store'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { macAppDownload, type DesktopApp } from './mac-app-link'
@@ -354,18 +358,20 @@ const HAND_ANSWERS: SketchBlank = {
 const OUTPUT_LEVEL_INFO =
   'The peak level of the master output: everything you hear, after the master fader. It stays empty until the audio has started.'
 
-/** Master peak off the provided engine; an empty bar until audio has started. */
+/** Master peak off the provided engine; an empty bar until audio has started, and on a remote, which has none. */
 function OutputMeter({ live }: { live: boolean }) {
+  const off = useSwitchedOff('meters')
+  const info = off ? off.info : OUTPUT_LEVEL_INFO
   const shared = {
     orientation: 'horizontal',
     bars: ['peak'],
     showReadout: false,
     label: 'Output level',
-    info: OUTPUT_LEVEL_INFO,
+    info,
     'data-testid': 'output-meter',
   } as const
   return (
-    <div className="al-topbar__meter w-20 px-1.5" {...infoProps('Output level', OUTPUT_LEVEL_INFO)}>
+    <div className="al-topbar__meter w-20 px-1.5" title={off?.text} {...infoProps('Output level', info)}>
       {live ? <Meter {...shared} /> : <Meter {...shared} reading={SILENT_READING} />}
     </div>
   )
@@ -1814,6 +1820,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       else lookAtDesktopAccount()
     },
   })
+  // What the page shows of its station: the note that holds, the cell, and what is switched off on a remote.
+  const stationNotes = useStationNotes({ station: pageStation, passing: stationSay })
   // The main station this one is with, by name, while it is another's remote; and how that station's audio stands.
   const mainStation = pageStation.snapshot?.main
   const mainStationName = mainStation && !mainStation.self ? mainStation.name : null
@@ -1821,7 +1829,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /** What the status square says: of this page's engine, or on a station with none, where what is pressed is heard. */
   const audioDot =
     audioStatus === 'remote'
-      ? remoteDot(mainStationName, mainStationAudio?.status ?? null)
+      ? // A browser remembered as a remote has no audio while it still looks for a main station.
+        remoteDot(mainStationName, mainStationAudio?.status ?? null, (pageStation.snapshot?.role ?? 'looking') === 'looking')
       : { label: AUDIO_STATUS_TITLES[audioStatus], info: AUDIO_STATUS_INFO[audioStatus] }
 
   // Keep: what the keys just played, cut out of a buffer that is always
@@ -2667,6 +2676,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The desktop app's File menu, and a file handed to the app, do what the cells and keys do.
   const fileRequestRef = useRef<(request: DesktopFileRequest) => void>(() => {})
   fileRequestRef.current = (request) => {
+    // On a remote the session's items say the session controls' line, as their keys do, and do nothing.
+    const account = request.action === 'sign-in' || request.action === 'sign-out'
+    if (!account && stationNotes.refused(keymapRoute('session.save'))) return
     switch (request.action) {
       case 'new':
         return setSessionPanel('new')
@@ -2876,6 +2888,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   function handleShortcut(action: ShortcutAction) {
+    // On a remote a key that is switched off there says its line and does nothing.
+    if (stationNotes.refused(keymapRoute(action, selected !== null || selectedMarker !== null))) return
     if (isChordPick(action)) {
       chords.tools.onSwap(chordPickDegree(action))
       return
@@ -3173,6 +3187,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     loopEnabled,
     strokeSelected: selected !== null,
     agentBusy: agent.window.busy,
+    // Control mode and Play here, where the page has a station; and what Find's own commands do on a remote.
+    onStation: pageStation.station ? stationNotes.choose : undefined,
+    refused: (id) => stationNotes.refused(findRoute(id)),
   })
 
   // A sample being dragged out of the browser: the field draws it as the stroke it will be.
@@ -3551,6 +3568,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return
       }
     }
+    // What is left makes a new sound, which a remote does not: it says so, over the bar in focus mode.
+    const refused = stationNotes.sketchRefused(focus.on)
+    if (refused !== null) return focus.on ? sayOfHand(refused) : stationSay.say(refused)
     sketchFill.ask(id, words)
   }
 
@@ -4036,26 +4056,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         }}
         onDismiss={linkOffers.dismiss}
       />
-      {pageStation.note && (
-        <p
-          className="truncate px-1.5 text-[10px] text-al-muted"
-          role="status"
-          data-testid="station-note"
-          {...infoProps(pageStation.note.heading, pageStation.note.info)}
-        >
-          {pageStation.note.text}
-        </p>
-      )}
-      {stationSay.line && (
-        <p
-          className="truncate px-1.5 text-[10px] text-al-muted"
-          role="status"
-          data-testid="station-passing"
-          {...infoProps(PASSING_NOTE.heading, PASSING_NOTE.info)}
-        >
-          {stationSay.line}
-        </p>
-      )}
+      {/* The offer, and the one station note that holds: a line that passes, or the lasting one (`useStationNotes`). */}
+      <StationOffer station={stationNotes} overField={layout.focus || layout.menuBar} />
+      <StationNoteLine station={stationNotes} />
       {tapNote && (
         <p
           className="truncate px-1.5 text-[10px] text-al-muted"
@@ -4438,6 +4441,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null}>
       {/* The presets saved from single effects, for every place that lists an effect's presets. */}
       <SavedEffectPresetsProvider made={made}>
+      {/* Set on a remote: every pane and control that is switched off there says so from it. */}
+      <SwitchedOffContext value={stationNotes.off}>
       <main
         ref={shellRef}
         className={`workstation-shell lm-dense sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
@@ -4536,6 +4541,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             menu={!hosted}
             serverName={desktopAccount.serverName}
             onSaveToAccount={saveSessionToAccount}
+            remote={stationNotes.session}
           />
           {layout.statusRows === 0 && historyCells}
           <Transport
@@ -4645,6 +4651,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           >
             Agent
           </button>
+          {/* There when more than one station is open or this one does not play: what this station is, and the list. */}
+          <StationCell station={stationNotes} />
           {/* The Rails app's own cell: the desktop app signs in under File, since its top bar has no room for one. */}
           {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
           {/* Where there is no status bar to hold it: a small screen, and focus mode, where its key still opens the panel. */}
@@ -4682,8 +4690,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           samples={samples}
           factorySamples={factoryItems}
           madeSamples={madeSamples}
-          generate={generate.controls}
-          make={makeRow}
+          // On a remote no sound is made here: the row's place says where one is.
+          generate={stationNotes.off ? undefined : generate.controls}
+          make={stationNotes.off ? <SwitchedOffLine what="sounds" /> : makeRow}
           makeReady={make.unavailable === null}
           madeInUse={madeInUse}
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
@@ -4710,7 +4719,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               made={madeLibrary.presets}
               onDelete={(preset) => made.removePatch(preset.id)}
               reveal={madeInWords?.kind === 'instrument' ? String(madeInWords.id) : null}
-              make={makeRow}
+              make={stationNotes.off ? <SwitchedOffLine what="chain" /> : makeRow}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />
@@ -4730,7 +4739,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               made={madeLibrary.chains}
               onDelete={(chain) => made.removePatch(chain.id)}
               reveal={madeInWords?.kind === 'effect' ? String(madeInWords.id) : null}
-              make={makeRow}
+              make={stationNotes.off ? <SwitchedOffLine what="chain" /> : makeRow}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />
@@ -4827,7 +4836,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           </>
         )}
         <Timeline
-          className={`sg-col-1 ${layout.agentCols > 0 ? 'sg-span-1' : 'sg-span-edge'} sg-row-1 sg-rows-1`}
+          // In focus mode the mark on its corner is placed against the pane.
+          className={`sg-col-1 ${layout.agentCols > 0 ? 'sg-span-1' : 'sg-span-edge'} sg-row-1 sg-rows-1${layout.focus ? ' relative' : ''}`}
           style={paneVars({
             col: layout.timelineCol,
             // Up to the agent pane while it is docked; to the shell's edge otherwise.
@@ -4937,6 +4947,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 onScatter={() => void scatterTheHand()}
                 onNew={() => void newHandSound()}
                 making={makingHandSound}
+                onSay={sayOfHand}
                 tool={tool}
                 onToolChange={setTool}
                 canUndo={canUndo}
@@ -4954,7 +4965,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           sketches={sketchFill.open}
           onSketchDraw={(drawn) => void sketches.add(drawn)}
           onSketchAsk={askSketch}
-          sketchBlank={layout.focus ? HAND_ANSWERS : null}
+          sketchBlank={layout.focus ? stationNotes.sketchBlank(HAND_ANSWERS) : null}
           onSketchDrop={(id) => sketchFill.drop([id])}
           onSketchStop={stopSketch}
           sketchHeld={sketchFill.held}
@@ -4994,8 +5005,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             },
           }}
           toolbar={
-            // In focus mode the field has no tool row: the bar under it holds the tools it needs.
-            layout.focus ? undefined : (
+            // In focus mode the field has no tool row: the bar under it holds the tools it needs. What stands
+            // here then is the mark on the field's corner, which opens the station list while the top bar is away.
+            layout.focus ? <StationMark station={stationNotes} /> : (
             <PaintToolbar
               tool={tool}
               onToolChange={setTool}
@@ -5278,6 +5290,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         )}
         <Grit scheme={scheme} />
       </main>
+      </SwitchedOffContext>
       </SavedEffectPresetsProvider>
     </LiveMixProvider>
   )

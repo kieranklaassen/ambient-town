@@ -49,6 +49,7 @@ import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/
 import type { DeviceChannel } from './device-strip'
 import { SILENT_READING, useHeldReading } from './signal-flow'
 import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
+import { useSwitchedOff } from './use-station-notes'
 
 /** One brush in the mix: the sample, its colour, and the track its strokes play through. */
 export interface MixChannel {
@@ -292,16 +293,20 @@ function Strip({
   info,
 }: StripProps) {
   const side = useContext(SideContext)
+  // On a remote nothing here waits for audio: the mix, its meters and the chains are the main station's.
+  const mixOff = useSwitchedOff('mixer')
+  const metersOff = useSwitchedOff('meters')
+  const chainOff = useSwitchedOff('chain')
   const testId = `mixer-strip-${id}`
   const stop = maxLevel === undefined ? 1 : position(levelToFaderDb(maxLevel))
   const meterProps = {
     bars,
     showReadout: false,
     label: `${name} level`,
-    info: info.meter,
+    info: infoText(info.meter, metersOff?.info),
     'data-testid': `${testId}-meter`,
   } as const
-  const waiting = disabled && NEEDS_AUDIO
+  const waiting = disabled && (mixOff?.info ?? NEEDS_AUDIO)
   const panRow = pan && (
     <div className="al-strip__row al-strip__pan" {...infoProps(`${name} pan`, STRIP_INFO.pan)}>
       <span aria-hidden="true">Pan</span>
@@ -535,7 +540,10 @@ function Strip({
         {...infoProps(
           'Chain',
           disabled
-            ? 'The door into the chain of this channel: where its sound starts, each effect, and where it goes, from left to right. Its effects are counted once audio has started.'
+            ? infoText(
+                'The door into the chain of this channel: where its sound starts, each effect, and where it goes, from left to right.',
+                chainOff?.info ?? 'Its effects are counted once audio has started.',
+              )
             : infoText(
                 effects > 0
                   ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through, and the squares before it are the colours of their plates, in order; a plain one is an effect with no look of its own. Mix, in the first row there, comes back here.'
@@ -811,6 +819,8 @@ export default function MixView({
   onOpenChain,
   side,
 }: MixViewProps) {
+  // On a remote the gap says where the mix is worked.
+  const mixOff = useSwitchedOff('mixer')
   const keysStrip = (s: UseStripResult | null) => (
     <Strip
       id="keys"
@@ -1003,14 +1013,22 @@ export default function MixView({
       <div
         className="al-mix__gap"
         data-testid="mixer-gap"
-        {...(channels.length === 0
-          ? infoProps(
-              'No sounds yet',
-              'Nothing is painted on the field. The first stroke of a sound gives that sound a strip here, to the left of the keys.',
-            )
-          : {})}
+        {...(mixOff
+          ? infoProps(mixOff.heading, mixOff.info)
+          : channels.length === 0
+            ? infoProps(
+                'No sounds yet',
+                'Nothing is painted on the field. The first stroke of a sound gives that sound a strip here, to the left of the keys.',
+              )
+            : {})}
       >
-        {channels.length === 0 && <span className="truncate">Each sound you paint adds a strip</span>}
+        {mixOff ? (
+          <span className="truncate" title={mixOff.text} data-testid="mixer-off">
+            {mixOff.text}
+          </span>
+        ) : (
+          channels.length === 0 && <span className="truncate">Each sound you paint adds a strip</span>
+        )}
       </div>
       {live ? <MasterEffects master={live.engine.master}>{masterStrip}</MasterEffects> : masterStrip(0)}
     </div>

@@ -21,6 +21,7 @@ import {
 import { useValue, type ReadableValue } from './value-store'
 import type { RecordFault, RecordingState } from './use-live-recording'
 import type { TapeHold } from './use-tape'
+import { useSwitchedOff } from './use-station-notes'
 
 export type TransportState = 'stopped' | 'playing' | 'paused'
 
@@ -308,6 +309,8 @@ export default function Transport({
   link,
   onLinkToggle,
 }: TransportProps) {
+  // On a remote Record waits for no audio engine: a recording is made on the main station.
+  const recordOff = useSwitchedOff('recording')
   const playing = transport === 'playing'
   const takingPlace = recording === 'recording' || recording === 'finishing'
   const recordRef = useRef<HTMLButtonElement>(null)
@@ -423,13 +426,14 @@ export default function Transport({
           data-lead=""
           data-recording={recording}
           data-refused={refused ? '' : undefined}
-          title={refused ? `${recordHeading}: ${recordError}` : RECORD_TITLES[recording]}
+          title={recordOff ? recordOff.text : refused ? `${recordHeading}: ${recordError}` : RECORD_TITLES[recording]}
           {...infoProps(
             'Record',
             infoText(
               recordEnabled
                 ? RECORD_INFO[recording]
-                : 'Waits for the audio engine: until it runs there is nothing to record with. After that it records the live input onto the field.',
+                : (recordOff?.info ??
+                    'Waits for the audio engine: until it runs there is nothing to record with. After that it records the live input onto the field.'),
               refused && `${cutShort ? 'The last take was cut short.' : 'The last press did not record.'} ${recordError}`,
               recordEnabled && (recording === 'idle' || recording === 'recording') && keyLine('transport.record'),
             ),
@@ -790,6 +794,8 @@ export function ZoomCells({
  */
 function KeepButton({ keep: shown, enabled, onKeep }: { keep: KeepShown; enabled: boolean; onKeep?: () => void }) {
   const keep: KeepStatus = { state: shown.state, source: shown.source, heldSec: useValue(shown.heldSec) }
+  // On a remote there is nothing to keep here: what was played was played on the main station.
+  const keepOff = useSwitchedOff('keep')
   return (
     <button
       type="button"
@@ -803,8 +809,8 @@ function KeepButton({ keep: shown, enabled, onKeep }: { keep: KeepShown; enabled
       data-lead=""
       data-keep={keep.state}
       data-held={keep.heldSec > 0}
-      title={keepTitle(keep)}
-      {...infoProps('Keep', keepInfo(keep, enabled))}
+      title={keepOff ? keepOff.text : keepTitle(keep)}
+      {...infoProps('Keep', keepOff ? keepOff.info : keepInfo(keep, enabled))}
     >
       {/* Corners round a dot: what just sounded, taken hold of. */}
       <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">

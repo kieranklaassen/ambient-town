@@ -44,6 +44,7 @@ import {
   stationRow,
   switchedOffInfo,
   switchedOffLine,
+  switchedOffNote,
   takeBackRefusedLine,
   type OlderBuild,
   type StationNote,
@@ -314,6 +315,14 @@ describe('a note that stays while its condition holds', () => {
       expect(followerNote('waiting', MAIN)?.text).toBe('Taking the piece from Mac app. It shows in a moment.')
     })
 
+    it('says the piece that is here stays on the field until the main station\'s arrives, and is put aside then', () => {
+      const info = followerNote('waiting', MAIN)?.info ?? ''
+      expect(info).toContain('stays on the field until')
+      expect(info).toContain('comes back with Play here')
+      // The note shows while this station's own piece is still the one on the field.
+      expect(info).not.toContain('The piece that was on this station is put aside')
+    })
+
     it('says to reload when the piece differs or following has stopped', () => {
       expect(followerNote('differs', MAIN)?.text).toBe('The piece here may differ from the one on Mac app. Reload this page.')
       expect(followerNote('stopped', MAIN)?.text).toBe('This station stopped following Mac app. Reload this page.')
@@ -457,6 +466,14 @@ describe('the audio of the main station, as a remote shows it', () => {
     expect(remoteDot(MAIN, 'held').info).toContain(mainAudioNote('held', MAIN).text)
     expect(remoteDot(MAIN).info).toContain(MAIN)
   })
+
+  it('reads the status dot of a browser remembered as a remote as still looking, before it is in control mode', () => {
+    const dot = remoteDot(null, null, true)
+    expect(dot.label).toBe('Silent while it looks for a main station')
+    expect(dot.info).toContain('remembered as a remote')
+    expect(dot.info).not.toContain('is in control mode')
+    expect(dot.heading).toBe(remoteDot(MAIN).heading)
+  })
 })
 
 describe('what is switched off on a remote', () => {
@@ -509,6 +526,16 @@ describe('what is switched off on a remote', () => {
   it('has a line of its own for each', () => {
     expect(new Set(EVERY.map((what) => switchedOffLine(what, MAIN))).size).toBe(EVERY.length)
     expect(new Set(EVERY.map((what) => switchedOffInfo(what, MAIN))).size).toBe(EVERY.length)
+  })
+
+  it('hands a pane its line and its info text as one note', () => {
+    for (const what of EVERY) {
+      expect(switchedOffNote(what, MAIN), what).toEqual({
+        text: switchedOffLine(what, MAIN),
+        heading: 'Switched off',
+        info: switchedOffInfo(what, MAIN),
+      })
+    }
   })
 
   it('shows the main station\'s session in the name cell, switched off with the sessions\' line', () => {
@@ -583,9 +610,11 @@ describe('every sentence', () => {
       add(`remoteDot ${status} info`, remoteDot(main, status).info)
     }
     add('remoteDot', remoteDot(main).info)
+    add('remoteDot looking', remoteDot(main, null, true).info)
     for (const what of [...REASONS, ...OFF_BESIDES] as SwitchedOff[]) {
       add(`switchedOffLine ${what}`, switchedOffLine(what, main), { bar: true, sessions: what === 'session' })
       add(`switchedOffInfo ${what}`, switchedOffInfo(what, main), { sessions: what === 'session' })
+      add(`switchedOffNote ${what} heading`, switchedOffNote(what, main).heading)
     }
     add('remoteSessionCell', remoteSessionCell(main, { name: 'Rain', unsaved: true }).info, { sessions: true })
     add('remoteSessionCell none', remoteSessionCell(main, null).info, { sessions: true })

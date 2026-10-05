@@ -7,6 +7,7 @@ import { VIBES } from '@/audio/vibes'
 import type { ShortcutAction } from './keymap'
 import { shortcutCommands, type PaletteCommand, type TypedAnswer } from './palette'
 import { SCHEMES, type Scheme } from './scheme-switch'
+import { STATION_COMMANDS } from './station-words'
 import { AGE_ROWS, type AgeRows } from './stroke-age'
 import { MAX_STROKE_ROWS } from './timeline-model'
 
@@ -39,6 +40,19 @@ export interface PaletteActions {
   strokeSelected: boolean
   /** The agent is at work: there is something to stop. */
   agentBusy: boolean
+  /**
+   * Control mode or Play here for this station: Find's two commands for the
+   * switch of the station list. Left out where the page has no station, and
+   * the two are then not listed.
+   */
+  onStation?: (choice: 'control' | 'play') => void
+  /**
+   * Asked before one of Find's own commands runs, with the command's id:
+   * true when the page has said why it does nothing instead, as it does on a
+   * remote for a command that is switched off there. A shortcut's command is
+   * asked about where its key is (`onShortcut`).
+   */
+  refused?: (id: string) => boolean
 }
 
 /** The shortcuts that do nothing without a stroke selected. */
@@ -98,6 +112,7 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   const latest = useRef(actions)
   latest.current = actions
   const { loopEnabled, strokeSelected, agentBusy, bpm } = actions
+  const stations = actions.onStation !== undefined
 
   return useMemo(() => {
     const now = () => latest.current
@@ -231,6 +246,22 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         run: () => now().onStripView('chain'),
       },
     ]
-    return [...shortcuts, ...settings]
-  }, [loopEnabled, strokeSelected, agentBusy, bpm])
+    // No key for either: Live has none for this.
+    const station: PaletteCommand[] = stations
+      ? (['control', 'play'] as const).map((choice) => ({
+          id: `station.${choice}`,
+          title: STATION_COMMANDS[choice].title,
+          group: STATION_COMMANDS.group,
+          words: STATION_COMMANDS[choice].words,
+          run: () => now().onStation?.(choice),
+        }))
+      : []
+    const own = [...settings, ...station].map((command) => ({
+      ...command,
+      run: () => {
+        if (!now().refused?.(command.id)) command.run()
+      },
+    }))
+    return [...shortcuts, ...own]
+  }, [loopEnabled, strokeSelected, agentBusy, bpm, stations])
 }

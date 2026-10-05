@@ -338,7 +338,7 @@ const FOLLOWER_NOTES: Readonly<Record<FollowerState, ((main: string | null, kind
   waiting: (main) => ({
     text: `Taking the piece from ${mainIn(main)}. It shows in a moment.`,
     heading: 'Taking the piece',
-    info: `This station has asked ${mainIn(main)} for its piece and waits for it. The field shows it as soon as it is here. The piece that was on this station is put aside, and comes back with Play here.`,
+    info: `This station has asked ${mainIn(main)} for its piece and waits for it. The piece that is here stays on the field until that one arrives. It is put aside then, and comes back with Play here.`,
   }),
   following: null,
   differs: (main, kind) => ({
@@ -539,11 +539,20 @@ export function mainAudioNote(status: AudioStatus, main: string | null, error: s
 }
 
 /**
- * The audio status dot on a remote, whose own status is `remote`: what it
- * says when pointed at, and the info view's text, which adds how the main
- * station's audio stands once that is known.
+ * The audio status dot on a station with no audio of its own, whose status
+ * is `remote`: what it says when pointed at, and the info view's text, which
+ * adds how the main station's audio stands once that is known. `looking` is
+ * the moment before: a browser remembered as a remote starts no audio until
+ * it knows whether a main station is open, and is in control mode only then.
  */
-export function remoteDot(main: string | null, audio: AudioStatus | null = null): Described & { label: string } {
+export function remoteDot(main: string | null, audio: AudioStatus | null = null, looking = false): Described & { label: string } {
+  if (looking) {
+    return {
+      label: 'Silent while it looks for a main station',
+      heading: 'Audio',
+      info: 'This browser is remembered as a remote, so this station starts no audio until it has looked for a main station. With one open it goes into control mode. With none it starts its own audio in a moment, and plays here.',
+    }
+  }
   const there = audio ? ` ${mainAudioNote(audio, main).text}` : ''
   return {
     label: `Silent here, heard on ${mainIn(main)}`,
@@ -626,6 +635,14 @@ export function switchedOffLine(what: SwitchedOff, main: string | null): string 
 /** What the info view says of the same pane or control: why it is switched off, where it is worked, and the way back. */
 export function switchedOffInfo(what: SwitchedOff, main: string | null): string {
   return OFF_INFO[what](main)
+}
+
+/**
+ * Both as a pane is handed them: the line it shows where it says it is
+ * switched off, and the info view's text for it.
+ */
+export function switchedOffNote(what: SwitchedOff, main: string | null): StationNote {
+  return { text: switchedOffLine(what, main), heading: 'Switched off', info: switchedOffInfo(what, main) }
 }
 
 /**

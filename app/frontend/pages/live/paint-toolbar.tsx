@@ -54,6 +54,7 @@ import {
   STROKE_GAIN_MIN_DB,
   type SampleRegion,
 } from "./timeline-model";
+import { useSwitchedOff } from "./use-station-notes";
 
 interface PaintToolbarProps {
   tool: PaintTool;
@@ -406,6 +407,8 @@ interface VaryFieldProps {
 
 /** How much of one kind of difference a new stroke has from its sound, in percent. */
 function VaryField({ kind, amount, onChange }: VaryFieldProps) {
+  // On a remote Vary is switched off: a stroke laid there takes the plain sound.
+  const off = useSwitchedOff("vary");
   // What is being typed, so neither clearing the field to type a new number nor a figure between two steps is
   // rewritten under the caret.
   const [draft, setDraft] = useState<string | null>(null);
@@ -419,16 +422,22 @@ function VaryField({ kind, amount, onChange }: VaryFieldProps) {
   return (
     <label
       className="flex shrink-0 items-center pl-1 text-al-muted"
-      title={`Vary ${label.toLowerCase()}, in percent: how far each new stroke of a factory sound is from the sound as listed`}
+      title={
+        off
+          ? off.text
+          : `Vary ${label.toLowerCase()}, in percent: how far each new stroke of a factory sound is from the sound as listed`
+      }
       {...infoProps(
         `Vary: ${label}`,
-        infoText(
-          `In percent. ${says}`,
-          "A stroke keeps what it was given, so the piece plays back the same every time. With all four at 0 every stroke plays its sound exactly as it is listed.",
-          "Strokes already on the field stay as they are, and so do the list and its preview. Sounds made here, files and recordings play as they are.",
-          `The arrow keys step by ${VARY_STEP}.`,
-          NUMBER_DRAG_INFO,
-        ),
+        off
+          ? off.info
+          : infoText(
+              `In percent. ${says}`,
+              "A stroke keeps what it was given, so the piece plays back the same every time. With all four at 0 every stroke plays its sound exactly as it is listed.",
+              "Strokes already on the field stay as they are, and so do the list and its preview. Sounds made here, files and recordings play as they are.",
+              `The arrow keys step by ${VARY_STEP}.`,
+              NUMBER_DRAG_INFO,
+            ),
       )}
     >
       <span className="pr-1 whitespace-nowrap">{label}</span>
@@ -439,6 +448,7 @@ function VaryField({ kind, amount, onChange }: VaryFieldProps) {
         step={VARY_STEP}
         data-drag-step={VARY_STEP}
         value={shown}
+        disabled={off !== null}
         onChange={(event) => {
           const percent = event.target.valueAsNumber;
           // A figure within range stays as it is typed: 25 is a 2 first, and the amount is the nearest step
@@ -468,22 +478,27 @@ interface VaryFieldsProps {
 
 /** How far each new stroke of a factory sound is from the sound as listed, kind by kind: at 0 in all it is the sound itself. */
 function VaryFields({ amounts, onChange, line }: VaryFieldsProps) {
+  const off = useSwitchedOff("vary");
   return (
     <div
       role="group"
       aria-label="Vary: how far each new stroke is from its sound"
       className={`flex shrink-0 items-center ${line === "left" ? "border-l" : "border-r"} border-al-border pl-1 text-al-muted`}
+      title={off?.text}
       data-testid="vary-field"
+      data-off={off ? "" : undefined}
     >
       <span
         className="whitespace-nowrap text-al-dim"
         data-testid="vary-label"
         {...infoProps(
           "Vary",
-          infoText(
-            "How far each new stroke of a factory sound is from the sound as listed: its chords, its speed, its pattern and its touch, each in percent. The stroke plays the sound once more, that much differently, and keeps what it was given, so the piece plays back the same every time.",
-            "With all four at 0 every stroke plays its sound exactly as it is listed. Strokes already on the field stay as they are, and so do the list and its preview.",
-          ),
+          off
+            ? off.info
+            : infoText(
+                "How far each new stroke of a factory sound is from the sound as listed: its chords, its speed, its pattern and its touch, each in percent. The stroke plays the sound once more, that much differently, and keeps what it was given, so the piece plays back the same every time.",
+                "With all four at 0 every stroke plays its sound exactly as it is listed. Strokes already on the field stay as they are, and so do the list and its preview.",
+              ),
         )}
       >
         Vary

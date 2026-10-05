@@ -8,6 +8,7 @@ import { HAND_KINDS, type HandPick, type HandSound } from './focus-hand'
 import { keyLine, keysLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 import { PAINT_TOOLS, TOOL_HINTS, type PaintTool } from './paint-tools'
+import { useSwitchedOff } from './use-station-notes'
 
 // Focus mode's one bar: the hand, under the field. Play, then the five
 // sounds there are to draw with and Any, which takes them in turn; Deal,
@@ -49,6 +50,12 @@ interface FocusStripProps {
   onNew: () => void
   /** A new sound is being made: New waits for it. */
   making: boolean
+  /**
+   * Says a line over the field's edge, as `say` shows it. New says through it
+   * why it makes nothing on a remote: the info view is put away in focus
+   * mode, so the bar is where a switched-off cell says so.
+   */
+  onSay?: (line: string) => void
   tool: PaintTool
   onToolChange: (tool: PaintTool) => void
   canUndo: boolean
@@ -128,6 +135,7 @@ export default function FocusStrip({
   onScatter,
   onNew,
   making,
+  onSay,
   tool,
   onToolChange,
   canUndo,
@@ -140,6 +148,8 @@ export default function FocusStrip({
   tab,
   compact = false,
 }: FocusStripProps) {
+  // On a remote New makes nothing: a sound is made where the piece sounds.
+  const newOff = useSwitchedOff('new')
   const pressRef = useRef<Press | null>(null)
   const slotsRef = useRef(slots)
   slotsRef.current = slots
@@ -416,18 +426,28 @@ export default function FocusStrip({
         </button>
         <button
           type="button"
-          onClick={onNew}
+          // Switched off it still takes the press, and says why over the bar.
+          onClick={newOff ? () => onSay?.(newOff.text) : onNew}
           disabled={making}
-          title={making ? 'Making a new sound' : 'New: make a sound nobody has heard, in the place of the one that is the brush'}
-          className="al-cell al-hand__act"
+          aria-disabled={newOff ? true : undefined}
+          title={
+            newOff
+              ? newOff.text
+              : making
+                ? 'Making a new sound'
+                : 'New: make a sound nobody has heard, in the place of the one that is the brush'
+          }
+          className={`al-cell al-hand__act ${newOff ? 'opacity-45' : ''}`}
           data-testid="hand-new"
           data-making={making ? '' : undefined}
           {...infoProps(
             'New',
-            infoText(
-              'Makes a new sound from a fresh seed, in the key of the piece, of the kind of the slot that is the brush (with Any, the one that is next), and puts it in that slot. It is kept with the made sounds, so it is dealt again later like any other.',
-              making && 'One is being made now.',
-            ),
+            newOff
+              ? newOff.info
+              : infoText(
+                  'Makes a new sound from a fresh seed, in the key of the piece, of the kind of the slot that is the brush (with Any, the one that is next), and puts it in that slot. It is kept with the made sounds, so it is dealt again later like any other.',
+                  making && 'One is being made now.',
+                ),
           )}
         >
           {making ? '…' : 'New'}

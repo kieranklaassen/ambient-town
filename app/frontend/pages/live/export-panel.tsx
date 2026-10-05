@@ -42,6 +42,7 @@ import HeaderPanel, { PanelNote } from './header-panel'
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 import { NUMBER_DRAG_INFO } from './number-drag'
+import { useSwitchedOff } from './use-station-notes'
 
 /** Seventeen cells of the grid: a file's whole name fits beside its size and its cells. */
 const PANEL_WIDTH = 340
@@ -303,6 +304,10 @@ export default function ExportPanel({
   comesRound,
   fileActions,
 }: ExportPanelProps) {
+  // On a remote there is nothing to export here: the piece sounds on the main station.
+  const nothing =
+    useSwitchedOff('export')?.info ??
+    'Nothing to export yet. It needs the audio running and something to render: a stroke that is not muted, a held note or the chords playing.'
   const exporting = progress !== null
   const elapsed = useElapsed(exporting ? startedAt : null)
   // The file list, with its Play and Stop, is only there for a finished export on an open panel.
@@ -325,7 +330,7 @@ export default function ExportPanel({
     ? 'An export is running. The bar shows how far it is; the files are saved when it is done. Press to see the panel.'
     : enabled
       ? 'Opens the export panel: a WAV, an MP3 or both, as a one shot with its tail, a loop or a fade-out, over as many passes as you like, coming in at once, on a fade or layer by layer. The last export’s files stay there to play or save again.'
-      : 'Nothing to export yet. It needs the audio running and something to render: a stroke that is not muted, a held note or the chords playing.'
+      : nothing
 
   return (
     <HeaderPanel
@@ -668,7 +673,7 @@ export default function ExportPanel({
               infoText(
                 enabled
                   ? `Renders ${lengthLine(settings)} of the piece through the same mix and effects, with held notes and playing chords, and saves ${kinds.length === 2 ? 'the two files' : 'the file'} to your downloads.`
-                  : 'Nothing to export yet. It needs the audio running and something to render: a stroke that is not muted, a held note or the chords playing.',
+                  : nothing,
                 keyLine('session.export'),
               ),
             )}

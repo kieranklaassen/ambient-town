@@ -26,6 +26,7 @@ import { BarFoldCell } from './shell-cells'
 import { Flow, FlowLegend, Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
 import type { PushHandle } from './use-push'
 import { useRenderCount } from './use-render-count'
+import { SwitchedOffLine } from './station-offer'
 import { DEFAULT_STRIP_VIEW, type StripView } from './workstation-layout'
 
 export type { LiveInputPanelProps }
@@ -613,6 +614,8 @@ export default function DeviceStrip({
               : `The ${shownLabel} channel as a signal chain: it starts on the left, passes each block in turn and ends in Out. The arrows between the blocks say whether notes or audio travel there.`,
           )}
         >
+          {/* On a remote: where instruments and effects are chosen. Nothing on a station that plays. */}
+          <SwitchedOffLine what="chain" className="w-60 shrink-0" />
           {/*
             The note sources are the start of the Keys channel. They stay
             mounted while another channel shows: the computer keys are bound
