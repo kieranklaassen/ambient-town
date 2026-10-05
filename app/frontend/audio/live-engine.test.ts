@@ -62,6 +62,7 @@ import {
 
 import { standInFor } from '@/agent/testing-engine'
 import { tinyAiff } from '@/test/tiny-aiff'
+import { mergeOps, splitOps } from '@/pages/live/channel-merge'
 
 import {
   DEFAULT_MASTER_GAIN,
@@ -3401,6 +3402,132 @@ describe('LiveEngine previews and rendered samples', () => {
     const plain = await live.loadSample(8, new ArrayBuffer(2), read)
     expect(plain.peaks?.min).toHaveLength(512)
     await live.close()
+  })
+})
+
+describe('LiveEngine merged channels', () => {
+  /** Two sounds with a track each, and an echo on the second one's. */
+  async function twoSounds() {
+    const built = await build()
+    const { ctx, live } = built
+    registerRecorded(live, ctx, 'echo', 'delay')
+    await addSound(live, 7, 'Rain')
+    await addSound(live, 9, 'Choir')
+    await live.addEffect('sound', { deviceId: 'echo', params: { tone: 0.2 } }, 9)
+    return built
+  }
+  const merge = (live: LiveEngine, from: number, into: number, keep: 'into' | 'from' = 'into') =>
+    edit(live, { type: 'batch', ops: mergeOps(live.document.score, from, into, keep), label: 'Merge' })
+  const ids = (strip: { inserts: readonly Device[] }) => strip.inserts.map((device) => device.id)
+
+  it('gives the sounds of a merged channel one strip, the bus their tracks feed, and the effects that were kept', async () => {
+    const { live } = await twoSounds()
+    expect(live.channelBuses()).toEqual([])
+    expect(live.channelStrip(9)).toMatchObject({ channel: 9, owner: 'brush-9', pinned: 1, shared: false })
+    expect(live.effectIds('sound', 9)).toEqual(['echo'])
+
+    // The rain goes into the choir: the choir's echo is the one chain there is, and it is kept.
+    await merge(live, 7, 9)
+    const bus = live.channelBus(9)!
+    expect(live.channelBuses()).toEqual([{ sampleId: 9, bus }])
+    expect(live.channelBus(7)).toBeNull()
+    for (const sampleId of [7, 9]) {
+      expect(live.channelStrip(sampleId)).toEqual({ channel: 9, owner: 'channel-9', strip: bus.strip, pinned: 0, shared: true })
+      expect(live.effectHost('sound', sampleId)).toEqual({ host: bus.strip, pinned: 0 })
+      expect(live.effectIds('sound', sampleId)).toEqual(['echo'])
+    }
+    // The bus is named as the document names it, which is how an edit on the strip finds its owner.
+    expect(bus.strip.name).toBe('channel-9')
+    expect(ids(bus.strip)).toEqual(['echo'])
+    // Each sound still has its own track, with its trim and nothing else, feeding the bus.
+    expect(ids(live.brushTrack(7)!.track.strip)).toEqual(['utility'])
+    expect(ids(live.brushTrack(9)!.track.strip)).toEqual(['utility'])
+    expect(bus.members).toEqual([live.brushTrack(7)!.track.strip, live.brushTrack(9)!.track.strip])
+    expect(live.clips.members).toContain(bus.strip)
+  })
+
+  it('puts an effect or a chain given to either sound on the bus', async () => {
+    const { ctx, live } = await twoSounds()
+    registerRecorded(live, ctx, 'hall', 'reverb')
+    await merge(live, 7, 9)
+    expect(await live.addEffect('sound', { deviceId: 'hall', params: {} }, 7)).toBe(true)
+    const group = () => live.document.score.groups.find((each) => each.id === 'channel-9')!
+    expect(group().strip.inserts.map((device) => device.deviceId)).toEqual(['echo', 'hall'])
+    expect(ids(live.channelBus(9)!.strip)).toEqual(['echo', 'hall'])
+
+    expect(await live.loadChain('sound', chain('only-hall', [{ deviceId: 'hall' }]), 7)).toBe(true)
+    expect(group().strip.inserts.map((device) => device.deviceId)).toEqual(['hall'])
+    expect(ids(live.channelBus(9)!.strip)).toEqual(['hall'])
+    expect(ids(live.brushTrack(7)!.track.strip)).toEqual(['utility'])
+  })
+
+  it('follows a merge taken back, done again and split in the graph: the chain is on one strip at a time', async () => {
+    const { live } = await twoSounds()
+    await merge(live, 7, 9)
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.channelBuses()).toEqual([])
+    expect(ids(live.brushTrack(9)!.track.strip)).toEqual(['utility', 'echo'])
+    expect(live.clips.members).toEqual(
+      expect.arrayContaining([live.brushTrack(7)!.track.strip, live.brushTrack(9)!.track.strip]),
+    )
+
+    live.document.redo()
+    await live.whenRendered()
+    expect(ids(live.channelBus(9)!.strip)).toEqual(['echo'])
+    expect(ids(live.brushTrack(9)!.track.strip)).toEqual(['utility'])
+
+    // Split: the bus goes, the choir has its echo on its own track again, with its settings.
+    const split = splitOps(live.document.score, 7)!
+    await edit(live, { type: 'batch', ops: split.ops, label: 'Split' })
+    expect(live.channelBuses()).toEqual([])
+    expect(ids(live.brushTrack(9)!.track.strip)).toEqual(['utility', 'echo'])
+    expect(ids(live.brushTrack(7)!.track.strip)).toEqual(['utility'])
+    const echo = findTrack(live.document.score, 'brush-9')!.strip.inserts[1]
+    expect(echo).toMatchObject({ deviceId: 'echo', params: { tone: 0.2 } })
+    expect(live.channelStrip(7)).toMatchObject({ owner: 'brush-7', pinned: 1, shared: false })
+  })
+
+  it('moves the chain of the channel that goes onto the bus when that is the one kept', async () => {
+    const { live } = await twoSounds()
+    // The choir, with the echo, goes into the rain, which has none.
+    await merge(live, 9, 7, 'from')
+    expect(ids(live.channelBus(7)!.strip)).toEqual(['echo'])
+    expect(ids(live.brushTrack(9)!.track.strip)).toEqual(['utility'])
+    expect(live.effectIds('sound', 9)).toEqual(['echo'])
+  })
+
+  it('turns a control mapped to a sound’s strip into the strip of the channel it plays through', async () => {
+    const { live } = await twoSounds()
+    const surface = createLiveControlSurface(() => live, { storage: null })
+    surface.map({
+      source: { kind: 'cc', channel: 1, controller: 30 },
+      target: { kind: 'strip', track: 'brush-7', control: 'level' },
+    })
+    const own = live.brushTrack(7)!.track.strip
+    surface.handle(cc(30, 64))
+    await live.whenRendered()
+    const half = own.level
+    expect(half).toBeGreaterThan(0)
+    expect(half).toBeLessThan(1)
+
+    // Merged into the choir, the same knob is the channel's fader: the rain's own track is left alone.
+    await merge(live, 7, 9)
+    const bus = live.channelBus(9)!.strip
+    expect([own.level, bus.level]).toEqual([1, 1])
+    surface.handle(cc(30, 64))
+    await live.whenRendered()
+    expect(bus.level).toBe(half)
+    expect(own.level).toBe(1)
+    expect(live.document.score.groups.find((each) => each.id === 'channel-9')?.strip.level).toBe(half)
+
+    // Split off again it is the rain's own once more, which starts where the channel stood.
+    await edit(live, { type: 'batch', ops: splitOps(live.document.score, 7)!.ops, label: 'Split' })
+    expect(own.level).toBe(half)
+    surface.handle(cc(30, 0))
+    await live.whenRendered()
+    expect(own.level).toBe(0)
+    expect(live.brushTrack(9)!.track.strip.level).toBe(half)
   })
 })
 

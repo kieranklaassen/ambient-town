@@ -92,6 +92,7 @@ import {
   type RenderProgress,
 } from './bounce'
 import { planNotes, type NoteEvent } from './bounce-notes'
+import { mergeOps } from '@/pages/live/channel-merge'
 import { FADE_IN_MAX_SEC, FADE_IN_SEC } from './fade-in'
 import { DEFAULT_CHORDS, chordDrift, chordParameters } from './chords'
 import {
@@ -2089,6 +2090,120 @@ describe('a bounce that comes in slowly', () => {
     expect(alone.fadeInLayers).toBe(0)
     expect(fadesOf(await made.score())).toEqual({ synth: [0, 8] })
     made.restore()
+  })
+})
+
+describe('a bounce of a merged channel', () => {
+  /** The engine a render built, to read what it was told to play. */
+  async function rendering() {
+    const { LiveEngine } = await import('./live-engine')
+    const built = vi.spyOn(LiveEngine, 'build')
+    return {
+      engine: async () => (await built.mock.results[built.mock.results.length - 1].value) as LiveEngine,
+      restore: () => built.mockRestore(),
+    }
+  }
+  const feeds = (score: Score): Record<string, string> =>
+    Object.fromEntries(
+      [...score.tracks, ...score.groups]
+        .filter((owner) => owner.id.startsWith('brush-') || owner.id.startsWith('channel-'))
+        .map((owner) => [owner.id, owner.destination.kind === 'group' ? owner.destination.id : 'master']),
+    )
+
+  /** `arrange`'s two sounds, the second merged into the first, with a filter on the bus they share. */
+  async function merged(ctx: MockAudioContext, live: LiveEngine, arranged = false): Promise<void> {
+    if (!arranged) await arrange(live)
+    await edit(live, { type: 'batch', ops: mergeOps(live.document.score, 9, 7, 'into'), label: 'Merge' })
+    const bus = live.channelBus(7)
+    if (!bus) throw new Error('no bus for the merged channel')
+    bus.strip.setLevel(0.4)
+    bus.strip.setPan(-0.5)
+    bus.strip.addInsert(
+      await live.engine.devices.create('filter', asAudioContext(ctx), { params: { frequency: 400 } }),
+    )
+  }
+
+  it('captures the bus the sounds share, and which sounds feed it', async () => {
+    const { ctx, live } = await build()
+    await arrange(live)
+    const apart = captureMix(live)
+    expect(apart.channels).toEqual([])
+    expect(apart.brushes.map((each) => each.channel)).toEqual([undefined, undefined])
+
+    await merged(ctx, live, true)
+    const mix = captureMix(live)
+    expect(mix.brushes.map((each) => [each.sampleId, each.channel])).toEqual([
+      [7, 7],
+      [9, 7],
+    ])
+    expect(mix.channels).toEqual([
+      {
+        sampleId: 7,
+        strip: { inputGain: 1, level: 0.4, pan: -0.5, mute: false, solo: false },
+        effects: [expect.objectContaining({ id: 'filter', params: expect.objectContaining({ frequency: 400 }) })],
+      },
+    ])
+    // Each sound's own track has nothing set, and its strokes and level lane are its own still.
+    expect(mix.brushes.map((each) => each.strip.level)).toEqual([1, 1])
+    expect(mix.brushes.map((each) => each.clips.map((placed) => placed.id))).toEqual([['a', 'b'], ['c']])
+    expect(mix.brushes[0].automation).toHaveLength(2)
+    expect(mix.brushes.map((each) => each.effects)).toEqual([[], []])
+  })
+
+  it('builds the bus for the file: both sounds through one chain, at the bus’s level', async () => {
+    const { ctx, live } = await build()
+    await merged(ctx, live)
+    const made = await rendering()
+    await bounce(live, { devices, createContext })
+    const offlineEngine = await made.engine()
+    made.restore()
+
+    const { score } = offlineEngine.document
+    expect(feeds(score)).toEqual({ 'brush-7': 'channel-7', 'brush-9': 'channel-7', 'channel-7': 'clips' })
+    // One filter for the two sounds, not one each.
+    const [rendered] = offline
+    expect(rendered.filters).toHaveLength(1)
+    expect(rendered.filters[0].frequency.value).toBe(400)
+    // The bus's fader and pan are set outright at the start, as every strip's are.
+    const settings = [...rendered.gains, ...rendered.panners].flatMap((node) =>
+      ('pan' in node ? node.pan : node.gain).events.filter(
+        (event) => event.method === 'setTargetAtTime' && event.args[2] === 0,
+      ),
+    )
+    expect(settings.map((event) => event.args)).toEqual(
+      expect.arrayContaining([
+        [0.4, 0, 0],
+        [-0.5, 0, 0],
+      ]),
+    )
+  })
+
+  it('keeps every track of a sound that comes in by layer on the bus its sound feeds', async () => {
+    const { ctx, live } = await build()
+    await merged(ctx, live)
+    render = (context) => {
+      const buffer = new MockAudioBuffer(2, context.length, context.sampleRate)
+      for (const channel of [0, 1]) buffer.getChannelData(channel).fill(0.25)
+      return buffer
+    }
+    const made = await rendering()
+    // `arrange`'s strokes on the field: `a` at the top, `c` in the middle, `b` at the bottom.
+    const heights = new Map([
+      ['a', 1],
+      ['b', 22],
+      ['c', 11],
+    ])
+    await bounce(live, { devices, createContext, fadeIn: 'layers', fadeInSec: 8, heights })
+    const offlineEngine = await made.engine()
+    made.restore()
+    // Sound 7 is painted at the top and at the bottom: its top stroke plays on a track of its own, into the same bus.
+    expect(feeds(offlineEngine.document.score)).toEqual({
+      'brush-7': 'channel-7',
+      'brush-9': 'channel-7',
+      'brush-10': 'channel-7',
+      'channel-7': 'clips',
+    })
+    expect(offline[offline.length - 1].filters).toHaveLength(1)
   })
 })
 

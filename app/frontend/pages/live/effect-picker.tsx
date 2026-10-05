@@ -380,6 +380,7 @@ export function effectsInPiece(live: LiveEngine | null): ReadonlySet<string> {
     ...live
       .brushTracks()
       .flatMap((brush) => brush.track.strip.inserts.slice(BRUSH_PINNED_INSERTS).map((device) => device.id)),
+    ...live.channelBuses().flatMap(({ bus }) => bus.strip.inserts.map((device) => device.id)),
   ])
 }
 
@@ -1500,6 +1501,8 @@ interface EffectChainProps
   channelLabel: string
   /** What stands in front of the chain, by name, for the picker's action. */
   after?: string
+  /** Drawn as it is, and out of reach of the pointer and the keys: the chain of a strip that is about to be another's. */
+  inert?: boolean
   /** The chain's test id; the Add effect cell is `<id>-add`. */
   'data-testid': string
 }
@@ -1523,6 +1526,7 @@ export default function EffectChain({
   channel,
   channelLabel,
   after,
+  inert = false,
   'data-testid': testId,
 }: EffectChainProps) {
   const host = resolveInsertHost(strip)
@@ -1625,6 +1629,7 @@ export default function EffectChain({
       }}
       data-receiving={receiving || undefined}
       data-testid={`${testId}-zone`}
+      inert={inert}
     >
       <DeviceChainView
         strip={strip}

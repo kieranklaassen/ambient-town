@@ -153,10 +153,14 @@ function paramTarget(knob: Element, live: LiveEngine | null): MapTarget | null {
 }
 
 function stripDevice(live: LiveEngine, strip: string, index: number) {
-  for (const host of [live.synth, live.input, ...live.brushTracks().map((brush) => brush.track)]) {
-    if (host.strip.name === strip) return host.strip.inserts[index]
-  }
-  return undefined
+  const hosts = [
+    live.synth,
+    live.input,
+    ...live.brushTracks().map((brush) => brush.track),
+    // A merged channel's effects are on the bus its sounds share.
+    ...live.channelBuses().map(({ bus }) => bus),
+  ]
+  return hosts.find((host) => host.strip.name === strip)?.strip.inserts[index]
 }
 
 /** What an element is to the surface, or null when it is not something to map. */

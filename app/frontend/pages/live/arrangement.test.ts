@@ -547,9 +547,9 @@ describe('Arrangement', () => {
     arrangement.ensureSound({ sampleId: 7, name: 'Other', colour: 5 })
     arrangement.ensureSound({ sampleId: -1, name: 'kick.wav', url: 'blob:abc', colour: 1 })
     expect(soundsOf(arrangement.score)).toEqual([
-      { sampleId: 7, name: 'Rain', url: '/rain.wav', colour: 3, local: false, durationSec: null, strokes: 0, laneSec: 32 },
+      { sampleId: 7, name: 'Rain', url: '/rain.wav', colour: 3, local: false, durationSec: null, strokes: 0, channel: 7, carries: 0, laneSec: 32 },
       // A local file's object URL means nothing after a reload, so it is not kept.
-      { sampleId: -1, name: 'kick.wav', url: '', colour: 1, local: true, durationSec: null, strokes: 0, laneSec: 32 },
+      { sampleId: -1, name: 'kick.wav', url: '', colour: 1, local: true, durationSec: null, strokes: 0, channel: -1, carries: 0, laneSec: 32 },
     ])
     // After the instrument's own track and the live input's, which every arrangement starts with.
     expect(arrangement.score.tracks.map((item) => item.id)).toEqual(['synth', 'input', 'brush-7', 'brush--1'])

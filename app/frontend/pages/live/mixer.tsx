@@ -7,12 +7,13 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
+import { createPortal } from 'react-dom'
 
 import {
   findStripHost,
-  type AudioTrack,
   type ChannelStrip,
   type Device,
   type MasterBus,
@@ -45,8 +46,12 @@ import {
   type UseStripResult,
 } from '@kieranklaassen/live-mix/react'
 
-import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { useChannelCarry } from './channel-carry'
+import type { KeptChain } from './channel-merge'
+import { CarriedPanel, MergeAskPanel, type CarriedSound, type MergeAskSide } from './channel-panels'
 import type { DeviceChannel } from './device-strip'
+import { ChevronDown } from './picker'
 import { SILENT_READING, useHeldReading } from './signal-flow'
 import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
 
@@ -56,8 +61,33 @@ export interface MixChannel {
   name: string
   colour: number
   kind: SoundKind | null
+  /** The strokes that play through its strip: its own, and those of the sounds merged into it. */
   strokes: number
-  track: AudioTrack
+  /** Its strip in the mix: the sound's own track's, or the one a merged channel's sounds share. */
+  strip: ChannelStrip
+  /** How many of the strip's first inserts are not effects: a track's trim, none on a merged channel's. */
+  pinned: number
+  /** The sounds merged into this channel, first used first; none for a channel of one sound. */
+  merged?: readonly CarriedSound[]
+  /**
+   * A merge or a split has moved the channel to another strip and the engine has not built it yet: `strip`
+   * is still the one from before, which an edit would reach under a name the arrangement no longer uses for
+   * this channel. The strip takes no edit until the engine has caught up.
+   */
+  behind?: boolean
+}
+
+/** Merging two channels of the mix into one, and splitting a merged one again: the page does both. */
+export interface MixMerging {
+  /** A merge that waits on which chain of effects to keep: the channel that goes, and the one that stays. */
+  ask: { from: number; into: number } | null
+  /** The name of one strip was let go on another: the first goes into the second, once it is known which chain is kept. */
+  onRequest: (from: number, into: number) => void
+  /** The answer to `ask`. */
+  onKeep: (from: number, into: number, keep: KeptChain) => void
+  onCancel: () => void
+  /** Gives a merged sound a strip of its own again; with a channel's own sound, every sound merged into it. */
+  onSplit: (sampleId: number) => void
 }
 
 /** The keys' channel as the mix shows it: the page keeps its level and pan. */
@@ -77,6 +107,8 @@ export interface MixProps {
   keys: MixKeys
   /** Where a fixed control (keys, mic, master) stops, as a linear level. */
   maxLevel: number
+  /** Left out, the strips cannot be merged. */
+  merging?: MixMerging
 }
 
 /** The mic's channel: the page keeps whether it is on, heard, and its level and pan. */
@@ -145,6 +177,17 @@ export function strokesText(count: number): string {
   return count === 1 ? '1 stroke' : `${count} strokes`
 }
 
+/** What the note of a merged channel says: how many sounds play through it. */
+export function soundsText(count: number): string {
+  return count === 1 ? '1 sound' : `${count} sounds`
+}
+
+/** Names as a sentence lists them: "Rain", "Rain and Wind", "Rain, Wind and Bells". */
+function listed(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? ''
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
 const ICON = {
   width: 10,
   height: 10,
@@ -201,6 +244,9 @@ interface StripInfo {
 
 /** Added to a control that waits for the engine. */
 const NEEDS_AUDIO = 'Works once audio has started.'
+/** How two channels are merged, on the name that is carried. */
+const MERGE_BY_NAME =
+  'Dragged onto the name of another sound it merges the two channels: this one goes into that one, and its strokes play through that strip from then on. With a finger, hold the name a moment first. If both have effects you are asked which chain to keep.'
 /** How a strip's one peak bar is read; the Master says its own two. */
 const PEAK_BAR = 'The bar is the peak, with a mark that holds the highest one for a moment. It is lit in segments: warm from −12 dB, hot from −6, and the lamp over it stays lit after a clip until the meter is clicked.'
 
@@ -218,11 +264,23 @@ interface StripProps {
   selected?: boolean
   /** A click on the name; without it the name is plain text. */
   onSelect?: () => void
+  /** A sound's strip: the sample it is of, for a name carried onto it. */
+  channel?: number
+  /** The press on the name that may carry the strip onto another. */
+  onNamePointerDown?: (event: ReactPointerEvent<HTMLElement>) => void
+  /** Its name is being carried: the strip is dimmed where it stands. */
+  carried?: boolean
+  /** A carried name is over it: let go here, that channel goes into this one. */
+  dropTarget?: boolean
+  /** A click on the note; without it the note is plain text. */
+  onNote?: () => void
   /** Not heard right now: muted, silenced by a solo elsewhere, or switched off. */
   quiet?: boolean
   /** Switched off altogether, as the mic is until it is enabled. */
   off?: boolean
   disabled?: boolean
+  /** Drawn as it is, and out of reach of the pointer and the keys for the moment (`MixChannel.behind`). */
+  inert?: boolean
   pan?: { value: number; onChange: (pan: number) => void; onStart?: () => void; onEnd?: () => void }
   mute?: Toggle
   solo?: Toggle
@@ -268,9 +326,15 @@ function Strip({
   wide = false,
   selected = false,
   onSelect,
+  channel,
+  onNamePointerDown,
+  carried = false,
+  dropTarget = false,
+  onNote,
   quiet = false,
   off = false,
   disabled = false,
+  inert = false,
   pan,
   mute,
   solo,
@@ -408,6 +472,7 @@ function Strip({
         aria-label={`${name} strip`}
         data-testid={testId}
         data-side=""
+        inert={inert}
         data-quiet={quiet || undefined}
         {...info.strip}
       >
@@ -431,12 +496,16 @@ function Strip({
     )
   return (
     <section
-      className={`al-strip ${wide ? 'al-strip--wide' : ''} ${selected ? 'al-strip--selected' : ''} ${quiet ? 'al-strip--quiet' : ''} ${off ? 'al-strip--off' : ''}`}
+      className={`al-strip ${wide ? 'al-strip--wide' : ''} ${selected ? 'al-strip--selected' : ''} ${quiet ? 'al-strip--quiet' : ''} ${off ? 'al-strip--off' : ''} ${carried ? 'al-strip--carried' : ''} ${dropTarget ? 'al-strip--drop' : ''}`}
       style={hue ? ({ '--al-strip-hue': hue } as CSSProperties) : undefined}
       aria-label={`${name} strip`}
       data-testid={testId}
+      data-channel={channel}
+      inert={inert}
       data-selected={selected || undefined}
       data-quiet={quiet || undefined}
+      data-carried={carried || undefined}
+      data-drop={dropTarget || undefined}
       {...info.strip}
     >
       {onSelect ? (
@@ -446,13 +515,17 @@ function Strip({
           title={`${name}: pick this sound`}
           onClick={onSelect}
           onDoubleClick={onOpenChain}
+          onPointerDown={onNamePointerDown}
           className="al-strip__row al-strip__name"
           data-testid={`${testId}-name`}
           {...infoProps(
             'Sound',
-            selected
-              ? 'The sound in hand: the brush, or the sound of the selected stroke, which is why its strip is marked. A click makes it the brush and switches to the paint tool. A double-click opens its chain.'
-              : 'Makes this sound the brush and switches to the paint tool, so the next stroke you paint is this sound. Its strip is then the marked one. A double-click opens its chain.',
+            infoText(
+              selected
+                ? 'The sound in hand: the brush, or the sound of the selected stroke, which is why its strip is marked. A click makes it the brush and switches to the paint tool. A double-click opens its chain.'
+                : 'Makes this sound the brush and switches to the paint tool, so the next stroke you paint is this sound. Its strip is then the marked one. A double-click opens its chain.',
+              onNamePointerDown && MERGE_BY_NAME,
+            ),
           )}
         >
           {icon}
@@ -464,10 +537,26 @@ function Strip({
           <span className="truncate">{name}</span>
         </div>
       )}
-      <p className="al-strip__row al-strip__note" title={note} data-testid={`${testId}-note`} {...info.note}>
-        {noteIcon}
-        <span className="truncate">{note}</span>
-      </p>
+      {onNote ? (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          title={note}
+          onClick={onNote}
+          className="al-strip__row al-strip__note al-strip__note--door"
+          data-testid={`${testId}-note`}
+          {...info.note}
+        >
+          {noteIcon}
+          <span className="truncate">{note}</span>
+          <ChevronDown />
+        </button>
+      ) : (
+        <p className="al-strip__row al-strip__note" title={note} data-testid={`${testId}-note`} {...info.note}>
+          {noteIcon}
+          <span className="truncate">{note}</span>
+        </p>
+      )}
       {panRow}
       {cellsRow}
       {tools}
@@ -605,19 +694,36 @@ function SoundStrip({
   selected,
   onSelect,
   onOpenChain,
+  onNamePointerDown,
+  carried,
+  dropTarget,
+  onShowMerged,
 }: {
   live: LiveEngine | null
   channel: MixChannel
   selected: boolean
   onSelect: () => void
   onOpenChain: () => void
+  onNamePointerDown?: (event: ReactPointerEvent<HTMLElement>) => void
+  carried?: boolean
+  dropTarget?: boolean
+  /** Opens the list of sounds merged into this channel. */
+  onShowMerged?: () => void
 }) {
-  const s = useStrip(channel.track.strip)
+  const s = useStrip(channel.strip)
   const inHand = useInHand(s.name)
-  const meter = useStripMeter(channel.track.strip)
+  const meter = useStripMeter(channel.strip)
+  const merged = channel.merged ?? []
+  const names = [channel.name, ...merged.map((sound) => sound.name)]
   return (
     <Strip
       id={String(channel.sampleId)}
+      channel={channel.sampleId}
+      onNamePointerDown={onNamePointerDown}
+      carried={carried}
+      dropTarget={dropTarget}
+      onNote={merged.length > 0 ? onShowMerged : undefined}
+      inert={channel.behind}
       name={channel.name}
       icon={
         <span
@@ -627,7 +733,7 @@ function SoundStrip({
         />
       }
       hue={`var(--lm-brush-${channel.colour})`}
-      note={strokesText(channel.strokes)}
+      note={merged.length > 0 ? soundsText(names.length) : strokesText(channel.strokes)}
       noteIcon={channel.kind && <SoundIcon kind={channel.kind} className="shrink-0 text-al-muted" />}
       selected={selected}
       onSelect={onSelect}
@@ -650,7 +756,7 @@ function SoundStrip({
         <StripToolCells
           live={live}
           channel="sound"
-          target={{ host: channel.track.strip, pinned: BRUSH_PINNED_INSERTS }}
+          target={{ host: channel.strip, pinned: channel.pinned }}
           sampleId={channel.sampleId}
           kind={channel.kind}
           name={channel.name}
@@ -669,21 +775,30 @@ function SoundStrip({
       }}
       meter={meter}
       // The first insert is the strokes' own level trim, not an effect.
-      effects={s.inserts.length - BRUSH_PINNED_INSERTS}
-      plates={platesOf(s.inserts.slice(BRUSH_PINNED_INSERTS))}
+      effects={s.inserts.length - channel.pinned}
+      plates={platesOf(s.inserts.slice(channel.pinned))}
       onOpenChain={onOpenChain}
       info={{
         strip: infoProps(
           'Sound strip',
           'Every stroke painted with this sound plays through this strip, so its level, pan, mute, solo and effects act on all of them at once. What is set here is saved with the arrangement and can be undone.',
         ),
-        note: infoProps(
-          'Strokes',
-          infoText(
-            'How many strokes on the field are painted with this sound. The strip goes when the last of them is removed.',
-            channel.kind && `The icon ahead of the count is the kind of sound: ${SOUND_KIND_LABELS[channel.kind]}.`,
-          ),
-        ),
+        note:
+          merged.length > 0
+            ? infoProps(
+                'Merged sounds',
+                infoText(
+                  `This channel carries ${names.length} sounds merged into one: ${listed(names)}, ${strokesText(channel.strokes)} in all. A click lists them, each with the way to split it off onto a strip of its own again.`,
+                  channel.kind && `The icon ahead of the count is the kind of sound ${channel.name} is: ${SOUND_KIND_LABELS[channel.kind]}.`,
+                ),
+              )
+            : infoProps(
+                'Strokes',
+                infoText(
+                  'How many strokes on the field are painted with this sound. The strip goes when the last of them is removed.',
+                  channel.kind && `The icon ahead of the count is the kind of sound: ${SOUND_KIND_LABELS[channel.kind]}.`,
+                ),
+              ),
         level:
           'How loud this sound is in the mix: every stroke painted with it passes through this fader, after the effects of the sound. With Layers set on the Mic channel, a recording turns its earlier takes down on these faders.',
         meter: infoText('What this sound sends to the Master, after its effects, pan, fader and mute.', PEAK_BAR),
@@ -810,7 +925,45 @@ export default function MixView({
   meters,
   onOpenChain,
   side,
+  merging,
 }: MixViewProps) {
+  const carry = useChannelCarry((from, into) => merging?.onRequest(from, into))
+  // The element the strips scroll in: a panel finds the strip it opens over there.
+  const [stripsElement, setStripsElement] = useState<HTMLElement | null>(null)
+  const { stripsRef } = carry
+  const stripsHost = useCallback(
+    (element: HTMLElement | null) => {
+      stripsRef(element)
+      setStripsElement(element)
+    },
+    [stripsRef],
+  )
+  // The channel whose list of merged sounds is open.
+  const [listOf, setListOf] = useState<number | null>(null)
+  const listedChannel = channels.find((channel) => channel.sampleId === listOf && (channel.merged?.length ?? 0) > 0)
+  const ask = merging?.ask ?? null
+  const askFrom = ask && channels.find((channel) => channel.sampleId === ask.from)
+  const askInto = ask && channels.find((channel) => channel.sampleId === ask.into)
+  // A question about a channel that has left the mix (an undo, an edit from elsewhere) is no question any more.
+  const cancelAsk = merging?.onCancel
+  const stale = ask !== null && !side && (!askFrom || !askInto)
+  useEffect(() => {
+    if (stale) cancelAsk?.()
+  }, [stale, cancelAsk])
+  const partOf = (sampleId: number, part: string) =>
+    stripsElement?.querySelector<HTMLElement>(`[data-channel="${sampleId}"] ${part}`) ?? null
+  const askSide = (channel: MixChannel): MergeAskSide => {
+    const effects = channel.strip.inserts.slice(channel.pinned)
+    return {
+      sampleId: channel.sampleId,
+      name: channel.name,
+      colour: channel.colour,
+      effects: effects.map((device) => live?.engine.devices.get(device.id)?.name ?? device.id),
+      plates: platesOf(effects),
+    }
+  }
+  const carriedChannel = carry.carried && channels.find((channel) => channel.sampleId === carry.carried?.from)
+  const overChannel = carry.carried && channels.find((channel) => channel.sampleId === carry.carried?.over)
   const keysStrip = (s: UseStripResult | null) => (
     <Strip
       id="keys"
@@ -983,7 +1136,11 @@ export default function MixView({
         'One strip for everything that makes sound: each painted sound, then the keys and the mic, and the Master they all run into. The strips scroll sideways and the Master stays at the right edge.',
       )}
     >
-      <div className="al-mix__strips" data-testid="mixer-strips">
+      <div
+        ref={stripsHost}
+        className={`al-mix__strips ${carry.carried ? 'al-mix__strips--carrying' : ''}`}
+        data-testid="mixer-strips"
+      >
         {channels.map((channel) => (
           <SoundStrip
             key={channel.sampleId}
@@ -995,6 +1152,10 @@ export default function MixView({
               onSelect(channel.sampleId)
               onOpenChain('sound', channel.sampleId)
             }}
+            onNamePointerDown={merging && channels.length > 1 ? carry.onPointerDown(channel.sampleId) : undefined}
+            carried={carry.carried?.from === channel.sampleId}
+            dropTarget={carry.carried?.over === channel.sampleId}
+            onShowMerged={merging ? () => setListOf(channel.sampleId) : undefined}
           />
         ))}
         {live ? <OfStrip strip={live.synth.strip}>{keysStrip}</OfStrip> : keysStrip(null)}
@@ -1013,6 +1174,45 @@ export default function MixView({
         {channels.length === 0 && <span className="truncate">Each sound you paint adds a strip</span>}
       </div>
       {live ? <MasterEffects master={live.engine.master}>{masterStrip}</MasterEffects> : masterStrip(0)}
+      {carriedChannel &&
+        createPortal(
+          // The name in hand, under the pointer: what is carried, and where it would go.
+          <div ref={carry.labelRef} className="al-mix__carried" aria-hidden="true" data-testid="mixer-carried">
+            <span
+              className="size-2 shrink-0 rounded-full"
+              style={{ background: `var(--lm-brush-${carriedChannel.colour})` }}
+            />
+            <span className="truncate">{carriedChannel.name}</span>
+            {overChannel && <span className="shrink-0 text-al-muted">into {overChannel.name}</span>}
+          </div>,
+          stripsElement?.closest<HTMLElement>('[data-lm-theme]') ?? document.body,
+        )}
+      {merging && ask && askFrom && askInto && (
+        <MergeAskPanel
+          anchor={partOf(ask.into, '.al-strip__name')}
+          from={askSide(askFrom)}
+          into={askSide(askInto)}
+          onKeep={(keep) => merging.onKeep(ask.from, ask.into, keep)}
+          onClose={merging.onCancel}
+        />
+      )}
+      {merging && listedChannel && (
+        <CarriedPanel
+          anchor={partOf(listedChannel.sampleId, '.al-strip__note')}
+          nameAnchor={partOf(listedChannel.sampleId, '.al-strip__name')}
+          name={listedChannel.name}
+          sounds={listedChannel.merged ?? []}
+          onSplit={(sampleId) => {
+            setListOf(null)
+            merging.onSplit(sampleId)
+          }}
+          onSplitAll={() => {
+            setListOf(null)
+            merging.onSplit(listedChannel.sampleId)
+          }}
+          onClose={() => setListOf(null)}
+        />
+      )}
     </div>
   )
 }
@@ -1077,12 +1277,13 @@ export function MixSide({
 }) {
   const strips = useMemo(
     () => [
-      // Every sound's track, not only the ones with a strip here: a sound soloed and then left with no strokes
-      // keeps its track and its solo, which silences the rest with no strip to show it or to take it off.
-      // `channels` is a new list whenever the graph has changed, which is when a track can have come.
+      // Every sound's track and every merged channel's bus, not only the ones with a strip here: a channel
+      // soloed and then left with no strokes keeps its solo, which silences the rest with no strip to show it
+      // or to take it off. `channels` is a new list whenever the graph has changed, which is when one can have come.
       ...new Set([
-        ...channels.map((channel) => channel.track.strip),
+        ...channels.map((channel) => channel.strip),
         ...(live ? live.brushTracks().map((brush) => brush.track.strip) : []),
+        ...(live ? live.channelBuses().map(({ bus }) => bus.strip) : []),
       ]),
       ...(live ? [live.synth.strip, live.input.strip] : []),
     ],

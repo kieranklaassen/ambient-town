@@ -81,6 +81,7 @@ import {
   validatePatch,
   isNoteDevice,
   type Author,
+  type ChannelStrip,
   type DeviceRegistry,
   type Engine,
   type EngineOptions,
@@ -113,6 +114,7 @@ import {
 } from '@kieranklaassen/live-mix/dsp'
 
 import {
+  BRUSH_PINNED_INSERTS,
   BUILT_IN_INSTRUMENT,
   CLIPS_GROUP,
   DEFAULT_MASTER_GAIN,
@@ -128,9 +130,11 @@ import {
   createArrangementScore,
   freshDeviceId,
   instrumentOf,
+  channelGroupName,
   isArrangementScore,
   isRenderable,
   repairOps,
+  soundStrip,
   upgradeOps,
 } from './arrangement-score'
 import {
@@ -209,8 +213,7 @@ export const INSTRUMENT_TAIL_MS = 10_000
 /** What another author (an agent) is told when the person holds what its edit would change. */
 export const HELD_NOTICE =
   'The person is holding that control right now, so the change was not made. Try again in a moment.'
-/** A brush track's first insert is its level-automation trim; device chains start after it. */
-export const BRUSH_PINNED_INSERTS = 1
+export { BRUSH_PINNED_INSERTS }
 /**
  * The master's first insert is the plate the Reverb panel and the MIDI map
  * drive; its second is the stage a vibe's medium sits in; its third is the
@@ -264,6 +267,16 @@ export const PREVIEW_STOP_FADE_SEC = 0.03
 export type EffectChannel = 'instrument' | 'sound' | 'input' | 'master'
 
 /** Where a channel's effects live in the graph, and how many leading inserts the app keeps for itself. */
+/** The strip a sound has in the mix: whose it is (`channel`), its owner in the document, and its effects' start. */
+export interface ChannelStripInMix {
+  channel: number
+  owner: string
+  strip: ChannelStrip
+  pinned: number
+  /** The strip is a merged channel's bus, which more sounds than this one play through. */
+  shared: boolean
+}
+
 export interface EffectHost {
   host: PatchInsertHost & { onChange(listener: () => void): () => void }
   pinned: number
@@ -1198,8 +1211,8 @@ export class LiveEngine {
       case 'instrument':
         return { host: this.synth.strip, pinned: 0 }
       case 'sound': {
-        const brush = sampleId === null ? null : this.brushTrack(sampleId)
-        return brush ? { host: brush.track.strip, pinned: BRUSH_PINNED_INSERTS } : null
+        const channel = sampleId === null ? null : this.channelStrip(sampleId)
+        return channel ? { host: channel.strip, pinned: channel.pinned } : null
       }
       case 'input':
         return { host: this.input.strip, pinned: 0 }
@@ -1233,10 +1246,10 @@ export class LiveEngine {
     if (channel === 'master') return this.loadScoredChain(MASTER_OWNER, 0, chain, author)
     if (channel === 'instrument') return this.loadScoredChain(SYNTH_TRACK, 0, chain, author)
     if (channel === 'input') return this.loadScoredChain(INPUT_TRACK, 0, chain, author)
-    const owner = sampleId === null ? null : brushTrackName(sampleId)
-    if (owner === null || !findTrack(this.document.score, owner)) return false
-    // The trim is the track's first insert in the document too.
-    return this.loadScoredChain(owner, BRUSH_PINNED_INSERTS, chain, author)
+    if (sampleId === null || !findTrack(this.document.score, brushTrackName(sampleId))) return false
+    // The trim is a track's first insert in the document too; a merged channel's strip has none.
+    const { owner, pinned } = soundStrip(this.document.score, sampleId)
+    return this.loadScoredChain(owner, pinned, chain, author)
   }
 
   /**
@@ -1260,10 +1273,10 @@ export class LiveEngine {
           ? SYNTH_TRACK
           : channel === 'input'
             ? INPUT_TRACK
-            : sampleId === null
+            : sampleId === null || !findTrack(this.document.score, brushTrackName(sampleId))
               ? null
-              : brushTrackName(sampleId)
-    if (owner === null || (channel === 'sound' && !findTrack(this.document.score, owner))) return false
+              : soundStrip(this.document.score, sampleId).owner
+    if (owner === null) return false
     const index = addedEffectIndex(this.document.score, owner)
     const device = scoreDeviceFromPatch(freshDeviceId(this.document.score, effect.deviceId), effect)
     const applied = this.write(
@@ -1534,6 +1547,52 @@ export class LiveEngine {
       // Declared but not in the graph yet: the next render brings it.
       return null
     }
+  }
+
+  /**
+   * The strip a sound has in the mix, once the graph has it: its own track's,
+   * or the strip of the channel it was merged into, which every sound of that
+   * channel plays through. What is done to a sound's level, pan, mute, solo
+   * or effects is done here. `pinned` is how many of the strip's first
+   * inserts are not effects (a track's trim).
+   */
+  channelStrip(sampleId: number): ChannelStripInMix | null {
+    const rendered = this.renderer.rendered
+    if (!rendered || findTrack(rendered, brushTrackName(sampleId))?.kind !== 'audio') return null
+    const { channel, owner, pinned } = soundStrip(rendered, sampleId)
+    try {
+      const strip = pinned === 0 ? this.renderer.group(owner).strip : this.renderer.audioTrack(owner).strip
+      return { channel, owner, strip, pinned, shared: pinned === 0 }
+    } catch {
+      // Declared but not in the graph yet: the next render brings it.
+      return null
+    }
+  }
+
+  /**
+   * The bus the sounds of a merged channel play through (`channel-merge.ts`),
+   * by the sound the channel is named after, once the graph has it; null for
+   * a channel of one sound, which has none.
+   */
+  channelBus(sampleId: number): GroupTrack | null {
+    const name = channelGroupName(sampleId)
+    if (!this.renderer.rendered?.groups.some((group) => group.id === name)) return null
+    try {
+      return this.renderer.group(name)
+    } catch {
+      // Declared but not in the graph yet: the next render brings it.
+      return null
+    }
+  }
+
+  /** Every merged channel's bus in the graph, in the order the sounds they are named after were first used. */
+  channelBuses(): { sampleId: number; bus: GroupTrack }[] {
+    const rendered = this.renderer.rendered
+    if (!rendered) return []
+    return brushTracksOf(rendered).flatMap(({ sampleId }) => {
+      const bus = this.channelBus(sampleId)
+      return bus ? [{ sampleId, bus }] : []
+    })
   }
 
   /** Every brush track in the graph, in the order the sounds were first used. */

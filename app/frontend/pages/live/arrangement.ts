@@ -90,7 +90,9 @@ import {
   brushLaneId,
   brushTrackName,
   brushTracksOf,
+  channelOf,
   createArrangementScore,
+  mergedInto,
   mixUpgradeOps,
   sampleSourceId,
   soundMeta,
@@ -150,6 +152,7 @@ import {
 } from '@/audio/vibes'
 import { MARKER_SAME_SEC, markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
+import { channelChoice, mergeOps, splitOps, type KeptChain } from './channel-merge'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { withVariantsHeld, withVariantsSaved } from './saved-variants'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
@@ -368,6 +371,17 @@ export interface ArrangementSound {
   local: boolean
   durationSec: number | null
   strokes: number
+  /**
+   * The sound whose channel of the mix this one plays through: itself,
+   * unless its channel was merged into another sound's (`channel-merge.ts`).
+   */
+  channel: number
+  /**
+   * How many strokes play through the strip this sound's channel has in the
+   * mix: its own and those of the sounds merged into it. None for a sound
+   * merged into another's channel, which has no strip of its own.
+   */
+  carries: number
   /** How long the sound's lane is: the field's loop, or a length of its own under a realign. */
   laneSec: number
 }
@@ -375,9 +389,19 @@ export interface ArrangementSound {
 /** Every sound that has a track, in the order they were first used. */
 export function soundsOf(score: Score): ArrangementSound[] {
   const fieldSec = fieldSecOf(score)
-  return brushTracksOf(score).map(({ sampleId, track }) => {
+  const tracks = brushTracksOf(score)
+  const strokes = new Map<number, number>()
+  const carried = new Map<number, number>()
+  for (const { sampleId, track } of tracks) {
+    const own = track.clips.filter((clip) => !isGone(clip)).length
+    const channel = channelOf(score, sampleId)
+    strokes.set(sampleId, own)
+    carried.set(channel, (carried.get(channel) ?? 0) + own)
+  }
+  return tracks.map(({ sampleId, track }) => {
     const source = sourceOf(score, sampleId)
     const meta = soundMeta(source)
+    const channel = channelOf(score, sampleId)
     return {
       sampleId,
       name: meta.name ?? track.name,
@@ -385,7 +409,9 @@ export function soundsOf(score: Score): ArrangementSound[] {
       colour: meta.colour ?? null,
       local: meta.local === true,
       durationSec: source?.durationSec ?? null,
-      strokes: track.clips.filter((clip) => !isGone(clip)).length,
+      strokes: strokes.get(sampleId) ?? 0,
+      channel,
+      carries: channel === sampleId ? (carried.get(sampleId) ?? 0) : 0,
       laneSec: track.loopLengthSec ?? fieldSec,
     }
   })
@@ -832,6 +858,8 @@ function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound
         sound.local === other.local &&
         sound.durationSec === other.durationSec &&
         sound.strokes === other.strokes &&
+        sound.channel === other.channel &&
+        sound.carries === other.carries &&
         sound.laneSec === other.laneSec
       )
     })
@@ -1045,6 +1073,78 @@ export class Arrangement {
     const id = brushTrackName(sampleId)
     const track = this.document.score.tracks.find((candidate) => candidate.id === id)
     return track ? track.strip.level : null
+  }
+
+  /**
+   * Merges the channel `from` plays through into the one `into` plays
+   * through (`channel-merge.ts`): both play through one strip from then on,
+   * the second channel's, with its level, pan, mute and solo. Of the two
+   * chains of effects one is kept, `keep`: left out, the chain of the
+   * channel that has one, and the second channel's when both have. The
+   * strokes stay as they are. One undo step. False, with nothing changed,
+   * when the two are one channel already or either sound has no track.
+   */
+  mergeChannel(from: number, into: number, keep?: KeptChain): boolean {
+    return this.ownStep((score) => {
+      const choice = channelChoice(score, from, into)
+      if (!choice) return null
+      return {
+        // Which chain is kept is only a question where both channels have one.
+        ops: mergeOps(score, choice.from.sampleId, choice.into.sampleId, choice.ask ? (keep ?? choice.keep) : choice.keep),
+        label: `Merge ${choice.from.name} into ${choice.into.name}`,
+      }
+    })
+  }
+
+  /**
+   * Splits a sound off the channel it was merged into: it has a strip of its
+   * own again, at the channel's level, pan, mute and solo, and the channel
+   * keeps its effects. Given the sound a channel is named after, every sound
+   * merged into it is split off. One undo step. Returns the sounds that were
+   * split off; none, with nothing changed, when there was nothing to split.
+   */
+  splitChannel(sampleId: number): readonly number[] {
+    let sounds: readonly number[] = []
+    const done = this.ownStep((score) => {
+      const split = splitOps(score, sampleId)
+      if (!split) return null
+      sounds = split.sounds
+      const name = (id: number) => soundMeta(sourceOf(score, id)).name ?? `Sample ${id}`
+      return {
+        ops: split.ops,
+        label:
+          split.sounds.length === 1
+            ? `Split ${name(split.sounds[0])} from ${name(split.channel)}`
+            : `Split the sounds of ${name(split.channel)}`,
+      }
+    })
+    return done ? sounds : []
+  }
+
+  /** The other sounds of the channel a sound plays through, in the order they were first used. */
+  mergedInto(sampleId: number): readonly number[] {
+    return mergedInto(this.document.score, sampleId)
+  }
+
+  /**
+   * An edit as one undo step of its own, whatever was being done: what was in
+   * hand goes on after it. The edit is worked out once what was in hand has
+   * landed, from the document as that leaves it. False when there is nothing
+   * to do, and then what was in hand is left as it is: a drag is not cut in two
+   * by a merge of two sounds that are one channel already.
+   */
+  private ownStep(edit: (score: Score) => { ops: Operation[]; label: string } | null): boolean {
+    const some = (made: { ops: Operation[] } | null): boolean => made !== null && made.ops.length > 0
+    if (!some(edit(this.document.score))) return false
+    // Ended first: a pass that came round while the pointer was down ages the strokes as the gesture closes.
+    const held = this.suspendGesture()
+    this.controlTurn = null
+    this.lengthBase = null
+    const made = edit(this.document.score)
+    const done = some(made)
+    if (made && done) this.step({ type: 'batch', ops: made.ops, label: made.label }, made.label)
+    this.resumeGesture(held)
+    return done
   }
 
   /**

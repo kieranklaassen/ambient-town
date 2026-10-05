@@ -64,7 +64,9 @@ import {
   ParamLane,
   ScoreDocument,
   canHoldRender,
+  defaultStrip,
   encodeWav,
+  groupDestination,
   holdRenderAt,
   isAlignmentDelay,
   renderOffline,
@@ -105,12 +107,14 @@ import { lanePassesIn } from './realign'
 import {
   BRUSH_TRIM_DEVICE,
   BRUSH_TRIM_PARAM,
+  CLIPS_GROUP,
   LIMITER_AUTO_GAIN,
   MASTER_LIMITER,
   REVERB_META,
   SYNTH_TRACK,
   brushLaneId,
   brushTrackName,
+  channelGroupName,
   createArrangementScore,
   instrumentOf,
   sampleSourceId,
@@ -214,8 +218,22 @@ export interface BrushState {
   automation: Breakpoint[]
   strip: StripState
   effects: DeviceState[]
+  /**
+   * The merged channel the sound plays through (`pages/live/channel-merge.ts`),
+   * as the sound that channel is named after: its track feeds that channel's
+   * bus (`MixState.channels`). Absent: it plays straight into the clips bus.
+   */
+  channel?: number
   /** The fade the sound comes in on, in a render that comes in by layer (`fade-in.ts`): a second level lane, over its own. */
   fadeIn?: FadeWindow
+}
+
+/** The bus of a merged channel: the mixer row and the effects every sound of the channel plays through. */
+export interface ChannelState {
+  /** The sound the channel is named after. */
+  sampleId: number
+  strip: StripState
+  effects: DeviceState[]
 }
 
 /** What the keys play: the instrument, its settings, its mixer strip and its effects. */
@@ -248,6 +266,8 @@ export interface MixState {
   /** The bus all painted sound runs through. */
   clips: { strip: StripState; effects: DeviceState[] }
   brushes: BrushState[]
+  /** The buses of the merged channels; absent or empty when no two sounds share a channel. */
+  channels?: ChannelState[]
   instrument: InstrumentState
   /** The piece's seed: which passes a stroke with a chance sounds on. */
   seed: number
@@ -296,6 +316,7 @@ export async function capturePluginStates(live: LiveEngine): Promise<PluginState
     ...live.engine.master.inserts,
     ...live.clips.strip.inserts,
     ...live.brushTracks().flatMap(({ track }) => track.strip.inserts),
+    ...live.channelBuses().flatMap(({ bus }) => bus.strip.inserts),
   ].filter((device): device is NativeDevice => device instanceof NativeDevice)
   const states = new Map<Device, string>()
   await Promise.all(
@@ -362,6 +383,7 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
         track.clips.all(),
         (variant) => live.sample(variant)?.buffer ?? null,
       )
+      const channel = live.channelStrip(sampleId)
       return {
         sampleId,
         ...(track.loopLengthSec != null ? { laneSec: track.loopLengthSec } : {}),
@@ -371,8 +393,14 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
         automation: automation.breakpoints.map((point) => ({ ...point })),
         strip: stripState(track.strip),
         effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states),
+        ...(channel?.shared ? { channel: channel.channel } : {}),
       }
     }),
+    channels: live.channelBuses().map(({ sampleId, bus }) => ({
+      sampleId,
+      strip: stripState(bus.strip),
+      effects: effectsOf(bus.strip.inserts, 0, states),
+    })),
     instrument: instrumentState(live, states),
     seed: seedOf(live.document.score),
   }
@@ -736,6 +764,7 @@ function fadeInOps(track: string, window: FadeWindow): Operation[] {
 async function arrange(
   offline: LiveEngine,
   brushes: readonly BrushState[],
+  channels: readonly ChannelState[],
   instrumentFadeIn?: FadeWindow,
 ): Promise<void> {
   const ops: Operation[] = []
@@ -768,6 +797,22 @@ async function arrange(
       })
     }
     if (brush.fadeIn) ops.push(...fadeInOps(brushTrackName(brush.sampleId), brush.fadeIn))
+  }
+  // The merged channels: a bus each, and every track of its sounds feeding it. A sound that
+  // comes in by layer has more tracks than one, and they all go where the sound went.
+  const routed = new Set<number>()
+  for (const channel of channels) {
+    const bus = channelGroupName(channel.sampleId)
+    const members = brushes.filter((brush) => brush.channel === channel.sampleId && !routed.has(brush.sampleId))
+    if (members.length === 0) continue
+    ops.push({
+      type: 'group.add',
+      group: { id: bus, name: bus, destination: groupDestination(CLIPS_GROUP), strip: defaultStrip() },
+    })
+    for (const brush of members) {
+      routed.add(brush.sampleId)
+      ops.push({ type: 'strip.route', id: brushTrackName(brush.sampleId), destination: groupDestination(bus) })
+    }
   }
   if (ops.length === 0) return
   offline.document.apply({ type: 'batch', ops, label: 'Bounce' }, { history: false })
@@ -844,7 +889,8 @@ export async function applyMix(
   offline.plate.bypass = mix.plateBypass
   // The document first: nothing changes it after this, so what is added to
   // the strips by hand below is not something a later render would take off.
-  await arrange(offline, mix.brushes, withInstrument ? mix.instrument.fadeIn : undefined)
+  const channels = mix.channels ?? []
+  await arrange(offline, mix.brushes, channels, withInstrument ? mix.instrument.fadeIn : undefined)
   for (const device of await make(mix.masterEffects)) engine.master.addInsert(device)
   for (const device of await make(mix.clips.effects)) offline.clips.strip.addInsert(device)
   for (const brush of mix.brushes) {
@@ -856,6 +902,14 @@ export async function applyMix(
       await engine.samples.load(String(variant.sampleId), variant.buffer)
     }
   }
+  // A bus no sound of the render feeds was not made, and has nothing to play.
+  const buses = channels.flatMap((channel) => {
+    const bus = offline.channelBus(channel.sampleId)
+    return bus ? [{ channel, bus }] : []
+  })
+  for (const { channel, bus } of buses) {
+    for (const device of await make(channel.effects)) bus.strip.addInsert(device)
+  }
   if (withInstrument) await applyInstrument(offline, mix.instrument, made)
   // Mixer settings last: a strip that joins after a solo is gated with the
   // usual ramp, and every track exists by now.
@@ -864,6 +918,7 @@ export async function applyMix(
   for (const brush of mix.brushes) {
     applyStrip(brushOf(offline, brush.sampleId).track.strip, brush.strip)
   }
+  for (const { channel, bus } of buses) applyStrip(bus.strip, channel.strip)
 }
 
 /** The highest sample of any channel, as a linear level. */

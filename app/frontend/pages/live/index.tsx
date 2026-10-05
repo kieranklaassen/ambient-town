@@ -32,7 +32,7 @@ import CommandPalette from './command-palette'
 import { palettePlaces, type PaletteAsk } from './palette'
 import { usePaletteCommands } from './use-palette-commands'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
-import { isArrangementScore } from '@/audio/arrangement-score'
+import { isArrangementScore, soundStripOwner } from '@/audio/arrangement-score'
 import { clampFadeSec } from '@/audio/bounce'
 import { clampFadeInSec } from '@/audio/fade-in'
 import { newPieceScore } from '@/audio/piece-start'
@@ -64,6 +64,7 @@ import {
   clampLiveControl,
   createLiveControlSurface,
   followMapOfOtherTabs,
+  followMovedDevices,
   STRIP_LEVEL_MAX,
   liveControl,
   type LiveControlId,
@@ -196,6 +197,7 @@ import ShortcutOverlay from './shortcut-overlay'
 import { railsSoundcloudServer } from './soundcloud/server'
 import SoundcloudPanel, { ExportUpload, SoundcloudNote } from './soundcloud/soundcloud-panel'
 import { useSoundcloud } from './soundcloud/use-soundcloud'
+import { channelChoice, hostsPlugin, type KeptChain } from './channel-merge'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
@@ -711,6 +713,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [sampleInfo],
   )
   const mapSurfaces = useMemo(() => [surface, keySurface], [surface, keySurface])
+  // A merge or a split of two channels gives the effects that change strip ids of their own: what a key or a
+  // controller was mapped to on one of them follows it there, and back on an undo.
+  useEffect(() => followMovedDevices(arrangement.document, mapSurfaces), [arrangement, mapSurfaces])
   const perform = usePerform({
     arrangement,
     engineRef,
@@ -904,16 +909,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     showInput,
   } = useShownChannel({ setStripView, setBarOpen })
 
-  // The sound the strip's Sound channel edits: the selected stroke's, else the brush's.
+  // The sound the strip's Sound channel edits: the selected stroke's, else the brush's. A sound merged into
+  // another's channel has that one's strip and chain, so there it is the sound the channel is named after.
   const activeSound: ActiveSound | null = useMemo(() => {
     const sampleId = selected?.sampleId ?? brushSample?.id
     if (sampleId == null) return null
+    const channel = sounds.find((sound) => sound.sampleId === sampleId)?.channel ?? sampleId
+    const carrier = channel === sampleId ? null : sounds.find((sound) => sound.sampleId === channel)
+    if (carrier) return { sampleId: channel, name: carrier.name, colour: brushColours.get(channel) ?? null }
     return {
       sampleId,
       name: selected?.name ?? brushSample?.name ?? `Sample ${sampleId}`,
       colour: brushColours.get(sampleId) ?? null,
     }
-  }, [selected, brushSample, brushColours])
+  }, [selected, brushSample, brushColours, sounds])
 
   // A preset's load is a pick like any other: it takes its own turn, and
   // once a later pick has taken over, its end leaves what that pick says is
@@ -1480,21 +1489,32 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // The mix has a strip for each sound with strokes on the field. Their tracks
   // are made from the document, so a strip shows once the engine has caught up.
+  // A sound merged into another's channel has no strip: it is listed on that one's.
   const mixChannels: MixChannel[] = useMemo(() => {
     const live = started ? engineRef.current : null
     if (!live) return []
     const channels: MixChannel[] = []
     for (const sound of sounds) {
-      if (sound.strokes === 0) continue
-      const brush = live.brushTrack(sound.sampleId)
-      if (!brush) continue
+      if (sound.carries === 0) continue
+      const channel = live.channelStrip(sound.sampleId)
+      if (!channel) continue
       channels.push({
         sampleId: sound.sampleId,
         name: sound.name,
         colour: brushColours.get(sound.sampleId) ?? 1,
         kind: sampleInfo.get(sound.sampleId)?.analysis?.kind ?? null,
-        strokes: sound.strokes,
-        track: brush.track,
+        strokes: sound.carries,
+        strip: channel.strip,
+        pinned: channel.pinned,
+        behind: channel.owner !== soundStripOwner(live.arbiter.score, sound.sampleId),
+        merged: sounds
+          .filter((other) => other.channel === sound.sampleId && other.sampleId !== sound.sampleId)
+          .map((other) => ({
+            sampleId: other.sampleId,
+            name: other.name,
+            colour: brushColours.get(other.sampleId) ?? 1,
+            strokes: other.strokes,
+          })),
       })
     }
     return channels
@@ -2735,7 +2755,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     const engine = engineRef.current
     if (!engine) return
     if (index < mixChannels.length) {
-      toggleStrip(engine, mixChannels[index].track.strip, 'mute')
+      const { strip, sampleId } = mixChannels[index]
+      toggleStrip(engine, strip, 'mute', soundStripOwner(engine.arbiter.score, sampleId))
     } else if (index === mixChannels.length) {
       toggleStrip(engine, engine.synth.strip, 'mute')
     } else if (index === mixChannels.length + 1) {
@@ -2747,8 +2768,57 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /** S: solo on the strip of the sound that is selected, or that the brush holds. */
   function toggleActiveSolo() {
     const engine = engineRef.current
-    const strip = activeSound && engine?.brushTrack(activeSound.sampleId)?.track.strip
-    if (engine && strip) toggleStrip(engine, strip, 'solo')
+    const strip = activeSound && engine?.channelStrip(activeSound.sampleId)?.strip
+    if (!engine || !strip) return
+    toggleStrip(engine, strip, 'solo', soundStripOwner(engine.arbiter.score, activeSound.sampleId))
+  }
+
+  // Merging two channels of the mix (`channel-merge.ts`). A merge that has to ask which chain of effects
+  // to keep waits here, and the mix asks over the strip that stays.
+  const [mergeAsk, setMergeAsk] = useState<{ from: number; into: number } | null>(null)
+
+  /**
+   * Merges the channel one sound plays through into the channel of another: at once where only one of them
+   * has effects (that chain is kept), and after asking where both have. False when there is nothing to merge.
+   */
+  function requestMerge(from: number, into: number): boolean {
+    const choice = channelChoice(arrangement.score, from, into)
+    if (!choice) return false
+    if (!choice.ask) {
+      setMergeAsk(null)
+      withPluginState([choice.from.sampleId, choice.into.sampleId], () =>
+        arrangement.mergeChannel(choice.from.sampleId, choice.into.sampleId, choice.keep),
+      )
+      return true
+    }
+    // The question is asked in the mix, over the strip that stays: the mixer comes up for it, in focus mode too.
+    showMixer(true)
+    setMergeAsk({ from: choice.from.sampleId, into: choice.into.sampleId })
+    return true
+  }
+
+  // The question is the mix's to ask: with the mix off the screen it is dropped, not kept to come up later.
+  useEffect(() => {
+    if (mergeAsk !== null && !mixerShown) setMergeAsk(null)
+  }, [mergeAsk, mixerShown])
+
+  function mergeChannels(from: number, into: number, keep: KeptChain) {
+    setMergeAsk(null)
+    withPluginState([from, into], () => arrangement.mergeChannel(from, into, keep))
+  }
+
+  function splitChannel(sampleId: number) {
+    withPluginState([sampleId], () => arrangement.splitChannel(sampleId))
+  }
+
+  /**
+   * A merge or a split of these sounds' channels. A chain that changes strip is made again from what the
+   * arrangement holds of it, so what a hosted plug-in in it holds besides its knobs is read in first.
+   */
+  function withPluginState(sampleIds: number[], edit: () => void) {
+    const engine = engineRef.current
+    if (engine && hostsPlugin(arrangement.score, ...sampleIds)) void engine.capturePluginState().then(edit, edit)
+    else edit()
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
@@ -3091,6 +3161,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     loopEnabled,
     strokeSelected: selected !== null,
     agentBusy: agent.window.busy,
+    channels: mixChannels.map((channel) => ({
+      sampleId: channel.sampleId,
+      name: channel.name,
+      merged: channel.merged ?? [],
+    })),
+    activeChannel: activeSound?.sampleId ?? null,
+    onMergeChannels: (from, into) => void requestMerge(from, into),
+    onSplitChannel: splitChannel,
   })
 
   // A sample being dragged out of the browser: the field draws it as the stroke it will be.
@@ -5092,7 +5170,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onViewChange={setStripView}
           mix={{
             channels: mixChannels,
-            activeSampleId: selected?.sampleId ?? brushSample?.id ?? null,
+            activeSampleId: activeSound?.sampleId ?? null,
             onSelect: (sampleId) => {
               const sample = library.get(sampleId)
               if (sample) {
@@ -5102,8 +5180,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               // A strip can stand for a sound no list holds any more (deleted, and a stroke of it brought back
               // by an undo; a file whose folder is not open). One of its strokes shows it then, as the agent's
               // show_channel does: the chain that opens is this sound's, not the one of whatever is in the brush.
-              const stroke = arrangement.strokes.find((entry) => entry.sampleId === sampleId)
+              // A channel whose own sound has no stroke left is shown by a stroke of a sound merged into it.
+              const stroke =
+                arrangement.strokes.find((entry) => entry.sampleId === sampleId) ??
+                arrangement.strokes.find(
+                  (entry) => sounds.find((sound) => sound.sampleId === entry.sampleId)?.channel === sampleId,
+                )
               if (stroke) setSelectedId(stroke.id)
+            },
+            merging: {
+              ask: mergeAsk,
+              onRequest: requestMerge,
+              onKeep: mergeChannels,
+              onCancel: () => setMergeAsk(null),
+              onSplit: splitChannel,
             },
             keys: {
               level: controls['synth.level'],
