@@ -222,9 +222,11 @@ export default function FocusStrip({
       data-testid="focus-strip"
       data-compact={compact ? '' : undefined}
       // As on the perform bar: Return held down is one press of the cell in focus, not the loop started and stopped,
-      // a hand dealt or a throw taken back and thrown again for every repeat of the key.
+      // a hand dealt or a throw taken back and thrown again for every repeat of the key. Undo and Redo step on
+      // while it is held, as their keys do.
       onKeyDown={(event) => {
-        if (event.key === 'Enter' && event.repeat && (event.target as Element).closest('button') !== null) {
+        const cell = (event.target as Element).closest('button')
+        if (event.key === 'Enter' && event.repeat && cell !== null && cell.dataset.stepsOnHold === undefined) {
           event.preventDefault()
         }
       }}
@@ -468,6 +470,7 @@ export default function FocusStrip({
           title={`Undo (${shortcutLabel('history.undo')})`}
           className="al-cell al-hand__glyph al-hand__gap"
           data-testid="focus-undo"
+          data-steps-on-hold=""
           {...infoProps(
             'Undo',
             infoText(
@@ -490,6 +493,7 @@ export default function FocusStrip({
           title={`Redo (${shortcutLabel('history.redo')})`}
           className="al-cell al-hand__glyph"
           data-testid="focus-redo"
+          data-steps-on-hold=""
           {...infoProps(
             'Redo',
             infoText(
