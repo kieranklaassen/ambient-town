@@ -29,7 +29,11 @@ class SamplesController < ApplicationController
       redirect_to root_path, inertia: { errors: { audio_file: "Sign in to upload to your library." } }
     end
 
+    # Only an uploaded file is a sound to keep. Text where the file should be is read by Active
+    # Storage as the signed id of a file the server already holds, and the address of a library
+    # sound carries one: another account's sound would be attached here, and any other text
+    # is an error of the server's.
     def sample_params
-      params.permit(:name, :audio_file)
+      params.permit(:name, :audio_file).select { |name, given| name != "audio_file" || given.respond_to?(:tempfile) }
     end
 end

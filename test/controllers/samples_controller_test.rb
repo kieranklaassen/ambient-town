@@ -30,6 +30,26 @@ class SamplesControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to root_path
   end
 
+  test "create takes an uploaded file and nothing in its place, another account's file least of all" do
+    sign_in_as(@user)
+    post samples_path, params: { name: "Mine", audio_file: wav_upload }
+    get root_path
+    # As it stands in the address the page is given for the sound.
+    signed_id = inertia_props["props"]["samples"].sole["url"][%r{/blobs/redirect/([^/]+)/}, 1]
+
+    sign_in_as(users(:other))
+    assert_no_difference -> { Sample.count } do
+      post samples_path, params: { name: "Theirs", audio_file: signed_id }
+      assert_redirected_to root_path
+
+      post samples_path, params: { name: "Words", audio_file: "not a file" }
+      assert_redirected_to root_path
+    end
+
+    follow_redirect!
+    assert_equal [ "Audio file must be attached" ], inertia_props["props"]["errors"]["audio_file"]
+  end
+
   test "a sample whose audio the disk would not take is not in the library, and the form says so" do
     sign_in_as(@user)
 
