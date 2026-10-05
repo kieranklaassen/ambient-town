@@ -3,6 +3,10 @@ import { csrfToken } from './saved-sessions'
 /** One request of the account's server and what it answered, read as JSON; null where it answered with no body. */
 type AccountAsk = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown) => Promise<unknown>
 
+/** Why a request of the account's server came to nothing, as the page says it. */
+export const whyNot = (error: unknown): string =>
+  error instanceof Error ? error.message : 'The server did not answer. Try again.'
+
 /**
  * What Settings asks the Rails app of the account itself, its name and the
  * invitations it makes, as the signed-in person. A refusal is thrown with

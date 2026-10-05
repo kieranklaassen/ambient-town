@@ -6,7 +6,7 @@ import type { SaveState } from './arrangement-storage'
 import HeaderPanel, { PanelNote } from './header-panel'
 import { keyLine, keysLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
-import { SESSION_NAME_LENGTH, SessionConflict, ShareEnded, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
+import { SESSION_NAME_LENGTH, SessionConflict, ShareEnded, messageOf, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
 import { silentSoundsLabel, type SilentSound } from './session-audio-files'
 import { SESSION_FILE_EXTENSION, sessionNameOfFile } from './session-file'
 import SharePanel, { peopleCount } from './share-panel'
@@ -23,9 +23,7 @@ interface PanelState {
   onPanelChange: (panel: SessionPanel | null) => void
 }
 
-export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
+export { messageOf }
 
 /** The two-button foot of a panel: what it does, and a way out. */
 function PanelActions({
@@ -182,17 +180,17 @@ export function SignInForm({
   )
 }
 
+/** What New keeps of the piece on the field. */
+function keptLine({ current, unsaved, whose }: Pick<SavedSessions, 'current' | 'unsaved' | 'whose'>): string {
+  if (!current) return 'This cannot be undone.'
+  if (unsaved) return `“${current.name}” stays as it was last saved; the changes since are lost.`
+  if (current.file === null && whose) return `“${current.name}” stays saved, as ${whose}’s piece.`
+  return `“${current.name}” stays saved ${current.file !== null ? 'in its file' : 'in your account'}.`
+}
+
 /** The confirm under New: what goes, and whether anything is kept of it. */
 function NewPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: () => void }) {
-  const { current, unsaved, whose } = sessions
-  const kept =
-    current && !unsaved
-      ? current.file === null && whose
-        ? `“${current.name}” stays saved, as ${whose}’s piece.`
-        : `“${current.name}” stays saved ${current.file !== null ? 'in its file' : 'in your account'}.`
-      : current
-        ? `“${current.name}” stays as it was last saved; the changes since are lost.`
-        : 'This cannot be undone.'
+  const kept = keptLine(sessions)
   const [error, setError] = useState<string | null>(null)
   return (
     <div data-testid="new-session-confirm">
@@ -959,7 +957,7 @@ function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
               ? SERVER_SHARES_NONE
               : busy
                 ? `Saving the session over ${whose}’s piece now.`
-                : `Saves what is on the field over “${current.name}”, ${whose}’s piece. The save replaces the one copy for everyone, and no earlier version is kept.`
+                : `Saves what is on the field over “${current.name}”, ${whose}’s piece.${ONE_COPY}`
           }
           submit
           disabled={busy || cannotSave}
@@ -1114,6 +1112,9 @@ const SIGN_IN_LEAD = 'Sign in to save sessions and open them again.'
 const FILE_HOLDS =
   'the strokes, their sounds, the instrument and the effects, with the audio of anything recorded and of the Local and Library sounds in use. Factory and generated sounds are made again where the file is opened, so only that audio makes the file large'
 
+/** What a save of a piece that is shared does, said after the sentence that names the save. */
+const ONE_COPY = ' The save replaces the one copy for everyone, and no earlier version is kept.'
+
 /** How many of the files opened lately the File menu lists; the desktop app's own menu has them all. */
 const RECENT_ROWS = 5
 
@@ -1192,7 +1193,6 @@ export default function SessionControls({
     : sharedWith > 0
       ? `It is shared with ${peopleCount(sharedWith)}.`
       : null
-  const ONE_COPY = ' The save replaces the one copy for everyone, and no earlier version is kept.'
   // Someone else's piece on a server that takes no save of it, and on no file a save would be written to.
   const copyOnly = sessions.cannotSave && !onFile
   // How the account's copy stands, for a session that is on a file and in the account.
@@ -1609,16 +1609,12 @@ export default function SessionControls({
           <SilentPanel sessions={sessions} onClose={close} />
         ) : fileAsk ? (
           <FileAskPanel path={fileAsk.path} onOpen={onOpenFile} onClose={close} />
+        ) : account ? (
+          <OpenPanel sessions={sessions} onClose={close} fileRow={openFileRow} />
         ) : (
           <>
-            {account ? (
-              <OpenPanel sessions={sessions} onClose={close} fileRow={openFileRow} />
-            ) : (
-              <>
-                <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
-                {openFileRow}
-              </>
-            )}
+            <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+            {openFileRow}
           </>
         )}
       </HeaderPanel>

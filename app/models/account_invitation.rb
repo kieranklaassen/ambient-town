@@ -4,6 +4,7 @@
 # once and for a week, and it only ever makes an account: none that exists is changed by it.
 class AccountInvitation < ApplicationRecord
   LIFETIME = 1.week
+  NO_ADDRESS = "That does not look like an email address."
 
   belongs_to :user, optional: true
 
@@ -12,7 +13,7 @@ class AccountInvitation < ApplicationRecord
 
   normalizes :email_address, with: ->(e) { e.strip.downcase }
 
-  validates :email_address, format: { with: URI::MailTo::EMAIL_REGEXP, message: "That does not look like an email address." }
+  validates :email_address, format: { with: URI::MailTo::EMAIL_REGEXP, message: NO_ADDRESS }
   before_create :issue_token
 
   scope :unaccepted, -> { where(accepted_at: nil) }

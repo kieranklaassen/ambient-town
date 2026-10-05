@@ -40,6 +40,7 @@ import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeUrl } from '@/audio/takes'
 
 import { currentMadeSound, isMadeSound, type MadeLibrary } from './made-library'
+import type { NewerSave } from './saved-sessions-contract'
 import type { SavedSoundFile } from './session-audio-files'
 
 /** Who is signed in, as the page shows it. */
@@ -171,6 +172,11 @@ export interface SessionDraft {
 
 /** The longest name the server takes. */
 export const SESSION_NAME_LENGTH = 80
+
+/** What a failure says, as the page shows it. */
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
 
 /** The server said no, or could not be reached (`status` 0). The message is one a person can read. */
 export class ServerError extends Error {
@@ -558,6 +564,28 @@ export function storeSessionLink(storage: StorageLike | null, link: SessionLink 
   } catch {
     // Storage blocked: the link lasts as long as the page.
   }
+}
+
+/** What a link to a file alone says of the account: the piece is in none. */
+export const IN_NO_ACCOUNT = { account: null, shared: null, mark: null } as const
+
+/** The link once its piece is in no account: still on its file where it has one, and changed since; otherwise none. */
+export function cutLink(link: SessionLink): SessionLink | null {
+  if (link.file === null) return null
+  return { ...link, id: null, revision: null, behind: false, edited: true, ...IN_NO_ACCOUNT }
+}
+
+/**
+ * What a newer save in the account asks. A save by another person is never
+ * one that loses nothing to open: there is one copy for everyone, and theirs
+ * went over the one the field started from. On someone else's piece a saver
+ * the server cannot name is another person too: such a save went in under a
+ * build that takes a piece's saves from its owner alone.
+ */
+export function newerSave(theirs: SavedSummary, mine: boolean, shared: boolean): NewerSave {
+  const by = theirs.savedBy
+  if (by?.you === true || (!by && !shared)) return { theirs, mine }
+  return { theirs, mine: true, savedBy: { name: by?.name ?? null } }
 }
 
 /** A name as it will be saved, or null when there is nothing left of it. */

@@ -48,6 +48,8 @@ import {
   ServerError,
   SessionConflict,
   ShareEnded,
+  cutLink,
+  newerSave,
   packSession,
   sessionName,
   unpackSession,
@@ -67,7 +69,6 @@ import { pieceFacts, textFromFacts } from '@/pages/live/soundcloud/track-text'
 import { EXPORT_MIME, overFullScaleDb } from '@/pages/live/export-file'
 import { HOSTED_SITE, isRunning, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
 import type { Invitation, MadeInvitation } from '@/pages/live/use-invitations'
-import type { NewerSave } from '@/pages/live/use-saved-sessions'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
@@ -710,10 +711,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       ...kept,
       newer: null,
       ended: say ? { by: link.shared.by, name: link.name } : null,
-      current:
-        link.file === null
-          ? null
-          : { ...link, id: null, revision: null, behind: false, edited: true, account: null, shared: null, mark: null },
+      current: cutLink(link),
     }
     savedMark = Number.NaN
   }
@@ -726,14 +724,6 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       throw error
     }
   }
-  // What a newer save in the account asks, as the page works it out (`newerSave` in use-saved-sessions.ts):
-  // a save by another person names them, and is never one that loses nothing to open.
-  const newerSave = (theirs: SavedSummary, mine: boolean, shared: boolean): NewerSave => {
-    const by = theirs.savedBy
-    if (by?.you === true || (!by && !shared)) return { theirs, mine }
-    return { theirs, mine: true, savedBy: { name: by?.name ?? null } }
-  }
-
   // The site's invitations as the page's hook has them for the owner (`use-invitations.ts`): what the
   // server refuses is resolved as its sentence and left in `note`, and the address of one that was made
   // goes to the page's note alone.

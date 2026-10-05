@@ -13,7 +13,7 @@ import { act, cleanup, render } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { encodeWav, parseScore, wavBlob } from '@kieranklaassen/live-mix'
+import { encodeWav, wavBlob } from '@kieranklaassen/live-mix'
 
 import { memoryStorage } from '@/agent/testing'
 import { takeSampleId, takeUrl } from '@/audio/takes'
@@ -27,78 +27,29 @@ import {
   readSessionLink,
   storeSessionLink,
   type Account,
-  type SessionDraft,
   type TakeShelf,
 } from '@/pages/live/saved-sessions'
 import type { SessionsStation } from '@/pages/live/saved-sessions-contract'
-import { decodeSoundFile, soundFileUid, type SoundFileHost } from '@/pages/live/session-audio-files'
+import { soundFileUid } from '@/pages/live/session-audio-files'
 import type { SessionFiles } from '@/pages/live/session-files'
-import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { useArrangement } from '@/pages/live/use-arrangement'
 import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
 import { createValueStore } from '@/pages/live/value-store'
 
 import { earlierStoreArrangement } from './earlier-build'
 import { PASSWORD, fakeServer } from './fake-session-server'
+import { NO_SOUND_FILES, PLACE, disk, draft, field, settle, sharedWithMe, stroke, strokesOf } from './session-fixtures'
 import { memoryTakeShelf, tone } from './take-shelf'
 
 afterEach(cleanup)
 
 const TAKE = takeSampleId(1)
-const PLACE = '/music/Evening.ambient'
 /** What the server says where a share ended, and what it says where it has no such piece. */
 const NO_LONGER_SHARED = 'This piece is no longer shared with you.'
 const GONE = 'That saved session is gone.'
 const NAME_IT = 'Give the session a name to save it under.'
 
-function stroke(id: string, sampleId = 7, url = '/rain.wav'): SampleRegion {
-  return {
-    ...createSampleRegion({ sampleId, name: 'Rain', url, startSec: 3, sourceDurationSec: 10 }),
-    id,
-  }
-}
-
-/** A piece with these strokes, as the browser keeps the one on the field. */
-function field(ids: readonly string[]): string {
-  const arrangement = new Arrangement()
-  arrangement.commit(ids.map((id) => stroke(id)), 'Paint')
-  return arrangement.serialize()
-}
-
-/** The same, packed to be saved under `name`. */
-function draft(name: string, ids: readonly string[]): SessionDraft {
-  return { name, ...packSession(field(ids), new MadeLibrary()) }
-}
-
 const ids = (arrangement: Arrangement) => arrangement.strokes.map((each) => each.id)
-const strokesOf = (score: unknown) => ids(new Arrangement(parseScore(score as object)))
-
-/** A browser that lists no sound and reaches no file: a carried file is decoded where it can be with no audio context. */
-const NO_SOUND_FILES: SoundFileHost = {
-  listed: () => null,
-  fetch: async () => {
-    throw new Error('Sound fetch failed (404)')
-  },
-  decode: (bytes) => decodeSoundFile(bytes),
-}
-
-/** A disk as the desktop app's shell gives it, where every dialog is answered with `PLACE`. */
-function disk(): SessionFiles {
-  const kept = new Map<string, Uint8Array>()
-  const name = (path: string) => path.split('/').pop()!.replace(/\.ambient$/, '')
-  return {
-    keepsPaths: true,
-    async save({ path, bytes }) {
-      kept.set(path ?? PLACE, bytes)
-      return { path: path ?? PLACE, name: name(path ?? PLACE) }
-    },
-    async open(path = PLACE) {
-      const bytes = kept.get(path)
-      return bytes ? { path, name: name(path), bytes } : null
-    },
-    recent: async () => [],
-  }
-}
 
 interface Setup {
   account: ReturnType<typeof fakeServer>
@@ -157,13 +108,6 @@ function setup({
   }
 }
 
-/** Lets the requests a render started be answered, and what they set be rendered. */
-async function settle() {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0))
-  })
-}
-
 /** What a request was refused with; the refusal is caught inside `act`, which a rejection would leave unfinished. */
 async function refusal(doing: () => Promise<unknown>): Promise<Error> {
   let caught: unknown = null
@@ -182,14 +126,6 @@ function asKept(storage: ReturnType<typeof memoryStorage>) {
   const copy = memoryStorage()
   for (const [key, value] of storage.data) copy.setItem(key, value)
   return copy
-}
-
-/** The second person's piece "Evening", shared with the first: what most of these start from. */
-async function sharedWithMe(account: ReturnType<typeof fakeServer>, strokes: readonly string[] = ['a']) {
-  const robin = account.as('other')
-  const piece = await robin.save(draft('Evening', strokes))
-  await robin.share(piece.id, account.people.me.email)
-  return { robin, piece }
 }
 
 /** The same with the first person's page open on it. */

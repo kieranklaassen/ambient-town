@@ -6,13 +6,17 @@ import type { Arrangement } from './arrangement'
 import { readStoredMark } from './arrangement-storage'
 import type { MadeLibrary } from './made-library'
 import {
+  IN_NO_ACCOUNT,
   SESSION_NAME_LENGTH,
   ServerError,
   SessionConflict,
   ShareEnded,
+  cutLink,
   fetchTakes,
   isReadableSession,
   keepTakes,
+  messageOf,
+  newerSave,
   packSession,
   readSessionLink,
   sessionName,
@@ -57,6 +61,7 @@ import {
 } from './session-audio-files'
 import { packSessionFile, readSessionFile } from './session-file'
 import type { RecentFile, SessionFiles } from './session-files'
+import { startOf } from './soundcloud/track-text'
 import { switchedOffLine } from './station-words'
 
 // What the saved sessions are to the rest of the page is declared in a file of its own, which has no
@@ -97,8 +102,12 @@ const NAME_IT = 'Give the session a name to save it under.'
 /** What a save of someone else's piece is refused with where the server shares no pieces: one from before it did. */
 export const SERVER_SHARES_NONE =
   'This server cannot save a piece that is shared with you. Save a copy keeps it in your own account.'
-/** What a link to a file alone says of the account: the piece is in none. */
-const IN_NO_ACCOUNT = { account: null, shared: null, mark: null } as const
+/** A save of someone else's piece, refused where the server shares no pieces. */
+class SharesNone extends Error {
+  constructor() {
+    super(SERVER_SHARES_NONE)
+  }
+}
 /**
  * The revision of a link that was stored with none and has since turned out
  * to be another kind of piece to the account that is signed in: no save has
@@ -153,8 +162,6 @@ interface UseSavedSessionsOptions {
   setStoredMark?: (mark: string | null, now?: boolean) => void
 }
 
-const messageFrom = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-
 /** The saved session a save goes over, as the link on the field has it. */
 type Over = Pick<SessionLink, 'revision' | 'account' | 'shared'> & { id: number }
 
@@ -162,12 +169,6 @@ type Over = Pick<SessionLink, 'revision' | 'account' | 'shared'> & { id: number 
 function newMark(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
   return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
-}
-
-/** The link once its piece is in no account: still on its file where it has one, and changed since; otherwise none. */
-function cutLink(link: SessionLink): SessionLink | null {
-  if (link.file === null) return null
-  return { ...link, id: null, revision: null, behind: false, edited: true, ...IN_NO_ACCOUNT }
 }
 
 /**
@@ -200,24 +201,9 @@ function freeName(name: string, taken: readonly string[]): string {
   if (!taken.includes(name)) return name
   for (let count = 2; ; count += 1) {
     const tail = ` ${count}`
-    // Half a character that takes two places is none (`sessionName`).
-    const head = name.slice(0, SESSION_NAME_LENGTH - tail.length).replace(/[\uD800-\uDBFF]$/, '')
-    const counted = `${head.trimEnd()}${tail}`
+    const counted = `${startOf(name, SESSION_NAME_LENGTH - tail.length).trimEnd()}${tail}`
     if (!taken.includes(counted)) return counted
   }
-}
-
-/**
- * What a newer save in the account asks. A save by another person is never
- * one that loses nothing to open: there is one copy for everyone, and theirs
- * went over the one the field started from. On someone else's piece a saver
- * the server cannot name is another person too: such a save went in under a
- * build that takes a piece's saves from its owner alone.
- */
-function newerSave(theirs: SavedSummary, mine: boolean, shared: boolean): NewerSave {
-  const by = theirs.savedBy
-  if (by?.you === true || (!by && !shared)) return { theirs, mine }
-  return { theirs, mine: true, savedBy: { name: by?.name ?? null } }
 }
 
 /** True while the field holds something a person made: a stroke, a sound, or an edit that can be undone. */
@@ -272,11 +258,10 @@ export function useSavedSessions({
   // The id of the account that answers: whoever the page was served to or signed in as, and since then
   // whoever a list or a piece that is gone was answered as. Another tab of the browser may have signed in.
   const whoRef = useRef(servedAccount?.id ?? null)
-  // The mark the autosave was last told: the link's, while the piece on the field is someone else's.
-  const markRef = useRef(link?.mark ?? null)
   const setStoredMarkRef = useRef(setStoredMark)
   setStoredMarkRef.current = setStoredMark
-  useEffect(() => setStoredMarkRef.current?.(markRef.current), [])
+  // The autosave is told the link's mark: one is there while the piece on the field is someone else's.
+  useEffect(() => setStoredMarkRef.current?.(linkRef.current?.mark ?? null), [])
   // The arrangement's edit mark when it last matched what was saved, or when
   // it was put on the field. The page opens with nothing to undo, so that is
   // mark 0, unless the session had changes the last visit left unsaved, or
@@ -354,15 +339,14 @@ export function useSavedSessions({
   /** The one place the link changes: state, the ref the callbacks read, and storage. */
   const relink = useCallback(
     (next: SessionLink | null) => {
+      const before = linkRef.current?.mark ?? null
       linkRef.current = next
       setLink(next)
       storeSessionLink(storage, next)
       // The piece the browser keeps says which link it goes with, and is written anew for a mark just given:
       // after the link, so that what a restart in between finds is a link without its piece, which it drops.
       const mark = next?.mark ?? null
-      if (mark === markRef.current) return
-      markRef.current = mark
-      setStoredMarkRef.current?.(mark, mark !== null)
+      if (mark !== before) setStoredMarkRef.current?.(mark, mark !== null)
     },
     [storage],
   )
@@ -429,15 +413,25 @@ export function useSavedSessions({
     whoRef.current = servedAccount?.id ?? null
   }, [servedAccount])
 
-  /** Signed out, by the person or by the server: the lists go, and so does any question about the account's copy. */
-  const signedOut = useCallback(() => {
-    setAccount(null)
-    whoRef.current = null
+  /** The lists go, and so does any question about the account's copy. */
+  const forget = useCallback(() => {
     setSessions([])
     sharing(null, false)
     setNewer(null)
     setEnded(null)
   }, [sharing])
+
+  /** Signed out, by the person or by the server. */
+  const signedOut = useCallback(() => {
+    setAccount(null)
+    whoRef.current = null
+    forget()
+  }, [forget])
+
+  /** An account that has no such piece says which account it is: another may have signed in, in another tab. */
+  const answeredAs = useCallback((error: unknown) => {
+    if (error instanceof ServerError && error.status === 404 && error.account !== null) whoRef.current = error.account
+  }, [])
 
   /** The piece on the field is in no account any more: its link is cut, and what is on the field would be lost. */
   const cut = useCallback(
@@ -484,8 +478,7 @@ export function useSavedSessions({
         } catch (error) {
           if (error instanceof ServerError && error.status === 401 && what !== 'signing-in') signedOut()
           if (error instanceof ShareEnded) unshared(error.id, true)
-          // An account that has no such piece says which account it is: another may have signed in, in another tab.
-          if (error instanceof ServerError && error.status === 404 && error.account !== null) whoRef.current = error.account
+          answeredAs(error)
           throw error
         } finally {
           if (what !== null) setBusy(null)
@@ -493,7 +486,7 @@ export function useSavedSessions({
       })()
       return what === null ? asked : out(asked)
     },
-    [out, signedOut, unshared],
+    [answeredAs, out, signedOut, unshared],
   )
 
   const requireServer = useCallback((): SessionServer => {
@@ -609,7 +602,7 @@ export function useSavedSessions({
       // Set where the save goes over someone else's piece.
       const theirs = over?.shared ? over : null
       // A server from before pieces were shared has no way to take a save of such a piece.
-      if (theirs && sharesNoneRef.current) throw new Error(SERVER_SHARES_NONE)
+      if (theirs && sharesNoneRef.current) throw new SharesNone()
       const target = serverFor(plain, over)
       let saved: SavedSummary
       try {
@@ -642,7 +635,7 @@ export function useSavedSessions({
         // A server that names no account is one from before pieces were shared: the piece is not gone, and it cannot be saved there.
         if (error.account === null) {
           sharing(null, true)
-          throw new Error(SERVER_SHARES_NONE)
+          throw new SharesNone()
         }
         // The account the piece was opened under has it no longer: its share ended, by another name.
         if (error.account === theirs.account) throw new ShareEnded(error.message, theirs.id)
@@ -991,21 +984,21 @@ export function useSavedSessions({
         if (error instanceof SessionConflict) return { account: 'newer' }
         // No longer shared with the account: the piece is on its file alone from here, and in no account.
         if (error instanceof ShareEnded && unshared(error.id, true)) return { note: error.message }
-        // An account that has no such piece says which account it is: the next save looks the piece up there.
-        if (error instanceof ServerError && error.status === 404 && error.account !== null) whoRef.current = error.account
+        // The next save looks the piece up in the account that answered.
+        answeredAs(error)
         // The file has the save and the account does not, whether or not it had the session before.
         const now = linkNow()
         if (now && !now.behind) relink({ ...now, behind: true })
-        if (messageFrom(error) === SERVER_SHARES_NONE) return { account: 'behind', note: `Saved to its file. ${SERVER_SHARES_NONE}` }
+        if (error instanceof SharesNone) return { account: 'behind', note: `Saved to its file. ${SERVER_SHARES_NONE}` }
         if (error instanceof ServerError && error.status === 401) {
           signedOut()
           return { account: 'behind', note: 'Saved to its file. Sign in again to save it to your account too.' }
         }
-        const why = error instanceof ServerError && error.status === 0 ? 'The account could not be reached' : messageFrom(error)
+        const why = error instanceof ServerError && error.status === 0 ? 'The account could not be reached' : messageOf(error)
         return { account: 'behind', note: `Saved to its file. ${why.replace(/\.$/, '')}: your account gets it at the next save.` }
       }
     },
-    [push, read, refresh, relink, server, signedOut, unshared],
+    [answeredAs, push, read, refresh, relink, server, signedOut, unshared],
   )
 
   const saveFile = useCallback(
@@ -1294,15 +1287,12 @@ export function useSavedSessions({
   syncRef.current = sync
   useEffect(() => {
     if (!server || email === null) {
-      // Signed out, here or by a token the shell found dead: the lists go, and so does any question about the account's copy.
-      setSessions([])
-      sharing(null, false)
-      setNewer(null)
-      setEnded(null)
+      // Signed out, here or by a token the shell found dead.
+      forget()
       return
     }
     void syncRef.current({ pull: true })
-  }, [server, email, sharing])
+  }, [server, email, forget])
 
   const shares = useCallback(
     async (id: number) => {
@@ -1310,7 +1300,11 @@ export function useSavedSessions({
       const target = requireServer()
       const listed = await asking(null, () => target.shares(id))
       // How many it is shared with is on its row too.
-      setSessions((rows) => rows.map((row) => (row.id === id ? { ...row, sharedWith: listed.length } : row)))
+      setSessions((rows) =>
+        rows.some((row) => row.id === id && row.sharedWith !== listed.length)
+          ? rows.map((row) => (row.id === id ? { ...row, sharedWith: listed.length } : row))
+          : rows,
+      )
       return listed
     },
     [asking, requireOwnPiece, requireServer],

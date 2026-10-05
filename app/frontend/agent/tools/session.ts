@@ -212,9 +212,12 @@ function describeSaved(saved: SavedSummary) {
   return { sessionId: saved.id, name: saved.name, savedAt: saved.updatedAt }
 }
 
+/** What another person who saved goes by where the server names none. */
+const UNNAMED_SAVER = 'someone else'
+
 /** Who saved a session last, where it was not this account: their name, which is all an agent is told of them. */
 function otherSaver(by: SavedBy | null | undefined): { savedBy: string } | Record<string, never> {
-  return by && !by.you ? { savedBy: by.name ?? 'someone else' } : {}
+  return by && !by.you ? { savedBy: by.name ?? UNNAMED_SAVER } : {}
 }
 
 /** What a newer save in the account asks, as get_state and sync_session say it. */
@@ -223,7 +226,7 @@ function describeNewer(newer: NewerSave) {
     savedAt: newer.theirs.updatedAt,
     changesHereWouldBeLost: newer.mine,
     // Another person saved it, and not this account from somewhere else: there is one copy for everyone.
-    ...(newer.savedBy ? { savedBy: newer.savedBy.name ?? 'someone else' } : {}),
+    ...(newer.savedBy ? { savedBy: newer.savedBy.name ?? UNNAMED_SAVER } : {}),
   }
 }
 

@@ -22,7 +22,10 @@ const NOTHING_SAID: Announced = { said: new Set<number>(), showing: [] }
 function announce(before: Announced, unopened: readonly SharedSummary[]): Announced {
   const arrived = unopened.filter((row) => !before.said.has(row.id))
   const kept = before.showing.flatMap((shown) => unopened.find((row) => row.id === shown.id) ?? [])
-  const same = kept.length === before.showing.length && kept.every((row, at) => row === before.showing[at])
+  // Every read of the list makes its rows anew, so they are told apart by what the note says of them.
+  const same =
+    kept.length === before.showing.length &&
+    kept.every((row, at) => row.name === before.showing[at].name && row.by === before.showing[at].by)
   if (arrived.length === 0 && same) return before
   return {
     said: arrived.length === 0 ? before.said : new Set([...before.said, ...arrived.map((row) => row.id)]),

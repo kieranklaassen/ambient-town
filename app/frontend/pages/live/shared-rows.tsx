@@ -74,6 +74,7 @@ export default function SharedRows({ sessions, run }: SharedRowsProps) {
         {shared.map((row) => {
           const onField = current?.id === row.id
           const what = asking?.id === row.id ? asking.what : null
+          const about = aboutLine(row)
           return (
             <li key={row.id} className="border-b border-al-border" data-testid="shared-session">
               {what ? (
@@ -177,8 +178,8 @@ export default function SharedRows({ sessions, run }: SharedRowsProps) {
                   </button>
                 </div>
               )}
-              <p className="truncate pr-1.5 pl-[18px] text-[10px] leading-5 text-al-dim" title={aboutLine(row)}>
-                {aboutLine(row)}
+              <p className="truncate pr-1.5 pl-[18px] text-[10px] leading-5 text-al-dim" title={about}>
+                {about}
               </p>
             </li>
           )

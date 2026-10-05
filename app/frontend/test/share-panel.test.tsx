@@ -15,14 +15,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useEffect, useState } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { parseScore, wavBlob } from '@kieranklaassen/live-mix'
+import { wavBlob } from '@kieranklaassen/live-mix'
 
 import { memoryStorage } from '@/agent/testing'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary } from '@/pages/live/made-library'
-import { packSession, type Account, type SessionDraft } from '@/pages/live/saved-sessions'
-import { decodeSoundFile, type SoundFileHost } from '@/pages/live/session-audio-files'
+import { packSession, type Account } from '@/pages/live/saved-sessions'
 import SessionControls, {
   ShareEndedNote,
   SignInCell,
@@ -34,12 +33,12 @@ import SessionControls, {
 } from '@/pages/live/session-controls'
 import { SharedNote, useSharedNote } from '@/pages/live/shared-note'
 import type { SessionFiles } from '@/pages/live/session-files'
-import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { useArrangement } from '@/pages/live/use-arrangement'
 import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
 
 import { fakeServer } from './fake-session-server'
 import { undescribedControls } from './info-coverage'
+import { NO_SOUND_FILES, PLACE, disk, draft, settle, sharedWithMe, stroke, strokesOf } from './session-fixtures'
 import { memoryTakeShelf, tone } from './take-shelf'
 
 afterEach(cleanup)
@@ -53,51 +52,6 @@ const NAMELESS =
 /** What a save of someone else's piece is refused with on a server from before pieces were shared. */
 const CANNOT_SAVE_THERE =
   'This server cannot save a piece that is shared with you. Save a copy keeps it in your own account.'
-
-function stroke(id: string, sampleId = 7, url = '/rain.wav'): SampleRegion {
-  return {
-    ...createSampleRegion({ sampleId, name: 'Rain', url, startSec: 3, sourceDurationSec: 10 }),
-    id,
-  }
-}
-
-/** A piece with these strokes, packed to be saved under `name`. */
-function draft(name: string, ids: readonly string[]): SessionDraft {
-  const arrangement = new Arrangement()
-  arrangement.commit(ids.map((id) => stroke(id)), 'Paint')
-  return { name, ...packSession(arrangement.serialize(), new MadeLibrary()) }
-}
-
-const strokesOf = (score: unknown) => new Arrangement(parseScore(score as object)).strokes.map((each) => each.id)
-
-/** A browser that lists no sound and reaches no file. */
-const NO_SOUND_FILES: SoundFileHost = {
-  listed: () => null,
-  fetch: async () => {
-    throw new Error('Sound fetch failed (404)')
-  },
-  decode: (bytes) => decodeSoundFile(bytes),
-}
-
-const PLACE = '/music/Evening.ambient'
-
-/** A disk as the desktop app's shell gives it, where every dialog is answered with `PLACE`. */
-function disk(): SessionFiles {
-  const kept = new Map<string, Uint8Array>()
-  const name = (path: string) => path.split('/').pop()!.replace(/\.ambient$/, '')
-  return {
-    keepsPaths: true,
-    async save({ path, bytes }) {
-      kept.set(path ?? PLACE, bytes)
-      return { path: path ?? PLACE, name: name(path ?? PLACE) }
-    },
-    async open(path = PLACE) {
-      const bytes = kept.get(path)
-      return bytes ? { path, name: name(path), bytes } : null
-    },
-    recent: async () => [],
-  }
-}
 
 interface Setup {
   account: ReturnType<typeof fakeServer>
@@ -211,13 +165,6 @@ function setup({ account, as = account.people.me, files = null, menu }: Setup) {
       return held.arrangement
     },
   }
-}
-
-/** Lets the requests a render started be answered, and what they set be rendered. */
-async function settle() {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0))
-  })
 }
 
 function type(testId: string, value: string) {
@@ -405,14 +352,6 @@ describe('Share, on a session of the account’s own', () => {
     expect(screen.queryByTestId('shared-sessions')).toBeNull()
   })
 })
-
-/** The second person's piece "Evening", shared with the first. */
-async function sharedWithMe(account: ReturnType<typeof fakeServer>, strokes: readonly string[] = ['a']) {
-  const robin = account.as('other')
-  const piece = await robin.save(draft('Evening', strokes))
-  await robin.share(piece.id, account.people.me.email)
-  return { robin, piece }
-}
 
 /** The first person's page with the Open list showing. */
 async function withOpenList(account: ReturnType<typeof fakeServer>) {

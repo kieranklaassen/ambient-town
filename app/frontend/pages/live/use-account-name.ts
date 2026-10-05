@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 
-import { accountAsk } from './account-ask'
+import { accountAsk, whyNot } from './account-ask'
 import { accountFrom, isRecord, type Account } from './saved-sessions'
 
 /** The name of the signed-in account: what a person sees of it in Settings and can do. */
@@ -93,7 +93,7 @@ export function useAccountName({ account, server, onSaved }: UseAccountNameOptio
           return null
         },
         (error: unknown) => {
-          const why = error instanceof Error ? error.message : 'The server did not answer. Try again.'
+          const why = whyNot(error)
           if (mine === asks.current) setNote(why)
           return why
         },

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 
-import { accountAsk } from './account-ask'
+import { accountAsk, whyNot } from './account-ask'
 import { isRecord, type Account } from './saved-sessions'
 
 /** An invitation to make an account, as the site's owner is shown it. Its address is not in it. */
@@ -99,8 +99,6 @@ interface UseInvitationsOptions {
   server: InvitationServer | null
 }
 
-const whyNot = (error: unknown) => (error instanceof Error ? error.message : 'The server did not answer. Try again.')
-
 /**
  * The invitations accounts are made by, for the one account that makes them:
  * the site's owner. No mail goes out, so the address of an invitation just
@@ -144,8 +142,9 @@ export function useInvitations({ account, server }: UseInvitationsOptions): Invi
             return null
           },
           (error: unknown) => {
-            if (mine === era.current) setNote(whyNot(error))
-            return whyNot(error)
+            const why = whyNot(error)
+            if (mine === era.current) setNote(why)
+            return why
           },
         )
         .finally(() => {

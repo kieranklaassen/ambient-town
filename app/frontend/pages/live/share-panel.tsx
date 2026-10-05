@@ -4,7 +4,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { PanelNote } from './header-panel'
 import { keysLine } from './info-keys'
-import { savedWhen, type PieceShare, type SavedSummary } from './saved-sessions'
+import { messageOf, savedWhen, type PieceShare, type SavedSummary } from './saved-sessions'
 import type { SavedSessions } from './saved-sessions-contract'
 
 /**
@@ -22,10 +22,6 @@ export function peopleCount(count: number): string {
 /** Who a share is with, as its row says it: the person's name once they have opened the piece, a hint of the address until then. */
 function sharedWith(share: PieceShare): string {
   return share.opened && share.name ? share.name : share.hint
-}
-
-function messageOf(failure: unknown): string {
-  return failure instanceof Error ? failure.message : String(failure)
 }
 
 interface SharePanelProps {
