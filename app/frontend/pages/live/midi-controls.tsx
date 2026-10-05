@@ -184,6 +184,8 @@ export default function MidiControls({
   const awayRef = useRef<string | null>(null)
   const mountedRef = useRef(true)
   const refreshInputsRef = useRef<(access: MIDIAccess) => void>(() => {})
+  /** What is hidden now: the browser can take a while to hand MIDI over, and a Push can be connected meanwhile. */
+  const hidePortRef = useRef(hidePort)
 
   useEffect(() => {
     surfaceRef.current = surface
@@ -402,9 +404,10 @@ export default function MidiControls({
 
   useEffect(() => {
     refreshInputsRef.current = refreshInputs
+    hidePortRef.current = hidePort
     // What is hidden changed: a port that went is let go of, one that came back is offered.
     if (accessRef.current) refreshInputs(accessRef.current)
-  }, [refreshInputs])
+  }, [refreshInputs, hidePort])
 
   useEffect(() => {
     mountedRef.current = true
@@ -434,9 +437,10 @@ export default function MidiControls({
         if (!mountedRef.current || accessRef.current !== access) return
         refreshInputsRef.current(access)
       })
-      refreshInputs(access)
+      // Not the ones this press was made with: what is hidden may have changed while the browser was asked.
+      refreshInputsRef.current(access)
       setStatus({ kind: 'ready' })
-      const listed = listInputs(access, hidePort)
+      const listed = listInputs(access, hidePortRef.current)
       const wanted = readStored(storage).input
       const named = listed.find((entry) => entry.name === wanted)
       if (wanted === '') {
