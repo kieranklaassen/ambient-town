@@ -335,6 +335,25 @@ describe('AgentChat', () => {
     )
   })
 
+  it('cuts a long tool result between two characters, never through one', async () => {
+    // A name of characters two units long, wherever the limit falls in it: with one of these two paddings
+    // the limit lies in the middle of a character, with the other at its end.
+    for (const pad of ['', 'a']) {
+      const name = `${pad}${'\u{1F327}'.repeat(MAX_RESULT_CHARS)}`
+      const host = createTestHost({ library: [{ id: 1, name, url: '/samples/1.wav' }] })
+      const { send, requests } = fakeSend(asks(call('call_1', 'list_sounds', { source: 'library' })), says('Long.'))
+      const chat = new AgentChat({ host: () => host, send })
+      await chat.ask('List my library', never(), noEvents)
+
+      const [result] = toolResults(requests[1].messages)
+      const kept = result.content.slice(0, result.content.indexOf('\n[The result was cut here'))
+      expect(kept.length).toBeGreaterThanOrEqual(MAX_RESULT_CHARS - 1)
+      expect(kept.length).toBeLessThanOrEqual(MAX_RESULT_CHARS)
+      // Half a character is not text: the request would carry a unit no server reads as a letter.
+      expect(/[\uD800-\uDBFF]$/.test(kept), `a result cut with the padding "${pad}" ends in half a character`).toBe(false)
+    }
+  })
+
   it('leaves a result that fits as it is', async () => {
     const host = createTestHost()
     const { send, requests } = fakeSend(asks(call('call_1', 'get_guide')), says('Read.'))

@@ -331,6 +331,8 @@ export const deviceTools: AgentTool[] = [
       await host.settle()
       const error = host.state().instrumentError
       if (error) fail(`The instrument did not load: ${error}`)
+      // A pick made while this one was tried is the one that lands: this one changed nothing, and the name asked for is not the instrument that plays.
+      if (engine.instrumentId !== args.deviceId) fail('The instrument did not load: another pick took over.')
       return { instrument: { deviceId: engine.instrumentId, name: choice.name, params: paramValues(engine.synth.device) } }
     },
   },

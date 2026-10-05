@@ -68,8 +68,11 @@ const CONTROL_TEST_IDS: Readonly<Record<string, LiveControlId>> = {
   'master-gain': 'master.gain',
 }
 
-/** A part of a strip of the mixer: `mixer-strip-<sample id | keys | mic | master>-<part>`. */
-const STRIP_PART = /^mixer-strip-(\d+|keys|mic|master)-(fader|pan|mute|solo)$/
+/**
+ * A part of a strip of the mixer: `mixer-strip-<sample id | keys | mic | master>-<part>`.
+ * A sample's id may be below zero: a file of a local folder counts down from minus one.
+ */
+const STRIP_PART = /^mixer-strip-(-?\d+|keys|mic|master)-(fader|pan|mute|solo)$/
 
 const STRIP_CONTROLS = { fader: 'level', pan: 'pan', mute: 'mute', solo: 'solo' } as const
 

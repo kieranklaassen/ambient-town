@@ -88,6 +88,13 @@ function heldKey(event: KeyboardEvent): string {
 const WALKING_KEYS = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'])
 
 /**
+ * Keys that are held with another. One going down while a key is held does
+ * not end that key's repeats (not on a Mac, nor under X11): they come on,
+ * with the modifier in them.
+ */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph'])
+
+/**
  * A key held down comes again and again, and a shortcut, a list or a picker
  * acts on the first of them only: the ones after it are let through. Left to
  * the browser they do what the first was kept from doing, or worse: Space
@@ -106,8 +113,10 @@ export function useHeldKeys(): void {
     // The last press that was not a repeat. Whether it was kept is asked when a repeat comes: by then everything has heard it.
     let pressed: KeyboardEvent | null = null
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.repeat) pressed = event
-      else if (!WALKING_KEYS.has(event.key) && pressed?.defaultPrevented && heldKey(pressed) === heldKey(event)) event.preventDefault()
+      if (!event.repeat) {
+        // A modifier that goes down under a held key is not the press its repeats belong to: that one is still remembered.
+        if (!MODIFIER_KEYS.has(event.key)) pressed = event
+      } else if (!WALKING_KEYS.has(event.key) && pressed?.defaultPrevented && heldKey(pressed) === heldKey(event)) event.preventDefault()
     }
     // In the capture phase: a list or a picker that keeps its keys to itself would never let the repeat come up to here.
     window.addEventListener('keydown', onKeyDown, true)

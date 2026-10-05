@@ -269,11 +269,12 @@ export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boo
     next = { ...next, durationSec, fixedLength: true }
   }
   if (fields.startSec !== undefined) {
-    next = { ...next, startSec: snap ? snapSec(fields.startSec) : fields.startSec }
+    // Whole and inside the loop, as a dragged stroke stays: there is always room for the shortest stroke.
+    // Only a start the call gives is held to that: a stroke off the grid in the last beat is not moved by muting it.
+    const startSec = snap ? snapSec(fields.startSec) : fields.startSec
+    next = { ...next, startSec: Math.min(startSec, LOOP_LENGTH_SEC - (snap ? SNAP_SEC : MIN_CLIP_SEC)) }
   }
-  // Whole and inside the loop, as a dragged stroke stays: there is always room for the shortest stroke.
-  next = { ...next, startSec: Math.min(next.startSec, LOOP_LENGTH_SEC - (snap ? SNAP_SEC : MIN_CLIP_SEC)) }
-  if (clipEndSec(next) > LOOP_LENGTH_SEC) {
+  if ((fields.startSec !== undefined || fields.durationSec !== undefined) && clipEndSec(next) > LOOP_LENGTH_SEC) {
     next = { ...next, durationSec: LOOP_LENGTH_SEC - next.startSec, fixedLength: true }
   }
   if (fields.rows !== undefined) next = { ...next, rows: clampRows(fields.rows) }

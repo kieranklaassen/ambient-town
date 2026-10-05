@@ -322,6 +322,22 @@ describe('resolve_proposals', () => {
     expect(await call(host, 'resolve_proposals', { answer: 'drop' })).toEqual({ dropped: 2, waiting: 0 })
   })
 
+  it('counts a proposal named twice once', async () => {
+    const { host, long } = await setup()
+    const [a, b, c] = await propose(host, [
+      { soundId: long.soundId, startSec: 0, durationSec: 4 },
+      { soundId: long.soundId, startSec: 8, durationSec: 4 },
+      { soundId: long.soundId, startSec: 16, durationSec: 4 },
+    ])
+    expect(
+      await call(host, 'resolve_proposals', { answer: 'drop', proposalIds: [a.proposalId, a.proposalId] }),
+    ).toEqual({ dropped: 1, waiting: 2 })
+    const result = await call(host, 'resolve_proposals', { answer: 'keep', proposalIds: [b.proposalId, b.proposalId] })
+    expect(result.kept.map((stroke: Row) => stroke.strokeId)).toEqual([b.proposalId])
+    expect(result).toMatchObject({ waiting: 1, total: 1 })
+    expect(waitingIds(host)).toEqual([c.proposalId])
+  })
+
   it('refuses a proposal that does not wait, and answers none of the call', async () => {
     const { host, long } = await setup()
     const [a, b] = await propose(host, [

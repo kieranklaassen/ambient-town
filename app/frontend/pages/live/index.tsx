@@ -88,19 +88,15 @@ import AgentWindow from './agent-window'
 import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId } from '@/audio/takes'
-import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
+import DeviceStrip, { type ActiveSound } from './device-strip'
 import {
-  exportDoneNote,
   renderedFile,
   saveBlob,
   saveCover,
   summarizeExport,
   type ExportFile,
-  type ExportNote,
   type ExportResult,
-  type RenderedFile,
 } from './export-file'
-import { runExport, type ExportProgress } from './export-job'
 import ExportPanel, { lengthLine } from './export-panel'
 import {
   exportShapeWords,
@@ -259,6 +255,8 @@ import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
 import { useLink } from './use-link'
+import { useExport } from './use-export'
+import { useShownChannel } from './use-shown-channel'
 import { useFactory } from './use-factory'
 import EffectBrowser from './effect-browser'
 import { pressSwapCell } from './effect-picker'
@@ -747,7 +745,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const instrumentPicksRef = useRef<PickTurns | null>(null)
   instrumentPicksRef.current ??= createPickTurns()
   const instrumentPicks = instrumentPicksRef.current
-  const [exporting, setExporting] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   // How many passes of the loop an export holds.
   const [keptExportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
@@ -755,16 +752,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const exportPasses = clampExportPasses(keptExportPasses)
   // The kind of file an export writes, its shape and its fade; with the passes, what the panel is set to.
   const [exportChoices, setExportChoices] = useState(() => readStoredExportChoices(browserStorage()))
-  // How far the export that is running is, and when it began on `Date.now`'s clock.
-  const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null)
-  const [exportStartedAt, setExportStartedAt] = useState<number | null>(null)
-  // The last export's files, kept with their bytes until the next: to save again, play back or send on.
-  const [exportResult, setExportResult] = useState<ExportResult | null>(null)
-  const [exportNote, setExportNote] = useState<ExportNote | null>(null)
-  // The channel the device strip shows; the browser's chains load onto it.
-  const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
-  // How many times the page has asked the strip for a chain: see `showChain`.
-  const [chainAsked, setChainAsked] = useState(0)
   // The desktop app's plug-in host; null in a browser tab.
   const { host: pluginHost, state: pluginState } = usePluginHost(browserStorage())
   // The way to the Mac app, for a browser tab only: the app itself, known by its plug-in host or its bridge, offers none.
@@ -899,17 +886,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [brushSample, brushRows],
   )
 
-  /**
-   * Brings a channel up in the bottom bar as its chain, where its effects are:
-   * the bar opens if it was folded, and the mix or the plug-in list gives way.
-   * What the door of a mixer strip does, from anywhere else on the page.
-   */
-  function showChain(channel: DeviceChannel) {
-    setDeviceChannel(channel)
-    setStripView('chain')
-    setBarOpen(true)
-    setChainAsked((asked) => asked + 1)
-  }
+  // The channel the device strip shows; the browser's chains load onto it. `showChain` brings one
+  // up in the bottom bar from anywhere else on the page, and `showInput` the Input tab.
+  const {
+    channel: deviceChannel,
+    setChannel: setDeviceChannel,
+    asked: chainAsked,
+    showChain,
+    showInput,
+  } = useShownChannel({ setStripView, setBarOpen })
 
   // The sound the strip's Sound channel edits: the selected stroke's, else the brush's.
   const activeSound: ActiveSound | null = useMemo(() => {
@@ -1349,6 +1334,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }, [])
 
   const exportSettings: ExportSettings = { ...exportChoices, passes: exportPasses }
+  // The export itself: one render at a time, how far it is, the files it left and the line about them.
+  const {
+    exporting,
+    running: exportRunning,
+    progress: exportProgress,
+    startedAt: exportStartedAt,
+    result: exportResult,
+    note: exportNote,
+    exportAudio,
+    renderForUpload,
+    forget: forgetExport,
+  } = useExport({
+    engineRef,
+    settings: exportSettings,
+    notes: () => ({ held: noteRouter.latchedNotes, chords: chords.playingPlan }),
+    faults: sampleFaults,
+  })
   // With Realign on, how many passes it takes the sounds to be back together: a loop of that length closes as the piece does.
   const exportComesRound = useMemo(
     () => passesToComeRound(sounds.filter((sound) => sound.strokes > 0).map((sound) => sound.laneSec)),
@@ -1616,70 +1618,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
   }
 
-  /**
-   * Renders the piece as `settings` say and keeps the files in the export
-   * panel, with what was measured of them. Export hands them to the browser
-   * as downloads and Upload sends one on: there is one way of rendering.
-   * Null when the sound is off or an export is already running.
-   */
-  async function produceExport(settings: ExportSettings): Promise<ExportResult | null> {
-    const engine = engineRef.current
-    if (!engine || exporting) return null
-    setExporting(true)
-    setExportStartedAt(Date.now())
-    setExportProgress({ phase: 'rendering', fraction: 0, renderedSec: 0, totalSec: 0 })
-    try {
-      const result = await runExport(
-        engine,
-        settings,
-        { held: noteRouter.latchedNotes, chords: chords.playingPlan },
-        setExportProgress,
-        undefined,
-        // A sound that could not be read is not on its way: the export leaves it silent and says so.
-        sampleFaults,
-      )
-      setExportResult(result)
-      return result
-    } finally {
-      setExporting(false)
-      setExportProgress(null)
-      setExportStartedAt(null)
-    }
-  }
-
-  /**
-   * Renders the piece as the export panel is set, or as `settings` say, and
-   * hands the files to the browser as downloads. They stay in the panel
-   * afterwards, with what was measured of them.
-   */
-  async function exportAudio(settings: ExportSettings = exportSettings) {
-    if (!engineRef.current || exporting) return
-    setExportNote(null)
-    try {
-      const result = await produceExport(settings)
-      if (!result) return
-      for (const file of result.files) saveBlob(file.blob, file.name)
-      setExportNote(exportDoneNote(result.files, result))
-    } catch (error) {
-      // The panel says of the last export only that it failed. A render for an
-      // upload that fails says so in the Upload panel, and what was exported stays.
-      setExportResult(null)
-      setExportNote({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
-    }
-  }
-
-  /**
-   * What Upload sends when no exported file was picked for it: an export as
-   * the panel is set, kept in the panel and not saved. Where the panel says
-   * both, the WAV goes up: SoundCloud makes its own smaller copies.
-   */
-  async function renderForUpload(): Promise<RenderedFile> {
-    if (!engineRef.current) throw new Error('The sound is off: start it to render the piece.')
-    const result = await produceExport({ ...exportSettings, format: uploadFormat(exportSettings.format) })
-    if (!result) throw new Error('An export is running. Upload when it is done.')
-    return renderedFile(result, result.files[0])
-  }
-
   // Every sound with a stroke on the field gets decoded once there is an
   // engine and somewhere to fetch it from: strokes restored from a save,
   // dropped before audio started, or whose local folder was just opened again.
@@ -1747,12 +1685,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   )
 
   // Recording the live input ---------------------------------------------------
-
-  /** The Input tab, in front of the mix: where the device is picked and a refusal is spelled out. */
-  const showInput = useCallback(() => {
-    setDeviceChannel('input')
-    setStripView('chain')
-  }, [setStripView])
 
   const recording = useLiveRecording({
     engineRef,
@@ -2555,8 +2487,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setPickedMarkerId(null)
     setRenamingMarkerId(null)
     setUnplayableNote(null)
-    setExportNote(null)
-    setExportResult(null)
+    forgetExport()
     // A file picked to go up was the session's that is leaving.
     soundcloud.pickFile(null)
     setSessionError(null)
@@ -3802,7 +3733,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     measureError: input.measureError,
     playingSampleId,
     previewingId: factory.preview.previewingId ?? factory.preview.renderingId,
-    exporting,
+    // Read as it is asked for: the rest is the page as last drawn, and an export begins between two
+    // draws. A second one asked for in the same tick is told that one is rendering.
+    get exporting() {
+      return exporting || exportRunning()
+    },
     exportNote,
     lastExport: exportSummary,
     exportPasses,

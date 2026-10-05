@@ -218,6 +218,25 @@ describe('a session file handed over once the window is there', () => {
     assert.deepEqual(sent, [])
     assert.equal(await electron.invoke('ambient-live:session-pending'), file)
   })
+
+  it('waits for that page too when it was picked under Open Recent in the menu bar', async () => {
+    const file = sessionFile('Dawn.ambient')
+    sent.length = 0
+    // The menu bar is there before the page is: a reload, or the first moments of a launch.
+    window.webContents.emit('did-navigate')
+    const fileMenu = electron.Menu.getApplicationMenu().find((menu) => menu.label === 'File')
+    const recent = fileMenu.submenu.find((item) => item.label === 'Open Recent').submenu
+    const item = recent.find((entry) => entry.toolTip === file)
+    assert.ok(item, 'the file is not under Open Recent')
+
+    item.click(item, window)
+
+    assert.deepEqual(sent, [])
+    assert.equal(await electron.invoke('ambient-live:session-pending'), file)
+    // And once the page listens, a pick is sent to it at once.
+    item.click(item, window)
+    assert.deepEqual(sent, [['ambient-live:file-request', { action: 'open-file', path: file }]])
+  })
 })
 
 describe('quitting', () => {

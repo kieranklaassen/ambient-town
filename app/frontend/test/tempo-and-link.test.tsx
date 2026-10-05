@@ -313,6 +313,39 @@ describe("the arrow beside the Link cell, and Link's menu", () => {
     expect(screen.queryByTestId('transport-link-menu-panel')).toBeNull()
   })
 
+  it('stays shut when Link comes back after it went away with the menu open', () => {
+    const linkMenu = menu()
+    const bar = (link: LinkCell, shown?: LinkMenu) => (
+      <div data-lm-theme="graphite">
+        <Transport
+          transport="stopped"
+          playhead={createPlayheadStore()}
+          loopEnabled
+          onTransportChange={vi.fn()}
+          onLoopEnabledChange={vi.fn()}
+          onLinkToggle={vi.fn()}
+          bpm={120}
+          link={link}
+          linkMenu={shown}
+        />
+      </div>
+    )
+    const { rerender } = render(bar(ON, linkMenu))
+    fireEvent.click(screen.getByTestId('transport-link-menu'))
+    expect(screen.queryByTestId('transport-link-menu-panel')).not.toBeNull()
+    // The plug-in host went away and took Link with it: the arrow is switched off and the menu is gone.
+    rerender(bar({ ...OFF, status: 'unavailable' }))
+    expect(screen.queryByTestId('transport-link-menu-panel')).toBeNull()
+    expect(screen.getByTestId<HTMLButtonElement>('transport-link-menu').disabled).toBe(true)
+    // The host is back. Nobody pressed the arrow: the menu does not come up by itself and take the keys.
+    rerender(bar(OFF, linkMenu))
+    expect(screen.queryByTestId('transport-link-menu-panel')).toBeNull()
+    expect(screen.getByTestId('transport-link-menu').getAttribute('aria-expanded')).toBe('false')
+    // A press opens it as ever.
+    fireEvent.click(screen.getByTestId('transport-link-menu'))
+    expect(screen.queryByTestId('transport-link-menu-panel')).not.toBeNull()
+  })
+
   it('is there and does nothing where Link cannot run', () => {
     for (const status of ['absent', 'unavailable'] as const) {
       renderInShell({ ...OFF, status }, menu())

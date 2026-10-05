@@ -159,6 +159,33 @@ describe('a key held down', () => {
     expect(actions).toEqual(['transport.spaceStop', 'mixer.mute.5', 'session.save'])
   })
 
+  it('stays kept when a modifier goes down while it is held: its repeats come on, and are still its own', () => {
+    const actions = listen()
+    const button = add('button')
+    expect(press(button, SPACE)).toBe(true)
+    expect(press(button, held(SPACE))).toBe(true)
+    // Shift goes down under the held key. On a Mac and under X11 the held key goes on repeating, shifted now.
+    expect(press(button, { key: 'Shift', code: 'ShiftLeft', shiftKey: true })).toBe(false)
+    expect(press(button, held({ ...SPACE, shiftKey: true }))).toBe(true)
+    // The same for Q, which opened a list with a search: no "Q" is typed there once Shift is down.
+    const SWAP = { key: 'q', code: 'KeyQ' }
+    expect(press(document.body, SWAP)).toBe(true)
+    const search = add('input', (input) => (input.type = 'text'))
+    search.addEventListener('keydown', (event) => event.stopPropagation())
+    for (const modifier of [
+      { key: 'Shift', code: 'ShiftRight', shiftKey: true },
+      { key: 'Control', code: 'ControlLeft', ctrlKey: true },
+      { key: 'Alt', code: 'AltLeft', altKey: true },
+      { key: 'Meta', code: 'MetaLeft', metaKey: true },
+    ]) {
+      expect(press(search, modifier)).toBe(false)
+      expect(press(search, held({ ...SWAP, key: 'Q', shiftKey: true }))).toBe(true)
+    }
+    // A modifier held down comes again and again itself where the system repeats it: that is no repeat of the key kept.
+    expect(press(search, held({ key: 'Shift', code: 'ShiftLeft', shiftKey: true }))).toBe(false)
+    expect(actions).toEqual(['transport.spaceStop', 'device.swap'])
+  })
+
   it('stays kept where its first press sent the keys: the rename key is not the reload of the field it opened, nor Q a letter in the list it opened', () => {
     const actions = listen({ markerSelected: true })
     const RENAME = { key: 'r', code: 'KeyR', ctrlKey: true }

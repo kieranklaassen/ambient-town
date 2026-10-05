@@ -109,6 +109,29 @@ describe('what can be mapped', () => {
     expect(target('reverb-decay')).toMatchObject({ target: { kind: 'device', device: 'reverb', param: 'decay' } })
   })
 
+  it('is the strip of a file of a local folder too, whose id is below zero', () => {
+    render(
+      <section className="al-strip" aria-label="Field strip" data-testid="mixer-strip--1">
+        <div data-testid="mixer-strip--1-pan" />
+        <button type="button" data-testid="mixer-strip--1-mute" aria-label="Mute Field">
+          M
+        </button>
+        <div data-testid="mixer-strip--1-fader" />
+      </section>,
+    )
+    const target = (testId: string) => mapTargetFor(screen.getByTestId(testId), null)
+    expect(target('mixer-strip--1-fader')).toEqual({
+      target: { kind: 'strip', track: 'brush--1', control: 'level' },
+      label: 'Field level',
+    })
+    expect(target('mixer-strip--1-pan')?.target).toEqual({ kind: 'strip', track: 'brush--1', control: 'pan' })
+    // A switch of the strip, as any other sound's is, and not a press of the button that draws it.
+    expect(target('mixer-strip--1-mute')).toEqual({
+      target: { kind: 'strip', track: 'brush--1', control: 'mute' },
+      label: 'Field mute',
+    })
+  })
+
   it('is not a readout, a name, a part the master does not have, or map mode’s own controls', () => {
     render(<Page />)
     const target = (testId: string) => mapTargetFor(screen.getByTestId(testId), null)

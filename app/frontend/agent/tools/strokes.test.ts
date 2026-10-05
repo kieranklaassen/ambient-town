@@ -669,6 +669,24 @@ describe('update_strokes', () => {
     expect(stored(host, id).durationSec).toBe(1)
   })
 
+  it('leaves a stroke off the grid in the last beat where it is when the call gives no start', async () => {
+    const { host, long } = await setup()
+    const startSec = LOOP_LENGTH_SEC - 0.2
+    const [late] = await paint(host, [{ soundId: long.soundId, startSec, durationSec: 0.1 }], { snap: false })
+    const id = late.strokeId
+    expect(late.startSec).toBe(startSec)
+    // Muting it is no move, with snap left on as it is by default.
+    expect(await update(host, id, { muted: true })).toMatchObject({ startSec, durationSec: 0.1, muted: true })
+    expect(await update(host, id, { gainDb: -6, row: 9 })).toMatchObject({ startSec, durationSec: 0.1, row: 9 })
+    expect(stored(host, id).startSec).toBe(startSec)
+    // A new length is one from where the stroke starts, as the handle at its end gives.
+    const longer = await update(host, id, { durationSec: 2 })
+    expect(longer.startSec).toBe(startSec)
+    expect(longer.endSec).toBe(LOOP_LENGTH_SEC)
+    // A start the call gives is still snapped and kept a beat inside the loop.
+    expect((await update(host, id, { startSec })).startSec).toBe(LOOP_LENGTH_SEC - SNAP_SEC)
+  })
+
   it('sets a stroke\u2019s own level, and puts it back with zero', async () => {
     const { host, id } = await one()
     const quiet = await update(host, id, { gainDb: -6 })
