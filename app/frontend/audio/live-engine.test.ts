@@ -32,6 +32,7 @@ import {
   type Patch,
   type PatchDevice,
   type PlanarAudio,
+  type Score,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 import {
@@ -1355,6 +1356,102 @@ describe('LiveEngine follows the arrangement', () => {
     // Not this app's document: nothing to open.
     expect(live.playable(createScore({ id: 'elsewhere', name: 'Elsewhere' }))).toBeNull()
     expect(live.document.score.groups.map((group) => group.id)).toEqual(['clips'])
+    await live.close()
+  })
+
+  /**
+   * An engine on `document`, which takes `next` while the build waits for its graph: the page is up
+   * by then and has no engine to ask (`swapArrangement`), so a session opened in that moment, or the
+   * account's newer save coming by itself, is loaded as it is.
+   */
+  async function buildAsAnotherPieceArrives(document: ScoreDocument, next: Score) {
+    // What the renderer cannot make as it came, it says: counted here and kept off the test's output.
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const built = await build(undefined, document, () => queueMicrotask(() => document.load(next)))
+      return { ...built, said: errors.mock.calls.length }
+    } finally {
+      errors.mockRestore()
+    }
+  }
+
+  it('brings a piece up to this build when it took the field while the engine was being built', async () => {
+    const written = new ScoreDocument(createArrangementScore())
+    written.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'gone-1', deviceId: 'a-device-that-left', params: { amount: 1 }, bypass: false },
+    })
+    const old = parseScore(written.serialize())
+    old.tracks = []
+
+    const { live, said } = await buildAsAnotherPieceArrives(new ScoreDocument(createArrangementScore()), old)
+    expect(live.unplayable).toBeNull()
+    expect(live.document.score.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, INPUT_TRACK])
+    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
+    // And it is on the graph: the master has its limiter after the three the engine pins there.
+    expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 1)
+    // As it came it could not be made, which was said once, before it was brought up.
+    expect(said).toBe(1)
+    await live.close()
+  })
+
+  it('stands in for a plug-in this machine lacks in a piece that took the field while the engine was being built', async () => {
+    const saved = new ScoreDocument(createArrangementScore())
+    for (const op of soundOps(saved.score, { sampleId: 7, name: 'Rain' })) saved.apply(op)
+    saved.apply({
+      type: 'device.add',
+      owner: 'brush-7',
+      device: { id: 'verb-1', deviceId: VERB_ID, params: { p12: 0.3 }, bypass: false },
+    })
+    const before = saved.serialize()
+
+    const { live } = await buildAsAnotherPieceArrives(
+      new ScoreDocument(createArrangementScore()),
+      parseScore(before),
+    )
+    expect(live.unplayable).toBeNull()
+    expect(live.document.serialize()).toBe(before)
+    expect(live.engine.devices.describe(VERB_ID)).toMatchObject({ unavailable: true })
+    // Nothing in the piece changed for the stand-in, and it is rendered all the same.
+    const [, standIn] = live.brushTrack(7)?.track.strip.inserts ?? []
+    expect(standIn?.id).toBe(VERB_ID)
+    expect(standIn?.getParam('p12')).toBe(0.3)
+    await live.close()
+  })
+
+  it('sets aside a piece it cannot play that took the field while the engine was being built', async () => {
+    const { live } = await buildAsAnotherPieceArrives(
+      new ScoreDocument(createArrangementScore()),
+      createScore({ id: 'elsewhere', name: 'Elsewhere' }),
+    )
+    expect(live.unplayable).toContain('"elsewhere"')
+    expect(live.document.score.groups.map((group) => group.id)).toEqual(['clips'])
+    expect(live.clips.name).toBe('clips')
+    await live.close()
+  })
+
+  it('keeps the first piece it set aside when another it cannot play takes the field while it is being built', async () => {
+    const { live } = await buildAsAnotherPieceArrives(
+      new ScoreDocument(createScore({ id: 'here', name: 'Here' })),
+      createScore({ id: 'elsewhere', name: 'Elsewhere' }),
+    )
+    // The browser's own piece is nowhere else; the one that came since is still where it was opened from.
+    expect(live.unplayable).toContain('"here"')
+    expect(live.document.score.groups.map((group) => group.id)).toEqual(['clips'])
+    await live.close()
+  })
+
+  it('still keeps the piece it set aside when one it can play takes the field while it is being built', async () => {
+    const saved = new ScoreDocument(createArrangementScore())
+    for (const op of soundOps(saved.score, { sampleId: 7, name: 'Rain' })) saved.apply(op)
+    const { live } = await buildAsAnotherPieceArrives(
+      new ScoreDocument(createScore({ id: 'here', name: 'Here' })),
+      parseScore(saved.serialize()),
+    )
+    // The page takes its copy of the first from here once the engine is built (`adoptAudio`).
+    expect(live.unplayable).toContain('"here"')
+    expect(live.brushTrack(7)).toBeDefined()
     await live.close()
   })
 

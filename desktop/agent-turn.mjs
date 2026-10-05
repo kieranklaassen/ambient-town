@@ -16,6 +16,9 @@ import Anthropic from '@anthropic-ai/sdk'
  */
 export const DEFAULT_MODEL = 'claude-sonnet-5-5'
 
+/** Where the key is sent, unless the shell is given another host (`ANTHROPIC_API_BASE`, main.mjs). */
+const ANTHROPIC = 'https://api.anthropic.com'
+
 // The limits of `Agent::Turn`, number for number; the test holds the two together. The page
 // hands the model a fixed few tools (app/frontend/agent/window-tools.ts), far fewer than this.
 export const MAX_MESSAGES = 200
@@ -230,17 +233,44 @@ function failureOf(error, apiKey, model) {
 }
 
 /**
+ * The SDK's client for one request. What it is not told it takes from the
+ * environment: ANTHROPIC_BASE_URL as the host to ask, ANTHROPIC_AUTH_TOKEN as
+ * a login to send beside the key, and ANTHROPIC_CUSTOM_HEADERS as headers for
+ * every request, which take the key's place when they name one. Those are set
+ * for other programs (Claude Code behind a gateway), and an app started from
+ * that terminal has them too. The key is Anthropic's: it goes there, with
+ * nothing of theirs beside it.
+ */
+function clientFor({ apiKey, baseURL, fetch }) {
+  // The SDK has no way to be told there are no such headers: it is made while they are out of its sight.
+  const theirs = process.env.ANTHROPIC_CUSTOM_HEADERS
+  delete process.env.ANTHROPIC_CUSTOM_HEADERS
+  try {
+    return new Anthropic({
+      apiKey,
+      authToken: null,
+      baseURL: baseURL || ANTHROPIC,
+      // Somebody is waiting on the answer: try a failed request once more, not twice.
+      maxRetries: 1,
+      ...(fetch ? { fetch } : {}),
+    })
+  } finally {
+    if (theirs !== undefined) process.env.ANTHROPIC_CUSTOM_HEADERS = theirs
+  }
+}
+
+/**
  * Asks the model for its next message. `apiKey` goes to Anthropic and nowhere
- * else. `baseURL` is another host speaking Anthropic's API, for the tests.
+ * else. `baseURL` is another host speaking Anthropic's API, for the tests,
+ * and `fetch` stands in for the network there.
  * Rejects with `TurnFailed`, or with the abort when `signal` fires.
  */
-export async function answerTurn(request, { apiKey, model = DEFAULT_MODEL, baseURL, signal } = {}) {
+export async function answerTurn(request, { apiKey, model = DEFAULT_MODEL, baseURL, signal, fetch } = {}) {
   const fault = faultIn(request)
   if (fault) throw new TurnFailed(fault, 422)
   if (!apiKey) throw new TurnFailed('The agent has no API key.', 503)
 
-  // Somebody is waiting on the answer: try a failed request once more, not twice.
-  const client = new Anthropic({ apiKey, maxRetries: 1, ...(baseURL ? { baseURL } : {}) })
+  const client = clientFor({ apiKey, baseURL, fetch })
   const plain = (withThinking) => ({
     model,
     max_tokens: MAX_OUTPUT_TOKENS,

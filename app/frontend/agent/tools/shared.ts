@@ -261,5 +261,10 @@ export function findPatch(host: AgentHost, patchId: string): PatchEntry {
   )
 }
 
+/** Refuses a name that is only space: the row a list gives it would have nothing on it. */
+export function needName(name: string): void {
+  if (name.trim() === '') fail('A name of spaces alone would leave its row blank: give it a name.')
+}
+
 export const PRESET_CATEGORY_IDS = FACTORY_PRESET_CATEGORIES.map((category) => category.id)
 export const CHAIN_CATEGORY_IDS = FACTORY_CHAIN_CATEGORIES.map((category) => category.id)

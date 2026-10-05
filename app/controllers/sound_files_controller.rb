@@ -4,7 +4,8 @@
 class SoundFilesController < ApplicationController
   include AccountEndpoint
 
-  rescue_from(ActiveRecord::RecordNotFound) { render_error "That sound's file is not in your account.", :not_found }
+  # A file that is gone from the disk is as far out of reach as one the account never had.
+  rescue_from(ActiveRecord::RecordNotFound, ActionController::MissingFile) { render_error "That sound's file is not in your account.", :not_found }
 
   def index
     render json: { sound_files: Current.user.sound_files.pluck(:uid) }

@@ -203,6 +203,15 @@ describe('the stored hand', () => {
     // A pick that names no slot is Any.
     expect(parseHand(JSON.stringify({ ...emptyHand(1), pick: 12 }))?.pick).toBe('any')
   })
+
+  it('is taken with a file of a local folder in a slot: its id is below zero', () => {
+    const hand = { ...fillHand(emptyHand(6), library()), held: [false, true, false, false, false] }
+    const put = { ...hand, ids: hand.ids.map((id, slot) => (slot === 4 ? -1 : id)) }
+    expect(parseHand(JSON.stringify(put))).toEqual(put)
+    // Still a whole number, and still nothing else.
+    expect(parseHand(JSON.stringify({ ...put, ids: put.ids.map((id) => (id === -1 ? -1.5 : id)) }))).toBeNull()
+    expect(parseHand(JSON.stringify({ ...put, seed: -1 }))).toBeNull()
+  })
 })
 
 describe('Hand', () => {
@@ -234,6 +243,24 @@ describe('Hand', () => {
     expect(hand.put(4, 901)).toBe(true)
     expect(hand.sound(4)?.name).toBe('beat 1')
     expect(hand.put(4, 12345)).toBe(false)
+  })
+
+  it('keeps the rest of the hand over a visit when one slot holds a file of a local folder', () => {
+    const storage = memory()
+    const hand = new Hand(storage, () => 5)
+    // A file of a local folder is listed with no kind, under an id that counts down from minus one.
+    hand.setSounds([...library(), { id: -1, name: 'field', url: 'blob:field', kind: null }])
+    hand.hold(1, true)
+    hand.pick(2)
+    expect(hand.put(4, -1)).toBe(true)
+
+    // The next visit has no folder open: that one slot is dealt again, and the others stand as they were.
+    const again = new Hand(storage, () => 99)
+    again.setSounds(library())
+    expect(again.snapshot.seed).toBe(5)
+    expect(again.snapshot.ids.slice(0, 4)).toEqual(hand.snapshot.ids.slice(0, 4))
+    expect(again.snapshot.held).toEqual([false, true, false, false, false])
+    expect(again.snapshot.pick).toBe(2)
   })
 
   it('moves Any on with each stroke, and does not pick an empty slot', () => {

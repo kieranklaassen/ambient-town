@@ -23,6 +23,9 @@ class Agent::Turn
     When you have acted, say in a sentence or two what you made or changed and where the person finds it. Write plain sentences: the window shows your words as typed, so use no markdown, headings or lists.
   TEXT
 
+  # The same sentence as the desktop app's shell has for it (desktop/agent-turn.mjs).
+  DECLINED = "The model declined to answer this. Say it another way, or start a new conversation."
+
   # The provider would not, or could not, answer. The message is fit to show the person.
   class Failed < StandardError; end
 
@@ -34,6 +37,9 @@ class Agent::Turn
 
   def reply
     answer = chat.generate # one completion; the tool calls in it come back unrun
+    # A refusal comes with no words, or with the few that were out before it: handed on as an
+    # answer, the window would show nothing and the person would not know why.
+    raise Failed, DECLINED if answer.content_filtered?
 
     { message: message_from(answer), usage: usage_of(answer), model: Agent.model, finish_reason: answer.finish_reason }
   rescue RubyLLM::Error, Faraday::Error => error
