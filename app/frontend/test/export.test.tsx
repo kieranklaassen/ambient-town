@@ -1065,6 +1065,46 @@ describe('runExport', () => {
     expect((await exported(held)).listenNote).toBe(said('Keys and the Master'))
   })
 
+  it('says of the piece as it stood when the render began: what is changed while the files are made is not in them', async () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({ type: 'batch', ops: soundOps(document.score, { sampleId: 7, name: 'Take 1' }) })
+    document.apply({
+      type: 'device.add',
+      owner: MASTER_OWNER,
+      device: { id: 'tamer-1', deviceId: 'tamer', params: { listen: 1 }, bypass: false },
+    })
+    const painted = { document } as unknown as LiveEngine
+    const why = 'This take is no longer kept in this browser.'
+    /** An export during whose render `change` is made to the piece. */
+    const exported = async (change: () => void) => {
+      const { deps: with_ } = deps(DEFAULT_EXPORT_SETTINGS)
+      const render = with_.render
+      with_.render = async (live, options) => {
+        const rendered = await render(live, options)
+        change()
+        return { ...rendered, silent: [7] }
+      }
+      return runExport(painted, DEFAULT_EXPORT_SETTINGS, NO_NOTES, undefined, with_, new Map([[7, why]]))
+    }
+
+    // Listen switched off while the render runs: the files were begun with it on, and still say so.
+    const off = await exported(() =>
+      document.apply({ type: 'device.setParams', device: 'tamer-1', params: { listen: 0 } }),
+    )
+    expect(off.listenNote).toContain('Listen is on in the Tamer on the Master')
+
+    // Switched on while it runs: these files hold the sound itself.
+    const on = await exported(() =>
+      document.apply({ type: 'device.setParams', device: 'tamer-1', params: { listen: 1 } }),
+    )
+    expect(on.listenNote).toBeNull()
+
+    // Another piece on the field by the time the files are written: the silent sound keeps the name it had in this one.
+    const left = await exported(() => document.load(createArrangementScore()))
+    expect(left.silentNote).toBe(`“Take 1” is silent here: ${why}`)
+    expect(left.listenNote).toContain('Listen is on in the Tamer on the Master')
+  })
+
   it('fails as the render does, with nothing written', async () => {
     const { deps: with_ } = deps(DEFAULT_EXPORT_SETTINGS)
     with_.render = async () => {
