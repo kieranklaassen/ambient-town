@@ -322,7 +322,10 @@ export const deviceTools: AgentTool[] = [
     run: async (args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number }, host) => {
       if (args.channel === 'sound' && args.soundId != null) {
         const sound = findSound(host, args.soundId)
-        if (host.state().activeSound?.sampleId !== sound.id) {
+        // A sound merged into another's channel is shown as that channel: the strip names the sound it is named after.
+        const channel =
+          host.arrangement.snapshot.sounds.find((entry) => entry.sampleId === sound.id)?.channel ?? sound.id
+        if (host.state().activeSound?.sampleId !== channel) {
           const stroke = host.arrangement.strokes.find((entry) => entry.sampleId === sound.id)
           if (stroke) host.select(stroke.id)
           else host.pickBrush(sound)

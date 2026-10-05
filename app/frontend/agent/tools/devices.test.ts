@@ -1406,6 +1406,27 @@ describe('show_channel', () => {
     expect(host.page.selectedId).toBeNull()
   })
 
+  it('leaves the selection alone for a sound merged into the channel the strip already shows', async () => {
+    const host = createTestHost({ library: [RAIN, SEA] })
+    const { painted } = await ok(host, 'add_strokes', {
+      strokes: [
+        { soundId: SEA.id, startSec: 0 },
+        { soundId: RAIN.id, startSec: 4 },
+        { soundId: RAIN.id, startSec: 8 },
+      ],
+    })
+    host.arrangement.mergeChannel(RAIN.id, SEA.id)
+    // The rain's second stroke is in hand: the strip shows the channel the rain plays through, named after the sea.
+    host.page.selectedId = painted[2].strokeId
+    host.page.activeSound = { sampleId: SEA.id, name: 'Sea', colour: null }
+    expect(await ok(host, 'show_channel', { channel: 'sound', soundId: RAIN.id })).toEqual({
+      channelShown: 'sound',
+      soundShown: { soundId: SEA.id, name: 'Sea' },
+    })
+    expect(host.page.selectedId).toBe(painted[2].strokeId)
+    expect(host.page.brush).toBeNull()
+  })
+
   it('refuses a sound there is not, and changes nothing', async () => {
     const host = createTestHost({ library: [RAIN] })
     expect(await refused(host, 'show_channel', { channel: 'sound', soundId: 99 })).toBe(
