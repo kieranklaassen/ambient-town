@@ -518,6 +518,12 @@ interface Opening {
   account?: ReturnType<typeof fakeAccount>
   /** Whether the server found somebody signed in as it served the page. */
   signedIn?: boolean
+  /**
+   * How asking for the line comes out: it opens, unless a test says. `none`
+   * is the desktop app's shell with nobody signed in, which names no cable;
+   * `fails` is a shell that cannot be asked.
+   */
+  line?: 'opens' | 'none' | 'fails'
 }
 
 /** A page as its hooks are put together in `index.tsx`, with what the tests read off it. */
@@ -623,7 +629,14 @@ describe('a page with a station', () => {
     }
   }
 
-  function open({ id, local = memoryStorage(), session = memoryStorage(), account = fakeAccount(), signedIn: served = true }: Opening = {}): OpenPage {
+  function open({
+    id,
+    local = memoryStorage(),
+    session = memoryStorage(),
+    account = fakeAccount(),
+    signedIn: served = true,
+    line: answer = 'opens',
+  }: Opening = {}): OpenPage {
     if (id) session.setItem(STATION_PAGE_KEY, JSON.stringify({ id, claimedAt: null, seenAt: null, choice: null }))
     const made = new MadeLibrary()
     const takes = memoryTakeShelf().shelf
@@ -646,8 +659,10 @@ describe('a page with a station', () => {
       unmount: () => rendered.unmount(),
     }
     // The line is a moment in coming, as it is where a shell is asked for it.
-    const opener = async (): Promise<StationLine> => {
+    const opener = async (): Promise<StationLine | null> => {
       await new Promise((resolve) => setTimeout(resolve, 20))
+      if (answer === 'none') return null
+      if (answer === 'fails') throw new Error('The shell could not be asked.')
       return { join: (as) => refusable(line.join(as), () => refused, listeners) }
     }
 
@@ -1057,6 +1072,50 @@ describe('a page with a station', () => {
     expect(ids(a.arrangement)).toEqual(['theirs'])
   })
 
+  it('whose sign-out fails while a remote, is still signed in and a remote again, with its own piece put aside as it was', async () => {
+    const { a, b, own } = await besideLinked()
+    choose(b, 'control')
+    await settle()
+    // The server cannot be reached: the request to sign out rejects.
+    vi.spyOn(b.account.server, 'signOut').mockRejectedValue(new ServerError('The server could not be reached.', 0))
+    let said: unknown = null
+    await act(async () => {
+      await b.now.station.signOut(() => b.now.saved.signOut()).catch((error: unknown) => {
+        said = error
+      })
+    })
+    // Whoever asked is told. The station was closed for the attempt, so its own piece is on the field.
+    expect(said).toMatchObject({ message: 'The server could not be reached.' })
+    expect(b.now.station.station).toBeNull()
+    expect(b.now.arrangement.serialize()).toBe(own)
+
+    await decided()
+    // Still signed in, and among the stations again: a remote as before, by the choice its tab kept.
+    expect(b.now.saved.account).toEqual(OWNER)
+    expect(b.now.station.station).not.toBeNull()
+    expect(b.now.station.snapshot).toMatchObject({ role: 'remote', follows: true, engine: false })
+    expect(b.now.station.note).toBeNull()
+    expect(a.station.snapshot.stations.map(({ id, remote, here }) => ({ id, remote, here }))).toEqual([
+      { id: 'a', remote: false, here: true },
+      { id: 'b', remote: true, here: true },
+    ])
+    // Its own piece is put aside with its marks, as it was the first time. The autosave and the account's copy are what they were.
+    expect(strokes(b)).toEqual(['theirs'])
+    expect(readOwnPiece(b.session)).toEqual({ piece: own, link: b.now.saved.current, saved: false })
+    expect(keptIds(b.local)).toEqual(['mine', 'unsaved'])
+    expect([...b.account.kept.keys()]).toEqual([1])
+    expect(b.account.strokes(1)).toEqual(['mine'])
+    expect(ids(a.arrangement)).toEqual(['theirs'])
+
+    // Play here brings it back byte for byte, still marked as changed.
+    choose(b, 'play')
+    await settle()
+    expect(b.now.arrangement.serialize()).toBe(own)
+    expect(b.now.saved.current).toMatchObject({ id: 1, name: 'Evening', edited: true, revision: 0 })
+    expect(b.now.saved.unsaved).toBe(true)
+    expect(b.session.getItem(OWN_PIECE_KEY)).toBeNull()
+  })
+
   it('remembered as a remote, opens no audio context before it knows what it is, and starts its engine when no main station is there', async () => {
     const local = memoryStorage()
     local.setItem(STATION_CHOICE_KEY, 'control')
@@ -1110,6 +1169,27 @@ describe('a page with a station', () => {
     expect(b.now.station.note).toBeNull()
     // The engine a browser remembered as a remote holds back starts: no station comes to decide.
     expect(b.now.status).toBe('live')
+    expect([...new Set(line.relayed.map(({ message }) => message.from))]).toEqual(['a'])
+  })
+
+  it.each([
+    ['is answered that there is none', 'none'],
+    ['finds the asking failed', 'fails'],
+  ] as const)('remembered as a remote, that asks for its line and %s, has no station and plays on its own', async (_how, answer) => {
+    otherStation('a')
+    const local = memoryStorage()
+    local.setItem(STATION_CHOICE_KEY, 'control')
+    const b = open({ id: 'b', local, line: answer })
+    // Until it knows, it holds its engine back, as a browser remembered as a remote does.
+    await settle(10)
+    expect(b.now.status).toBe('remote')
+    expect(contexts).toHaveLength(0)
+    await decided()
+    expect(b.now.station.station).toBeNull()
+    expect(b.now.station.note).toBeNull()
+    // No station comes to decide: the engine starts, once.
+    expect(b.now.status).toBe('live')
+    expect(contexts.map((context) => context.state)).toEqual(['running'])
     expect([...new Set(line.relayed.map(({ message }) => message.from))]).toEqual(['a'])
   })
 })
