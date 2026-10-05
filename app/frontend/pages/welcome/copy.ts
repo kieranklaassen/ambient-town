@@ -549,7 +549,7 @@ export const SECTIONS: Section[] = [
       { icon: 'link', name: 'Ableton Link', marks: ['mac'], text: 'One tempo and one place in the bar with every Link app on the network, and audio in and out over Link.' },
       { icon: 'plug', name: 'Your plug-ins', marks: ['mac'], text: 'VST3 and Audio Unit effects in the chains, and plug-in instruments under the keys.' },
       { icon: 'phone', name: 'A phone or tablet as a remote', marks: ['account', 'untried'], text: 'It joins in control mode: it plays no sound, and what is pressed on it is done on the main station, where it is heard.' },
-      { icon: 'together', name: 'A piece shared', marks: ['next'], text: 'Invite someone into a piece with a link, and work on it together.' },
+      { icon: 'together', name: 'A piece shared', marks: ['account'], text: 'Share a piece with someone else who has an account. They take a copy, or open it and save it in turn.' },
     ],
     groups: [
       {
@@ -576,7 +576,8 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'A remote', marks: ['account', 'untried'], text: 'Open Ambient Town on a phone or a tablet signed in to the same account and it is offered control mode: it plays no sound, shows the piece of the main station, and what is pressed on it is done there, where it is heard.' },
           { name: 'Any number of them', marks: ['account', 'untried'], text: 'Any number can join, each with its own view of the one piece.' },
-          { name: 'A piece shared', marks: ['next'], text: 'An invitation by link, so two accounts can open one piece.' },
+          { name: 'A piece shared', marks: ['account'], text: 'Share a piece with the address of someone who has an account. They find it under Shared with you and take a copy, or open it and save it. There is one copy: when two save, the later one is asked which stays.' },
+          { name: 'An account by invitation', marks: ['account'], text: 'The owner of the site makes an invitation for one address and sends it on. Whoever opens it sets a name and a password. Others see the name, never the address.' },
         ],
       },
     ],
