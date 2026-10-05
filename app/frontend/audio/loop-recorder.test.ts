@@ -491,6 +491,26 @@ describe('LoopRecorder', () => {
     expect(recorder.recording).toBe(false)
   })
 
+  it('ends for good when the transport is stopped, though it is started again before the take has arrived', async () => {
+    for (const reason of ['stop', 'pause', 'end']) {
+      const { ctx, recorder, looper, layers, ended, transport, change, runTo } = await build()
+      looper.start()
+      await runTo(STARTED_AT + 1)
+      change(reason)
+      // Play is pressed again at once: what was played up to the stop is still on its way in.
+      transport.state = 'playing'
+      transport.anchor = { contextTime: ctx.currentTime, positionSec: 0 }
+      change('start')
+      await settle()
+      expect(looper.state).toBe('idle')
+      expect(ended).toEqual([null])
+      expect(recorder.recording).toBe(false)
+      expect(layers).toHaveLength(1)
+      expect(layers[0]!.last).toBe(true)
+      expect(layers[0]!.layer.durationSec).toBeCloseTo(1, 4)
+    }
+  })
+
   it('counts passes on through every recording, so two layers never share a number', async () => {
     const { looper, layers, runTo } = await build()
     looper.start()
