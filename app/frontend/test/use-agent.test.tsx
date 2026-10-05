@@ -616,6 +616,40 @@ describe('useAgent: the agent window', () => {
     expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 
+  it('does not take a change to a new piece for a step made in the piece before it', async () => {
+    const host = createTestHost()
+    const sound = FACTORY_SAMPLES[0].id
+    const { send } = fakeSend(
+      {
+        message: {
+          role: 'assistant',
+          tool_calls: [call('call_1', 'add_strokes', { strokes: [{ soundId: sound, startSec: 0 }] })],
+        },
+      },
+      says('Painted.'),
+    )
+    const page = setup({ page: host, send })
+    await page.say('Paint it')
+    const [painted] = page.model.entries
+      .filter((entry) => entry.kind === 'tool')
+      .map((entry) => (entry as { activity: ToolActivity }).activity)
+    expect(page.model.undoFor(painted)).toEqual({ changes: 1 })
+
+    // A new session: the stroke is gone with the piece it was in, and there is nothing to take back.
+    await runTool(host, 'new_session', {}, 'script')
+    expect(host.arrangement.strokes).toHaveLength(0)
+    expect(page.model.undoFor(painted)).toBe('undone')
+
+    // The first stroke painted in the new piece is the same kind of step, made at the same point in
+    // its piece. It is not that step come back: the row's Undo stays away, and a press on it takes
+    // nothing of the new piece.
+    await runTool(host, 'add_strokes', { strokes: [{ soundId: sound, startSec: 8 }] }, 'script')
+    expect(host.arrangement.strokes).toHaveLength(1)
+    expect(page.model.undoFor(painted)).toBe('undone')
+    act(() => page.model.undo(painted))
+    expect(host.arrangement.strokes).toHaveLength(1)
+  })
+
   it('has no undo to offer before the page has handed over its host', () => {
     const page = setup({ page: null })
     const activity = { id: 1, caller: 'script', tool: 'add_strokes', title: 'Paint strokes', arguments: {}, outcome: { ok: true, result: null }, at: 0, steps: [3] } satisfies ToolActivity
