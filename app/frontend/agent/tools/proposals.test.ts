@@ -402,6 +402,21 @@ describe('resolve_proposals', () => {
     expect(again.kept).toMatchObject([{ strokeId: past.proposalId, startSec: 28, endSec: 32 }])
   })
 
+  it('keeps a ghost on its beat when the tempo changes, as the page does', async () => {
+    const { host, short } = await setup()
+    await call(host, 'set_length', { bars: 16 })
+    const [ghost] = await propose(host, [{ soundId: short.soundId, startSec: 28, durationSec: 2 }])
+    // Twice as fast: the piece is 16 s long, and beat 56 is at 14 s.
+    await call(host, 'set_tempo', { bpm: 240 })
+    const { waiting } = await call(host, 'list_proposals')
+    expect(waiting).toHaveLength(1)
+    expect(waiting[0]).toMatchObject({ proposalId: ghost.proposalId, startSec: 14 })
+    expect(waiting[0].pastEnd).toBeUndefined()
+    const kept = await call(host, 'resolve_proposals', { answer: 'keep' })
+    expect(kept.kept).toHaveLength(1)
+    expect(host.arrangement.strokes.find((stroke) => stroke.id === ghost.proposalId)?.startSec).toBe(14)
+  })
+
   it('refuses when nothing waits, and an answer that is neither', async () => {
     const { host } = await setup()
     expect(await refusal(host, 'resolve_proposals', { answer: 'keep' })).toBe('No proposals are waiting.')
