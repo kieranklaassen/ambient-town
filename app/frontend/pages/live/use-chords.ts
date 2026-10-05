@@ -91,6 +91,8 @@ export function useChords(options: UseChordsOptions): Chords {
   // `origins` has the round an edit by hand was made in, under the chords
   // that edit left: the drift counts on from it while the piece holds those
   // chords. `frozen` is the round Hold was pressed in: a held loop stays put.
+  // `heldAt` has the round it stands in under chords it has been given since,
+  // by an edit: the chords it had before stay in theirs, for an undo.
   const latest = useRef({
     options,
     soundingAt: (_round: number): ChordSetup => setup,
@@ -98,12 +100,13 @@ export function useChords(options: UseChordsOptions): Chords {
     kept,
     origins: new Map<string, number>(),
     frozen: 0,
+    heldAt: new Map<string, number>(),
   })
   const soundingAt = (at: number): ChordSetup => {
     if (!drifting) return setup
-    const { origins, frozen } = latest.current
+    const { origins, frozen, heldAt } = latest.current
     const origin = origins.get(kept) ?? 0
-    const now = hold !== null ? frozen : Math.max(0, at)
+    const now = hold !== null ? (heldAt.get(kept) ?? frozen) : Math.max(0, at)
     // Gone back to before the edit: the drift is the piece's own again.
     return drift(now >= origin ? now - origin : now)
   }
@@ -128,7 +131,8 @@ export function useChords(options: UseChordsOptions): Chords {
           if (at >= 0 && at < origin) {
             state.origins.delete(state.kept)
             // A held loop stays on the chords it has: its round is one of the piece's own count from here.
-            if (state.frozen >= origin) state.frozen -= origin
+            const stood = state.heldAt.get(state.kept) ?? state.frozen
+            if (stood >= origin) state.heldAt.set(state.kept, stood - origin)
           }
           setRound(at)
         },
@@ -158,7 +162,7 @@ export function useChords(options: UseChordsOptions): Chords {
       // chords count it: longer chords have come round fewer times).
       const at = playing ? player.roundWith(chordParameters(next, scale, hold)) : 0
       latest.current.origins.set(chordsKey(next), at)
-      latest.current.frozen = at
+      latest.current.heldAt.set(chordsKey(next), at)
       if (playing) setRound(at)
     }
     options.onSetupChange(next, label)
@@ -180,7 +184,10 @@ export function useChords(options: UseChordsOptions): Chords {
       setPlaying(on)
     },
     onHoldChange: (on) => {
-      if (on) latest.current.frozen = Math.max(0, round)
+      if (on) {
+        latest.current.frozen = Math.max(0, round)
+        latest.current.heldAt.clear()
+      }
       setHold(on ? target : null)
       setPicked(null)
     },

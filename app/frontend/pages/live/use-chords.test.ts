@@ -138,4 +138,29 @@ describe('useChords under a loop the page changes', () => {
     // Back to the first time round, which is before the edit: Hold keeps the loop where it was.
     expect(chords.at(2)).toEqual(later)
   })
+
+  it('has the chords a held loop stood on again when an edit made under Hold is undone rounds later', () => {
+    const chords = chordsOn(DRIFTING)
+    chords.press(() => chords.tools().onPlayingChange(true))
+    chords.at(1)
+    chords.at(33)
+    const held = chords.at(65)
+    expect(held).not.toEqual(DRIFTING.degrees)
+    chords.press(() => chords.tools().onHoldChange(true))
+    // The four chords come round twice more under the hold, which keeps them as they are.
+    chords.at(97)
+    expect(chords.at(129)).toEqual(held)
+    const other = (held[0] + 1) % 7
+    chords.press(() => chords.tools().onSwap(other, 0))
+    const edited = chords.degrees()
+    expect(edited).toEqual([other, ...held.slice(1)])
+    // Undo: the held loop is on the chords it stood on before the edit.
+    chords.load(DRIFTING)
+    expect(chords.degrees()).toEqual(held)
+    expect(chords.at(135)).toEqual(held)
+    // Redo: the edit is back.
+    chords.load(chords.written[0])
+    expect(chords.degrees()).toEqual(edited)
+    expect(chords.at(140)).toEqual(edited)
+  })
 })
