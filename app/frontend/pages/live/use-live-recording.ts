@@ -302,12 +302,15 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
           // loop next brings it round: the stand-in plays this repetition,
           // through the take's own track and from the stroke's place.
           await engine.whenRendered()
-          await engine.standInFor(
-            sampleId,
-            bridge,
-            layer.durationSec,
-            takePlace(region, arrangement.snapshot.depth),
-          )
+          // The take's track was in the piece that left: the stand-in has nowhere to play in the one that came.
+          if (!left()) {
+            await engine.standInFor(
+              sampleId,
+              bridge,
+              layer.durationSec,
+              takePlace(region, arrangement.snapshot.depth),
+            )
+          }
         }
         if (left()) {
           // The take is made, and listed: its stroke was for the session that left.
@@ -326,7 +329,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         bridge?.stop()
         // Nothing was made of it: its number goes back, as a dropped layer's does.
         if (!made) optionsRef.current.takeIds.current.delete(sampleId)
-        fail(failure instanceof Error ? failure.message : String(failure), 'take')
+        // What went wrong with a layer of the session that left is not said on the one that came: the layer is dropped either way.
+        if (!left()) fail(failure instanceof Error ? failure.message : String(failure), 'take')
       } finally {
         if (passesRef.current.get(layer.pass)?.sampleId === sampleId) {
           passesRef.current.delete(layer.pass)

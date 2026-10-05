@@ -982,6 +982,48 @@ describe('useLiveRecording', () => {
     expect(hook.result.current.strokes).toEqual([])
   })
 
+  it('says nothing on the session that came of a layer of the one that left which could not be read in', async () => {
+    const page = setup()
+    const { hook, engine, arrangement, onTake, takeIds, layer, land } = page
+    await act(() => hook.result.current.start())
+    let refuse: (failure: Error) => void = () => {}
+    engine.adoptSample.mockImplementationOnce(() => new Promise((_resolve, reject) => (refuse = reject)))
+    const stop = vi.fn()
+    await land(layer(0, 4, 28, 0.5, { stop } as unknown as TakeBridge))
+    await act(() => hook.result.current.stop())
+
+    replaceSession(page)
+    refuse(new Error('The take could not be read.'))
+    await turns()
+    // The layer is dropped as it would have been had it been read in: what went wrong with it is not this session's to hear.
+    expect(hook.result.current.error).toBeNull()
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(onTake).not.toHaveBeenCalled()
+    expect(takeIds.current.size).toBe(0)
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.strokes).toEqual([])
+  })
+
+  it('hands no stand-in to the engine for a take whose session left while the engine was rendering', async () => {
+    const page = setup()
+    const { hook, engine, arrangement, layer, land } = page
+    await act(() => hook.result.current.start())
+    let rendered: () => void = () => {}
+    engine.whenRendered.mockImplementationOnce(() => new Promise<void>((resolve) => (rendered = resolve)))
+    const stop = vi.fn()
+    await land(layer(0, 4, 28, 0.5, { stop } as unknown as TakeBridge))
+    await act(() => hook.result.current.stop())
+
+    replaceSession(page)
+    rendered()
+    await turns()
+    // The take's track was in the piece that left: the stand-in has nowhere to play in this one.
+    expect(engine.standInFor).not.toHaveBeenCalled()
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.error).toBeNull()
+  })
+
   it('stops the stand-in and says what went wrong when a take cannot be made', async () => {
     const { hook, engine, arrangement, layer, land } = setup()
     await act(() => hook.result.current.start())
