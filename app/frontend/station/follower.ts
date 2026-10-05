@@ -63,6 +63,14 @@ const ASK_AGAIN_MS = 2000
 const ASK_GAP_MS = 1000
 
 /**
+ * How long a remote makes no edit before its page takes the confirmed piece
+ * itself. Longer than an undo step waits for the next edit to join it: a
+ * knob's turn and a fader's moves fold while half a second or less passes
+ * between two of them.
+ */
+const STILL_MS = 2000
+
+/**
  * `waiting` has no piece yet. `differs` follows, but has stopped comparing
  * its piece with the main station's: the two still differed after the piece
  * was taken whole. `stopped` follows no more: an entry or a piece came that
@@ -210,6 +218,10 @@ export class Follower {
   private sentAt = Number.NEGATIVE_INFINITY
   private sendTimer: ReturnType<typeof setTimeout> | null = null
   private againTimer: ReturnType<typeof setTimeout> | null = null
+  /** The page's piece has been made again since it last took the confirmed one itself. */
+  private remade = false
+  private editedAt = Number.NEGATIVE_INFINITY
+  private stillTimer: ReturnType<typeof setTimeout> | null = null
   /** The pieces that came whole are opened one after the other. */
   private taking: Promise<void> = Promise.resolve()
   private current: FollowerStatus = { state: 'waiting', pending: 0, refused: 0, mismatches: 0 }
@@ -283,7 +295,8 @@ export class Follower {
     for (const stop of this.stops) stop()
     if (this.sendTimer !== null) clearTimeout(this.sendTimer)
     if (this.againTimer !== null) clearTimeout(this.againTimer)
-    this.sendTimer = this.againTimer = null
+    if (this.stillTimer !== null) clearTimeout(this.stillTimer)
+    this.sendTimer = this.againTimer = this.stillTimer = null
     this.arrangement.follow(null)
   }
 
@@ -293,6 +306,7 @@ export class Follower {
   private edited(edit: StationEdit): void {
     // With no piece of the main station's here yet, the edit was to the piece that is about to go.
     if (this.closed || this.stopped || !this.confirmed || this.epoch === null) return
+    this.editedAt = Date.now()
     // The step's name is only this arrangement's own: with the run it is this page load's.
     const gesture = edit.gesture === null ? null : `${this.run}:${edit.gesture}`
     const last = this.unsent[this.unsent.length - 1]
@@ -450,8 +464,46 @@ export class Follower {
    */
   private show(): void {
     const ops = [...this.pending.map((sent) => sent.op), ...this.unsent.map(batchOp)]
-    if (ops.length === 0 && !this.arrangement.gestureOpen) this.arrangement.adopt(this.confirmed!)
-    else this.arrangement.rebuild(this.confirmed!, ops)
+    if (ops.length === 0 && !this.arrangement.gestureOpen) {
+      this.hold()
+      return
+    }
+    this.arrangement.rebuild(this.confirmed!, ops)
+    this.remade = true
+    this.holdWhenStill()
+  }
+
+  /** The page takes the confirmed piece itself. */
+  private hold(): void {
+    this.arrangement.adopt(this.confirmed!)
+    this.remade = false
+  }
+
+  /**
+   * Has the page take the confirmed piece itself once this remote is still.
+   * The edits of a page made again are usually answered as they were sent,
+   * and nothing shows the piece then: the log would keep every piece the page
+   * was made again from for as long as the station follows. Taking the piece
+   * starts the arrangement's history over, so it waits until no edit could
+   * join an undo step that is open here.
+   */
+  private holdWhenStill(): void {
+    if (this.stillTimer !== null || !this.remade || this.closed) return
+    const wait = this.editedAt + STILL_MS - Date.now()
+    this.stillTimer = setTimeout(
+      () => {
+        this.stillTimer = null
+        if (this.closed || this.stopped || !this.confirmed || !this.remade) return
+        const still =
+          this.pending.length === 0 &&
+          this.unsent.length === 0 &&
+          !this.arrangement.gestureOpen &&
+          Date.now() - this.editedAt >= STILL_MS
+        if (still) this.hold()
+        else this.holdWhenStill()
+      },
+      wait > 0 ? wait : STILL_MS,
+    )
   }
 
   /** The main station sent the piece whole. */
@@ -485,7 +537,7 @@ export class Follower {
     } else if (this.repair === 'asked') {
       this.repair = 'fetched'
     }
-    if (another) this.arrangement.adopt(score)
+    if (another) this.hold()
     else this.show()
     this.dismiss()
     this.drain()

@@ -222,7 +222,9 @@ export class MainLooks {
     }
     if (!(this.options.followed?.() ?? true)) {
       // Nobody to say it to, and nothing owed: a remote that attaches is told every look as it then stands.
+      // So is one that was told them before and is heard again on the socket it was on: its page slept.
       this.owed.clear()
+      this.told.clear()
       this.whole = false
       return
     }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_AUTHOR, type Operation, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
 
 import { brushLaneId } from '@/audio/arrangement-score'
+import { liveControl, liveControlOf } from '@/audio/live-controls'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import type { Marker } from '@/pages/live/markers'
@@ -25,6 +26,8 @@ import { pack, unpack, type Entry, type Packed, type Unnumbered } from './wire'
 /** As the follower has them: the least time between two edits sent, and how long it waits before it asks again. */
 const OP_GAP_MS = 34
 const ASK_AGAIN_MS = 2000
+/** As the follower has it: how long a remote makes no edit before its page takes the confirmed piece itself. */
+const STILL_MS = 2000
 
 /** Lets the line deliver, what is being packed finish, and what waits its turn be sent. */
 const settle = (ms = 600) => vi.advanceTimersByTimeAsync(ms)
@@ -437,6 +440,55 @@ describe('an edit a remote made that the main station answers otherwise', () => 
     main.arrangement.undo()
     expect(main.arrangement.undoSteps).toHaveLength(steps - 1)
     expect(ids(main.arrangement.strokes)).not.toContain('s')
+  })
+
+  it('lets go of the pieces its page was made again from when the main station took its edit as it was sent', async () => {
+    const main = stations.main()
+    paint(main.arrangement, 'a', 3)
+    const remote = stations.remote('r1', main)
+    await settle()
+    stations.line.set({ delayMs: 100 })
+    const remade = () => remote.arrangement.document.log.entries.filter((entry) => entry.op.type === 'score.replace').length
+
+    // The main station's stroke lands under a knob turned on the remote, which the main station takes as it is.
+    paint(main.arrangement, 'q', 20)
+    remote.arrangement.setControl('reverb.mix', 0.4)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(remote.follower.status).toMatchObject({ pending: 0, refused: 0 })
+    expect(remade()).toBe(1)
+
+    await settle(STILL_MS)
+    expect(remade()).toBe(0)
+    expect(remote.arrangement.document.log.length).toBe(0)
+    expectInStep(main, remote)
+  })
+
+  it('keeps a knob’s turn one undo step on the main station, though the page was made again in the middle of it', async () => {
+    const main = stations.main()
+    const remote = stations.remote('r1', main)
+    await settle()
+    stations.line.set({ delayMs: 20 })
+    const steps = main.arrangement.undoSteps.length
+    const mixOf = (arrangement: Arrangement) => liveControlOf(arrangement.score, liveControl('reverb.mix'))
+    const mix = mixOf(main.arrangement)
+
+    // Turned for longer than the remote waits before its page takes the confirmed piece, with never half a second
+    // between two moves. Something that is no undo step lands on the main station under the second move.
+    for (let move = 1; move <= 12; move += 1) {
+      if (move === 2) main.arrangement.document.apply({ type: 'score.setMeta', patch: { note: { n: 1 } } }, { history: false })
+      remote.arrangement.setControl('reverb.mix', 0.3 + move / 100)
+      await vi.advanceTimersByTimeAsync(300)
+    }
+    expect(main.arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(remote.arrangement.document.log.entries.map((entry) => entry.op.type)).toContain('score.replace')
+    await settle(STILL_MS)
+    expect(remote.arrangement.document.log.length).toBe(0)
+    expectInStep(main, remote)
+    expect(mixOf(main.arrangement)).toBeCloseTo(0.42)
+
+    // One step back is the knob where it was before the turn.
+    main.arrangement.undo()
+    expect(mixOf(main.arrangement)).toBeCloseTo(mix)
   })
 })
 

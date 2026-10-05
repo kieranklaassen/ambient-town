@@ -481,6 +481,24 @@ describe('after a line was down', () => {
     expect(saidLooks()).toHaveLength(6)
   })
 
+  it('a remote the stations stopped listing, its socket still open, is told what became ready meanwhile when it beats again', async () => {
+    const side = await playingWith([7, 9, 11], [7, 9])
+    const { looks } = attach('phone', side)
+    await settle()
+    expect(shown(looks)).toEqual([7, 9])
+
+    // Its page went to sleep: no beat comes, and the stations list no remote. What becomes ready is said to nobody.
+    side.followed = false
+    side.decode(11)
+    await settle(1000)
+    expect(saidLooks()).toHaveLength(2)
+
+    // Awake again on the socket it was on, holding the piece it held.
+    side.followed = true
+    await settle(TEST_BEAT_MS * 2)
+    expect(shown(looks)).toEqual([7, 9, 11])
+  })
+
   it('every station dropped at once, as at a deploy, leaves each remote with every look, sent to it once', async () => {
     const side = await playingWith([7, 9, 11], [7, 9])
     const phone = attach('phone', side)
