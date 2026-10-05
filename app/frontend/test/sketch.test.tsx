@@ -392,6 +392,23 @@ describe('Sketch: drawing one', () => {
     expect(boxes().map((box) => box.dataset.sketch)).toEqual([past.id])
   })
 
+  it('leaves the keyboard where it is when a sketch the piece had cut off is on the field again', () => {
+    const view = field()
+    // A click at 20 s: one bar, past where the piece is about to end.
+    drag([[500, 300]])
+    expect(document.activeElement).toBe(words())
+    // The person goes on to something else, and makes the piece shorter and long again.
+    act(() => words().blur())
+    act(() => void view.page.arrangement.setBars(3))
+    expect(questions()).toEqual([])
+    act(() => void view.page.arrangement.setBars(16))
+    expect(questions()).toHaveLength(1)
+    expect(document.activeElement).toBe(document.body)
+    // One drawn now is asked as ever.
+    drag(SWELL)
+    expect(document.activeElement).toBe(screen.getAllByTestId('sketch-words')[1])
+  })
+
   it('takes back a sketch whose pointer the system took', () => {
     const view = field()
     fireEvent.pointerDown(surface(), { ...MOUSE, clientX: 100, clientY: 150 })

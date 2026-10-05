@@ -27,6 +27,7 @@ import {
   isFactoryUrl,
   soundPacksArrived,
 } from './factory-sounds'
+import { isLocalFileUrl } from './local-file-url'
 import { madeSampleIdFromUrl, type MadeSound } from './made-sounds'
 import { renderJobKey, soundJob, type JobAudio, type RenderJob } from './render-jobs'
 import type { SoundLook } from './render-store'
@@ -260,6 +261,19 @@ export class SampleLoader {
     return this.host.inUse(sampleId) || this.predictedBytes < this.budgetBytes * 0.9
   }
 
+  /**
+   * True when a sound that was being loaded from `url` is that sound no
+   * longer: a made sound that was deleted, or a file of this computer that was
+   * written again, or whose folder was closed or opened again. What was read
+   * of it is not taken in: the file as it is now, or another sound given the
+   * id later, would be answered with it.
+   */
+  private left(sampleId: number, url: string): boolean {
+    const madeId = madeSampleIdFromUrl(url)
+    if (madeId !== null) return !this.host.made(madeId)
+    return isLocalFileUrl(url) && this.host.sampleUrl(sampleId) !== url
+  }
+
   private touch(sampleId: number): void {
     const bytes = this.predicted.get(sampleId)
     if (bytes === undefined) return
@@ -357,10 +371,17 @@ export class SampleLoader {
       const sourceUrl = this.host.sampleUrl(recipe.source) ?? (await factorySampleKnown(recipe.source))?.url ?? null
       // While they cannot be fetched the made sound is left unloaded, as the pack's own sound is: rendered with no source it would fail for good.
       if (sourceUrl === null && isFactoryOrVariantSampleId(recipe.source) && !soundPacksArrived()) return null
-      const loaded = sourceUrl ? await this.bring(recipe.source, sourceUrl, entry.urgency, entry.asked) : null
+      const askedFor = entry.asked
+      const loaded = sourceUrl ? await this.bring(recipe.source, sourceUrl, entry.urgency, askedFor) : null
       if (loaded) source = { key: this.audioKey(recipe.source), audio: planarFromSample(loaded.buffer) }
       // So is one whose source is itself made from a pack's sound, and came back unloaded for want of the packs.
       else if (this.lacksPacks(recipe.source)) return null
+      // And one whose source nobody had asked for, which may have been left out for want of room: this
+      // sound is left out with it, and an ask that joined meanwhile starts over, asking for the source too.
+      else if (sourceUrl && !askedFor) {
+        entry.leftOut = true
+        return null
+      }
     }
 
     // The render behind the sound as it is at this moment. A factory sound is
@@ -375,10 +396,11 @@ export class SampleLoader {
     const takeId = takeSampleIdFromUrl(url)
     let audio: PlanarAudio | null = null
     let encoded: ArrayBuffer | null = null
+    const raiseRender = (urgency: Urgency) => {
+      if (job) void renders.audio(job, urgency).catch(() => {})
+    }
     if (job) {
-      entry.raise = (urgency) => {
-        if (job) void renders.audio(job, urgency).catch(() => {})
-      }
+      entry.raise = raiseRender
       audio = await renders.audio(job, entry.urgency)
       // The key moved on while it rendered: it is rendered again where the key is now.
       for (let now = jobNow(); now && !sameRender(now, job); now = jobNow()) {
@@ -416,8 +438,18 @@ export class SampleLoader {
         }),
       ])
       entry.hurry = null
+      // The key may have moved on while it waited as well, and whoever follows the key swaps only what the
+      // engine has by then: it is rendered again where the key is now, as above.
+      for (let now = jobNow(); job && now && !sameRender(now, job); now = jobNow()) {
+        job = now
+        entry.raise = raiseRender
+        audio = await renders.audio(job, entry.urgency)
+        entry.raise = () => {}
+      }
     }
     if (this.host.engine() !== engine) return null
+    // It went, or was written again, while it was rendered or fetched: the page has let go of it by now.
+    if (this.left(sampleId, url)) return null
     const already = engine.sample(sampleId)
     if (!already && !entry.asked && entry.urgency === 'idle' && !this.hasRoomFor(sampleId)) {
       // Background work with no room left to hold it: its render is kept, and that is enough.
@@ -430,6 +462,11 @@ export class SampleLoader {
         ? await engine.adoptSample(sampleId, audio, read)
         : await engine.loadSample(sampleId, encoded!, read))
     entry.raise = () => {}
+    // Or while it was decoded, which takes as long again: what the engine was just given is let go as well.
+    if (!already && this.left(sampleId, url)) {
+      if (engine.sample(sampleId) === loaded) engine.forgetSample(sampleId)
+      return null
+    }
 
     if (entry.asked) this.predicted.delete(sampleId)
     else this.predicted.set(sampleId, loaded.bytes)

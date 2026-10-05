@@ -1384,6 +1384,12 @@ export default function Timeline({
     () => sketches.flatMap((sketch) => sketchOnField(sketch, loopSec) ?? []),
     [sketches, loopSec],
   )
+  // The sketches the field was handed before, on it or past its end: only one that is not among them was
+  // drawn just now, and its question takes the keyboard.
+  const sketchesSeenRef = useRef<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    sketchesSeenRef.current = new Set(sketches.map((sketch) => sketch.id))
+  }, [sketches])
   loopPxRef.current = loopPx
   const [hover, setHover] = useState<Hover | null>(null)
   const hoverRef = useRef<Hover | null>(null)
@@ -2885,6 +2891,7 @@ export default function Timeline({
                         fieldPx={fieldPx}
                         held={sketchHeld}
                         blank={sketchBlank}
+                        justDrawn={!sketchesSeenRef.current.has(sketch.id)}
                         onAsk={onSketchAsk}
                         onDrop={onSketchDrop}
                         onStop={onSketchStop}

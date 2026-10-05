@@ -944,10 +944,15 @@ export class Arrangement {
    * length the gesture tries is cut from this, so a handle dragged in and back
    * out again loses nothing. An edit of the strokes or the markers made under
    * the gesture by anything else ends it: the next length is cut from the
-   * piece as that edit left it, or it would take the edit back.
+   * piece as that edit left it, or it would take the edit back. `bars` is how
+   * long that piece was.
    */
-  private lengthBase: { bpm: number; strokes: readonly SampleRegion[]; markers: readonly Marker[] } | null =
-    null
+  private lengthBase: {
+    bpm: number
+    bars: number
+    strokes: readonly SampleRegion[]
+    markers: readonly Marker[]
+  } | null = null
   // The turn of a reverb knob that is going on: its moves are one undo step.
   private controlTurn: { id: LiveControlId; gesture: string; atMs: number } | null = null
   private controlTurns = 0
@@ -1220,6 +1225,18 @@ export class Arrangement {
         'Sound decoded',
       )
     }
+    // The piece a length drag cuts from learns it too, over the field as the
+    // drag found it: the next length would write its strokes back as they
+    // were before the sound arrived.
+    if (this.lengthBase) {
+      const fieldSec = loopLengthAt(this.lengthBase.bpm, this.lengthBase.bars)
+      this.lengthBase = {
+        ...this.lengthBase,
+        strokes: this.lengthBase.strokes.map((stroke) =>
+          stroke.sampleId === sampleId ? applySourceDuration(stroke, durationSec, fieldSec) : stroke,
+        ),
+      }
+    }
     this.settle()
   }
 
@@ -1365,6 +1382,7 @@ export class Arrangement {
       const beats = (sec: number) => roundBeat(sec / beatSecAt(this.lengthBase!.bpm)) * beat
       this.lengthBase = {
         bpm: next,
+        bars: this.lengthBase.bars,
         strokes: this.lengthBase.strokes.map((stroke) => ({ ...stroke, startSec: beats(stroke.startSec) })),
         markers: this.lengthBase.markers.map((marker) => ({ ...marker, sec: beats(marker.sec) })),
       }
@@ -1399,7 +1417,7 @@ export class Arrangement {
     // (The base goes with a tempo that changes under an open gesture, as a Link session's can: see `setTempo`.)
     if (!this.gesture || this.lengthBase?.bpm !== bpm) {
       this.lengthBase = this.gesture
-        ? { bpm, strokes: settledStrokes(score), markers: this.markersEntry.of(score) }
+        ? { bpm, bars: from, strokes: settledStrokes(score), markers: this.markersEntry.of(score) }
         : null
     }
     const base = this.lengthBase ?? {
@@ -1638,13 +1656,39 @@ export class Arrangement {
     const held = this.suspendGesture()
     this.controlTurn = null
     const before = this.strokes
-    const undone = this.document.undo() !== null
-    if (undone) this.settle()
-    // What an undo puts back was just handled: it sits the next pass of age out.
-    if (undone) this.touch(before, this.strokes)
-    // The pointer is still down: what it goes on to do is one step again, not one for each move.
-    this.resumeGesture(held)
-    return undone
+    try {
+      const undone = this.replay('undo')
+      if (undone) this.settle()
+      // What an undo puts back was just handled: it sits the next pass of age out.
+      if (undone) this.touch(before, this.strokes)
+      return undone
+    } finally {
+      // The pointer is still down: what it goes on to do is one step again, not one for each move.
+      this.resumeGesture(held)
+    }
+  }
+
+  /**
+   * The document's own undo or redo. It takes the step off its stack before
+   * it replays it, so a step whose replay it refuses would lie on the other
+   * stack with nothing done: redo would offer what was never undone, and the
+   * next undo would take back the step before it. Such a step is put back
+   * where it was, and the refusal goes on to the caller.
+   */
+  private replay(kind: 'undo' | 'redo'): boolean {
+    const { history } = this.document
+    const step = kind === 'undo' ? history.peekUndo() : history.peekRedo()
+    const score = this.document.score
+    try {
+      return (kind === 'undo' ? this.document.undo() : this.document.redo()) !== null
+    } catch (error) {
+      // Only when nothing was done, and only that step: a document that puts it back itself is left alone.
+      if (step && this.document.score === score) {
+        if (kind === 'undo' && history.peekRedo() === step) history.takeRedo()
+        if (kind === 'redo' && history.peekUndo() === step) history.takeUndo()
+      }
+      throw error
+    }
   }
 
   /** Whether there is a step to redo: one taken back for good is not one. */
@@ -1659,11 +1703,14 @@ export class Arrangement {
     const held = this.suspendGesture()
     this.controlTurn = null
     const before = this.strokes
-    const redone = this.document.redo() !== null
-    if (redone) this.settle()
-    if (redone) this.touch(before, this.strokes)
-    this.resumeGesture(held)
-    return redone
+    try {
+      const redone = this.replay('redo')
+      if (redone) this.settle()
+      if (redone) this.touch(before, this.strokes)
+      return redone
+    } finally {
+      this.resumeGesture(held)
+    }
   }
 
   /**
@@ -1680,9 +1727,14 @@ export class Arrangement {
     // Set before the undo, so the snapshot the undo makes already says there is nothing to redo.
     const earlier = this.takenBack
     this.takenBack = since[0]
-    if (this.undo()) return true
-    this.takenBack = earlier
-    return false
+    let undone = false
+    try {
+      undone = this.undo()
+    } finally {
+      // Also when the undo was refused: a step that is still there was not taken back for good.
+      if (!undone) this.takenBack = earlier
+    }
+    return undone
   }
 
   /**

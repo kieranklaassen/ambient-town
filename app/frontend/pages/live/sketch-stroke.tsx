@@ -101,6 +101,8 @@ interface SketchQuestionProps {
   held: string | null
   /** What a sketch left without words gets, where it is not a new sound. */
   blank?: SketchBlank | null
+  /** False for a sketch that was on the field before and is on it again (the piece was made long again): it is not asked a second time. */
+  justDrawn?: boolean
   /** The words, with Enter or Make: the sketch is to be made. */
   onAsk: (id: string, words: string) => void
   /** The sketch is let go: Esc, or its close cell. */
@@ -124,6 +126,7 @@ export function SketchQuestion({
   fieldPx,
   held,
   blank = null,
+  justDrawn = true,
   onAsk,
   onDrop,
   onStop,
@@ -133,8 +136,9 @@ export function SketchQuestion({
   const inputRef = useRef<HTMLInputElement>(null)
   const { id, state } = sketch
   const asking = state === 'asking' || state === 'failed'
-  // The one who drew it is the one who is asked: a sketch an agent put there waits to be clicked into.
-  const fresh = sketch.by === SKETCH_BY_PERSON && state === 'asking' && sketch.words === ''
+  // The one who drew it is the one who is asked, as it is drawn: a sketch an agent put there waits to be clicked
+  // into, and so does one that a longer piece has again, since the keyboard is somewhere else by then.
+  const fresh = justDrawn && sketch.by === SKETCH_BY_PERSON && state === 'asking' && sketch.words === ''
   useEffect(() => {
     if (fresh) inputRef.current?.focus({ preventScroll: true })
     // Once, when the question opens.

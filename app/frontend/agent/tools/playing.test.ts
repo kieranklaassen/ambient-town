@@ -676,6 +676,25 @@ describe('set_chords', () => {
     expect(await call(host, 'set_chords', { octave: 4, playing: true })).toMatchObject({ octave: 4, playing: true })
   })
 
+  it('starts them on the chords it set up: the page has drawn those before the loop strikes its first chord', async () => {
+    const host = createTestHost({ engine })
+    // As the page is: its chord player plays the chords of the last time it was drawn, and a tool that waits has it drawn again.
+    let drawn = host.state().chords
+    const settle = host.settle
+    host.settle = async () => {
+      await settle()
+      drawn = host.state().chords
+    }
+    const startedOn: number[][] = []
+    const setChordsPlaying = host.setChordsPlaying
+    host.setChordsPlaying = (playing) => {
+      if (playing) startedOn.push([...drawn.degrees, drawn.octave])
+      setChordsPlaying(playing)
+    }
+    await call(host, 'set_chords', { degrees: [3, 4, 5, 0], octave: 4, playing: true })
+    expect(startedOn).toEqual([[3, 4, 5, 0, 4]])
+  })
+
   it('cannot play them before audio has started, and then changes nothing', async () => {
     const host = createTestHost()
     expect(await refusal(host, 'set_chords', { octave: 4, playing: true })).toBe(AUDIO_OFF)

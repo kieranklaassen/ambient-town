@@ -15,7 +15,7 @@ import { withCurrentPatchIds } from '@/audio/device-ids'
 import { PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
 import { PACKS, packById, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, soundPacksArrived } from '@/audio/factory-sounds'
-import { checkPatch, playsSample } from '@/audio/made-render'
+import { checkPatch, playsSample, type PatchProblem } from '@/audio/made-render'
 import {
   DRY_CHAIN,
   TRIAL_SECONDS,
@@ -86,9 +86,26 @@ function describePatch(entry: PatchEntry) {
   }
 }
 
+/**
+ * The knobs a patch names of a hosted plug-in. A plug-in says its knobs once it is loaded, and the
+ * engine loads no preset or chain that names a parameter its device does not list: kept, such a
+ * patch could never be loaded. One that names the plug-in alone loads it as it comes.
+ */
+function pluginKnobs(host: AgentHost, patch: Pick<Patch, 'instrument' | 'effects'>): PatchProblem[] {
+  const describe = describeDevice(host)
+  const named: [string, PatchDevice][] = patch.effects.map((effect, index) => [`effects[${index}]`, effect])
+  if (patch.instrument) named.unshift(['instrument', patch.instrument])
+  return named
+    .filter(([, device]) => describe(device.deviceId)?.dynamicParams && Object.keys(device.params ?? {}).length > 0)
+    .map(([path, device]) => ({
+      path: `${path}.params`,
+      message: `"${device.deviceId}" is a hosted plug-in, and a preset or chain cannot keep a plug-in's settings: without params it is kept as it comes`,
+    }))
+}
+
 /** The patch, checked, with a device named by an id it had before it was renamed under the id of today. */
 function checkedPatch<T extends Patch>(host: AgentHost, patch: T): T {
-  const problems = checkPatch(patch, describeDevice(host))
+  const problems = [...checkPatch(patch, describeDevice(host)), ...pluginKnobs(host, patch)]
   if (problems.length > 0) {
     fail(`The patch will not load: ${problems.map((problem) => `${problem.path} ${problem.message}`).join('; ')}. See get_device for a device's parameters and presets.`)
   }

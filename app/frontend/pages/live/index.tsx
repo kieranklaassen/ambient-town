@@ -189,7 +189,7 @@ import SessionControls, {
 } from './session-controls'
 import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
 import { BrowserCell, MenuCell } from './shell-cells'
-import { visitSettled } from './server-visit'
+import { visitInTurn } from './server-visit'
 import { droppedStroke, noRoomAcross, strokeAcross, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import { NO_FAULTS, withoutFaults, type SampleFaults } from './sample-faults'
 import type { SampleItem } from './sample-library'
@@ -2197,7 +2197,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     const form = new FormData()
     form.append('name', name)
     form.append('audio_file', new File([wav], `${name}.wav`, { type: 'audio/wav' }))
-    return visitSettled((ends) =>
+    return visitInTurn((ends) =>
       router.post('/samples', form, {
         // The page stays as it is: the engine and the session are not the server's to reset.
         preserveState: true,
@@ -2208,7 +2208,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   function deleteLibrarySample(sampleId: number): Promise<void> {
-    return visitSettled((ends) =>
+    return visitInTurn((ends) =>
       router.delete(`/samples/${sampleId}`, { preserveState: true, preserveScroll: true, ...ends }),
     )
   }
@@ -2476,6 +2476,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // What is sounding belongs to the session that is leaving.
     stopAuditions()
     chords.tools.onPlayingChange(false)
+    // And so does the round a chord was edited in under Drift: a piece with the very same chords starts on its own.
+    chords.forget()
     noteRouter.releaseLatched()
     changeTransport('stopped')
     placePlayhead(0)
@@ -3363,7 +3365,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (focus.on === focusWas.current) return
     focusWas.current = focus.on
     setMenuOpen(false)
-    if (!focus.on) return
+    if (!focus.on) {
+      // Left by its key too, which does not come through setFocusMode: a sound of the hand that is heard stops.
+      stopSample()
+      return
+    }
     setTool('paint')
     setSelectedId(null)
   }, [focus.on, setMenuOpen])
