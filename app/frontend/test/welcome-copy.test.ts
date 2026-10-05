@@ -1,22 +1,26 @@
-// The landing page is written by hand, so it can fall behind the app. Each figure and each
-// list of names it prints is held here against the code: a number on the page is never more
-// than the app has, and a name on the page is one the app still uses.
+// The landing page is written by hand, so it can fall behind the app. Each number and each
+// list of names it prints is held here against the code, both ways: a number on the page is
+// the app's own, and a list has every name the app has and no other. So an effect, a preset or
+// a chain that comes with a newer engine fails here until the page says so, in
+// pages/welcome/copy.ts: a name goes into its list, a number into COUNTS.
 
 import { describe, expect, it } from 'vitest'
 
 import { CONVOLVER_REVERB_DESCRIPTOR, NODE_DEVICES } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
-import { isInsertDevice } from '@kieranklaassen/live-mix/react'
+import { PLATE_FACES, isInsertDevice } from '@kieranklaassen/live-mix/react'
 
+import { coverageCounts } from '@/agent/coverage'
 import { AGENT_TOOLS } from '@/agent/tools'
 import { CHAINS, PRESETS } from '@/audio/factory'
-import { PACKS as APP_PACKS, PACK_PRESET_COUNT } from '@/audio/factory-packs'
+import { PACKS as APP_PACKS, PACK_CHAIN_COUNT, PACK_PRESET_COUNT } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { SCALES as APP_SCALES } from '@/audio/play-tools'
 import { VIBES as APP_VIBES } from '@/audio/vibes'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { SCHEMES } from '@/pages/live/scheme-switch'
 import {
+  COUNTS,
   EFFECTS,
   FIGURES,
   HOW,
@@ -36,67 +40,89 @@ import { FIELD, LOOP, PIECES, pieceAt, shot } from '@/pages/welcome/pieces'
 
 const SCHEMES_SHOWN = THEMES.map((theme) => theme.scheme)
 
-/** The figure the page prints for something, as a number. */
+/** The figure the page prints for something, as a number: "2,600" and "150+" alike. */
 function figure(of: string): number {
   const found = FIGURES.find((entry) => entry.of === of)
   if (!found) throw new Error(`the page has no figure for ${of}`)
-  return Number(found.figure.replaceAll(',', ''))
+  return Number(found.figure.replace(/[,+]/g, ''))
 }
 
 /**
- * Every effect the app can put on a channel: the library's basic ones, its reverb from a
- * recorded room, and the ones it compiles. The rack that holds other devices is not one.
+ * Every effect the app can put on a channel, each once: the library's basic ones, its reverb
+ * from a recorded room, and the ones it compiles. The rack that holds other devices is not one.
  */
 const APP_EFFECTS = [
-  ...NODE_DEVICES,
-  CONVOLVER_REVERB_DESCRIPTOR,
-  ...STOCK_WASM_DEVICES.filter(isInsertDevice),
+  ...new Map(
+    [...NODE_DEVICES, CONVOLVER_REVERB_DESCRIPTOR, ...STOCK_WASM_DEVICES.filter(isInsertDevice)].map((device) => [device.id, device]),
+  ).values(),
 ].filter((device) => device.id !== 'rack')
 
 const listedEffects = EFFECTS.flatMap((list) => list.names)
 
-describe('the figures on the landing page', () => {
-  it('counts no more sounds than there are to paint with', () => {
-    const sounds = FACTORY_SAMPLES.length + APP_PACKS.reduce((sum, pack) => sum + pack.sounds, 0)
-    expect(figure('sounds to paint with')).toBeLessThanOrEqual(sounds)
+/** Where a number that fails here is changed. */
+const where = (count: string) => `COUNTS.${count} in pages/welcome/copy.ts`
+
+/** The names of `app` the page leaves out, and the names of `page` the app does not have. */
+function apart(page: readonly string[], app: readonly string[]): { missing: string[]; gone: string[] } {
+  return { missing: app.filter((name) => !page.includes(name)), gone: page.filter((name) => !app.includes(name)) }
+}
+
+describe('the numbers on the landing page', () => {
+  it('counts the sounds there are to paint with: a bank, and as many again in each pack', () => {
+    expect(COUNTS.bankSounds, where('bankSounds')).toBe(FACTORY_SAMPLES.length)
+    expect(APP_PACKS.filter((pack) => pack.sounds !== COUNTS.inAPack).map((pack) => pack.name), where('inAPack')).toEqual([])
+    expect(figure('sounds to paint with')).toBe(FACTORY_SAMPLES.length + APP_PACKS.reduce((sum, pack) => sum + pack.sounds, 0))
   })
 
-  it('counts no more presets than the Presets list holds', () => {
-    expect(figure('presets')).toBeLessThanOrEqual(PRESETS.length + PACK_PRESET_COUNT)
+  it('counts the presets the Presets list holds, in the bank and in each pack', () => {
+    expect(COUNTS.bankPresets, where('bankPresets')).toBe(PRESETS.length)
+    expect(APP_PACKS.filter((pack) => pack.count !== COUNTS.inAPack).map((pack) => pack.name), where('inAPack')).toEqual([])
+    expect(figure('presets')).toBe(PRESETS.length + PACK_PRESET_COUNT)
   })
 
-  it('counts no more instruments, effects, chains and packs than the app lists', () => {
-    expect(figure('instruments')).toBeLessThanOrEqual(instrumentChoices().length)
-    expect(figure('effects')).toBeLessThanOrEqual(APP_EFFECTS.length)
-    expect(figure('effect chains')).toBeLessThanOrEqual(CHAINS.length)
-    expect(figure('packs')).toBeLessThanOrEqual(APP_PACKS.length)
+  it('counts the chains the Chains list holds, in the bank and in each pack', () => {
+    expect(COUNTS.bankChains, where('bankChains')).toBe(CHAINS.length)
+    expect(APP_PACKS.filter((pack) => pack.chains !== COUNTS.inAPack).map((pack) => pack.name), where('inAPack')).toEqual([])
+    expect(figure('effect chains')).toBe(CHAINS.length + PACK_CHAIN_COUNT)
   })
 
-  it('counts no more tools than an agent is given', () => {
-    expect(figure('tools for an agent')).toBeLessThanOrEqual(AGENT_TOOLS.length)
+  it('counts the instruments, the effects and the packs the app lists', () => {
+    expect(figure('instruments')).toBe(instrumentChoices().length)
+    expect(figure('effects')).toBe(APP_EFFECTS.length)
+    expect(figure('packs')).toBe(APP_PACKS.length)
   })
 
-  it('lists as many names as each figure says', () => {
-    expect(INSTRUMENTS).toHaveLength(figure('instruments'))
-    expect(listedEffects).toHaveLength(figure('effects'))
-    expect(PACKS).toHaveLength(figure('packs'))
+  it('counts the presets the effects have between them, and the displays with points to drag', () => {
+    const presets = APP_EFFECTS.reduce((sum, device) => sum + Object.keys(device.presets ?? {}).length, 0)
+    expect(COUNTS.effectPresets, where('effectPresets')).toBe(presets)
+    expect(COUNTS.dragged, where('dragged')).toBe(APP_EFFECTS.filter((device) => PLATE_FACES[device.id]?.display?.handles).length)
+  })
+
+  // A tool comes with nearly every change to the app, so the page counts them in tens and
+  // says "more than": it is true until the next ten, and then this says which ten to write.
+  it('says an agent has more tools than the ten under what it is given', () => {
+    expect(COUNTS.toolsOver, where('toolsOver')).toBe((Math.ceil(AGENT_TOOLS.length / 10) - 1) * 10)
+    expect(figure('tools for an agent')).toBe(COUNTS.toolsOver)
+  })
+
+  it('says an agent can do nearly everything, and that a few things stay the person\'s', () => {
+    const { actions, personOnly } = coverageCounts()
+    expect(personOnly).toBeGreaterThan(1)
+    expect(personOnly / actions).toBeLessThan(0.06)
   })
 })
 
 describe('the names on the landing page', () => {
-  it('names packs the app has', () => {
-    const names = APP_PACKS.map((pack) => pack.name)
-    expect(PACKS.filter((name) => !names.includes(name))).toEqual([])
+  it('names every pack the app has, and no other', () => {
+    expect(apart(PACKS, APP_PACKS.map((pack) => pack.name))).toEqual({ missing: [], gone: [] })
   })
 
-  it('names instruments the keys can play', () => {
-    const names = instrumentChoices().map((choice) => choice.name)
-    expect(INSTRUMENTS.filter((name) => !names.includes(name))).toEqual([])
+  it('names every instrument the keys can play, and no other', () => {
+    expect(apart(INSTRUMENTS, instrumentChoices().map((choice) => choice.name))).toEqual({ missing: [], gone: [] })
   })
 
-  it('names effects the picker lists, each once', () => {
-    const names = APP_EFFECTS.map((device) => device.name)
-    expect(listedEffects.filter((name) => !names.includes(name))).toEqual([])
+  it('names every effect the picker lists, each once, and no other', () => {
+    expect(apart(listedEffects, APP_EFFECTS.map((device) => device.name))).toEqual({ missing: [], gone: [] })
     expect(new Set(listedEffects).size).toBe(listedEffects.length)
   })
 
