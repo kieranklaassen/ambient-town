@@ -4,7 +4,10 @@
 class TakesController < ApplicationController
   include AccountEndpoint
 
-  rescue_from(ActiveRecord::RecordNotFound) { render_error "The audio of that take is not in your account.", :not_found }
+  # A take whose file is gone from the disk is as far out of reach as one the account never had,
+  # and is answered the same: the page then opens the session with that take silent, where an
+  # error of the server's would keep the whole session shut.
+  rescue_from(ActiveRecord::RecordNotFound, ActionController::MissingFile) { render_error "The audio of that take is not in your account.", :not_found }
 
   def index
     render json: { takes: Current.user.takes.pluck(:uid) }
