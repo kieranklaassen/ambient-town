@@ -52,11 +52,6 @@ export function needEngine(host: AgentHost): LiveEngine {
   return host.engine() ?? fail(AUDIO_OFF)
 }
 
-/** Refuses a name that is only space: the row a list gives it would have nothing on it. */
-export function needName(name: string): void {
-  if (name.trim() === '') fail('A name of spaces alone would leave its row blank: give it a name.')
-}
-
 // The vibe ------------------------------------------------------------------------
 
 /** The vibe as the paint toolbar shows it, with whether it is doing anything. */
@@ -264,6 +259,11 @@ export function findPatch(host: AgentHost, patchId: string): PatchEntry {
     allPatches(host).find((entry) => entry.patch.id === patchId) ??
     fail(`There is no preset or chain "${patchId}". Call list_patches for the ids there are.`)
   )
+}
+
+/** Refuses a name that is only space: the row a list gives it would have nothing on it. */
+export function needName(name: string): void {
+  if (name.trim() === '') fail('A name of spaces alone would leave its row blank: give it a name.')
 }
 
 export const PRESET_CATEGORY_IDS = FACTORY_PRESET_CATEGORIES.map((category) => category.id)
