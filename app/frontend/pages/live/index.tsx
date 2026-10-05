@@ -3363,7 +3363,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (focus.on === focusWas.current) return
     focusWas.current = focus.on
     setMenuOpen(false)
-    if (!focus.on) return
+    if (!focus.on) {
+      // Left by its key too, which does not come through setFocusMode: a sound of the hand that is heard stops.
+      stopSample()
+      return
+    }
     setTool('paint')
     setSelectedId(null)
   }, [focus.on, setMenuOpen])
