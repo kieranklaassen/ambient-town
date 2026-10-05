@@ -38,6 +38,24 @@ describe('welcome.css', () => {
     expect([...read].filter((token) => !first.includes(token))).toEqual([])
   })
 
+  it('tells the browser which themes are light, and the rule for all of them does not undo it', () => {
+    // Every rule here that sets color-scheme matches the root element with the same weight
+    // (`:root`, or one attribute), so for a theme the last one that names it decides.
+    const rules = [...css.matchAll(/([^{}]+)\{[^{}]*color-scheme:\s*(light|dark)[^{}]*\}/g)].map(([, selectors, scheme]) => ({
+      selectors: selectors.replace(/\/\*[\s\S]*?\*\//g, '').split(',').map((selector) => selector.trim()),
+      scheme,
+    }))
+    const told = (scheme: string) => rules.filter((rule) => rule.selectors.some((selector) => selector === ':root' || selector === `[data-lm-theme='${scheme}']`)).at(-1)?.scheme
+    // A theme is light when its page is: the kit's own background says which.
+    const light = (scheme: (typeof SCHEMES)[number]['scheme']) => {
+      const [red, green, blue] = [1, 3, 5].map((at) => parseInt(themes[scheme].bg.slice(at, at + 2), 16))
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 128
+    }
+
+    for (const { scheme } of SCHEMES) expect(told(scheme), scheme).toBe(light(scheme) ? 'light' : 'dark')
+    expect(SCHEMES.filter(({ scheme }) => light(scheme)).length).toBeGreaterThan(0)
+  })
+
   it('is the default theme before any is chosen', () => {
     expect(css).toContain(`:root,\n[data-lm-theme='${DEFAULT_SCHEME}'] {`)
   })
