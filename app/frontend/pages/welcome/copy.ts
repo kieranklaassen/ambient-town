@@ -65,6 +65,8 @@ export const INVITE = {
   note: 'Your address is kept to send you an invite, and for nothing else.',
   code: 'Have a code?',
   enter: 'Enter it',
+  account: 'Have an account?',
+  signIn: 'Sign in',
   open: 'Open Ambient Town',
 }
 
@@ -579,7 +581,7 @@ export const EARLY = {
   paragraphs: [
     'Ambient Town is early, and this page would rather say so. Nearly all of it has been measured by machines more than it has been played by people.',
     'Some of it waits for the real thing: a Push on the desk, Live on the same network, a Pencil in a hand, a model sitting down at the agent pane. Those parts are marked.',
-    'Accounts are not open. With an invite you play without one: your piece stays in your browser and in the files you save.',
+    'Accounts are few, and each is made by hand for one person. With an invite you play without one: your piece stays in your browser and in the files you save.',
     'That is what the invites are for. People who will play it, and say what is wrong.',
   ],
 }

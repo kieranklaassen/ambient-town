@@ -78,7 +78,7 @@ class InviteRequestsControllerTest < ActionDispatch::IntegrationTest
       end
 
       assert_not cookies[:early_access].present?
-      get new_session_path
+      get download_path
       assert_redirected_to new_early_access_path
     end
   end

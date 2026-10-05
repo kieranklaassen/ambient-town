@@ -78,12 +78,16 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
     assert_not cookies[:session_id].present?
   end
 
-  test "index is behind the login page when the app is the owner's alone" do
+  test "index is behind the login page when the app is the owner's alone, and opens for its owner" do
     with_owner_only do
       get root_path
       assert_redirected_to new_session_path
 
       sign_in_as(@user)
+      get root_path
+      assert_redirected_to new_session_path
+
+      sign_in_as(User.owner)
       get root_path
       assert_response :success
     end

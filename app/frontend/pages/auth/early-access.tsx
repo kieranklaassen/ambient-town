@@ -44,6 +44,14 @@ export default function EarlyAccess() {
         >
           Unlock
         </button>
+
+        <p className="text-center text-sm text-zinc-400">
+          Have an account?{' '}
+          <a href="/session/new" className="text-teal-400 underline hover:text-teal-300">
+            Sign in
+          </a>
+          .
+        </p>
       </form>
     </div>
   )
