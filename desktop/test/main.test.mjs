@@ -254,6 +254,10 @@ describe('what is asked of the system from inside the window', () => {
 
   it('is given to the app’s own page', async () => {
     assert.equal(await asked('app://ambient-live/', true), true)
+    // However Electron writes the app's address: as an origin, or with nothing said and the window's to go by.
+    assert.equal(await asked('app://ambient-live', true), true)
+    assert.equal(await asked('', true), true)
+    assert.equal(await asked(undefined, true), true)
   })
 
   it('is refused a frame from somewhere else, though the window it is in shows the app', async () => {
