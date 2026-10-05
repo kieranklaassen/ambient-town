@@ -132,4 +132,20 @@ describe('what the player’s page says over its field', () => {
     await settle()
     expect(said()).toBe('')
   })
+
+  it('goes on saying a piece is opening while a second one dropped after it still opens', async () => {
+    drop()
+    drop()
+    await settle()
+    expect(said()).toBe('Opening the piece.')
+    asked[0]!.opens('First')
+    await settle()
+    // The first is closed for the second, which is not open yet.
+    expect(asked).toHaveLength(2)
+    expect(said()).toBe('Opening the piece.')
+    asked[1]!.opens('Second')
+    await settle()
+    expect(said()).toBe('')
+    expect(document.getElementById('name')?.textContent).toBe('Second')
+  })
 })

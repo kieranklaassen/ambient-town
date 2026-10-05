@@ -25,7 +25,8 @@ const picker = document.getElementById('file') as HTMLInputElement
 const held = window.parent !== window
 let opened: OpenedPiece | null = null
 let marks: FieldMark[] = []
-let busy = false
+// How many pieces are on their way to being open: one dropped while another still opens waits for it.
+let busy = 0
 let trouble: string | null = null
 
 const bridge = startBridge({
@@ -65,12 +66,12 @@ function ask(run: () => Promise<PlayerState>): void {
 }
 
 function openFile(file: Blob): void {
-  busy = true
+  busy += 1
   ask(async () => {
     try {
       return await bridge.call('open', { file: await file.arrayBuffer() })
     } finally {
-      busy = false
+      busy -= 1
     }
   })
   // Shown once it is asked: what the last file failed with is let go of by then, and this one is opening.
@@ -115,7 +116,7 @@ function show(): void {
 
   say.replaceChildren()
   if (trouble) say.textContent = trouble
-  else if (busy) say.textContent = 'Opening the piece.'
+  else if (busy > 0) say.textContent = 'Opening the piece.'
   else if (!state.open && !held) {
     const open = document.createElement('button')
     open.type = 'button'
@@ -198,12 +199,12 @@ window.addEventListener('drop', (event) => {
 // A piece named in the page's own address is opened at once: a frame with nothing but a `src` plays it.
 const named = new URLSearchParams(window.location.search).get('piece')
 if (named) {
-  busy = true
+  busy += 1
   ask(async () => {
     try {
       return await bridge.call('open', { url: new URL(named, window.location.href).href })
     } finally {
-      busy = false
+      busy -= 1
     }
   })
 }
