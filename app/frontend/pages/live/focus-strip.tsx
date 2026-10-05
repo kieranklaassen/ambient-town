@@ -221,6 +221,13 @@ export default function FocusStrip({
       className="al-hand"
       data-testid="focus-strip"
       data-compact={compact ? '' : undefined}
+      // As on the perform bar: Return held down is one press of the cell in focus, not the loop started and stopped,
+      // a hand dealt or a throw taken back and thrown again for every repeat of the key.
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.repeat && (event.target as Element).closest('button') !== null) {
+          event.preventDefault()
+        }
+      }}
       {...infoProps(
         'The hand',
         'Focus mode shows the field and this bar. The five cells in the middle are the hand: one sound of each kind, dealt by lot from the factory sounds and what has been made. Draw on the field and each stroke is a sound of the hand. Deal brings five others, Scatter throws the hand onto the field, and Leave brings the rest of the app back.',
