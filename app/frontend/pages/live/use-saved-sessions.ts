@@ -713,6 +713,8 @@ export function useSavedSessions({
     async (name?: string, options: { copy?: boolean } = {}) => {
       requireOwnPiece()
       const target = requireServer()
+      // The session this save is asked of, as the field counts them.
+      const field = fieldRef.current
       for (let again = false; ; again = true) {
         // Asked for again while a save is out (the key, pressed twice): it starts from what that
         // save leaves, or the account would take the first for a save from somewhere else. Another
@@ -722,8 +724,12 @@ export function useSavedSessions({
           while (savingRef.current) await savingRef.current.catch(() => {})
           await aimed()
         } while (savingRef.current)
-        // The station may have become a remote while this waited: the piece on the field is a main station's then.
+        // The station became a remote while this one waited its turn: the piece on the field is a
+        // main station's, and the line says where sessions are saved.
         requireOwnPiece()
+        // Another session took the field while this one waited its turn: the name, or the copy,
+        // was asked of the one that left, and is not given to the one that came.
+        if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
         const current = linkRef.current
         const over = options.copy || current?.id == null ? null : { ...current, id: current.id }
         // Asked once more of an account that has no such piece: nothing goes there under a name nobody gave.
@@ -731,7 +737,6 @@ export function useSavedSessions({
         // Someone else's piece keeps the name its owner gave it.
         const wanted = sessionName(over?.shared ? over.name : (name ?? current?.name ?? ''))
         if (!wanted) throw new Error(NAME_IT)
-        const field = fieldRef.current
         const saving = asking('saving', async () => {
           await beforeSaveRef.current?.()
           // Another session took the field while that was waited for: what would be read now is not
@@ -1003,6 +1008,8 @@ export function useSavedSessions({
     async ({ as = false, account: toAccount = false }: { as?: boolean; account?: boolean } = {}): Promise<SessionFile | null> => {
       requireOwnPiece()
       const target = requireFiles()
+      // The session this save is asked of, as the field counts them.
+      const field = fieldRef.current
       // Asked for again while a save is out (an agent's, beside the person's): it starts from what
       // that save leaves, or the account would take the first for a save from somewhere else. Another
       // that waited may go out while the link is aimed, so the wait is looked at again after it:
@@ -1011,10 +1018,11 @@ export function useSavedSessions({
         while (savingRef.current) await savingRef.current.catch(() => {})
         await aimed()
       } while (savingRef.current)
-      // The station may have become a remote while this waited: the piece on the field is a main station's then.
+      // The station became a remote while this one waited its turn: the piece on the field is a main station's.
       requireOwnPiece()
+      // Another session took the field while this one waited its turn: it is not the one whose file this is.
+      if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
       const current = linkRef.current
-      const field = fieldRef.current
       const saving = asking('saving', async () => {
         await beforeSaveRef.current?.()
         // Another session took the field while that was waited for: it is not the one whose file this is.

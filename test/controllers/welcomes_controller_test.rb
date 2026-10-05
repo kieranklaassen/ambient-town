@@ -226,6 +226,24 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "nor is it sent any where forged requests are refused, as they are in production" do
+    with_forgery_protection do
+      get welcome_path
+      assert_response :success
+      assert_nil response.headers["Set-Cookie"]
+
+      with_early_access do
+        get "/"
+        assert_response :success
+        assert_nil response.headers["Set-Cookie"]
+
+        post invite_requests_path, params: { email_address: "someone@example.com" }, headers: { "Referer" => root_url }
+        follow_redirect!
+        assert_equal InviteRequestsController::THANKS, inertia_props["flash"]["notice"]
+      end
+    end
+  end
+
   test "an owner-only site has no landing page at its own address either" do
     with_owner_only do
       get welcome_path
@@ -285,5 +303,13 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
       server.addr[1]
     ensure
       server.close
+    end
+
+    # As production is set: the test environment turns the check for forged requests off.
+    def with_forgery_protection
+      previous, ActionController::Base.allow_forgery_protection = ActionController::Base.allow_forgery_protection, true
+      yield
+    ensure
+      ActionController::Base.allow_forgery_protection = previous
     end
 end

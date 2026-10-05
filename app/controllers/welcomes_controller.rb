@@ -37,6 +37,14 @@ class WelcomesController < InertiaController
       true
     end
 
+    # Nothing on the page is sent with a token: its one form is the invite list's, which asks
+    # for none (InviteRequestsController). So none is made for it. Making one starts a
+    # session, and a reader that keeps no cookies would be sent that and the token with
+    # every page.
+    def protect_against_forgery?
+      false
+    end
+
     # A kept rendering is found by what the page was asked with, its address included, and
     # that is the address as it was written: with a query, a slash at its end or two where
     # one goes, it would be another page to keep. The router has read such an address as this
