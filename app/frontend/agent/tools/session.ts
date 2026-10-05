@@ -227,6 +227,11 @@ function requireFiles(host: AgentHost): void {
   if (host.state().session.files === null) fail(NO_FILES)
 }
 
+const NO_PATHS =
+  'A browser reads only the file the person picks in its Open dialog: no path is read here, and session.recentFiles is the desktop app\'s. Call open_session_file without path to show the dialog. Nothing was changed.'
+const NO_ACCOUNT_WITH_A_COPY =
+  'A session is kept on a file and in the account together only in the desktop app. In a browser the file is a copy handed to the person: call save_session_file without account for the copy, and save_session to keep the session in the account. Nothing was written.'
+
 /** A session file that was written or opened; a browser is not told where it is. */
 function describeFile(file: SessionFile) {
   // To the kilobyte: a session with nothing recorded in it is a few of them.
@@ -517,7 +522,10 @@ function checkPickKey(host: AgentHost, key: string): void {
   } else if (kind === 'chain' && id) {
     if (findPatch(host, id).type !== 'chain') fail(`"${id}" is a preset, not a chain.`)
   } else if (kind === 'sample' && /^\d+$/.test(id)) {
-    findSound(host, Number(id))
+    const sound = findSound(host, Number(id))
+    // The sound's row looks for its star under its id as the app writes it. "sample:007" is sound 7
+    // to a reader and a key no row has: the star would be kept and show nowhere.
+    if (id !== String(sound.id)) fail(`"${key}" is not the key of a sample: sound ${sound.id} is "sample:${sound.id}".`)
   } else if (kind === 'sample' && id.startsWith('local:') && id.length > 'local:'.length) {
     // A local file is starred under its name; whether the folder is open now does not matter to the star.
   } else {
@@ -972,15 +980,35 @@ export const sessionTools: AgentTool[] = [
     name: 'sync_session',
     title: 'Check the account',
     description:
-      'For a session that is kept in the account: asks the account whether its copy is still the one this session started from. Answers inStep; pushed, when the account lacked the last save to the file and has now been given it; or newer, when the account\'s copy was saved from somewhere else since (another machine, or a browser). Nothing on the field changes: a newer save waits for settle_newer_save. The app does the same by itself when it starts, at sign-in and when its window comes forward, and at the start it opens a newer save by itself when nothing here would be lost. Needs an account and the person signed in.',
+      'For a session that is kept in the account: asks the account whether its copy is still the one this session started from. Answers inStep; pushed, when the account lacked the last save to the file and has now been given it; behind, when it lacks that save still (the session was changed here since, or the account did not take it: save_session_file writes both); or newer, when the account\'s copy was saved from somewhere else since (another machine, or a browser). Nothing on the field changes: a newer save waits for settle_newer_save. An account that cannot be reached is a failure that says so, never inStep, and a session deleted from the account since is answered as not in it. The app does the same by itself when it starts, at sign-in and when its window comes forward, and at the start it opens a newer save by itself when nothing here would be lost. Needs an account and the person signed in.',
     area: 'session',
     input: NO_ARGUMENTS,
     run: async (_args, host) => {
       requireAccount(host)
+      // The page's own check says nothing when the account cannot be reached or no longer has the
+      // session: it is made when a window comes forward, with nobody to tell. Here somebody asked, and
+      // nothing said would come out as inStep. So the account is asked for its list first: what went
+      // wrong with that is the answer, and the list says whether the session is still there.
+      const linked = host.state().session.current?.id != null
+      const listed = linked ? await asked(host.listSessions()) : []
       const did = await asked(host.syncSession())
       await host.settle()
       const { newer, current } = host.state().session
       if (current?.id == null) return { inAccount: false, note: 'The session on the field is not in the account: save_session puts it there.' }
+      if (linked && !listed.some((saved) => saved.id === current.id)) {
+        return {
+          inAccount: false,
+          note: 'The account no longer has this session: it was deleted there. What is on the field is as it was, and save_session puts it back in the account.',
+        }
+      }
+      // The file's last save is not in the account, and this check did not put it there.
+      if (did === null && current.behind) {
+        return {
+          inAccount: true,
+          result: 'behind',
+          note: 'The account does not have the last save to the file. save_session_file writes the file and the account together, and save_session gives the account what is on the field.',
+        }
+      }
       return {
         inAccount: true,
         result: did ?? 'inStep',
@@ -992,7 +1020,7 @@ export const sessionTools: AgentTool[] = [
     name: 'settle_newer_save',
     title: 'Pick this or the newer save',
     description:
-      'Answers session.newerInAccount in get_state: the account\'s copy of this session was saved from somewhere else since it was opened or saved here. keep theirs opens the account\'s copy in place of what is on the field (and writes it to the session\'s file, in the desktop app); what was changed here is lost and undo does not bring it back, so ask the person first when changesHereWouldBeLost. keep mine saves what is on the field over the account\'s copy, which is lost in turn: ask the person first. The panel under File (Save in the Rails app) asks the same.',
+      'Answers session.newerInAccount in get_state: the account\'s copy of this session was saved from somewhere else since it was opened or saved here. keep theirs opens the account\'s copy in place of what is on the field (and writes it to the session\'s file, in the desktop app); what was changed here is lost and undo does not bring it back, so ask the person first when changesHereWouldBeLost. keep mine saves what is on the field over the account\'s copy, which is lost in turn: ask the person first. Refused, saying so, when the account\'s copy was saved from somewhere else once more before the answer landed: the question is then about that later save. The panel under File (Save in the Rails app) asks the same.',
     area: 'session',
     input: object({ keep: choice('Which of the two stays.', ['mine', 'theirs']) }, ['keep']),
     consequential: true,
@@ -1001,6 +1029,15 @@ export const sessionTools: AgentTool[] = [
       if (!host.state().session.newer) fail('The account has no newer save of this session: there is nothing to choose between.')
       await asked(host.settleNewerSave(args.keep))
       await host.settle()
+      // Saved from somewhere else once more before this landed: for a session on a file the page
+      // writes the file, the account refuses the save, and the question is there again about the
+      // later save, with nothing thrown. That is not the one that was asked for having stayed.
+      const still = host.state().session.newer
+      if (still) {
+        fail(
+          `The account's copy was saved from somewhere else again meanwhile (${still.theirs.updatedAt}), so it was not written over. What is on the field is as it was, and on its file where it has one. get_state has the later save as session.newerInAccount: settle_newer_save picks again.`,
+        )
+      }
       const { strokes, sounds } = host.arrangement.snapshot
       return { kept: args.keep, strokes: strokes.length, sounds: sounds.length }
     },
@@ -1014,11 +1051,14 @@ export const sessionTools: AgentTool[] = [
     input: object({
       saveAs: boolean('Ask where even when the session has a file. The session is on the new file from then on.'),
       account: boolean(
-        'Keep it in the person\'s account too, from this save on (the desktop app, signed in): Save then writes the file and the account together.',
+        'Keep it in the person\'s account too, from this save on (the desktop app, signed in): Save then writes the file and the account together. Refused in a browser, where the file is a copy and save_session is the way to the account.',
       ),
     }),
     run: async (args: { saveAs?: boolean; account?: boolean }, host) => {
       requireFiles(host)
+      // In a browser the file is a copy handed over and the session is not on it: the page writes the
+      // copy and gives the account nothing, and an answer with no account in it would pass for a yes.
+      if (args.account && !host.state().session.files?.keepsPaths) fail(NO_ACCOUNT_WITH_A_COPY)
       if (args.account) requireAccount(host)
       const written = await asked(host.saveSessionFile(args.saveAs === true, args.account === true))
       await host.settle()
@@ -1029,12 +1069,15 @@ export const sessionTools: AgentTool[] = [
     name: 'open_session_file',
     title: 'Open a session file',
     description:
-      'Puts a session from an .ambient file on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords, with its made sounds and recorded takes brought into this browser, and the Local and Library sounds the file carries kept here as takes (list_sounds has them under take). note names a carried sound that could not be read here, and why: its strokes are silent. Without path the system\'s Open dialog shows for the person to pick the file (say that it is open). path opens a file saved or opened in the desktop app before, as get_state lists them under session.recentFiles; no other path is read. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save first. Open under File in the top bar (a row of the Open panel where there is an account), and Mod+O. Answers cancelled when the person closes the dialog.',
+      'Puts a session from an .ambient file on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords, with its made sounds and recorded takes brought into this browser, and the Local and Library sounds the file carries kept here as takes (list_sounds has them under take). note names a carried sound that could not be read here, and why: its strokes are silent. Without path the system\'s Open dialog shows for the person to pick the file (say that it is open). A browser shows that dialog only right after a press of the person\'s own: asked for at any other time it is refused, and Open under File is theirs to press. path opens a file saved or opened in the desktop app before, as get_state lists them under session.recentFiles; no other path is read, and in a browser none is: a path is refused there. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save first. Open under File in the top bar (a row of the Open panel where there is an account), and Mod+O. Answers cancelled when the person closes the dialog.',
     area: 'session',
     input: object({ path: string('A file from session.recentFiles in get_state. The desktop app only.') }),
     consequential: true,
     run: async (args: { path?: string }, host) => {
       requireFiles(host)
+      // A browser's Open takes no path: given one it shows its dialog all the same, and whatever the
+      // person picked there would be answered as the file that was asked for.
+      if (args.path !== undefined && !host.state().session.files?.keepsPaths) fail(NO_PATHS)
       const opened = await asked(host.openSessionFile(args.path))
       await host.settle()
       if (!opened) return { cancelled: true }

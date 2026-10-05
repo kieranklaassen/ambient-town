@@ -22,6 +22,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -30,6 +31,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { createServer } from 'node:http'
@@ -1770,6 +1772,276 @@ describe(
         Object.entries(reasons),
       )
       assert.equal(after.length, 8)
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and a folder it watches',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    // Recordings as a voice recorder leaves them: a name of a date and a code,
+    // and in two of the three a title the person gave (test/watched-folder.test.mjs).
+    const HUM = '20261001 081500-5E2A91C4.m4a'
+    const RAIN = '20261002 193012-0B7D44F1.m4a'
+    const BARE = '20261003 070455-9C31A6E0.m4a'
+    const NEW = '20261004 221000-77A0C3D2.m4a'
+    const made = { [HUM]: '2026-10-01T08:15:00Z', [RAIN]: '2026-10-02T19:30:12Z', [BARE]: '2026-10-03T07:04:55Z' }
+    let home
+    let folder
+    let app
+    let page
+    let problems
+    let dialogs
+    let painted
+
+    const call = (tool, args = {}) =>
+      page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+    const local = async () => (await call('list_sounds', { source: 'local' })).result.sounds
+    const names = async () => (await local()).map((sound) => sound.name)
+    /** Waits until the Local list is `wanted`, which the shell brings about in its own time. */
+    const listed = async (wanted) => {
+      const deadline = Date.now() + 20000
+      let got
+      for (;;) {
+        got = await names()
+        if (JSON.stringify(got) === JSON.stringify(wanted) || Date.now() > deadline) break
+        await page.waitForTimeout(200)
+      }
+      assert.deepEqual(got, wanted)
+    }
+    /** Waits until the Local tab has no row: a painted sound whose file is gone is still the piece's, and the agent's list names it. */
+    const noRows = async () => {
+      await page.keyboard.press('Escape')
+      await page.getByTestId('browser-tab-local').click()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=sample-row]').length === 0)
+    }
+    const settings = async () => {
+      if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      await page.getByTestId('watched-folder-status').waitFor()
+    }
+    const open = async () => {
+      // No plug-in host here: the folder is the shell's own work.
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('audio-started').waitFor()
+    }
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      folder = join(home, 'Recordings')
+      mkdirSync(folder)
+      for (const [name, when] of Object.entries(made)) {
+        copyFileSync(join(desktop, 'test', 'recordings', name), join(folder, name))
+        utimesSync(join(folder, name), new Date(when), new Date(when))
+      }
+      // What a recorder keeps beside its recordings, none of it a sound.
+      writeFileSync(join(folder, 'CloudRecordings.db'), 'not listed')
+      writeFileSync(join(folder, `._${HUM}`), 'Mac OS X        ')
+      await open()
+    })
+
+    after(async () => {
+      await app?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('watches nothing until a folder is picked, and looks into none', async () => {
+      await settings()
+      const line = page.getByTestId('watched-folder-status')
+      await page.waitForFunction(() => document.querySelector('[data-testid=watched-folder-status]')?.textContent !== 'Asking the app…')
+      assert.equal(await line.textContent(), 'No folder is watched.')
+      assert.equal(await page.getByTestId('watched-folder-stop').count(), 0)
+      assert.deepEqual(await names(), [])
+      assert.deepEqual((await call('set_watched_folder')).result, {
+        desktop: true,
+        watching: false,
+        note: 'No folder is watched. The person picks one in Settings, Watched folder, Choose folder: the system shows its folder panel only to them.',
+      })
+      assert.equal(existsSync(join(home, '.config', 'ambient-live-desktop', 'watched-folder.json')), false)
+    })
+
+    it('leaves things as they were when the folder panel is closed', async () => {
+      await page.getByTestId('watched-folder-choose').click()
+      await page.waitForFunction(() => !document.querySelector('[data-testid=watched-folder-choose]')?.disabled)
+      // The panel started in the home folder: nothing here says where recordings are.
+      assert.deepEqual(await dialogs.shown(), [['open', home]])
+      assert.equal(await page.getByTestId('watched-folder-status').textContent(), 'No folder is watched.')
+      // The settings panel is still up, to press again in.
+      assert.equal(await page.getByTestId('settings-panel').count(), 1)
+    })
+
+    it('lists the picked folder’s recordings under Local, the newest first, under their titles', async () => {
+      await dialogs.pick(folder)
+      await page.getByTestId('watched-folder-choose').click()
+      await page.getByTestId('watched-folder-stop').waitFor()
+      const line = page.getByTestId('watched-folder-status')
+      assert.equal(await line.textContent(), 'Watching Recordings · 3 audio files')
+      assert.equal(await line.getAttribute('title'), folder)
+      await listed([BARE, 'Rain on the roof.m4a', 'Kitchen hum.m4a'])
+
+      // The Local tab has them as rows, and says under its own row where they come from.
+      await page.keyboard.press('Escape')
+      await page.getByTestId('browser-tab-local').click()
+      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'Watching Recordings · 3 audio files')
+      assert.equal(await page.getByTestId('sample-row').count(), 3)
+      assert.match(await page.getByTestId('sample-row').first().textContent(), /20261003 070455-9C31A6E0\.m4a/)
+      // No folder was opened by hand, so there is none to close.
+      assert.equal(await page.getByTestId('clear-local-folder').count(), 0)
+    })
+
+    it('reads a recording where it is, and decodes it', async () => {
+      for (const sound of await local()) {
+        const heard = await call('get_sound', { soundId: sound.soundId, analyze: true })
+        assert.equal(heard.ok, true, `${sound.name}: ${heard.error}`)
+        assert.ok(Math.abs(heard.result.durationSec - 0.4) < 0.1, `${sound.name} is ${heard.result.durationSec} s long`)
+        assert.ok(heard.result.level.peakDb > -12 && heard.result.level.peakDb < 0, `${sound.name} peaks at ${heard.result.level.peakDb} dB`)
+      }
+      assert.equal(await page.locator('[data-testid="sample-row"][data-unreadable]').count(), 0)
+    })
+
+    it('gives the page a recording by a key, and nothing else of the disk', async () => {
+      const answers = await page.evaluate(async () => {
+        const status = await globalThis.ambientLiveDesktop.watchedFolder.status()
+        const [first] = status.files
+        const fetched = async (path) => {
+          const response = await fetch(path).catch(() => null)
+          return response ? [response.status, response.headers.get('content-type')] : null
+        }
+        return {
+          keys: status.files.map((file) => file.key),
+          there: await fetched(`/watched-folder/${first.key}?v=${first.modified}-${first.size}`),
+          unknown: await fetched(`/watched-folder/${'0'.repeat(32)}`),
+          climbing: await fetched('/watched-folder/..%2F..%2F..%2Fetc%2Fpasswd'),
+          named: await fetched('/watched-folder/CloudRecordings.db'),
+        }
+      })
+      for (const key of answers.keys) assert.match(key, /^[0-9a-f]{32}$/)
+      assert.deepEqual(answers.there, [200, 'audio/mp4'])
+      for (const refused of ['unknown', 'climbing', 'named']) assert.equal(answers[refused]?.[0], 404, refused)
+    })
+
+    it('lists a recording made while the app is open, by itself, as the first row', async () => {
+      copyFileSync(join(desktop, 'test', 'recordings', RAIN), join(folder, NEW))
+      // Its title is the one it was copied with: the later of two with one title says which file it is, and the earlier keeps its name.
+      await listed([`Rain on the roof (${NEW.slice(0, -4)}).m4a`, BARE, 'Rain on the roof.m4a', 'Kitchen hum.m4a'])
+      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'Watching Recordings · 4 audio files')
+      assert.equal(await page.getByTestId('sample-row').count(), 4)
+    })
+
+    it('paints with a recording, and takes one that was deleted off the list', async () => {
+      const hum = (await local()).find((sound) => sound.name === 'Kitchen hum.m4a')
+      const stroke = await call('add_strokes', { strokes: [{ soundId: hum.soundId, startSec: 0 }] })
+      assert.equal(stroke.ok, true, stroke.error)
+      painted = hum.soundId
+
+      rmSync(join(folder, NEW))
+      await listed([BARE, 'Rain on the roof.m4a', 'Kitchen hum.m4a'])
+      // The recordings still there are the sounds they were.
+      assert.equal((await local()).find((sound) => sound.name === 'Kitchen hum.m4a').soundId, painted)
+      // The save is written a moment after the change.
+      await page.waitForTimeout(1000)
+    })
+
+    it('never changes the folder it watches', () => {
+      assert.deepEqual(readdirSync(folder).sort(), [`._${HUM}`, HUM, RAIN, BARE, 'CloudRecordings.db'].sort())
+      for (const [name, when] of Object.entries(made)) {
+        assert.equal(statSync(join(folder, name)).mtimeMs, new Date(when).getTime(), name)
+        assert.deepEqual(readFileSync(join(folder, name)), readFileSync(join(desktop, 'test', 'recordings', name)), name)
+      }
+    })
+
+    it('watches the same folder on the next launch with nothing picked, and the stroke has its sound', async () => {
+      await app.close()
+      await open()
+      await listed([BARE, 'Rain on the roof.m4a', 'Kitchen hum.m4a'])
+      assert.deepEqual(await dialogs.shown(), [])
+      const hum = (await local()).find((sound) => sound.name === 'Kitchen hum.m4a')
+      // The piece knew the recording by its name; it is that sound again, and it reads.
+      assert.equal(hum.soundId, painted)
+      const strokes = (await call('list_strokes')).result.strokes
+      assert.deepEqual(strokes.map((stroke) => stroke.soundId), [painted])
+      const heard = await call('get_sound', { soundId: painted, analyze: true })
+      assert.equal(heard.ok, true, heard.error)
+      // The piece keeps the recording by name, with no place on this disk in it.
+      const saved = await page.evaluate(() => globalThis.localStorage.getItem('ambient-live.arrangement'))
+      assert.ok(saved.includes('Kitchen hum.m4a'))
+      assert.ok(!saved.includes('watched-folder'), 'the saved piece holds no address of the shell’s')
+      assert.ok(!saved.includes(folder), 'the saved piece holds no place on the disk')
+    })
+
+    it('says so when the folder is gone, and lists it again when it is back', async () => {
+      const aside = join(home, 'Elsewhere')
+      cpSync(folder, aside, { recursive: true, preserveTimestamps: true })
+      rmSync(folder, { recursive: true })
+      await noRows()
+      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'The folder is not there now. Its recordings are listed again when it is back.')
+      await settings()
+      const line = page.getByTestId('watched-folder-status')
+      await page.waitForFunction(() => document.querySelector('[data-testid=watched-folder-status]')?.textContent?.startsWith('The folder is not there now.'))
+      assert.equal(await line.textContent(), 'The folder is not there now. Its recordings are listed again when it is back.')
+      // The stroke stays on the field, silent for now.
+      assert.equal((await call('list_strokes')).result.strokes.length, 1)
+
+      cpSync(aside, folder, { recursive: true, preserveTimestamps: true })
+      const again = await call('set_watched_folder', { lookAgain: true })
+      assert.equal(again.ok, true, again.error)
+      assert.deepEqual(again.result, { desktop: true, watching: true, folder: { name: 'Recordings', path: folder }, files: 3 })
+      await listed([BARE, 'Rain on the roof.m4a', 'Kitchen hum.m4a'])
+      assert.equal((await local()).find((sound) => sound.name === 'Kitchen hum.m4a').soundId, painted)
+    })
+
+    it('carries a painted recording in a saved session file, byte for byte, as any local sound', async () => {
+      const file = join(home, 'Hum study.ambient')
+      await dialogs.pick(file)
+      await page.keyboard.press('Escape')
+      await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+s`)
+      await page.waitForFunction(() => document.querySelector('[data-testid="save-state"]')?.textContent === 'Hum study')
+      // A session file is a zip whose first entry, stored as it is, is `session.json`.
+      const bytes = readFileSync(file)
+      const name = 30 + bytes.readUInt16LE(26)
+      assert.equal(bytes.subarray(30, name).toString(), 'session.json')
+      const from = name + bytes.readUInt16LE(28)
+      const session = JSON.parse(bytes.subarray(from, from + bytes.readUInt32LE(18)).toString('utf8'))
+      const recording = readFileSync(join(desktop, 'test', 'recordings', HUM))
+      const uid = createHash('sha256').update(recording).digest('hex').slice(0, 32)
+      assert.deepEqual(session.files, [
+        { sampleId: painted, uid, name: 'Kitchen hum.m4a', file: `audio/files/${uid}.m4a`, type: 'audio/mp4' },
+      ])
+      assert.ok(bytes.includes(recording), 'the recording is in the file as it was')
+      // The score names it as a local sound of that name, and holds no place on this disk.
+      const source = session.score.sources.find((entry) => entry.id === String(painted))
+      assert.equal(source.meta.local, true)
+      assert.equal(source.meta.name, 'Kitchen hum.m4a')
+      assert.equal('url' in source, false)
+      assert.equal(session.format, 'ambient-town-session')
+      assert.ok(!JSON.stringify(session).includes('watched-folder'))
+      assert.ok(!JSON.stringify(session).includes(folder))
+    })
+
+    it('stops watching on Stop watching, touches nothing in the folder, and stays stopped', async () => {
+      await settings()
+      await page.getByTestId('watched-folder-stop').click()
+      await page.waitForFunction(() => document.querySelector('[data-testid=watched-folder-status]')?.textContent === 'No folder is watched.')
+      await noRows()
+      assert.equal(await page.getByTestId('watched-folder-line').count(), 0)
+      assert.equal(await page.getByTestId('watched-folder-stop').count(), 0)
+      assert.deepEqual(readdirSync(folder).sort(), [`._${HUM}`, HUM, RAIN, BARE, 'CloudRecordings.db'].sort())
+      assert.equal((await call('list_strokes')).result.strokes.length, 1)
+
+      await page.waitForTimeout(1000)
+      await app.close()
+      await open()
+      await settings()
+      await page.waitForFunction(() => document.querySelector('[data-testid=watched-folder-status]')?.textContent === 'No folder is watched.')
+      await page.keyboard.press('Escape')
+      await page.getByTestId('browser-tab-local').click()
+      assert.equal(await page.getByTestId('sample-row').count(), 0)
+      assert.deepEqual((await call('set_watched_folder')).result.watching, false)
     })
 
     it('raised no errors in the page', () => {

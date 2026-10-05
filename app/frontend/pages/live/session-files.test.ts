@@ -271,4 +271,43 @@ describe('a browser tab', () => {
     expect(await cancelled).toBeNull()
     expect(document.querySelector('[data-testid="session-file-input"]')).toBeNull()
   })
+
+  it('says so when the browser will show no dialog, where it waited for good for a file nobody could pick', async () => {
+    // Asked for with no press of the person's own just before (an agent's call): a browser shows
+    // nothing for the input and sends neither a change nor a cancel.
+    const activation = { isActive: false }
+    Object.defineProperty(navigator, 'userActivation', { value: activation, configurable: true })
+    try {
+      const outcome = await Promise.race([
+        browserSessionFiles()!.open().then(
+          () => 'opened',
+          (error: Error) => error.message,
+        ),
+        new Promise<string>((resolve) => setTimeout(() => resolve('still waiting'), 50)),
+      ])
+      expect(outcome).toMatch(/only right after a press of the person's own/)
+      expect(outcome).toMatch(/Nothing was changed/)
+      // No input is left on the page for a dialog that never came.
+      expect(document.querySelector('[data-testid="session-file-input"]')).toBeNull()
+
+      // The same when the browser's own Open dialog was barred for the same reason.
+      pickerHolder.showSaveFilePicker = vi.fn()
+      pickerHolder.showOpenFilePicker = vi.fn(async () => {
+        throw new DOMException('Must be handling a user gesture to show a file picker.', 'SecurityError')
+      })
+      await expect(browserSessionFiles()!.open()).rejects.toThrow(/only right after a press/)
+      delete pickerHolder.showOpenFilePicker
+      delete pickerHolder.showSaveFilePicker
+
+      // Right after a press it is the input as before.
+      activation.isActive = true
+      const opening = browserSessionFiles()!.open()
+      const input = document.querySelector<HTMLInputElement>('[data-testid="session-file-input"]')!
+      Object.defineProperty(input, 'files', { value: [picked('Evening.ambient', BYTES)] })
+      input.dispatchEvent(new Event('change'))
+      expect(await opening).toEqual({ path: null, name: 'Evening', bytes: BYTES })
+    } finally {
+      delete (navigator as { userActivation?: unknown }).userActivation
+    }
+  })
 })

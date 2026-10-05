@@ -407,6 +407,18 @@ describe('a tool on a remote', () => {
     expect(stations.line.relayed.filter(({ message }) => message.body.kind === 'call')).toHaveLength(0)
   })
 
+  it('answers for the folder this app watches here, and says whose local sounds are listed meanwhile', async () => {
+    const { remote } = await pair()
+    const watching = { folder: { name: 'Recordings', path: '/Users/someone/Recordings' }, files: [], error: null, more: 0 }
+    remote.host.page.watchedFolder = watching
+    const said = result(await call(remote, 'set_watched_folder'))
+    expect(said).toMatchObject({ desktop: true, watching: true, folder: watching.folder })
+    expect(said.note).toContain('control mode')
+    expect(said.note).toContain('main station')
+    // The app's own, as its theme is: nothing was sent on as a call.
+    expect(stations.line.relayed.filter(({ message }) => message.body.kind === 'call')).toHaveLength(0)
+  })
+
   it('says so when the main station did not take the edit a tool made here', async () => {
     const { main, remote } = await pair()
     await call(main, 'add_strokes', { strokes: [{ soundId: DRONE.id, startSec: 0 }] })

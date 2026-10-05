@@ -124,7 +124,9 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Upload a sound to the library', where: 'Browser, Library, Upload', tools: ['save_sound_to_library'], note: 'The agent uploads any sound already in the app. Choosing a file from disk is the person\'s: the browser shows its file picker only to them. Rails app only.' },
       { action: 'Delete a library sound', where: 'Library row, ×', tools: ['delete_library_sound'], note: 'Cannot be undone; the agent is told to ask first.' },
       person('Open a folder or files from disk', 'Browser, Local, Open folder', 'The browser shows its file picker only to a person.'),
-      { action: 'Close the local folder', where: 'Browser, Local, Clear', tools: ['clear_local_sounds'] },
+      { action: 'Close the local folder', where: 'Browser, Local, Clear', tools: ['clear_local_sounds'], note: 'The files of a watched folder stay listed.' },
+      person('Pick a folder for the app to keep watching, such as the one voice memos are recorded into', 'Settings menu, Watched folder, Choose folder', 'The system shows its folder panel only to a person. Desktop app only.'),
+      { action: 'See which folder is watched for new recordings and voice memos, read it again, or stop watching it', where: 'Settings menu, Watched folder; Browser, Local, the line under Open folder', tools: ['set_watched_folder'], note: 'Its audio files are among the local sounds by themselves: list_sounds with source local. Desktop app only.' },
     ],
   },
   {

@@ -135,6 +135,8 @@ const TRANSPORT = {
 const SOUNDS = {
   // What this station's browser offers, which on a remote is what the main station can play.
   list_sounds: HERE,
+  // Which folder this copy of the app watches is the app's own, on any station. Its files are not what a remote lists, and the answer says so.
+  set_watched_folder: HERE,
   // A sound's recipe is kept where it was made, and measuring it takes an engine.
   get_sound: MAIN,
   audition_sound: MAIN,

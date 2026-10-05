@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-249 things a person can do: 240 an agent can do too, through 155 tools, and 9 only a person can.
+251 things a person can do: 241 an agent can do too, through 156 tools, and 10 only a person can.
 
 <!-- summary:end -->
 
@@ -499,7 +499,9 @@ message.
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. Rails app only. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. |
 | Open a folder or files from disk | Browser, Local, Open folder | Person only | The browser shows its file picker only to a person. |
-| Close the local folder | Browser, Local, Clear | `clear_local_sounds` |  |
+| Close the local folder | Browser, Local, Clear | `clear_local_sounds` | The files of a watched folder stay listed. |
+| Pick a folder for the app to keep watching, such as the one voice memos are recorded into | Settings menu, Watched folder, Choose folder | Person only | The system shows its folder panel only to a person. Desktop app only. |
+| See which folder is watched for new recordings and voice memos, read it again, or stop watching it | Settings menu, Watched folder; Browser, Local, the line under Open folder | `set_watched_folder` | Its audio files are among the local sounds by themselves: list_sounds with source local. Desktop app only. |
 
 ### Making sounds, presets and chains
 
@@ -779,6 +781,7 @@ message.
 | `save_sound_to_library` | Keep a sound in the library | needs audio |
 | `delete_library_sound` | Delete from the library | cannot be undone |
 | `clear_local_sounds` | Close the local folder |  |
+| `set_watched_folder` | See or stop the watched folder |  |
 
 ### Making sounds
 

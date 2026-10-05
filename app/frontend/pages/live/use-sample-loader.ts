@@ -5,6 +5,7 @@ import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
 import { UnreadableAudio } from '@/audio/audio-file'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
+import { isLocalFileUrl } from '@/audio/local-file-url'
 import type { MadeSound } from '@/audio/made-sounds'
 import { createRenderRunner, type RenderRunner } from '@/audio/render-pool'
 import { renderPrefix, rendersAreKept } from '@/audio/render-stamp'
@@ -69,10 +70,10 @@ function spareMoment(): Promise<void> {
 const GONE = 'The file could not be read. It may have been moved or deleted since it was listed.'
 
 export async function fetchBytes(url: string): Promise<ArrayBuffer> {
-  // Only a file of a folder (a blob) is gone for good when it will not be
-  // had; anything over the network may be out of reach for a moment, which
-  // says nothing about the file.
-  const ofAFolder = url.startsWith('blob:')
+  // Only a file of a folder (an opened one's, or the watched one's) is gone
+  // for good when it will not be had; anything over the network may be out of
+  // reach for a moment, which says nothing about the file.
+  const ofAFolder = isLocalFileUrl(url)
   let response: Response
   try {
     response = await fetch(url)

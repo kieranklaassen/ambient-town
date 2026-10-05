@@ -6,7 +6,8 @@
 // ask the agent window's model through the shell, which holds the key, and
 // save a session to a file on disk and open one, in a place the person picks,
 // and sign in to the account, ask it for saved sessions, and learn where its
-// cable is, for the page's line to the account's other stations.
+// cable is, for the page's line to the account's other stations, and have a
+// folder of recordings watched, whose files are then among its Local sounds.
 // CommonJS because a sandboxed preload script cannot be a module.
 
 const { contextBridge, ipcRenderer } = require('electron')
@@ -89,6 +90,32 @@ if (desktop) {
             signOut: () => ipcRenderer.invoke('ambient-live:account', 'sign-out'),
             request: (request) => ipcRenderer.invoke('ambient-live:account-request', request),
             cable: () => ipcRenderer.invoke('ambient-live:account', 'cable'),
+          },
+        }
+      : {}),
+    // The watched folder: one the person picks in the system's folder panel,
+    // whose audio files the page then lists under Local by itself. Each of
+    // these answers with what it is called and where it is (`folder`, null
+    // while none is watched), its audio files (`files`: each with the `key`
+    // its bytes are fetched by, at /watched-folder/<key>, the `name` it goes
+    // by, the names it went by before, its size and when it was last
+    // written), `error` in words for the person when it cannot be read, and
+    // how many files were `more` than are listed. `choose` shows the panel
+    // and answers null when the person closes it; `forget` stops watching;
+    // `look` reads the folder again. `onChange` hears of every change, and
+    // returns the function that stops listening.
+    ...(desktop.watchedFolder
+      ? {
+          watchedFolder: {
+            status: () => ipcRenderer.invoke('ambient-live:watched-folder', 'status'),
+            choose: () => ipcRenderer.invoke('ambient-live:watched-folder', 'choose'),
+            forget: () => ipcRenderer.invoke('ambient-live:watched-folder', 'forget'),
+            look: () => ipcRenderer.invoke('ambient-live:watched-folder', 'look'),
+            onChange: (listener) => {
+              const hear = (_event, status) => listener(status)
+              ipcRenderer.on('ambient-live:watched-folder', hear)
+              return () => ipcRenderer.removeListener('ambient-live:watched-folder', hear)
+            },
           },
         }
       : {}),

@@ -5,6 +5,7 @@ import { encodeWav } from '@kieranklaassen/live-mix'
 
 import { planarFromSample } from '@/audio/factory'
 import { soundPackById, soundPacksArrived } from '@/audio/factory-sounds'
+import { isWatchedUrl } from '@/audio/local-file-url'
 import { measureLevel } from '@/audio/made-render'
 
 import type { AgentHost, SoundEntry } from '../host'
@@ -19,7 +20,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, findSound, isOffered, needEngine } from './shared'
+import { SOUND_ID, findSound, isOffered, needEngine, remoteOf } from './shared'
 
 const SOUND_KINDS = ['texture', 'pad', 'drone', 'oneshot', 'melodic', 'beat'] as const
 /** In place of a pack's id: the factory sounds that belong to no pack, as list_patches has it for presets. */
@@ -27,6 +28,37 @@ const FACTORY_BANK = 'factory'
 /** What list_sounds adds when the packs' sounds are not here to list. The runner asked for them before the tool ran (run.ts), so they could not be fetched. */
 const PACKS_NOT_FETCHED =
   'The sounds of the packs could not be fetched (the page is offline, or has to be reloaded to fetch them), so none of them is listed. The factory bank\'s are, under pack "factory".'
+
+/** What a tool says of the watched folder where there is none to watch. */
+const NOT_WATCHING_HERE =
+  'Only the desktop app watches a folder. In a browser the person opens one under Local, with Open folder, each visit.'
+
+/** What the answer adds on a remote, where the sounds listed are not this app's own. */
+const WATCHED_ON_REMOTE =
+  'This station is in control mode: the local sounds it lists are the main station\'s, and this folder\'s files are not among them. They are again once this station plays here (set_station with mode "alone").'
+
+/** The folder the desktop app watches, as a tool's answer has it. */
+export function describeWatchedFolder(host: AgentHost) {
+  const watched = host.state().watchedFolder
+  if (watched === null) return { desktop: false, note: NOT_WATCHING_HERE }
+  if (watched === 'asking') return { desktop: true, asking: true }
+  if (watched.folder === null) {
+    return {
+      desktop: true,
+      watching: false,
+      note: 'No folder is watched. The person picks one in Settings, Watched folder, Choose folder: the system shows its folder panel only to them.',
+    }
+  }
+  return {
+    desktop: true,
+    watching: true,
+    folder: watched.folder,
+    files: watched.files.length,
+    ...(watched.more > 0 ? { more: watched.more } : {}),
+    ...(watched.error ? { error: watched.error } : {}),
+    ...(remoteOf(host) ? { note: WATCHED_ON_REMOTE } : {}),
+  }
+}
 
 /** One sound as a list row: what the browser shows for it, and how much of it is on the timeline. */
 export function describeSound(host: AgentHost, sound: SoundEntry) {
@@ -251,14 +283,39 @@ export const soundTools: AgentTool[] = [
     name: 'clear_local_sounds',
     title: 'Close the local folder',
     description:
-      'Forgets the files of the local folder: the Local tab\'s Clear. Their strokes stay and fall silent until the person opens the folder again. Opening a folder is the person\'s to do: the browser only shows its file picker to them.',
+      'Forgets the files of the folder opened under Local: the Local tab\'s Clear. Their strokes stay and fall silent until the person opens the folder again. Opening a folder is the person\'s to do: the browser only shows its file picker to them. The files of a folder the desktop app watches stay listed; set_watched_folder stops that.',
     area: 'sounds',
     input: NO_ARGUMENTS,
     run: async (_args, host) => {
-      const had = host.state().sounds.filter((sound) => sound.source === 'local').length
+      // The watched folder's files are local sounds too, and are not this folder's to forget.
+      const had = host.state().sounds.filter((sound) => sound.source === 'local' && !isWatchedUrl(sound.url)).length
       host.clearLocalSamples()
       await host.settle()
       return { cleared: had }
+    },
+  },
+  {
+    name: 'set_watched_folder',
+    title: 'See or stop the watched folder',
+    description:
+      'The folder the desktop app keeps watching: Watched folder in the settings panel. The person picks it once, and from then on its audio files are among the local sounds by themselves (list_sounds with source "local", the newest first, each under its title where the file carries one), every time the app opens, and a new recording a moment after it is finished. It is made for voice memos: the folder the Mac\'s Voice Memos records into, or any folder recordings land in. The files are read where they are, never changed, and sent nowhere unless one is painted with and the session saved. With nothing given the answer only reports: the folder\'s name and place (folder), how many audio files it lists (files) and how many more it holds than are listed (more), and why it cannot be read when it cannot (error: a Mac may keep the app out of a folder until the person allows the app under System Settings, Privacy & Security, Full Disk Access). lookAgain reads the folder again now. watching false stops watching: its files leave the list, nothing in the folder is touched, and strokes painted with its recordings stay and fall silent until it is watched again. Picking the folder is the person\'s own press, Choose folder in Settings, in the system\'s folder panel: no tool names a place on their disk. Anywhere but the desktop app nothing is watched and the answer says so.',
+    area: 'sounds',
+    input: object({
+      watching: boolean('false stops watching the folder. true changes nothing: only the person picks a folder to watch.'),
+      lookAgain: boolean('Read the folder again now.'),
+    }),
+    run: async (args: { watching?: boolean; lookAgain?: boolean }, host) => {
+      if (args.watching !== undefined || args.lookAgain) {
+        const watched = host.state().watchedFolder
+        if (watched === null) fail(`${NOT_WATCHING_HERE} Nothing was changed.`)
+        if (args.watching === true && (watched === 'asking' || watched.folder === null)) {
+          fail('No folder is watched, and picking one is the person\'s to do: Settings, Watched folder, Choose folder. Nothing was changed.')
+        }
+        if (args.watching === false) await host.stopWatchingFolder()
+        else if (args.lookAgain) await host.lookAtWatchedFolder()
+      }
+      await host.settle()
+      return describeWatchedFolder(host)
     },
   },
 ]

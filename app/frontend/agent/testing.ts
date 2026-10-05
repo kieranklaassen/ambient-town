@@ -354,6 +354,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     exportFadeInSec: 30,
     sounds: [],
     localFolderName: null,
+    watchedFolder: null,
     sampleInfo: new Map(),
     sampleFaults: new Map(),
     brushColours: new Map(),
@@ -935,6 +936,13 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.playingSampleId = null
     },
     clearLocalSamples: () => void log.push('clear local'),
+    // As the desktop app does: the folder is read again as it is, or let go with its files.
+    lookAtWatchedFolder: async () => void log.push('look at watched folder'),
+    stopWatchingFolder: async () => {
+      log.push('stop watching')
+      const watched = page.watchedFolder
+      if (watched && watched !== 'asking') page.watchedFolder = { folder: null, files: [], error: null, more: 0 }
+    },
     uploadSample: async (name) => {
       log.push(`upload ${name}`)
       library.push({ id: library.length + 1, name, url: `/samples/${library.length + 1}.wav` })

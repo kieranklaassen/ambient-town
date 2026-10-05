@@ -79,6 +79,7 @@ import {
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
 
+import { isLocalFileUrl } from './local-file-url'
 import { DEFAULT_BARS, DEFAULT_BPM, clampBars, clampBpm, loopLengthAt } from './tempo'
 import { ownKey } from './own-key'
 
@@ -454,11 +455,12 @@ export function soundMeta(source: Pick<ScoreSource, 'meta'> | undefined): SoundM
 function soundSource(sound: SoundSpec): ScoreSource {
   const meta: JsonObject = { name: sound.name }
   if (sound.colour != null) meta.colour = sound.colour
-  // Local files get negative ids and object URLs, which mean nothing after a
-  // reload: the name is what relinks them when the folder is opened again.
+  // Local files get negative ids and addresses that mean nothing after a
+  // reload (local-file-url.ts): the name is what relinks them when the folder
+  // is opened again, or the watched folder is listed again.
   if (sound.sampleId < 0) meta.local = true
   const source: ScoreSource = { id: sampleSourceId(sound.sampleId), meta }
-  if (sound.url && !sound.url.startsWith('blob:')) source.url = sound.url
+  if (sound.url && !isLocalFileUrl(sound.url)) source.url = sound.url
   if (sound.durationSec != null) source.durationSec = sound.durationSec
   return source
 }

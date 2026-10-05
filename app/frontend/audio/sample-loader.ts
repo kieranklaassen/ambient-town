@@ -239,6 +239,23 @@ export class SampleLoader {
     return recipe && recipe.sampleId === sampleId ? recipe : undefined
   }
 
+  /**
+   * True for a made sound that cannot be rendered until the packs' sounds
+   * have arrived: somewhere down the sounds it is made from is a factory
+   * sound nothing can place yet.
+   */
+  private lacksPacks(sampleId: number): boolean {
+    if (soundPacksArrived()) return false
+    const seen = new Set<number>()
+    let recipe = this.host.made(sampleId)
+    while (recipe && recipe.source !== null && !seen.has(recipe.sampleId)) {
+      if (isFactoryOrVariantSampleId(recipe.source)) return this.host.sampleUrl(recipe.source) === null
+      seen.add(recipe.sampleId)
+      recipe = this.host.made(recipe.source)
+    }
+    return false
+  }
+
   /** The render behind a sound that is rendered from a recipe alone: a factory sound, or a made sound that is not made from another. */
   private plainJob(sampleId: number, url: string): RenderJob | null {
     const sound = factorySoundFromUrl(url)
@@ -357,6 +374,8 @@ export class SampleLoader {
       if (sourceUrl === null && isFactoryOrVariantSampleId(recipe.source) && !soundPacksArrived()) return null
       const loaded = sourceUrl ? await this.bring(recipe.source, sourceUrl, entry.urgency, entry.asked) : null
       if (loaded) source = { key: this.audioKey(recipe.source), audio: planarFromSample(loaded.buffer) }
+      // So is one whose source is itself made from a pack's sound, and came back unloaded for want of the packs.
+      else if (this.lacksPacks(recipe.source)) return null
     }
 
     // The render behind the sound as it is at this moment. A factory sound is

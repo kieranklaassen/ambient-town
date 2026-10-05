@@ -22,6 +22,8 @@ import type { AccountKeyKept, KeyPassed, KeySource } from '@/agent/desktop'
 import type { AccountKey } from './use-account-key'
 import type { AgentKey } from './use-agent-key'
 import type { OutsideAgent } from './use-outside-agent'
+import type { WatchedFolder } from './use-watched-folder'
+import { watchedFolderInfo, watchedFolderLine } from './watched-folder'
 
 /** Ableton Link's two switches, as the panel shows them, and whether audio can come in over it. */
 export interface LinkSettings {
@@ -102,6 +104,8 @@ interface SettingsMenuProps {
   displaySize?: { size: DisplaySize; onChange: (size: DisplaySize) => void; restarts?: boolean }
   /** The output and input devices and the buffer; left out where there is no audio to set up. */
   audio?: AudioSettings
+  /** The folder whose recordings are listed under Local by themselves; left out anywhere but the desktop app. */
+  watchedFolder?: WatchedFolder
 }
 
 /** What the info view says of each size. */
@@ -309,6 +313,79 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
             {copied === which ? 'Copied' : label}
           </button>
         ))}
+    </>
+  )
+}
+
+/**
+ * The watched folder's rows, in the desktop app: which folder the app keeps
+ * listing under Local by itself, picking one in the system's own folder
+ * panel, and letting it go. The page is told the folder and what is in it;
+ * the app's shell reads the files.
+ */
+function WatchedFolderRows({ watched }: { watched: WatchedFolder }) {
+  const { status } = watched
+  const folder = status?.folder ?? null
+  const trouble = watched.note !== null || (status?.error ?? null) !== null
+  return (
+    <>
+      <p
+        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        {...infoProps(
+          'Watched folder',
+          'A folder on this computer whose audio files are listed under Local by themselves: each time the app opens, and a new recording a moment after it is finished. Made for the folder the Mac’s Voice Memos records into. The files are read where they are and never changed.',
+        )}
+      >
+        Watched folder
+      </p>
+      <p
+        className={`flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] ${trouble ? 'text-al-danger' : 'text-al-muted'}`}
+        role="status"
+        title={folder?.path}
+        data-testid="watched-folder-status"
+        data-watching={folder ? 'true' : 'false'}
+        {...infoProps(
+          'Watched folder',
+          watched.note ? 'The app did not answer the last press, so nothing was changed.' : watchedFolderInfo(status),
+        )}
+      >
+        {watched.note ?? watchedFolderLine(status)}
+      </p>
+      <button
+        type="button"
+        onClick={() => void watched.choose()}
+        disabled={watched.busy || !status}
+        className="al-tab w-full"
+        title="Pick the folder to watch in the system’s folder panel"
+        data-testid="watched-folder-choose"
+        {...infoProps(
+          folder ? 'Choose another folder' : 'Choose folder',
+          infoText(
+            'Shows the system’s folder panel. The folder you pick there is watched from then on, and its audio files are listed under Local, the newest first.',
+            folder
+              ? 'It takes the place of the folder watched now.'
+              : 'On a Mac the panel starts in the folder Voice Memos records into, when it is there.',
+          ),
+        )}
+      >
+        {folder ? 'Choose another folder…' : 'Choose folder…'}
+      </button>
+      {folder && (
+        <button
+          type="button"
+          onClick={() => void watched.forget()}
+          disabled={watched.busy}
+          className="al-tab w-full"
+          title="Stop watching the folder; nothing in it is touched"
+          data-testid="watched-folder-stop"
+          {...infoProps(
+            'Stop watching',
+            'Stops watching the folder and takes its files off the Local list. Nothing in the folder is touched. Strokes painted with its recordings stay on the field and fall silent until the folder is watched again.',
+          )}
+        >
+          Stop watching
+        </button>
+      )}
     </>
   )
 }
@@ -628,9 +705,9 @@ function AgentKeyRows({ agentKey, signedIn }: { agentKey: AgentKey; signedIn: bo
 }
 
 /**
- * The header's last cell and the panel it opens: the colour scheme, the
- * shortcut sheet, in a browser the way to the Mac app, the outside agent,
- * clearing the field and, signed in, signing out. The header clips what
+ * The header's last cell and the panel it opens: the colour scheme, in the
+ * desktop app the watched folder, the shortcut sheet, in a browser the way to
+ * the Mac app, the outside agent, clearing the field and, signed in, signing out. The header clips what
  * hangs out of it, so the panel is rendered into the shell beside it, where
  * the scheme's colours still reach it.
  */
@@ -651,6 +728,7 @@ export default function SettingsMenu({
   link,
   displaySize,
   audio,
+  watchedFolder,
 }: SettingsMenuProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -874,6 +952,7 @@ export default function SettingsMenu({
                 </p>
               </>
             )}
+            {watchedFolder && <WatchedFolderRows watched={watchedFolder} />}
             <button
               type="button"
               onClick={() => run(onShortcuts)}
