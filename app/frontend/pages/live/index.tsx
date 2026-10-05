@@ -179,6 +179,7 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { SavedEffectPresetsProvider, fittedEffectPreset, moveOffShippedNames, moveStar } from './saved-effect-presets'
 import { railsSessionServer, type Account } from './saved-sessions'
+import { visitSettled } from './server-visit'
 import { findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, {
   SignInCell,
@@ -2173,29 +2174,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /** Sends audio to the server's library, as the Library tab's Upload does with a file. */
   function uploadSample(name: string, wav: ArrayBuffer): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const form = new FormData()
-      form.append('name', name)
-      form.append('audio_file', new File([wav], `${name}.wav`, { type: 'audio/wav' }))
+    const form = new FormData()
+    form.append('name', name)
+    form.append('audio_file', new File([wav], `${name}.wav`, { type: 'audio/wav' }))
+    return visitSettled((ends) =>
       router.post('/samples', form, {
         // The page stays as it is: the engine and the session are not the server's to reset.
         preserveState: true,
         preserveScroll: true,
-        onSuccess: () => resolve(),
-        onError: (errors) => reject(new Error(Object.values(errors).join(' '))),
-      })
-    })
+        ...ends,
+      }),
+    )
   }
 
   function deleteLibrarySample(sampleId: number): Promise<void> {
-    return new Promise((resolve, reject) => {
-      router.delete(`/samples/${sampleId}`, {
-        preserveState: true,
-        preserveScroll: true,
-        onSuccess: () => resolve(),
-        onError: (errors) => reject(new Error(Object.values(errors).join(' '))),
-      })
-    })
+    return visitSettled((ends) =>
+      router.delete(`/samples/${sampleId}`, { preserveState: true, preserveScroll: true, ...ends }),
+    )
   }
 
   /** Decodes a sound and tells the arrangement its real length; its strokes then take it. */
