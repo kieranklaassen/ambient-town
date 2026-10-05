@@ -351,6 +351,44 @@ describe('resolve_proposals', () => {
     expect(strokeIds(host)).toEqual([])
   })
 
+  it('keeps nothing past the end of a piece made shorter since: that ghost waits, and says why', async () => {
+    const { host, long } = await setup()
+    // Sixteen bars at 120: the piece is 32 s long.
+    const [inside, over, past] = await propose(host, [
+      { soundId: long.soundId, startSec: 2, durationSec: 4, row: 0 },
+      { soundId: long.soundId, startSec: 12, durationSec: 8, row: 4 },
+      { soundId: long.soundId, startSec: 28, durationSec: 4, row: 8 },
+    ])
+    await call(host, 'set_length', { bars: 8 })
+
+    const { waiting } = await call(host, 'list_proposals')
+    expect(waiting.map((ghost: Row) => 'pastEnd' in ghost)).toEqual([false, false, true])
+    expect(waiting[2].pastEnd).toMatch(/past the end of the piece/)
+
+    // Named, it is refused and none of the call is answered, as fill_sketch refuses a sketch there.
+    expect(await refusal(host, 'resolve_proposals', { answer: 'keep', proposalIds: [inside.proposalId, past.proposalId] })).toMatch(
+      /starts at 28 s, past the end of the piece, which is 16 s long now/,
+    )
+    expect(waitingIds(host)).toEqual([inside.proposalId, over.proposalId, past.proposalId])
+
+    // With none named, what is on the field is kept, the one that runs over the end cut there.
+    const result = await call(host, 'resolve_proposals', { answer: 'keep' })
+    expect(result.kept.map((stroke: Row) => [stroke.strokeId, stroke.startSec, stroke.endSec])).toEqual([
+      [inside.proposalId, 2, 6],
+      [over.proposalId, 12, 16],
+    ])
+    expect(result.waiting).toBe(1)
+    expect(result.pastEnd).toMatch(/1 proposal starts past the end of the piece and still waits/)
+    for (const stroke of host.arrangement.strokes) expect(stroke.startSec).toBeLessThan(16)
+    expect(waitingIds(host)).toEqual([past.proposalId])
+    expect(await refusal(host, 'resolve_proposals', { answer: 'keep' })).toMatch(/past the end of the piece/)
+
+    // A longer piece has it again, as it was proposed.
+    await call(host, 'set_length', { bars: 16 })
+    const again = await call(host, 'resolve_proposals', { answer: 'keep', proposalIds: [past.proposalId] })
+    expect(again.kept).toMatchObject([{ strokeId: past.proposalId, startSec: 28, endSec: 32 }])
+  })
+
   it('refuses when nothing waits, and an answer that is neither', async () => {
     const { host } = await setup()
     expect(await refusal(host, 'resolve_proposals', { answer: 'keep' })).toBe('No proposals are waiting.')

@@ -6,6 +6,7 @@ import {
   Proposals,
   proposalAt,
   proposalHint,
+  proposalOnField,
   proposalsUnderErase,
   proposedLabel,
   type Proposal,
@@ -153,6 +154,29 @@ describe('Proposals', () => {
     expect(proposals.snapshot.answered).toMatchObject([{ id: gone.id, answer: 'dropped' }])
   })
 
+  it('keeps only the ghosts that are on the piece as long as it is now, and cuts one that runs over its end', () => {
+    const proposals = new Proposals()
+    const [inside, over, past] = proposals.propose(
+      [
+        { stroke: stroke({ startSec: 4, durationSec: 8 }), note: null },
+        { stroke: stroke({ startSec: 12, durationSec: 8 }), note: null },
+        { stroke: stroke({ startSec: 28, durationSec: 4 }), note: null },
+      ],
+      'Claude Code',
+    )
+    // The piece was made shorter since they were proposed: it ends at 16 s.
+    const kept = proposals.keep([inside.id, over.id, past.id], 'person', 16)
+    expect(kept.map((entry) => entry.id)).toEqual([inside.id, over.id])
+    expect(kept[0].stroke).toBe(inside.stroke)
+    expect(kept[1].stroke).toMatchObject({ id: over.id, startSec: 12, durationSec: 4 })
+    // The one past the end is not on the field: it waits, unanswered, for a longer piece or a drop.
+    expect(proposals.snapshot.waiting.map((entry) => entry.id)).toEqual([past.id])
+    expect(proposals.snapshot.answered.map((entry) => entry.id)).toEqual([inside.id, over.id])
+    expect(proposals.keep([past.id], 'person', 16)).toEqual([])
+    // Made longer again, the piece has it as it was proposed.
+    expect(proposals.keep([past.id], 'person', 32).map((entry) => entry.stroke)).toEqual([past.stroke])
+  })
+
   describe('waiting for the answer', () => {
     it('is answered at once when none of them waits', async () => {
       const proposals = new Proposals()
@@ -203,6 +227,17 @@ describe('Proposals', () => {
       expect(await waited).toBe(true)
       expect(proposals.snapshot.waiting).toHaveLength(1)
     })
+  })
+})
+
+describe('proposalOnField', () => {
+  it('is the ghost as it is, cut at the end of the piece, or nothing when it starts there or past it', () => {
+    const whole = proposal({ startSec: 4, durationSec: 8 })
+    expect(proposalOnField(whole, 16)).toBe(whole)
+    expect(proposalOnField(whole, 12)).toBe(whole)
+    expect(proposalOnField(whole, 8)).toMatchObject({ id: whole.id, stroke: { id: whole.id, startSec: 4, durationSec: 4 } })
+    expect(proposalOnField(whole, 4)).toBeNull()
+    expect(proposalOnField(whole, 2)).toBeNull()
   })
 })
 

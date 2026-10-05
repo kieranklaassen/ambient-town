@@ -7,7 +7,7 @@
 // that proposed can read what the person made of it.
 
 import { beatSecAt, roundBeat } from '@/audio/tempo'
-import { TOUCH_SLACK_SEC, applySourceDuration, clipEndSec } from './timeline-clips'
+import { TOUCH_SLACK_SEC, applySourceDuration, clipEndSec, cropStrokes } from './timeline-clips'
 import type { SampleRegion } from './timeline-model'
 
 export interface Proposal {
@@ -107,6 +107,21 @@ export class Proposals {
     return taken
   }
 
+  /**
+   * Keeps the ghosts among `ids` that are on a piece `loopSec` long and hands
+   * them back as the field takes them (`proposalOnField`). One that starts at
+   * the end or past it is not answered: it waits for a longer piece or a drop.
+   */
+  keep(ids: Iterable<string>, by: ProposalAnswerer, loopSec: number): Proposal[] {
+    const named = new Set(ids)
+    const onField = new Map<string, Proposal>()
+    for (const proposal of this.current.waiting) {
+      const there = named.has(proposal.id) ? proposalOnField(proposal, loopSec) : null
+      if (there) onField.set(proposal.id, there)
+    }
+    return this.answer(onField.keys(), 'kept', by).map((proposal) => onField.get(proposal.id) ?? proposal)
+  }
+
   /** A sound was decoded: its ghosts take its real length, as its strokes do. */
   sourceLoaded(sampleId: number, durationSec: number): void {
     let changed = false
@@ -163,6 +178,19 @@ export class Proposals {
     this.current = next
     for (const listener of [...this.listeners]) listener()
   }
+}
+
+/**
+ * A ghost as it stands on the field while the piece is `loopSec` long: cut at
+ * the end of the piece, as a stroke there is when the piece is made shorter,
+ * or null when it starts at the end or past it. As with a sketch, a shorter
+ * piece loses nothing of a ghost: made longer again, the piece has it as it
+ * was proposed.
+ */
+export function proposalOnField(proposal: Proposal, loopSec: number): Proposal | null {
+  const fits = cropStrokes([proposal.stroke], loopSec)
+  if (fits.length === 0) return null
+  return fits[0] === proposal.stroke ? proposal : { ...proposal, stroke: fits[0] }
 }
 
 /** The ghost under a point of the field: the one drawn on top when several are. */

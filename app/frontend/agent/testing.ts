@@ -968,7 +968,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       arrangement.ensureSound({ sampleId, name, url, colour: 1, durationSec: null }),
     // As on the page: kept together, they are one commit and so one undo step.
     keepProposals: (ids, by) => {
-      const kept = proposals.answer(ids, 'kept', by)
+      const kept = proposals.keep(ids, by, LOOP_LENGTH_SEC)
       if (kept.length === 0) return
       for (const { stroke } of kept) host.ensureSound(stroke.sampleId, stroke.name, stroke.url)
       arrangement.commit(

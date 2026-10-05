@@ -4,14 +4,15 @@
 // it, the eraser drops it. That is how an agent that comes from outside, with
 // no chat window to ask in, puts a question to the person.
 
+import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clipEndSec } from '@/pages/live/timeline-clips'
 import type { AnsweredProposal, Proposal } from '@/pages/live/proposals'
-import { MAX_WAITING } from '@/pages/live/proposals'
+import { MAX_WAITING, proposalOnField } from '@/pages/live/proposals'
 import { variantToLay } from '@/pages/live/stroke-variants'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import type { AgentHost, SoundEntry } from '../host'
-import { agentName, boolean, choice, fail, integer, list, object, string, type AgentTool } from '../tool'
+import { agentName, boolean, choice, fail, integer, list, object, round, string, type AgentTool } from '../tool'
 import { SOUND_ID, findSound, stillThere } from './shared'
 import {
   STROKE_FIELDS,
@@ -48,6 +49,12 @@ function describeProposal(host: AgentHost) {
       ...stroke,
       ...(proposal.note ? { note: proposal.note } : {}),
       proposedBy: proposal.by,
+      ...(proposalOnField(proposal, LOOP_LENGTH_SEC)
+        ? {}
+        : {
+            pastEnd:
+              'It starts past the end of the piece as long as it is now, so it is not on the field and cannot be kept. A longer piece (set_length) has it again; resolve_proposals with drop lets it go.',
+          }),
     }
   }
 }
@@ -174,7 +181,7 @@ export const proposalTools: AgentTool[] = [
     name: 'resolve_proposals',
     title: 'Keep or drop proposals',
     description:
-      'Answers proposals for the person: "keep" makes them strokes, in one undo step, as painting over the ghosts or Keep all does; "drop" takes the ghosts away, as the eraser or Drop all does. Name the proposals, or leave proposalIds out for every one that waits. The answer is the person\'s to give: keep only when they have said so in words, and never your own proposals unasked (paint with add_strokes when no answer is needed). Dropping your own is always fine: do it when a proposal is out of date.',
+      'Answers proposals for the person: "keep" makes them strokes, in one undo step, as painting over the ghosts or Keep all does (in a piece made shorter since, one that runs over the end is cut there and one that starts past it is not kept: it waits, marked pastEnd, for a longer piece or a drop); "drop" takes the ghosts away, as the eraser or Drop all does. Name the proposals, or leave proposalIds out for every one that waits. The answer is the person\'s to give: keep only when they have said so in words, and never your own proposals unasked (paint with add_strokes when no answer is needed). Dropping your own is always fine: do it when a proposal is out of date.',
     area: 'strokes',
     input: object(
       {
@@ -186,6 +193,20 @@ export const proposalTools: AgentTool[] = [
     run: async (args: { answer: 'keep' | 'drop'; proposalIds?: string[] }, host) => {
       const ids = waitingIds(host, args.proposalIds)
       if (ids.length === 0) fail('No proposals are waiting.')
+      // A piece made shorter since has no place for a ghost that starts past its end: named, it is refused, as
+      // fill_sketch refuses a sketch there; with none named, the ones on the field are kept and it waits.
+      const pastEnd =
+        args.answer === 'keep'
+          ? host.proposals.snapshot.waiting.filter(
+              (proposal) => ids.includes(proposal.id) && !proposalOnField(proposal, LOOP_LENGTH_SEC),
+            )
+          : []
+      if (pastEnd.length > 0 && (args.proposalIds !== undefined || pastEnd.length === ids.length)) {
+        const [first] = pastEnd
+        fail(
+          `Proposal "${first.id}" starts at ${round(first.stroke.startSec, 2)} s, past the end of the piece, which is ${round(LOOP_LENGTH_SEC, 2)} s long now: nothing was kept. Make the piece longer (set_length) and keep it again, or drop it.`,
+        )
+      }
       if (args.answer === 'keep') host.keepProposals(ids, 'agent')
       else host.dropProposals(ids, 'agent')
       await host.settle()
@@ -200,6 +221,11 @@ export const proposalTools: AgentTool[] = [
         }),
         waiting,
         total: host.arrangement.strokes.length,
+        ...(pastEnd.length > 0
+          ? {
+              pastEnd: `${pastEnd.length} ${pastEnd.length === 1 ? 'proposal starts' : 'proposals start'} past the end of the piece and still ${pastEnd.length === 1 ? 'waits' : 'wait'}: a longer piece (set_length) has ${pastEnd.length === 1 ? 'it' : 'them'} again, drop lets ${pastEnd.length === 1 ? 'it' : 'them'} go.`,
+            }
+          : {}),
         ...(host.engine() ? {} : { note: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
       }
     },
