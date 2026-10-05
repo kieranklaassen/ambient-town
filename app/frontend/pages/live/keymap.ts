@@ -714,6 +714,10 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
     return 'overlay.dismiss'
   }
 
+  // Ctrl and Cmd held together are neither platform's Mod. On a Mac the pair is the
+  // system's and the window's: Ctrl+Cmd+F is full screen, in a browser and in the desktop app's menu.
+  if (event.metaKey && event.ctrlKey) return null
+
   if (event.typing) {
     // Find is reached from anywhere: its key types nothing, in a field or a list.
     if (!event.overlayOpen && hasMod(event) && !event.shiftKey && !event.altKey && letterOf(event) === 'k') {
