@@ -7,6 +7,7 @@ import {
   HERO,
   IDEA,
   INVITE,
+  MAKER,
   MARKS,
   MARK_ORDER,
   NEXT,
@@ -14,13 +15,18 @@ import {
   SMALL_PRINT,
   THEMES,
   type Feature,
+  type Highlight,
   type Mark,
   type NameList,
   type Scheme,
   type Section,
 } from './copy'
+import { Hear } from './hear'
+import { How } from './how'
+import { Icon } from './icons'
 import { Loop } from './loop'
-import { FIELD, PICTURES, type Picture } from './pictures'
+import { WIDE, picture, type Picture } from './pictures'
+import { Player } from './player'
 
 /** Where the early access code is given. It is another page with its own entry, so a plain link. */
 const CODE_PATH = '/early-access/new'
@@ -29,14 +35,17 @@ const INVITES_PATH = '/invites'
 interface WelcomeProps {
   /** This browser has already been let in: the door is offered open, not a place to give a code. */
   inside: boolean
+  /** The piece on the field of the first picture, drawn by the server for this visit: any whole number. */
+  piece?: number
 }
 
 /**
- * The landing page: what the instrument is, every part of it, and where to ask to be let in.
+ * The landing page: what the instrument is, a piece of it to hear, every part of it in a few
+ * lines with the rest folded under them, and where to ask to be let in.
  * It is rendered on the server (ssr/ssr.tsx) and taken over in the browser (entrypoints/
  * welcome.tsx), and it works before that script arrives: the form posts as a plain form.
  */
-export default function Welcome({ inside }: WelcomeProps) {
+export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
   const [scheme, setScheme] = useState<Scheme>('graphite')
 
   // The theme is the document's, as it is in the instrument, so the ground behind the page
@@ -54,6 +63,12 @@ export default function Welcome({ inside }: WelcomeProps) {
             <div>
               <p className="label eyebrow">{HERO.eyebrow}</p>
               <h1>{HERO.title}</h1>
+              <p className="said">
+                <q>{HERO.said}</q>
+                <span className="by">
+                  {MAKER.name}, {MAKER.roles} <Every />
+                </span>
+              </p>
               <p className="lead">{HERO.lead}</p>
               <InviteForm inside={inside} />
             </div>
@@ -67,15 +82,9 @@ export default function Welcome({ inside }: WelcomeProps) {
             </div>
           </section>
 
-          <figure>
-            <div className="shot">
-              <Shot picture={FIELD[scheme]} eager />
-            </div>
-            <div className="shot-foot">
-              <figcaption>The instrument, with a piece on the field and the mixer under it. It comes in nine themes.</figcaption>
-              <ThemePicker scheme={scheme} onPick={setScheme} />
-            </div>
-          </figure>
+          <Player first={piece} scheme={scheme}>
+            <ThemePicker scheme={scheme} onPick={setScheme} />
+          </Player>
 
           <dl className="figures">
             {FIGURES.map(({ figure, of }) => (
@@ -95,8 +104,10 @@ export default function Welcome({ inside }: WelcomeProps) {
             </div>
           </section>
 
+          <How />
+
           {SECTIONS.map((section, at) => (
-            <Part key={section.id} section={section} number={at + 1} />
+            <Part key={section.id} section={section} number={at + 1} scheme={scheme} />
           ))}
 
           <section className="early" id="early">
@@ -137,10 +148,13 @@ export default function Welcome({ inside }: WelcomeProps) {
       </main>
       <footer className="wrap">
         <div className="foot">
-          <p>{SMALL_PRINT}</p>
+          <p className="made">
+            {MAKER.foot} {MAKER.name}, {MAKER.roles} <Every />
+          </p>
           <p>
             <a href={inside ? '/' : CODE_PATH}>{inside ? INVITE.open : 'Enter your code'}</a>
           </p>
+          <p className="small-print">{SMALL_PRINT}</p>
         </div>
       </footer>
     </>
@@ -255,7 +269,16 @@ function ThemePicker({ scheme, onPick }: { scheme: Scheme; onPick: (scheme: Sche
   )
 }
 
-function Shot({ picture, eager = false }: { picture: Picture; eager?: boolean }) {
+/** Where Kieran works, linked: the one name on the page that is set as a name. */
+function Every() {
+  return (
+    <a className="every" href={MAKER.link} target="_blank" rel="noopener">
+      {MAKER.company}
+    </a>
+  )
+}
+
+function Shot({ picture }: { picture: Picture }) {
   return (
     <img
       src={picture.src}
@@ -264,9 +287,8 @@ function Shot({ picture, eager = false }: { picture: Picture; eager?: boolean })
       width={picture.width}
       height={picture.height}
       alt={picture.alt}
-      loading={eager ? 'eager' : 'lazy'}
+      loading="lazy"
       decoding="async"
-      fetchPriority={eager ? 'high' : undefined}
     />
   )
 }
@@ -276,50 +298,133 @@ function isStrip(picture: Picture): boolean {
   return picture.width > picture.height * 2.4
 }
 
-function Part({ section, number }: { section: Section; number: number }) {
+function Part({ section, number, scheme }: { section: Section; number: number; scheme: Scheme }) {
   // Each part takes one of the six brush colours, as each sound on the field does.
   const brush = ((number - 1) % 6) + 1
-  const phones = section.pictures?.every((picture) => PICTURES[picture.name].height > PICTURES[picture.name].width)
+  const shown = (section.pictures ?? []).map(({ name, caption }) => ({ name, caption, picture: picture(name, scheme) }))
+  const across = shown.filter(({ name }) => WIDE.includes(name))
+  const beside = shown.filter(({ name }) => !WIDE.includes(name))
+  const phones = beside.length > 0 && beside.every((shot) => shot.picture.height > shot.picture.width)
+  const features = section.groups.reduce((sum, group) => sum + group.features.length, 0)
 
   return (
     <section className={`part brush-${brush}`} id={section.id}>
+      {across.length > 0 && (
+        <div className="part-across">
+          {across.map((shot) => (
+            <figure key={shot.name}>
+              <div className="shot">
+                <Shot picture={shot.picture} />
+              </div>
+              <figcaption>{shot.caption}</figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
       <header className="part-head">
         <p className="no">{String(number).padStart(2, '0')}</p>
         <h2>{section.title}</h2>
         <p>{section.lead}</p>
       </header>
       <div className="part-body">
-        {section.pictures && (
+        {beside.length > 0 && (
           <div className={phones ? 'shots shots-phone' : 'shots'}>
-            {section.pictures.map(({ name, caption }) => (
-              <figure key={name}>
-                <div className={isStrip(PICTURES[name]) ? 'shot shot-strip' : 'shot'}>
-                  <Shot picture={PICTURES[name]} />
+            {beside.map((shot) => (
+              <figure key={shot.name}>
+                <div className={isStrip(shot.picture) ? 'shot shot-strip' : 'shot'}>
+                  <Shot picture={shot.picture} />
                 </div>
-                <figcaption>{caption}</figcaption>
+                <figcaption>{shot.caption}</figcaption>
               </figure>
             ))}
           </div>
         )}
-        {section.groups.map((group) => (
-          <div className="group" key={group.title}>
-            <h3 className="label">{group.title}</h3>
-            <dl className="features">
-              {group.features.map((feature) => (
-                <FeatureRow key={feature.name} feature={feature} />
+        {section.id === 'gear' ? <Patch highlights={section.highlights} /> : <Tiles highlights={section.highlights} />}
+        {section.id === 'effects' && <Hear />}
+        <details className="all">
+          <summary>
+            <span>Everything in {section.nav}, in detail</span>
+            <span className="all-count">{features}</span>
+          </summary>
+          {section.groups.map((group) => (
+            <div className="group" key={group.title}>
+              <h3 className="label">{group.title}</h3>
+              <dl className="features">
+                {group.features.map((feature) => (
+                  <FeatureRow key={feature.name} feature={feature} />
+                ))}
+              </dl>
+            </div>
+          ))}
+          {section.lists && (
+            <div className="lists">
+              {section.lists.map((list) => (
+                <Names key={list.title} list={list} />
               ))}
-            </dl>
-          </div>
-        ))}
-        {section.lists && (
-          <div className="lists">
-            {section.lists.map((list) => (
-              <Names key={list.title} list={list} />
-            ))}
-          </div>
-        )}
+            </div>
+          )}
+        </details>
       </div>
     </section>
+  )
+}
+
+/** One of a part's few things said first: an icon, a name and a line. */
+function Tile({ highlight }: { highlight: Highlight }) {
+  const waits = highlight.marks?.some((mark) => mark === 'soon' || mark === 'next')
+  return (
+    <li className={waits ? 'tile tile-waits' : 'tile'}>
+      <Icon name={highlight.icon} />
+      <h3>
+        {highlight.name}
+        {highlight.marks?.map((mark) => (
+          <MarkTag key={mark} mark={mark} />
+        ))}
+      </h3>
+      <p>{highlight.text}</p>
+    </li>
+  )
+}
+
+function Tiles({ highlights }: { highlights: Highlight[] }) {
+  return (
+    <ul className={highlights.length % 3 === 0 ? 'tiles' : 'tiles tiles-pairs'}>
+      {highlights.map((highlight) => (
+        <Tile key={highlight.name} highlight={highlight} />
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * The gear, drawn as it is plugged in: the instrument in the middle and a line from it to
+ * each thing that connects, half on either side. A thing not on the site yet has a dashed line.
+ */
+function Patch({ highlights }: { highlights: Highlight[] }) {
+  const half = Math.ceil(highlights.length / 2)
+  return (
+    <div className="patch">
+      <ul className="tiles patch-side patch-left">
+        {highlights.slice(0, half).map((highlight) => (
+          <Tile key={highlight.name} highlight={highlight} />
+        ))}
+      </ul>
+      <div className="patch-station" aria-hidden="true">
+        <i className="brush-2" />
+        <i className="brush-3" />
+        <i className="brush-1" />
+        <svg viewBox="0 0 24 24" width="40" height="40">
+          <circle cx="10.5" cy="12" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.2" />
+          <rect x="17" y="4.5" width="2.2" height="15" fill="var(--lm-accent)" />
+        </svg>
+        <b>Ambient Town</b>
+      </div>
+      <ul className="tiles patch-side patch-right">
+        {highlights.slice(half).map((highlight) => (
+          <Tile key={highlight.name} highlight={highlight} />
+        ))}
+      </ul>
+    </div>
   )
 }
 

@@ -6,23 +6,35 @@
  * and a name here is one the app still uses.
  */
 
+import type { IconName } from './icons'
+
 /** Where a feature stands, when it is not simply there for anyone who opens the page. */
-export type Mark = 'mac' | 'account' | 'key' | 'untried'
+export type Mark = 'mac' | 'account' | 'key' | 'untried' | 'soon' | 'next'
 
 export const MARKS: Record<Mark, { label: string; means: string }> = {
   mac: { label: 'Mac app', means: 'In the Mac app, which has no public download yet.' },
   account: { label: 'Account', means: 'Needs an account, and accounts are not open yet.' },
   key: { label: 'Key', means: 'Needs a model to ask: your own API key.' },
   untried: { label: 'Untried', means: 'Built from the manual or the specification, and not yet tried on the real thing.' },
+  soon: { label: 'Soon', means: 'Built and being checked. Not on the site yet.' },
+  next: { label: 'Next', means: 'Being worked out. Not built yet.' },
 }
 
-export const MARK_ORDER: Mark[] = ['mac', 'account', 'key', 'untried']
+export const MARK_ORDER: Mark[] = ['mac', 'account', 'key', 'untried', 'soon', 'next']
 
 export interface Feature {
   name: string
   text: string
   /** The key that does it, as the app's shortcut sheet writes it. */
   keys?: string
+  marks?: Mark[]
+}
+
+/** One thing a part can do, said in a line under an icon: what a visitor reads before the detail. */
+export interface Highlight {
+  icon: IconName
+  name: string
+  text: string
   marks?: Mark[]
 }
 
@@ -37,7 +49,7 @@ export interface NameList {
   names: string[]
 }
 
-export type PictureName = 'ghosts' | 'sketch' | 'plates' | 'chords' | 'perform' | 'export' | 'phone-focus' | 'phone-app'
+export type PictureName = 'agent' | 'sketch' | 'plates' | 'chords' | 'perform' | 'export' | 'phone-focus' | 'phone-app'
 
 export interface Section {
   id: string
@@ -46,6 +58,9 @@ export interface Section {
   title: string
   lead: string
   pictures?: { name: PictureName; caption: string }[]
+  /** The few things said first, each under an icon. */
+  highlights: Highlight[]
+  /** Every feature of the part, folded away under the highlights. */
   groups: Group[]
   lists?: NameList[]
 }
@@ -53,8 +68,49 @@ export interface Section {
 export const HERO = {
   eyebrow: 'Early access',
   title: 'Paint sound onto a slow loop.',
-  lead: 'Ambient Town is an instrument for ambient music. A sound sounds under the brush, stays where you put it, and comes round again with every pass. Painting is playing.',
+  /** Kieran's own line for it, signed under the headline. */
+  said: 'I vibe coded an ambient-focused DAW.',
+  lead: 'A sound sounds under the brush, stays where you put it, and comes round again with every pass. Painting is playing.',
   legend: ['Its length is how long it plays.', 'Its height is how loud.', 'Its row is how near.'],
+}
+
+/** Who made it, and where he works: said under the headline and again at the foot. */
+export const MAKER = {
+  name: 'Kieran Klaassen',
+  roles: 'composer, engineer, frontier team at',
+  company: 'Every',
+  /** Tagged, so the visit is counted there as one that came from this page. */
+  link: 'https://every.to/?utm_source=ambient.town&utm_medium=referral&utm_campaign=landing_page',
+  foot: 'Made by',
+}
+
+/** What stands under the picture of the instrument: the piece on its field can be heard. */
+export const PLAYER = {
+  play: 'Play',
+  stop: 'Stop',
+  another: 'Another',
+  loading: 'Loading',
+  caption: 'The instrument with a piece on its field, and the mixer under it. Play is that piece, as the instrument itself rendered it.',
+  failed: 'The sound could not be loaded.',
+}
+
+/** How it works, in four steps, each drawn. */
+export const HOW: { title: string; steps: { icon: IconName; name: string; text: string }[] } = {
+  title: 'How it works',
+  steps: [
+    { icon: 'wave', name: 'Pick a sound', text: 'One of 2,600, or one of your own. A click puts it in the brush.' },
+    { icon: 'paint', name: 'Paint it onto the loop', text: 'It sounds under the brush and stays where you put it. Longer plays longer, taller is louder, lower is further away.' },
+    { icon: 'loop', name: 'It comes round', text: 'The loop plays what you painted on every pass. Add to it, move it, rub it out.' },
+    { icon: 'plate', name: 'Shape it and play it', text: 'Give each sound effects of its own, play the piece live, and export it as a loop that joins itself.' },
+  ],
+}
+
+/** The effects a visitor can hear: one phrase, dry and then through each. */
+export const HEAR = {
+  title: 'Hear eight of them',
+  lead: 'One phrase, the same each time. Press a plate to hear it through that effect, and Dry to hear it with nothing on it.',
+  dry: 'Dry',
+  drySays: 'The phrase with nothing on it.',
 }
 
 export const INVITE = {
@@ -83,9 +139,8 @@ export const FIGURES: { figure: string; of: string }[] = [
 export const IDEA = {
   title: 'Free of a grid',
   paragraphs: [
-    'Most music software is an arrangement grid, tuned for the precision of an edit. Ambient music is made by gesture: slow textures, washes that change, drones played by hand. The tools fight that pace.',
-    'Ambient Town is an instrument for it. The field is a loop that comes round. You paint a sound onto it and you have played it and arranged it in the one gesture. Composing is pushing paint on and taking paint away.',
-    'Time reads in seconds, never in bars. There is no tempo box. What is left to chance comes from a seed, so a loop that never plays the same way twice can still be played back exactly.',
+    'Most music software is a grid, made for the precision of an edit. Ambient music is made by gesture: slow textures, washes that change, drones played by hand.',
+    'So the field is a loop, and you paint on it. One gesture plays a sound and arranges it. Time reads in seconds, never in bars.',
   ],
 }
 
@@ -202,6 +257,14 @@ export const SECTIONS: Section[] = [
     title: 'Painting is playing',
     lead: 'The field is a wide loop. Left to right is time, top to bottom is depth. The brush sounds while you hold it, and what you paint plays each time the playhead passes.',
     pictures: [{ name: 'sketch', caption: 'Sketch: draw where a sound should be, then say what it is.' }],
+    highlights: [
+      { icon: 'paint', name: 'Paint', text: 'Drag on the field and the brush sounds under your hand. Bigger brush, louder.' },
+      { icon: 'depth', name: 'Depth', text: '24 rows from front to back. Lower is quieter, duller and further into the room.' },
+      { icon: 'sketch', name: 'Sketch', text: 'Draw where a sound should be, then say what it is.' },
+      { icon: 'dice', name: 'Chance', text: 'Leave a stroke to chance and it plays on some passes only. A seed plays it back the same.' },
+      { icon: 'seconds', name: 'Seconds, not bars', text: 'A loop from 2 seconds to more than 8 minutes. There is no tempo box.' },
+      { icon: 'undo', name: 'Undo', text: 'Every edit can be taken back: strokes, the mixer, the effects, whatever an agent did.' },
+    ],
     groups: [
       {
         title: 'The field',
@@ -267,6 +330,14 @@ export const SECTIONS: Section[] = [
     nav: 'Sounds',
     title: 'No sound here is a file',
     lead: 'Every factory sound is a recipe: an instrument, its effects and the notes played. Your browser renders it the first time you reach for it, then keeps it. Nothing is downloaded but the recipe.',
+    highlights: [
+      { icon: 'wave', name: '2,600 sounds', text: 'A bank of 100 and 100 more in each of 25 packs: drones, pads, textures, one-shots, phrases.' },
+      { icon: 'recipe', name: 'Recipes, not files', text: 'Your browser renders a sound the first time you reach for it. Nothing to download.' },
+      { icon: 'note', name: 'They follow the key', text: 'Change the key of the piece and every factory sound moves to it, name and all.' },
+      { icon: 'dice', name: 'Generate', text: 'Press Drone, Pad, Texture, Hit or Phrase for a new sound from a fresh seed.' },
+      { icon: 'words', name: 'Make it in words', marks: ['account', 'key'], text: 'Write "rain on a tin roof, far off" and the agent builds that sound.' },
+      { icon: 'folder', name: 'Your own folder', text: 'Paint with any audio file in a folder on your computer. Nothing is uploaded.' },
+    ],
     groups: [
       {
         title: 'The factory',
@@ -311,6 +382,12 @@ export const SECTIONS: Section[] = [
     title: 'Everything ambient music needs to play',
     lead: 'The keys play one of 35 instruments, all of them synthesised in the page. A loop of four chords can play it for you, in the key the whole piece is in.',
     pictures: [{ name: 'chords', caption: 'Chords: a loop of four, picked from the seven chords of the key.' }],
+    highlights: [
+      { icon: 'keys', name: '35 instruments', text: 'Pads, pianos, bells, strings, winds, voices, organs and drones, all synthesised in the page.' },
+      { icon: 'star', name: '3,184 presets', text: 'An instrument with its settings and effects in one press. Hear eight seconds first.' },
+      { icon: 'chords', name: 'Chords', text: 'A loop of four chords plays the instrument for you, picked from the seven of the key.' },
+      { icon: 'scale', name: 'One key', text: 'Twelve notes and ten scales. The chords are in it and what you play snaps to it.' },
+    ],
     groups: [
       {
         title: 'Instruments',
@@ -351,6 +428,12 @@ export const SECTIONS: Section[] = [
     title: 'A plate for every effect',
     lead: 'There are 62 effects. Each is drawn as a pedal plate in a colour of its own, with a small display that shows what it is doing to the sound while it does it.',
     pictures: [{ name: 'plates', caption: 'An effect chain. Every display is live, and most have points to drag.' }],
+    highlights: [
+      { icon: 'plate', name: '62 effects', text: 'Each one a pedal plate in a colour of its own, with 853 presets between them.' },
+      { icon: 'display', name: 'Displays you drag', text: 'An EQ shows its curve, a reverb its tail. On 61 of them you drag the picture itself.' },
+      { icon: 'chain', name: 'A chain for every sound', text: 'Each painted sound runs through effects of its own. 216 ready-made chains to start from.' },
+      { icon: 'mixer', name: 'A mixer made for ambient', text: 'An EQ that turns down what rings on, a compressor that rides swells over seconds.' },
+    ],
     groups: [
       {
         title: 'Plates',
@@ -388,6 +471,12 @@ export const SECTIONS: Section[] = [
     nav: 'Live',
     title: 'Play in, loop, keep',
     lead: 'Play a microphone or an instrument into the piece and paint with what you played. Nothing has to be armed first.',
+    highlights: [
+      { icon: 'mic', name: 'Mic', text: 'Hear a microphone or an instrument through its own chain of effects.' },
+      { icon: 'record', name: 'Record', text: 'Every pass of the loop lands as a stroke of its own: Take 1, Take 2.' },
+      { icon: 'keep', name: 'Keep', text: 'The app is always listening. Press Keep and what you just played is a stroke.' },
+      { icon: 'layers', name: 'Layers', text: 'Each new layer turns the earlier ones down a little, as on a tape loop.' },
+    ],
     groups: [
       {
         title: 'The live input',
@@ -406,6 +495,24 @@ export const SECTIONS: Section[] = [
           { name: 'Keep from', text: 'Played, Keys, Input, Strokes or the whole Mix. A pedal on a MIDI keyboard can press it for you.' },
         ],
       },
+    ],
+  },
+  {
+    id: 'gear',
+    nav: 'Gear',
+    title: 'It plays with what is on your desk',
+    lead: 'A Push, a keyboard, an audio interface, the plug-ins you own, and Live on the same network. The instrument is in the middle, and everything else plugs into it.',
+    highlights: [
+      { icon: 'pads', name: 'Ableton Push 2 and 3', marks: ['untried'], text: 'The pads play in key, show the field or lay out a performance. The encoders turn what the display shows.' },
+      { icon: 'midi', name: 'MIDI keyboard', marks: ['untried'], text: 'Every keyboard plugged in plays the instrument. How hard a key is hit is how loud, and the pedal holds.' },
+      { icon: 'dial', name: 'Any controller', marks: ['untried'], text: 'Turn MIDI Map on, click a control, move a knob. It is mapped.' },
+      { icon: 'interface', name: 'Audio interface', text: 'Pick the output, the input and the buffer, down to 128 frames. Stereo, mono, or one side of an interface.' },
+      { icon: 'link', name: 'Ableton Link', marks: ['mac', 'untried'], text: 'One tempo and one place in the bar with every Link app on the network, and audio in and out over Link.' },
+      { icon: 'plug', name: 'Your plug-ins', marks: ['mac'], text: 'VST3 and Audio Unit effects in the chains, and plug-in instruments under the keys.' },
+      { icon: 'phone', name: 'A phone or tablet as a remote', marks: ['soon'], text: 'It joins in control mode: it plays no sound, and what is pressed on it is done on the main station, where it is heard.' },
+      { icon: 'together', name: 'A piece shared', marks: ['next'], text: 'Invite someone into a piece with a link, and work on it together.' },
+    ],
+    groups: [
       {
         title: 'Controllers',
         features: [
@@ -414,6 +521,8 @@ export const SECTIONS: Section[] = [
           { name: 'What can be mapped', text: 'Any button, the markers, the faders, pans, mutes and solos, the knobs of every effect and of the instrument, and the scenes, cues and dials of a performance.' },
           { name: 'Ableton Push 2 and 3', marks: ['untried'], text: 'The pads play the instrument in key, show the field, or lay out the performance. The encoders turn what the display shows. Four pad modes, eleven display pages, and a job for every button.' },
           { name: 'Ableton Link', marks: ['mac', 'untried'], text: 'One tempo and the same place in the bar with every Link app on the network. Send the master out as Link audio, or take a channel in where the microphone goes.' },
+          { name: 'MIDI keyboards', marks: ['untried'], text: 'Connect once and every keyboard plugged in plays the instrument. How hard a key is hit is how loud it is, and the sustain pedal holds.' },
+          { name: 'Your plug-ins', marks: ['mac'], text: 'VST3 and Audio Unit plug-ins sit in the chains beside the built-in effects, and plug-in instruments play from the keys.' },
         ],
       },
       {
@@ -421,6 +530,14 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'Out, in, buffer', text: 'Pick the output and the sound moves at once. Pick the buffer, down to 128 frames. A line reads back what the device really gave.' },
           { name: 'Latency, read out', text: 'The Mic panel shows the output, the input, the measured round trip and how far takes are moved to make up for it.' },
+        ],
+      },
+      {
+        title: 'Stations',
+        features: [
+          { name: 'A remote', marks: ['soon'], text: 'Open Ambient Town on a phone or a tablet signed in to the same account and it is offered control mode: it plays no sound, shows the piece of the main station, and what is pressed on it is done there, where it is heard.' },
+          { name: 'Any number of them', marks: ['soon'], text: 'Any number can join, each with its own view of the one piece.' },
+          { name: 'A piece shared', marks: ['next'], text: 'An invitation by link, so two accounts can open one piece.' },
         ],
       },
     ],
@@ -431,6 +548,12 @@ export const SECTIONS: Section[] = [
     title: 'Play the piece without changing it',
     lead: 'A piece is composed on the field. Perform is playing that piece live: what you play rides on top of it and is never written to it. Reset gives it back exactly as composed.',
     pictures: [{ name: 'perform', caption: 'The deck: scenes, the sounds that are in, three dials and cues.' }],
+    highlights: [
+      { icon: 'scenes', name: 'Scenes', text: 'A pad for each scene. Press one and the music goes there on the next line.' },
+      { icon: 'dial', name: 'Energy, Space, Tone', text: 'Three dials, each one hand on many things.' },
+      { icon: 'cue', name: 'Cues', text: 'A sound played once, on the next beat, over whatever is playing.' },
+      { icon: 'again', name: 'Reset', text: 'What you play rides on top of the piece. Reset gives it back exactly as composed.' },
+    ],
     groups: [
       {
         title: 'The deck',
@@ -452,7 +575,15 @@ export const SECTIONS: Section[] = [
     nav: 'Agent',
     title: 'An agent has the same controls you do',
     lead: 'It works through the same code a click runs, so what it does shows on the screen, is saved with the piece and sits in the same undo history as yours. Nothing an agent does is hidden.',
-    pictures: [{ name: 'ghosts', caption: 'An agent proposes: its strokes wait on the field as ghosts until you keep them.' }],
+    pictures: [{ name: 'agent', caption: 'The agent pane, on the right. What it proposes waits on the field as ghost strokes until you keep them.' }],
+    highlights: [
+      { icon: 'agent', name: 'Ask in plain words', marks: ['account', 'key', 'untried'], text: 'A sound, a layout, a change. Each thing it does is a row in the pane, and Undo takes it back.' },
+      { icon: 'ghost', name: 'Ghost strokes', text: 'It proposes before it paints. Its strokes wait on the field until you keep them.' },
+      { icon: 'select', name: 'The same controls', text: '153 tools for 231 of the 240 things a person can do. A test fails when one goes missing.' },
+      { icon: 'outside', name: 'An outside agent', marks: ['mac', 'untried'], text: 'An agent in a terminal can use Ambient Town while you work in it.' },
+      { icon: 'key', name: 'Your own key', marks: ['account', 'key'], text: 'Kept encrypted, never sent back to the page. A login is never read or used.' },
+      { icon: 'measure', name: 'Measured', text: 'An agent cannot hear, so what it saves comes back measured. A silent result is refused.' },
+    ],
     groups: [
       {
         title: 'In the app',
@@ -488,6 +619,14 @@ export const SECTIONS: Section[] = [
     title: 'Saved, exported, sent out',
     lead: 'The sound is made in your browser, and a piece stays there until you say otherwise. Without an account nothing you make is sent anywhere.',
     pictures: [{ name: 'export', caption: 'Export: one render, faster than real time, through the mixer you hear.' }],
+    highlights: [
+      { icon: 'again', name: 'Kept as you go', text: 'The piece is kept by the browser after every change, and is there on the next visit.' },
+      { icon: 'file', name: 'One file', text: 'A session is one .ambient file with its sounds in it. It opens on another machine.' },
+      { icon: 'export', name: 'WAV, MP3 or both', text: 'One render, faster than real time, with its loudness and true peak read out.' },
+      { icon: 'joined', name: 'A loop that joins itself', text: 'Export a loop whose tail lies under its own start.' },
+      { icon: 'upload', name: 'Upload to SoundCloud', marks: ['account', 'untried'], text: 'With a cover drawn from the strokes in the colours of the theme.' },
+      { icon: 'private', name: 'Nothing leaves', text: 'Without an account nothing you make is sent anywhere. No tracker, here or in the app.' },
+    ],
     groups: [
       {
         title: 'Saving',
@@ -534,6 +673,14 @@ export const SECTIONS: Section[] = [
       { name: 'phone-focus', caption: 'Focus mode: the field, and a hand of five sounds.' },
       { name: 'phone-app', caption: 'The whole instrument, folded for a phone.' },
     ],
+    highlights: [
+      { icon: 'browser', name: 'In the browser', text: 'Nothing to install. Built and checked in Chrome.' },
+      { icon: 'mac', name: 'The Mac app', marks: ['mac'], text: 'The same instrument in its own window, with plug-ins, Ableton Link and sessions as files.' },
+      { icon: 'phone', name: 'Phone and pad', marks: ['untried'], text: 'On a small screen the instrument folds itself. A pen paints while the hand selects.' },
+      { icon: 'focus', name: 'Focus mode', text: 'The field and a hand of five sounds. Deal brings five others, Scatter throws them on.' },
+      { icon: 'themes', name: 'Nine themes', text: 'Four dark and five light, each with six brush colours of its own.' },
+      { icon: 'find', name: 'The keys you know', text: 'Wherever Ableton Live has a key for it, the app uses the same one. Find does the rest by name.' },
+    ],
     groups: [
       {
         title: 'Where it runs',
@@ -578,18 +725,16 @@ export const EARLY = {
   title: 'Early, on purpose',
   paragraphs: [
     'Ambient Town is early, and this page would rather say so. Nearly all of it has been measured by machines more than it has been played by people.',
-    'Some of it waits for the real thing: a Push on the desk, Live on the same network, a Pencil in a hand, a model sitting down at the agent pane. Those parts are marked.',
+    'Some of it waits for the real thing: a Push on the desk, Live on the same network, a Pencil in a hand, a model sitting down at the agent pane. Those parts are marked, and so is what is built and not yet on the site.',
     'Accounts are not open. With an invite you play without one: your piece stays in your browser and in the files you save.',
     'That is what the invites are for. People who will play it, and say what is wrong.',
   ],
 }
 
-/** Where it is going. None of this is on the site yet, and the page says so. */
+/** Where it is going, beyond what the parts mark Soon and Next. None of this is on the site yet, and the page says so. */
 export const NEXT = {
   title: 'Not here yet',
   items: [
-    'A phone or a pad as a remote for the machine that sounds.',
-    'A piece shared, with others working in it together.',
     'A set played live inside a game, a site or an installation. The player is built and not yet served here.',
     'A download of the Mac app, signed.',
     'A proper app for the iPad.',
