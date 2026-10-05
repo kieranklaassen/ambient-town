@@ -579,6 +579,20 @@ function LoadedBlock({
     const active = document.activeElement
     if (!active || active === document.body) focusCell(anchorRef.current)
   }, [loading, open])
+  // A press or a key while it loads is the person going elsewhere, and a press on the field leaves the
+  // keys on the page on purpose: the cell is owed nothing then. The pick's own press or key comes before
+  // the debt is made (this listens on the way down, the pick is made on the way up), so it lets nothing go.
+  useEffect(() => {
+    const letGo = () => {
+      owedFocus.current = false
+    }
+    document.addEventListener('pointerdown', letGo, true)
+    document.addEventListener('keydown', letGo, true)
+    return () => {
+      document.removeEventListener('pointerdown', letGo, true)
+      document.removeEventListener('keydown', letGo, true)
+    }
+  }, [])
 
   function openFrom(event: ReactMouseEvent<HTMLButtonElement>, from: Pane) {
     if (open) {

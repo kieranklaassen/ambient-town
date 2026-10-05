@@ -2253,6 +2253,46 @@ describe('The instrument and preset picker', () => {
     expect(document.activeElement).toBe(screen.getByTestId('elsewhere'))
   })
 
+  it('leaves the keys on the page when the field was pressed, or a key struck, while the instrument picked was loading', async () => {
+    const { live } = await withInstruments()
+    // The swap waits until the test lets it land, so the press falls while the cell is held.
+    const swap = live.setInstrument.bind(live)
+    let land = () => {}
+    vi.spyOn(live, 'setInstrument').mockImplementation(async (...args) => {
+      await new Promise<void>((resolve) => (land = resolve))
+      return swap(...args)
+    })
+    render(
+      <>
+        <Keys live={live} />
+        <div data-testid="field" />
+      </>,
+    )
+    const cell = () => screen.getByTestId('instrument-name') as HTMLButtonElement
+    const pickDuring = async (name: string, meanwhile: () => void) => {
+      fireEvent.click(cell())
+      type(soundSearch(), name)
+      await press(soundSearch(), 'Enter')
+      expect(cell().disabled).toBe(true)
+      meanwhile()
+      await act(async () => land())
+      await waitFor(() => expect(cell().disabled).toBe(false))
+    }
+    // Left alone, the cell takes the keys when the instrument is ready.
+    await pickDuring('bell', () => {})
+    expect(cell().textContent).toBe('Bell')
+    expect(document.activeElement).toBe(cell())
+    cell().blur()
+    // A press on the field puts the focus nowhere, which is where it already was: the cell is owed nothing.
+    await pickDuring('pad', () => fireEvent.pointerDown(screen.getByTestId('field')))
+    expect(cell().textContent).toBe('Pad')
+    expect(document.activeElement).toBe(document.body)
+    // A key struck on the page says the same.
+    await pickDuring('bell', () => fireEvent.keyDown(document.body, { key: 'ArrowRight' }))
+    expect(cell().textContent).toBe('Bell')
+    expect(document.activeElement).toBe(document.body)
+  })
+
   it('leaves the cursor on what plays when a search finds nothing, so return loads nothing', async () => {
     const { live } = await withInstruments()
     const onPick = vi.fn()

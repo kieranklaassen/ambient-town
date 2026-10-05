@@ -304,6 +304,27 @@ describe('a device that comes and goes', () => {
     expect(result.current).toMatchObject({ activeId: null, missing: true })
     expect(live.setOutputDevice).toHaveBeenLastCalledWith(null)
   })
+
+  it('lists the last ask’s answer when audio starts while a newer ask is under way too', async () => {
+    const answers: ((devices: MediaDeviceInfo[]) => void)[] = []
+    const { result } = mount({
+      stored: { deviceId: 'interface', deviceLabel: 'Scarlett 2i2 USB', buffer: 'min' },
+      environment: { listDevices: () => new Promise<MediaDeviceInfo[]>((resolve) => answers.push(resolve)) },
+    })
+    await act(async () => answers[0]([SYSTEM, SPEAKERS, INTERFACE]))
+    let opened: unknown
+    act(() => {
+      void result.current.open().then((options) => (opened = options))
+      void result.current.refresh()
+    })
+    expect(answers).toHaveLength(3)
+    // The newer ask is answered first (the interface is gone), then the one audio started on.
+    await act(async () => answers[2]([SYSTEM, SPEAKERS]))
+    await act(async () => answers[1]([SYSTEM, SPEAKERS, INTERFACE]))
+    expect(result.current.devices.map((each) => each.id)).toEqual(['speakers'])
+    // Audio still starts on what its own ask was answered with, as it always did.
+    expect(opened).toEqual({ buffer: 'min', sinkId: 'interface', rateHz: null })
+  })
 })
 
 describe('picking the buffer', () => {
