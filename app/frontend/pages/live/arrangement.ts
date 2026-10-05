@@ -937,6 +937,8 @@ export class Arrangement {
    * number handed out, so one is never given twice while the page is up.
    */
   private stepsBefore = 0
+  /** How many numbers this piece has used up so far: what the next piece counts on from. */
+  private stepsOfThis = 0
   // Tempo changes since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
   /**
@@ -975,7 +977,13 @@ export class Arrangement {
     // The tempo comes with a piece loaded past `replace` as well: the engine
     // loads an empty one over a piece it cannot play (`audio/live-engine.ts`).
     this.document.onChange((change) => {
-      if (change.kind === 'load') setFieldTempo(tempoOf(this.document.score))
+      if (change.kind === 'load') {
+        // The document's count starts over with every load, the engine's past `replace` as well:
+        // the numbers go on from the piece before, ahead of whoever reads them on hearing of it.
+        this.stepsBefore += this.stepsOfThis
+        setFieldTempo(tempoOf(this.document.score))
+      }
+      this.stepsOfThis = this.document.log.lastSeq
       setFieldBars(barsOf(this.document.score))
     })
     setFieldBars(barsOf(this.document.score))
@@ -1782,8 +1790,6 @@ export class Arrangement {
     setFieldBars(barsOf(next))
     const bpm = tempoOf(next)
     setFieldTempo(bpm)
-    // Before the load: the document's count starts over with it.
-    this.stepsBefore += this.document.log.lastSeq
     this.document.load(next)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
     // A piece from before the document kept the mix gets its strips now, before anything is turned.
