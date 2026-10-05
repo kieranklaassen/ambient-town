@@ -150,6 +150,22 @@ describe('ReverbControls (kit Knob + DeviceFrame)', () => {
     expect(onChange).toHaveBeenLastCalledWith('damping', 0.3)
   })
 
+  it('gives the piece its own mix back when the browser takes a press that had turned the knob', () => {
+    const onChange = vi.fn()
+    // Left between two of the knob's steps by another writer: a mapped controller, the agent, a piece opened.
+    render(<Harness initial={{ ...DEFAULT_REVERB_SETTINGS, mix: 0.3333 }} onChange={onChange} />)
+    const mix = slider('reverb-mix')
+    expect(valueOf('reverb-mix')).toBe(0.33)
+
+    fireEvent.pointerDown(mix, { pointerId: 1, button: 0, clientX: 20, clientY: 100 })
+    fireEvent.pointerMove(mix, { pointerId: 1, clientX: 20, clientY: 98 })
+    expect(onChange).toHaveBeenLastCalledWith('mix', 0.35)
+    fireEvent.pointerCancel(mix, { pointerId: 1 })
+    // Nothing was meant for the knob: the piece holds what it held, not that rounded to a step.
+    expect(onChange).toHaveBeenLastCalledWith('mix', 0.3333)
+    expect(valueOf('reverb-mix')).toBe(0.33)
+  })
+
   it('ignores every input while audio has not started', () => {
     const onChange = vi.fn()
     render(<Harness enabled={false} onChange={onChange} />)
