@@ -41,6 +41,7 @@ import {
 import { PERFORM_DIALS, PerformRig, followPiece, soundTrack, storableSet } from '@/pages/live/perform'
 import PerformStrip, { FOCUS_PERFORM_STORAGE_KEY, FocusBarTab, type FocusBar } from '@/pages/live/perform-strip'
 import { KEYS_SOUND, nextSceneName, sceneIdFor, type DeckSound } from '@/pages/live/perform-view'
+import { resetFocusedControl } from '@/pages/live/use-live-shortcuts'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
@@ -238,7 +239,7 @@ describe('the perform bar of focus mode', () => {
     expect(cell('cue-oneshot').getAttribute('title')).toBe('Bowl: once, on the next beat')
     expect(info('dial-energy').text).toContain('to the left the sounds leave one after another')
     expect(info('dial-space').text).toContain('How much of the reverb the mix is given.')
-    expect(info('dial-tone').text).toContain('Drag along it. Pressed twice quickly, it goes back to rest.')
+    expect(info('dial-tone').text).toContain('Drag along it, or move it with the arrow keys. Pressed twice quickly, or with Delete while the keys are on it, it goes back to rest.')
     expect(info('reset').text).toBe('Nothing is being performed: the piece sounds as it was composed.')
     expect(info('leave').text).toContain('with the perform deck in its bottom bar')
     expect(info('leave').text).toContain(`${shortcutLabel('view.fullScreen')} twice`)
@@ -504,6 +505,11 @@ describe('the dials as bars', () => {
     fireEvent.doubleClick(cell('dial-tone'))
     expect(rig.snapshot.dials).toEqual({ energy: 1, space: 0.5, tone: 0.5 })
     expect(line()).toBe('As composed')
+    // Delete with the keys on a bar is that same press, handed over by the key map.
+    fireEvent.pointerDown(bar('tone'), along(0.25))
+    cell('dial-tone').focus()
+    expect(resetFocusedControl()).toBe(true)
+    expect(rig.snapshot.dials).toEqual({ energy: 1, space: 0.5, tone: 0.5 })
     const space = cell('dial-space')
     fireEvent.keyDown(space, { key: 'ArrowRight' })
     expect(rig.snapshot.dials.space).toBeCloseTo(0.52)

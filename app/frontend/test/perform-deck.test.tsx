@@ -43,6 +43,7 @@ import {
 } from '@/pages/live/map-targets'
 import { KEYS_TRACK, PERFORM_DIALS, PerformRig, followPiece, soundTrack, storableSet } from '@/pages/live/perform'
 import PerformDeck from '@/pages/live/perform-deck'
+import { resetFocusedControl } from '@/pages/live/use-live-shortcuts'
 import { KEYS_SOUND, nextSceneName, sceneIdFor, type DeckSound } from '@/pages/live/perform-view'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
@@ -299,7 +300,7 @@ describe('the perform deck', () => {
     expect(info('pad').text).toContain('Across is Energy')
     expect(info('dial-space').title).toBe('Space')
     expect(info('dial-space').text).toContain('How much of the master reverb the mix is given.')
-    expect(info('dial-tone').text).toContain('A scene can set it. A double click puts it back at rest.')
+    expect(info('dial-tone').text).toContain('A scene can set it. A double click, or Delete with the keys on it, puts it back at rest.')
     expect(info('cue-add').text).toContain('Makes Bowl, the sample in hand, a cue')
   })
 })
@@ -686,6 +687,13 @@ describe('the dials', () => {
     fireEvent.doubleClick(pad)
     expect(rig.snapshot.dials).toEqual({ energy: 1, space: 0.5, tone: 0.5 })
     expect(pad.getAttribute('aria-valuetext')).toBe('Energy 100, Tone 50')
+    // Delete with the keys on it is that double click, handed over by the key map; its Info text says so.
+    fireEvent.pointerDown(pad, onPad(0.25, 0.25))
+    fireEvent.pointerUp(pad, onPad(0.25, 0.25))
+    pad.focus()
+    expect(resetFocusedControl()).toBe(true)
+    expect(rig.snapshot.dials).toEqual({ energy: 1, space: 0.5, tone: 0.5 })
+    expect(info('pad').text).toContain('A double click, or Delete with the keys on it, puts both back at rest.')
   })
 
   it('steps the pad with the arrow keys: across is Energy, up and down is Tone', () => {
