@@ -99,7 +99,11 @@ export function useExport({
     const piece = pieceRef.current
     try {
       const rendered = await run(engine, settings, notes(), setProgress, undefined, faults)
-      if (pieceRef.current === piece) setResult(rendered)
+      if (pieceRef.current === piece) {
+        setResult(rendered)
+        // Why the last export stopped was said of the files that were not written: these were (a render for an upload).
+        setNote((last) => (last?.kind === 'error' ? null : last))
+      }
       return rendered
     } finally {
       runningRef.current = false

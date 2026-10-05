@@ -301,4 +301,29 @@ describe('the page’s export', () => {
     await expect(rendered).resolves.toMatchObject({ name: 'piece.wav' })
     expect(page().result).toBeNull()
   })
+
+  it('drops the line about a failed export once a render for an upload has worked', async () => {
+    const { asked, page } = mount()
+    let exported = Promise.resolve()
+    act(() => {
+      exported = page().exportAudio()
+    })
+    await act(async () => {
+      asked[0].fail(new Error('Rain is still loading.'))
+      await exported
+    })
+    expect(page().note).toEqual({ kind: 'error', text: 'Rain is still loading.' })
+
+    let rendered: Promise<unknown> = Promise.resolve()
+    act(() => {
+      rendered = page().renderForUpload()
+    })
+    await act(async () => {
+      asked[1].done()
+      await rendered
+    })
+    expect(page().result?.files.map((file) => file.name)).toEqual(['piece.wav'])
+    // "Rain is still loading" over the files of a render that worked would be about another render.
+    expect(page().note).toBeNull()
+  })
 })
