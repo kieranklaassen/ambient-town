@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<%# The landing page's own layout (WelcomesController). The head says everything a visitor, a
+    link preview or a search engine needs without the page's script, and without the process
+    that renders the page on the server: if that is down, only the body waits for the script. %>
+<html lang="en" data-lm-theme="graphite">
+  <head>
+    <meta charset="utf-8">
+    <title><%= WelcomesController::TITLE %></title>
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="description" content="<%= WelcomesController::DESCRIPTION %>">
+    <meta name="theme-color" content="#232826">
+    <link rel="canonical" href="<%= root_url %>">
+
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Ambient Town">
+    <meta property="og:title" content="<%= WelcomesController::TITLE %>">
+    <meta property="og:description" content="<%= WelcomesController::DESCRIPTION %>">
+    <meta property="og:url" content="<%= root_url %>">
+    <meta property="og:image" content="<%= request.base_url %>/welcome.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+
+    <link rel="icon" href="/icon.png" type="image/png">
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+
+    <%= welcome_typeface_tag %>
+    <%= welcome_styles %>
+    <%= vite_react_refresh_tag %>
+    <%= vite_client_tag %>
+    <%= vite_typescript_tag "welcome.tsx" %>
+    <%= inertia_ssr_head %>
+  </head>
+
+  <body>
+    <%= yield %>
+  </body>
+</html>

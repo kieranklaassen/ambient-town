@@ -1,0 +1,1338 @@
+/*
+ * The landing page (pages/welcome/show.tsx). It is written by hand and carries nothing of the
+ * instrument's stylesheet: the page is the first thing a stranger is sent, and it is written
+ * into the document itself (WelcomeHelper#welcome_styles).
+ *
+ * The colours are the kit's nine themes, by the kit's own names. They are copied here, a
+ * handful of each, and test/welcome-themes.test.ts holds every one against the kit's
+ * stylesheet, so a theme retuned there fails here until it is copied again.
+ */
+
+@font-face {
+  font-family: Jost;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../../../node_modules/@fontsource-variable/jost/files/jost-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+    U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('../../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+    U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/*
+ * What stands in until Jost has arrived: a face the machine has, scaled to take the room Jost
+ * takes (its average letter is 96.66% as wide, and its line is 1070 up and 375 down of 1000),
+ * so the page does not move when the typeface comes.
+ */
+@font-face {
+  font-family: 'Jost fallback';
+  src: local('Arial'), local('Helvetica'), local('Liberation Sans');
+  size-adjust: 96.66%;
+  ascent-override: 110.69%;
+  descent-override: 38.79%;
+  line-gap-override: 0%;
+}
+
+/* The kit's themes: see the note at the head of this file. */
+:root,
+[data-lm-theme='graphite'] {
+  --lm-bg: #232826;
+  --lm-panel: #2a302d;
+  --lm-raised: #3a413d;
+  --lm-sunken: #1e2220;
+  --lm-border: #141816;
+  --lm-hairline: #4a524e;
+  --lm-text: #e2e7e4;
+  --lm-muted: #a2aca7;
+  --lm-dim: #7d8782;
+  --lm-accent: #7fd0bd;
+  --lm-accent-soft: #7fd0bd33;
+  --lm-danger: #e07a6a;
+  --lm-playhead: #f0f4f2;
+  --lm-grid-line: #272d2a;
+  --lm-grid-line-strong: #3a423e;
+  --lm-rule: #0f1211;
+  --lm-brush-1: #5fb3a6;
+  --lm-brush-2: #5a9ac0;
+  --lm-brush-3: #a9b060;
+  --lm-brush-4: #6fa070;
+  --lm-brush-5: #d0b860;
+  --lm-brush-6: #8f9994;
+  --lm-brush-ink-1: #b4ece2;
+  --lm-brush-ink-2: #add5ee;
+  --lm-brush-ink-3: #e2e8a8;
+  --lm-brush-ink-4: #b3dcb4;
+  --lm-brush-ink-5: #f2e0a2;
+  --lm-brush-ink-6: #cfd7d3;
+}
+
+[data-lm-theme='paper'] {
+  --lm-bg: #f4f5f0;
+  --lm-panel: #f4f5f0;
+  --lm-raised: #fcfcfa;
+  --lm-sunken: #fbfbf8;
+  --lm-border: #c4ccbf;
+  --lm-hairline: #b9c2b3;
+  --lm-text: #1b2622;
+  --lm-muted: #55645c;
+  --lm-dim: #66736b;
+  --lm-accent: #2e6f63;
+  --lm-accent-soft: #2e6f6326;
+  --lm-danger: #b04a3c;
+  --lm-playhead: #1b2622;
+  --lm-grid-line: #e6e9e0;
+  --lm-grid-line-strong: #c9d0c4;
+  --lm-rule: #55645c;
+  --lm-brush-1: #7bbab8;
+  --lm-brush-2: #5b9bb0;
+  --lm-brush-3: #adc088;
+  --lm-brush-4: #79a570;
+  --lm-brush-5: #cdd77f;
+  --lm-brush-6: #b4c0ba;
+  --lm-brush-ink-1: #2a6664;
+  --lm-brush-ink-2: #1f5568;
+  --lm-brush-ink-3: #566c30;
+  --lm-brush-ink-4: #335a2c;
+  --lm-brush-ink-5: #6f7b24;
+  --lm-brush-ink-6: #55625c;
+}
+
+[data-lm-theme='water'] {
+  --lm-bg: #0e1c1a;
+  --lm-panel: #132622;
+  --lm-raised: #214038;
+  --lm-sunken: #0b1614;
+  --lm-border: #071210;
+  --lm-hairline: #3a534c;
+  --lm-text: #d7e4df;
+  --lm-muted: #8eaaa1;
+  --lm-dim: #6f8a81;
+  --lm-accent: #5fafa0;
+  --lm-accent-soft: #5fafa045;
+  --lm-danger: #d27a7a;
+  --lm-playhead: #5fafa0;
+  --lm-grid-line: #11221f;
+  --lm-grid-line-strong: #1f3a34;
+  --lm-rule: #050d0c;
+  --lm-brush-1: #6fb3b0;
+  --lm-brush-2: #5a93ad;
+  --lm-brush-3: #a5b98a;
+  --lm-brush-4: #7fa37a;
+  --lm-brush-5: #c4cf86;
+  --lm-brush-6: #8aa39c;
+  --lm-brush-ink-1: #bde6e2;
+  --lm-brush-ink-2: #aed3e6;
+  --lm-brush-ink-3: #dbe7c6;
+  --lm-brush-ink-4: #bcdab6;
+  --lm-brush-ink-5: #e8eebe;
+  --lm-brush-ink-6: #c9d9d3;
+}
+
+[data-lm-theme='dusk'] {
+  --lm-bg: #24222e;
+  --lm-panel: #2b2937;
+  --lm-raised: #3a3848;
+  --lm-sunken: #1e1c27;
+  --lm-border: #15141c;
+  --lm-hairline: #4d4a5e;
+  --lm-text: #e6e3ee;
+  --lm-muted: #aaa6ba;
+  --lm-dim: #84809a;
+  --lm-accent: #f0b497;
+  --lm-accent-soft: #f0b49733;
+  --lm-danger: #ec7f8e;
+  --lm-playhead: #f4f1fa;
+  --lm-grid-line: #282633;
+  --lm-grid-line-strong: #3b3849;
+  --lm-rule: #100f16;
+  --lm-brush-1: #a15839;
+  --lm-brush-2: #af4761;
+  --lm-brush-3: #8156b3;
+  --lm-brush-4: #4d69aa;
+  --lm-brush-5: #327671;
+  --lm-brush-6: #6c6783;
+  --lm-brush-ink-1: #feeee7;
+  --lm-brush-ink-2: #fdedf1;
+  --lm-brush-ink-3: #f5eefd;
+  --lm-brush-ink-4: #ecf1fd;
+  --lm-brush-ink-5: #dcf6f5;
+  --lm-brush-ink-6: #f1f0f7;
+}
+
+[data-lm-theme='night'] {
+  --lm-bg: #100e0d;
+  --lm-panel: #161413;
+  --lm-raised: #221f1c;
+  --lm-sunken: #0b0a09;
+  --lm-border: #2a2623;
+  --lm-hairline: #3d3833;
+  --lm-text: #bcb1a2;
+  --lm-muted: #958b7d;
+  --lm-dim: #6f675d;
+  --lm-accent: #b98d4e;
+  --lm-accent-soft: #b98d4e33;
+  --lm-danger: #c0685a;
+  --lm-playhead: #cfc5b6;
+  --lm-grid-line: #181614;
+  --lm-grid-line-strong: #2b2723;
+  --lm-rule: #2f2a26;
+  --lm-brush-1: #815931;
+  --lm-brush-2: #914c41;
+  --lm-brush-3: #735382;
+  --lm-brush-4: #496182;
+  --lm-brush-5: #3b6a5e;
+  --lm-brush-6: #645f55;
+  --lm-brush-ink-1: #ecdac7;
+  --lm-brush-ink-2: #eed6d2;
+  --lm-brush-ink-3: #e5d7ec;
+  --lm-brush-ink-4: #d1dceb;
+  --lm-brush-ink-5: #c5e3dc;
+  --lm-brush-ink-6: #dedbd5;
+}
+
+[data-lm-theme='sand'] {
+  --lm-bg: #ede5d7;
+  --lm-panel: #e7decd;
+  --lm-raised: #f7f2e8;
+  --lm-sunken: #f4eee2;
+  --lm-border: #cfc3ad;
+  --lm-hairline: #bfb198;
+  --lm-text: #33261b;
+  --lm-muted: #665544;
+  --lm-dim: #84725d;
+  --lm-accent: #9f4729;
+  --lm-accent-soft: #9f472926;
+  --lm-danger: #a3273f;
+  --lm-playhead: #33261b;
+  --lm-grid-line: #e7dfd0;
+  --lm-grid-line-strong: #d1c6b1;
+  --lm-rule: #665544;
+  --lm-brush-1: #c98b6c;
+  --lm-brush-2: #d0aa58;
+  --lm-brush-3: #a2b389;
+  --lm-brush-4: #8ba8be;
+  --lm-brush-5: #c29fbf;
+  --lm-brush-6: #b3a999;
+  --lm-brush-ink-1: #4f2613;
+  --lm-brush-ink-2: #4a3608;
+  --lm-brush-ink-3: #2e3b1c;
+  --lm-brush-ink-4: #1d3546;
+  --lm-brush-ink-5: #4e264b;
+  --lm-brush-ink-6: #3a342a;
+}
+
+[data-lm-theme='groovebox'] {
+  --lm-bg: #eae8e3;
+  --lm-panel: #dedbd5;
+  --lm-raised: #f5f4f1;
+  --lm-sunken: #f1f0ec;
+  --lm-border: #b8b5ad;
+  --lm-hairline: #a5a299;
+  --lm-text: #151515;
+  --lm-muted: #4d4b47;
+  --lm-dim: #6c6963;
+  --lm-accent: #b24200;
+  --lm-accent-soft: #b2420026;
+  --lm-danger: #c1272d;
+  --lm-playhead: #151515;
+  --lm-grid-line: #e2e0da;
+  --lm-grid-line-strong: #c4c1b9;
+  --lm-rule: #151515;
+  --lm-brush-1: #f07a2a;
+  --lm-brush-2: #4a86d8;
+  --lm-brush-3: #e6c02e;
+  --lm-brush-4: #55a862;
+  --lm-brush-5: #dc5c6d;
+  --lm-brush-6: #9c9992;
+  --lm-brush-ink-1: #4a1d00;
+  --lm-brush-ink-2: #081a3d;
+  --lm-brush-ink-3: #4d3d00;
+  --lm-brush-ink-4: #0e3316;
+  --lm-brush-ink-5: #3b0a11;
+  --lm-brush-ink-6: #262522;
+}
+
+[data-lm-theme='chalk'] {
+  --lm-bg: #ffffff;
+  --lm-panel: #ffffff;
+  --lm-raised: #f2f3f5;
+  --lm-sunken: #ffffff;
+  --lm-border: #d8dbdf;
+  --lm-hairline: #c4c8cd;
+  --lm-text: #0a0a0a;
+  --lm-muted: #555a60;
+  --lm-dim: #7a8087;
+  --lm-accent: #1f5fd6;
+  --lm-accent-soft: #1f5fd61f;
+  --lm-danger: #c9302c;
+  --lm-playhead: #0a0a0a;
+  --lm-grid-line: #eef0f2;
+  --lm-grid-line-strong: #d3d7dc;
+  --lm-rule: #8b9198;
+  --lm-brush-1: #74a9e6;
+  --lm-brush-2: #6bc0a2;
+  --lm-brush-3: #e3bd3f;
+  --lm-brush-4: #ee8f80;
+  --lm-brush-5: #a996e4;
+  --lm-brush-6: #b1b7be;
+  --lm-brush-ink-1: #0f3360;
+  --lm-brush-ink-2: #0e3d2e;
+  --lm-brush-ink-3: #4a3a00;
+  --lm-brush-ink-4: #5a1a10;
+  --lm-brush-ink-5: #2b1c63;
+  --lm-brush-ink-6: #2e3338;
+}
+
+[data-lm-theme='mist'] {
+  --lm-bg: #f3f5f8;
+  --lm-panel: #eceff4;
+  --lm-raised: #fbfcfd;
+  --lm-sunken: #f8f9fb;
+  --lm-border: #d2d9e2;
+  --lm-hairline: #c0cad6;
+  --lm-text: #2a3440;
+  --lm-muted: #56626f;
+  --lm-dim: #75818f;
+  --lm-accent: #6c5fc2;
+  --lm-accent-soft: #6c5fc226;
+  --lm-danger: #b23a55;
+  --lm-playhead: #2a3440;
+  --lm-grid-line: #e9edf2;
+  --lm-grid-line-strong: #d0d8e1;
+  --lm-rule: #8794a3;
+  --lm-brush-1: #b0a4e6;
+  --lm-brush-2: #98c1e8;
+  --lm-brush-3: #9fd3bf;
+  --lm-brush-4: #ebaeb7;
+  --lm-brush-5: #dcc56f;
+  --lm-brush-6: #b6c1cd;
+  --lm-brush-ink-1: #2f2470;
+  --lm-brush-ink-2: #143a5c;
+  --lm-brush-ink-3: #12483a;
+  --lm-brush-ink-4: #5e1f2c;
+  --lm-brush-ink-5: #4a3d08;
+  --lm-brush-ink-6: #2c3743;
+}
+
+[data-lm-theme='paper'],
+[data-lm-theme='sand'],
+[data-lm-theme='groovebox'],
+[data-lm-theme='chalk'],
+[data-lm-theme='mist'] {
+  color-scheme: light;
+}
+
+:root {
+  color-scheme: dark;
+  --sans: Jost, 'Jost fallback', ui-sans-serif, system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  /* A line between things: the ink of the theme, thinned, so it reads the same on all nine. */
+  --rule: color-mix(in srgb, var(--lm-text) 15%, transparent);
+  --gutter: clamp(16px, 3vw, 40px);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--lm-bg);
+  color: var(--lm-text);
+  font: 400 16px/24px var(--sans);
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  scroll-padding-top: 68px;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dt,
+dd,
+ul,
+figure {
+  margin: 0;
+  padding: 0;
+  font-weight: 400;
+}
+
+ul {
+  list-style: none;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+:focus-visible {
+  outline: 2px solid var(--lm-accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--lm-accent-soft);
+}
+
+.wrap {
+  max-width: 1360px;
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The small capitals over a group, as over a pane of the instrument. */
+.label {
+  font-size: 11px;
+  line-height: 20px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--lm-dim);
+}
+
+/* A cell: square, one line around it, as every control of the instrument is. */
+.cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--lm-hairline);
+  border-radius: 0;
+  background: none;
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 14px;
+  letter-spacing: 0.03em;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cell:hover {
+  border-color: var(--lm-text);
+}
+
+.cell-small {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.cell-on {
+  border-color: var(--lm-accent);
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+}
+
+.cell-on:hover {
+  border-color: var(--lm-accent);
+  filter: brightness(1.08);
+}
+
+.cell-on:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The bar at the top. */
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-bottom: 1px solid var(--rule);
+  background: var(--lm-bg);
+}
+
+.bar-in {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  height: 48px;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.bar nav {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.bar nav a {
+  padding: 4px 9px;
+  font-size: 11px;
+  line-height: 20px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--lm-muted);
+}
+
+.bar nav a:hover {
+  color: var(--lm-text);
+}
+
+/* The head of the page. */
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 11fr) minmax(0, 10fr);
+  gap: 48px clamp(32px, 5vw, 96px);
+  align-items: end;
+  padding-block: clamp(40px, 6.5vw, 104px) clamp(40px, 5vw, 80px);
+}
+
+.eyebrow {
+  color: var(--lm-accent);
+}
+
+h1 {
+  margin-top: 20px;
+  font-size: clamp(44px, 6.3vw, 92px);
+  line-height: 0.98;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+
+.lead {
+  max-width: 33em;
+  margin-top: 28px;
+  font-size: clamp(18px, 1.5vw, 21px);
+  line-height: 1.5;
+  color: var(--lm-muted);
+  text-wrap: pretty;
+}
+
+.invite {
+  max-width: 520px;
+  margin-top: 36px;
+}
+
+.invite-row {
+  display: flex;
+}
+
+.invite input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--lm-hairline);
+  border-right: 0;
+  border-radius: 0;
+  background: var(--lm-sunken);
+  color: var(--lm-text);
+  font: inherit;
+}
+
+.invite input::placeholder {
+  color: var(--lm-dim);
+}
+
+.invite input:focus-visible {
+  outline-offset: -2px;
+}
+
+.invite .cell {
+  height: 48px;
+  padding: 0 20px;
+  font-size: 15px;
+}
+
+.invite-said {
+  padding: 11px 14px;
+  border: 1px solid var(--lm-accent);
+  background: var(--lm-accent-soft);
+}
+
+.invite-wrong {
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--lm-danger);
+}
+
+.invite-note {
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--lm-dim);
+}
+
+.invite-note a {
+  color: var(--lm-muted);
+}
+
+/* The idea, drawn (loop.tsx). */
+
+.loop {
+  position: relative;
+  border: 1px solid var(--lm-border);
+  background: var(--lm-panel);
+  font: 10px/20px var(--mono);
+  color: var(--lm-dim);
+  user-select: none;
+}
+
+.loop-ruler {
+  position: relative;
+  height: 20px;
+  margin-left: 40px;
+  border-bottom: 1px solid var(--lm-border);
+}
+
+.loop-ruler span {
+  position: absolute;
+  top: 0;
+  height: 20px;
+  padding-left: 5px;
+  border-left: 1px solid var(--lm-hairline);
+}
+
+.loop-depth {
+  position: absolute;
+  top: 21px;
+  bottom: 0;
+  left: 0;
+  width: 40px;
+  border-right: 1px solid var(--lm-border);
+}
+
+.loop-depth span {
+  position: absolute;
+  right: 6px;
+  transform: translateY(-50%);
+}
+
+.loop-field {
+  position: relative;
+  aspect-ratio: 8 / 5;
+  margin-left: 40px;
+  overflow: hidden;
+  background-color: var(--lm-sunken);
+  background-image:
+    linear-gradient(to right, var(--lm-grid-line-strong) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--lm-grid-line) 1px, transparent 1px);
+  background-size:
+    12.5% 100%,
+    100% calc(100% / 12);
+}
+
+.brush-1 {
+  --brush: var(--lm-brush-1);
+  --ink: var(--lm-brush-ink-1);
+}
+
+.brush-2 {
+  --brush: var(--lm-brush-2);
+  --ink: var(--lm-brush-ink-2);
+}
+
+.brush-3 {
+  --brush: var(--lm-brush-3);
+  --ink: var(--lm-brush-ink-3);
+}
+
+.brush-4 {
+  --brush: var(--lm-brush-4);
+  --ink: var(--lm-brush-ink-4);
+}
+
+.brush-5 {
+  --brush: var(--lm-brush-5);
+  --ink: var(--lm-brush-ink-5);
+}
+
+.brush-6 {
+  --brush: var(--lm-brush-6);
+  --ink: var(--lm-brush-ink-6);
+}
+
+.stroke {
+  position: absolute;
+  overflow: hidden;
+  border: 1.5px solid var(--brush);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brush) 20%, transparent);
+}
+
+.stroke svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: var(--brush);
+  opacity: 0.8;
+}
+
+.stroke b {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  padding: 0 6px;
+  transform: translateY(-50%);
+  background: color-mix(in srgb, var(--lm-sunken) 78%, transparent);
+  color: var(--ink);
+  font: 400 11px/16px var(--sans);
+  white-space: nowrap;
+}
+
+.dim {
+  position: absolute;
+  color: var(--lm-text);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.dim i {
+  position: absolute;
+  font-style: normal;
+  line-height: 12px;
+  white-space: nowrap;
+}
+
+.dim-length {
+  height: 5px;
+  border: solid currentColor;
+  border-width: 1px 1px 0;
+}
+
+.dim-length i {
+  bottom: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.dim-height {
+  width: 5px;
+  border: solid currentColor;
+  border-width: 1px 1px 1px 0;
+}
+
+.dim-height i {
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+}
+
+.dim-row {
+  top: 0;
+  right: 8px;
+  bottom: 0;
+  color: var(--lm-dim);
+}
+
+.dim-row i {
+  right: 0;
+}
+
+.dim-row i:first-child {
+  top: 6px;
+}
+
+.dim-row i:last-child {
+  bottom: 6px;
+}
+
+/* The playhead: one pass of the drawn loop is one pass of a new piece, 32 seconds. */
+.loop-head {
+  position: absolute;
+  inset: 0;
+  border-right: 1px solid var(--lm-playhead);
+  transform: translateX(-100%);
+  animation: pass 32s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes pass {
+  to {
+    transform: translateX(0);
+  }
+}
+
+.legend {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border: 1px solid var(--lm-border);
+  border-top: 0;
+}
+
+.legend li {
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--lm-muted);
+}
+
+.legend li + li {
+  border-left: 1px solid var(--lm-border);
+}
+
+/* Pictures of the instrument. */
+
+.shot {
+  border: 1px solid var(--lm-border);
+  background: var(--lm-sunken);
+}
+
+figcaption {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--lm-dim);
+}
+
+.shot-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding-top: 12px;
+}
+
+.themes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.themes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 9px 0 4px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--lm-muted);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.themes button:hover {
+  color: var(--lm-text);
+}
+
+.themes button[aria-pressed='true'] {
+  border-color: var(--lm-hairline);
+  color: var(--lm-text);
+}
+
+.themes i {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--lm-hairline);
+  background: linear-gradient(135deg, var(--lm-bg) 50%, var(--lm-accent) 50%);
+}
+
+/* The numbers. */
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 1px;
+  margin-top: clamp(40px, 5vw, 72px);
+  border-block: 1px solid var(--rule);
+  background: var(--rule);
+}
+
+.figures div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 20px 16px 18px;
+  background: var(--lm-bg);
+}
+
+.figures dd {
+  font: 400 clamp(22px, 2.3vw, 32px) / 1.1 var(--mono);
+  letter-spacing: -0.03em;
+}
+
+.figures dt {
+  font-size: 11px;
+  line-height: 16px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--lm-dim);
+}
+
+/* The idea, said. */
+
+.idea {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 20px;
+  padding-block: clamp(56px, 8vw, 128px);
+}
+
+.idea h2 {
+  grid-column: 1 / span 4;
+  padding-top: 6px;
+}
+
+.idea div {
+  grid-column: 5 / span 7;
+  font-size: clamp(19px, 1.75vw, 25px);
+  line-height: 1.42;
+  color: var(--lm-muted);
+  text-wrap: pretty;
+}
+
+.idea p:first-child {
+  color: var(--lm-text);
+}
+
+.idea p + p {
+  margin-top: 0.9em;
+}
+
+/* A part of the instrument: its head stays in sight while its features go by. */
+
+.part {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 20px;
+  padding-block: clamp(48px, 6vw, 96px);
+  border-top: 1px solid var(--rule);
+  /*
+   * The page is long, and laying all nine parts out is most of what a slow phone does before
+   * it can be touched. A part is laid out when it comes near the screen; until then it holds
+   * about the room it will take, and once seen, exactly that. It is why a link to a part
+   * jumps there and does not glide: a glide aims at a place that the parts it passes move.
+   */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1800px;
+}
+
+.part-head {
+  position: sticky;
+  top: 88px;
+  grid-column: 1 / span 4;
+  align-self: start;
+  padding-right: clamp(0px, 3vw, 48px);
+}
+
+.part-body {
+  grid-column: 5 / span 8;
+}
+
+.no {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font: 12px/20px var(--mono);
+  color: var(--lm-dim);
+}
+
+/* A short stroke of the part's brush colour, as the head of a mixer strip carries its sound's. */
+.no::before {
+  width: 40px;
+  height: 8px;
+  border: 1.5px solid var(--brush);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brush) 35%, transparent);
+  content: '';
+}
+
+.part-head h2,
+.early h2 {
+  margin-top: 18px;
+  font-size: clamp(30px, 3.1vw, 46px);
+  line-height: 1.04;
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+
+.part-head p:last-child {
+  max-width: 30em;
+  margin-top: 18px;
+  color: var(--lm-muted);
+  text-wrap: pretty;
+}
+
+.shots {
+  margin-bottom: 44px;
+}
+
+.shots figure + figure {
+  margin-top: 24px;
+}
+
+.shots figcaption {
+  padding-top: 10px;
+}
+
+.shots-phone {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 250px));
+  gap: 24px;
+}
+
+.shots-phone figure + figure {
+  margin-top: 0;
+}
+
+.group + .group,
+.lists {
+  margin-top: 44px;
+}
+
+.group h3 {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.features {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 40px;
+}
+
+.feature {
+  padding: 14px 0 17px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.feature dt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.feature dd {
+  margin-top: 5px;
+  font-size: 14.5px;
+  line-height: 21px;
+  color: var(--lm-muted);
+  text-wrap: pretty;
+}
+
+kbd {
+  margin-left: auto;
+  font: 11px/16px var(--mono);
+  color: var(--lm-dim);
+  white-space: nowrap;
+}
+
+/* Where a feature stands (copy.ts). One not yet tried is outlined in dashes: there, and not yet sure. */
+.mark {
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  font-size: 9.5px;
+  line-height: 14px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--lm-dim);
+  white-space: nowrap;
+}
+
+.mark-untried {
+  border-style: dashed;
+}
+
+a.mark:hover {
+  color: var(--lm-text);
+}
+
+.names {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  gap: 4px 20px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.names:first-child {
+  border-top: 1px solid var(--rule);
+}
+
+.names h3 {
+  line-height: 26px;
+}
+
+.names ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.names li {
+  padding: 3px 9px;
+  border: 1px solid var(--rule);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--lm-muted);
+}
+
+/* Early, on purpose. */
+
+.early {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 44px 20px;
+  padding-block: clamp(48px, 6vw, 96px);
+  border-top: 1px solid var(--rule);
+}
+
+.early-say {
+  grid-column: 1 / span 5;
+}
+
+.early-say h2 {
+  margin: 0 0 24px;
+}
+
+.early-say p {
+  max-width: 31em;
+  font-size: 18px;
+  line-height: 27px;
+  color: var(--lm-muted);
+  text-wrap: pretty;
+}
+
+.early-say p + p {
+  margin-top: 14px;
+}
+
+.early-say h2 + p {
+  color: var(--lm-text);
+}
+
+.early-marks {
+  grid-column: 7 / span 3;
+}
+
+.early-next {
+  grid-column: 10 / span 3;
+}
+
+.early h3 {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.early-marks div,
+.early-next li {
+  padding: 12px 0 13px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 14.5px;
+  line-height: 21px;
+  color: var(--lm-muted);
+}
+
+.early-marks dd {
+  margin-top: 6px;
+}
+
+/* The foot: the form again, and the small print. */
+
+.ask {
+  padding-block: clamp(56px, 8vw, 128px);
+  border-top: 1px solid var(--rule);
+}
+
+.ask h2 {
+  font-size: clamp(38px, 5.2vw, 76px);
+  line-height: 1;
+  letter-spacing: -0.022em;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 48px;
+  padding-block: 24px 48px;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--lm-dim);
+}
+
+.foot p:first-child {
+  max-width: 76em;
+  flex: 1 1 480px;
+}
+
+@media (max-width: 1080px) {
+  /*
+   * Where the parts do not fit beside the name they take a row of their own, pushed sideways
+   * under a finger. The name's row scrolls away with the page and the parts stay.
+   */
+  .bar {
+    top: -48px;
+  }
+
+  .bar-in {
+    flex-wrap: wrap;
+    row-gap: 0;
+    height: auto;
+  }
+
+  .name {
+    height: 48px;
+  }
+
+  .bar nav {
+    order: 1;
+    flex: 0 0 auto;
+    width: calc(100% + 2 * var(--gutter));
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: calc(var(--gutter) - 9px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-top: 1px solid var(--rule);
+  }
+
+  .bar nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .bar nav a {
+    flex: none;
+    padding-block: 8px;
+  }
+
+  .bar .cell {
+    margin-left: auto;
+  }
+
+  .figures {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 980px) {
+  .hero,
+  .idea,
+  .part,
+  .early {
+    display: block;
+  }
+
+  .hero > div + div,
+  .idea div {
+    margin-top: 40px;
+  }
+
+  .part {
+    contain-intrinsic-size: auto 2600px;
+  }
+
+  .part-head {
+    position: static;
+    margin-bottom: 36px;
+    padding-right: 0;
+  }
+
+  .early > div + div {
+    margin-top: 44px;
+  }
+}
+
+@media (max-width: 640px) {
+  .features {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .names {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .legend li {
+    padding: 8px;
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .stroke b {
+    left: 8px;
+    font-size: 9px;
+  }
+
+  /* A strip of the app would be a sliver at this width: it keeps its height and is pushed sideways. */
+  .shot-strip {
+    overflow-x: auto;
+  }
+
+  .shot-strip img {
+    width: auto;
+    max-width: none;
+    height: 200px;
+  }
+}
+
+@media (max-width: 520px) {
+  .figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .invite-row {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .invite input {
+    flex: none;
+    border-right: 1px solid var(--lm-hairline);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loop-head {
+    transform: translateX(-70%);
+    animation: none;
+  }
+}

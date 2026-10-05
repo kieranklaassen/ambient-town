@@ -10,7 +10,8 @@
 # started one answers /up, gives a visitor the instrument and nothing kept on the
 # server, serves the Vite bundle, turns away the password written in
 # app/models/user.rb and lets the owner in. A second one, started with
-# EARLY_ACCESS_PASSWORD, has to keep a visitor out until they give it. Needs only
+# EARLY_ACCESS_PASSWORD, has to show a visitor the landing page, rendered in the
+# image, and keep them out of everything else until they give it. Needs only
 # Docker and Ruby's standard library.
 
 require "net/http"
@@ -124,14 +125,20 @@ class ContainerTest
     def asks_for_the_early_access_password(app)
       check "with an early-access password set, /up still answers 200", app.get("/up").code == "200"
 
-      locked = app.get("/")
-      check "a visitor is sent to the page that asks for it", locked.code == "302" && locked["location"].to_s.end_with?("/early-access/new"), locked.code
+      door = app.get("/")
+      check "a visitor at the front door is shown the landing page", door.code == "200" && door.body.include?("welcome/show"), door.code
+      # Puma starts the Node process that renders it once it has booted itself: it may be a moment behind /up.
+      rendered = 20.times.any? { app.get("/").body.include?("data-server-rendered") || !sleep(0.5) }
+      check "which the image renders itself, before the browser has it", rendered
+
+      locked = app.get("/download")
+      check "from any other page a visitor is sent to the one that asks for the password", locked.code == "302" && locked["location"].to_s.end_with?("/early-access/new"), locked.code
 
       asking = app.get("/early-access/new")
       check "which renders", asking.code == "200" && asking.body.include?("auth/early-access"), asking.code
 
       app.post("/early-access", password: "not the password")
-      check "a wrong password leaves the site locked", app.get("/").code == "302"
+      check "a wrong password leaves the site locked", app.get("/download").code == "302"
 
       app.post("/early-access", password: EARLY_ACCESS_PASSWORD)
       unlocked = app.get("/")

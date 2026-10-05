@@ -3,6 +3,9 @@ class ApplicationController < ActionController::Base
   include Authentication
   # Only allow modern browsers supporting webp images, web push, badges, import maps, CSS nesting, and CSS :has.
   allow_browser versions: :modern
+  # The instrument is made in the browser, out of sound, a canvas and workers. Only a page
+  # that says so is rendered on the server first (WelcomesController).
+  inertia_config ssr_enabled: false
 
   private
     # The forgery check is there because a browser sends its cookie along with

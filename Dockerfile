@@ -93,6 +93,14 @@ USER 1000:1000
 COPY --chown=rails:rails --from=build "${BUNDLE_PATH}" "${BUNDLE_PATH}"
 COPY --chown=rails:rails --from=build /rails /rails
 
+# Node, for the one process that renders the landing page on the server: Puma starts it
+# beside itself (config/puma.rb) and it runs public/vite-ssr/ssr.js, which carries all it
+# needs. Only the program is brought over from the build stage, without npm. Its heap is
+# kept small: it renders one page, and the machine is shared. Without Node the page still
+# goes out, for the browser to render.
+COPY --from=build /usr/bin/node /usr/local/bin/node
+ENV NODE_OPTIONS="--max-old-space-size=64"
+
 # Entrypoint prepares the database.
 ENTRYPOINT ["/rails/bin/docker-entrypoint"]
 

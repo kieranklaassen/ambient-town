@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_04_033000) do
+ActiveRecord::Schema[8.1].define(version: 2026_10_05_000000) do
   create_table "active_storage_attachments", force: :cascade do |t|
     t.bigint "blob_id", null: false
     t.datetime "created_at", null: false
@@ -75,6 +75,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_04_033000) do
     t.datetime "updated_at", null: false
     t.string "version", null: false
     t.index ["sha256"], name: "index_desktop_builds_on_sha256", unique: true
+  end
+
+  create_table "invite_requests", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "email_address", null: false
+    t.datetime "updated_at", null: false
+    t.index ["email_address"], name: "index_invite_requests_on_email_address", unique: true
   end
 
   create_table "samples", force: :cascade do |t|

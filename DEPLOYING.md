@@ -144,6 +144,36 @@ lets it in from then on. `/up` answers without it, so deploys are unaffected.
 To change the password, export the new one and run `bin/kamal deploy`:
 everyone is asked again. To open the site, deploy with it unset.
 
+The front door is the one page a stranger is shown instead: at `/`, a browser
+without the cookie gets the landing page, which says what the instrument is
+and takes an email address from anyone who wants an invite. It links to
+`/early-access/new` for those who have the password. Once let in, `/` is the
+instrument and the landing page stays at `/welcome`. With
+`AMBIENT_OWNER_ONLY=true` there is no landing page: the door stays shut.
+
+The addresses are kept in the `invite_requests` table and nothing is sent to
+them. Signed in as the owner, `/invites` lists them as plain text, oldest
+first. The form takes five addresses a minute from one address on the network.
+
+### The landing page is rendered on the server
+
+The page goes out as finished HTML, so it is read before its script arrives.
+A Node process renders it: Puma starts `node public/vite-ssr/ssr.js` beside
+itself once it has booted (`plugin :inertia_ssr` in `config/puma.rb`) and
+starts it again if it dies. It listens on `127.0.0.1:13714`, inside the
+container only: nothing is published, and kamal-proxy never sees it. Its heap
+is capped at 64 MB (`NODE_OPTIONS` in the Dockerfile); measured on a local
+production build it holds about 72 MB beside Puma's 160 MB. The image carries
+the `node` binary for it, about 118 MB, copied from the build stage.
+
+Only the landing page asks it. A rendering is kept in the Rails cache, so the
+process is asked once for each address after a deploy and the page is then
+served from the cache in a few milliseconds. When the process is not there, or
+says nothing for two seconds, a kept rendering is still served, and where none
+is kept the page goes out as every other page does and the browser renders it:
+the front door answers 200 either way. `bin/kamal logs` shows it under
+`Inertia SSR`.
+
 The desktop app is not asked for it. It signs in as the owner at `/device`
 with the email address and password (File, Sign in to ambient.town…), and a
 request that carries its token passes. A token that has ended is answered 401,
