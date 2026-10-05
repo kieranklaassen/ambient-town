@@ -33,6 +33,7 @@ node_modules/
 /public/vite
 /public/vite-dev
 /public/vite-test
+/public/vite-ssr
 
 # macOS
 .DS_Store

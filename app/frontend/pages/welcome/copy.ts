@@ -1,0 +1,600 @@
+/**
+ * What the landing page says: every part of the instrument, by the names the app gives them.
+ *
+ * It is written by hand, so it can fall behind the app. `test/welcome-copy.test.ts` holds each
+ * figure and each list here against the code: a number here is never more than the app has,
+ * and a name here is one the app still uses.
+ */
+
+/** Where a feature stands, when it is not simply there for anyone who opens the page. */
+export type Mark = 'mac' | 'account' | 'key' | 'untried'
+
+export const MARKS: Record<Mark, { label: string; means: string }> = {
+  mac: { label: 'Mac app', means: 'In the Mac app, which has no public download yet.' },
+  account: { label: 'Account', means: 'Needs an account, and accounts are not open yet.' },
+  key: { label: 'Key', means: 'Needs a model to ask: your own API key.' },
+  untried: { label: 'Untried', means: 'Built from the manual or the specification, and not yet tried on the real thing.' },
+}
+
+export const MARK_ORDER: Mark[] = ['mac', 'account', 'key', 'untried']
+
+export interface Feature {
+  name: string
+  text: string
+  /** The key that does it, as the app's shortcut sheet writes it. */
+  keys?: string
+  marks?: Mark[]
+}
+
+export interface Group {
+  title: string
+  features: Feature[]
+}
+
+/** A plain run of names under a heading: the packs, the instruments, the effects of a kind. */
+export interface NameList {
+  title: string
+  names: string[]
+}
+
+export type PictureName = 'ghosts' | 'sketch' | 'plates' | 'chords' | 'perform' | 'export' | 'phone-focus' | 'phone-app'
+
+export interface Section {
+  id: string
+  /** The word in the bar at the top. */
+  nav: string
+  title: string
+  lead: string
+  pictures?: { name: PictureName; caption: string }[]
+  groups: Group[]
+  lists?: NameList[]
+}
+
+export const HERO = {
+  eyebrow: 'Early access',
+  title: 'Paint sound onto a slow loop.',
+  lead: 'Ambient Town is an instrument for ambient music. A sound sounds under the brush, stays where you put it, and comes round again with every pass. Painting is playing.',
+  legend: ['Its length is how long it plays.', 'Its height is how loud.', 'Its row is how near.'],
+}
+
+export const INVITE = {
+  label: 'Email address',
+  placeholder: 'you@example.com',
+  button: 'Ask for an invite',
+  sending: 'Asking',
+  note: 'Your address is kept to send you an invite, and for nothing else.',
+  code: 'Have a code?',
+  enter: 'Enter it',
+  open: 'Open Ambient Town',
+}
+
+/** The numbers under the picture. Each is counted from the code by the test. */
+export const FIGURES: { figure: string; of: string }[] = [
+  { figure: '2,600', of: 'sounds to paint with' },
+  { figure: '35', of: 'instruments' },
+  { figure: '62', of: 'effects' },
+  { figure: '3,184', of: 'presets' },
+  { figure: '216', of: 'effect chains' },
+  { figure: '25', of: 'packs' },
+  { figure: '153', of: 'tools for an agent' },
+  { figure: '0', of: 'audio files to download' },
+]
+
+export const IDEA = {
+  title: 'Free of a grid',
+  paragraphs: [
+    'Most music software is an arrangement grid, tuned for the precision of an edit. Ambient music is made by gesture: slow textures, washes that change, drones played by hand. The tools fight that pace.',
+    'Ambient Town is an instrument for it. The field is a loop that comes round. You paint a sound onto it and you have played it and arranged it in the one gesture. Composing is pushing paint on and taking paint away.',
+    'Time reads in seconds, never in bars. There is no tempo box. What is left to chance comes from a seed, so a loop that never plays the same way twice can still be played back exactly.',
+  ],
+}
+
+export const THEMES = [
+  { scheme: 'graphite', label: 'Graphite' },
+  { scheme: 'paper', label: 'Paper' },
+  { scheme: 'water', label: 'Water' },
+  { scheme: 'dusk', label: 'Dusk' },
+  { scheme: 'night', label: 'Night' },
+  { scheme: 'sand', label: 'Sand' },
+  { scheme: 'groovebox', label: 'Groovebox' },
+  { scheme: 'chalk', label: 'Chalk' },
+  { scheme: 'mist', label: 'Mist' },
+] as const
+
+export type Scheme = (typeof THEMES)[number]['scheme']
+
+export const PACKS = [
+  'Empty Concourse',
+  'Soft Pedal',
+  'Austin Slow Brass',
+  'Shedding Oxide',
+  'Faded Nature Film',
+  'Cornish Lucid Dreams',
+  'Static Cathedral',
+  'Coast Fog Four-Track',
+  'Museum Window Garden',
+  'Rosewood Circles',
+  'Park Bench Zither',
+  'Sonoran Night Air',
+  'Polar Night Signal',
+  'Pulse under the Forest',
+  'Far North Bowed Guitar',
+  'Steel in Slow Orbit',
+  'Old Broadcast Hall',
+  'Sunburnt Laptop Guitar',
+  'Island Patch Cables',
+  'Ashram Harp and Organ',
+  'Berlin Sequencer, 1974',
+  'Neon Rain, 2019',
+  'Six Squared',
+  'Indiana Reel Room',
+  'Stairwell Choir of One',
+]
+
+export const INSTRUMENTS = [
+  'Sine',
+  'Acoustic Guitar',
+  'Atmosphere',
+  'Aurora',
+  'Bells',
+  'Bow',
+  'Chamber Strings',
+  'Choir',
+  'Chord Harp',
+  'Clarinet',
+  'Drone',
+  'Dusk',
+  'Ember',
+  'Felt Piano',
+  'Flute',
+  'Glass',
+  'Grain',
+  'Guitar',
+  'Handpan',
+  'Harp',
+  'Horns',
+  'Ladder Bass',
+  'Mallets',
+  'Outdoors',
+  'Pedal Steel',
+  'Reed Organ',
+  'Sampler',
+  'String Machine',
+  'Tanpura',
+  'Tape Orchestra',
+  'Thesis',
+  'Tine',
+  'Wavetable',
+  'West Coast',
+  'Zither',
+]
+
+/** The effects under the kinds the picker lists them by. */
+export const EFFECTS: NameList[] = [
+  {
+    title: 'Reverb',
+    names: ['Plate Reverb', 'Hall Reverb', 'Tides FDN Reverb', 'Ether Reverb', 'Bloom', 'Expanse', 'Shaped Reverb', 'Shimmer', 'Spring', 'Swarm Reverb', 'Sympathetic', 'Vowel Reverb', 'Convolver reverb'],
+  },
+  {
+    title: 'Delay',
+    names: ['Delay', 'Analog Delay', 'Echo Memory', 'Grain Delay', 'Micro Looper', 'Reverse Delay', 'Tape Echo', 'Tape Loop'],
+  },
+  {
+    title: 'Texture',
+    names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl'],
+  },
+  { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter'] },
+  { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo'] },
+  { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter'] },
+  { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell'] },
+  { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator'] },
+  { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter'] },
+]
+
+export const SCALES = ['Major', 'Minor', 'Dorian', 'Lydian', 'Mixolydian', 'Major pentatonic', 'Minor pentatonic', 'Hirajoshi', 'In sen', 'Whole tone']
+
+export const VIBES = ['Clean', 'Tape', 'Cassette', 'Dust', 'Radio', 'Crunch', 'Grit', 'Fog', 'Glass']
+
+export const SECTIONS: Section[] = [
+  {
+    id: 'paint',
+    nav: 'Paint',
+    title: 'Painting is playing',
+    lead: 'The field is a wide loop. Left to right is time, top to bottom is depth. The brush sounds while you hold it, and what you paint plays each time the playhead passes.',
+    pictures: [{ name: 'sketch', caption: 'Sketch: draw where a sound should be, then say what it is.' }],
+    groups: [
+      {
+        title: 'The field',
+        features: [
+          { name: 'Length, height, row', text: 'A stroke is a sound painted onto the loop: its length is how long it plays, its height how loud, its row how near.' },
+          { name: 'Depth', text: 'The field has 24 rows. At the top a sound is in front: loud, bright and dry. Lower down it moves back: up to 12 dB quieter, duller, further into the room and off to a side. One sound painted in two places is heard in two places.' },
+          { name: 'Depth ruler', text: 'A ruler down the left edge draws what each height does, and one field sets how much of it you want, from all of it to a flat field.' },
+          { name: 'Seconds', text: 'The ruler reads in seconds and minutes. Lengths read "32 s". Nothing on the page counts bars.' },
+          { name: 'The loop brace', text: 'Drag the end of the brace on the ruler to make the piece longer or shorter, from 2 seconds to more than 8 minutes. One press doubles the piece and repeats what is on it.' },
+          { name: 'A start of its own', text: 'A new piece is not blank silence. It draws a key, one of ten spaces and a seed by lot, and says so on the empty field, with Another and Plain beside it.' },
+        ],
+      },
+      {
+        title: 'Five tools',
+        features: [
+          { name: 'Select', keys: '1', text: 'Move, trim and fade strokes, and set their level.' },
+          { name: 'Paint', keys: '2 or B', text: 'Drag on the field to paint the brush. Bigger brush, louder. Lower, further away.' },
+          { name: 'Erase', keys: '3', text: 'Drag across a stroke to take paint away. A click removes the stroke.' },
+          { name: 'Automate', keys: '4 or A', text: 'Click a stroke to draw its level over time, point by point.' },
+          { name: 'Sketch', keys: '5', text: 'Draw where a sound should be, up for loud and down for soft, then say what it is. A sketch is a sound drawn before it exists.' },
+          { name: 'The brush', text: 'Pick a sample and it is the brush. Four sizes, each one 6 dB louder than the last. A stroke lands on the beat unless you hold a key to leave it.' },
+        ],
+      },
+      {
+        title: 'Shaping a stroke',
+        features: [
+          { name: 'Move, trim, loop', text: 'Drag a stroke to move it in time and depth. Pull an end in to trim it, or out past the sound to make it repeat, with a seam drawn at each repeat.' },
+          { name: 'Fades and crossfades', text: 'Drag the top corners to fade in and out. Two strokes that overlap on a row crossfade by themselves.' },
+          { name: 'Level', text: 'Drag the line across a stroke to set that one stroke, from −36 to +6 dB. A double click puts it back.' },
+          { name: 'Reverse, mute, duplicate', keys: 'R, 0, Cmd D', text: 'Play it backwards, leave it out of playback, or copy it right after itself. Option-drag carries a copy and leaves the original.' },
+          { name: 'Chance', text: 'Leave a stroke to chance and it plays on some passes only: 3 in 4, 2 in 3, 1 in 2, 1 in 3 or 1 in 4. It is drawn faint on a pass it sits out.' },
+          { name: 'Vary', text: 'Every stroke you paint of a factory sound can be a little different from the last: another chord of the key, faster or slower, notes moved, a different touch.' },
+          { name: 'What a stroke shows', text: 'Its waveform in the colour of its sound, its name, the kind of sound, its fades and seams, and small tags for its level and its chance.' },
+        ],
+      },
+      {
+        title: 'The piece',
+        features: [
+          { name: 'Vibe', text: 'One choice for the sound of the whole piece, faded in from clean: Tape, Cassette, Dust, Radio, Crunch, Grit, Fog or Glass. It sets the room behind the strokes and the medium the mix is put on.' },
+          { name: 'Age', text: 'Let strokes drift back a row or more with every pass and fade at the back wall. A piece left alone thins itself out, like a tape loop wearing down.' },
+          { name: 'Seed', text: 'A number from 1 to 9999 decides everything left to chance, so the same seed plays the same way again. Reseed draws another.' },
+          { name: 'Realign', text: 'Give each sound a slightly different loop length and they slide apart, to meet again after ten minutes, an hour, eight hours or never. Each sound gets its own playhead.' },
+          { name: 'Passes', text: 'The transport counts the passes of the loop, and steps back and forward through them to hear what a given pass does.' },
+          { name: 'Markers', keys: 'Shift+M', text: 'Up to 64 named places on the ruler. Click to jump, double click to play from there, and give the first nine the digits.' },
+          { name: 'Tempo, by asking', text: 'A piece runs at 120 bpm unless you type "tempo 96" into Find. There is no tempo box, on purpose.' },
+        ],
+      },
+      {
+        title: 'Time and view',
+        features: [
+          { name: 'Play and stop', keys: 'Space', text: 'Click the ruler to put the playhead there. Space plays from it and returns to it. Shift+Space pauses and carries on.' },
+          { name: 'Loop', keys: 'Cmd L', text: 'On, the piece comes round for good. Off, it plays through once.' },
+          { name: 'Follow', keys: 'Cmd Shift F', text: 'While it plays, the playhead stays in the middle and the loop scrolls past.' },
+          { name: 'Zoom', keys: '+ and -', text: 'From the whole piece down to a sixteenth of it. Zoom about the pointer with the wheel, or pinch.' },
+          { name: 'Tape', text: 'Hold Play and drag sideways to bend the speed and pitch of the whole piece, like a hand on a reel. Let go and it glides back.' },
+          { name: 'Undo', keys: 'Cmd Z', text: 'Every edit of the piece can be taken back: strokes, the settings of the piece, the mixer, the effects, and whatever an agent did.' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'sounds',
+    nav: 'Sounds',
+    title: 'No sound here is a file',
+    lead: 'Every factory sound is a recipe: an instrument, its effects and the notes played. Your browser renders it the first time you reach for it, then keeps it. Nothing is downloaded but the recipe.',
+    groups: [
+      {
+        title: 'The factory',
+        features: [
+          { name: '2,600 sounds', text: 'A bank of 100 and 100 more in each of 25 packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic.' },
+          { name: 'Loops that come round', text: 'Drones, pads, textures and phrases are written to loop without a seam. The rest ring out.' },
+          { name: 'Sounds follow the key', text: 'Change the key of the piece and the factory sounds move to it, names and all: Low drone D becomes Low drone A.' },
+          { name: 'Packs', text: 'A pack is one idea of sound carried through both lists: 100 sounds to paint with and 100 presets to play.' },
+        ],
+      },
+      {
+        title: 'New sounds',
+        features: [
+          { name: 'Generate', text: 'Press Drone, Pad, Texture, Hit or Phrase and a new sound is made from a fresh seed, in the key of the piece, on the chord you choose. Another makes another in its place.' },
+          { name: 'Make it in words', marks: ['account', 'key'], text: 'Write "rain on a tin roof, far off" and the agent builds that sound, preset or effect chain from the instruments and effects the app has, measures it, and keeps it.' },
+          { name: 'Sketch without a model', text: 'With no model in reach, the words of a sketch pick one of the five kinds of generated sound, in the key of the piece.' },
+        ],
+      },
+      {
+        title: 'Your own',
+        features: [
+          { name: 'A folder on your computer', text: 'Pick a folder and every audio file in it is listed: hear it, drag it onto the field, paint with it. Nothing is uploaded. WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF.' },
+          { name: 'Takes', text: 'What you record from the live input is a sound in the browser: paint with it, or save it as a WAV.' },
+          { name: 'Library', marks: ['account'], text: 'Upload samples to your account and paint with them from any browser.' },
+        ],
+      },
+      {
+        title: 'The browser',
+        features: [
+          { name: 'Four lists', text: 'Samples, Presets, Chains and Effects, each with a search field, stars, recent picks and a preview.' },
+          { name: 'A sample is a brush', text: 'One click on a sample puts it in the brush and the Paint tool in your hand.' },
+          { name: 'Drag it onto the field', text: 'While you drag, the page draws the stroke it will become, on the grid, so what you see is what lands.' },
+          { name: 'Lay it across', keys: 'Return', text: 'Return on a sample lays it as one stroke across the whole piece, on the first free rows.' },
+        ],
+      },
+    ],
+    lists: [{ title: 'The 25 packs', names: PACKS }],
+  },
+  {
+    id: 'keys',
+    nav: 'Keys',
+    title: 'Everything ambient music needs to play',
+    lead: 'The keys play one of 35 instruments, all of them synthesised in the page. A loop of four chords can play it for you, in the key the whole piece is in.',
+    pictures: [{ name: 'chords', caption: 'Chords: a loop of four, picked from the seven chords of the key.' }],
+    groups: [
+      {
+        title: 'Instruments',
+        features: [
+          { name: '35 instruments', text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, and two that are weather and the outdoors.' },
+          { name: 'Presets', text: 'A preset is an instrument with its settings and its effects, loaded with one press. Hear eight seconds of it first. 3,184 of them, in ten groups.' },
+          { name: 'One search', text: 'The instrument picker searches instruments and their presets together, with chips for recent and starred.' },
+          { name: 'Sampler and Grain', text: 'Two instruments play a sound of yours across the keys: as a sampler, or as a cloud of grains.' },
+          { name: 'Saved with the piece', text: 'Which instrument plays, its settings and its effects are part of the piece: saved, undone and exported with it.' },
+        ],
+      },
+      {
+        title: 'Key and chords',
+        features: [
+          { name: 'Key', text: 'One key for the piece: twelve notes and ten scales. The chords are in it, the scale lock snaps what you play to it, and the sounds follow it.' },
+          { name: 'Chords', text: 'A loop of four chords plays the instrument by itself. A grid has the seven chords of the key in a ring of thirds, where neighbours share two of three notes.' },
+          { name: 'Hold and Drift', text: 'Hold stays on one chord while you move by hand. Drift lets one chord wander each time the loop comes round, and the first stays home.' },
+          { name: 'Feel, rhythm, notes', text: 'Three feels, five rhythms from sustained to offbeats, and six colours of chord from a triad to a ninth, for all four chords or for one.' },
+        ],
+      },
+      {
+        title: 'Hands',
+        features: [
+          { name: 'The computer keyboard', keys: 'N', text: 'The home row plays the instrument, laid out as in Ableton Live. Z and X shift the octave.' },
+          { name: 'On-screen keys', text: 'A row of keys to click. Under a finger it is a small piano where every finger down is its own note. Latch holds what is played.' },
+          { name: 'MIDI keyboards', marks: ['untried'], text: 'Connect once and every keyboard plugged in plays the instrument. How hard a key is hit is how loud it is, and the sustain pedal holds.' },
+        ],
+      },
+    ],
+    lists: [
+      { title: 'The 35 instruments', names: INSTRUMENTS },
+      { title: 'The ten scales', names: SCALES },
+    ],
+  },
+  {
+    id: 'effects',
+    nav: 'Effects',
+    title: 'A plate for every effect',
+    lead: 'There are 62 effects. Each is drawn as a pedal plate in a colour of its own, with a small display that shows what it is doing to the sound while it does it.',
+    pictures: [{ name: 'plates', caption: 'An effect chain. Every display is live, and most have points to drag.' }],
+    groups: [
+      {
+        title: 'Plates',
+        features: [
+          { name: 'A live display', text: 'A compressor shows its curve and the gain it takes off. An EQ shows its curve over the live spectrum. A delay shows its repeats in seconds, a reverb its tail falling over time.' },
+          { name: 'Points to drag', text: 'On 61 of the displays you drag the picture itself: an EQ band, a threshold, a delay time, the length of a reverb.' },
+          { name: '853 presets', text: 'Every effect names the preset it is on, steps to the next, and lets you hear one before loading it. Save your own beside them.' },
+          { name: 'Knobs', text: 'A knob turns by drag or wheel, a double press resets it, and one gesture is one undo step. The face shows the main knobs and the rest are one press away.' },
+        ],
+      },
+      {
+        title: 'Chains',
+        features: [
+          { name: 'Four channels', text: 'Keys, Strokes, Mic and Master each take a chain. Every painted sound has a chain of its own, so each stroke of it runs through it.' },
+          { name: 'Add, swap, reorder', keys: 'Q swaps', text: 'Add an effect from a search that puts what suits the channel first. Swap one for another in place. Carry a plate along the chain to reorder it.' },
+          { name: '216 chains', text: 'Ready-made rows of effects in seven groups: Space, Echo, Tape, Motion, Texture, Pitch and Master. Hear one first, then say which channel it goes onto.' },
+          { name: 'Your plug-ins', marks: ['mac'], text: 'VST3 and Audio Unit plug-ins sit in the chains beside the built-in effects, and plug-in instruments play from the keys. A plug-in that crashes in the scan is left out, and the scan goes on.' },
+        ],
+      },
+      {
+        title: 'The mixer',
+        features: [
+          { name: 'A strip for everything that sounds', keys: 'M', text: 'One strip for each painted sound, and for Keys, Mic and Master: pan, mute, solo, a fader, and a meter that holds its peak.' },
+          { name: 'Made for ambient', text: 'One click adds an EQ or a compressor set for the channel. The EQ slowly turns down whatever rings on above the rest as layers build. The compressor rides swells over seconds and lets a tail die away.' },
+          { name: 'A room of its own', text: 'Every sound has a room of its own ahead of its strip, so turning a sound down, or muting it, takes its room with it at once.' },
+          { name: 'The master', text: 'A fader, a plate reverb the whole mix sits in, the medium of the vibe, your effects, then a soft limiter that is on from the start and stays last.' },
+          { name: 'Stereo', text: 'Pan on every strip. Depth places strokes left and right as they go back. A widener, a detune and a utility show the stereo field as they work.' },
+        ],
+      },
+    ],
+    lists: EFFECTS,
+  },
+  {
+    id: 'live',
+    nav: 'Live',
+    title: 'Play in, loop, keep',
+    lead: 'Play a microphone or an instrument into the piece and paint with what you played. Nothing has to be armed first.',
+    groups: [
+      {
+        title: 'The live input',
+        features: [
+          { name: 'Mic', text: 'Hear an input through its own chain of effects. Stereo, mono, or one side of an interface. The browser is told to leave the sound alone: no echo cancelling, no noise gate.' },
+          { name: 'Record', keys: 'F9', text: 'Press Record and every pass of the loop lands as a stroke of its own, Take 1, Take 2, while you play the next one over it.' },
+          { name: 'Layers', text: 'Each new layer turns the earlier ones down a little, so what was played first drifts further off, as on a tape loop.' },
+          { name: 'With effects or dry', text: 'Choose whether a take carries the effects of the Mic channel or the input as it came in.' },
+          { name: 'Measure', text: 'Three short chirps time the trip out and back in, so a take lands exactly where it was played.' },
+        ],
+      },
+      {
+        title: 'Keep',
+        features: [
+          { name: 'What was just played becomes paint', keys: '`', text: 'The app is always listening to what you just played, on the keys or into the input. Press Keep and the last section is a stroke on the field, in time with the loop.' },
+          { name: 'Keep from', text: 'Played, Keys, Input, Strokes or the whole Mix. A pedal on a MIDI keyboard can press it for you.' },
+        ],
+      },
+      {
+        title: 'Controllers',
+        features: [
+          { name: 'MIDI Map', keys: 'Cmd M', marks: ['untried'], text: 'Turn the mode on, click any control, move a knob or hit a pad. It is mapped.' },
+          { name: 'Key Map', keys: 'Cmd Shift K', text: 'The same with the computer keyboard: click a control, press the key it should have.' },
+          { name: 'What can be mapped', text: 'Any button, the markers, the faders, pans, mutes and solos, the knobs of every effect and of the instrument, and the scenes, cues and dials of a performance.' },
+          { name: 'Ableton Push 2 and 3', marks: ['untried'], text: 'The pads play the instrument in key, show the field, or lay out the performance. The encoders turn what the display shows. Four pad modes, eleven display pages, and a job for every button.' },
+          { name: 'Ableton Link', marks: ['mac', 'untried'], text: 'One tempo and the same place in the bar with every Link app on the network. Send the master out as Link audio, or take a channel in where the microphone goes.' },
+        ],
+      },
+      {
+        title: 'Audio',
+        features: [
+          { name: 'Out, in, buffer', text: 'Pick the output and the sound moves at once. Pick the buffer, down to 128 frames. A line reads back what the device really gave.' },
+          { name: 'Latency, read out', text: 'The Mic panel shows the output, the input, the measured round trip and how far takes are moved to make up for it.' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'perform',
+    nav: 'Perform',
+    title: 'Play the piece without changing it',
+    lead: 'A piece is composed on the field. Perform is playing that piece live: what you play rides on top of it and is never written to it. Reset gives it back exactly as composed.',
+    pictures: [{ name: 'perform', caption: 'The deck: scenes, the sounds that are in, three dials and cues.' }],
+    groups: [
+      {
+        title: 'The deck',
+        features: [
+          { name: 'Scenes', keys: 'Shift+P', text: 'A pad for each scene. Press one and the music goes there on the next line and morphs in. Capture keeps what is sounding now as a new scene.' },
+          { name: 'Sounds in', text: 'Every painted sound, and the keys. A press takes a sound out or brings it back, and its strokes go faint on the field while it is out.' },
+          { name: 'Energy, Space, Tone', text: 'Three dials, each one hand on many things. Energy brings the sounds in one after another. Space is how much reverb the mix gets. Tone is one filter over all of it.' },
+          { name: 'Cues', text: 'A pad for each cue: a sound played once, on the next beat, over whatever is playing.' },
+          { name: 'How moves land', text: 'Choose the line a move waits for, from now to four bars, and how long a scene takes to come in, from a cut to eight bars.' },
+          { name: 'Scenes that hand over', text: 'After so many bars a scene can go on to another by itself, with a chance, and somewhere else the rest of the time. The draws come from the seed, so it hands over the same way every time.' },
+          { name: 'On a key, a pad or a knob', text: 'Every scene, cue and dial takes a key of the computer keyboard or a control of a MIDI controller.' },
+          { name: 'In focus mode', text: 'With the field filling the screen, a small bar has the scenes as pads, the hand as cues and the dials as sliders.' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'agent',
+    nav: 'Agent',
+    title: 'An agent has the same controls you do',
+    lead: 'It works through the same code a click runs, so what it does shows on the screen, is saved with the piece and sits in the same undo history as yours. Nothing an agent does is hidden.',
+    pictures: [{ name: 'ghosts', caption: 'An agent proposes: its strokes wait on the field as ghosts until you keep them.' }],
+    groups: [
+      {
+        title: 'In the app',
+        features: [
+          { name: 'Every action has a tool', text: 'Of 240 things a person can do, an agent can do 231 through 153 tools. A test fails the build when a tool goes missing. Nine things stay yours alone, signing in and uploading in public among them.' },
+          { name: 'The agent pane', marks: ['account', 'key', 'untried'], text: 'Ask for a sound, a layout or a change in plain words. Each thing it does is a row in the pane. Stop halts it where it is, and Undo on a step takes back that step and all after it.' },
+          { name: 'Ask from Find', keys: 'Cmd K', marks: ['account', 'key', 'untried'], text: 'Type what you want into Find. If no command has that name, your words go to the agent, and the status bar says which step it is on.' },
+          { name: 'Ghost strokes', text: 'An agent does not have to paint to suggest. Its strokes land as ghosts that make no sound and are not saved. Paint over one to keep it, erase it to drop it.' },
+          { name: 'Measured, since it cannot hear', text: 'An agent sets knobs blind, so everything it saves comes back measured: level, attack, ring, brightness, width. A silent result is refused.' },
+        ],
+      },
+      {
+        title: 'From outside',
+        features: [
+          { name: 'An outside agent', marks: ['mac', 'untried'], text: 'An agent in a terminal, Claude Code or Codex for two, can use Ambient Town while you work in it. Copy one line, run it once, and it has every tool. What it does shows under its own name.' },
+          { name: 'On this machine only', text: 'The bridge it comes in by listens on your own computer and nowhere else, behind a token kept in a file only you can read.' },
+          { name: 'Four ways in, one set of tools', text: 'The agent pane, the bridge, WebMCP for a browser with an agent of its own, and a plain call from a script.' },
+        ],
+      },
+      {
+        title: 'Keys and what leaves the machine',
+        features: [
+          { name: 'Your own key', marks: ['account', 'key'], text: 'Paste an API key and the agent asks the model with it. It is kept encrypted, never sent back to the page, and only its last four characters are ever shown.' },
+          { name: 'A login is not a key', text: 'A Claude Code login is never read or used, and neither is a keychain.' },
+          { name: 'What the model is sent', text: 'Your words, a description of the session and the list of tools. Results are text and numbers. No tool sends sound, and the conversation is stored nowhere on the server.' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'keep',
+    nav: 'Keep',
+    title: 'Saved, exported, sent out',
+    lead: 'The sound is made in your browser, and a piece stays there until you say otherwise. Without an account nothing you make is sent anywhere.',
+    pictures: [{ name: 'export', caption: 'Export: one render, faster than real time, through the mixer you hear.' }],
+    groups: [
+      {
+        title: 'Saving',
+        features: [
+          { name: 'Kept as you go', text: 'The piece on the field is kept by the browser a moment after every change, and is there on the next visit.' },
+          { name: 'One file', text: 'A session saves as one .ambient file: the piece, the recipes of the sounds it made, and the audio of the takes and files it uses. It is an ordinary zip, and it opens on another machine.' },
+          { name: 'In your account', marks: ['account'], text: 'Save a session to your account and open it in any browser, or in the Mac app. A save made somewhere else is noticed, and you are asked which to keep.' },
+          { name: 'Older pieces still open', text: 'A piece saved by an earlier version is brought up to date as it opens. One from a newer version is refused with a sentence, never opened wrongly.' },
+          { name: 'Silent here', text: 'When a piece uses a sound this machine cannot read, the rest still opens and a panel says which sounds are silent, and why.' },
+        ],
+      },
+      {
+        title: 'Export',
+        features: [
+          { name: 'WAV, MP3 or both', keys: 'Cmd Shift R', text: 'A 24-bit WAV at the rate the engine runs, with no resampling and no normalising, a 320 kbps MP3, or both from the one render.' },
+          { name: 'One shot, loop, fade out', text: 'Let the reverb ring out to the end. Or make a loop whose tail lies under its own start. Or play on while the file is turned down to silence.' },
+          { name: 'Fade in, by layer', text: 'Come in from silence on one fade, or build up layer by layer: the back of the field first, then the front, then the middle.' },
+          { name: 'Length', text: 'Go round the piece from 1 to 40 times, up to 64 minutes. Strokes left to chance come and go, the same in every export of one seed.' },
+          { name: 'Readings', text: 'A finished file is listed with its length, its loudness in LUFS and its true peak. A file that clips says by how much.' },
+        ],
+      },
+      {
+        title: 'Out',
+        features: [
+          { name: 'Upload to SoundCloud', marks: ['account', 'untried'], text: 'A piece goes to your own account with a cover drawn from its strokes in the colours of the theme, and a title, description and tags written from the piece. Private unless you say otherwise.' },
+          { name: 'A cover and words, without an upload', text: 'Download the cover and copy the text, and post the piece wherever you like.' },
+        ],
+      },
+      {
+        title: 'What leaves your machine',
+        features: [
+          { name: 'Files stay where they are', text: 'Audio in a folder on your computer is read there and is not uploaded.' },
+          { name: 'No tracking', text: 'There is no analytics script and no tracker, on this page or in the instrument.' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'everywhere',
+    nav: 'Everywhere',
+    title: 'A browser, a Mac, a phone, a pad',
+    lead: 'It is a web page first. The field is the centre, and everything else is one press away, whatever the size of the screen.',
+    pictures: [
+      { name: 'phone-focus', caption: 'Focus mode: the field, and a hand of five sounds.' },
+      { name: 'phone-app', caption: 'The whole instrument, folded for a phone.' },
+    ],
+    groups: [
+      {
+        title: 'Where it runs',
+        features: [
+          { name: 'In the browser', text: 'Nothing to install. Built and checked in Chrome. Other browsers are written for and not yet tried.' },
+          { name: 'The Mac app', marks: ['mac'], text: 'The same instrument in a window of its own, with a plug-in host beside it, sessions as files you double click, and Ableton Link.' },
+          { name: 'Phone and pad', marks: ['untried'], text: 'On a small screen the instrument folds itself: a menu for the top bar, the browser as a drawer, the field with the screen to itself. It adds to a home screen as an app.' },
+        ],
+      },
+      {
+        title: 'Focus mode',
+        features: [
+          { name: 'The field and nothing else', keys: 'Shift+F twice', text: 'One bar at the foot, the hand: five sounds to draw with, one of each kind. It is for finding sounds by drawing with them.' },
+          { name: 'Deal, Hold, Scatter', text: 'Deal brings five others, and a held one stays. Scatter throws the whole hand onto the field as a first sketch to listen to and paint over.' },
+        ],
+      },
+      {
+        title: 'Touch and pen',
+        features: [
+          { name: 'Fingers', marks: ['untried'], text: 'A tap with two fingers undoes, with three redoes. Two fingers pinch the loop and carry it along.' },
+          { name: 'Pencil', marks: ['untried'], text: 'The pen paints and the hand selects. Pressing harder plays louder. Scratch back and forth to rub paint out. A palm resting beside the pen is ignored.' },
+          { name: 'Size', text: 'On a touch screen everything can be drawn at 100, 125 or 150 percent.' },
+        ],
+      },
+      {
+        title: 'The whole page',
+        features: [
+          { name: 'Nine themes', text: 'Graphite, Paper, Water, Dusk, Night, Sand, Groovebox, Chalk and Mist: four dark and five light, each with six brush colours of its own.' },
+          { name: 'A strict grid', text: 'Everything sits on a grid of 20 pixels, in one typeface at one weight, with panes you drag to size.' },
+          { name: 'Find', keys: 'Cmd K', text: 'One box finds anything by name and does it: a command, a theme, a vibe, a setting, a place in the app.' },
+          { name: 'Info', keys: '?', text: 'Point at anything and a panel says what it is and which key does it.' },
+          { name: 'The keys are Ableton Live’s', keys: 'Cmd /', text: 'Wherever Live has a key for what the app does, the app uses the same one. All of them are on one sheet.' },
+          { name: 'Numbers', text: 'Every number can be dragged, typed or stepped. Shift is five times finer, and Esc puts it back.' },
+          { name: 'Full screen', keys: 'Shift+F', text: 'One key gives the instrument the whole screen and gives the window back.' },
+        ],
+      },
+    ],
+  },
+]
+
+export const EARLY = {
+  title: 'Early, on purpose',
+  paragraphs: [
+    'Ambient Town is early, and this page would rather say so. Nearly all of it has been measured by machines more than it has been played by people.',
+    'Some of it waits for the real thing: a Push on the desk, Live on the same network, a Pencil in a hand, a model sitting down at the agent pane. Those parts are marked.',
+    'Accounts are not open. With an invite you play without one: your piece stays in your browser and in the files you save.',
+    'That is what the invites are for. People who will play it, and say what is wrong.',
+  ],
+}
+
+/** Where it is going. None of this is on the site yet, and the page says so. */
+export const NEXT = {
+  title: 'Not here yet',
+  items: [
+    'A phone or a pad as a remote for the machine that sounds.',
+    'A piece shared, with others working in it together.',
+    'A set played live inside a game, a site or an installation. The player is built and not yet served here.',
+    'A download of the Mac app, signed.',
+    'A proper app for the iPad.',
+  ],
+}
+
+export const SMALL_PRINT =
+  'Ableton, Live, Link and Push are trademarks of Ableton AG. VST is a trademark of Steinberg Media Technologies GmbH. Audio Units, Mac, iPad and Apple Pencil are trademarks of Apple Inc. SoundCloud, Claude Code and Codex belong to their owners. Ambient Town is not affiliated with any of them.'

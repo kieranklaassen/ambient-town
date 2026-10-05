@@ -46,6 +46,17 @@ module SessionTestHelper
   ensure
     Rails.configuration.x.early_access_password = previous
   end
+
+  # What the instrument turns away as too old for it, by what each calls itself. The last is
+  # no browser: it is what Messages reads a link with to make its preview, and it is taken
+  # for a Safari of 2015.
+  TOO_OLD_FOR_THE_INSTRUMENT = {
+    "Safari 16.4 on a Mac" => "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.4 Safari/605.1.15",
+    "Safari on an iPhone with iOS 16" => "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1",
+    "Chrome 100" => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.4896.127 Safari/537.36",
+    "Firefox 115" => "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/115.0",
+    "the preview in Messages" => "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0"
+  }.freeze
 end
 
 ActiveSupport.on_load(:action_dispatch_integration_test) do

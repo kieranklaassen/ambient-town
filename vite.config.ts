@@ -5,13 +5,20 @@ import { defineConfig } from 'vite'
 import RubyPlugin from 'vite-plugin-ruby'
 import { liveMixRef } from './vite.live-mix-ref'
 
-export default defineConfig({
-  // What kept renders are stamped with (render-stamp.ts).
-  define: { __LIVE_MIX_REF__: JSON.stringify(liveMixRef()) },
+export default defineConfig(({ command, isSsrBuild, mode }) => ({
+  define: {
+    // What kept renders are stamped with (render-stamp.ts).
+    __LIVE_MIX_REF__: JSON.stringify(liveMixRef()),
+    // A browser bundle is told which React to take when it is built. The server's is not,
+    // and would carry both and choose when it starts: it is told here too.
+    ...(isSsrBuild ? { 'process.env.NODE_ENV': JSON.stringify(mode) } : {}),
+  },
   plugins: [
     tailwindcss(),
     RubyPlugin(),
-    inertia(),
+    // The landing page is rendered on the server. In development this dev server does it,
+    // from the same entry the production build makes its bundle of.
+    inertia({ ssr: 'ssr/ssr.tsx' }),
     react(),
   ],
   // live-mix is pure ESM with no dependencies; pre-bundling it would break the
@@ -27,4 +34,8 @@ export default defineConfig({
   },
   // The render worker is a module, and shares its chunks with the page.
   worker: { format: 'es' },
-})
+  // The bundle that renders the landing page on the server (app/frontend/ssr/ssr.tsx) carries
+  // everything it imports: the image keeps no node_modules for it to look in. The dev server
+  // renders from node_modules as they are, which is how it can run React at all.
+  ssr: { noExternal: command === 'build' ? true : undefined },
+}))

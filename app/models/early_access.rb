@@ -21,6 +21,12 @@ module EarlyAccess
       required? && ActiveSupport::SecurityUtils.secure_compare(value.to_s, pass)
     end
 
+    # A browser at the front door that has not been let in. A request that signs itself is
+    # a device, not a visitor, and is the gate's to answer.
+    def stranger?(request)
+      required? && !pass?(request.cookie_jar.signed[:early_access]) && request.authorization.blank?
+    end
+
     private
       def password
         Rails.configuration.x.early_access_password

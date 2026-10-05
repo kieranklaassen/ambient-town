@@ -15,9 +15,9 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to root_url
   end
 
-  test "with a password set, every page leads to the one that asks for it" do
+  test "with a password set, every page behind the front door leads to the one that asks for it" do
     with_early_access do
-      get root_path
+      get download_path
       assert_redirected_to new_early_access_path
 
       get new_session_path
@@ -101,7 +101,7 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
       follow_redirect!
       assert_equal EarlyAccessesController::WRONG, inertia_props["props"]["errors"]["password"]
 
-      get root_path
+      get new_session_path
       assert_redirected_to new_early_access_path
     end
   end
@@ -119,7 +119,7 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
     with_early_access { post early_access_path, params: { password: PASSWORD } }
 
     with_early_access("another one") do
-      get root_path
+      get new_session_path
       assert_redirected_to new_early_access_path
     end
   end

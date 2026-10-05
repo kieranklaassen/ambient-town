@@ -6,4 +6,29 @@ InertiaRails.configure do |config|
   config.always_include_errors_hash = true
   config.use_script_element_for_initial_page = true
   config.use_data_inertia_head_attribute = true
+
+  # Server-side rendering, for the landing page alone: every other controller turns it off
+  # (ApplicationController). In production Puma keeps the Node process that renders beside
+  # itself (config/puma.rb) and asks it on this machine only; in development Vite's dev
+  # server renders, and is found without being named. Where there is no bundle to run, as
+  # in tests and on a checkout that has not built one, or where the process is not
+  # answering, the page goes out as every other page does and the browser renders it.
+  config.ssr_enabled = true
+  config.ssr_bundle = Rails.root.join("public/vite-ssr/ssr.js").to_s
+  config.ssr_url = "http://127.0.0.1:13714" unless Rails.env.development?
 end
+
+# The gem waits on the render process for as long as it takes. One that is up and not
+# answering would keep each visitor at the front door a minute, and a Puma thread with them.
+# Past this long the page goes out for the browser to render, as it does when the process is
+# not there at all.
+module RenderedWithinAMoment
+  mattr_accessor :patience, default: 2.seconds
+
+  private
+    def request
+      Timeout.timeout(RenderedWithinAMoment.patience) { super }
+    end
+end
+
+InertiaRails::SSRRenderer.prepend RenderedWithinAMoment
