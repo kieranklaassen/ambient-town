@@ -450,7 +450,10 @@ let pendingFile = null
  */
 let pageListens = false
 
-/** A file the system handed the app: the page opens it, asking first when something would be lost. */
+/**
+ * A file the system handed the app, or one picked under Open Recent: the page
+ * opens it, asking first when something would be lost.
+ */
 function handOver(path) {
   if (!sessionFiles.allow(path)) return
   const [window] = BrowserWindow.getAllWindows()
@@ -501,7 +504,8 @@ function setMenu() {
                 ? recent.map(({ path, name }) => ({
                     label: name,
                     toolTip: path,
-                    click: (_item, window) => askPage({ action: 'open-file', path }, window),
+                    // The menu bar is there before the page is: a pick waits for it, as a file handed over does.
+                    click: () => handOver(path),
                   }))
                 : [{ label: 'No Recent Sessions', enabled: false }],
           },
