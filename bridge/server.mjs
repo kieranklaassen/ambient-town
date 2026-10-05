@@ -406,8 +406,11 @@ export function startBridge(options = {}) {
         for (const id of [...pending.keys()]) settle(id, { ok: false, error: CLOSED })
         for (const page of [...pages]) page.response.end()
         server.close(() => closed())
-        // The streams, and whatever an agent keeps open, would hold it up otherwise.
-        server.closeAllConnections()
+        // The streams, and whatever an agent keeps open, would hold it up otherwise. Not in the
+        // same breath, though: what was just settled is written to its agent by promises that
+        // have yet to run, and a connection closed before them takes the answer with it. A tick
+        // queued from among them runs after the last of them and before anything new comes in.
+        queueMicrotask(() => process.nextTick(() => server.closeAllConnections()))
       })
       return closing
     }
