@@ -9,6 +9,7 @@ import {
   MASTER_OWNER,
   allDevices,
   capturePreset,
+  clampParam,
   createPatchDevice,
   findDevice,
   findStripHost,
@@ -174,8 +175,13 @@ function withSavedPreset(host: AgentHost, effect: PatchDevice): PatchDevice {
   const own = host.made.effectPreset(effect.deviceId, effect.preset)
   if (!own) return effect
   const { preset: _name, ...rest } = effect
+  // A value from when the knob reached further stops where its range does today, as the knob does when the
+  // preset is clicked: it is not a value the caller gave, to be refused for.
   const params = Object.fromEntries(
-    Object.entries(descriptor.params).map(([name, spec]) => [name, own.params[name] ?? spec.default]),
+    Object.entries(descriptor.params).map(([name, spec]) => [
+      name,
+      own.params[name] === undefined ? spec.default : clampParam(spec, own.params[name]),
+    ]),
   )
   return { ...rest, params: { ...params, ...(effect.params ?? {}) } }
 }
