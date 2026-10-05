@@ -34,6 +34,7 @@ function written(settings: ExportSettings): ExportResult {
     tookMs: 100,
     at: new Date(2026, 9, 5, 7, 12),
     silentNote: null,
+    listenNote: null,
   }
 }
 

@@ -10,10 +10,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ScoreDocument } from '@kieranklaassen/live-mix'
+import { MASTER_OWNER, ScoreDocument } from '@kieranklaassen/live-mix'
 
 import { BOUNCE_FADE_MAX_SEC, BOUNCE_FADE_SEC, type BounceOptions, type Rendered } from '@/audio/bounce'
-import { createArrangementScore, soundOps } from '@/audio/arrangement-score'
+import { SYNTH_TRACK, createArrangementScore, soundOps } from '@/audio/arrangement-score'
 import { NO_NOTES } from '@/audio/bounce-notes'
 import { FADE_IN_MAX_SEC, FADE_IN_SEC } from '@/audio/fade-in'
 import type { LiveEngine } from '@/audio/live-engine'
@@ -95,6 +95,7 @@ function result(overrides: Partial<ExportResult> = {}): ExportResult {
     tookMs: 6240,
     at: new Date(2026, 9, 2, 7, 12),
     silentNote: null,
+    listenNote: null,
     ...overrides,
   }
 }
@@ -453,6 +454,13 @@ describe('ExportPanel', () => {
     expect(text('export-warning')).toBe(silentNote)
   })
 
+  it('says where the files hold only what an effect takes away, in the same place', () => {
+    const listenNote =
+      'Listen is on in the Tamer on the Master: this export holds only what the Tamer takes away there. For the sound itself, turn Listen off and export again.'
+    panel({ result: result({ listenNote }) })
+    expect(text('export-warning')).toBe(listenNote)
+  })
+
   it('plays a written file back, one at a time, and a loop round and round', () => {
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
@@ -799,7 +807,7 @@ describe('export settings', () => {
 
 describe('runExport', () => {
   const SAMPLE_RATE = 48000
-  const live = {} as LiveEngine
+  const live = { document: new ScoreDocument(createArrangementScore()) } as unknown as LiveEngine
   const audio = {
     channels: [new Float32Array(SAMPLE_RATE).fill(0.25), new Float32Array(SAMPLE_RATE).fill(0.25)],
     sampleRate: SAMPLE_RATE,
@@ -1030,6 +1038,33 @@ describe('runExport', () => {
     expect(gone).toEqual([true, false, false])
   })
 
+  it('says where a Tamer left on Listen is all the files hold, and of the keys only when notes play them', async () => {
+    const document = new ScoreDocument(createArrangementScore())
+    const painted = { document } as unknown as LiveEngine
+    const exported = async (notes = NO_NOTES) =>
+      runExport(painted, DEFAULT_EXPORT_SETTINGS, notes, undefined, deps(DEFAULT_EXPORT_SETTINGS).deps)
+    const tamer = (id: string, listen: number) => ({ id, deviceId: 'tamer', params: { listen }, bypass: false })
+    const said = (where: string) =>
+      `Listen is on in the Tamer on ${where}: this export holds only what the Tamer takes away there. For the sound itself, turn Listen off and export again.`
+
+    // No Tamer, then one that is not on Listen: nothing to say.
+    expect((await exported()).listenNote).toBeNull()
+    document.apply({ type: 'device.add', owner: MASTER_OWNER, device: tamer('tamer-1', 0) })
+    expect((await exported()).listenNote).toBeNull()
+
+    // Listen is a knob of the piece like any other: the export is made as it stands, and says so.
+    document.apply({ type: 'device.setParams', device: 'tamer-1', params: { listen: 1 } })
+    const done = await exported()
+    expect(done.listenNote).toBe(said('the Master'))
+    expect(summarizeExport(done).warning).toBe(done.listenNote)
+
+    // The keys are in a file only for the notes the latch holds and the chords.
+    document.apply({ type: 'device.add', owner: SYNTH_TRACK, device: tamer('tamer-2', 1) })
+    expect((await exported()).listenNote).toBe(said('the Master'))
+    const held = { held: [{ note: 60, gain: 1 }], chords: null }
+    expect((await exported(held)).listenNote).toBe(said('Keys and the Master'))
+  })
+
   it('fails as the render does, with nothing written', async () => {
     const { deps: with_ } = deps(DEFAULT_EXPORT_SETTINGS)
     with_.render = async () => {
@@ -1109,10 +1144,21 @@ describe('export file', () => {
   it('warns of the sounds that are silent in a file beside what it says of its level', () => {
     const files = [file('wav', 10)]
     const silentNote = '“Take 1” is silent here: This take is no longer kept in this browser.'
-    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote: null })).toBeNull()
-    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote })).toBe(silentNote)
-    expect(exportWarning({ peak: 1.5, truePeak: 1.6, files, silentNote })).toBe(
+    const listenNote = null
+    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote: null, listenNote })).toBeNull()
+    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote, listenNote })).toBe(silentNote)
+    expect(exportWarning({ peak: 1.5, truePeak: 1.6, files, silentNote, listenNote })).toBe(
       `Clips by 3.5 dB: lower the master and export again. ${silentNote}`,
+    )
+  })
+
+  it('warns where a file holds only what an effect takes away, after the rest', () => {
+    const files = [file('wav', 10)]
+    const silentNote = '“Take 1” is silent here: This take is no longer kept in this browser.'
+    const listenNote = 'Listen is on in the Tamer on the Master.'
+    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote: null, listenNote })).toBe(listenNote)
+    expect(exportWarning({ peak: 1.5, truePeak: 1.6, files, silentNote, listenNote })).toBe(
+      `Clips by 3.5 dB: lower the master and export again. ${silentNote} ${listenNote}`,
     )
   })
 
