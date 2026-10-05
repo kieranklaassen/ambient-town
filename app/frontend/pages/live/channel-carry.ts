@@ -60,9 +60,11 @@ export function carryScroll(x: number, left: number, right: number): number {
 
 /**
  * The click a browser sends once the button that carried a name goes up is
- * the carry's: it does not pick the sound under the pointer. `held` is a
- * carry left with the button still down, whose click follows when the
- * button goes up. What is returned stops waiting for that click.
+ * the carry's: it does not pick the sound under the pointer, and where the
+ * press was the second of two quick ones, the double-click that follows it
+ * does not open a chain. `held` is a carry left with the button still down,
+ * whose click follows when the button goes up. What is returned stops
+ * waiting for that click.
  */
 function swallowClick(held: boolean): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -74,12 +76,14 @@ function swallowClick(held: boolean): () => void {
     window.removeEventListener('pointerup', arm, true)
     window.removeEventListener('pointerdown', stop, true)
     window.removeEventListener('click', swallow, true)
+    window.removeEventListener('dblclick', swallow, true)
     if (timer !== null) clearTimeout(timer)
   }
   function arm() {
     window.removeEventListener('pointerup', arm, true)
     window.addEventListener('click', swallow, { capture: true, once: true })
-    // That click comes with the button going up or not at all: a later one is not waited for.
+    window.addEventListener('dblclick', swallow, { capture: true, once: true })
+    // They come with the button going up or not at all: a later one is not waited for.
     timer = setTimeout(stop, 0)
   }
   // A new press means the button went up where the window did not see it.
@@ -111,6 +115,14 @@ interface Carry {
     bottom: number
     over: number | null
     frame: number | null
+    /**
+     * The ends of the view the pointer has been clear of since the name was
+     * taken. An end scrolls the strips only once it is one: a name taken
+     * beside it would otherwise run out from under the pointer at once.
+     */
+    armed: { left: boolean; right: boolean }
+    /** Stops following the strips as something else scrolls them. */
+    unscroll: () => void
   } | null
 }
 
@@ -154,6 +166,7 @@ export function useChannelCarry(onDrop: (from: number, into: number) => void): C
     unclick.current?.()
     unclick.current = swallowClick(held)
     if (lifted.frame !== null) cancelAnimationFrame(lifted.frame)
+    lifted.unscroll()
     try {
       if (current.handle.hasPointerCapture(current.pointerId)) current.handle.releasePointerCapture(current.pointerId)
     } catch {
@@ -161,6 +174,17 @@ export function useChannelCarry(onDrop: (from: number, into: number) => void): C
     }
     setCarried(null)
     if (land && lifted.over !== null) drop.current(current.from, lifted.over)
+  }, [])
+
+  // A finger that carries a name is not scrolling the strips, nor the page under them. The listener stands
+  // for as long as the mix does: some browsers settle at the touch's start whether its moves can be stopped
+  // at all, and one added once the name is taken comes too late there.
+  useEffect(() => {
+    const onTouchMove = (touch: TouchEvent) => {
+      if (carry.current?.lifted && touch.cancelable) touch.preventDefault()
+    }
+    window.addEventListener('touchmove', onTouchMove, { passive: false })
+    return () => window.removeEventListener('touchmove', onTouchMove)
   }, [])
 
   // A mix taken off the page mid-carry lets go of the window.
@@ -211,7 +235,19 @@ export function useChannelCarry(onDrop: (from: number, into: number) => void): C
       // Alone in the mix there is nothing to carry it onto.
       if (!spans.some((span) => span.sampleId !== current.from)) return false
       const view = scroller.getBoundingClientRect()
-      current.lifted = { spans, scroller, top: view.top, bottom: view.bottom, over: null, frame: null }
+      // A wheel or a trackpad scrolls the strips under a pointer that is still: what it is over is read again.
+      const onScroll = () => follow()
+      scroller.addEventListener('scroll', onScroll, { passive: true })
+      current.lifted = {
+        spans,
+        scroller,
+        top: view.top,
+        bottom: view.bottom,
+        over: null,
+        frame: null,
+        armed: { left: false, right: false },
+        unscroll: () => scroller.removeEventListener('scroll', onScroll),
+      }
       try {
         current.handle.setPointerCapture(current.pointerId)
       } catch {
@@ -224,7 +260,9 @@ export function useChannelCarry(onDrop: (from: number, into: number) => void): C
         if (!now || !up) return
         const bounds = up.scroller.getBoundingClientRect()
         const step = carryScroll(now.x, bounds.left, bounds.right)
-        if (step !== 0) {
+        if (step >= 0) up.armed.left = true
+        if (step <= 0) up.armed.right = true
+        if ((step < 0 && up.armed.left) || (step > 0 && up.armed.right)) {
           const before = up.scroller.scrollLeft
           up.scroller.scrollLeft = before + step
           if (up.scroller.scrollLeft !== before) follow()
@@ -268,6 +306,11 @@ export function useChannelCarry(onDrop: (from: number, into: number) => void): C
 
       const onPointerMove = (moved: PointerEvent) => {
         if (moved.pointerId !== current.pointerId || carry.current !== current) return
+        // The button went up where the window did not see it (over a menu the press opened): the press is over.
+        if (moved.buttons === 0) {
+          end(false)
+          return
+        }
         current.x = moved.clientX
         current.y = moved.clientY
         if (!current.lifted) {
@@ -286,13 +329,11 @@ export function useChannelCarry(onDrop: (from: number, into: number) => void): C
       const onPointerUp = (up: PointerEvent) => {
         if (up.pointerId === current.pointerId) end(up.type === 'pointerup')
       }
-      // A finger that carries a name is not scrolling the strips, nor the page under them.
-      const onTouchMove = (touch: TouchEvent) => {
-        if (current.lifted && touch.cancelable) touch.preventDefault()
-      }
-      // Holding a finger down asks for a menu on some screens: the hold is the carry's.
+      // Holding a finger down asks for a menu on some screens: the hold is the carry's. A menu a mouse
+      // opens (Ctrl and a click on a Mac) takes the press, and the button going up is never heard.
       const onContextMenu = (menu: Event) => {
         if (current.touch) menu.preventDefault()
+        else end(false)
       }
       const onKeyDown = (key: KeyboardEvent) => {
         if (key.key !== 'Escape' || !current.lifted) return
@@ -305,7 +346,6 @@ export function useChannelCarry(onDrop: (from: number, into: number) => void): C
       window.addEventListener('pointermove', onPointerMove)
       window.addEventListener('pointerup', onPointerUp)
       window.addEventListener('pointercancel', onPointerUp)
-      window.addEventListener('touchmove', onTouchMove, { passive: false })
       window.addEventListener('contextmenu', onContextMenu, true)
       window.addEventListener('keydown', onKeyDown, true)
       window.addEventListener('blur', onBlur)
@@ -313,7 +353,6 @@ export function useChannelCarry(onDrop: (from: number, into: number) => void): C
         window.removeEventListener('pointermove', onPointerMove)
         window.removeEventListener('pointerup', onPointerUp)
         window.removeEventListener('pointercancel', onPointerUp)
-        window.removeEventListener('touchmove', onTouchMove)
         window.removeEventListener('contextmenu', onContextMenu, true)
         window.removeEventListener('keydown', onKeyDown, true)
         window.removeEventListener('blur', onBlur)

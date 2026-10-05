@@ -1185,6 +1185,7 @@ export default function MixView({
       {merging && listedChannel && (
         <CarriedPanel
           anchor={partOf(listedChannel.sampleId, '.al-strip__note')}
+          nameAnchor={partOf(listedChannel.sampleId, '.al-strip__name')}
           name={listedChannel.name}
           sounds={listedChannel.merged ?? []}
           onSplit={(sampleId) => {

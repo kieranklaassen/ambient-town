@@ -2789,12 +2789,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       setMergeAsk(null)
       return arrangement.mergeChannel(choice.from.sampleId, choice.into.sampleId, choice.keep)
     }
-    // The question is asked in the mix, over the strip that stays.
-    setStripView('mix')
-    setBarOpen(true)
+    // The question is asked in the mix, over the strip that stays: the mixer comes up for it, in focus mode too.
+    showMixer(true)
     setMergeAsk({ from: choice.from.sampleId, into: choice.into.sampleId })
     return true
   }
+
+  // The question is the mix's to ask: with the mix off the screen it is dropped, not kept to come up later.
+  useEffect(() => {
+    if (mergeAsk !== null && !mixerShown) setMergeAsk(null)
+  }, [mergeAsk, mixerShown])
 
   function mergeChannels(from: number, into: number, keep: KeptChain) {
     setMergeAsk(null)

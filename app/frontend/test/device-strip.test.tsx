@@ -2378,8 +2378,10 @@ describe('The mix', () => {
       expect(strip(7).hasAttribute('data-carried')).toBe(false)
       expect(strip(9).hasAttribute('data-drop')).toBe(false)
       expect(screen.queryByTestId('mixer-carried')).toBeNull()
-      // The click the button sends as it goes up is the carry's: no sound is picked by it.
+      // The click the button sends as it goes up is the carry's: no sound is picked by it, and where the
+      // press was the second of two quick ones, no chain is opened by the double-click that follows.
       fireEvent.click(part(9, 'name'))
+      fireEvent.doubleClick(part(9, 'name'))
       expect(onSelect).not.toHaveBeenCalled()
       // The one after is a click again.
       await act(async () => {
@@ -2435,7 +2437,64 @@ describe('The mix', () => {
       fireEvent.pointerCancel(window, { ...MOUSE, ...at(120) })
       expect(strip(9).hasAttribute('data-drop')).toBe(false)
 
+      // A press whose button went up unseen (over a menu the press opened) is over: the pointer passing
+      // by later takes no name, and the click after it merges nothing.
+      const hover = { ...MOUSE, buttons: 0 }
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...hover, ...at(120) })
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(130) })
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(130) })
+      // The menu itself ends it too, and a name already in hand is put back.
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      expect(strip(9).getAttribute('data-drop')).toBe('true')
+      fireEvent.contextMenu(part(7, 'name'))
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(120) })
+
       expect(merging.onRequest).not.toHaveBeenCalled()
+    })
+
+    it('scrolls the strips at an end only once the pointer has been clear of it, and reads the strip again as they scroll', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      const merging = mergingOf()
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels, merging }} />)
+      standStrips(7, 9)
+      const scroller = screen.getByTestId('mixer-strips')
+      const frames = () =>
+        act(async () => {
+          await new Promise((done) => setTimeout(done, 80))
+        })
+
+      // Taken beside the left end of strips that are scrolled, the name stays under the pointer.
+      scroller.scrollLeft = 100
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(8) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(14) })
+      expect(strip(7).getAttribute('data-carried')).toBe('true')
+      await frames()
+      expect(scroller.scrollLeft).toBe(100)
+      // Carried clear of the end and back to it, the strips scroll that way.
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(200) })
+      await frames()
+      expect(scroller.scrollLeft).toBe(100)
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(8) })
+      await frames()
+      expect(scroller.scrollLeft).toBeLessThan(100)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(200, 500) })
+
+      // A wheel scrolls the strips under a pointer that is still: the strip it is over is the one now under it.
+      scroller.scrollLeft = 0
+      fireEvent.pointerDown(part(9, 'name'), { ...MOUSE, ...at(100) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(200) })
+      expect(strip(7).hasAttribute('data-drop')).toBe(false)
+      scroller.scrollLeft = -160
+      fireEvent.scroll(scroller)
+      expect(strip(7).getAttribute('data-drop')).toBe('true')
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(200) })
+      expect(merging.onRequest).toHaveBeenCalledExactlyOnceWith(9, 7)
+      scroller.scrollLeft = 0
     })
 
     it('takes a name under a finger only once it has been held, so a swipe still scrolls the strips', async () => {
@@ -2602,10 +2661,16 @@ describe('The mix', () => {
       expect(document.activeElement).toBe(rows[0])
       expect(undescribedControls(document.body)).toEqual([])
 
-      // A row splits its sound off, and the list closes on it.
+      // Return held on the line that opened the list comes again on the first row: it splits nothing.
+      expect(fireEvent.keyDown(rows[0], { key: 'Enter', repeat: true })).toBe(false)
+      expect(fireEvent.keyDown(rows[0], { key: 'Enter' })).toBe(true)
+
+      // A row splits its sound off, and the list closes on it. The keys go to the strip's name: the line
+      // that opened the list is no list's once the last sound is split off.
       fireEvent.click(rows[1])
       expect(merging.onSplit).toHaveBeenCalledExactlyOnceWith(11)
       expect(screen.queryByTestId('merged-sounds')).toBeNull()
+      expect(document.activeElement).toBe(part(7, 'name'))
 
       // Split all names the channel itself: every sound merged into it.
       fireEvent.click(part(7, 'note'))
@@ -2618,6 +2683,7 @@ describe('The mix', () => {
       fireEvent.keyDown(await screen.findByTestId('split-9'), { key: 'Escape' })
       expect(screen.queryByTestId('merged-sounds')).toBeNull()
       expect(merging.onSplit).toHaveBeenCalledTimes(2)
+      expect(document.activeElement).toBe(part(7, 'note'))
 
       // With one sound merged there is no Split all, and the line is a count of two.
       rerender(

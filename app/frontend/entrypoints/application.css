@@ -3463,6 +3463,13 @@
   opacity: 0.45;
 }
 
+/* A name that can be carried is held under a finger to take it: the hold selects no text and asks for no menu. */
+.al-mix .al-strip[data-channel] > button.al-strip__name {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .al-mix .al-strip--drop {
   border-color: var(--lm-accent);
   background-image: linear-gradient(var(--lm-accent-soft), var(--lm-accent-soft));

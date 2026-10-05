@@ -40,6 +40,8 @@ interface ChannelPanelProps {
   /** How many rows of the module it holds. */
   rows: number
   onClose: () => void
+  /** Where the focus goes when the panel does, when not back to the anchor. */
+  returnTo?: () => HTMLElement | null
   testId: string
   info: InfoProps
   children: ReactNode
@@ -50,7 +52,7 @@ function rowsOf(panel: HTMLElement): HTMLElement[] {
   return [...panel.querySelectorAll<HTMLElement>('button[data-row]:not(:disabled)')]
 }
 
-function ChannelPanel({ anchor, label, rows, onClose, testId, info, children }: ChannelPanelProps) {
+function ChannelPanel({ anchor, label, rows, onClose, returnTo, testId, info, children }: ChannelPanelProps) {
   const panelRef = useRef<HTMLDivElement | null>(null)
   const [place, setPlace] = useState<(PickerPlace & { host: HTMLElement }) | null>(null)
   // A rule along the top, as every picker has.
@@ -95,7 +97,10 @@ function ChannelPanel({ anchor, label, rows, onClose, testId, info, children }: 
 
   const shown = place !== null
 
-  // The keys go to the row marked as the one Return takes, and back to the strip's name when the panel goes.
+  const back = useRef(returnTo)
+  back.current = returnTo
+
+  // The keys go to the row marked as the one Return takes, and back to the strip when the panel goes.
   useEffect(() => {
     if (!shown) return
     const panel = panelRef.current
@@ -104,7 +109,9 @@ function ChannelPanel({ anchor, label, rows, onClose, testId, info, children }: 
     return () => {
       const active = document.activeElement
       // A press elsewhere keeps the focus it took.
-      if ((!active || active === document.body || panel?.contains(active)) && anchor?.isConnected) anchor.focus()
+      if (active && active !== document.body && !panel?.contains(active)) return
+      const to = back.current?.() ?? anchor
+      if (to?.isConnected) to.focus()
     }
   }, [shown, anchor])
 
@@ -121,6 +128,12 @@ function ChannelPanel({ anchor, label, rows, onClose, testId, info, children }: 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     // The page's own keys (space, delete, the note keys) are not for a panel that is open.
     event.stopPropagation()
+    // Return held down comes again and again, and the browser presses the button in focus for each one: held
+    // a moment too long on the line that opens the list, it would go on to split the first sound, and the next.
+    if (event.key === 'Enter' && event.repeat && (event.target as Element).closest('button') !== null) {
+      event.preventDefault()
+      return
+    }
     const panel = panelRef.current
     if (!panel) return
     switch (event.key) {
@@ -286,6 +299,7 @@ export interface CarriedSound {
 /** The sounds a merged channel carries besides its own, each with the way to split it off again. */
 export function CarriedPanel({
   anchor,
+  nameAnchor,
   name,
   sounds,
   onSplit,
@@ -293,6 +307,8 @@ export function CarriedPanel({
   onClose,
 }: {
   anchor: HTMLElement | null
+  /** The strip's name: the keys go there after a split, when the line that opened the list may be no list's any more. */
+  nameAnchor: HTMLElement | null
   /** The channel's name. */
   name: string
   sounds: readonly CarriedSound[]
@@ -301,12 +317,18 @@ export function CarriedPanel({
   onClose: () => void
 }) {
   const several = sounds.length > 1
+  const split = useRef(false)
+  const splitOff = (act: () => void) => () => {
+    split.current = true
+    act()
+  }
   return (
     <ChannelPanel
       anchor={anchor}
       label={`Sounds merged into ${name}`}
       rows={1 + sounds.length + (several ? 1 : 0)}
       onClose={onClose}
+      returnTo={() => (split.current ? nameAnchor : null)}
       testId="merged-sounds"
       info={infoProps(
         'Merged sounds',
@@ -323,7 +345,7 @@ export function CarriedPanel({
           data-row={index === 0 ? 'first' : ''}
           className="al-pick__row al-channel-panel__row"
           title={`Split ${sound.name} off ${name}`}
-          onClick={() => onSplit(sound.sampleId)}
+          onClick={splitOff(() => onSplit(sound.sampleId))}
           data-testid={`split-${sound.sampleId}`}
           {...infoProps(
             `Split ${sound.name} off`,
@@ -342,7 +364,7 @@ export function CarriedPanel({
           data-row=""
           className="al-pick__action"
           title={`Split every sound off ${name}`}
-          onClick={onSplitAll}
+          onClick={splitOff(onSplitAll)}
           data-testid="split-all"
           {...infoProps(
             'Split all',
