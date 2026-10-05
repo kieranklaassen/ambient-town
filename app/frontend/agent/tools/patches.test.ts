@@ -16,7 +16,7 @@ import { MADE_LIBRARY_KEY } from '@/pages/live/made-library'
 import type { AgentHost } from '../host'
 import { runTool } from '../run'
 import { createTestHost, memoryStorage } from '../testing'
-import { createAudioTestHost, standIn } from '../testing-engine'
+import { createAudioTestHost, registerStandIn, standIn } from '../testing-engine'
 import { AUDIO_OFF, PRESET_CATEGORY_IDS } from './shared'
 
 // A tool's result is plain JSON; a test reads into it where it asserts.
@@ -1006,6 +1006,41 @@ describe('saving what is on a channel', () => {
     expect((await ok(host, 'get_patch', { patchId: saved.patchId })).effects).toMatchObject([
       { deviceId: 'tape-echo', params: preset },
     ])
+  })
+
+  it('save_chain and save_preset refuse the knobs of a hosted plug-in, which no patch loads with, and keep nothing', async () => {
+    const { host, engine, context } = await audioHost()
+    // A hosted plug-in as the registry holds one: its descriptor names no knobs, and the device it makes has them.
+    for (const [id, category] of [['native:test-verb', 'plugin'], ['native:test-keys', 'instrument']] as const) {
+      registerStandIn(engine, context, {
+        id,
+        name: 'Test plug-in',
+        kind: 'native',
+        category,
+        description: 'A plug-in the host found.',
+        version: 1,
+        params: { mix: { id: 0, min: 0, max: 1, default: 0.5 } },
+      })
+      engine.engine.devices.register({ ...engine.engine.devices.get(id)!, params: {}, dynamicParams: true }, { replace: true })
+    }
+    await ok(host, 'add_effect', { channel: 'input', deviceId: 'native:test-verb', params: { mix: 0.25 } })
+    const knobs = (path: string, id: string) =>
+      `The patch will not load: ${path}.params "${id}" is a hosted plug-in, and a preset or chain cannot keep a plug-in's settings: without params it is kept as it comes. See get_device for a device's parameters and presets.`
+    // Captured from the channel, the plug-in comes with its knobs as they stand.
+    expect(await refused(host, 'save_chain', { name: 'As it stands', channel: 'input' })).toBe(knobs('effects[0]', 'native:test-verb'))
+    expect(
+      await refused(host, 'save_chain', { name: 'Described', effects: [{ deviceId: 'native:test-verb', params: { mix: 0.3 } }] }),
+    ).toBe(knobs('effects[0]', 'native:test-verb'))
+    expect(
+      await refused(host, 'save_preset', { name: 'Keys', instrument: { deviceId: 'native:test-keys', params: { mix: 0.3 } } }),
+    ).toBe(knobs('instrument', 'native:test-keys'))
+    expect(host.made.snapshot.chains).toEqual([])
+    expect(host.made.snapshot.presets).toEqual([])
+
+    // Named alone it is kept, and the chain loads: the plug-in as it comes.
+    const saved = await ok(host, 'save_chain', { name: 'Plain', effects: [{ deviceId: 'native:test-verb' }] })
+    await ok(host, 'load_chain', { patchId: saved.patchId, channel: 'master' })
+    expect(await effectIds(host, 'master')).toEqual(['native:test-verb'])
   })
 
   it('save_chain refuses a channel with no effects, and a sound channel with no sound', async () => {

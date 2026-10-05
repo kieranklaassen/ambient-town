@@ -84,7 +84,10 @@ function checkDevice(
  * device, an effect where the instrument goes, a preset or parameter the
  * device does not have, a value outside its range. Empty when it will load.
  * `describe` is where devices are looked up: the ones the app ships unless a
- * caller has more (the engine's list, with the desktop app's plug-ins).
+ * caller has more (the engine's list, with the desktop app's plug-ins). A
+ * hosted plug-in's knobs pass as far as they can be held to anything here: a
+ * channel takes them, and a preset or chain that names one does not load,
+ * which is for its caller to refuse.
  */
 export function checkPatch(
   patch: Pick<Patch, 'instrument' | 'effects'>,
