@@ -87,7 +87,8 @@ const TAPE_ECHO_DEFAULTS = {
 const TAPE_ECHO_PRESETS = Object.keys(STOCK_WASM_DEVICES.find((device) => device.id === 'tape-echo')?.presets ?? {})
   .map((name) => `"${name}"`)
   .join(', ')
-const HELD = 'The person is holding that control right now, so the change was not made. Try again in a moment.'
+const HELD =
+  'The person is working that control, or let go of it in the last 5 seconds, so the change was not made. Try again in a few seconds.'
 const NO_PLUGIN_HOST =
   "There is no plug-in host here: VST3 and Audio Unit plug-ins need the desktop app. In a browser tab the app's own instruments and effects are what there is (list_devices)."
 

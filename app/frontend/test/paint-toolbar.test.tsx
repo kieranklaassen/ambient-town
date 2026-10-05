@@ -7,13 +7,18 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { findInfo, resolveInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useState, type ComponentProps } from 'react'
+import { useEffect, useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LOOP_LENGTH_SEC } from '@/audio/tempo'
 import { NO_VIBE, VIBES } from '@/audio/vibes'
+import { Arrangement } from '@/pages/live/arrangement'
 import DepthRuler, { depthMarks, depthWeavePath, panX } from '@/pages/live/depth-ruler'
 import { DEPTH_ROWS, placeAt, strokePlace } from '@/pages/live/paint-depth'
 import PaintToolbar, { inHandOf, toolCellWidth } from '@/pages/live/paint-toolbar'
@@ -320,6 +325,45 @@ describe('PaintToolbar proposals', () => {
     expect(props.onDropProposed).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('proposals-drop'))
     expect(props.onDropProposed).toHaveBeenCalledTimes(1)
+  })
+
+  // "4 proposed, 1 past the end" was one cell, 73 px wider than "4 proposed": at 1440 wide the row had 7 px to
+  // spare, so the zoom cells went onto a second row and the field started 20 px lower while a ghost waited there.
+  it('says how many wait past the end in a note that takes only the room the row has left, so the count cell is no wider for it', () => {
+    toolbar({ proposed: 4, proposedPastEnd: 1 })
+    const count = screen.getByTestId('proposals-count')
+    // What the cell shows is the count alone; the rest of the sentence is in it for a reader that reads it out.
+    const [shown, spoken] = [...count.childNodes]
+    expect(shown.textContent).toBe('4 proposed')
+    expect((spoken as HTMLElement).className).toBe('sr-only')
+    expect(count.textContent).toBe('4 proposed, 1 past the end')
+    // The note follows the cells of the proposals, as a cell of the bar itself, and says no more than the count does.
+    const note = screen.getByTestId('proposals-past-end')
+    expect(note.textContent).toBe('1 past the end')
+    expect(note.previousElementSibling).toBe(screen.getByTestId('proposals-bar'))
+    expect(note.parentElement).toBe(screen.getByTestId('tool-bar'))
+    expect(note.getAttribute('aria-hidden')).toBe('true')
+    expect(note.title).toBe(count.title)
+    expect(infoOf('proposals-past-end')).toEqual(infoOf('proposals-count'))
+    // It starts from no width and grows to its words; short of them, they go out of sight whole behind an empty first child.
+    expect(note.classList.contains('al-wrapbar__spare')).toBe(true)
+    expect(note.children).toHaveLength(2)
+    expect(note.children[0].textContent).toBe('')
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../entrypoints/application.css'), 'utf8')
+    const rule = css.match(/\.al-wrapbar > \.al-wrapbar__spare \{([^}]*)\}/)?.[1] ?? ''
+    for (const line of ['flex: 9999 1 0;', 'flex-wrap: wrap;', 'max-inline-size: max-content;', 'overflow: hidden;']) {
+      expect(rule, line).toContain(line)
+    }
+    cleanup()
+
+    // On a small screen too, and none where nothing waits past the end.
+    toolbar({ proposed: 4, proposedPastEnd: 2, compact: true })
+    expect(screen.getByTestId('proposals-past-end').textContent).toBe('2 past the end')
+    expect(screen.getByTestId('proposals-past-end').parentElement).toBe(screen.getByTestId('tool-bar'))
+    cleanup()
+    toolbar({ proposed: 4 })
+    expect(screen.queryByTestId('proposals-past-end')).toBeNull()
+    expect(screen.getByTestId('proposals-count').childNodes).toHaveLength(1)
   })
 
   // A ghost that starts past the end of a piece made shorter is not on the field and Keep all leaves it:
@@ -1005,6 +1049,116 @@ describe('PaintToolbar, a number field set from elsewhere while it is typed in',
     expect(field('fade-in-field').value).toBe('1')
     outside({ stroke: { gainDb: -12 } })
     expect(field('level-field').value).toBe('-12')
+  })
+})
+
+// Each key typed into a stroke's field handed its value on as a step of its own: "2.25" took three undos.
+describe('PaintToolbar, a figure typed into a field of the selected stroke', () => {
+  /** The toolbar over a real arrangement with one stroke, selected, as the page wires it. */
+  function wired() {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint stroke')
+    const typing = { begin: () => arrangement.beginTyping(), end: (kept: boolean) => arrangement.endTyping(kept) }
+    const edit = (change: (was: SampleRegion) => SampleRegion) =>
+      arrangement.commit(arrangement.strokes.map(change), 'Edit stroke')
+    function Wired() {
+      const [, draw] = useState(0)
+      useEffect(() => arrangement.onChange(() => draw((count) => count + 1)), [])
+      const selected = arrangement.strokes[0] ?? null
+      return (
+        <PaintToolbar
+          {...BARE}
+          selected={selected}
+          onFadeInSelected={(fadeInSec) => edit((was) => ({ ...was, fadeInSec }))}
+          onFadeOutSelected={(fadeOutSec) => edit((was) => ({ ...was, fadeOutSec }))}
+          onLevelSelected={(gainDb) => edit((was) => ({ ...was, gainDb }))}
+          typing={typing}
+        />
+      )
+    }
+    render(<Wired />)
+    return arrangement
+  }
+  const field = (id: string) => screen.getByTestId<HTMLInputElement>(id)
+  /** The keys of a figure, one at a time, in the field that has the keys. */
+  function type(id: string, figure: string) {
+    act(() => field(id).focus())
+    for (let keys = 1; keys <= figure.length; keys += 1) {
+      fireEvent.change(field(id), { target: { value: figure.slice(0, keys) } })
+    }
+  }
+
+  it.each([
+    ['fade-out-field', '2.25', 'fadeOutSec', 2.25, 0],
+    ['fade-in-field', '1.5', 'fadeInSec', 1.5, 0],
+    ['level-field', '-12', 'gainDb', -12, 0],
+  ] as const)('makes one undo step of %s typed as %s and left', (id, figure, key, value, was) => {
+    const arrangement = wired()
+    const before = arrangement.undoSteps
+    type(id, figure)
+    // Heard and shown as it is typed.
+    expect(arrangement.strokes[0][key]).toBe(value)
+    expect(field(id).value).toBe(figure)
+    act(() => field(id).blur())
+    expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+    act(() => void arrangement.undo())
+    expect(arrangement.strokes[0][key]).toBe(was)
+    expect(arrangement.undoSteps).toEqual(before)
+    expect(field(id).value).toBe(String(was))
+  })
+
+  it('makes a second figure a second step, and shows an undo made while the field has the keys', () => {
+    const arrangement = wired()
+    const before = arrangement.undoSteps
+    type('fade-out-field', '2.25')
+    act(() => field('fade-out-field').blur())
+    type('fade-out-field', '3.5')
+    expect(arrangement.undoSteps).toHaveLength(before.length + 2)
+    // Undone with the field never left: the whole of the second figure goes, and the field says so.
+    act(() => void arrangement.undo())
+    expect(arrangement.strokes[0].fadeOutSec).toBe(2.25)
+    expect(field('fade-out-field').value).toBe('2.25')
+    expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+    act(() => field('fade-out-field').blur())
+  })
+
+  it('puts back what was there on Escape and leaves no step', () => {
+    const arrangement = wired()
+    const before = arrangement.undoSteps
+    type('level-field', '-12')
+    fireEvent.keyDown(field('level-field'), { key: 'Escape' })
+    expect(arrangement.strokes[0].gainDb).toBe(0)
+    expect(field('level-field').value).toBe('0')
+    expect(arrangement.undoSteps).toEqual(before)
+    expect(arrangement.snapshot.canRedo).toBe(false)
+    // Escape in a field nothing was typed into takes back nothing of what came before.
+    act(() => field('level-field').blur())
+    type('level-field', '-6')
+    act(() => field('level-field').blur())
+    act(() => field('level-field').focus())
+    fireEvent.keyDown(field('level-field'), { key: 'Escape' })
+    expect(arrangement.strokes[0].gainDb).toBe(-6)
+  })
+
+  it('closes the step of a field taken off the page while it is typed in', () => {
+    const arrangement = wired()
+    const before = arrangement.undoSteps
+    type('fade-in-field', '1.5')
+    // The stroke goes (an agent removes it): the field hears no blur.
+    act(() => arrangement.commit([], 'Delete stroke'))
+    expect(screen.queryByTestId('fade-in-field')).toBeNull()
+    act(() => arrangement.commit([stroke({ id: 'next' })], 'Paint stroke'))
+    act(() => arrangement.commit([stroke({ id: 'next', muted: true })], 'Edit stroke'))
+    // The figure and the removal under it are one step, and the two edits after the field went are two.
+    expect(arrangement.undoSteps).toHaveLength(before.length + 3)
+  })
+
+  it('says in the info view that a typed value is one undo step', () => {
+    wired()
+    for (const id of ['fade-in-field', 'fade-out-field', 'level-field']) {
+      expect(infoOf(id)?.text, id).toMatch(/\nA typed value is one undo step, and Esc while typing puts back what was there\.$/)
+    }
+    expect(undescribedControls(screen.getByTestId('tool-bar'))).toEqual([])
   })
 })
 

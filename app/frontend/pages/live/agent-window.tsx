@@ -499,11 +499,23 @@ export default function AgentWindow({
   // A docked pane that comes back open with the page leaves the keys to the instrument.
   const wasOpen = useRef(docked && model.open)
 
+  // Whether the list stood at its end when it was last scrolled, by a row coming or by hand.
+  const atEnd = useRef(true)
   // The newest row stays in view.
   useLayoutEffect(() => {
     const list = transcript.current
     if (list) list.scrollTop = list.scrollHeight
+    // Also while it is away and has no height to scroll: the rows that came are what it comes back to.
+    atEnd.current = true
   }, [model.entries, model.busy, model.progress, model.open])
+  // A pane that focus mode had put away has no height to scroll while it is away, and comes back where it stood
+  // before the rows that came meanwhile; a pane popped out as a window is shorter than it was docked. Neither
+  // brings a row with it. So back from focus mode, or popped out or docked, the list is at its end again if that
+  // is where it stood, and left where it is read if the person had scrolled up.
+  useLayoutEffect(() => {
+    const list = transcript.current
+    if (list && atEnd.current) list.scrollTop = list.scrollHeight
+  }, [away, docked])
 
   useEffect(() => {
     if (model.open && canTalk && !wasOpen.current) composer.current?.focus()
@@ -694,6 +706,11 @@ export default function AgentWindow({
       </div>
       <div
         ref={transcript}
+        onScroll={(event) => {
+          const list = event.currentTarget
+          // Put away it has no height, and says nothing of where it stood.
+          if (list.clientHeight > 0) atEnd.current = list.scrollHeight - list.scrollTop - list.clientHeight < 2
+        }}
         className="min-h-0 flex-1 overflow-y-auto"
         aria-live="polite"
         data-testid="agent-transcript"
