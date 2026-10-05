@@ -188,6 +188,217 @@ describe('SampleLoader', () => {
     expect(loader.isLoading(pad.id)).toBe(false)
   })
 
+  it('renders a sound that is asked for a second time ahead of what was predicted since, though a newer ask had put it behind', async () => {
+    const { loader, run } = setup({ lanes: 1 })
+    const order: string[] = []
+    const finish: Array<() => void> = []
+    run.mockImplementation(
+      (job: RenderJob, sampleRate: number) =>
+        new Promise<PlanarAudio>((resolve) => {
+          order.push(job.kind === 'sound' ? job.soundId : '')
+          finish.push(() => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] }))
+        }),
+    )
+    // The one lane is taken, so everything after this waits its turn.
+    const first = loader.load(pad.id, pad.url)
+    await settle()
+    const again = loader.load(bell.id, bell.url)
+    await settle()
+    // A newer ask: the one for the bell is still likely, and no longer what is waited for.
+    const newer = loader.load(keys.id, keys.url)
+    await settle()
+    loader.preload(bass.id, bass.url, 'near')
+    await settle()
+    // The bell is clicked again: it is waited for once more, after the keys that were asked for since.
+    const second = loader.load(bell.id, bell.url)
+    await settle()
+    for (let turn = 0; turn < 4; turn += 1) {
+      finish[turn]?.()
+      await settle()
+    }
+    expect(order).toEqual([pad.sound.id, keys.sound.id, bell.sound.id, bass.sound.id])
+    expect((await Promise.all([first, again, newer, second])).every(Boolean)).toBe(true)
+    // Asked for five times in all, each sound was rendered once.
+    expect(run).toHaveBeenCalledTimes(4)
+  })
+
+  it('keeps a row that was pressed ahead of a piece whose sounds are all asked for again while it loads', async () => {
+    const { loader, run } = setup({ lanes: 1 })
+    const order: string[] = []
+    const finish: Array<() => void> = []
+    run.mockImplementation(
+      (job: RenderJob, sampleRate: number) =>
+        new Promise<PlanarAudio>((resolve) => {
+          order.push(job.kind === 'sound' ? job.soundId : '')
+          finish.push(() => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] }))
+        }),
+    )
+    // The piece's three sounds are asked for as it opens; the one lane has the first.
+    const piece = [pad, bell, keys]
+    const opened = piece.map((sample) => loader.load(sample.id, sample.url))
+    await settle()
+    // A row of the browser is pressed.
+    const pressed = loader.load(bass.id, bass.url)
+    await settle()
+    // The page asks for every sound of the piece again, as it does each time one of them lands.
+    const again = piece.map((sample) => loader.load(sample.id, sample.url))
+    await settle()
+    for (let turn = 0; turn < 4; turn += 1) {
+      finish[turn]?.()
+      await settle()
+    }
+    // The row that was pressed is next, and the piece's sounds follow it, the last asked for first as before.
+    expect(order).toEqual([pad.sound.id, bass.sound.id, keys.sound.id, bell.sound.id])
+    expect((await Promise.all([...opened, pressed, ...again])).every(Boolean)).toBe(true)
+    expect(run).toHaveBeenCalledTimes(4)
+  })
+
+  it('has a sound the pointer comes back to made ready ahead of the ones it passed since, though it had fallen back to background work', async () => {
+    const { loader, run } = setup({ lanes: 1 })
+    const order: string[] = []
+    const finish: Array<() => void> = []
+    run.mockImplementation(
+      (job: RenderJob, sampleRate: number) =>
+        new Promise<PlanarAudio>((resolve) => {
+          order.push(job.kind === 'sound' ? job.soundId : '')
+          finish.push(() => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] }))
+        }),
+    )
+    const first = loader.load(pad.id, pad.url)
+    await settle()
+    // The pointer passes the bell and then nine more rows: more than wait as predictions.
+    const passed = FACTORY_SAMPLES.slice(1, 11)
+    for (const sample of passed) loader.preload(sample.id, sample.url, 'near')
+    await settle()
+    // Back on the bell.
+    loader.preload(bell.id, bell.url, 'near')
+    await settle()
+    finish[0]()
+    await settle()
+    expect(await first).toBeTruthy()
+    expect(order).toEqual([pad.sound.id, bell.sound.id])
+  })
+
+  describe('a made sound made from a file, whose render has no name', () => {
+    /** Effects over a file of the person's own: nothing tells its render from another, so every ask for the render makes one. */
+    function madeFromAFile(lanes: number) {
+      const made = setup({ lanes })
+      const fileId = 9
+      made.urls.set(fileId, 'blob:local-file')
+      const madeId = 2_000_000_002
+      made.recipe(madeId, fileId)
+      const started: string[] = []
+      const finish: Array<() => void> = []
+      const held = () =>
+        made.run.mockImplementation(
+          (job: RenderJob, sampleRate: number) =>
+            new Promise<PlanarAudio>((resolve) => {
+              started.push(job.kind)
+              finish.push(() => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] }))
+            }),
+        )
+      return { ...made, fileId, madeId, started, finish, held }
+    }
+
+    it('is rendered once, however many times it is asked for while it renders', async () => {
+      const { loader, madeId, started, finish, held } = madeFromAFile(3)
+      held()
+      expect(loader.audioKey(madeId)).toBeNull()
+      const first = loader.load(madeId, madeSoundUrl(madeId))
+      await settle()
+      // The file is in, and the made sound's one render is under way.
+      expect(started).toEqual(['made'])
+      // A stroke of it is painted three more times while it renders: three more asks that join the load.
+      const more = [1, 2, 3].map(() => loader.load(madeId, madeSoundUrl(madeId)))
+      await settle()
+      const underWay = started.length
+      for (let turn = 0; turn < finish.length; turn += 1) {
+        finish[turn]()
+        await settle()
+      }
+      expect((await Promise.all([first, ...more])).every(Boolean)).toBe(true)
+      // With three lanes: one render, not three side by side; and one in all, not four.
+      expect({ underWay, inAll: started.length }).toEqual({ underWay: 1, inAll: 1 })
+    })
+
+    it('is rendered once when it was predicted and is then asked for', async () => {
+      const { loader, madeId, started, finish, held } = madeFromAFile(3)
+      held()
+      loader.preload(madeId, madeSoundUrl(madeId), 'near')
+      await settle()
+      expect(started).toEqual(['made'])
+      const asked = loader.load(madeId, madeSoundUrl(madeId))
+      await settle()
+      for (let turn = 0; turn < finish.length; turn += 1) {
+        finish[turn]()
+        await settle()
+      }
+      expect(await asked).toBeTruthy()
+      expect(started).toEqual(['made'])
+    })
+
+    it('is ready after one render of it, where the one lane was busy when it was asked for', async () => {
+      const { loader, fileId, madeId, started, finish, held } = madeFromAFile(1)
+      // The file is in the engine before anything else.
+      expect(await loader.load(fileId, 'blob:local-file')).toBeTruthy()
+      held()
+      // The one lane is taken by another sound's render.
+      const other = loader.load(pad.id, pad.url)
+      await settle()
+      let ready = false
+      const first = loader.load(madeId, madeSoundUrl(madeId)).then((loaded) => {
+        ready = true
+        return loaded
+      })
+      await settle()
+      // Asked for twice more while it waits its turn.
+      const more = [1, 2].map(() => loader.load(madeId, madeSoundUrl(madeId)))
+      await settle()
+      // The other sound's render ends; from here each render of the made sound is ended as it starts.
+      finish[0]()
+      await settle()
+      let rendersBeforeReady = 0
+      for (let turn = 1; turn < 8 && !ready; turn += 1) {
+        expect(started[turn]).toBe('made')
+        finish[turn]()
+        rendersBeforeReady += 1
+        await settle()
+      }
+      expect(ready).toBe(true)
+      expect((await Promise.all([other, first, ...more])).every(Boolean)).toBe(true)
+      expect(rendersBeforeReady).toBe(1)
+      expect(started).toEqual(['sound', 'made'])
+    })
+  })
+
+  it('fetches a file once and reads a take once, however often each is asked for while on its way', async () => {
+    const { loader, host, read, urls } = setup({ lanes: 1 })
+    const fileId = 9
+    urls.set(fileId, '/files/long.wav')
+    let arrive: (bytes: ArrayBuffer) => void = () => {}
+    host.fetch.mockImplementation(() => new Promise<ArrayBuffer>((resolve) => (arrive = resolve)))
+    const first = loader.load(fileId, '/files/long.wav')
+    await settle()
+    const more = [1, 2, 3].map(() => loader.load(fileId, '/files/long.wav'))
+    await settle()
+    arrive(new ArrayBuffer(BYTES))
+    expect((await Promise.all([first, ...more])).every(Boolean)).toBe(true)
+    expect(host.fetch).toHaveBeenCalledTimes(1)
+
+    // A long take, read by a worker as it is taken in: asked for again meanwhile, it is read once.
+    const takeId = 3_000_000_001
+    host.takeAudio.mockImplementation(async () => longTake())
+    let readDone: (look: SoundLook) => void = () => {}
+    read.mockImplementation(() => new Promise<SoundLook>((resolve) => (readDone = resolve)))
+    const take = loader.load(takeId, takeUrl(takeId))
+    await settle()
+    const again = [1, 2, 3].map(() => loader.load(takeId, takeUrl(takeId)))
+    await settle()
+    readDone(READ_LOOK)
+    expect((await Promise.all([take, ...again])).every(Boolean)).toBe(true)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
   it('has a predicted sound ready, so the ask that follows finds it loaded', async () => {
     const { loader, engine, run, host } = setup()
     loader.preload(pad.id, pad.url, 'near')

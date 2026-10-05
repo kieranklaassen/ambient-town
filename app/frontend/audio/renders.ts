@@ -66,6 +66,8 @@ export class Renders {
   /** Who still wants each render that waits or is under way. */
   private readonly interest = new Map<string, Interest>()
   private unnamed = 0
+  /** The name each job was last asked for under: its render is raised by it, and never asked for again to be raised. */
+  private readonly names = new WeakMap<RenderJob, string>()
   /** The name each read under way goes by, by the audio being read: asked for again, it is raised, not made twice. */
   private readonly reads = new WeakMap<PlanarAudio, string>()
 
@@ -146,6 +148,7 @@ export class Renders {
     const ask = this.interest.get(named)?.stop?.signal.aborted ? `${named}:again:${++this.unnamed}` : named
     const interest = this.interest.get(ask) ?? { leavers: 0, stays: false, awaited: false, stop: null }
     this.interest.set(ask, interest)
+    this.names.set(job, ask)
     if (signal) interest.leavers += 1
     else interest.stays = true
     if (urgency === 'now') interest.awaited = true
@@ -190,6 +193,26 @@ export class Renders {
       const landed = () => signal.removeEventListener('abort', leave)
       shared.then(resolve, reject).then(landed, landed)
     })
+  }
+
+  /**
+   * The render `audio` was asked for with this very job is wanted this badly:
+   * where a newer ask or prediction has put it behind since, it is put back
+   * (`Warmer.raise`). Only a render that waits or is under way is raised.
+   * Nothing is rendered for it, so a job with no name, which every ask
+   * renders for itself, is not made a second time.
+   */
+  raise(job: RenderJob, urgency: Urgency): void {
+    const name = this.names.get(job)
+    if (name === undefined || !this.warmer.raise(name, urgency)) return
+    const interest = this.interest.get(name)
+    if (interest && urgency === 'now') interest.awaited = true
+  }
+
+  /** The read of `audio` under way is wanted this badly. No read is started for it. */
+  raiseRead(audio: PlanarAudio, urgency: Urgency): void {
+    const name = this.reads.get(audio)
+    if (name !== undefined) this.warmer.raise(name, urgency)
   }
 
   /**
