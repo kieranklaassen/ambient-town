@@ -18,7 +18,7 @@ import {
   type ChainPatch,
   type PresetPatch,
 } from '@/audio/factory'
-import { CHAIN_PACKS, PACKS, PACK_CHAIN_COUNT, PACK_PRESET_COUNT, loadPackChains, loadPacks, packById } from '@/audio/factory-packs'
+import { CHAIN_PACKS, PACKS, PACK_CHAIN_COUNT, loadPackChains, loadPacks, packById } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
 import type { PreviewModeProps } from './browser-list'

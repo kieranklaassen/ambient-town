@@ -46,7 +46,10 @@ const [first] = FACTORY_PACKS
 describe('the packs’ chains when they could not be fetched', () => {
   it('list_patches goes by the factory chains alone, and list_packs marks each pack whose chains are not here', async () => {
     const host = createTestHost()
-    expect(await call(host, 'list_patches', { pack: first.id, type: 'chain' })).toEqual({ total: 0, offset: 0, patches: [] })
+    const pack = await call(host, 'list_patches', { pack: first.id, type: 'chain' })
+    expect(pack).toMatchObject({ total: 0, offset: 0, patches: [] })
+    // Said, where the list alone would say the pack holds none.
+    expect(String(pack.note)).toContain('chains of the packs could not be fetched')
     expect(packChainsArrived()).toBe(false)
     expect((await call(host, 'list_patches', { type: 'chain', limit: 400 })).total).toBe(FACTORY_CHAINS.length)
     const { packs, factory } = await call(host, 'list_packs')
