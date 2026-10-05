@@ -46,8 +46,12 @@ export const QUIET_POLL_MS = 100
 export const RINGING_MS = 6000
 /** And after this nobody waits for quiet any more, ms. */
 export const GIVE_UP_MS = 30000
-/** When an audition's first readings are taken, ms after it began: the first report of a meter just watched is a few ms away. */
-export const FIRST_READINGS_MS = [25, 60] as const
+/**
+ * When an audition's first readings are taken, ms after it began. The first
+ * report of a meter just watched is a few ms away; the later ones are for an
+ * audio thread that was slow to send it.
+ */
+export const FIRST_READINGS_MS = [25, 60, 150, 400] as const
 /** Closer than this two readings of the gain are the same, dB. */
 const SAME_DB = 0.1
 
