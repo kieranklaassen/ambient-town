@@ -1062,6 +1062,13 @@ export interface BounceOptions {
   createContext?: OfflineContextFactory
   /** How the Master's limiter is run over the finished render when its Auto gain is on. Default: live-mix's `limitRendered`. */
   limit?: RenderLimit
+  /**
+   * The highest ceiling that limiter works to, dB: a render that will be an
+   * MP3 passes the one a lossy file keeps under, since encoding lifts peaks.
+   * A ceiling already lower stays. Only the limiter run over the finished
+   * render takes it; one left in the mix (Auto gain off) keeps its own.
+   */
+  ceilingDb?: number
   /** How a note is sent at its time in the render. Default: `holdRender`. */
   hold?: RenderHold
   /** Told how far the render is, every `BOUNCE_PROGRESS_MS` while it runs and once when it is done. */
@@ -1169,6 +1176,15 @@ export type RenderLimit = (
  * With anything after it on the master the limiter stays where it is: what
  * follows has to hear what the limiter puts out.
  */
+/** A limiter's values with its ceiling no higher than `ceilingDb`; as they are when none is given. */
+function heldTo(
+  params: Readonly<Record<string, number>>,
+  ceilingDb: number | undefined,
+): Readonly<Record<string, number>> {
+  if (ceilingDb === undefined) return params
+  return { ...params, ceiling: Math.min(params.ceiling ?? ceilingDb, ceilingDb) }
+}
+
 export function wholeFileLimiter(effects: readonly DeviceState[]): DeviceState | null {
   const last = effects[effects.length - 1]
   if (!last || last.id !== MASTER_LIMITER) return null
@@ -1327,7 +1343,8 @@ export async function renderBounce(
     if (failure) throw failure
     // The whole render, its lead-in and its tail too: the limiter hears what the mix would have fed it.
     const autoGainDb = limiter
-      ? (await (options.limit ?? limitRendered)(rendered.audio, limiter.params)).autoGainDb
+      ? (await (options.limit ?? limitRendered)(rendered.audio, heldTo(limiter.params, options.ceilingDb)))
+          .autoGainDb
       : null
     // The render's own copy, read by nothing else: cut where it lies.
     const audio = loop

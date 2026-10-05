@@ -380,8 +380,8 @@ export default function ExportPanel({
               value === 'wav'
                 ? 'The render as it is: every sample, at the rate the engine runs. The file to keep, to master from and to upload.'
                 : value === 'mp3'
-                  ? 'A small file to pass on, about a tenth of the WAV, at the highest quality an MP3 has. It cannot start and stop on the sample, so a loop that must close exactly is a WAV.'
-                  : 'The WAV and the MP3 from one render, so they are the same sound, saved side by side under one name.',
+                  ? 'A small file to pass on, about a tenth of the WAV, at the highest quality an MP3 has. It cannot start and stop on the sample, so a loop that must close exactly is a WAV. Where the limiter’s Auto gain sets the level, peaks are held at -1 dB: encoding lifts them.'
+                  : 'The WAV and the MP3 from one render, so they are the same sound, saved side by side under one name. Where the limiter’s Auto gain sets the level, both are held at -1 dB for the MP3’s sake.',
             )}
           >
             {label}

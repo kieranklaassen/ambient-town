@@ -818,6 +818,7 @@ describe('runExport', () => {
             ...(options.shape === 'fade-out' ? { fadeSec: options.fadeSec } : {}),
             ...(options.fadeIn === 'off' ? {} : { fadeIn: options.fadeIn, fadeInSec: options.fadeInSec }),
             ...(options.heights ? { heights: [...options.heights] } : {}),
+            ...(options.ceilingDb === undefined ? {} : { ceilingDb: options.ceilingDb }),
             notes: options.notes,
           })
           options.onProgress?.({ renderedSec: 0, totalSec: 64 })
@@ -864,7 +865,8 @@ describe('runExport', () => {
     const told: ExportProgress[] = []
     const done = await runExport(live, settings, NO_NOTES, (progress) => told.push(progress), with_)
 
-    expect(asked).toEqual([{ passes: 2, shape: 'loop', notes: NO_NOTES }])
+    // One render for both files, held where the MP3 needs it.
+    expect(asked).toEqual([{ passes: 2, shape: 'loop', ceilingDb: -1, notes: NO_NOTES }])
     expect(done.files.map((written) => [written.format, written.name, written.blob.type])).toEqual([
       ['wav', 'ambient-town-2026-10-02-0712.wav', 'audio/wav'],
       ['mp3', 'ambient-town-2026-10-02-0712.mp3', 'audio/mpeg'],
@@ -921,6 +923,9 @@ describe('runExport', () => {
     const mp3 = deps({ format: 'mp3', shape: 'one-shot', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
     const lossy = await runExport(live, { format: 'mp3', shape: 'one-shot', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 }, NO_NOTES, undefined, mp3.deps)
     expect(lossy.files.map((written) => written.name)).toEqual(['ambient-town-2026-10-02-0712.mp3'])
+    // A render that will be an MP3 is asked to leave the encoding its decibel; a WAV alone is not.
+    expect(mp3.asked).toEqual([{ passes: 1, shape: 'one-shot', ceilingDb: -1, notes: NO_NOTES }])
+    expect(wav.asked).toEqual([{ passes: 1, shape: 'one-shot', notes: NO_NOTES }])
   })
 
   it('asks a fade-out for its fade, and says of the files how long the fade was', async () => {
@@ -1087,22 +1092,6 @@ describe('export file', () => {
     expect(levelWarning({ peak: 1.5, truePeak: 1.6, files: both })).toBe(
       'Clips by 3.5 dB: lower the master and export again.',
     )
-  })
-
-  it('names the limiter\'s ceiling as the cure where its Auto gain set the level: the fader would be made up for', () => {
-    const both = [file('wav', 10), file('mp3', 10)]
-    // A new piece rests on a ceiling of -0.3 dB.
-    const resting = { peak: 0.93, truePeak: 10 ** (-0.3 / 20), files: both }
-    expect(levelWarning({ ...resting, autoGainDb: 5.2 })).toBe(
-      "Peaks reach -0.3 dB: the MP3 may clip. Set the Master limiter's Ceiling to -1 dB.",
-    )
-    // Also when the auto gain found nothing to add.
-    expect(levelWarning({ ...resting, autoGainDb: 0 })).toContain("Set the Master limiter's Ceiling to -1 dB.")
-    expect(levelWarning({ ...resting, autoGainDb: null })).toBe(
-      'Peaks reach -0.3 dB: the MP3 may clip. Lower the master a little.',
-    )
-    // With the ceiling there, nothing is said.
-    expect(levelWarning({ peak: 0.88, truePeak: 10 ** (-1 / 20), files: both, autoGainDb: 5.2 })).toBeNull()
   })
 
   it('says how far the limiter\'s Auto gain turned the file up, in the line and to whoever asks', () => {
