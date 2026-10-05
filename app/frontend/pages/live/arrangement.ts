@@ -1096,6 +1096,12 @@ export class Arrangement {
    * pass it holds up: what is let go of stays where it was put.
    */
   private readonly held = new Set<string>()
+  /**
+   * The open gesture is a figure being typed into a field, with the steps
+   * there were to undo before its first key; null when no figure is. A drag
+   * begun meanwhile takes the gesture over, and the figure is no longer its.
+   */
+  private typing: { before: readonly number[] } | null = null
   /** The step `undoSince` took back for good, by its number: redo does not bring it back. */
   private takenBack: number | null = null
   /**
@@ -1391,12 +1397,14 @@ export class Arrangement {
     this.document.endGesture()
     this.gestureCount += 1
     this.gesture = `paint-${this.gestureCount}`
+    this.typing = null
     this.held.clear()
     this.lengthBase = null
   }
 
   endGesture(): void {
     this.gesture = null
+    this.typing = null
     this.lengthBase = null
     this.document.endGesture()
     // The loop came round while the pointer was down: the strokes age now.
@@ -1418,15 +1426,56 @@ export class Arrangement {
    */
   private suspendGesture(): ReadonlySet<string> | null {
     const held = this.gesture ? new Set(this.held) : null
+    const typing = this.typing
     this.endGesture()
+    // A figure being typed is still being typed when the gesture opens again.
+    this.typing = held ? typing : null
     return held
   }
 
   /** Opens again what `suspendGesture` closed, still holding the strokes it held. */
   private resumeGesture(held: ReadonlySet<string> | null): void {
     if (!held) return
+    const typing = this.typing
     this.beginGesture()
+    this.typing = typing
     for (const id of held) this.held.add(id)
+  }
+
+  /**
+   * A figure is being typed into a field: every commit from its first key
+   * until `endTyping` undoes in one go, as a drag does, however many keys it
+   * takes. Called at every key; only the first opens the gesture. Under a
+   * gesture that is open already (a drag on the field) the figure is part of
+   * that one.
+   */
+  beginTyping(): void {
+    if (this.gesture) return
+    const before = this.undoSteps
+    this.beginGesture()
+    this.typing = { before }
+  }
+
+  /**
+   * The field was left, or its figure taken with Return: the one step is
+   * closed. With `kept` false (Escape) what was typed is taken back as if it
+   * had not been, and leaves no step. Nothing when no figure is being typed,
+   * or a drag has taken the gesture over since.
+   *
+   * On a remote the step is the main station's to take back, which it does
+   * while that step is still its last (`retract`): never by a plain undo
+   * there, which would take back whatever that station did last. So what was
+   * typed stays for now, and the steps there were before its first key are
+   * handed back for whoever sends the main station that word. Null otherwise.
+   */
+  endTyping(kept = true): readonly number[] | null {
+    const typing = this.typing
+    if (!typing) return null
+    this.endGesture()
+    if (kept) return null
+    if (this.main) return typing.before
+    this.undoSince(typing.before)
+    return null
   }
 
   /** A sound finished decoding: the document learns its length and strokes waiting on it take it. */
@@ -2189,6 +2238,7 @@ export class Arrangement {
   /** What this arrangement keeps beside its document, as it is with a piece just put here. */
   private forget(): void {
     this.gesture = null
+    this.typing = null
     this.controlTurn = null
     this.touched.clear()
     this.held.clear()

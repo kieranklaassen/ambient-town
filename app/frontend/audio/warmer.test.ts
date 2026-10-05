@@ -128,6 +128,82 @@ describe('Warmer', () => {
     expect(second.run).toHaveBeenCalledTimes(1)
   })
 
+  it('puts an older ask that is asked for again ahead of what was predicted since and behind the newer ask, and starts nothing for what it does not know', async () => {
+    const warmer = new Warmer({ lanes: 1 })
+    const running = work()
+    const first = work()
+    const newer = work()
+    const guess = work()
+    void warmer.ask('running', 'now', running.run)
+    void warmer.ask('first', 'now', first.run)
+    // A newer ask: the first is still likely, behind it. Then a prediction, newer than both.
+    void warmer.ask('newer', 'now', newer.run)
+    void warmer.ask('guess', 'near', guess.run)
+    expect(warmer.urgencyOf('first')).toBe('near')
+    // Asked for again: it is an ask once more, where it stood among the asks.
+    expect(warmer.raise('first', 'now')).toBe(true)
+    expect(warmer.urgencyOf('first')).toBe('now')
+    // Asked for yet again, as whoever loads a piece does each time one of its sounds lands: nothing moves.
+    expect(warmer.raise('first', 'now')).toBe(true)
+    const order: string[] = []
+    for (const [name, entry] of [['first', first], ['newer', newer], ['guess', guess]] as const) {
+      entry.run.mockImplementationOnce(() => {
+        order.push(name)
+        return Promise.resolve('done')
+      })
+    }
+    running.finish('done')
+    for (let turn = 0; turn < 4; turn += 1) await tick()
+    expect(order).toEqual(['newer', 'first', 'guess'])
+    // Nothing is on its way under this name any more: there is nothing to raise, and nothing is made.
+    expect(warmer.raise('first', 'now')).toBe(false)
+    expect(warmer.size).toBe(0)
+  })
+
+  it('makes a prediction that is asked for in earnest the newest ask, once, however often it is asked for after that', async () => {
+    const warmer = new Warmer({ lanes: 1 })
+    const running = work()
+    const guess = work()
+    const asked = work()
+    void warmer.ask('running', 'now', running.run)
+    void warmer.ask('guess', 'near', guess.run)
+    void warmer.ask('asked', 'now', asked.run)
+    // The prediction is asked for: wanted more than it ever was, it is the newest ask.
+    warmer.raise('guess', 'now')
+    // Something else is asked for after it, and then it is asked for again: it stays behind the newer one.
+    const newest = work()
+    void warmer.ask('newest', 'now', newest.run)
+    warmer.raise('guess', 'now')
+    const order: string[] = []
+    for (const [name, entry] of [['guess', guess], ['asked', asked], ['newest', newest]] as const) {
+      entry.run.mockImplementationOnce(() => {
+        order.push(name)
+        return Promise.resolve('done')
+      })
+    }
+    running.finish('done')
+    for (let turn = 0; turn < 4; turn += 1) await tick()
+    expect(order).toEqual(['newest', 'guess', 'asked'])
+  })
+
+  it('makes a prediction that fell back to background work the newest prediction when it is predicted again', async () => {
+    const warmer = new Warmer({ lanes: 1, maxNear: 2 })
+    const running = work()
+    void warmer.ask('running', 'now', running.run)
+    const guesses = [work(), work(), work()]
+    guesses.forEach((entry, index) => void warmer.ask(`guess-${index}`, 'near', entry.run))
+    expect(warmer.urgencyOf('guess-0')).toBe('idle')
+    // The pointer comes back to the first.
+    warmer.raise('guess-0', 'near')
+    expect(warmer.urgencyOf('guess-0')).toBe('near')
+    // No less wanted for a lesser raise.
+    warmer.raise('guess-0', 'idle')
+    expect(warmer.urgencyOf('guess-0')).toBe('near')
+    running.finish('done')
+    await tick()
+    expect(guesses.map((entry) => entry.run.mock.calls.length)).toEqual([1, 0, 0])
+  })
+
   it('prepares the newest prediction first, and lets only so many wait as predictions', async () => {
     const warmer = new Warmer({ lanes: 1, maxNear: 2 })
     const running = work()

@@ -3025,6 +3025,28 @@
   block-size: 20px;
 }
 
+/*
+  A note at the end of a row's cells that takes only the room the row has
+  left: it starts from no width, so it never sends a cell onto the next row,
+  and grows to its words. Where the room is less than its words they go onto
+  a line of their own inside it, out of sight, so it is read whole or not at
+  all. The empty first child is what lets them go there.
+*/
+.al-wrapbar > .al-wrapbar__spare {
+  display: flex;
+  flex: 9999 1 0;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  min-inline-size: 0;
+  max-inline-size: max-content;
+  overflow: hidden;
+}
+
+.al-wrapbar__spare > * {
+  box-sizing: border-box;
+  block-size: 20px;
+}
+
 /* What room a row has left, between its cells: the bar's ground shows there. */
 .al-toolbar__space {
   flex: 1 1 0;

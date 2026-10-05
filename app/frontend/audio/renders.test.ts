@@ -114,6 +114,46 @@ describe('Renders', () => {
     expect(await store.entries()).toEqual([])
   })
 
+  it('raises a render that waits or is under way, and renders nothing to do so: not a job with no name, not one that has landed', async () => {
+    const { renders, run } = setup(new MemoryRenderStore(), 48000, true, 1)
+    const started: string[] = []
+    const finish: Array<() => void> = []
+    run.mockImplementation(
+      (made: RenderJob, rate: number) =>
+        new Promise<PlanarAudio>((resolve) => {
+          started.push(made.kind === 'sound' ? `${made.soundId} ${made.transpose ?? 0}` : made.kind)
+          finish.push(() => resolve({ sampleRate: rate, channels: [new Float32Array(8)] }))
+        }),
+    )
+    const unnamed: RenderJob = {
+      kind: 'preset',
+      patch: PRESETS[0],
+      sample: { key: null, audio: { sampleRate: 48000, channels: [new Float32Array(4)] } },
+    }
+    const busy = renders.audio(job(pad.id), 'now')
+    const waiting = renders.audio(unnamed, 'now')
+    // A newer ask and a prediction put it behind them. Asked for again, twice, it is ahead of the prediction.
+    const newer = renders.audio(job(bell.id), 'now')
+    const guess = renders.audio({ ...job(pad.id), transpose: 1 }, 'near')
+    renders.raise(unnamed, 'now')
+    renders.raise(unnamed, 'now')
+    for (let turn = 0; turn < 4; turn += 1) {
+      await tick()
+      await tick()
+      finish[turn]()
+      // Landed, or about to: raising it makes nothing.
+      renders.raise(unnamed, 'now')
+    }
+    await Promise.all([busy, waiting, newer, guess])
+    // Rendered once for all its asks, after the newer ask and before the prediction.
+    expect(started).toEqual([`${pad.id} 0`, `${bell.id} 0`, 'preset', `${pad.id} 1`])
+    // A job nobody asked for is not rendered by being raised.
+    renders.raise(job(bell.id), 'now')
+    renders.raise({ ...unnamed }, 'now')
+    await tick()
+    expect(run).toHaveBeenCalledTimes(4)
+  })
+
   it('keeps a job for later without rendering what is already kept', async () => {
     const { renders, run } = setup()
     await renders.keep(job(pad.id), 'idle')
@@ -206,6 +246,23 @@ describe('Renders', () => {
     const newer = renders.audio({ ...job(pad.id), transpose: 1 }, 'now')
     const guess = renders.audio({ ...job(pad.id), transpose: 2 }, 'near')
     expect(renders.warmer.urgencyOf(`render:${renderJobKey(job(bell.id))!}`)).toBe('idle')
+    expect((await waiting).channels[0]).toHaveLength(8)
+    await Promise.all([busy, newer, guess])
+    expect(run).toHaveBeenCalledTimes(4)
+  })
+
+  it('renders on the page’s own thread what was raised to an ask, though newer work ordered it back among the background', async () => {
+    const { renders, run } = setup(new MemoryRenderStore(), 48000, false, 1, 1)
+    const busy = renders.audio(job(pad.id), 'now')
+    // Background work that is wanted in earnest before its turn, by a raise and not by a second ask.
+    const wanted = job(bell.id)
+    const waiting = renders.audio(wanted, 'idle')
+    renders.raise(wanted, 'now')
+    expect(renders.warmer.urgencyOf(`render:${renderJobKey(wanted)!}`)).toBe('now')
+    // A newer ask and a prediction order it back to the background: it is still waited for.
+    const newer = renders.audio({ ...job(pad.id), transpose: 1 }, 'now')
+    const guess = renders.audio({ ...job(pad.id), transpose: 2 }, 'near')
+    expect(renders.warmer.urgencyOf(`render:${renderJobKey(wanted)!}`)).toBe('idle')
     expect((await waiting).channels[0]).toHaveLength(8)
     await Promise.all([busy, newer, guess])
     expect(run).toHaveBeenCalledTimes(4)
@@ -379,6 +436,38 @@ describe('Renders', () => {
     expect(renders.warmer.urgencyOf('read:1')).toBe('now')
     expect(await guess).toBe(await asked)
     expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('raises a read under way, and starts none for audio that is not being read', async () => {
+    const { renders, read } = setup(new MemoryRenderStore(), 48000, true, 1)
+    const hold: Array<() => void> = []
+    read.mockImplementation(
+      (audio: PlanarAudio) =>
+        new Promise<SoundLook>((resolve) => {
+          hold.push(() => resolve({ peaks: null, analysis: null, durationSec: audio.channels[0].length / audio.sampleRate }))
+        }),
+    )
+    const first = longAudio()
+    const second = longAudio()
+    const reading = renders.read(first, 'now')
+    const behind = renders.read(second, 'idle')
+    renders.raiseRead(second, 'near')
+    expect(renders.warmer.size).toBe(2)
+    // Audio nobody is reading: nothing is started for it.
+    renders.raiseRead(longAudio(), 'now')
+    expect(renders.warmer.size).toBe(2)
+    await tick()
+    hold[0]()
+    await reading
+    await tick()
+    await tick()
+    hold[1]()
+    await behind
+    // Read and done with: a raise after that reads nothing again.
+    renders.raiseRead(second, 'now')
+    await tick()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(renders.warmer.size).toBe(0)
   })
 
   it('leaves audio to be read where it is taken in when a worker would spare the page nothing', async () => {

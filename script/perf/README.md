@@ -19,6 +19,7 @@ node script/perf/profile.mjs         # the main thread's script time by function
 | `load.mjs` | The page opened from nothing several times, and what it holds in memory over one long visit. Prints one JSON object. |
 | `profile.mjs` | Where the main thread's script time goes, function by function. Prints text. |
 | `samples.mjs` | The Samples list with every pack in it: the wheel down it, to its end and back, and a search typed with every row drawn. Prints one JSON object. |
+| `ask-again.mjs` | A sound asked for a second time while the render lanes are taken: how long until it is there, and how many sounds were there before it. Prints one JSON object. |
 | `bare-frames.mjs` | A check, not a figure: no frame zoomed in is left without its ruler marks or a stroke undrawn. |
 | `zoom-place.mjs` | A check: a zoom keeps the place it is made at. |
 | `gestures.mjs` | The gestures: what `modes.mjs` watches and `profile.mjs` can do while it profiles. |
@@ -27,7 +28,7 @@ node script/perf/profile.mjs         # the main thread's script time by function
 | `rig.mjs` | Serves the build and opens it in the browser. |
 | `piece.mjs` | The piece. |
 
-The first seven are run. The others are what those are made of, and read nothing from the environment but what `rig.mjs` does.
+The first eight are run. The others are what those are made of, and read nothing from the environment but what `rig.mjs` does.
 
 ## What they are told
 
@@ -203,6 +204,18 @@ Not a figure but a check on what the speed work leaves out: zoomed in, only the 
 ```sh
 PERF_DIST=<build> node script/perf/bare-frames.mjs
 ```
+
+## What ask-again.mjs reads
+
+A row of the Samples list pressed a second time because its sound has not come. Three sounds of the packs are asked for and take the three render lanes (a machine of four cores); a fourth is asked for and waits; a fifth is asked for, which makes the fourth a prediction (`warmer.ts`: what was asked for before is no longer what is waited for); the pointer goes down six rows of the list, each a newer prediction than the fourth. Then the fourth is asked for again. `there_ms_after_it_was_asked_again` is the figure, and `sounds_there_before_it` says what went ahead: three had the lanes, so four or so is the fewest.
+
+```sh
+PERF_DIST=<build> node script/perf/ask-again.mjs
+```
+
+The asks are the agent's `audition_sound`, which waits for its sound as a press of the row does; the predictions are the pointer's own. Every run is a new browser, so nothing is kept from an earlier one and every sound is rendered. The three renders that hold the lanes take about a second on this machine and the second ask comes some 300 ms in; on a machine where they are over before that, `there_before_it_was_asked_again` is true and the run is no figure.
+
+The loader remembered how badly it had asked for a sound and raised nothing for an ask no more urgent than that, so a sound asked for again stayed the prediction a newer ask had made it, behind every newer one: 3.0 to 3.3 s and twelve sounds ahead of it over five runs, where it is 0.9 to 1.2 s and four once the second ask raises it. Raised, it is an ask again where it stood among the asks: ahead of everything predicted since, behind an ask made after it. The page asks for every sound of a piece again as each one lands, and that must not go ahead of a row pressed since.
 
 ## zoom-place.mjs
 

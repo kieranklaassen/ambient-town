@@ -318,10 +318,11 @@ export class SampleLoader {
       // gone since (the page was switched off and on again): this ask is not that load's.
       const elsewhere = under.url !== url || under.engine !== engine
       if (asked && !elsewhere) under.asked = true
-      if (moreUrgent(urgency, under.urgency) !== under.urgency) {
-        under.urgency = urgency
-        under.raise(urgency)
-      }
+      if (moreUrgent(urgency, under.urgency) !== under.urgency) under.urgency = urgency
+      // Wanted this badly, though it may have been before: a newer ask has made its work a prediction
+      // since, or a newer prediction has made it background work (warmer.ts), and it would wait behind
+      // those. Raising puts it back and starts nothing, however often a sound is asked for.
+      under.raise(urgency)
       if (asked) under.hurry?.()
       if (elsewhere) {
         // What comes of the address it had says nothing of this one. Once that has ended the
@@ -412,7 +413,7 @@ export class SampleLoader {
     let audio: PlanarAudio | null = null
     let encoded: ArrayBuffer | null = null
     const raiseRender = (urgency: Urgency) => {
-      if (job) void renders.audio(job, urgency).catch(() => {})
+      if (job) renders.raise(job, urgency)
     }
     if (job) {
       entry.raise = raiseRender
@@ -428,7 +429,7 @@ export class SampleLoader {
     } else {
       const key = `fetch:${sampleId}:${url}`
       const fetching = () => this.host.fetch(url)
-      entry.raise = (urgency) => void renders.warmer.ask(key, urgency, fetching).catch(() => {})
+      entry.raise = (urgency) => void renders.warmer.raise(key, urgency)
       encoded = await renders.warmer.ask(key, entry.urgency, fetching)
     }
 
@@ -442,7 +443,7 @@ export class SampleLoader {
     // to a moment the page has to spare, unless somebody asks for it
     // meanwhile.
     const read: SoundReader = (heard) => {
-      entry.raise = (urgency) => void renders.read(heard, urgency)
+      entry.raise = (urgency) => renders.raiseRead(heard, urgency)
       return renders.read(heard, entry.asked ? 'now' : entry.urgency)
     }
     if (!entry.asked) {

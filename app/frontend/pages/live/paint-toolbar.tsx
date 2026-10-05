@@ -1,6 +1,8 @@
 import {
+  useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -78,6 +80,12 @@ interface PaintToolbarProps {
   onChanceSelected: (chance: number) => void;
   /** The selected stroke's own level, in dB. */
   onLevelSelected: (gainDb: number) => void;
+  /**
+   * What undo is told of a figure typed into a field of the selected stroke:
+   * everything from its first key until the field is left is one step, and
+   * none at all when Escape gives it up. Left out, every key is a step.
+   */
+  typing?: TypedStep;
   /** Switches to the automate tool with the stroke still selected. */
   onAutomateSelected: () => void;
   /** How much a stroke's height on the field does to its sound, 0..1. */
@@ -199,11 +207,57 @@ function useTypedDraft(
   return [draft, setDraft];
 }
 
+/** What undo is told of a figure being typed: `begin` at every key, `end` when the field is left (kept) or Escape gives the figure up (not kept). */
+export interface TypedStep {
+  begin: () => void;
+  end: (kept: boolean) => void;
+}
+
+/** What a field of the selected stroke adds to its info text about typing in it. */
+const TYPED_STEP_INFO =
+  "A typed value is one undo step, and Esc while typing puts back what was there.";
+
+/**
+ * One edit of a typed field is one undo step: `key` is told the field before
+ * each value it hands on, and the rest goes on the field. A value handed on
+ * while the field has no focus is a drag's, which is a step by itself. A field
+ * taken off the page while it is typed in (its stroke let go of) hears no
+ * blur, so its step is closed as it goes.
+ */
+function useTypedStep(typing: TypedStep | undefined) {
+  const told = useRef(typing);
+  told.current = typing;
+  const open = useRef(false);
+  useEffect(
+    () => () => {
+      if (open.current) told.current?.end(true);
+      open.current = false;
+    },
+    [],
+  );
+  const end = (kept: boolean) => {
+    if (open.current) typing?.end(kept);
+    open.current = false;
+  };
+  return {
+    key: (field: HTMLInputElement) => {
+      if (!typing || field.ownerDocument.activeElement !== field) return;
+      open.current = true;
+      typing.begin();
+    },
+    onBlur: () => end(true),
+    onKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "Escape" && !event.nativeEvent.isComposing) end(false);
+    },
+  };
+}
+
 interface FadeFieldProps {
   label: string;
   valueSec: number;
   maxSec: number;
   onChange: (sec: number) => void;
+  typing?: TypedStep;
   testId: string;
   /** What the fade does, for the info view. */
   info: string;
@@ -215,6 +269,7 @@ function FadeField({
   valueSec,
   maxSec,
   onChange,
+  typing,
   testId,
   info,
 }: FadeFieldProps) {
@@ -222,6 +277,7 @@ function FadeField({
   const [draft, setDraft] = useTypedDraft(valueSec, (sec) =>
     Math.min(Math.max(sec, 0), maxSec),
   );
+  const typed = useTypedStep(typing);
   return (
     <label
       className="flex shrink-0 items-center border-r border-al-border pl-1 text-al-muted"
@@ -232,6 +288,7 @@ function FadeField({
           info,
           `The arrow keys step by ${FADE_STEP_SEC} s.`,
           NUMBER_DRAG_INFO,
+          TYPED_STEP_INFO,
         ),
       )}
     >
@@ -252,9 +309,15 @@ function FadeField({
           setDraft(
             kept === sec || !Number.isFinite(sec) ? event.target.value : null,
           );
-          if (Number.isFinite(kept)) onChange(kept);
+          if (!Number.isFinite(kept)) return;
+          typed.key(event.target);
+          onChange(kept);
         }}
-        onBlur={() => setDraft(null)}
+        onBlur={() => {
+          setDraft(null);
+          typed.onBlur();
+        }}
+        onKeyDown={typed.onKeyDown}
         // No spinner: it would take half the cell. The arrow keys still step.
         className="al-field w-9 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
         data-testid={testId}
@@ -271,14 +334,16 @@ const LEVEL_DRAG_STEP_DB = 0.5;
 interface LevelFieldProps {
   gainDb: number;
   onChange: (gainDb: number) => void;
+  typing?: TypedStep;
 }
 
 /** The selected stroke's own level in dB: what the line across it is dragged to. */
-function LevelField({ gainDb, onChange }: LevelFieldProps) {
+function LevelField({ gainDb, onChange, typing }: LevelFieldProps) {
   // What is being typed, so "-" on the way to "-6" is not rewritten under the caret.
   const [draft, setDraft] = useTypedDraft(gainDb, (db) =>
     Math.min(Math.max(db, STROKE_GAIN_MIN_DB), STROKE_GAIN_MAX_DB),
   );
+  const typed = useTypedStep(typing);
   return (
     <label
       className="flex shrink-0 items-center border-r border-al-border pl-1 text-al-muted"
@@ -289,6 +354,7 @@ function LevelField({ gainDb, onChange }: LevelFieldProps) {
           `The selected stroke's own level in dB, from ${STROKE_GAIN_MIN_DB} to +${STROKE_GAIN_MAX_DB}: the line across it. At 0 it plays as its size and its place on the field make it. The mixer sets the level of the whole sound.`,
           `The arrow keys step by ${LEVEL_STEP_DB} dB.`,
           NUMBER_DRAG_INFO,
+          TYPED_STEP_INFO,
         ),
       )}
     >
@@ -309,9 +375,15 @@ function LevelField({ gainDb, onChange }: LevelFieldProps) {
           setDraft(
             kept === db || !Number.isFinite(db) ? event.target.value : null,
           );
-          if (Number.isFinite(kept)) onChange(kept);
+          if (!Number.isFinite(kept)) return;
+          typed.key(event.target);
+          onChange(kept);
         }}
-        onBlur={() => setDraft(null)}
+        onBlur={() => {
+          setDraft(null);
+          typed.onBlur();
+        }}
+        onKeyDown={typed.onKeyDown}
         className="al-field w-10 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
         data-testid="level-field"
       />
@@ -761,6 +833,7 @@ export default function PaintToolbar({
   onFadeOutSelected,
   onChanceSelected,
   onLevelSelected,
+  typing,
   onAutomateSelected,
   depth,
   onDepthChange,
@@ -980,67 +1053,93 @@ export default function PaintToolbar({
     proposedOnField > 0
       ? undefined
       : "Held: every proposed stroke starts past the end of the piece. Make the piece longer to keep them, or drop them.";
+  const proposedTitle =
+    proposedPastEnd > 0
+      ? `Strokes an agent has proposed. ${proposedPastEnd === 1 ? "1 starts" : `${proposedPastEnd} start`} past the end of the piece, and ${proposedPastEnd === 1 ? "is" : "are"} not on the field until the piece is longer.`
+      : "Strokes an agent has proposed: the ghosts on the field. They do not sound and are not saved. Paint over one to keep it, erase it to drop it.";
+  const proposedInfo = infoProps(
+    "Proposed strokes",
+    infoText(
+      "How many strokes an agent has proposed and you have not answered: the ghosts on the field. They do not sound and are not saved. Paint over one to keep it, erase it to drop it.",
+      pastEndInfo,
+    ),
+  );
   const proposalCells = proposed > 0 && (
-    <div className="flex shrink-0" data-testid="proposals-bar">
-      <span
-        className="flex items-center border-r border-al-border px-1.5 whitespace-nowrap text-al-accent"
-        title={
-          proposedPastEnd > 0
-            ? `Strokes an agent has proposed. ${proposedPastEnd === 1 ? "1 starts" : `${proposedPastEnd} start`} past the end of the piece, and ${proposedPastEnd === 1 ? "is" : "are"} not on the field until the piece is longer.`
-            : "Strokes an agent has proposed: the ghosts on the field. They do not sound and are not saved. Paint over one to keep it, erase it to drop it."
-        }
-        role="status"
-        data-testid="proposals-count"
-        data-past-end={proposedPastEnd}
-        {...infoProps(
-          "Proposed strokes",
-          infoText(
-            "How many strokes an agent has proposed and you have not answered: the ghosts on the field. They do not sound and are not saved. Paint over one to keep it, erase it to drop it.",
-            pastEndInfo,
-          ),
-        )}
-      >
-        {proposedLabel(proposed, proposedPastEnd)}
-      </span>
-      <button
-        type="button"
-        onClick={onKeepProposed}
-        disabled={keepHeld !== undefined}
-        title={
-          keepHeld ??
-          (proposedPastEnd > 0
-            ? "Keep every proposed stroke on the field: they become strokes, in one undo step"
-            : "Keep every proposed stroke: they become strokes, in one undo step")
-        }
-        className="al-cell w-[52px]"
-        data-testid="proposals-keep"
-        {...infoProps(
-          "Keep all",
-          infoText(
-            "Keeps every proposed stroke: each ghost becomes a stroke like any other, and from then on it sounds and is saved. All of them are one undo step.",
+    <>
+      <div className="flex shrink-0" data-testid="proposals-bar">
+        <span
+          className="flex items-center border-r border-al-border px-1.5 whitespace-nowrap text-al-accent"
+          title={proposedTitle}
+          role="status"
+          data-testid="proposals-count"
+          data-past-end={proposedPastEnd}
+          {...proposedInfo}
+        >
+          {proposedLabel(proposed)}
+          {/* The cell is as wide as the count alone; how many wait past the end is said beside the row's cells where there is room, and read out here either way. */}
+          {proposedPastEnd > 0 && (
+            <span className="sr-only">
+              {proposedLabel(proposed, proposedPastEnd).slice(
+                proposedLabel(proposed).length,
+              )}
+            </span>
+          )}
+        </span>
+        <button
+          type="button"
+          onClick={onKeepProposed}
+          disabled={keepHeld !== undefined}
+          title={
             keepHeld ??
-              (proposedPastEnd > 0
-                ? "One that starts past the end of the piece is not kept: it goes on waiting."
-                : undefined),
-          ),
-        )}
-      >
-        Keep all
-      </button>
-      <button
-        type="button"
-        onClick={onDropProposed}
-        title="Drop every proposed stroke"
-        className="al-cell w-[52px]"
-        data-testid="proposals-drop"
-        {...infoProps(
-          "Drop all",
-          "Drops every proposed stroke: the ghosts leave the field. Nothing was painted, so there is nothing to undo, and the agent can read that they were dropped.",
-        )}
-      >
-        Drop all
-      </button>
-    </div>
+            (proposedPastEnd > 0
+              ? "Keep every proposed stroke on the field: they become strokes, in one undo step"
+              : "Keep every proposed stroke: they become strokes, in one undo step")
+          }
+          className="al-cell w-[52px]"
+          data-testid="proposals-keep"
+          {...infoProps(
+            "Keep all",
+            infoText(
+              "Keeps every proposed stroke: each ghost becomes a stroke like any other, and from then on it sounds and is saved. All of them are one undo step.",
+              keepHeld ??
+                (proposedPastEnd > 0
+                  ? "One that starts past the end of the piece is not kept: it goes on waiting."
+                  : undefined),
+            ),
+          )}
+        >
+          Keep all
+        </button>
+        <button
+          type="button"
+          onClick={onDropProposed}
+          title="Drop every proposed stroke"
+          className="al-cell w-[52px]"
+          data-testid="proposals-drop"
+          {...infoProps(
+            "Drop all",
+            "Drops every proposed stroke: the ghosts leave the field. Nothing was painted, so there is nothing to undo, and the agent can read that they were dropped.",
+          )}
+        >
+          Drop all
+        </button>
+      </div>
+      {/* Whole where the row has the room for it, and not there where it has not: it never costs the bar a row. */}
+      {proposedPastEnd > 0 && (
+        <span
+          className="al-wrapbar__spare text-al-accent"
+          title={proposedTitle}
+          aria-hidden
+          data-testid="proposals-past-end"
+          {...proposedInfo}
+        >
+          <span />
+          <span className="flex items-center px-1.5 whitespace-nowrap">
+            {proposedPastEnd} past the end
+          </span>
+        </span>
+      )}
+    </>
   );
 
   const pieceCells = (
@@ -1111,6 +1210,7 @@ export default function PaintToolbar({
           valueSec={selected.fadeInSec}
           maxSec={selected.durationSec - selected.fadeOutSec}
           onChange={onFadeInSelected}
+          typing={typing}
           testId="fade-in-field"
           info="How long the selected stroke takes to rise from silence to its level, in seconds. The left knob on the stroke's top edge sets the same. The two fades together fit inside the stroke's length."
         />
@@ -1120,6 +1220,7 @@ export default function PaintToolbar({
           valueSec={selected.fadeOutSec}
           maxSec={selected.durationSec - selected.fadeInSec}
           onChange={onFadeOutSelected}
+          typing={typing}
           testId="fade-out-field"
           info="How long the selected stroke takes to fall to silence at its end, in seconds. The right knob on the stroke's top edge sets the same. It has the stroke's length less the fade in to grow into."
         />
@@ -1127,6 +1228,7 @@ export default function PaintToolbar({
           key={`level-${selected.id}`}
           gainDb={selected.gainDb}
           onChange={onLevelSelected}
+          typing={typing}
         />
         <ChanceField chance={selected.chance} onChange={onChanceSelected} />
         {/* In the one row the Automate tool is a few cells to the left: only a row of its own repeats it. */}
