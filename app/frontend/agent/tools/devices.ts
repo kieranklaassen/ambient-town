@@ -176,13 +176,16 @@ function withSavedPreset(host: AgentHost, effect: PatchDevice): PatchDevice {
   if (!own) return effect
   const { preset: _name, ...rest } = effect
   // A value from when the knob reached further stops where its range does today, as the knob does when the
-  // preset is clicked: it is not a value the caller gave, to be refused for.
-  const params = Object.fromEntries(
-    Object.entries(descriptor.params).map(([name, spec]) => [
-      name,
-      own.params[name] === undefined ? spec.default : clampParam(spec, own.params[name]),
-    ]),
-  )
+  // preset is clicked: it is not a value the caller gave, to be refused for. A hosted plug-in's knobs are
+  // its own to say and its descriptor names none: the preset goes on as it was saved, as a click puts it.
+  const params = descriptor.dynamicParams
+    ? { ...own.params }
+    : Object.fromEntries(
+        Object.entries(descriptor.params).map(([name, spec]) => [
+          name,
+          own.params[name] === undefined ? spec.default : clampParam(spec, own.params[name]),
+        ]),
+      )
   return { ...rest, params: { ...params, ...(effect.params ?? {}) } }
 }
 
