@@ -415,17 +415,22 @@ export class WatchedFolder {
 
   #watch() {
     this.#unwatch()
-    const folder = this.folder
-    if (folder === null) return
+    if (this.folder === null) return
+    this.#hear()
+    this.#poll = setInterval(() => void this.look(), this.pollMs)
+    this.#poll.unref?.()
+  }
+
+  /** Asks the system for word of changes in the folder, in place of what was asked before. */
+  #hear() {
+    this.#unhear()
     try {
-      this.#watcher = this.watch(folder, { recursive: true, persistent: false }, () => this.#lookIn(this.quietMs))
+      this.#watcher = this.watch(this.folder, { recursive: true, persistent: false }, () => this.#lookIn(this.quietMs))
       // A folder that went away, or a system that will not say: the reading every few seconds is left.
       this.#watcher.on?.('error', () => this.#unhear())
     } catch {
       this.#watcher = null
     }
-    this.#poll = setInterval(() => void this.look(), this.pollMs)
-    this.#poll.unref?.()
   }
 
   #unhear() {
@@ -505,6 +510,8 @@ export class WatchedFolder {
     }
     // Another folder was picked, or this one let go, while it was read.
     if (folder !== this.folder) return
+    // Back after it could not be read: the system's word was asked of a place that went, or could not be asked at all.
+    if (folder !== null && error === null && this.error !== null && this.#poll !== null) this.#hear()
 
     // A file written a moment ago may still be written: it is listed once it has been left alone.
     const now = this.now()

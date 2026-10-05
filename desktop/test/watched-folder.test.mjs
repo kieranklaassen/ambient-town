@@ -439,6 +439,63 @@ describe('a watched folder', () => {
     assert.deepEqual(names(watched.status()), ['Kitchen hum.m4a'])
   })
 
+  it('asks the system again for word of a folder that had gone and is back', async () => {
+    // The word that was asked for was about a place that went: it says nothing of the folder that is there now.
+    const asked = []
+    let heard
+    put(HUM, HUM)
+    make({
+      quietMs: 5,
+      watch: (place, _options, listener) => {
+        asked.push(place)
+        heard = listener
+        return Object.assign(new EventEmitter(), { close: () => asked.push('closed') })
+      },
+    })
+    answer = folder
+    await watched.choose()
+    assert.deepEqual(asked, [folder])
+    const away = join(home, 'Elsewhere')
+    renameSync(folder, away)
+    await watched.look()
+    renameSync(away, folder)
+    await watched.look()
+    assert.deepEqual(asked, [folder, 'closed', folder])
+    // And a look that finds it as it was asks for nothing more.
+    await watched.look()
+    assert.deepEqual(asked, [folder, 'closed', folder])
+    // What is heard from then on is read as before.
+    put(RAIN, RAIN)
+    heard('rename', RAIN)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.deepEqual(names(watched.status()), ['Kitchen hum.m4a', 'Rain on the roof.m4a'])
+  })
+
+  it('asks the system for word of a folder that was not there when the app opened, once it is', async () => {
+    put(HUM, HUM)
+    make()
+    answer = folder
+    await watched.choose()
+    watched.close()
+    const away = join(home, 'Elsewhere')
+    renameSync(folder, away)
+
+    const asked = []
+    make({
+      watch: (place) => {
+        asked.push(existsSync(place))
+        // As the system does for a place that is not there.
+        if (!existsSync(place)) throw Object.assign(new Error('ENOENT: no such file or directory, watch'), { code: 'ENOENT' })
+        return new EventEmitter()
+      },
+    })
+    await watched.start()
+    assert.match(watched.status().error, /^The folder is not there now/)
+    renameSync(away, folder)
+    await watched.look()
+    assert.deepEqual(asked, [false, true])
+  })
+
   it('lets the folder go, and writes nothing into it at any time', async () => {
     put(HUM, HUM)
     put('Field/pump.mp3')
