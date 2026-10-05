@@ -176,6 +176,15 @@ describe('who may ask', () => {
     }
   })
 
+  it('lets no page in for an address with a name before an @', async () => {
+    // A browser opening such an address lands on the host after the @, which is not the one its text begins with.
+    const bridge = await test.bridge({ origins: ['https://ambient.example@other.example/', 'http://localhost:pw@other.example'] })
+    for (const origin of ['https://other.example', 'http://other.example', 'https://ambient.example']) {
+      const preflight = await fetch(`${bridge.url}/page/hello`, { method: 'OPTIONS', headers: { Origin: origin } })
+      expect(preflight.status, origin).toBe(403)
+    }
+  })
+
   it('has nothing elsewhere', async () => {
     const bridge = await test.bridge()
     expect((await fetch(`${bridge.url}/`)).status).toBe(404)

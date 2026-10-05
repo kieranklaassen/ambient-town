@@ -58,12 +58,15 @@ export function originAllowed(origin, extra = []) {
  * An address of the app as a browser names the page on it: a scheme, a host and
  * a port. What a person copies from the address bar has a path or at least a
  * closing slash (`https://someone.github.io/ambient-live/`), and no page would
- * ever be let in under that. What is no address stays as it was given.
+ * ever be let in under that. What is no address stays as it was given, and so
+ * lets no page in.
  */
 function originOf(address) {
   try {
-    const { origin } = new URL(address)
-    return origin === 'null' ? address : origin
+    const { origin, username, password } = new URL(address)
+    // A name before an @ is not part of where a page is: `https://app.example@other.example/`
+    // is a page on other.example, which is not what its text says. It stays as given too.
+    return origin === 'null' || username || password ? address : origin
   } catch {
     return address
   }
