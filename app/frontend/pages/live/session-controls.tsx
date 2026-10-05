@@ -6,7 +6,7 @@ import type { SaveState } from './arrangement-storage'
 import HeaderPanel, { PanelNote } from './header-panel'
 import { keyLine, keysLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
-import { SESSION_NAME_LENGTH, ShareEnded, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
+import { SESSION_NAME_LENGTH, SessionConflict, ShareEnded, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
 import { silentSoundsLabel, type SilentSound } from './session-audio-files'
 import { SESSION_FILE_EXTENSION, sessionNameOfFile } from './session-file'
 import SharePanel, { peopleCount } from './share-panel'
@@ -813,11 +813,15 @@ function shareEndedLine({ by, name }: NonNullable<SavedSessions['ended']>, more 
  * What a save or an open that was refused says in the line under the top
  * bar: the refusal's sentence. Null where the refusal is the share of the
  * piece on the field having ended, which the saved sessions have seen to by
- * then: `ShareEndedNote` says in that line who no longer shares it.
+ * then: `ShareEndedNote` says in that line who no longer shares it. Null too
+ * where the piece on the field was saved from somewhere else meanwhile: the
+ * panel that opens asks which of the two stays, and a line beside it would
+ * still say so once that is answered.
  * `current` is the link as it stood when the press was made.
  */
 export function sessionFailure(error: unknown, current: SavedSessions['current']): string | null {
   if (error instanceof ShareEnded && current?.shared && error.id === current.id) return null
+  if (error instanceof SessionConflict && current !== null && error.theirs.id === current.id) return null
   return messageOf(error)
 }
 

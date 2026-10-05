@@ -2885,11 +2885,14 @@ describe('a newer save, in the Rails app', () => {
     expect(screen.getByTestId('session-save-panel').contains(screen.getByTestId('session-newer'))).toBe(true)
     expect(page.sessions.current).toMatchObject({ edited: true, revision: 0 })
     expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'desktop'])
+    // The panel is where it is asked: no line beside it says the same and stays once it is answered.
+    expect(screen.queryByTestId('session-error')).toBeNull()
 
     fireEvent.click(screen.getByTestId('session-newer-keep'))
     await waitFor(() => expect(page.sessions.current).toMatchObject({ edited: false, revision: 2 }))
     expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'browser'])
     expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(screen.queryByTestId('session-error')).toBeNull()
   })
 })
 

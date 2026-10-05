@@ -837,7 +837,7 @@ describe('a share that ended, with the piece on the field', () => {
     expect(page.arrangement.strokes.map((each) => each.id)).toEqual(['a', 'mine'])
     expect(page.sessions.current).toBeNull()
     // Save is open, to keep it under the name it had.
-    const form = screen.getByTestId('save-session-form')
+    const form = await screen.findByTestId('save-session-form')
     expect(screen.getByTestId<HTMLInputElement>('save-session-name').value).toBe('Evening')
     expect(screen.getByTestId('save-session-ended').textContent).toContain('Robin no longer shares “Evening” with you')
     expect(screen.queryByTestId('save-session-copy')).toBeNull()
