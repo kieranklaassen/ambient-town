@@ -616,6 +616,33 @@ describe('useAgent: the agent window', () => {
     expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 
+  it('offers no undo of a call made in another piece: a session opened since, or control mode left, numbers its steps from the start again', async () => {
+    const host = createTestHost()
+    const sound = FACTORY_SAMPLES[0].id
+    const { send } = fakeSend(
+      { message: { role: 'assistant', tool_calls: [call('call_1', 'add_strokes', { strokes: [{ soundId: sound, startSec: 0 }] })] } },
+      says('Painted.'),
+    )
+    const page = setup({ page: host, send })
+    await page.say('Paint it')
+    const [painted] = page.model.entries
+      .filter((entry) => entry.kind === 'tool')
+      .map((entry) => (entry as { activity: ToolActivity }).activity)
+    expect(page.model.undoFor(painted)).toEqual({ changes: 1 })
+
+    // Another piece takes the field, and what is done in it is numbered as the steps before were.
+    host.arrangement.replace()
+    const undo = vi.spyOn(host.arrangement, 'undo')
+    const reach: unknown[] = []
+    for (let edits = 0; edits < 6; edits += 1) {
+      await runTool(host, 'add_strokes', { strokes: [{ soundId: sound, startSec: edits * 4 }] }, 'script')
+      reach.push(page.model.undoFor(painted))
+    }
+    expect(reach).toEqual([null, null, null, null, null, null])
+    act(() => page.model.undo(painted))
+    expect(undo).not.toHaveBeenCalled()
+  })
+
   it('offers no undo of a call on a station in control mode: the history is the main station\'s', () => {
     const host = createTestHost()
     host.arrangement.setDepth(0.5)

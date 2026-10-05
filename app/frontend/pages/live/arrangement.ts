@@ -1072,6 +1072,8 @@ export class Arrangement {
   private takenBack: number | null = null
   // Tempo changes since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
+  // The pieces held before this one; see `piece`.
+  private piecesBefore = 0
   /**
    * The piece as it was when the open gesture first changed its length. Every
    * length the gesture tries is cut from this, so a handle dragged in and back
@@ -1720,6 +1722,17 @@ export class Arrangement {
     return this.document.history.undoStack.map((entry) => entry.seq)
   }
 
+  /**
+   * Which of its pieces this arrangement holds, counted from the first: a
+   * saved session opened, a new one begun and another station's piece taken
+   * each start the next. History starts over with a piece and numbers its
+   * steps from the start again, so a step kept by its number is found in
+   * `undoSteps` only while the piece is the one it was made in.
+   */
+  get piece(): number {
+    return this.piecesBefore
+  }
+
   /** What the next undo would take back, as its step was named; null when it has no name or there is none. */
   get undoLabel(): string | null {
     return this.document.history.peekUndo()?.label ?? null
@@ -1992,6 +2005,7 @@ export class Arrangement {
     this.takenBack = null
     this.tempoEdits = 0
     this.lengthBase = null
+    this.piecesBefore += 1
   }
 
   /**

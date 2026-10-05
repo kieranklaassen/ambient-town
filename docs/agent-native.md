@@ -9,7 +9,9 @@ The pane docks at the right of the field and is sized by its divider; Float
 pops it out as a window, Dock puts it back, and the choice is remembered.
 Each tool call is a step in it. A step that left something in the
 arrangement's history has Undo, which takes back that step and every change
-made after it, since the history is one line. While the agent works the pane
+made after it, since the history is one line. A step made in a piece that is
+no longer on the field (a session opened since, a new one begun) has none: a
+piece numbers its steps from the start. While the agent works the pane
 says which step it is on, with Stop beside it; the model never says how many
 steps are to come, so there is no total.
 
@@ -191,7 +193,8 @@ there.
 
 The steps of a call are counted in the main station's history, so a step in
 a remote's agent pane has no Undo of its own: Undo in the top bar takes the
-main station's last step back.
+main station's last step back. It has none after Play here either, when the
+station's own piece is back on the field.
 
 An agent is told when another piece takes the field under it: the station
 entered or left control mode, or follows another main station.

@@ -52,6 +52,12 @@ export interface ToolActivity {
    * station's numbers, for a call it ran, and none for a call run here.
    */
   steps?: readonly number[]
+  /**
+   * Which of the page's pieces was on the field when the steps were left
+   * (`Arrangement.piece`). The numbers start over with each piece, so the
+   * steps are looked for only while that piece is still the one there.
+   */
+  piece?: number
 }
 
 type ActivityListener = (activity: ToolActivity) => void
@@ -393,7 +399,7 @@ async function run<Answer>(
       arguments: args ?? {},
       outcome,
       at: Date.now(),
-      ...(steps.length > 0 ? { steps } : {}),
+      ...(steps.length > 0 ? { steps, ...(host ? { piece: host.arrangement.piece } : {}) } : {}),
     }
     for (const listener of [...listeners]) listener(activity)
   }
