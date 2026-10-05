@@ -47,6 +47,14 @@ const DROPOUT_MARK_MS = 3000
 const TONE_TEXT = { calm: 'text-al-text', busy: 'text-al-text', over: 'text-al-danger' } as const
 const TONE_BAR = { calm: 'bg-al-accent', busy: 'bg-al-solo', over: 'bg-al-danger' } as const
 
+/**
+ * Return held down comes again and again, and the browser presses the cell for each one: the panel opened and shut in
+ * turn and stayed as the last repeat left it. A press is one press, as on the cells of the header's other panels.
+ */
+function keepHeldReturn(event: { key: string; repeat: boolean; preventDefault: () => void }) {
+  if (event.key === 'Enter' && event.repeat) event.preventDefault()
+}
+
 /** What the cell says when it is pointed at: which figure it is showing. */
 export function meterTitle(reading: PerformanceReading): string {
   const { audio, pressure, system } = reading
@@ -337,6 +345,7 @@ export default function PerformanceMeter({
           ref={buttonRef}
           type="button"
           onClick={() => onOpenChange(!open)}
+          onKeyDown={keepHeldReturn}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls="performance-panel"
@@ -371,6 +380,7 @@ export default function PerformanceMeter({
               ref={buttonRef}
               type="button"
               onClick={() => onOpenChange(!open)}
+              onKeyDown={keepHeldReturn}
               aria-haspopup="dialog"
               aria-expanded={open}
               aria-controls="performance-panel"
