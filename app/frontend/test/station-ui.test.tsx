@@ -116,7 +116,7 @@ function emptyAccount(): SessionServer {
   return {
     signIn: async () => OWNER,
     async signOut() {},
-    list: async () => [],
+    list: async () => ({ own: [], shared: null, account: null }),
     async open() {
       throw new ServerError('That saved session is gone.', 404)
     },

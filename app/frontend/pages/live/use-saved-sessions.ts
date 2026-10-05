@@ -87,6 +87,8 @@ const LEFT_BEFORE_SAVING = 'The session was not saved: another took its place on
 const CHANGED_BEFORE_OPENING = 'The session here was changed before the newer save could take its place.'
 /** What an open says when another session has taken the field since it was asked for. */
 const LEFT_BEFORE_OPENING = 'The session was not opened: another took its place on the field first.'
+/** What a link made here says besides where the piece is saved: an own piece, under an account the link does not name. */
+const OWN_PIECE = { account: null, shared: null, mark: null } as const
 /** No sound is silent: one list, so that saying so again changes nothing. */
 const NO_SILENT_SOUNDS: readonly SilentSound[] = []
 /** What the person is told of the sounds that could not be read. */
@@ -338,7 +340,7 @@ export function useSavedSessions({
   }, [server])
 
   const refresh = useCallback(async () => {
-    const listed = await asking(null, () => requireServer().list())
+    const { own: listed } = await asking(null, () => requireServer().list())
     setSessions(listed)
     return listed
   }, [asking, requireServer])
@@ -486,7 +488,7 @@ export function useSavedSessions({
           return saved
         }
         // A copy is a session of its own; the file, if it has one, stays the first one's.
-        relink({ id: saved.id, file, name: saved.name, edited: false, revision: saved.revision, behind: false })
+        relink({ id: saved.id, file, name: saved.name, edited: false, revision: saved.revision, behind: false, ...OWN_PIECE })
         markSaved(mark)
         return saved
       })
@@ -544,7 +546,7 @@ export function useSavedSessions({
                 files: carried.filter((entry) => isSavedSoundFile(entry) && silent.has(entry.uid)),
                 soundFile: (uid) => silent.get(uid) ?? null,
               }
-        relink({ id: saved.id, file: null, name: saved.name, edited: false, revision: saved.revision, behind: false })
+        relink({ id: saved.id, file: null, name: saved.name, edited: false, revision: saved.revision, behind: false, ...OWN_PIECE })
         markSaved(arrangement.editMark)
         return {
           id: saved.id,
@@ -699,7 +701,7 @@ export function useSavedSessions({
         // A save the account was meant to have and did not get is owed it still, and goes with this one.
         const behind = id !== null || (!detached && current?.behind === true)
         const goes = accountRef.current !== null && (behind || toAccount)
-        relink({ id, file: written.path, name: written.name, edited: false, revision, behind })
+        relink({ id, file: written.path, name: written.name, edited: false, revision, behind, ...OWN_PIECE })
         markSaved(mark)
         // On another file now, and not in the account: what was asked of the first one is not asked of this.
         if (as && id === null) setNewer(null)
@@ -744,7 +746,7 @@ export function useSavedSessions({
         relink(
           picked.path === null
             ? null
-            : { id: null, file: picked.path, name: picked.name, edited: false, revision: null, behind: false },
+            : { id: null, file: picked.path, name: picked.name, edited: false, revision: null, behind: false, ...OWN_PIECE },
         )
         markSaved(arrangement.editMark)
         readRecent()
@@ -801,7 +803,7 @@ export function useSavedSessions({
       const { file } = kept
       // Still on its file, which has yet to be given what was opened: should
       // the write fail, the session shows as changed and Save tries again.
-      relink({ id, file, name: kept.name, edited: true, revision: opened.revision, behind: false })
+      relink({ id, file, name: kept.name, edited: true, revision: opened.revision, behind: false, ...OWN_PIECE })
       savedMarkRef.current = Number.NaN
       const serialized = arrangement.serialize()
       const mark = arrangement.editMark
@@ -814,7 +816,7 @@ export function useSavedSessions({
         if (!written || written.path === null) return
         // Another session took the field while the file was written: it is not on this file.
         if (fieldRef.current !== field) return void readRecent()
-        relink({ id, file: written.path, name: written.name, edited: false, revision: opened.revision, behind: false })
+        relink({ id, file: written.path, name: written.name, edited: false, revision: opened.revision, behind: false, ...OWN_PIECE })
         markSaved(mark)
         readRecent()
       })

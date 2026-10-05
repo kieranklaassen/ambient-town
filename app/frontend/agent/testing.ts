@@ -44,7 +44,21 @@ import { createPickPrefs } from '@/pages/live/pick-prefs'
 import { Proposals } from '@/pages/live/proposals'
 import { Sketches } from '@/pages/live/sketches'
 import type { SampleItem } from '@/pages/live/sample-library'
-import { ServerError, packSession, sessionName, unpackSession } from '@/pages/live/saved-sessions'
+import {
+  ServerError,
+  SessionConflict,
+  ShareEnded,
+  packSession,
+  sessionName,
+  unpackSession,
+  type Account,
+  type SavedBy,
+  type SavedSession,
+  type SavedSummary,
+  type SessionDraft,
+  type SessionLink,
+  type SessionServer,
+} from '@/pages/live/saved-sessions'
 import { packSessionFile, readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
 import type { SoundcloudUpload } from '@/pages/live/soundcloud/server'
@@ -88,6 +102,226 @@ export function memoryStorage(): StorageLike & { data: Map<string, string> } {
   }
 }
 
+/** One of the two people the tests' account knows: the person a host is signed in as, and a second. */
+export type TestPerson = 'me' | 'other'
+
+/** What a page asks the account's server about pieces, as far as the tests' account answers it: it keeps no audio. */
+export type TestPieceServer = Pick<
+  SessionServer,
+  'list' | 'open' | 'save' | 'remove' | 'shares' | 'share' | 'endShare' | 'leave' | 'copy'
+>
+
+/**
+ * The account's server as the tests keep it in memory: two people, their
+ * saved sessions and the shares between them, each answered as the Rails app
+ * answers (`saved-sessions.ts`), its refusals included. The host's own
+ * session calls go to it as whoever the page is answered as.
+ */
+export interface TestAccount {
+  /** The two people. Each address has an account, with a name; `me` has the address the host was signed in with. */
+  people: Readonly<Record<TestPerson, Account>>
+  /**
+   * The server as it answers one of the two, whoever the page is answered
+   * as. Through it a test has the second person do what they would on a page
+   * of their own: save a piece (`draft`), share it, open one shared with
+   * them, save it again, end a share.
+   */
+  as(who: TestPerson): TestPieceServer
+  /**
+   * Answers the page as this person from here on, as the server does once
+   * another tab of the browser has signed in as them: the page still says who
+   * it was signed in as, and the lists and the pieces are the other's.
+   */
+  answerAs(who: TestPerson): void
+  /** The field as it stands, packed to be saved under `name`: what a test hands either of the two to save. */
+  draft(name: string): SessionDraft
+}
+
+/** A saved session as the tests' account keeps it beside its row of the list. */
+interface KeptPiece {
+  owner: TestPerson
+  /** Who saved it last. */
+  saver: TestPerson
+  body: Pick<SavedSession, 'score' | 'made' | 'takes' | 'files'>
+}
+
+/** A share as the tests' account keeps it: against an address, and kept once it was opened, so that its ending can be told. */
+interface KeptShare {
+  id: number
+  piece: number
+  email: string
+  since: string
+  opened: boolean
+  ended: boolean
+}
+
+/** The tests' account for a host signed in with `email`, and what the host itself needs of it. */
+function createTestAccount(email: string) {
+  const people: Record<TestPerson, Account> = {
+    me: { email, name: 'Sam', id: '5a3c9e1b7d2f4a60', invites: true },
+    other: { email: 'robin@example.com', name: 'Robin', id: 'c41d8e06b2a97f35', invites: false },
+  }
+  // Each person's own saved sessions as the list has them, the last saved first.
+  const rows: Record<TestPerson, readonly SavedSummary[]> = { me: [], other: [] }
+  const pieces = new Map<number, KeptPiece>()
+  let shares: KeptShare[] = []
+  let lastPiece = 0
+  let lastShare = 0
+  let answering: TestPerson = 'me'
+
+  const when = (second: number) => new Date(2026, 9, 2, 12, 0, second).toISOString()
+  const copyOf = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+  const gone = (who: TestPerson) => new ServerError('That saved session is gone.', 404, people[who].id)
+  const standing = (id: number) => shares.filter((share) => share.piece === id && !share.ended)
+  const savedBy = (id: number, asking: TestPerson): SavedBy | null => {
+    const piece = pieces.get(id)
+    return piece ? { name: people[piece.saver].name, you: piece.saver === asking } : null
+  }
+  /** One nobody opened goes altogether; one that was opened is kept, so that the person is told it ended. */
+  const end = (share: KeptShare) => {
+    if (share.opened) share.ended = true
+    else shares = shares.filter((entry) => entry !== share)
+  }
+
+  /** The piece for its owner and for a person it is shared with (`share` is theirs); refused for everyone else. */
+  const reach = (id: number, who: TestPerson) => {
+    const piece = pieces.get(id)
+    const row = piece && rows[piece.owner].find((entry) => entry.id === id)
+    const theirs = shares.filter((share) => share.piece === id && share.email === people[who].email)
+    if (piece && row) {
+      if (piece.owner === who) return { piece, row, share: null }
+      const share = theirs.find((entry) => !entry.ended)
+      if (share) return { piece, row, share }
+    }
+    // Shared with them once, and no longer: whether the share was ended or the piece is gone.
+    if (theirs.length > 0) throw new ShareEnded('This piece is no longer shared with you.', id)
+    throw gone(who)
+  }
+  /** The same, for what only its owner does. */
+  const owned = (id: number, who: TestPerson) => {
+    const found = reach(id, who)
+    if (found.share) throw new ServerError('Only the person whose piece this is can do that.', 403)
+    return found
+  }
+
+  const as = (who: TestPerson): TestPieceServer => ({
+    async list() {
+      const owner: TestPerson = who === 'me' ? 'other' : 'me'
+      return {
+        own: rows[who].map((row) => ({ ...row, savedBy: savedBy(row.id, who), sharedWith: standing(row.id).length })),
+        shared: rows[owner].flatMap((row) => {
+          const share = standing(row.id).find((entry) => entry.email === people[who].email)
+          if (!share) return []
+          return [{ ...row, by: people[owner].name ?? '', savedBy: savedBy(row.id, who), opened: share.opened }]
+        }),
+        account: people[who].id,
+      }
+    },
+    async open(id) {
+      const { piece, row, share } = reach(id, who)
+      // Its owner is shown their name from here on.
+      if (share) share.opened = true
+      return { ...row, ...copyOf(piece.body) }
+    },
+    async save({ id, revision, name, score, made, takes, files = [] }) {
+      const body = copyOf({ score, made, takes, files })
+      const taken = (owner: TestPerson, called: string) =>
+        rows[owner].some((row) => row.name === called && row.id !== id)
+      if (id === undefined) {
+        if (taken(who, name)) throw new ServerError('Name is already the name of a saved session', 422)
+        const row = { id: ++lastPiece, name, updatedAt: when(lastPiece), revision: 0 }
+        pieces.set(row.id, { owner: who, saver: who, body })
+        rows[who] = [row, ...rows[who]]
+        return row
+      }
+      const { piece, row, share } = reach(id, who)
+      if (share && revision === undefined) {
+        throw new ServerError('A save of a piece that is shared with you says which save it started from.', 422)
+      }
+      if (revision !== undefined && revision !== row.revision) {
+        throw new SessionConflict('This session was saved from somewhere else since it was opened here.', {
+          ...row,
+          savedBy: savedBy(id, who),
+        })
+      }
+      // The name is its owner's to give.
+      const called = share ? row.name : name
+      if (taken(piece.owner, called)) throw new ServerError('Name is already the name of a saved session', 422)
+      // Each save over a session is one revision on.
+      const saved = { id, name: called, updatedAt: when(id), revision: (row.revision ?? -1) + 1 }
+      pieces.set(id, { owner: piece.owner, saver: who, body })
+      rows[piece.owner] = [saved, ...rows[piece.owner].filter((entry) => entry.id !== id)]
+      return saved
+    },
+    async remove(id) {
+      owned(id, who)
+      pieces.delete(id)
+      rows[who] = rows[who].filter((row) => row.id !== id)
+    },
+    async shares(id) {
+      owned(id, who)
+      return standing(id).map(({ id: share, email: address, since, opened }) => ({
+        id: share,
+        hint: address.replace(/^(.)[^@]*/, '$1…'),
+        since,
+        opened,
+        name: opened ? (Object.values(people).find((person) => person.email === address)?.name ?? null) : null,
+      }))
+    },
+    async share(id, address) {
+      owned(id, who)
+      const to = address.trim().toLowerCase()
+      if (!standing(id).some((share) => share.email === to)) {
+        // One that ended is taken up again as one nobody has opened.
+        const others = shares.filter((share) => !(share.piece === id && share.email === to))
+        shares = [...others, { id: ++lastShare, piece: id, email: to, since: when(lastShare), opened: false, ended: false }]
+      }
+      return 'This piece is shared with that address. An account that has it finds the piece under Shared with you. No mail is sent, so tell them yourself.'
+    },
+    async endShare(id, share) {
+      owned(id, who)
+      const found = standing(id).find((entry) => entry.id === share)
+      if (!found) throw new ServerError('That share has ended already.', 404)
+      end(found)
+    },
+    async leave(id) {
+      const { share } = reach(id, who)
+      // Its owner has no share of it to end.
+      if (!share) throw gone(who)
+      end(share)
+    },
+    async copy(id) {
+      const { piece, row } = reach(id, who)
+      let name = row.name
+      for (let n = 2; rows[who].some((entry) => entry.name === name); n += 1) name = `${row.name} ${n}`
+      const copied = { id: ++lastPiece, name, updatedAt: when(lastPiece), revision: 0 }
+      pieces.set(copied.id, { owner: who, saver: who, body: copyOf(piece.body) })
+      rows[who] = [copied, ...rows[who]]
+      return { ...copied, leftOut: [] }
+    },
+  })
+
+  return {
+    people,
+    as,
+    answerAs: (who: TestPerson) => {
+      answering = who
+    },
+    /** The server as it answers the page, and the id of the account it answers as. */
+    page: () => ({ server: as(answering), id: people[answering].id }),
+    /** What a link to this piece says of whose it is, for whoever the page is answered as: null for their own. */
+    sharedBy: (id: number): SessionLink['shared'] => {
+      const piece = pieces.get(id)
+      return piece && piece.owner !== answering ? { by: people[piece.owner].name ?? '' } : null
+    },
+    /** The own saved sessions of whoever the page is answered as: what the host shows as the account's. */
+    rows: () => rows[answering],
+    setRows: (listed: readonly SavedSummary[]) => {
+      rows[answering] = listed
+    },
+  }
+}
+
 export interface TestHostOptions {
   /** Uploaded library samples: with any, the host says it has a server. */
   library?: SampleItem[]
@@ -121,6 +355,8 @@ export interface TestHost extends AgentHost {
   attach(engine: LiveEngine): void
   /** The page's station; none, as in the static build, unless a test gives it one (`station-testing.ts`). */
   station: AgentStation | null
+  /** The account the host saves to, and the second person in it: what a test has them do, and which of the two answers the page. */
+  account: TestAccount
   /**
    * What stands behind the host's SoundCloud, where the page has the export
    * render, Rails and SoundCloud itself. A test replaces either to say how
@@ -156,17 +392,18 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const takes = options.takes ?? []
   // The chord a click on the panel chose for edits, as `useChords` keeps it.
   let picked: number | null = null
-  // Who is signed in, the saved session on the field and what the account holds,
-  // and the arrangement's edit mark when it last matched what was saved.
-  let kept: Pick<AgentPageState['session'], 'account' | 'current' | 'saved' | 'recentFiles' | 'newer' | 'note'> = {
+  // Who is signed in and the saved session on the field, and the arrangement's
+  // edit mark when it last matched what was saved. What the account holds is
+  // the account's to keep (`createTestAccount`).
+  let kept: Pick<AgentPageState['session'], 'account' | 'current' | 'recentFiles' | 'newer' | 'note'> = {
     account: options.account ?? null,
     current: null,
-    saved: [],
     recentFiles: [],
     newer: null,
     note: null,
   }
   let savedMark = 0
+  const accounts = createTestAccount(options.account ?? 'sam@example.com')
 
   const sounds = (): SoundEntry[] => [
     ...[...FACTORY_SAMPLES, ...(options.packSounds ? packSamples() : [])].map(({ id, name, url, sound }) => ({
@@ -239,7 +476,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         unsaved: current ? edited : (strokes.length > 0 || sounds.length > 0 || canUndo) && edited,
         newer: kept.newer,
         note: kept.note,
-        saved: kept.saved,
+        saved: accounts.rows(),
         files: options.files ? { keepsPaths: options.files.keepsPaths } : null,
         recentFiles: kept.recentFiles,
       }
@@ -248,11 +485,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       kept = {
         account: next.account,
         current: next.current,
-        saved: next.saved,
         recentFiles: next.recentFiles,
         newer: next.newer,
         note: next.note,
       }
+      // A test that sets the list says what the account holds: a session taken off it was deleted elsewhere.
+      accounts.setRows(next.saved)
     },
     unplayable: null,
     tool: 'select',
@@ -384,9 +622,6 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       'dropped',
       'person',
     )
-  // What an account would hold: each saved session as it was packed.
-  const sessionStore = new Map<number, ReturnType<typeof packSession>>()
-  let lastSessionId = 0
   const account = (): string => {
     if (!host.server) throw new ServerError('This build has no server to save on: the session is kept in this browser.', 0)
     if (page.session.account === null) throw new ServerError('Sign in to save sessions and open them again.', 401)
@@ -745,56 +980,83 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     listSessions: async () => {
       account()
-      return page.session.saved
+      return (await accounts.page().server.list()).own
     },
     saveSession: async (name, copy) => {
       account()
       const current = page.session.current
       const wanted = sessionName(name ?? current?.name ?? '')
       if (!wanted) throw new Error('Give the session a name to save it under.')
-      const id = copy || current?.id == null ? ++lastSessionId : current.id
-      if (page.session.saved.some((entry) => entry.name === wanted && entry.id !== id)) {
-        throw new ServerError('Name is already the name of a saved session', 422)
+      const { server, id: asked } = accounts.page()
+      const over = copy || current?.id == null ? undefined : current.id
+      const packed = packSession(arrangement.serialize(), made)
+      let saved: SavedSummary
+      try {
+        // Over a session it starts from the revision the field was opened or last saved at, as the page's save does.
+        const from = over === undefined ? {} : { id: over, ...(current?.revision == null ? {} : { revision: current.revision }) }
+        saved = await server.save({ ...from, name: wanted, ...packed })
+      } catch (error) {
+        if (error instanceof SessionConflict) kept = { ...kept, newer: { theirs: error.theirs, mine: true } }
+        // Deleted from the account meanwhile: it is saved afresh. Not someone else's piece, and not where
+        // another account answered: the piece is no piece of theirs, and is not made one.
+        const deleted = error instanceof ServerError && error.status === 404 && error.account === current?.account
+        if (over === undefined || !deleted || current?.shared != null) throw error
+        saved = await server.save({ name: wanted, ...packed })
       }
-      // Each save over a session is one revision on.
-      const revision = (kept.saved.find((entry) => entry.id === id)?.revision ?? -1) + 1
-      const saved = { id, name: wanted, updatedAt: new Date(2026, 9, 2, 12, 0, id).toISOString(), revision }
-      sessionStore.set(id, packSession(arrangement.serialize(), made))
       kept = {
         ...kept,
         newer: null,
-        current: { id, file: copy ? null : (current?.file ?? null), name: wanted, edited: false, revision, behind: false },
-        saved: [saved, ...kept.saved.filter((entry) => entry.id !== id)],
+        current: {
+          id: saved.id,
+          file: copy ? null : (current?.file ?? null),
+          name: saved.name,
+          edited: false,
+          revision: saved.revision,
+          behind: false,
+          account: asked,
+          shared: accounts.sharedBy(saved.id),
+          mark: null,
+        },
       }
       savedMark = arrangement.editMark
       return saved
     },
     openSession: async (id) => {
       account()
-      const saved = page.session.saved.find((entry) => entry.id === id)
-      const stored = sessionStore.get(id)
-      if (!saved || !stored) throw new ServerError('That saved session is gone.', 404)
-      arrangement.replace(unpackSession(JSON.parse(JSON.stringify(stored)), made))
+      const { server, id: asked } = accounts.page()
+      const { score, made: recipes, takes: _takes, files: _files, ...saved } = await server.open(id)
+      arrangement.replace(unpackSession({ score, made: recipes }, made))
       dropWaiting()
       page.selectedId = null
       kept = {
         ...kept,
         newer: null,
-        current: { id, file: null, name: saved.name, edited: false, revision: saved.revision, behind: false },
+        current: {
+          id,
+          file: null,
+          name: saved.name,
+          edited: false,
+          revision: saved.revision,
+          behind: false,
+          account: asked,
+          shared: accounts.sharedBy(id),
+          mark: null,
+        },
       }
       savedMark = arrangement.editMark
       return saved
     },
     deleteSession: async (id) => {
       account()
-      sessionStore.delete(id)
+      try {
+        await accounts.page().server.remove(id)
+      } catch (error) {
+        // Already gone is what was asked for.
+        if (!(error instanceof ServerError && error.status === 404)) throw error
+      }
       // The one on the field is saved nowhere now: what is there would be lost.
       if (kept.current?.id === id) savedMark = Number.NaN
-      kept = {
-        ...kept,
-        current: kept.current?.id === id ? null : kept.current,
-        saved: kept.saved.filter((entry) => entry.id !== id),
-      }
+      kept = { ...kept, current: kept.current?.id === id ? null : kept.current }
     },
     // As the page does it, with the test's own files standing where the disk and its dialogs are.
     // The account's copy is looked at where the page does it; a test sets `session.newer` to stand for what it found.
@@ -807,6 +1069,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const asked = page.session.newer
       if (!asked) return
       if (keep === 'theirs') return void (await host.openSession(asked.theirs.id))
+      // Mine goes over theirs: it is saved as if it had started from the save the account has now.
+      const { own, shared } = await accounts.page().server.list()
+      const theirs = [...own, ...(shared ?? [])].find((row) => row.id === asked.theirs.id)
+      if (theirs && kept.current?.id === theirs.id) kept = { ...kept, current: { ...kept.current, revision: theirs.revision } }
       await host.saveSession()
     },
     saveSessionFile: async (as, toAccount) => {
@@ -827,6 +1093,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
             edited: false,
             revision: as && current?.file != null ? null : (current?.revision ?? null),
             behind: false,
+            account: as && current?.file != null ? null : (current?.account ?? null),
+            shared: null,
+            mark: null,
           },
           recentFiles: await files.recent(),
         }
@@ -855,7 +1124,17 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         current:
           picked.path === null
             ? null
-            : { id: null, file: picked.path, name: picked.name, edited: false, revision: null, behind: false },
+            : {
+                id: null,
+                file: picked.path,
+                name: picked.name,
+                edited: false,
+                revision: null,
+                behind: false,
+                account: null,
+                shared: null,
+                mark: null,
+              },
         recentFiles: await files.recent(),
       }
       savedMark = arrangement.editMark
@@ -1265,6 +1544,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     attach(next) {
       engine = next
       page.audio = { started: true, status: 'live', error: null }
+    },
+    account: {
+      people: accounts.people,
+      as: accounts.as,
+      answerAs: accounts.answerAs,
+      draft: (name) => ({ name, ...packSession(arrangement.serialize(), made) }),
     },
   }
   return host

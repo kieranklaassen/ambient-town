@@ -98,7 +98,7 @@ function fakeAccount() {
     },
     async list() {
       await asked('list')
-      return [...kept.values()].map(summary)
+      return { own: [...kept.values()].map(summary), shared: null, account: null }
     },
     async open(id) {
       await asked(`open ${id}`)

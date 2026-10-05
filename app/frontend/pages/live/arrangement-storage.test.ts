@@ -11,6 +11,7 @@ import {
 } from '@kieranklaassen/live-mix'
 
 import { instrumentOf } from '@/audio/arrangement-score'
+import { earlierReadStoredArrangement, earlierStoreArrangement } from '@/test/earlier-build'
 
 import { Arrangement } from './arrangement'
 import {
@@ -18,6 +19,7 @@ import {
   ARRANGEMENT_STORAGE_KEY,
   SAVE_DELAY_MS,
   readStoredArrangement,
+  readStoredMark,
   storeArrangement,
 } from './arrangement-storage'
 import { createSampleRegion } from './timeline-model'
@@ -129,6 +131,45 @@ describe('arrangement storage', () => {
     // And an arrangement too large even without it is still a refused write.
     const tiny: StorageLike = { ...storage, setItem: () => { throw new Error('quota') } }
     expect(storeArrangement(tiny, arrangement.serialize())).toBe(false)
+  })
+})
+
+describe('the mark a stored piece carries for the link to someone else\'s piece', () => {
+  it('is read back from a piece stored with one, and is none for a piece stored without', () => {
+    const { storage, items } = memoryStorage()
+    const arrangement = new Arrangement()
+    arrangement.commit([rain()], 'Paint')
+    expect(readStoredMark(storage)).toBeNull()
+
+    expect(storeArrangement(storage, arrangement.serialize(), new Date('2026-10-01T12:00:00Z'), 'mark-1')).toBe(true)
+    expect(readStoredMark(storage)).toBe('mark-1')
+    // Beside when it was written, outside the piece itself.
+    const saved = JSON.parse(items.get(ARRANGEMENT_STORAGE_KEY) ?? '') as Record<string, unknown>
+    expect(saved).toMatchObject({ version: 1, savedAt: '2026-10-01T12:00:00.000Z', mark: 'mark-1' })
+    expect(new Arrangement(readStoredArrangement(storage) ?? undefined).strokes).toEqual(arrangement.strokes)
+
+    // An own piece is stored as it always was.
+    expect(storeArrangement(storage, arrangement.serialize(), new Date('2026-10-01T12:00:00Z'))).toBe(true)
+    expect(readStoredMark(storage)).toBeNull()
+    expect(Object.keys(JSON.parse(items.get(ARRANGEMENT_STORAGE_KEY) ?? '') as object)).toEqual(['version', 'savedAt', 'score'])
+  })
+
+  it('is left out when a page of the build before writes the piece, which that build reads as it reads any', () => {
+    const { storage, items } = memoryStorage()
+    const arrangement = new Arrangement()
+    arrangement.commit([rain()], 'Paint')
+    storeArrangement(storage, arrangement.serialize(), new Date('2026-10-01T12:00:00Z'), 'mark-1')
+
+    // The site's code went back: that build opens on the marked piece, and sets nothing aside.
+    const opened = new Arrangement(earlierReadStoredArrangement(storage) ?? undefined)
+    expect(opened.strokes).toEqual(arrangement.strokes)
+    expect(items.has(ARRANGEMENT_BACKUP_KEY)).toBe(false)
+
+    // The piece is changed there and written again: what this build finds no longer carries the link's mark.
+    opened.commit([], 'Clear')
+    expect(earlierStoreArrangement(storage, opened.serialize())).toBe(true)
+    expect(readStoredMark(storage)).toBeNull()
+    expect(new Arrangement(readStoredArrangement(storage) ?? undefined).strokes).toEqual([])
   })
 })
 

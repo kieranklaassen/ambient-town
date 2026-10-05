@@ -47,7 +47,7 @@ import type { AgentHost } from '@/agent/host'
 import { mainStationCheck } from '@/agent/station-routes'
 import type { SoundLook } from '@/audio/sound-look'
 import type { Arrangement, MainStation } from '@/pages/live/arrangement'
-import { sessionLinkOf } from '@/pages/live/saved-sessions'
+import { keptSessionLink, sessionLinkOf } from '@/pages/live/saved-sessions'
 import type { PieceMarks } from '@/pages/live/saved-sessions-contract'
 import type { ReadableValue } from '@/pages/live/value-store'
 import { StationCable, type Line } from './cable'
@@ -99,7 +99,8 @@ export function readOwnPiece(session: StorageLike | null): OwnPiece | null {
 
 function storeOwnPiece(session: StorageLike | null, own: OwnPiece | null): void {
   try {
-    if (own) session?.setItem(OWN_PIECE_KEY, JSON.stringify(own))
+    // The link goes in as it does where the page keeps it: a page of an earlier build may open on this piece.
+    if (own) session?.setItem(OWN_PIECE_KEY, JSON.stringify({ ...own, link: own.link && keptSessionLink(own.link) }))
     else session?.removeItem(OWN_PIECE_KEY)
   } catch {
     // Full or blocked: the piece is kept for as long as the page is. One put aside earlier is not this one.

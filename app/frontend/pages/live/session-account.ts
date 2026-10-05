@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { ServerError, railsSessionServer, type Account, type SessionServer } from './saved-sessions'
+import { ServerError, accountFrom, railsSessionServer, type Account, type SessionServer } from './saved-sessions'
 
 /** What the shell says of the account: the server's name and address, whether it has ever answered, and who is signed in. */
 export interface AccountStatus {
@@ -112,18 +112,24 @@ export function desktopSessionServer(shell: DesktopAccount): SessionServer {
     })
   }) as typeof fetch
 
-  return {
-    ...railsSessionServer(send),
+  /** The server with the sign-in left to the shell, and so the one it hands out for a piece. */
+  const signedInByShell = (server: SessionServer): SessionServer => ({
+    ...server,
     async signIn(email, password) {
       const answer = await shell.signIn(email, password)
       if (!answer) throw new ServerError('The app has no account to sign in to.', 0)
       if ('error' in answer) throw new ServerError(answer.error, answer.status)
-      return { email: answer.account.email }
+      const account = accountFrom(answer.account)
+      if (!account) throw new ServerError('The server did not say who signed in.', 200)
+      return account
     },
     async signOut() {
       await shell.signOut()
     },
-  }
+    forPiece: (id) => signedInByShell(server.forPiece(id)),
+  })
+
+  return signedInByShell(railsSessionServer(send))
 }
 
 export interface DesktopAccountState {
@@ -159,7 +165,8 @@ export function useDesktopAccount(shell: DesktopAccount | null): DesktopAccountS
   }, [])
 
   const take = useCallback((next: AccountStatus | null) => {
-    if (alive.current && next) setStatus(next)
+    // Read once, as it is told: a shell from before accounts had more than an address says the address alone.
+    if (alive.current && next) setStatus({ ...next, account: accountFrom(next.account) })
   }, [])
 
   const look = useCallback(() => {

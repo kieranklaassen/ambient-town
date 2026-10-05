@@ -95,7 +95,9 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
     },
     async list() {
       account('list')
-      return [...kept.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(summary)
+      const own = [...kept.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(summary)
+      // Nothing is shared in this account, and it does not say which account it is.
+      return { own, shared: null, account: null }
     },
     async open(id) {
       account(`open ${id}`)
@@ -2149,6 +2151,9 @@ describe('a session in a file and in the account, in the desktop app', () => {
       edited: false,
       revision: 0,
       behind: false,
+      account: null,
+      shared: null,
+      mark: null,
     })
     // It is in the account under the file's name, with what the file has.
     expect(account.kept.get(1)?.name).toBe('Rain study')
@@ -2222,6 +2227,9 @@ describe('a session in a file and in the account, in the desktop app', () => {
       edited: false,
       revision: 1,
       behind: false,
+      account: null,
+      shared: null,
+      mark: null,
     })
     expect(page.sessions.newer).toBeNull()
     expect(await inFile(disk)).toHaveLength(2)
