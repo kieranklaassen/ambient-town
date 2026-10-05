@@ -2,8 +2,9 @@
  * What the landing page says: every part of the instrument, by the names the app gives them.
  *
  * It is written by hand, so it can fall behind the app. `test/welcome-copy.test.ts` holds each
- * figure and each list here against the code: a number here is never more than the app has,
- * and a name here is one the app still uses.
+ * list and each number here against the code, both ways: a list here has every name the app
+ * has and no other, and a number is the app's own. The numbers are in `COUNTS` and nowhere
+ * else, so a sentence cannot say one thing and the figures under the picture another.
  */
 
 import type { IconName } from './icons'
@@ -94,17 +95,6 @@ export const PLAYER = {
   failed: 'The sound could not be loaded.',
 }
 
-/** How it works, in four steps, each drawn. */
-export const HOW: { title: string; steps: { icon: IconName; name: string; text: string }[] } = {
-  title: 'How it works',
-  steps: [
-    { icon: 'wave', name: 'Pick a sound', text: 'One of 2,600, or one of your own. A click puts it in the brush.' },
-    { icon: 'paint', name: 'Paint it onto the loop', text: 'It sounds under the brush and stays where you put it. Longer plays longer, taller is louder, lower is further away.' },
-    { icon: 'loop', name: 'It comes round', text: 'The loop plays what you painted on every pass. Add to it, move it, rub it out.' },
-    { icon: 'plate', name: 'Shape it and play it', text: 'Give each sound effects of its own, play the piece live, and export it as a loop that joins itself.' },
-  ],
-}
-
 /** The effects a visitor can hear: one phrase, dry and then through each. */
 export const HEAR = {
   title: 'Hear eight of them',
@@ -123,18 +113,6 @@ export const INVITE = {
   enter: 'Enter it',
   open: 'Open Ambient Town',
 }
-
-/** The numbers under the picture. Each is counted from the code by the test. */
-export const FIGURES: { figure: string; of: string }[] = [
-  { figure: '2,600', of: 'sounds to paint with' },
-  { figure: '35', of: 'instruments' },
-  { figure: '62', of: 'effects' },
-  { figure: '3,184', of: 'presets' },
-  { figure: '216', of: 'effect chains' },
-  { figure: '25', of: 'packs' },
-  { figure: '153', of: 'tools for an agent' },
-  { figure: '0', of: 'audio files to download' },
-]
 
 export const IDEA = {
   title: 'Free of a grid',
@@ -240,7 +218,7 @@ export const EFFECTS: NameList[] = [
   },
   { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter'] },
   { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo'] },
-  { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter'] },
+  { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter', 'Tamer'] },
   { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell'] },
   { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator'] },
   { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter'] },
@@ -249,6 +227,65 @@ export const EFFECTS: NameList[] = [
 export const SCALES = ['Major', 'Minor', 'Dorian', 'Lydian', 'Mixolydian', 'Major pentatonic', 'Minor pentatonic', 'Hirajoshi', 'In sen', 'Whole tone']
 
 export const VIBES = ['Clean', 'Tape', 'Cassette', 'Dust', 'Radio', 'Crunch', 'Grit', 'Fog', 'Glass']
+
+/**
+ * The numbers the page prints that are not the length of a list above. Each stands in this one
+ * place, and `test/welcome-copy.test.ts` holds each to the app: when it names one, change it here.
+ */
+export const COUNTS = {
+  /** Sounds in the bank, before any pack. */
+  bankSounds: 100,
+  /** What a pack holds of each kind: sounds, presets and effect chains. */
+  inAPack: 100,
+  /** Presets in the bank: an instrument with its settings and its effects. */
+  bankPresets: 684,
+  /** Effect chains in the bank. */
+  bankChains: 218,
+  /** The presets the effects have between them. */
+  effectPresets: 865,
+  /** The effects whose display has points to drag. */
+  dragged: 62,
+  /**
+   * The page says an agent has "more than" this many tools. A tool comes with nearly every
+   * change to the app, so the page counts them in tens: this is the ten under what there are.
+   */
+  toolsOver: 150,
+}
+
+const packs = PACKS.length
+const instruments = INSTRUMENTS.length
+const effects = EFFECTS.reduce((sum, list) => sum + list.names.length, 0)
+const sounds = COUNTS.bankSounds + packs * COUNTS.inAPack
+const presets = COUNTS.bankPresets + packs * COUNTS.inAPack
+const chains = COUNTS.bankChains + packs * COUNTS.inAPack
+
+/** A count as the page writes it: 2,600. Written one way on the server and in the browser. */
+function n(count: number): string {
+  return count.toLocaleString('en-US')
+}
+
+/** How it works, in four steps, each drawn. */
+export const HOW: { title: string; steps: { icon: IconName; name: string; text: string }[] } = {
+  title: 'How it works',
+  steps: [
+    { icon: 'wave', name: 'Pick a sound', text: `One of ${n(sounds)}, or one of your own. A click puts it in the brush.` },
+    { icon: 'paint', name: 'Paint it onto the loop', text: 'It sounds under the brush and stays where you put it. Longer plays longer, taller is louder, lower is further away.' },
+    { icon: 'loop', name: 'It comes round', text: 'The loop plays what you painted on every pass. Add to it, move it, rub it out.' },
+    { icon: 'plate', name: 'Shape it and play it', text: 'Give each sound effects of its own, play the piece live, and export it as a loop that joins itself.' },
+  ],
+}
+
+/** The numbers under the picture. The test counts each from the code. */
+export const FIGURES: { figure: string; of: string }[] = [
+  { figure: n(sounds), of: 'sounds to paint with' },
+  { figure: n(instruments), of: 'instruments' },
+  { figure: n(effects), of: 'effects' },
+  { figure: n(presets), of: 'presets' },
+  { figure: n(chains), of: 'effect chains' },
+  { figure: n(packs), of: 'packs' },
+  { figure: `${n(COUNTS.toolsOver)}+`, of: 'tools for an agent' },
+  { figure: '0', of: 'audio files to download' },
+]
 
 export const SECTIONS: Section[] = [
   {
@@ -331,7 +368,7 @@ export const SECTIONS: Section[] = [
     title: 'No sound here is a file',
     lead: 'Every factory sound is a recipe: an instrument, its effects and the notes played. Your browser renders it the first time you reach for it, then keeps it. Nothing is downloaded but the recipe.',
     highlights: [
-      { icon: 'wave', name: '2,600 sounds', text: 'A bank of 100 and 100 more in each of 25 packs: drones, pads, textures, one-shots, phrases.' },
+      { icon: 'wave', name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs: drones, pads, textures, one-shots, phrases.` },
       { icon: 'recipe', name: 'Recipes, not files', text: 'Your browser renders a sound the first time you reach for it. Nothing to download.' },
       { icon: 'note', name: 'They follow the key', text: 'Change the key of the piece and every factory sound moves to it, name and all.' },
       { icon: 'dice', name: 'Generate', text: 'Press Drone, Pad, Texture, Hit or Phrase for a new sound from a fresh seed.' },
@@ -342,10 +379,10 @@ export const SECTIONS: Section[] = [
       {
         title: 'The factory',
         features: [
-          { name: '2,600 sounds', text: 'A bank of 100 and 100 more in each of 25 packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic.' },
+          { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic.` },
           { name: 'Loops that come round', text: 'Drones, pads, textures and phrases are written to loop without a seam. The rest ring out.' },
           { name: 'Sounds follow the key', text: 'Change the key of the piece and the factory sounds move to it, names and all: Low drone D becomes Low drone A.' },
-          { name: 'Packs', text: 'A pack is one idea of sound carried through both lists: 100 sounds to paint with and 100 presets to play.' },
+          { name: 'Packs', text: `A pack is one idea of sound carried through three lists: ${COUNTS.inAPack} sounds to paint with, ${COUNTS.inAPack} presets to play and ${COUNTS.inAPack} effect chains.` },
         ],
       },
       {
@@ -374,17 +411,17 @@ export const SECTIONS: Section[] = [
         ],
       },
     ],
-    lists: [{ title: 'The 25 packs', names: PACKS }],
+    lists: [{ title: `The ${packs} packs`, names: PACKS }],
   },
   {
     id: 'keys',
     nav: 'Keys',
     title: 'Everything ambient music needs to play',
-    lead: 'The keys play one of 35 instruments, all of them synthesised in the page. A loop of four chords can play it for you, in the key the whole piece is in.',
+    lead: `The keys play one of ${instruments} instruments, all of them synthesised in the page. A loop of four chords can play it for you, in the key the whole piece is in.`,
     pictures: [{ name: 'chords', caption: 'Chords: a loop of four, picked from the seven chords of the key.' }],
     highlights: [
-      { icon: 'keys', name: '35 instruments', text: 'Pads, pianos, bells, strings, winds, voices, organs and drones, all synthesised in the page.' },
-      { icon: 'star', name: '3,184 presets', text: 'An instrument with its settings and effects in one press. Hear eight seconds first.' },
+      { icon: 'keys', name: `${instruments} instruments`, text: 'Pads, pianos, bells, strings, winds, voices, organs and drones, all synthesised in the page.' },
+      { icon: 'star', name: `${n(presets)} presets`, text: 'An instrument with its settings and effects in one press. Hear eight seconds first.' },
       { icon: 'chords', name: 'Chords', text: 'A loop of four chords plays the instrument for you, picked from the seven of the key.' },
       { icon: 'scale', name: 'One key', text: 'Twelve notes and ten scales. The chords are in it and what you play snaps to it.' },
     ],
@@ -392,8 +429,8 @@ export const SECTIONS: Section[] = [
       {
         title: 'Instruments',
         features: [
-          { name: '35 instruments', text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, and two that are weather and the outdoors.' },
-          { name: 'Presets', text: 'A preset is an instrument with its settings and its effects, loaded with one press. Hear eight seconds of it first. 3,184 of them, in ten groups.' },
+          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, and two that are weather and the outdoors.' },
+          { name: 'Presets', text: `A preset is an instrument with its settings and its effects, loaded with one press. Hear eight seconds of it first. ${n(presets)} of them, in ten groups.` },
           { name: 'One search', text: 'The instrument picker searches instruments and their presets together, with chips for recent and starred.' },
           { name: 'Sampler and Grain', text: 'Two instruments play a sound of yours across the keys: as a sampler, or as a cloud of grains.' },
           { name: 'Saved with the piece', text: 'Which instrument plays, its settings and its effects are part of the piece: saved, undone and exported with it.' },
@@ -418,7 +455,7 @@ export const SECTIONS: Section[] = [
       },
     ],
     lists: [
-      { title: 'The 35 instruments', names: INSTRUMENTS },
+      { title: `The ${instruments} instruments`, names: INSTRUMENTS },
       { title: 'The ten scales', names: SCALES },
     ],
   },
@@ -426,12 +463,12 @@ export const SECTIONS: Section[] = [
     id: 'effects',
     nav: 'Effects',
     title: 'A plate for every effect',
-    lead: 'There are 62 effects. Each is drawn as a pedal plate in a colour of its own, with a small display that shows what it is doing to the sound while it does it.',
+    lead: `There are ${effects} effects. Each is drawn as a pedal plate in a colour of its own, with a small display that shows what it is doing to the sound while it does it.`,
     pictures: [{ name: 'plates', caption: 'An effect chain. Every display is live, and most have points to drag.' }],
     highlights: [
-      { icon: 'plate', name: '62 effects', text: 'Each one a pedal plate in a colour of its own, with 853 presets between them.' },
-      { icon: 'display', name: 'Displays you drag', text: 'An EQ shows its curve, a reverb its tail. On 61 of them you drag the picture itself.' },
-      { icon: 'chain', name: 'A chain for every sound', text: 'Each painted sound runs through effects of its own. 216 ready-made chains to start from.' },
+      { icon: 'plate', name: `${effects} effects`, text: `Each one a pedal plate in a colour of its own, with ${n(COUNTS.effectPresets)} presets between them.` },
+      { icon: 'display', name: 'Displays you drag', text: `An EQ shows its curve, a reverb its tail. On ${COUNTS.dragged} of them you drag the picture itself.` },
+      { icon: 'chain', name: 'A chain for every sound', text: `Each painted sound runs through effects of its own. ${n(chains)} ready-made chains to start from.` },
       { icon: 'mixer', name: 'A mixer made for ambient', text: 'An EQ that turns down what rings on, a compressor that rides swells over seconds.' },
     ],
     groups: [
@@ -439,8 +476,8 @@ export const SECTIONS: Section[] = [
         title: 'Plates',
         features: [
           { name: 'A live display', text: 'A compressor shows its curve and the gain it takes off. An EQ shows its curve over the live spectrum. A delay shows its repeats in seconds, a reverb its tail falling over time.' },
-          { name: 'Points to drag', text: 'On 61 of the displays you drag the picture itself: an EQ band, a threshold, a delay time, the length of a reverb.' },
-          { name: '853 presets', text: 'Every effect names the preset it is on, steps to the next, and lets you hear one before loading it. Save your own beside them.' },
+          { name: 'Points to drag', text: `On ${COUNTS.dragged} of the displays you drag the picture itself: an EQ band, a threshold, a delay time, the length of a reverb.` },
+          { name: `${n(COUNTS.effectPresets)} presets`, text: 'Every effect names the preset it is on, steps to the next, and lets you hear one before loading it. Save your own beside them.' },
           { name: 'Knobs', text: 'A knob turns by drag or wheel, a double press resets it, and one gesture is one undo step. The face shows the main knobs and the rest are one press away.' },
         ],
       },
@@ -449,7 +486,7 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'Four channels', text: 'Keys, Strokes, Mic and Master each take a chain. Every painted sound has a chain of its own, so each stroke of it runs through it.' },
           { name: 'Add, swap, reorder', keys: 'Q swaps', text: 'Add an effect from a search that puts what suits the channel first. Swap one for another in place. Carry a plate along the chain to reorder it.' },
-          { name: '216 chains', text: 'Ready-made rows of effects in seven groups: Space, Echo, Tape, Motion, Texture, Pitch and Master. Hear one first, then say which channel it goes onto.' },
+          { name: `${n(chains)} chains`, text: `Ready-made rows of effects, ${COUNTS.bankChains} in the bank and ${COUNTS.inAPack} more in each of ${packs} packs, in seven groups: Space, Echo, Tape, Motion, Texture, Pitch and Master. Hear one first, then say which channel it goes onto.` },
           { name: 'Your plug-ins', marks: ['mac'], text: 'VST3 and Audio Unit plug-ins sit in the chains beside the built-in effects, and plug-in instruments play from the keys. A plug-in that crashes in the scan is left out, and the scan goes on.' },
         ],
       },
@@ -579,7 +616,7 @@ export const SECTIONS: Section[] = [
     highlights: [
       { icon: 'agent', name: 'Ask in plain words', marks: ['account', 'key', 'untried'], text: 'A sound, a layout, a change. Each thing it does is a row in the pane, and Undo takes it back.' },
       { icon: 'ghost', name: 'Ghost strokes', text: 'It proposes before it paints. Its strokes wait on the field until you keep them.' },
-      { icon: 'select', name: 'The same controls', text: '153 tools for 231 of the 240 things a person can do. A test fails when one goes missing.' },
+      { icon: 'select', name: 'The same controls', text: `More than ${COUNTS.toolsOver} tools, for all but a few of the things a person can do. A test fails when one goes missing.` },
       { icon: 'outside', name: 'An outside agent', marks: ['mac', 'untried'], text: 'An agent in a terminal can use Ambient Town while you work in it.' },
       { icon: 'key', name: 'Your own key', marks: ['account', 'key'], text: 'Kept encrypted, never sent back to the page. A login is never read or used.' },
       { icon: 'measure', name: 'Measured', text: 'An agent cannot hear, so what it saves comes back measured. A silent result is refused.' },
@@ -588,7 +625,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'In the app',
         features: [
-          { name: 'Every action has a tool', text: 'Of 240 things a person can do, an agent can do 231 through 153 tools. A test fails the build when a tool goes missing. Nine things stay yours alone, signing in and uploading in public among them.' },
+          { name: 'Every action has a tool', text: `An agent can do nearly everything a person can, through more than ${COUNTS.toolsOver} tools. A test fails the build when a tool goes missing. A few things stay yours alone, signing in and uploading in public among them.` },
           { name: 'The agent pane', marks: ['account', 'key', 'untried'], text: 'Ask for a sound, a layout or a change in plain words. Each thing it does is a row in the pane. Stop halts it where it is, and Undo on a step takes back that step and all after it.' },
           { name: 'Ask from Find', keys: 'Cmd K', marks: ['account', 'key', 'untried'], text: 'Type what you want into Find. If no command has that name, your words go to the agent, and the status bar says which step it is on.' },
           { name: 'Ghost strokes', text: 'An agent does not have to paint to suggest. Its strokes land as ghosts that make no sound and are not saved. Paint over one to keep it, erase it to drop it.' },
