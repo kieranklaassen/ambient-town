@@ -305,6 +305,9 @@ export function PickerPanel({
         // On a chip or a star, return presses that.
         if (onButton) return
         event.preventDefault()
+        // A key held down is one Return, and none while it is still down from the press that opened the list:
+        // held on the cell, it picked the first row, the cell under it opened the list again, and the next one picked again.
+        if (event.repeat) return
         onEnter(event.shiftKey)
         return
       case 'Tab': {

@@ -166,6 +166,9 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
         move(rows.length - 1)
         break
       case 'Enter':
+        // A key held down is one Enter, and none while it is still down from the press that opened the list:
+        // held on the Find cell, it did the first row, the cell under it opened the list again, and the next one did the row again.
+        if (event.repeat) break
         // With the modifier the words go to the agent, whatever row is lit.
         if (event.metaKey || event.ctrlKey) handOver()
         else enter(current)

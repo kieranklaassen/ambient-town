@@ -84,6 +84,21 @@ describe('PickerPanel, a key pressed on a play cell', () => {
     expect(document.activeElement).toBe(screen.getByTestId('search'))
   })
 
+  it('takes Return once for a key held down, and not at all for one that was down as the panel opened', () => {
+    const { onEnter } = open()
+    const search = screen.getByTestId('search')
+    search.focus()
+    // Return held on the cell that opens the panel: what comes to the search is the same press still.
+    // Each is kept from the browser, and none picks a row: the panel would close, the cell under the key open it again, and the next one pick again.
+    expect(fireEvent.keyDown(search, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(search, { key: 'Enter', repeat: true })).toBe(false)
+    expect(onEnter).not.toHaveBeenCalled()
+    // Let go and pressed: one pick, however long it is held.
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false)
+    fireEvent.keyDown(search, { key: 'Enter', repeat: true })
+    expect(onEnter).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
   it('leaves Space and Return on a chip to the chip', () => {
     const { onType, onEnter } = open()
     const chip = screen.getByTestId('chip')

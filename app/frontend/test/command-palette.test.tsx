@@ -185,6 +185,24 @@ describe('CommandPalette', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('does nothing on an Enter that is still held from the press that opened the list, and one command for one held on it', () => {
+    const run = vi.fn()
+    const { onClose } = open(commands(run))
+    // Enter held on the Find cell: what comes to the field is that press still. Kept from the browser, and no command is done:
+    // the first row would be done, the list close, the cell under the key open it again, and the next one do the row again.
+    expect(fireEvent.keyDown(field(), { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(field(), { key: 'Enter', repeat: true })).toBe(false)
+    expect(run).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    // With the modifier it is the same: nothing goes to the agent for a key that is only still down.
+    expect(fireEvent.keyDown(field(), { key: 'Enter', ctrlKey: true, repeat: true })).toBe(false)
+    expect(onClose).not.toHaveBeenCalled()
+    press('Enter')
+    fireEvent.keyDown(field(), { key: 'Enter', repeat: true })
+    expect(run.mock.calls).toEqual([['play']])
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
   it('does a command that is pressed, and leaves the typing in the field', () => {
     const run = vi.fn()
     const { onClose } = open(commands(run))
