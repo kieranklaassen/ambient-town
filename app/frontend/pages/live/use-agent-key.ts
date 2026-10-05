@@ -73,8 +73,10 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent, 
   const [shellStatus, setStatus] = useState<AgentKeyStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
-  // Counts the asks: an answer that comes back after a later one was asked is stale.
-  const asks = useRef(0)
+  // The asks the shell has not answered yet, and the presses made so far: the line under the
+  // switch is the newest press's to clear.
+  const out = useRef(0)
+  const presses = useRef(0)
   // Counts the changes of who is signed in: what an answer asked before one says of an
   // account is about the last person, and is not held for the next to be shown as theirs.
   const person = useRef({ signedIn, changes: 0 })
@@ -84,24 +86,31 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent, 
   const ask = useCallback(
     (request: (agent: DesktopAgent) => Promise<AgentKeyAnswer | null>, quiet = false): Promise<void> => {
       if (!agent) return Promise.resolve()
-      const mine = ++asks.current
+      const press = quiet ? null : ++presses.current
       const whose = person.current.changes
+      out.current += 1
       setBusy(true)
       if (!quiet) setNote(null)
+      // What an older press has to say is still said; with nothing to say it leaves the newer one's line.
+      const say = (said: string | null) => {
+        if (press !== null && (press === presses.current || said !== null)) setNote(said)
+      }
       return request(agent)
         .then(
           (answer) => {
-            if (mine !== asks.current || !answer) return
+            if (!answer) return
+            // The shell answers each ask with how things stand once it has done what was asked, so the
+            // answer that comes last is the newest, whichever was asked first: one that was slow (the
+            // account's server) is not dropped for a quicker one asked after it.
             const { refused, failed, accountFailed, ...next } = answer
             setStatus(whose === person.current.changes || !next.account ? next : { ...next, account: null })
-            if (!quiet) setNote(refusalNote({ refused, failed, accountFailed }))
+            say(refusalNote({ refused, failed, accountFailed }))
           },
-          () => {
-            if (mine === asks.current && !quiet) setNote('The app did not answer. Try again.')
-          },
+          () => say('The app did not answer. Try again.'),
         )
         .finally(() => {
-          if (mine === asks.current) setBusy(false)
+          out.current -= 1
+          if (out.current === 0) setBusy(false)
         })
     },
     [agent],
