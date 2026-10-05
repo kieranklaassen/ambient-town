@@ -163,4 +163,19 @@ describe('useChords under a loop the page changes', () => {
     expect(chords.degrees()).toEqual(edited)
     expect(chords.at(140)).toEqual(edited)
   })
+
+  it('shows a drifted chord put back by hand to the one the piece keeps, though nothing is written', () => {
+    const chords = chordsOn(DRIFTING)
+    chords.press(() => chords.tools().onPlayingChange(true))
+    chords.at(1)
+    // The second time round one chord has moved on.
+    const drifted = chords.at(33)
+    const moved = drifted.findIndex((degree, slot) => degree !== DRIFTING.degrees[slot])
+    expect(moved).toBeGreaterThan(0)
+    expect(drifted.filter((degree, slot) => degree !== DRIFTING.degrees[slot])).toHaveLength(1)
+    // Put back: these are the chords the piece has, so the page is handed nothing new and does not draw again by itself.
+    act(() => chords.tools().onSwap(DRIFTING.degrees[moved], moved))
+    expect(chords.degrees()).toEqual(DRIFTING.degrees)
+    expect(chords.at(34)).toEqual(DRIFTING.degrees)
+  })
 })

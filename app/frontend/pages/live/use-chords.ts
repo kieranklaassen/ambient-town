@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import type { ChordParameters } from '@/audio/chord-engine'
 import { ChordPlayer, type ChordTimer } from '@/audio/chord-player'
@@ -83,6 +83,9 @@ export function useChords(options: UseChordsOptions): Chords {
   const [picked, setPicked] = useState<number | null>(null)
   const drifting = setup.drift === true
   const drift = useMemo(() => chordDrift(setup, scale, seed), [setup, scale, seed])
+  // An edit under Drift moves the round the drift counts from, which is kept here and not in the piece: the
+  // chords are drawn again for it, where the edit left the very chords the piece has and nothing was written.
+  const [, redraw] = useReducer((edits: number) => edits + 1, 0)
 
   // The chords as the piece keeps them, in a line: what an edit's round is kept under.
   const kept = useMemo(() => chordsKey(setup), [setup])
@@ -164,6 +167,7 @@ export function useChords(options: UseChordsOptions): Chords {
       latest.current.origins.set(chordsKey(next), at)
       latest.current.heldAt.set(chordsKey(next), at)
       if (playing) setRound(at)
+      redraw()
     }
     options.onSetupChange(next, label)
   }
