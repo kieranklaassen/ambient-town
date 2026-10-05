@@ -128,6 +128,20 @@ class Soundcloud::CallbacksControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "an exchange answered with a yes that holds no tokens stores nothing and says so" do
+    with_fake_soundcloud do |fake|
+      post soundcloud_connection_path
+      callback = approve_on_soundcloud(response.location)
+      fake.refuse :token, 200, "Down for maintenance."
+
+      get callback
+
+      assert_response :unprocessable_entity
+      assert_page "failed", "SoundCloud did not complete the sign-in, so no account was connected."
+      assert_equal 0, SoundcloudConnection.count
+    end
+  end
+
   test "the tokens are kept when SoundCloud will not say whose they are" do
     with_fake_soundcloud do |fake|
       post soundcloud_connection_path
