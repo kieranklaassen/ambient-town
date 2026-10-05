@@ -47,6 +47,7 @@ import DeviceStrip, {
 } from '@/pages/live/device-strip'
 import { CARRY_HOLD_MS } from '@/pages/live/channel-carry'
 import { mergeOps } from '@/pages/live/channel-merge'
+import { chainText } from '@/pages/live/channel-panels'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { mapTargetFor } from '@/pages/live/map-targets'
 import type { MidiMapLink } from '@/pages/live/midi-map-cell'
@@ -2568,6 +2569,13 @@ describe('The mix', () => {
       expect(merging.onRequest).not.toHaveBeenCalled()
     })
 
+    it('names a long chain by its first two effects and counts the rest', () => {
+      expect(chainText(['Chorus'])).toBe('Chorus')
+      expect(chainText(['Chorus', 'Tape echo'])).toBe('Chorus, Tape echo')
+      expect(chainText(['Chorus', 'Tape echo', 'Hall'])).toBe('Chorus, Tape echo +1')
+      expect(chainText(['Chorus', 'Tape echo', 'Hall', 'EQ'])).toBe('Chorus, Tape echo +2')
+    })
+
     it('asks which chain to keep when both have effects, with the channel that stays as the row in hand', async () => {
       const { live, ctx, channels } = await mixOf(RAIN, CHOIR)
       registerFake(live, ctx, 'tape-echo', 'Tape echo', 'delay')
@@ -2586,10 +2594,12 @@ describe('The mix', () => {
       expect(panel.getAttribute('aria-label')).toBe('Merge Rain on tin into Choir pad')
       expect(screen.getByTestId('merge-ask-head').textContent).toBe('Merge Rain on tin into Choir padesc')
       expect(panel.textContent).toContain('Both have effects. Keep which chain?')
-      // The channel that stays comes first and has the keys; each row counts its chain.
+      // The channel that stays comes first and has the keys; each row names the effects of its chain, in signal order.
       const rows = [...panel.querySelectorAll('button[data-row]')]
       expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual(['merge-keep-into', 'merge-keep-from'])
-      expect(rows.map((row) => row.textContent)).toEqual(['Choir pad2 effects', 'Rain on tin1 effect'])
+      expect(rows.map((row) => row.textContent)).toEqual(['Choir padChorus, Tape echo', 'Rain on tinTape echo'])
+      expect(screen.getByTestId('merge-keep-into-chain').textContent).toBe('Chorus, Tape echo')
+      expect(screen.getByTestId('merge-keep-from-chain').textContent).toBe('Tape echo')
       expect(rows.map((row) => row.getAttribute('title'))).toEqual([
         'Keep the effects of Choir pad: Chorus, Tape echo',
         'Keep the effects of Rain on tin: Tape echo',
@@ -3419,6 +3429,17 @@ describe('The mix', () => {
     rerender(<Strip live={live} view="mix" rows={DEFAULT_DEVICE_ROWS} mix={{ channels }} />)
     expect(screen.queryByTestId('mix-hints')).toBeNull()
     expect(screen.getByTestId('mix-sounds').textContent).toBe('2')
+  })
+
+  it('counts the sounds and not the strips: two sounds merged into one channel are two sounds', async () => {
+    const { live, channels } = await mixOf(RAIN, CHOIR)
+    const merged = [{ ...channels[0], strokes: 2, merged: [{ ...CHOIR, colour: 3, strokes: 1 }] }]
+    render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: merged }} />)
+    expect(screen.getAllByTestId(/^mixer-strip-\d+$/)).toHaveLength(1)
+    expect(screen.getByTestId('mix-sounds').textContent).toBe('2')
+    expect(findInfo(screen.getByTestId('mix-sounds'), document.body)?.entry.text).toContain(
+      'Sounds merged into one channel share a strip',
+    )
   })
 })
 

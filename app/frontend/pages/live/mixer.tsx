@@ -246,7 +246,7 @@ interface StripInfo {
 const NEEDS_AUDIO = 'Works once audio has started.'
 /** How two channels are merged, on the name that is carried. */
 const MERGE_BY_NAME =
-  'Dragged onto the name of another sound it merges the two channels: this one goes into that one, and its strokes play through that strip from then on. With a finger, hold the name a moment first. If both have effects you are asked which chain to keep.'
+  'Dragged onto the name of another sound it merges the two channels: this one goes into that one, and its strokes play through that strip from then on, at that strip\'s level and pan and not at its own. With a finger, hold the name a moment first. If both have effects you are asked which chain to keep.'
 /** How a strip's one peak bar is read; the Master says its own two. */
 const PEAK_BAR = 'The bar is the peak, with a mark that holds the highest one for a moment. It is lit in segments: warm from −12 dB, hot from −6, and the lamp over it stays lit after a clip until the meter is clicked.'
 
@@ -1295,18 +1295,18 @@ export function MixSide({
       // Across a phone's head the two lines share the row, and neither is narrower than its words: at 320 wide equal halves left Clear under the fold cell.
       className={across ? 'flex min-w-0 flex-1 [&>*]:min-w-max [&>*]:flex-1 [&>*]:border-l' : 'flex min-h-0 flex-1 flex-col'}
       data-testid="mix-side"
-      {...infoProps('Mix', 'What the mix holds: how many sounds have a strip, and how many strips are soloed.')}
+      {...infoProps('Mix', 'What the mix holds: how many sounds play through it, and how many strips are soloed.')}
     >
       <div
         className={LINE}
         {...infoProps(
           'Sounds',
-          'How many painted sounds have a strip in the mix. The keys, the mic and the Master are always there and are not counted.',
+          'How many painted sounds play through the mix. Sounds merged into one channel share a strip, so there can be fewer strips than sounds. The keys, the mic and the Master are always there and are not counted.',
         )}
       >
         Sounds
         <output className={VALUE} data-testid="mix-sounds">
-          {channels.length}
+          {channels.reduce((sounds, channel) => sounds + 1 + (channel.merged?.length ?? 0), 0)}
         </output>
       </div>
       <div
