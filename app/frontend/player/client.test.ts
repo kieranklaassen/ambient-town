@@ -222,6 +222,20 @@ describe('waiting for the player’s page', () => {
     expect(document.querySelector('iframe')).toBeNull()
   })
 
+  it('waits without end when told to, and for longer than a timer can count: a browser would end either at once', async () => {
+    for (const timeoutMs of [Infinity, 2 ** 31]) {
+      const { opening, frame, ready } = start({ timeoutMs })
+      const seen = watch(opening)
+      await vi.advanceTimersByTimeAsync(DEFAULT_PLAYER_TIMEOUT_MS * 3)
+      expect(seen.settled).toBe(false)
+      expect(frame.isConnected).toBe(true)
+      ready()
+      const player = await opening
+      expect(vi.getTimerCount()).toBe(0)
+      player.close()
+    }
+  })
+
   it('does not give up on a player that is up', async () => {
     const { player, frame, say, asked } = await up()
     await vi.advanceTimersByTimeAsync(DEFAULT_PLAYER_TIMEOUT_MS * 2)
