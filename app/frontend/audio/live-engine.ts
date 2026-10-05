@@ -551,7 +551,6 @@ export class LiveEngine {
     this.engine = engine
     this.document = document
     this.renderer = renderer
-    this.arbiter = new Arbiter(document, { renderer })
     this.setAside = unplayable
     this.clips = renderer.group(CLIPS_GROUP)
     this.plate = plate
@@ -561,6 +560,9 @@ export class LiveEngine {
     this.toneStage = toneStage
     this.audition = audition
     this.fedInstrument = this.synth.device
+    // Made once the group and the instrument above were found: an arrangement that did not render
+    // has neither, and nothing may be left listening to the document when this throws for it.
+    this.arbiter = new Arbiter(document, { renderer })
     this.strokeEdits = new StrokeEdits(document.score)
     // Registered after the renderer's own listener, so by the time this one
     // asks, the render the change caused is already queued.
@@ -692,6 +694,7 @@ export class LiveEngine {
       await renderer.render(document.score).catch(didNotRender)
       await renderer.whenIdle()
     }
+    let live: LiveEngine | null = null
     try {
       // The app fetches and decodes samples itself (it wants their peaks and
       // kind for the field), so the renderer is told not to.
@@ -703,7 +706,7 @@ export class LiveEngine {
       await renderer.whenIdle()
       while (loaded) await bringUpLoaded(renderer)
 
-      const live = new LiveEngine(
+      live = new LiveEngine(
         context,
         engine,
         document,
@@ -724,6 +727,20 @@ export class LiveEngine {
         live.setAside = unplayable
       }
       return live
+    } catch (error) {
+      // Nobody is handed an engine that was not built (an arrangement with a device that does not
+      // load renders nothing to build on), so what was made of it is taken down here. Left
+      // standing, its renderer goes on following the arrangement on a graph nobody hears: every
+      // edit of the piece is tried on it again, and each Retry adds another.
+      if (live) live.dispose()
+      else {
+        audition.dispose()
+        plate.dispose()
+        vibeStage.dispose()
+        toneStage.dispose()
+        engine.dispose()
+      }
+      throw error
     } finally {
       stopNoting()
     }

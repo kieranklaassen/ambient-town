@@ -1640,6 +1640,60 @@ describe('LiveEngine follows the arrangement', () => {
     expect(heard[0]).toBe('load')
   })
 
+  it('takes down what it made of an engine that could not be built, and no longer follows the arrangement', async () => {
+    const { LiveEngine } = await import('./live-engine')
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // The piece has an effect on its master that does not load here: nothing of it renders.
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'echo-1', deviceId: 'echo', params: {}, bypass: false },
+      index: 0,
+    })
+    let tried = 0
+    const ctx = createMockContext({ sampleRate: 48000 })
+    const building = LiveEngine.create(
+      asAudioContext(ctx) as AudioContext,
+      {
+        instrument: { wasm: engineModule, createNode: mockNodeFactory },
+        plate: { wasm: plateModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+        register: (devices) => {
+          standInFor(devices, MASTER_LIMITER)
+          if (devices.has('echo')) devices.unregister('echo')
+          devices.register({
+            id: 'echo',
+            name: 'echo',
+            kind: 'wasm',
+            category: 'delay',
+            version: 1,
+            params: RECORDED_PARAMS,
+            create: async () => {
+              tried += 1
+              throw new Error('echo would not load')
+            },
+          })
+        },
+      },
+      document,
+    )
+    await expect(building).rejects.toThrow()
+    expect(tried).toBe(1)
+    const logged = said.mock.calls.length
+
+    // The page lives on with the piece, and Retry builds another engine on it: an edit is not
+    // tried again on the one that failed.
+    document.apply({ type: 'strip.set', owner: 'master', param: 'level', value: 0.5 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(tried).toBe(1)
+    expect(said.mock.calls.length).toBe(logged)
+    // The audition core and the plate went with it.
+    const [auditionNode, plateNode] = ctx.workletNodes
+    expect(auditionNode.disconnectCalls.count).toBeGreaterThanOrEqual(1)
+    expect(plateNode.disconnectCalls.count).toBeGreaterThanOrEqual(1)
+    said.mockRestore()
+  })
+
   it('hands a clip to the graph once its start is inside the lookahead', async () => {
     const { ctx, live } = await build()
     await live.loadSample(7, new ArrayBuffer(2))
