@@ -2339,7 +2339,7 @@ describe(
       const file = await accountFile()
       const kept = JSON.parse(readFileSync(file, 'utf8'))
       ;({ token } = kept)
-      assert.deepEqual(kept, { version: 1, server: account.url, seen: true, email: OWNER.email, token })
+      assert.deepEqual(kept, { version: 1, server: account.url, seen: true, email: OWNER.email, name: null, id: null, invites: false, token })
       assert.ok(account.tokens.has(token))
       if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
       const [inPage, password] = await page.evaluate(
@@ -2710,7 +2710,7 @@ describe(
         ([email, password]) => globalThis.ambientLiveDesktop.account.signIn(email, password),
         [OWNER.email, OWNER.password],
       )
-      assert.deepEqual(answer, { account: { email: OWNER.email } })
+      assert.deepEqual(answer, { account: { email: OWNER.email, name: null, id: null, invites: false } })
       ;[token] = account.tokens
       address = await cable()
       assert.equal(address, `ws://${account.host}/cable`)

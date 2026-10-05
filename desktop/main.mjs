@@ -824,7 +824,7 @@ if (!app.requestSingleInstanceLock()) {
     fromApp(event.senderFrame?.url) ? sessionFiles.recent() : [],
   )
   // The account: who is signed in, signing in and out, where its cable is, and the page's requests
-  // for saved sessions. The token stays here.
+  // to it, which are the short list in `account.mjs`. The token stays here.
   ipcMain.handle('ambient-live:account', (event, action) =>
     fromApp(event.senderFrame?.url) ? accountAnswer(action) : null,
   )
