@@ -90,6 +90,6 @@ The account's side, and how the two are kept in step, is in `docs/cloud-sync.md`
 
 The page never names a place on disk by itself. In the desktop app the shell writes and reads only a path the person picked in a dialog, opened the app with, or saved or opened before (the list is `recent-sessions.json` in the app's own folder). A file is written whole or not at all: beside its place first, then moved onto it.
 
-An agent has `save_session_file` and `open_session_file`. It cannot pick a place either: with no file yet the dialog opens for the person, and `open_session_file` takes a path only from `session.recentFiles` in `get_state`.
+An agent has `save_session_file` and `open_session_file`. It cannot pick a place either: with no file yet the dialog opens for the person, and `open_session_file` takes a path only from `session.recentFiles` in `get_state`. In a browser a path is refused, since none is read there, and the Open dialog shows only right after a press of the person's own: asked for at any other time, `open_session_file` is refused with a line that says so.
 
 A file from a newer version of the app than the one opening it is refused with a line that says so (`version` in `session.json`).

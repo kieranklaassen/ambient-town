@@ -61,7 +61,7 @@ async function opened() {
       renders: () => renders,
       allowed: isAllowedSampleUrl,
       made: (sampleId) => recipes.get(sampleId),
-      sampleUrl: (sampleId) => sounds.factorySample(sampleId)?.url ?? null,
+      sampleUrl: (sampleId) => sounds.factorySample(sampleId)?.url ?? (recipes.has(sampleId) ? `made:${sampleId}` : null),
       takeAudio: async () => null,
       fetch,
       loaded: () => {},
@@ -185,6 +185,22 @@ describe('SampleLoader and the packs’ sounds', () => {
     library.offline = false
     expect(await loader.load(recipe.sampleId, `made:${recipe.sampleId}`)).not.toBeNull()
     expect(run.mock.calls.map(([job]) => job.kind)).toEqual(['sound', 'made'])
+  })
+
+  it('leaves a sound made from a sound made from a pack’s sound unloaded too while the packs cannot be fetched', async () => {
+    const { sounds, loader, run, packed, recipes } = await opened()
+    const first = madeFrom(sounds.factorySampleId(packed))
+    const second = { ...madeFrom(first.sampleId), sampleId: first.sampleId + 1, name: 'Hall over that' }
+    recipes.set(first.sampleId, first)
+    recipes.set(second.sampleId, second)
+    library.offline = true
+    // The sound it is made from came back unloaded for want of the packs: rendered without it, this one would fail for good.
+    expect(await loader.load(second.sampleId, `made:${second.sampleId}`)).toBeNull()
+    expect(run).not.toHaveBeenCalled()
+    library.offline = false
+    expect(await loader.load(second.sampleId, `made:${second.sampleId}`)).not.toBeNull()
+    expect(run.mock.calls.map(([job]) => job.kind)).toEqual(['sound', 'made', 'made'])
+    expect(run.mock.calls[2][0]).toMatchObject({ recipe: second, source: { key: expect.any(String) } })
   })
 
   it('renders a sound made from a sound that is gone as it did, without asking for the packs twice', async () => {
