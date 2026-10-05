@@ -12,6 +12,10 @@ import { after, afterEach, before, beforeEach, describe, it } from 'node:test'
 import { ACCOUNT_FILE, Account, DEFAULT_SERVER, multipart, serverName, serverOrigin } from '../account.mjs'
 
 const EMAIL = 'owner@example.com'
+/** What the server says of that account: its address, the name other people see, an id that is not the address, and whether it makes invitations. */
+const ACCOUNT = { email: EMAIL, name: 'Sam', id: '5f2a9c0b7d1e4a36', invites: true }
+/** What the server says once a share of a piece has ended: piece 7 here. */
+const SHARE_ENDED = { error: 'This piece is no longer shared with you.', share: 'ended' }
 const PASSWORD = 'made-up-password'
 const KEY = 'sk-ant-api03-made-up-for-the-tests-0001'
 const OTHER_KEY = 'sk-ant-api03-made-up-for-the-tests-0002'
@@ -24,6 +28,8 @@ function standIn() {
   const state = {
     tokens: new Set(),
     asked: [],
+    // What `/device` says of who is signed in.
+    account: { ...ACCOUNT },
     arrangements: [{ id: 1, name: 'Dusk', updated_at: '2026-10-02T21:00:00Z', revision: 0 }],
     takes: new Map(),
     files: new Map(),
@@ -53,11 +59,11 @@ function standIn() {
       issued += 1
       const token = `made-up-token-${issued}`
       state.tokens.add(token)
-      return answer(201, { account: { email: EMAIL }, token })
+      return answer(201, { account: state.account, token })
     }
     const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1]
     if (!token || !state.tokens.has(token)) return answer(401, { error: 'Sign in to save sessions and open them again.' })
-    if (request.url === '/device' && request.method === 'GET') return answer(200, { account: { email: EMAIL } })
+    if (request.url === '/device' && request.method === 'GET') return answer(200, { account: state.account })
     if (request.url === '/device' && request.method === 'DELETE') {
       state.tokens.delete(token)
       response.writeHead(204)
@@ -88,6 +94,8 @@ function standIn() {
         return answer(200, kept())
       }
     }
+    // Piece 7 was shared with this account, and that share has ended.
+    if (request.url.startsWith('/arrangements/7')) return answer(403, SHARE_ENDED)
     if (request.url === '/arrangements' && request.method === 'GET') return answer(200, { arrangements: state.arrangements })
     if (request.url === '/arrangements' && request.method === 'POST') {
       const saved = { id: 2, name: JSON.parse(body.toString()).name, updated_at: '2026-10-02T22:00:00Z', revision: 0 }
@@ -136,6 +144,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ambient-town-account-'))
   rails.state.asked.length = 0
   rails.state.tokens.clear()
+  rails.state.account = { ...ACCOUNT }
   rails.state.up = true
   rails.state.agentKey = null
   rails.state.anthropic = true
@@ -201,8 +210,8 @@ describe('before anyone signs in', () => {
 describe('signing in', () => {
   it('sends the address and password once, and keeps the token and never the password', async () => {
     const account = make()
-    assert.deepEqual(await account.signIn(EMAIL, PASSWORD), { account: { email: EMAIL } })
-    assert.deepEqual(account.status(), { server: new URL(url).host, address: url, available: true, account: { email: EMAIL } })
+    assert.deepEqual(await account.signIn(EMAIL, PASSWORD), { account: ACCOUNT })
+    assert.deepEqual(account.status(), { server: new URL(url).host, address: url, available: true, account: ACCOUNT })
 
     const [asked] = rails.state.asked
     assert.equal(`${asked.method} ${asked.path}`, 'POST /device')
@@ -216,6 +225,39 @@ describe('signing in', () => {
     if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
     // What the page is told has no token in it.
     assert.equal(JSON.stringify(account.status()).includes('made-up-token'), false)
+  })
+
+  it('tells the page four things of who is signed in, and nothing else the server says of them', async () => {
+    // A server that says more of an account than the page is to know.
+    rails.state.account = { ...ACCOUNT, sessions: 3 }
+    const account = make()
+    const told = [await account.signIn(EMAIL, PASSWORD), account.status(), await account.look(), make().status()]
+    assert.deepEqual(told[0], { account: ACCOUNT })
+    for (const status of told.slice(1)) assert.deepEqual(status.account, ACCOUNT)
+    // The token is the shell's: in none of it.
+    const [token] = rails.state.tokens
+    assert.equal(JSON.stringify(told).includes(token), false)
+  })
+
+  it('reads a sign-in kept before an account had a name with none, until the server is asked', async () => {
+    writeFileSync(
+      join(dir, ACCOUNT_FILE),
+      JSON.stringify({ version: 1, server: url, seen: true, email: EMAIL, token: 'made-up-token-on-file' }),
+    )
+    rails.state.tokens.add('made-up-token-on-file')
+    const account = make()
+    assert.deepEqual(account.status().account, { email: EMAIL, name: null, id: null, invites: false })
+    assert.deepEqual((await account.look()).account, ACCOUNT)
+    // What the server said is kept: the next launch knows it without asking.
+    assert.deepEqual(make().status().account, ACCOUNT)
+  })
+
+  it('says no more of the account than the server does, once it is one from before accounts had names', async () => {
+    const account = make()
+    await account.signIn(EMAIL, PASSWORD)
+    rails.state.account = { email: EMAIL }
+    assert.deepEqual((await account.look()).account, { email: EMAIL, name: null, id: null, invites: false })
+    assert.deepEqual(make().status().account, { email: EMAIL, name: null, id: null, invites: false })
   })
 
   it('says what the server said about a wrong password, and signs nobody in', async () => {
@@ -235,14 +277,14 @@ describe('signing in', () => {
 
   it('is still signed in at the next launch, and signed out when pointed at another server', async () => {
     await make().signIn(EMAIL, PASSWORD)
-    assert.deepEqual(make().status().account, { email: EMAIL })
+    assert.deepEqual(make().status().account, ACCOUNT)
     assert.equal(new Account({ dir, server: 'https://elsewhere.example' }).status().account, null)
   })
 
   it('finds out at a look that the sign-in was ended somewhere else', async () => {
     const account = make()
     await account.signIn(EMAIL, PASSWORD)
-    assert.deepEqual((await account.look()).account, { email: EMAIL })
+    assert.deepEqual((await account.look()).account, ACCOUNT)
     rails.state.tokens.clear()
     assert.equal((await account.look()).account, null)
     assert.equal(make().status().account, null)
@@ -257,9 +299,9 @@ describe('signing in', () => {
       JSON.stringify({ ...JSON.parse(readFileSync(join(dir, ACCOUNT_FILE), 'utf8')), server: 'http://127.0.0.1:9' }),
     )
     const offline = new Account({ dir, server: 'http://127.0.0.1:9' })
-    assert.deepEqual((await offline.look()).account, { email: EMAIL })
+    assert.deepEqual((await offline.look()).account, ACCOUNT)
     assert.equal((await offline.request({ method: 'GET', path: '/arrangements' })).status, 0)
-    assert.deepEqual(offline.status().account, { email: EMAIL })
+    assert.deepEqual(offline.status().account, ACCOUNT)
   })
 })
 
@@ -341,7 +383,64 @@ describe('signed in', () => {
     assert.equal((await account.request({ method: 'GET', path: `/takes/${uid}-2` })).status, 404)
   })
 
-  it('asks for nothing but the saved sessions, their takes and their audio files', async () => {
+  it('asks for a piece’s shares, its copy and its audio, the account’s name and the invitations, and for nothing beside each', async () => {
+    const take = '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'
+    const file = '9f86d081884c7d659a2feaa0c55ad015'
+    // Each with the paths beside it that are not asked for: an id that is not all digits, a uid that is no uid.
+    const asks = [
+      ['GET', '/arrangements/1/shares', '/arrangements/1a/shares'],
+      ['POST', '/arrangements/1/shares', '/arrangements/1a/shares'],
+      ['DELETE', '/arrangements/1/shares/2', '/arrangements/1a/shares/2', '/arrangements/1/shares/2a'],
+      ['DELETE', '/arrangements/1/shares/mine', '/arrangements/1a/shares/mine'],
+      ['POST', '/arrangements/1/copy', '/arrangements/1a/copy'],
+      ['GET', '/arrangements/1/takes', '/arrangements/1a/takes'],
+      ['POST', '/arrangements/1/takes', '/arrangements/1a/takes'],
+      ['GET', `/arrangements/1/takes/${take}`, `/arrangements/1a/takes/${take}`, '/arrangements/1/takes/0B0E7F52'],
+      ['GET', '/arrangements/1/sound_files', '/arrangements/1a/sound_files'],
+      ['POST', '/arrangements/1/sound_files', '/arrangements/1a/sound_files'],
+      ['GET', `/arrangements/1/sound_files/${file}`, `/arrangements/1a/sound_files/${file}`, '/arrangements/1/sound_files/9F86D081'],
+      ['PATCH', '/account'],
+      ['GET', '/invitations'],
+      ['POST', '/invitations'],
+      ['DELETE', '/invitations/3', '/invitations/3a'],
+    ]
+
+    for (const [method, path] of asks) await account.request({ method, path })
+    assert.deepEqual(
+      rails.state.asked.map(({ method, path }) => `${method} ${path}`),
+      asks.map(([method, path]) => `${method} ${path}`),
+    )
+    const [token] = rails.state.tokens
+    for (const asked of rails.state.asked) assert.equal(asked.headers.authorization, `Bearer ${token}`, `${asked.method} ${asked.path}`)
+
+    rails.state.asked.length = 0
+    for (const [method, path, ...beside] of asks) {
+      // With a query, with a slash after it, and with a segment more, which is no uid so that it is none after a list of takes either.
+      for (const other of [`${path}?x=1`, `${path}/`, `${path}/x.wav`, ...beside]) {
+        const answer = await account.request({ method, path: other })
+        assert.equal(answer.status, 403, `${method} ${other}`)
+        assert.equal(text(answer).error, 'The app does not ask the account for that.', `${method} ${other}`)
+      }
+    }
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('hands the page the server’s word that a share has ended, as it came', async () => {
+    for (const [method, path] of [
+      ['PATCH', '/arrangements/7'],
+      ['GET', '/arrangements/7/takes/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'],
+      ['POST', '/arrangements/7/copy'],
+    ]) {
+      const answer = await account.request({ method, path })
+      assert.equal(answer.status, 403, `${method} ${path}`)
+      assert.match(answer.type, /^application\/json/)
+      assert.equal(Buffer.from(answer.body).toString(), JSON.stringify(SHARE_ENDED), `${method} ${path}`)
+    }
+    // The end of a share is not the end of the sign-in.
+    assert.deepEqual(account.status().account, ACCOUNT)
+  })
+
+  it('asks for nothing but the saved sessions, their audio and their shares, the account’s name and the invitations', async () => {
     for (const [method, path] of [
       ['GET', '/'],
       ['GET', '/device'],
@@ -362,6 +461,13 @@ describe('signed in', () => {
       ['GET', '/agent/key'],
       ['POST', '/agent/key'],
       ['DELETE', '/agent/key'],
+      // One invitation by itself, the page an invitation is accepted on, the sign-in of a page,
+      // a share changed, and a share ended under another word than the one for the person's own.
+      ['GET', '/invitations/1'],
+      ['POST', '/join'],
+      ['GET', '/session'],
+      ['PATCH', '/arrangements/1/shares/2'],
+      ['DELETE', '/arrangements/1/shares/yours'],
       [undefined, undefined],
     ]) {
       const answer = await account.request({ method, path })
@@ -429,7 +535,7 @@ describe('the API key the account keeps', () => {
     assert.deepEqual(await account.keepAgentKey(LOGIN), { error: NOT_A_KEY, status: 422 })
     assert.equal(rails.state.agentKey, null)
     // A refusal is not the end of the sign-in.
-    assert.deepEqual(account.status().account, { email: EMAIL })
+    assert.deepEqual(account.status().account, ACCOUNT)
     // Nothing to send is not sent.
     rails.state.asked.length = 0
     assert.deepEqual(await account.keepAgentKey(''), { error: 'There was no API key to send.', status: 422 })
@@ -474,7 +580,7 @@ describe('the API key the account keeps', () => {
     assert.deepEqual(await offline.agentKey(), unreached)
     assert.deepEqual(await offline.keepAgentKey(KEY), unreached)
     assert.deepEqual(await offline.forgetAgentKey(), unreached)
-    assert.deepEqual(offline.status().account, { email: EMAIL })
+    assert.deepEqual(offline.status().account, ACCOUNT)
   })
 
   it('does not take an answer that says nothing for an account that keeps no key', async () => {
@@ -532,7 +638,7 @@ describe('the API key the account keeps', () => {
     try {
       assert.deepEqual(await account.keepAgentKey(KEY), { error: `${new URL(url).host} could not be reached.`, status: 0 })
       assert.deepEqual(elsewhere.state.asked, [])
-      assert.deepEqual(account.status().account, { email: EMAIL })
+      assert.deepEqual(account.status().account, ACCOUNT)
     } finally {
       await elsewhere.stop()
     }
@@ -549,13 +655,79 @@ describe('the API key the account keeps', () => {
   })
 })
 
+describe('the line to the account’s other stations', () => {
+  /** Signed in at `server` as an earlier launch left it: nothing asks that server. */
+  const signedInAt = (server) => {
+    writeFileSync(
+      join(dir, ACCOUNT_FILE),
+      JSON.stringify({ version: 1, server, seen: true, email: EMAIL, token: 'made-up-token-on-file' }),
+    )
+    return new Account({ dir, server })
+  }
+
+  it('has an address for the page’s socket once someone is signed in, and none before', async () => {
+    const account = make()
+    const address = `${url.replace(/^http/, 'ws')}/cable`
+    assert.equal(account.cable(), null)
+    await account.signIn(EMAIL, PASSWORD)
+    assert.equal(account.cable(), address)
+    await account.signOut()
+    assert.equal(account.cable(), null)
+    // The shell watches that address whoever is signed in.
+    assert.equal(account.cableAddress, address)
+    // Asking for it asked the server nothing.
+    assert.deepEqual(
+      rails.state.asked.map(({ method, path }) => `${method} ${path}`),
+      ['POST /device', 'DELETE /device'],
+    )
+  })
+
+  it('is the server’s own address as a socket’s: secure where the server is', () => {
+    assert.equal(signedInAt('https://account.example').cable(), 'wss://account.example/cable')
+    assert.equal(signedInAt('https://account.example:8443').cable(), 'wss://account.example:8443/cable')
+    assert.equal(signedInAt('http://localhost:3000').cable(), 'ws://localhost:3000/cable')
+  })
+
+  it('adds the sign-in to a socket for that address, and to nothing else', async () => {
+    const account = make()
+    await account.signIn(EMAIL, PASSWORD)
+    const [token] = rails.state.tokens
+    const address = account.cable()
+    assert.deepEqual(account.cableSignIn(address), { Authorization: `Bearer ${token}` })
+    for (const other of [
+      `${address}?x=1`,
+      `${address}/`,
+      `${address}2`,
+      `${address}#x`,
+      // The same place asked as a page asks, and the cable of another server.
+      `${url}/cable`,
+      'ws://elsewhere.example/cable',
+      `${url}/arrangements`,
+      '',
+      undefined,
+    ]) {
+      assert.equal(account.cableSignIn(other), null, String(other))
+    }
+    // What the page is told has no token in it.
+    assert.equal(JSON.stringify([account.status(), account.cable()]).includes(token), false)
+  })
+
+  it('adds nothing while nobody is signed in', async () => {
+    const account = make()
+    assert.equal(account.cableSignIn(account.cableAddress), null)
+    await account.signIn(EMAIL, PASSWORD)
+    await account.signOut()
+    assert.equal(account.cableSignIn(account.cableAddress), null)
+  })
+})
+
 describe('what the menu bar is told', () => {
   it('hears of each change in who is signed in and whether there is a server, once, and of nothing else', async () => {
     const heard = []
     const account = make({ onChange: (status) => heard.push(status) })
     const server = new URL(url).host
     const out = { server, address: url, available: true, account: null }
-    const signedIn = { server, address: url, available: true, account: { email: EMAIL } }
+    const signedIn = { server, address: url, available: true, account: ACCOUNT }
 
     // The server answers for the first time; a second look finds nothing new.
     await account.look()
@@ -577,6 +749,18 @@ describe('what the menu bar is told', () => {
     rails.state.tokens.clear()
     await account.request({ method: 'GET', path: '/arrangements' })
     assert.deepEqual(heard, [out, signedIn, out, signedIn, out])
+  })
+
+  it('hears nothing of a name the account is given, which the page is told at the next look', async () => {
+    const heard = []
+    const account = make({ onChange: (status) => heard.push(status) })
+    await account.signIn(EMAIL, PASSWORD)
+    assert.equal(heard.length, 1)
+
+    rails.state.account = { ...ACCOUNT, name: 'Sam K' }
+    assert.deepEqual((await account.look()).account, { ...ACCOUNT, name: 'Sam K' })
+    // The same person, signed in as before: what the shell knew of them is not about someone else now.
+    assert.equal(heard.length, 1)
   })
 })
 

@@ -13,9 +13,11 @@
 // build in standalone/dist. Skipped when the host or its test plug-ins have
 // not been built, unless AMBIENT_LIVE_REQUIRE_DESKTOP is set. The outside
 // agent's test and the agent window's at the end need the standalone build
-// only, and so do the tests of a session in a file and in the account. No key
-// or password in this file is real, and the model and the account's server
-// they ask are stand-ins on this machine.
+// only, and so do the tests of a session in a file and in the account, and of
+// a piece someone else shares. The test of the line to the account's stations
+// needs neither: it gives the shell a page of its own. No key or password in
+// this file is real, and the model and the account's server they ask are
+// stand-ins on this machine.
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -39,6 +41,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { build as bundle } from 'esbuild'
 import { _electron as electron } from 'playwright-core'
 
 import {
@@ -2048,24 +2051,75 @@ describe(
   },
 )
 
+/** One frame of text as a server writes it on a socket. None here is too long for a length of two bytes. */
+function socketFrame(text) {
+  const body = Buffer.from(text)
+  const head =
+    body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 0xff])
+  return Buffer.concat([head, body])
+}
+
+/** The frames of text in what a page wrote on a socket, masked as a browser sends them, and the bytes of one not whole yet. */
+function socketTexts(bytes) {
+  const texts = []
+  let at = 0
+  while (bytes.length - at >= 2) {
+    let length = bytes[at + 1] & 0x7f
+    let head = 2
+    if (length === 126) {
+      if (bytes.length - at < 4) break
+      length = bytes.readUInt16BE(at + 2)
+      head = 4
+    }
+    if (bytes.length - at < head + 4 + length) break
+    const mask = bytes.subarray(at + head, at + head + 4)
+    const body = Buffer.from(bytes.subarray(at + head + 4, at + head + 4 + length))
+    for (let each = 0; each < body.length; each += 1) body[each] ^= mask[each % 4]
+    if ((bytes[at] & 0x0f) === 1) texts.push(body.toString())
+    at += head + 4 + length
+  }
+  return { texts, rest: bytes.subarray(at) }
+}
+
 /**
  * The account's server, as much of it as the app asks: one owner who signs in
  * at `/device` for a token, and saved sessions that count their saves and
  * refuse one that started from an older count. `saveElsewhere` is another
- * machine saving a session of the account. And the one API key the account
- * keeps for the agent, of which it says how it ends and never the key.
+ * machine saving a session of the account. And the pieces another person
+ * shares with the account, which it lists apart from its own: `share` is that
+ * person sharing one of theirs, with the takes their account keeps for it,
+ * which are asked for by way of the piece; a save of it keeps the name they
+ * gave it; and `endShare` is them ending the share, after which whatever is
+ * asked of the piece is refused as a share that ended. And the one API key the
+ * account keeps for the agent, of which it says how it ends and never the key.
+ * And its cable, as much as a station's socket asks of it: a socket at `/cable`
+ * is let in by the token its handshake carries, welcomed, and its subscription
+ * confirmed; any other is told it is not signed in. `handshakes` is every one
+ * as it arrived: its address, its Origin and its Authorization.
  */
-async function standInAccount({ email, password }) {
+async function standInAccount({ email, password, name = null }) {
+  // What the server says of who is signed in: the address, the name other people see, an id that is not the address, and whether it invites.
+  const account = { email, name, id: '4d0f6a2c91e7b358', invites: false }
   const tokens = new Set()
   const sessions = new Map()
+  const shared = new Map()
   const asked = []
+  const handshakes = []
+  const sockets = new Set()
   /** Every API key the app sent, oldest first, and the one the account keeps now. */
   const keys = []
   let agentKey = null
   let made = 0
   const summary = (kept) => ({ id: kept.id, name: kept.name, updated_at: kept.updatedAt, revision: kept.revision })
-  const keep = (id, sent, revision) => {
+  // Who saved last: the account, from here or another machine of its own, unless the piece is another person's and theirs was the last save.
+  const savedBy = (kept) => (kept.by && !kept.mine ? { name: kept.by, you: false } : { name, you: true })
+  // A row of the account's own list, and a row of what other people share with it.
+  const ownRow = (kept) => ({ ...summary(kept), latest: kept.revision, shared_with: 0, saved_by: savedBy(kept) })
+  const sharedRow = (kept) => ({ ...summary(kept), by: kept.by, saved_by: savedBy(kept), opened: kept.opened })
+  const keep = (id, sent, revision, among = sessions) => {
     const kept = {
+      // What a shared piece has besides: whose it is, its audio, and how its share stands.
+      ...among.get(id),
       id,
       name: sent.name,
       score: sent.score,
@@ -2075,7 +2129,7 @@ async function standInAccount({ email, password }) {
       revision,
       updatedAt: new Date(Date.UTC(2026, 9, 2, 12, 0, revision)).toISOString(),
     }
-    sessions.set(id, kept)
+    among.set(id, kept)
     return kept
   }
   const server = createServer((request, response) => {
@@ -2096,13 +2150,13 @@ async function standInAccount({ email, password }) {
         }
         const token = `stand-in-token-${tokens.size + 1}-of-the-test`
         tokens.add(token)
-        return answer(201, { account: { email }, token })
+        return answer(201, { account, token })
       }
       const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1]
       if (!tokens.has(token)) return answer(401, { error: 'Sign in to save sessions and open them again.' })
       if (url === '/device') {
         if (method === 'DELETE') return tokens.delete(token), answer(204)
-        return answer(200, { account: { email } })
+        return answer(200, { account })
       }
       if (url === '/takes') return answer(200, { takes: [] })
       if (url === '/sound_files') return answer(200, { sound_files: [] })
@@ -2114,23 +2168,89 @@ async function standInAccount({ email, password }) {
       }
       if (url === '/arrangements') {
         if (method === 'POST') return answer(201, summary(keep((made += 1), sent, 0)))
-        return answer(200, { arrangements: [...sessions.values()].map(summary) })
+        return answer(200, {
+          arrangements: [...sessions.values()].map(ownRow),
+          shared: [...shared.values()].filter((kept) => !kept.ended).map(sharedRow),
+          account: account.id,
+        })
       }
-      const kept = sessions.get(Number(/^\/arrangements\/(\d+)$/.exec(url)?.[1]))
-      if (!kept) return answer(404, { error: 'That saved session is no longer there.' })
+      // A saved session, and what comes after it in the address: nothing, or its audio.
+      const [, number, rest = ''] = /^\/arrangements\/(\d+)(\/.*)?$/.exec(url) ?? []
+      const theirs = shared.get(Number(number))
+      // Whatever is asked of a piece that is shared no longer is answered the same.
+      if (theirs?.ended) return answer(403, { error: 'This piece is no longer shared with you.', share: 'ended' })
+      const kept = theirs ?? sessions.get(Number(number))
+      if (!kept) return answer(404, { error: 'That saved session is no longer there.', account: account.id })
+      // Its audio is asked for by way of it: the takes its owner's account keeps for it, and no audio files.
+      const audio = kept.audio ?? {}
+      if (method === 'GET' && rest === '/takes') return answer(200, { takes: Object.keys(audio) })
+      if (method === 'GET' && rest === '/sound_files') return answer(200, { sound_files: [] })
+      const take = method === 'GET' ? audio[/^\/takes\/([^/]+)$/.exec(rest)?.[1]] : undefined
+      if (take) return response.writeHead(200, { 'Content-Type': 'audio/wav' }).end(take)
+      if (rest) return answer(404, { error: 'Not here.' })
       if (method === 'GET') {
+        // Opened by the person it is shared with, from here on.
+        if (theirs) theirs.opened = true
         return answer(200, { ...summary(kept), score: kept.score, made: kept.made, takes: kept.takes, files: kept.files })
       }
       if (method === 'PATCH') {
+        // A save of someone else's piece has to say which save it started from.
+        if (theirs && !Number.isInteger(sent.revision)) {
+          return answer(422, { error: 'A save of a piece that is shared with you says which save it started from.' })
+        }
+        // Whoever saves it has it open, whatever becomes of the save.
+        if (theirs) theirs.opened = true
         if (typeof sent.revision === 'number' && sent.revision !== kept.revision) {
           return answer(409, {
             error: 'This session was saved from somewhere else since it was opened here.',
-            current: summary(kept),
+            current: { ...summary(kept), saved_by: savedBy(kept) },
           })
         }
-        return answer(200, summary(keep(kept.id, { ...kept, ...sent }, kept.revision + 1)))
+        if (!theirs) return answer(200, summary(keep(kept.id, { ...kept, ...sent }, kept.revision + 1)))
+        // It stays its owner's, under the name they gave it, and the last save is the account's.
+        const saved = keep(kept.id, { ...kept, ...sent, name: kept.name }, kept.revision + 1, shared)
+        saved.mine = true
+        return answer(200, summary(saved))
       }
       return answer(404, { error: 'Not here.' })
+    })
+  })
+  server.on('upgrade', (request, socket) => {
+    const { origin, authorization } = request.headers
+    handshakes.push({ url: request.url, origin, authorization })
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+    socket.on('error', () => {})
+    const accept = createHash('sha1')
+      .update(`${request.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64')
+    const [protocol] = (request.headers['sec-websocket-protocol'] ?? '').split(',')
+    socket.write(
+      [
+        'HTTP/1.1 101 Switching Protocols',
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Accept: ${accept}`,
+        ...(protocol ? [`Sec-WebSocket-Protocol: ${protocol.trim()}`] : []),
+        '',
+        '',
+      ].join('\r\n'),
+    )
+    const say = (frame) => socket.write(socketFrame(JSON.stringify(frame)))
+    if (request.url !== '/cable' || !tokens.has(/^Bearer (.+)$/.exec(authorization ?? '')?.[1])) {
+      say({ type: 'disconnect', reason: 'unauthorized', reconnect: false })
+      socket.end(Buffer.from([0x88, 0]))
+      return
+    }
+    say({ type: 'welcome' })
+    let unread = Buffer.alloc(0)
+    socket.on('data', (chunk) => {
+      const { texts, rest } = socketTexts(Buffer.concat([unread, chunk]))
+      unread = rest
+      for (const text of texts) {
+        const { command, identifier } = JSON.parse(text)
+        if (command === 'subscribe') say({ identifier, type: 'confirm_subscription' })
+      }
     })
   })
   await new Promise((done) => server.listen(0, '127.0.0.1', done))
@@ -2140,10 +2260,21 @@ async function standInAccount({ email, password }) {
     asked,
     tokens,
     sessions,
+    shared,
     keys,
+    handshakes,
+    id: account.id,
     agentKey: () => agentKey,
     saveElsewhere: (id, score) => keep(id, { ...sessions.get(id), score }, sessions.get(id).revision + 1),
+    share({ name, by, score, takes = [], audio = {} }) {
+      const id = (made += 1)
+      // Its owner has saved it a few times by now: the count it is opened at is not a first save's.
+      Object.assign(keep(id, { name, score, takes }, 3, shared), { by, audio, opened: false, ended: false })
+      return id
+    },
+    endShare: (id) => void (shared.get(id).ended = true),
     close() {
+      for (const socket of sockets) socket.destroy()
       server.closeAllConnections()
       server.close()
     },
@@ -2261,7 +2392,7 @@ describe(
       const file = await accountFile()
       const kept = JSON.parse(readFileSync(file, 'utf8'))
       ;({ token } = kept)
-      assert.deepEqual(kept, { version: 1, server: account.url, seen: true, email: OWNER.email, token })
+      assert.deepEqual(kept, { version: 1, server: account.url, seen: true, email: OWNER.email, name: null, id: account.id, invites: false, token })
       assert.ok(account.tokens.has(token))
       if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
       const [inPage, password] = await page.evaluate(
@@ -2441,6 +2572,263 @@ describe(
   },
 )
 
+/** A sine as a WAV file: 16-bit, one channel, 44.1 kHz, as an account keeps the audio of a recorded take. */
+function wavTone(seconds = 0.4) {
+  const frames = Math.round(seconds * 44100)
+  const head = Buffer.alloc(44)
+  head.write('RIFF', 0, 'latin1')
+  head.writeUInt32LE(36 + frames * 2, 4)
+  head.write('WAVEfmt ', 8, 'latin1')
+  // Sixteen bytes say the format: whole numbers, one channel, the rate, and two bytes to a sample.
+  head.writeUInt32LE(16, 16)
+  head.writeUInt16LE(1, 20)
+  head.writeUInt16LE(1, 22)
+  head.writeUInt32LE(44100, 24)
+  head.writeUInt32LE(44100 * 2, 28)
+  head.writeUInt16LE(2, 32)
+  head.writeUInt16LE(16, 34)
+  head.write('data', 36, 'latin1')
+  head.writeUInt32LE(frames * 2, 40)
+  const samples = Buffer.alloc(frames * 2)
+  for (let i = 0; i < frames; i += 1) samples.writeInt16LE(Math.round(Math.sin((i / 44100) * 2 * Math.PI * 330) * 16384), i * 2)
+  return Buffer.concat([head, samples])
+}
+
+describe(
+  'Ambient Town desktop and a piece someone else shares',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
+    const MEMBER = { email: 'sam@example.com', password: 'the test’s own password', name: 'Sam' }
+    // The recording in the other person's piece, as their save names it. Its audio is in their account.
+    const TAKE = {
+      sampleId: 3_000_000_001,
+      uid: '7c1e5a90-3f2b-4d68-9a17-b0c4d2e6f813',
+      name: 'Room',
+      durationSec: 0.4,
+      channelCount: 1,
+      sampleRate: 44100,
+      createdAt: Date.UTC(2026, 9, 1, 18, 30),
+    }
+    let home
+    let own
+    let place
+    let account
+    let app
+    let page
+    let problems
+    let dialogs
+    let piece
+
+    const start = async () => {
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_SERVER: account.url,
+      }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('save-state').waitFor()
+    }
+    const call = async (tool, args = {}) => {
+      const outcome = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.equal(outcome.ok, true, `${tool}: ${outcome.error}`)
+      return outcome.result
+    }
+    /** Paints a stroke of the sound given, or of the first factory sound. */
+    const paint = async (startSec, soundId) => {
+      const sound = soundId ?? (await call('list_sounds', { source: 'factory' })).sounds[0].soundId
+      await call('add_strokes', { strokes: [{ soundId: sound, startSec }] })
+    }
+    /** Paints a stroke on a session that is saved somewhere, and waits until its name says it has changed. */
+    const change = async (startSec, soundId) => {
+      await paint(startSec, soundId)
+      await page.getByLabel('edited').waitFor()
+    }
+    /** The takes the app has, as its list of sounds names them. */
+    const takes = async () => (await call('list_sounds', { source: 'take' })).sounds
+    const session = () => page.evaluate(() => globalThis.ambientLive.state().session)
+    /** Waits until the session is as `check` wants it, and answers it. */
+    const sessionIs = async (check, what) => {
+      for (let tries = 0; tries < 200; tries += 1) {
+        const now = await session()
+        if (check(now)) return now
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      assert.fail(`${what}: ${JSON.stringify(await session())}`)
+    }
+    /** The File cell's lines, as they read, with the cell left open. */
+    const lines = async () => {
+      if (!(await page.getByTestId('session-menu-lines').isVisible())) await page.getByTestId('session-menu').click()
+      return page.getByTestId('session-menu-lines').locator('button').allTextContents()
+    }
+    /** How many strokes a score holds, and the score in a session file. */
+    const clips = (score) => score.tracks.reduce((count, track) => count + (track.clips?.length ?? 0), 0)
+    const scoreIn = (path) => {
+      const bytes = readFileSync(path)
+      const name = 30 + bytes.readUInt16LE(26)
+      const from = name + bytes.readUInt16LE(28)
+      return JSON.parse(bytes.subarray(from, from + bytes.readUInt32LE(18)).toString('utf8')).score
+    }
+    /** What the app has asked the account since `from` that names a saved session or is for audio. */
+    const askedOf = (from) => account.asked.slice(from).filter((line) => /\/arrangements\/\d|takes|sound_files/.test(line))
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      mkdirSync(join(home, 'Music'))
+      own = join(home, 'Music', 'Morning.ambient')
+      place = join(home, 'Music', 'Evening.ambient')
+      account = await standInAccount(MEMBER)
+      await start()
+    })
+
+    after(async () => {
+      await app?.close()
+      account?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('lists a piece another person shares under Open from account, and opens it with its recording', async () => {
+      // A session of the person's own, on a file. The other person's piece is its score with a stroke more.
+      await paint(0)
+      await dialogs.pick(own)
+      await page.keyboard.press(`${MOD}+s`)
+      await sessionIs((now) => now.saved?.file === own && !now.unsavedChanges, 'never saved to a file')
+      const score = scoreIn(own)
+      const track = score.tracks.find((each) => each.clips?.length > 0)
+      track.clips.push({ ...track.clips.at(-1), id: 'from-robin', start: track.clips.at(-1).start + 4 })
+      piece = account.share({ name: 'Evening', by: 'Robin', score, takes: [TAKE], audio: { [TAKE.uid]: wavTone() } })
+
+      await sessionIs((now) => now.canSignIn === true, 'the account was never offered')
+      await lines()
+      await page.getByTestId('session-sign-in').click()
+      await page.getByTestId('sign-in-email').fill(MEMBER.email)
+      await page.getByTestId('sign-in-password').fill(MEMBER.password)
+      await page.getByTestId('sign-in-submit').click()
+      await sessionIs((now) => now.account === MEMBER.email, 'never signed in')
+
+      await lines()
+      await page.getByTestId('session-account-open').click()
+      const row = page.getByTestId('shared-sessions').getByTestId('shared-session')
+      await row.waitFor()
+      assert.equal(await row.getByTestId('shared-session-open').textContent(), 'Evening')
+      assert.match(await row.textContent(), /From Robin · saved .* by Robin · not opened yet$/)
+      // It is someone else's: the account's own list has nothing.
+      assert.equal(await page.getByTestId('saved-session-open').count(), 0)
+
+      const before = account.asked.length
+      await row.getByTestId('shared-session-open').click()
+      await page.waitForFunction(() => document.querySelector('[data-testid="save-state"]')?.textContent === 'Evening')
+      await sessionIs((now) => !now.unsavedChanges, 'never opened')
+      assert.equal((await call('list_strokes')).strokes.length, 2)
+      // Its recording is with the piece's owner, so it came by way of the piece: the account's own takes were not asked for it.
+      assert.deepEqual(askedOf(before), [`GET /arrangements/${piece}`, `GET /arrangements/${piece}/takes/${TAKE.uid}`])
+      assert.deepEqual((await takes()).map((take) => take.name), ['Room'])
+      // File says whose it is, where a session of one's own says the account.
+      assert.deepEqual((await lines()).slice(-3), ['Open from account…', 'Shared by Robinin step', `Sign out${MEMBER.email}`])
+      await page.keyboard.press('Escape')
+    })
+
+    it('saves over the other person’s piece with one press, from the save it was opened at, and leaves its name', async () => {
+      const opened = account.shared.get(piece).revision
+      const [room] = await takes()
+      await change(8, room.soundId)
+      const before = account.asked.length
+      await page.keyboard.press(`${MOD}+s`)
+      await sessionIs((now) => !now.unsavedChanges, 'never saved over the piece')
+      // Whether its owner's account has the recording is asked of the piece too, and it has.
+      assert.deepEqual(askedOf(before), [`GET /arrangements/${piece}/takes`, `PATCH /arrangements/${piece}`])
+      const theirs = account.shared.get(piece)
+      assert.deepEqual([theirs.name, theirs.revision, clips(theirs.score)], ['Evening', opened + 1, 3])
+      assert.deepEqual(theirs.takes.map((take) => take.uid), [TAKE.uid])
+      // Nothing went into the person's own account, and no dialog asked where: only the first save of their own session did.
+      assert.equal(account.sessions.size, 0)
+      assert.equal((await dialogs.shown()).length, 1)
+    })
+
+    it('saves it to a file as well, and from then on the file and the piece with one Save', async () => {
+      const before = account.shared.get(piece).revision
+      await dialogs.pick(place)
+      await pickFromFileMenu(app, 'Save As…')
+      await sessionIs(
+        (now) => now.saved?.file === place && !now.saved.accountBehind && !now.unsavedChanges,
+        'never saved to a file',
+      )
+      // The dialog started on the name its owner gave the piece.
+      assert.equal(basename((await dialogs.shown()).at(-1)[1]), 'Evening.ambient')
+      assert.equal(account.shared.get(piece).revision, before + 1)
+
+      await change(16)
+      await page.keyboard.press(`${MOD}+s`)
+      await sessionIs((now) => !now.unsavedChanges && !now.saved.accountBehind, 'never saved')
+      const theirs = account.shared.get(piece)
+      assert.equal(clips(scoreIn(place)), 4)
+      assert.deepEqual([theirs.name, theirs.revision, clips(theirs.score)], ['Evening', before + 2, 4])
+      assert.deepEqual((await lines()).slice(-3), ['Open from account…', 'Shared by Robinin step', `Sign out${MEMBER.email}`])
+      await page.keyboard.press('Escape')
+    })
+
+    it('keeps the piece on its file when the share ends, says whose it was, and asks the account for it no more', async () => {
+      const last = account.shared.get(piece).revision
+      account.endShare(piece)
+
+      await change(24)
+      const before = account.asked.length
+      await page.keyboard.press(`${MOD}+s`)
+      // The file has the save. The account refused it, in the server's words, and Save opened by itself to say whose the piece was.
+      await page.getByTestId('session-error').waitFor()
+      assert.equal(await page.getByTestId('session-error').textContent(), 'This piece is no longer shared with you.')
+      assert.equal(
+        await page.getByTestId('save-session-ended').textContent(),
+        'Robin no longer shares “Evening” with you. What is on the field stays as it is. Save keeps it in your own account.',
+      )
+      assert.equal(clips(scoreIn(place)), 5)
+      assert.deepEqual([clips(account.shared.get(piece).score), account.shared.get(piece).revision], [4, last])
+      // The one thing asked of the piece was refused.
+      assert.deepEqual(askedOf(before), [`GET /arrangements/${piece}/takes`])
+      await page.keyboard.press('Escape')
+      await page.getByTestId('save-session-ended').waitFor({ state: 'detached' })
+
+      // Still on its file, and in no account: the line under File offers the person's own.
+      const now = await session()
+      assert.deepEqual([now.saved.file, 'sessionId' in now.saved], [place, false])
+      assert.deepEqual((await lines()).slice(-3), ['Open from account…', 'Save to account', `Sign out${MEMBER.email}`])
+      await page.keyboard.press('Escape')
+
+      // The next Save writes the file and asks the account nothing of the piece, and puts nothing in the person's own.
+      const refused = account.asked.length
+      await paint(32)
+      await page.keyboard.press(`${MOD}+s`)
+      await sessionIs((each) => !each.unsavedChanges, 'never saved to its file')
+      assert.equal(clips(scoreIn(place)), 6)
+      assert.deepEqual(askedOf(refused), [])
+      assert.equal(account.sessions.size, 0)
+    })
+
+    it('is on its file alone when the app is started again, and asks nothing of the piece', async () => {
+      assert.deepEqual(problems, [])
+      const before = account.asked.length
+      await app.close()
+      await start()
+      const now = await sessionIs((each) => each.account === MEMBER.email, 'not signed in after a restart')
+      assert.deepEqual([now.saved.file, 'sessionId' in now.saved, now.unsavedChanges], [place, false, false])
+      assert.equal((await call('list_strokes')).strokes.length, 6)
+      // The app looks at what the account holds when it starts. A moment after that it has asked what it will.
+      for (let tries = 0; tries < 200 && !account.asked.slice(before).includes('GET /arrangements'); tries += 1) {
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      assert.ok(account.asked.slice(before).includes('GET /arrangements'), 'the account was never looked at')
+      await page.waitForTimeout(500)
+      assert.deepEqual(askedOf(before), [])
+      // That the share ended was said when it did, and is not said again.
+      assert.equal(await page.getByTestId('share-ended-note').count(), 0)
+      assert.equal(await page.getByTestId('save-session-form').count(), 0)
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
 describe(
   'Ambient Town desktop and the key its account keeps',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
@@ -2561,6 +2949,161 @@ describe(
       // The account still keeps it: signing out is not forgetting.
       assert.equal(account.agentKey(), GIVEN)
       await closeSettings()
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and the line to its account’s stations',
+  // The shell is given a page of the test's own, and a packaged app loads only the one it carries.
+  { skip: packaged ? 'a packaged app loads the page it carries' : false },
+  () => {
+    const OWNER = { email: 'owner@example.com', password: 'the test’s own password' }
+    let home
+    let account
+    let surroundings
+    let app
+    let page
+    let problems
+    let token
+    let address
+
+    /** Where the shell says the account's cable is. */
+    const cable = () => page.evaluate(() => globalThis.ambientLiveDesktop.account.cable())
+    /** Opens a line in the page at `url` as a station does (`station/cable.ts`), kept under `name`. */
+    const openLine = (name, url) =>
+      page.evaluate(
+        ([kept, to]) => {
+          globalThis[kept] = new globalThis.stationLine.StationCable({ url: to, station: 'st-desktop' })
+          globalThis[kept].open()
+        },
+        [name, url],
+      )
+    const lineIs = (name, status) =>
+      page.waitForFunction(([kept, wanted]) => globalThis[kept].status === wanted, [name, status], { timeout: 15000 })
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      // The page: nothing of the app but its real line to the stations, as `stationLine`.
+      const folder = join(home, 'site')
+      mkdirSync(folder)
+      await bundle({
+        entryPoints: [join(desktop, '..', 'app', 'frontend', 'station', 'cable.ts')],
+        bundle: true,
+        format: 'iife',
+        globalName: 'stationLine',
+        outfile: join(folder, 'line.js'),
+        logLevel: 'silent',
+      })
+      writeFileSync(
+        join(folder, 'index.html'),
+        '<!doctype html><meta charset="utf-8"><title>Ambient Town</title><script src="./line.js"></script>',
+      )
+      account = await standInAccount(OWNER)
+      surroundings = { AMBIENT_LIVE_SITE: folder, AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }
+      ;({ app, page, problems } = await launch(home, { ...surroundings, AMBIENT_LIVE_SERVER: account.url }))
+    })
+
+    after(async () => {
+      await app?.close()
+      account?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('tells the page of no line to open while nobody is signed in', async () => {
+      assert.equal(await cable(), null)
+    })
+
+    it('says where the cable is once someone is signed in: at the account’s server, as a socket’s address', async () => {
+      const answer = await page.evaluate(
+        ([email, password]) => globalThis.ambientLiveDesktop.account.signIn(email, password),
+        [OWNER.email, OWNER.password],
+      )
+      assert.deepEqual(answer, { account: { email: OWNER.email, name: null, id: account.id, invites: false } })
+      ;[token] = account.tokens
+      address = await cable()
+      assert.equal(address, `ws://${account.host}/cable`)
+    })
+
+    it('holds the line the page opens itself: the handshake names the app’s origin and carries the sign-in', async () => {
+      await openLine('line', address)
+      await lineIs('line', 'on')
+      assert.deepEqual(account.handshakes, [
+        { url: '/cable', origin: 'app://ambient-live', authorization: `Bearer ${token}` },
+      ])
+    })
+
+    it('hands the page nothing of the token: not in what the shell answers, what the page keeps or a socket it opened', async () => {
+      const held = await page.evaluate(async () => {
+        const shell = globalThis.ambientLiveDesktop
+        // A socket of the page's own to the cable, and the first thing the server says on it.
+        const socket = new WebSocket(await shell.account.cable(), ['actioncable-v1-json'])
+        const said = await new Promise((done) => socket.addEventListener('message', (event) => done(event.data)))
+        socket.close()
+        return JSON.stringify([
+          shell,
+          await shell.account.status(),
+          await shell.account.look(),
+          await shell.account.cable(),
+          { ...localStorage },
+          { ...sessionStorage },
+          document.cookie,
+          document.documentElement.outerHTML,
+          performance.getEntries().map((entry) => entry.name),
+          [socket.url, socket.protocol, socket.extensions, said],
+        ])
+      })
+      // Let in by the sign-in, and told where: that much the page does hold.
+      assert.match(held, /welcome/)
+      assert.match(held, /"server":"127\.0\.0\.1:\d+"/)
+      assert.equal(held.includes(token), false)
+    })
+
+    it('adds the sign-in for no other address, and for no page but the app’s own', async () => {
+      account.handshakes.length = 0
+      // A socket to `to`, until the server has said its first word on it or closed it: for a page to run.
+      const ask = (to) =>
+        `new Promise((done) => {
+          const socket = new WebSocket(${JSON.stringify(to)})
+          for (const said of ['message', 'close']) socket.addEventListener(said, () => done(socket.close()))
+        })`
+      // The app's own page, asking the same server at other addresses.
+      for (const other of [`${address}?x=1`, `${address}/`, `ws://${account.host}/elsewhere`]) {
+        await page.evaluate(ask(other))
+      }
+      // Another window, on a page of the account's own site, asking the cable's very address.
+      await app.evaluate(
+        async ({ BrowserWindow }, [at, asking]) => {
+          const other = new BrowserWindow({ show: false })
+          await other.loadURL(at)
+          await other.webContents.executeJavaScript(asking)
+          other.destroy()
+        },
+        [`${account.url}/up`, ask(address)],
+      )
+      assert.deepEqual(account.handshakes, [
+        { url: '/cable?x=1', origin: 'app://ambient-live', authorization: undefined },
+        { url: '/cable/', origin: 'app://ambient-live', authorization: undefined },
+        { url: '/elsewhere', origin: 'app://ambient-live', authorization: undefined },
+        { url: '/cable', origin: account.url, authorization: undefined },
+      ])
+    })
+
+    it('adds nothing once signed out: the page is told of no line, and a socket it opens all the same is turned away', async () => {
+      await page.evaluate(() => globalThis.ambientLiveDesktop.account.signOut())
+      assert.equal(await cable(), null)
+      account.handshakes.length = 0
+      await openLine('later', address)
+      await lineIs('later', 'refused')
+      assert.deepEqual(account.handshakes, [{ url: '/cable', origin: 'app://ambient-live', authorization: undefined }])
+    })
+
+    it('has no account, and so no line, where there is no server to ask', async () => {
+      assert.deepEqual(problems, [])
+      await app.close()
+      ;({ app, page, problems } = await launch(home, { ...surroundings, AMBIENT_LIVE_SERVER: '' }))
+      assert.equal(await page.evaluate(() => 'account' in globalThis.ambientLiveDesktop), false)
       assert.deepEqual(problems, [])
     })
   },

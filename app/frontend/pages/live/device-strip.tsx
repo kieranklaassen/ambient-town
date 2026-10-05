@@ -27,6 +27,7 @@ import { BarFoldCell } from './shell-cells'
 import { Flow, FlowLegend, Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
 import type { PushHandle } from './use-push'
 import { useRenderCount } from './use-render-count'
+import { SwitchedOffLine } from './station-offer'
 import { DEFAULT_STRIP_VIEW, type StripView } from './workstation-layout'
 
 export type { LiveInputPanelProps }
@@ -102,6 +103,12 @@ export interface ActiveSound {
 
 interface DeviceStripProps {
   enabled: boolean
+  /**
+   * Whether the keys, a MIDI keyboard and the chords have an instrument to play. Left out, as
+   * `enabled`: there is one once audio has started. A remote has no audio of its own and plays the
+   * main station's instrument, so the page sets it there.
+   */
+  playable?: boolean
   /** Null until audio has started. */
   live: LiveEngine | null
   settings: ReverbSettings
@@ -310,6 +317,7 @@ export function bringIntoBar(bar: HTMLElement, control: HTMLElement): void {
 
 export default function DeviceStrip({
   enabled,
+  playable = enabled,
   live,
   settings,
   onChange,
@@ -642,6 +650,8 @@ export default function DeviceStrip({
               : `The ${shownLabel} channel as a signal chain: it starts on the left, passes each block in turn and ends in Out. The arrows between the blocks say whether notes or audio travel there.`,
           )}
         >
+          {/* On a remote: where instruments and effects are chosen. Nothing on a station that plays. */}
+          <SwitchedOffLine what="chain" className="w-60 shrink-0" />
           {/*
             The note sources are the start of the Keys channel. They stay
             mounted while another channel shows: the computer keys are bound
@@ -660,7 +670,7 @@ export default function DeviceStrip({
               data-testid="device-keyboard"
             >
               <Keyboard
-                enabled={enabled}
+                enabled={playable}
                 onNoteOn={onNoteOn}
                 onNoteOff={onNoteOff}
                 compact
@@ -677,7 +687,7 @@ export default function DeviceStrip({
               data-testid="device-midi"
             >
               <MidiControls
-                enabled={enabled}
+                enabled={playable}
                 surface={surface}
                 onNoteOn={onMidiNoteOn}
                 onNoteOff={onMidiNoteOff}
@@ -712,7 +722,7 @@ export default function DeviceStrip({
                 <PlayToolsBar {...play} />
               </DeviceFrame>
               <Flow kind="notes" />
-              <ChordsPanel enabled={enabled} {...chords} />
+              <ChordsPanel enabled={playable} {...chords} />
               <Flow kind="notes" />
               <InstrumentRack
                 live={live}

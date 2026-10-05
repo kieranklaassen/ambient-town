@@ -40,6 +40,7 @@ import type { ExportNote, ExportSummary } from '@/pages/live/export-file'
 import type { ExportSettings } from '@/pages/live/export-settings'
 import type { Hand } from '@/pages/live/focus-hand'
 import type { MoveOptions, PerformRig } from '@/pages/live/perform'
+import type { RemotePaint } from '@/pages/live/remote-sounds'
 import type { FocusBar } from '@/pages/live/perform-strip'
 import type { LayerFadeDb } from '@/pages/live/layer-fade'
 import type { TakeLatency } from '@/pages/live/live-input-settings'
@@ -52,8 +53,10 @@ import type { Sketches } from '@/pages/live/sketches'
 import type { SampleRegion } from '@/pages/live/timeline-model'
 import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
-import type { SavedSummary, SessionLink } from '@/pages/live/saved-sessions'
+import type { PieceCopy, PieceShare, SavedSummary, SessionLink, SharedSummary } from '@/pages/live/saved-sessions'
 import type { RecentFile } from '@/pages/live/session-files'
+import type { AccountName } from '@/pages/live/use-account-name'
+import type { Invitations } from '@/pages/live/use-invitations'
 import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
 import type { DisplaySize } from '@/pages/live/display-size'
@@ -70,6 +73,9 @@ import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
 import type { RecordingState } from '@/pages/live/use-live-recording'
+import type { ChooseResult, StationRole } from '@/station/roster'
+import type { StationSnapshot } from '@/station/station'
+import type { StationChoice } from '@/station/station-storage'
 
 import type { BridgeState } from './bridge'
 
@@ -112,6 +118,29 @@ export const ABSENT_LINK: AgentLinkState = {
   audio: 'off',
   audioError: null,
   named: [],
+}
+
+/**
+ * This page among the stations of the account, the open copies of the app
+ * signed in to it, as the page last drew it. One of them plays and is the
+ * main station; a station in control mode, a remote, is silent, shows the
+ * main station's piece and sends what is pressed on it there.
+ */
+export interface AgentStationState {
+  /** What this station is among them (`station/roster.ts`). */
+  role: StationRole
+  /** This station's name, as the stations list it ("iPhone"). */
+  name: string
+  /** The main station's name: the one a remote follows, and for a station that plays the one that has played longest, which may be itself. Null while none plays. */
+  main: string | null
+  /** Where what is done on this station is heard: here, on the main station, or nowhere while a remote's main station is gone. */
+  heard: 'here' | 'main' | 'nowhere'
+  /** How many stations are open, this one counted. */
+  open: number
+  /** Another station plays, and whether this one is to be its remote has not been answered: the offer stands. */
+  offered: boolean
+  /** The names of the stations in control mode on this one. */
+  remotes: readonly string[]
 }
 
 export interface AgentPageState {
@@ -188,6 +217,8 @@ export interface AgentPageState {
     available: boolean
     /** The email signed in with, or null. */
     account: string | null
+    /** The name other people are shown the account under, in place of its address; null for an account that has given none, and while nobody is signed in. */
+    accountName: string | null
     /** Where the session on the field is saved, in the account, a file or both, and whether it has changed since; null for one never saved. */
     current: SessionLink | null
     /** Something on the field would be lost by opening another session or starting a new one. */
@@ -198,6 +229,12 @@ export interface AgentPageState {
     note: string | null
     /** The account's saved sessions as the page last read them, latest first. */
     saved: readonly SavedSummary[]
+    /** The pieces other people share with the account as the page last read them, latest first; null where the server shares none, while signed out and until it has listed them. */
+    shared: readonly SharedSummary[] | null
+    /** The name of the person whose piece is on the field, where it is someone else's; null for one of the account's own and for one saved nowhere. */
+    whose: string | null
+    /** The piece on the field was someone else's and is no longer shared with the account: whose it was and what it was called. Null once it is saved, or another piece has the field. */
+    ended: { by: string; name: string } | null
     /** A session can be saved to a file and opened from one; `keepsPaths` in the desktop app, where a session stays on its file. Null where it cannot. */
     files: { keepsPaths: boolean } | null
     /** The session files saved or opened lately in the desktop app, latest first. */
@@ -391,6 +428,25 @@ export interface AgentPageState {
    * static build, and in the desktop app, which is that app already.
    */
   desktopApp: { url: string } | null
+  /** This page among the account's stations. Null where it has no station: the static build, with nobody signed in, and until its line has been asked for. */
+  station: AgentStationState | null
+}
+
+/**
+ * The page's station as the tools reach it (`station/station.ts`): the
+ * stations as they stand, the switch between control mode and playing here,
+ * and on a remote what it has of its main station (`snapshot().remote`: the
+ * calls it sends there, the status it is told, the follower of the piece).
+ */
+export interface AgentStation {
+  /** The stations as this one has them now, read off the station itself and not off the last render: a tool that switches waits on it. */
+  snapshot(): StationSnapshot
+  /** Control mode or Play here, as the switch in the station cell does it: the browser keeps the answer. */
+  choose(choice: StationChoice): ChooseResult
+  /** Something was done on this station, as a press on its page says it: a browser remembered as a remote is then asked before its piece is put aside. */
+  pressed(): void
+  /** Whether a remote may paint with a sound: one the piece has or the main station can play (`pages/live/remote-sounds.ts`). */
+  mayPaint(soundId: number): RemotePaint
 }
 
 /**
@@ -403,6 +459,13 @@ export type AgentSoundcloud = Omit<
   Soundcloud,
   'disconnect' | 'refresh' | 'scene' | 'another' | 'coverJpeg' | 'pickFile'
 >
+
+/** One throw of the hand: the strokes it laid, whether the throw before was taken back first, and which throw it was. */
+export interface HandThrow {
+  laid: readonly SampleRegion[]
+  again: boolean
+  throw: number
+}
 
 export interface AgentHost {
   /** True in the Rails app: there is a server behind the library and uploads. False in the static build. */
@@ -437,10 +500,31 @@ export interface AgentHost {
   push: PushControl
   /** The Upload panel's state. It is the page's as last rendered, so a tool reads it again after `settle()`. */
   readonly soundcloud: AgentSoundcloud
+  /** The page's station among the account's; null where it has none (`AgentPageState.station`). */
+  readonly station: AgentStation | null
+  /** Gives the account a name, as Your name in Settings does: resolves null once the server has kept it, or with why it did not. Null where there is no account to name. */
+  readonly accountName: Pick<AccountName, 'save'> | null
+  /**
+   * The site's invitations, as its owner has them under Invitations in
+   * Settings; null for every other account. The address of one that was made
+   * ends in the token that opens it and is the page's to show: it is not here.
+   */
+  readonly invitations:
+    | (Pick<Invitations, 'look' | 'make' | 'cancel' | 'note'> & {
+        /**
+         * For whom a note with an invitation's address is on the screen: the
+         * email address that invitation was made for, which is not the
+         * invitation's own address and opens nothing. Null while no note is
+         * up. The screen holds one such note, and the next invitation made
+         * takes its place. It is never put in an answer except as a hint.
+         */
+        readonly shownFor: string | null
+      })
+    | null
   /** Null until audio has started. */
   engine(): LiveEngine | null
   state(): AgentPageState
-  /** Resolves once the page shows what was just changed. */
+  /** Resolves once the page shows what was just changed. On a remote it also waits, for up to three seconds, until the main station has answered the edits made here. */
   settle(): Promise<void>
   /** How to render a preview or a made sound here: at the engine's rate once there is one. */
   renderContext(): FactoryRenderContext
@@ -511,11 +595,11 @@ export interface AgentHost {
   saveNow(): void
   /** An empty session in place of the one on the field: what New does once the person has said yes. Throws when it cannot right now. */
   newSession(): void
-  /** Reads the account's saved sessions again; rejects when nobody is signed in or there is no server. */
+  /** Reads the account's saved sessions again, and with them the pieces that are shared with it (`session.shared`); answers its own. Rejects when nobody is signed in or there is no server. */
   listSessions(): Promise<readonly SavedSummary[]>
   /** Saves the session to the account: over the one on the field, or as a new one (no name yet, or `copy`). */
   saveSession(name?: string, copy?: boolean): Promise<SavedSummary>
-  /** Puts a saved session on the field in place of what is there. */
+  /** Puts a saved session on the field in place of what is there: one of the account's own, or one that is shared with it. */
   openSession(id: number): Promise<OpenedSession>
   deleteSession(id: number): Promise<void>
   /**
@@ -528,6 +612,16 @@ export interface AgentHost {
   syncSession(): Promise<'pulled' | 'pushed' | 'newer' | null>
   /** Answers `session.newer`: `theirs` opens the account's copy in place of this one, `mine` saves this one over it. */
   settleNewerSave(keep: 'theirs' | 'mine'): Promise<void>
+  /** Who a session of the account's own is shared with, the first share first. */
+  sessionShares(id: number): Promise<PieceShare[]>
+  /** Shares a session of the account's own with an address. Answers with what the server says of it, which is the same whoever has the address. */
+  shareSession(id: number, email: string): Promise<string>
+  /** Ends one share of a session of the account's own. */
+  endShare(id: number, share: number): Promise<void>
+  /** Takes a piece that is shared with the account off its list, which ends that share. Where it is the one on the field, the field stays as it is. */
+  leaveSharedSession(id: number): Promise<void>
+  /** Copies a piece that is shared with the account as a session of its own, as it was last saved. The field stays as it is. */
+  copySharedSession(id: number): Promise<PieceCopy>
   /** Opens a session from the file at `path` (one saved or opened here before) or from one the person picks; null when they cancel. */
   openSessionFile(path?: string): Promise<SessionFile | null>
 
@@ -613,10 +707,13 @@ export interface AgentHost {
    * where that is still the last thing done; `throw` names the throw, for the
    * same one again. Answers with the strokes it laid.
    */
-  scatterHand(options?: { throw?: number; again?: boolean }): {
-    laid: readonly SampleRegion[]
-    again: boolean
-    throw: number
+  scatterHand(options?: { throw?: number; again?: boolean }): HandThrow & {
+    /**
+     * On a remote, where the throw before is the main station's to take back:
+     * the throw that follows once it has, or null when that station has done
+     * something since and the throw before stays. Nothing is laid until then.
+     */
+    later?: Promise<HandThrow | null>
   }
 
   // Devices -----------------------------------------------------------------------

@@ -24,6 +24,27 @@ module AccountEndpoint
       render json: { error: message }, status: status
     end
 
+    # Keeps the audio that was sent for a uid, and answers the uid. Audio that is there
+    # under the uid already is left as it is. `created` is the status of an upload that made
+    # the row, for an answer that is to say so.
+    def keep_audio(record, created: :ok)
+      return render json: { uid: record.uid } if record.persisted?
+
+      record.audio.attach(params[:audio]) if params[:audio].respond_to?(:tempfile)
+      if record.save
+        render json: { uid: record.uid }, status: created
+      elsif record.errors.of_kind?(:uid, :taken)
+        # Sent twice at once: the other upload went in after this one looked for the audio.
+        render json: { uid: record.uid }
+      else
+        render_error record.errors.full_messages.to_sentence, :unprocessable_entity
+      end
+    rescue ActiveRecord::RecordNotUnique
+      render json: { uid: record.uid }
+    rescue SystemCallError, ActiveStorage::IntegrityError
+      not_stored record
+    end
+
     # The row of a kept audio file is written before its bytes are. Where the disk
     # would not take the bytes the row goes again: left there, it would say the
     # account has audio that nobody can fetch, and the page would never send it again.

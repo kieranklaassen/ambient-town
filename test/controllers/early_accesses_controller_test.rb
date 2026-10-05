@@ -20,7 +20,7 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
       get download_path
       assert_redirected_to new_early_access_path
 
-      get new_session_path
+      get invite_requests_path
       assert_redirected_to new_early_access_path
 
       follow_redirect!
@@ -28,12 +28,45 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "signing in is behind it too" do
+  test "signing in is not behind it: an account says more than the password does, and is let in by it" do
     with_early_access do
-      post session_path, params: { email_address: @user.email_address, password: "password" }
+      get new_session_path
+      assert_response :success
 
-      assert_redirected_to new_early_access_path
-      assert_not cookies[:session_id].present?
+      post session_path, params: { email_address: @user.email_address, password: "password" }
+      assert_redirected_to root_url
+      assert cookies[:session_id].present?
+
+      get download_path
+      assert_response :success
+    end
+  end
+
+  test "a browser that is signed in is let in when the password has changed since it was" do
+    with_early_access("an earlier one") { post early_access_path, params: { password: "an earlier one" } }
+    sign_in_as(@user)
+
+    with_early_access do
+      get root_path
+      assert_equal "live/index", inertia_props["component"]
+      assert_equal @user.email_address, inertia_props["props"]["account"]["email"]
+
+      get arrangements_path, as: :json
+      assert_response :success
+    end
+  end
+
+  test "a sign-in that has ended lets nobody in: the front door is the landing page again, and a fetch is told so" do
+    sign_in_as(@user)
+    Current.session.destroy!
+
+    with_early_access do
+      get root_path
+      assert_equal "welcome/show", inertia_props["component"]
+
+      get arrangements_path, as: :json
+      assert_response :forbidden
+      assert_equal EarlyAccessGate::LOCKED, response.parsed_body["error"]
     end
   end
 
@@ -42,6 +75,7 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
       get arrangements_path, as: :json
       assert_response :forbidden
       assert_equal EarlyAccessGate::LOCKED, response.parsed_body["error"]
+      assert_match "/session/new", response.parsed_body["error"]
 
       post agent_turns_path, params: { messages: [] }, as: :json
       assert_response :forbidden
@@ -55,7 +89,7 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "the password unlocks the instrument and the login page" do
+  test "the password unlocks the instrument and the pages behind it" do
     with_early_access do
       post early_access_path, params: { password: PASSWORD }
 
@@ -63,7 +97,7 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
       follow_redirect!
       assert_response :success
 
-      get new_session_path
+      get download_path
       assert_response :success
     end
   end
@@ -84,7 +118,7 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
   test "the last page asked for decides where the password leads" do
     with_early_access do
       get download_path
-      get new_session_path
+      get invite_requests_path
       assert_redirected_to new_early_access_path
 
       post early_access_path, params: { password: PASSWORD }
@@ -101,7 +135,7 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
       follow_redirect!
       assert_equal EarlyAccessesController::WRONG, inertia_props["props"]["errors"]["password"]
 
-      get new_session_path
+      get download_path
       assert_redirected_to new_early_access_path
     end
   end
@@ -119,7 +153,7 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
     with_early_access { post early_access_path, params: { password: PASSWORD } }
 
     with_early_access("another one") do
-      get new_session_path
+      get download_path
       assert_redirected_to new_early_access_path
     end
   end
@@ -151,6 +185,20 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
 
         follow_redirect!
         assert_redirected_to new_session_path
+      end
+    end
+  end
+
+  test "an owner-only site asks its owner for the password too: being signed in does not stand in for it there" do
+    sign_in_as(User.owner)
+
+    with_early_access do
+      with_owner_only do
+        get root_path
+        assert_redirected_to new_early_access_path
+
+        get arrangements_path, as: :json
+        assert_response :forbidden
       end
     end
   end

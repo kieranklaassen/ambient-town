@@ -151,6 +151,11 @@ and takes an email address from anyone who wants an invite. It links to
 instrument and the landing page stays at `/welcome`. With
 `AMBIENT_OWNER_ONLY=true` there is no landing page: the door stays shut.
 
+A person with an account never needs that password. The page that accepts an
+invitation (`/join`) and the sign-in page answer without it, a signed-in
+browser is let through, and a change of the password does not ask a signed-in
+browser again ("Sharing: other accounts, and the way back", below).
+
 The landing page and its form answer any browser, and whatever reads a link to
 make a preview of it. Every other page still answers a browser too old for the
 instrument with `406` (Safari before 17.2, Chrome before 120, Firefox before
@@ -210,6 +215,14 @@ User.owner.update!(password: "the new password")
 A new password signs every browser and every desktop app out: each signs in
 again with it. That is also how to end the sign-in on a computer that is lost.
 
+Every request from that computer is refused from then on. A page or app that
+was left open on it still has its line to the stations (`docs/stations.md`)
+for up to half a minute after the new password, and until then hears them and
+can work them. The server looks every thirty seconds whether the sign-in
+behind each open line still stands, closes the line of one that does not, and
+the page shows its person signed out. Nothing more needs doing: no deploy and
+no restart.
+
 ## What is on the server
 
 The volume `ambient_live_storage` (mounted at `/rails/storage`) holds the
@@ -245,6 +258,136 @@ for an upload of one. It keeps none of what goes out (`buffering` in
 with their length and in parts when asked, so a download that was cut off
 carries on, and a download costs the disk the sites share nothing.
 
+## Stations: one account open in several places
+
+Signed in on two machines, the pages find each other through the server and
+one can work the other (`docs/stations.md`). Each open page holds a socket to
+`/cable`, through kamal-proxy and Thruster as every request goes; nothing is
+set up for it and the proxy's configuration is as it was.
+
+The server keeps nothing of what the pages say. It hands each message from
+one socket to the next in the memory of the one Puma process
+(`config/cable.yml`): no database is written, and with no page open it does
+no work. That holds for one process. Before Puma is given workers
+(`WEB_CONCURRENCY`) or the site a second server, put `solid_cable` back in
+`config/cable.yml`; a test fails until then
+(`test/integration/cable_one_process_test.rb`), and `docs/stations.md` has
+what the database costs. The `cable` database of `config/database.yml` is
+kept, empty, for that.
+
+Every deploy closes every open socket when the proxy switches to the new
+container. Each page opens another within a second and asks for what it
+missed, and says nothing unless its line stays down for three.
+
+Signing out in the app hangs up the socket of that sign-in at once. A session
+ended from a console (`bin/kamal console`), as every session is by a new
+password, keeps its socket for up to half a minute: the console is another
+process, which Puma does not hear, so the server looks every thirty seconds
+whether the session behind each open socket is still there and closes the
+socket of one that is not. That page does not open another. No deploy is
+needed for it.
+
+## Sharing: other accounts, and the way back
+
+Signed in as the owner, Settings has **Invitations**: an address typed there
+gets an invitation, whose own address (`/join#…`) is shown once to copy and
+send on. No mail goes out, and nothing is set up for it: the two tables and
+four columns come with the migrations a deploy runs (`docs/sharing.md`).
+
+**What another account costs.** Each account keeps its pieces and their audio
+on the volume, and nothing limits how much: no allowance per account, and no
+limit on shares, copies or uploads. A person a piece is shared with also
+writes audio into the sharer's account: their first save of a piece stores
+each Library or Local sound it carries again as a recording, about 23 MB a
+minute in stereo. Every upload passes through the proxy the sites share,
+which keeps a copy of it while it passes. An invited account can fill the
+disk; removing the account is the remedy. The server's agent key answers the
+owner alone, so an invited account's agent spends nothing of the owner's: it
+runs on a key of that account's own or not at all.
+
+With `AMBIENT_OWNER_ONLY=true` none of it applies: only the owner signs in,
+and no invitation is made or accepted. That goes for the Mac app too: another
+account's sign-in there is refused with the reason, and one that was signed in
+before keeps its sign-in and is refused each request (403) until the site is
+opened again.
+
+### Remove an account, change its address, set a lost password
+
+All three are done on the server:
+
+```bash
+bin/kamal console
+```
+
+```ruby
+# Remove an account, with its pieces, its audio and its sign-ins. Pieces it
+# shared are gone for the people they were shared with, and what was shared
+# with it is shared with it no longer.
+User.find_by!(email_address: "friend@example.com").destroy
+
+# Change an account's address. What it opened stays with it; a share made
+# for the old address that it never opened is ended.
+User.find_by!(email_address: "friend@example.com").update!(email_address: "new@example.com")
+
+# Set a lost password. It signs that account out everywhere; tell the person
+# the new one yourself. No page changes a password. They sign in with it at
+# /session/new, which needs no site password.
+User.find_by!(email_address: "friend@example.com").update!(password: "the new password")
+```
+
+Never remove the owner's account (`User.owner`): the next boot makes an empty
+one in its place.
+
+### The way back
+
+**By code alone: `bin/kamal rollback <VERSION>`.** The build from before
+sharing runs on the schema as it stands, so this is production's way back and
+nothing is undone in the database. For as long as that build runs:
+
+- no page shares, and none lists a shared piece. A shared piece that was on a
+  friend's field is an unsaved piece there; nothing of theirs is lost;
+- accounts made by invitation stay signed in, in every browser that was let
+  in under the newer build (accepting an invitation and signing in both give
+  a browser the gate's pass). The earlier build keeps its sign-in page
+  behind the site's password, so a browser without that pass signs in only
+  with it; and if the site's password is changed while the earlier build
+  runs, every invited browser is asked for it until the newer build is back;
+- their agents run on the server's API key. To stop that, deploy the earlier
+  build with `ANTHROPIC_API_KEY` taken out of the server's environment, and
+  the owner keeps a key of their own under Agent key in Settings;
+- on a site with `AMBIENT_OWNER_ONLY=true`, any account signs in, not the
+  owner's alone;
+- a save a friend made to one of the owner's pieces before the rollback is
+  opened by the owner's pages by themselves, where the newer build asks.
+
+Deploying the newer build again brings all of it back as it was: the shares,
+the invitations and the names were never touched.
+
+**By code and schema: a last resort.** Only when the tables or columns
+themselves are the trouble. It loses every share, every invitation that
+waits, every account's name, who saved each piece last, and which save was
+the owner's own; the accounts, their pieces and their audio stay. In this
+order:
+
+1. Copy the database off the volume first (`storage/production.sqlite3`,
+   with its `-wal` and `-shm` files if they are there).
+2. Pick a quiet moment: between steps 3 and 4 the newer build runs on a
+   schema it does not know, and can neither list nor save a piece.
+3. From the image that has the migrations, which is the newer one, step the
+   schema back four times:
+   `bin/kamal app exec 'bin/rails db:rollback:primary STEP=4'`
+   (the task is named for the database: production has four, and the bare
+   `db:rollback` refuses there and steps nothing back).
+4. Straight after, `bin/kamal rollback <VERSION>` to the earlier build.
+
+SQLite takes a column out by building its table again, and a table built
+again would count its ids on from the highest row left, handing a deleted
+account's or piece's id to the next one. The two column migrations read the
+counter first and write it back, and `script/check-sharing-migrations.rb`
+walks all four steps back and forward with data present and reads that
+nothing else moved. Run it again when a later migration touches `users` or
+`arrangements`.
+
 ## Answers that take a while
 
 Thruster and kamal-proxy each give up on an answer after 30 seconds by
@@ -277,3 +420,8 @@ List available releases and redeploy the last known-good image:
 bin/kamal app containers
 bin/kamal rollback <VERSION>
 ```
+
+Back to a build from before pieces were shared: read "The way back" under
+"Sharing: other accounts, and the way back" first. It says what that build
+does with the accounts and shares that exist by then, and why the schema is
+left as it is.

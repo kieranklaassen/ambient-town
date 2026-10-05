@@ -8,7 +8,9 @@
 // are made here, in the shell, not in the page: the page says what it wants
 // (`request`), and never sees the token or picks the server. What it may ask
 // for is the short list below, the saved sessions with the audio of their
-// takes and the audio files they use, and nothing else on that server.
+// takes and the audio files they use, who a session is shared with and a copy
+// of it, the account's name and the invitations to the site, and nothing else
+// on that server.
 //
 // The token is kept in `account.json` in the app's own folder, readable by
 // the owner alone, as the agent's key is. It is not put in the system's
@@ -21,6 +23,13 @@
 // `forgetAgentKey`). Those are the shell's to call and not on the page's
 // list. The key goes in that one request and is kept nowhere here, and the
 // server never hands it back: it says whether it keeps one and how it ends.
+//
+// And one request to that server is the page's own: the socket of the line
+// between the account's stations (`app/frontend/station/cable.ts`), which the
+// page opens as a browser's page does. The page is told where the cable is
+// (`cable`), and the shell adds the token to that socket's handshake as it
+// leaves, for that address and no other (`cableSignIn`). So the token is in
+// the request and still never in the page.
 //
 // Nothing here knows Electron: `fetch` is handed in, so the same class runs
 // in a test against a server of the test's own.
@@ -40,19 +49,41 @@ const NOT_SIGNED_IN_FOR_KEY = 'Sign in to keep an API key with the account.'
 /** Where the account keeps an API key of its own. The shell asks there; the page cannot. */
 const AGENT_KEY_PATH = '/agent/key'
 
-/** What the page may ask the server for: the saved sessions, their takes and their audio files. */
+/**
+ * What the page may ask the server for: the saved sessions, their takes and
+ * their audio files; of one saved session, who it is shared with, a copy of
+ * it, and its audio by way of it, which is how the audio of a session someone
+ * else shared is reached; the account's name; and the invitations the site's
+ * owner makes. One line for each method and path, with nothing before or
+ * after what the line says.
+ */
 const ALLOWED = [
   ['GET', /^\/arrangements$/],
   ['POST', /^\/arrangements$/],
   ['GET', /^\/arrangements\/\d+$/],
   ['PATCH', /^\/arrangements\/\d+$/],
   ['DELETE', /^\/arrangements\/\d+$/],
+  ['GET', /^\/arrangements\/\d+\/shares$/],
+  ['POST', /^\/arrangements\/\d+\/shares$/],
+  ['DELETE', /^\/arrangements\/\d+\/shares\/\d+$/],
+  ['DELETE', /^\/arrangements\/\d+\/shares\/mine$/],
+  ['POST', /^\/arrangements\/\d+\/copy$/],
+  ['GET', /^\/arrangements\/\d+\/takes$/],
+  ['POST', /^\/arrangements\/\d+\/takes$/],
+  ['GET', /^\/arrangements\/\d+\/takes\/[0-9a-z-]{1,64}$/],
+  ['GET', /^\/arrangements\/\d+\/sound_files$/],
+  ['POST', /^\/arrangements\/\d+\/sound_files$/],
+  ['GET', /^\/arrangements\/\d+\/sound_files\/[0-9a-z-]{1,64}$/],
   ['GET', /^\/takes$/],
   ['POST', /^\/takes$/],
   ['GET', /^\/takes\/[0-9a-z-]{1,64}$/],
   ['GET', /^\/sound_files$/],
   ['POST', /^\/sound_files$/],
   ['GET', /^\/sound_files\/[0-9a-z-]{1,64}$/],
+  ['PATCH', /^\/account$/],
+  ['GET', /^\/invitations$/],
+  ['POST', /^\/invitations$/],
+  ['DELETE', /^\/invitations\/\d+$/],
 ]
 
 const allowed = (method, path) =>
@@ -77,6 +108,30 @@ export function serverOrigin(server) {
   }
 }
 
+/** Where a server takes a station's socket: `wss://ambient.town/cable` for `https://ambient.town`. */
+function cableAddress(server) {
+  const url = new URL('/cable', server)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  return url.href
+}
+
+/**
+ * What is kept and told of who is signed in, from what the server says of an
+ * account or the app's own file kept of one: its address, the name other
+ * people see, an id that is not the address, and whether it makes
+ * invitations. Each is taken by its name, so nothing else that is said there
+ * comes with it. Null where no address is said.
+ */
+function accountFrom(said) {
+  if (typeof said?.email !== 'string') return null
+  return {
+    email: said.email,
+    name: typeof said.name === 'string' ? said.name : null,
+    id: typeof said.id === 'string' ? said.id : null,
+    invites: said.invites === true,
+  }
+}
+
 /** A form with one file in it, as a browser would send it: built here so that any `fetch` can carry it. */
 export function multipart(fields, file) {
   const boundary = `----ambient-town-${randomBytes(12).toString('hex')}`
@@ -98,6 +153,7 @@ export function multipart(fields, file) {
 export class Account {
   #dir
   #server
+  #cable
   #fetch
   #device
   #onChange
@@ -109,11 +165,12 @@ export class Account {
    * @param {string} [options.server]  The Rails app's address.
    * @param {typeof fetch} [options.fetch]
    * @param {string} [options.device]  What the app calls itself to the server: it is kept with the sign-in.
-   * @param {(status: ReturnType<Account['status']>) => void} [options.onChange]  Hears of it when what `status` answers changes: the server answered for the first time, someone signed in or out, a sign-in ended.
+   * @param {(status: ReturnType<Account['status']>) => void} [options.onChange]  Hears of it when whether there is a server or who is signed in changes: the server answered for the first time, someone signed in or out, a sign-in ended.
    */
   constructor({ dir, server = DEFAULT_SERVER, fetch = globalThis.fetch, device = 'Ambient Town desktop', onChange }) {
     this.#dir = dir
     this.#server = serverOrigin(server) ?? DEFAULT_SERVER
+    this.#cable = cableAddress(this.#server)
     this.#fetch = fetch
     this.#device = device
     this.#onChange = onChange
@@ -125,7 +182,7 @@ export class Account {
   }
 
   #read() {
-    const none = { email: null, token: null, seen: false }
+    const none = { account: null, token: null, seen: false }
     let kept
     try {
       kept = JSON.parse(readFileSync(this.#file, 'utf8'))
@@ -135,20 +192,32 @@ export class Account {
     }
     // A sign-in is to one server: pointed at another, the app starts signed out.
     if (kept?.server !== this.#server) return none
-    const signedIn = typeof kept.email === 'string' && typeof kept.token === 'string' && kept.token !== ''
-    return { email: signedIn ? kept.email : null, token: signedIn ? kept.token : null, seen: kept.seen === true || signedIn }
+    // A file from before an account had a name says its address alone: the rest is not known until the server is asked.
+    const account = typeof kept.token === 'string' && kept.token !== '' ? accountFrom(kept) : null
+    return { account, token: account ? kept.token : null, seen: kept.seen === true || account !== null }
+  }
+
+  /**
+   * Whether there is a server, and who is signed in, by their address: what
+   * `onChange` hears a change of. What else the server comes to say of the
+   * same account, a name it was given, is no change in who that is.
+   */
+  #standing() {
+    const { account, token, seen } = this.#kept
+    return JSON.stringify([seen, token ? account.email : null])
   }
 
   #write(next) {
-    const before = JSON.stringify(this.status())
+    const before = this.#standing()
     this.#kept = next
-    if (JSON.stringify(this.status()) !== before) this.#onChange?.(this.status())
+    if (this.#standing() !== before) this.#onChange?.(this.status())
     // The token is a password: the file is the owner's alone, and never half written.
     const temp = `${this.#file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
     try {
       mkdirSync(this.#dir, { recursive: true })
-      const { email, token, seen } = next
-      const kept = { version: 1, server: this.#server, seen, ...(token ? { email, token } : {}) }
+      const { account, token, seen } = next
+      const who = token ? { email: account.email, name: account.name, id: account.id, invites: account.invites, token } : {}
+      const kept = { version: 1, server: this.#server, seen, ...who }
       writeFileSync(temp, `${JSON.stringify(kept, null, 1)}\n`, { mode: 0o600 })
       renameSync(temp, this.#file)
     } catch {
@@ -161,11 +230,12 @@ export class Account {
    * What the page shows: the server's name and its address, for a link to
    * what is only done there, whether there is one to sign in to (it has
    * answered at some time, here or at an earlier launch), and who is signed
-   * in. Never the token.
+   * in: their `email`, their `name` and `id` (null where the server has said
+   * none) and whether the account `invites`. Never the token.
    */
   status() {
-    const { email, token, seen } = this.#kept
-    return { server: serverName(this.#server), address: this.#server, available: seen, account: token ? { email } : null }
+    const { account, token, seen } = this.#kept
+    return { server: serverName(this.#server), address: this.#server, available: seen, account: token ? accountFrom(account) : null }
   }
 
   async #send(method, path, { headers = {}, body, timeoutMs } = {}) {
@@ -183,6 +253,33 @@ export class Account {
   }
 
   /**
+   * Where the server's cable is, as a socket's address (`wss://…/cable`): the
+   * one address the shell adds the sign-in for. The same whoever is signed in.
+   */
+  get cableAddress() {
+    return this.#cable
+  }
+
+  /**
+   * What the page is told of the line to the account's other stations: the
+   * address to open its socket at, or null while nobody is signed in and
+   * there is no line to hold. Never the token.
+   */
+  cable() {
+    return this.#kept.token ? this.#cable : null
+  }
+
+  /**
+   * The sign-in for the handshake of a socket to `url`, as the headers to add
+   * to it: for the cable's own address, to the letter, while someone is signed
+   * in. Null for every other address, so the token leaves in no request the
+   * page thinks up.
+   */
+  cableSignIn(url) {
+    return this.#kept.token && url === this.#cable ? this.#bearer() : null
+  }
+
+  /**
    * Asks the server how things stand: signed in, whether the token is still
    * good (signing out elsewhere, or a deleted session, ends it); signed out,
    * whether the server is there at all. A server that cannot be reached
@@ -192,11 +289,12 @@ export class Account {
     try {
       if (this.#kept.token) {
         const response = await this.#send('GET', '/device', { headers: this.#bearer(), timeoutMs: LOOK_TIMEOUT_MS })
-        if (response.status === 401) this.#write({ email: null, token: null, seen: true })
+        if (response.status === 401) this.#write({ account: null, token: null, seen: true })
         else if (response.ok) {
           const answer = await response.json().catch(() => null)
-          const email = typeof answer?.account?.email === 'string' ? answer.account.email : this.#kept.email
-          if (email !== this.#kept.email || !this.#kept.seen) this.#write({ ...this.#kept, email, seen: true })
+          const account = accountFrom(answer?.account) ?? this.#kept.account
+          const same = JSON.stringify(account) === JSON.stringify(this.#kept.account)
+          if (!same || !this.#kept.seen) this.#write({ ...this.#kept, account, seen: true })
         }
       } else if (!this.#kept.seen) {
         const response = await this.#send('GET', '/up', { headers: { Accept: '*/*' }, timeoutMs: LOOK_TIMEOUT_MS })
@@ -230,12 +328,12 @@ export class Account {
       const said = typeof answer?.error === 'string' ? answer.error : `${serverName(this.#server)} answered ${response.status}.`
       return { error: said, status: response.status }
     }
-    const signedIn = typeof answer?.account?.email === 'string' ? answer.account.email : null
+    const signedIn = accountFrom(answer?.account)
     if (!signedIn || typeof answer.token !== 'string' || answer.token === '') {
       return { error: `${serverName(this.#server)} did not say who signed in.`, status: 502 }
     }
-    this.#write({ email: signedIn, token: answer.token, seen: true })
-    return { account: { email: signedIn } }
+    this.#write({ account: signedIn, token: answer.token, seen: true })
+    return { account: this.status().account }
   }
 
   /** Signs out here, and tells the server so the token is no good anywhere. Signed out here even when it cannot be told. */
@@ -243,7 +341,7 @@ export class Account {
     const { token } = this.#kept
     if (!token) return this.status()
     const headers = this.#bearer()
-    this.#write({ email: null, token: null, seen: true })
+    this.#write({ account: null, token: null, seen: true })
     try {
       await this.#send('DELETE', '/device', { headers, timeoutMs: LOOK_TIMEOUT_MS })
     } catch {
@@ -289,7 +387,7 @@ export class Account {
       return { status: 0, type: '', body: new Uint8Array() }
     }
     // The sign-in was ended somewhere else: signed out here too, so the page says so.
-    if (response.status === 401) this.#write({ email: null, token: null, seen: true })
+    if (response.status === 401) this.#write({ account: null, token: null, seen: true })
     return { status: response.status, type: response.headers.get('content-type') ?? '', body: bytes }
   }
 
@@ -316,7 +414,7 @@ export class Account {
     }
     const answer = await response.json().catch(() => null)
     // The sign-in was ended somewhere else: signed out here too, as for a request of the page's.
-    if (response.status === 401) this.#write({ email: null, token: null, seen: true })
+    if (response.status === 401) this.#write({ account: null, token: null, seen: true })
     if (!response.ok) {
       const said = typeof answer?.error === 'string' ? answer.error : `${name} answered ${response.status}.`
       return { error: said, status: response.status }

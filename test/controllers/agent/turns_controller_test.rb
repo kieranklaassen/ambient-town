@@ -10,7 +10,11 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
   # Made up: nothing here reaches Anthropic.
   OWN_KEY = "sk-ant-api03-made-up-for-the-tests-0001"
 
-  setup { sign_in_as users(:owner) }
+  # The server's key answers the site's owner, so that is who most of these turns are.
+  setup do
+    @owner = User.owner
+    sign_in_as @owner
+  end
 
   test "create answers with the model's message and the tool calls it wants run" do
     with_fake_anthropic do |fake|
@@ -119,7 +123,7 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "create asks with the key the account keeps, on a server that has none" do
-    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+    Agent::Key.keep(user: @owner, api_key: OWN_KEY)
 
     with_fake_anthropic(api_key: nil) do |fake|
       fake.reply_with FakeAnthropic.text("Hello.")
@@ -132,22 +136,35 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "create asks with the account's key before the server's, and another account's turn with the server's" do
-    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+  test "create asks with the account's key before the server's, and the site owner's turn with the server's" do
+    Agent::Key.keep(user: users(:other), api_key: OWN_KEY)
 
     with_fake_anthropic(api_key: "the-servers-key") do |fake|
       fake.reply_with FakeAnthropic.text("Hello."), FakeAnthropic.text("Hello.")
 
-      post_turn messages: [ { role: "user", content: "hi" } ]
       sign_in_as users(:other)
+      post_turn messages: [ { role: "user", content: "hi" } ]
+      sign_in_as @owner
       post_turn messages: [ { role: "user", content: "hi" } ]
 
       assert_equal [ OWN_KEY, "the-servers-key" ], fake.api_keys
     end
   end
 
+  test "create asks nothing with the server's key for an account that is not the site's owner, and says where to put one" do
+    sign_in_as users(:other)
+
+    with_fake_anthropic(api_key: "the-servers-key") do |fake|
+      post_turn messages: [ { role: "user", content: "hi" } ]
+
+      assert_response :service_unavailable
+      assert_equal "The server's API key is its owner's alone. Put in one of your own under Agent key in Settings.", response.parsed_body["error"]
+      assert_empty fake.requests
+    end
+  end
+
   test "create says so in words the person can act on when Anthropic refuses the account's key" do
-    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+    Agent::Key.keep(user: @owner, api_key: OWN_KEY)
 
     with_fake_anthropic(api_key: nil) do |fake|
       fake.reply_with FakeAnthropic.error(401, "invalid x-api-key #{OWN_KEY}", type: "authentication_error")
@@ -161,7 +178,7 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "create leaves the account's key out of whatever else the provider says" do
-    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+    Agent::Key.keep(user: @owner, api_key: OWN_KEY)
 
     with_fake_anthropic(api_key: nil) do |fake|
       fake.reply_with FakeAnthropic.error(400, "the key #{OWN_KEY} may not do that", type: "invalid_request_error")
@@ -296,7 +313,7 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
   # The server's key is not a second try for a key of the person's own that Anthropic turned
   # away: they are told, their key stays where it is, and nothing is asked on the server's.
   test "create does not ask with the server's key when Anthropic refuses the account's, and the account keeps its key" do
-    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+    Agent::Key.keep(user: @owner, api_key: OWN_KEY)
 
     with_fake_anthropic(api_key: "the-servers-key") do |fake|
       fake.reply_with FakeAnthropic.error(401, "invalid x-api-key", type: "authentication_error"), FakeAnthropic.text("Hello.")
@@ -306,7 +323,7 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
       assert_response :bad_gateway
       assert_equal Agent::Access::OWN_KEY_REFUSED, response.parsed_body["error"]
       assert_equal [ OWN_KEY ], fake.api_keys
-      assert_equal OWN_KEY, users(:owner).reload.agent_key.api_key
+      assert_equal OWN_KEY, @owner.reload.agent_key.api_key
     end
   end
 

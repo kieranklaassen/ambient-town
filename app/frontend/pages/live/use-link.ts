@@ -15,6 +15,11 @@ interface UseLinkOptions {
   storage: StorageLike | null
   /** What Link reads from the field and may change on it; read afresh each time it is used. */
   field: LinkField
+  /**
+   * Whether this station is a remote, read when the session asks for a change. The piece on a remote's
+   * field is the main station's: a session this machine is in sets neither its tempo nor its timeline.
+   */
+  remote?: () => boolean
 }
 
 /**
@@ -24,13 +29,15 @@ interface UseLinkOptions {
  * the transport asks when Play and Stop are pressed. `state` is null while
  * there is no connection to ask: in a browser tab, which has no host, always.
  */
-export function useLink({ host, hostState, storage, field }: UseLinkOptions): {
+export function useLink({ host, hostState, storage, field, remote }: UseLinkOptions): {
   link: LinkSync | null
   ref: RefObject<LinkSync | null>
   state: LinkSyncState | null
 } {
   const fieldRef = useRef(field)
   fieldRef.current = field
+  const remoteRef = useRef(remote)
+  remoteRef.current = remote
   const ref = useRef<LinkSync | null>(null)
   const [link, setLink] = useState<LinkSync | null>(null)
 
@@ -43,8 +50,12 @@ export function useLink({ host, hostState, storage, field }: UseLinkOptions): {
     const live: LinkField = {
       engine: () => fieldRef.current.engine(),
       bpm: () => fieldRef.current.bpm(),
-      setTempo: (bpm) => fieldRef.current.setTempo(bpm),
-      setPlaying: (playing) => fieldRef.current.setPlaying(playing),
+      setTempo: (bpm) => {
+        if (!remoteRef.current?.()) fieldRef.current.setTempo(bpm)
+      },
+      setPlaying: (playing) => {
+        if (!remoteRef.current?.()) fieldRef.current.setPlaying(playing)
+      },
     }
     void LinkSync.open(client, live, { storage })
       .then((sync) => {

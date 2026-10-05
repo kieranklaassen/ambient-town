@@ -11,7 +11,7 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :created
-    assert_equal({ "email" => @user.email_address }, response.parsed_body["account"])
+    assert_equal({ "email" => @user.email_address, "name" => "Sam", "id" => @user.public_id, "invites" => false }, response.parsed_body["account"])
     assert_equal @user.sessions.last, Session.for_device(response.parsed_body["token"])
     assert_not cookies[:session_id].present?
   end
@@ -60,7 +60,7 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
 
     get device_path, headers: bearer(token)
     assert_response :success
-    assert_equal({ "account" => { "email" => @user.email_address } }, response.parsed_body)
+    assert_equal({ "account" => { "email" => @user.email_address, "name" => "Sam", "id" => @user.public_id, "invites" => false } }, response.parsed_body)
 
     post arrangements_path, params: { name: "Dusk", score: SCORE, made: [] }, headers: bearer(token), as: :json
     assert_response :created
@@ -124,6 +124,33 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "a device reaches a piece that is shared with its account as a browser does, and its opening it is the person's" do
+    theirs = users(:other).arrangements.create!(name: "Theirs", score: SCORE, made: [])
+    share = PieceShare.share(theirs, @user.email_address)
+    token = device_token
+
+    get arrangements_path, headers: bearer(token)
+    assert_equal [ [ theirs.id, "Robin", false ] ], response.parsed_body["shared"].map { |piece| piece.values_at("id", "by", "opened") }
+
+    get arrangement_path(theirs), headers: bearer(token)
+    assert_response :success
+    assert_equal SCORE, response.parsed_body["score"]
+    assert_equal({ id: share.id, hint: "o…@example.com", since: share.shared_at.iso8601, opened: true, name: "Sam" }, share.reload.summary)
+
+    with_forgery_protection do
+      patch arrangement_path(theirs), params: { score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, headers: bearer(token), as: :json
+      assert_response :success
+      assert_equal [ "Theirs", 1 ], response.parsed_body.values_at("name", "revision")
+
+      delete mine_arrangement_shares_path(theirs), headers: bearer(token)
+      assert_response :no_content
+    end
+
+    get arrangement_path(theirs), headers: bearer(token)
+    assert_response :forbidden
+    assert_equal({ "error" => "This piece is no longer shared with you.", "share" => "ended" }, response.parsed_body)
+  end
+
   test "destroy signs the device out, and its token is no good after" do
     token = device_token
 
@@ -185,6 +212,22 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
           assert_equal AccountEndpoint::SIGN_IN, response.parsed_body["error"]
         end
       end
+    end
+  end
+
+  test "where the site is its owner's alone, a device signs in to its owner's account and no other, and one turned away is told so and makes no session" do
+    User.owner.update!(password: "the owner's own")
+
+    with_owner_only do
+      assert_no_difference -> { Session.count } do
+        post device_path, params: { email_address: @user.email_address, password: "password" }, as: :json
+      end
+      assert_response :forbidden
+      assert_equal({ "error" => Authentication::NO_OTHER_ACCOUNT }, response.parsed_body)
+
+      post device_path, params: { email_address: User::OWNER_EMAIL, password: "the owner's own" }, as: :json
+      assert_response :created
+      assert_equal User.owner.sessions.sole, Session.for_device(response.parsed_body["token"])
     end
   end
 

@@ -10,6 +10,7 @@ import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/lin
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
 import type { InputDevice } from './use-live-input'
+import { useSwitchedOff } from './use-station-notes'
 
 export interface LiveInputState {
   /** A capture stream, or a Link channel's sound, is attached to the input track. */
@@ -200,6 +201,8 @@ export default function LiveInputControls({
   onMeasure,
   source,
 }: LiveInputControlsProps) {
+  // What the power switch says while there is no audio: on a remote, where the live input is taken.
+  const waits = useSwitchedOff('live-input')?.info ?? 'Works once audio has started.'
   const active = enabled && input.enabled
   // The input is a Link channel another program sends: no microphone, no round trip, takes placed by the beat.
   const link = input.kind === 'link'
@@ -268,7 +271,7 @@ export default function LiveInputControls({
             ? 'Stops listening to the Link channel, so nothing comes in and nothing is waited for.'
             : infoText(
                 'Listens to the Link channel picked below. No microphone is asked for. A channel that is not in the Link session yet is waited for, and plays in when it appears.',
-                !enabled && 'Works once audio has started.',
+                !enabled && waits,
               )
           : input.busy
             ? 'The input is being opened: the browser may be asking whether this page may use the microphone.'
@@ -276,7 +279,7 @@ export default function LiveInputControls({
               ? 'Closes the input device, so nothing comes in. Record opens it again when it is needed.'
               : infoText(
                   'Opens the input device. The first time, the browser asks whether this page may use the microphone. Record opens the input too.',
-                  !enabled && 'Works once audio has started.',
+                  !enabled && waits,
                 )
       }
       data-testid="device-live-input"

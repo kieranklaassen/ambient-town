@@ -216,7 +216,7 @@ describe('signed in', () => {
     assert.deepEqual(await accountKey.look(), unreached)
     assert.deepEqual(await accountKey.send(), unreached)
     assert.deepEqual(await accountKey.forget(), unreached)
-    assert.deepEqual(account.status().account, { email: EMAIL })
+    assert.equal(account.status().account.email, EMAIL)
   })
 
   it('knows what the server said last when two things are asked at once', async () => {

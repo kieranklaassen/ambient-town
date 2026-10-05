@@ -1,6 +1,8 @@
 module Authentication
   extend ActiveSupport::Concern
 
+  NO_OTHER_ACCOUNT = "This site is set to be its owner's alone, so no other account signs in here."
+
   included do
     before_action :require_authentication
     helper_method :authenticated?
@@ -18,11 +20,35 @@ module Authentication
     end
 
     def require_authentication
-      resume_session || request_authentication
+      resume_session || (@turned_away ? refuse_other_account : request_authentication)
     end
 
     def resume_session
-      Current.session ||= find_session_by_cookie || find_session_by_token || start_auto_login_session
+      Current.session ||= admitted(find_session_by_cookie || find_session_by_token) || start_auto_login_session
+    end
+
+    # A site that is its owner's alone resumes its owner's sign-ins and no other account's.
+    # One that is turned away is left as it is, and is good again once the site is opened.
+    def admitted(session)
+      @turned_away = session.present? && shut_out?(session.user)
+      session unless @turned_away
+    end
+
+    def shut_out?(user)
+      owner_only? && !user.owner?
+    end
+
+    # Signing in again would not help, so the account is told why instead of being asked to:
+    # a page on the login page, and a fetch or a device where it asked. A fetch from a page
+    # is answered as one that is not signed in (401). A device is answered as one that may
+    # not (403): the desktop app forgets its token on a 401 and on nothing else, and this
+    # token is to be good again once the site is opened.
+    def refuse_other_account
+      if request.format.html? && !device_token?
+        redirect_to new_session_path, inertia: { errors: { email_address: NO_OTHER_ACCOUNT } }
+      else
+        render json: { error: NO_OTHER_ACCOUNT }, status: device_token? ? :forbidden : :unauthorized
+      end
     end
 
     # The email address and password of a sign-in. One that leaves either out is a wrong sign-in, which

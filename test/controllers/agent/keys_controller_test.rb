@@ -18,6 +18,8 @@ class Agent::KeysControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "show says when it is the server's key, and nothing of that key" do
+    sign_in_as User.owner
+
     with_ruby_llm(anthropic_api_key: "sk-ant-the-servers-own-key") { get agent_key_path }
 
     assert_equal({ "available" => true, "model" => "claude-sonnet-5-5", "key" => { "source" => "server", "hint" => nil } }, response.parsed_body)
@@ -84,6 +86,7 @@ class Agent::KeysControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "destroy has the account forget its key, and the agent is back on the server's" do
+    sign_in_as User.owner
     post agent_key_path, params: { api_key: KEY }, as: :json
 
     with_ruby_llm(anthropic_api_key: "sk-ant-the-servers-own-key") do

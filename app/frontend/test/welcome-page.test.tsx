@@ -72,7 +72,7 @@ vi.mock('@/pages/welcome/sound', () => {
   }
 })
 
-import { FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, PLAYER, SECTIONS, THEMES, TOWN } from '@/pages/welcome/copy'
+import { FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES, TOWN } from '@/pages/welcome/copy'
 import { DRY, HEARD } from '@/pages/welcome/effects'
 import { waveform } from '@/pages/welcome/loop'
 import { LOOP, PIECES, pieceLine, shot } from '@/pages/welcome/pieces'
@@ -163,13 +163,43 @@ describe('the landing page', () => {
     expect(document.getElementById('code')).toBeNull()
   })
 
+  it('offers a person with an account the way to sign in, beside the way to give a code', () => {
+    render(<Welcome inside={false} />)
+    const ways = screen.getAllByRole('link', { name: 'Sign in' })
+    expect(ways).toHaveLength(2)
+    for (const way of ways) {
+      expect(way.getAttribute('href')).toBe('/session/new')
+      // At the head the code is asked for in a field under the line, lower down by a link in it.
+      expect(way.closest('.invite')?.textContent).toContain('Have a code?')
+    }
+
+    cleanup()
+    render(<Welcome inside />)
+    expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull()
+  })
+
+  it('does not say that nobody has an account, now that some people do', () => {
+    render(<Welcome inside={false} />)
+
+    const early = document.getElementById('early')!.textContent
+    expect(early).not.toContain('Accounts are not open.')
+    expect(early).toContain('With an invite you play without one')
+  })
+
   it('explains every mark it puts on a feature, where the mark leads', () => {
     render(<Welcome inside={false} />)
 
     const explained = within(document.getElementById('early')!)
-    for (const { label, means } of Object.values(MARKS)) {
+    for (const mark of MARKS_IN_USE) {
+      const { label, means } = MARKS[mark]
       expect(explained.getByText(means)).toBeTruthy()
       for (const tag of screen.getAllByRole('link', { name: label })) expect(tag.getAttribute('href')).toBe('#early')
+    }
+    // A mark no row carries is not explained: the page says nothing of a Soon when nothing waits.
+    for (const mark of MARK_ORDER) {
+      if (MARKS_IN_USE.includes(mark)) continue
+      expect(screen.queryAllByRole('link', { name: MARKS[mark].label })).toEqual([])
+      expect(explained.queryByText(MARKS[mark].means)).toBeNull()
     }
   })
 })

@@ -12,9 +12,10 @@
 // once, under a uid, and the session names it by that. A file carries the
 // audio beside the session instead.
 //
-// This module is the part with no React in it: what the server is asked, what
-// is remembered about the session on the field, and how a saved session's
-// made sounds and takes are brought into the browser that opens it.
+// This module is the part with no React in it: what the server is asked, and
+// how a saved session's made sounds and takes are brought into the browser
+// that opens it. What is remembered about the session on the field is in
+// session-link.ts.
 
 import {
   PERFORM_META_KEY,
@@ -25,7 +26,6 @@ import {
   type JsonValue,
   type PlanarAudio,
   type Score,
-  type StorageLike,
 } from '@kieranklaassen/live-mix'
 
 import {
@@ -46,6 +46,39 @@ import type { SavedSoundFile } from './session-audio-files'
 /** Who is signed in, as the page shows it. */
 export interface Account {
   email: string
+  /** What other people are shown of the account, in place of its address; null while it has none. */
+  name: string | null
+  /**
+   * What the server tells the account apart by where its address must not go:
+   * the same value the list of saved sessions and a piece that is gone are
+   * answered with. Null from a server that gives none.
+   */
+  id: string | null
+  /** The account makes the invitations other accounts are made by. */
+  invites: boolean
+}
+
+/**
+ * The account in what a server or the Mac app's shell said of one, or null
+ * for what names nobody. One that says the address alone (a server or a shell
+ * from before accounts had more) has no name, no id and makes no invitations.
+ */
+export function accountFrom(value: unknown): Account | null {
+  if (!isRecord(value) || typeof value.email !== 'string') return null
+  return {
+    email: value.email,
+    name: typeof value.name === 'string' ? value.name : null,
+    id: typeof value.id === 'string' ? value.id : null,
+    invites: value.invites === true,
+  }
+}
+
+/** Who saved a session last, as the server tells whoever asks. */
+export interface SavedBy {
+  /** Their name; null for an account that has none. */
+  name: string | null
+  /** It was the account that asks. */
+  you: boolean
 }
 
 /** A saved session as the list shows it. */
@@ -60,6 +93,47 @@ export interface SavedSummary {
    * behind. Null from a server that does not count.
    */
   revision: number | null
+  /** Who saved it last: null when the server cannot say, and left out where it does not (the answer to a save, a server from before pieces were shared). */
+  savedBy?: SavedBy | null
+  /** How many addresses it is shared with, on a row of the account's own list. */
+  sharedWith?: number
+}
+
+/** A piece someone else shares with the account, as the list shows it. */
+export interface SharedSummary extends SavedSummary {
+  /** The name of the person whose piece it is. */
+  by: string
+  /** It has been opened from this account, so its owner is shown this account's name. */
+  opened: boolean
+}
+
+/** What the account's server lists. */
+export interface SavedLists {
+  /** The account's own saved sessions, latest first. */
+  own: SavedSummary[]
+  /** The pieces other people share with it, latest first. Null from a server that shares none: one from before it did. */
+  shared: SharedSummary[] | null
+  /** The id of the account that answered (`Account.id`); null from a server that says none. */
+  account: string | null
+}
+
+/** One address a piece is shared with, as its owner is shown it. */
+export interface PieceShare {
+  id: number
+  /** The address as far as it is shown again: its first character and its domain. */
+  hint: string
+  /** When the piece was shared with it, as ISO 8601. */
+  since: string
+  /** An account with that address has opened the piece. */
+  opened: boolean
+  /** That account's name; null until the piece has been opened. */
+  name: string | null
+}
+
+/** A copy of a piece, made on the server as a session of the account's own. */
+export interface PieceCopy extends SavedSummary {
+  /** The names of the sounds it was made without: their audio is no longer with the piece. */
+  leftOut: string[]
 }
 
 /** A recorded take a saved session uses: what its score calls it, and what the account does. */
@@ -99,15 +173,38 @@ export interface SessionDraft {
 /** The longest name the server takes. */
 export const SESSION_NAME_LENGTH = 80
 
+/** What a failure says, as the page shows it. */
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 /** The server said no, or could not be reached (`status` 0). The message is one a person can read. */
 export class ServerError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /**
+     * The account that was asked (`Account.id`), where the server says it has
+     * no such piece (`status` 404): a page may hold a piece that it opened
+     * under another account. Null for every other refusal.
+     */
+    readonly account: string | null = null,
   ) {
     super(message)
     this.name = 'ServerError'
   }
+}
+
+/**
+ * What the account's server says where it has no such piece (`status` 404),
+ * or null for anything else. `by` is the account that answered, and is read
+ * three ways. Null is a server from before pieces were shared, which names no
+ * account. The account the link names is a piece gone from that account. Any
+ * other is another account having answered than the one the piece was opened
+ * or saved under.
+ */
+export function noSuchPiece(error: unknown): { by: string | null } | null {
+  return error instanceof ServerError && error.status === 404 ? { by: error.account } : null
 }
 
 /**
@@ -125,15 +222,47 @@ export class SessionConflict extends ServerError {
   }
 }
 
+/**
+ * The request was refused because the piece is someone else's and is no
+ * longer shared with the account: the share was ended, or the piece is gone.
+ * Whatever was asked of the piece is answered so. `id` is the piece the
+ * request named; null where it named none.
+ */
+export class ShareEnded extends ServerError {
+  constructor(
+    message: string,
+    readonly id: number | null,
+  ) {
+    super(message, 403)
+    this.name = 'ShareEnded'
+  }
+}
+
 /** What the page asks of the Rails app. The static build has none of this; the desktop app asks through its shell (session-account.ts). */
 export interface SessionServer {
   signIn(email: string, password: string): Promise<Account>
   signOut(): Promise<void>
-  /** The account's saved sessions, latest first. */
-  list(): Promise<SavedSummary[]>
+  /** The account's saved sessions and the pieces shared with it, each latest first. */
+  list(): Promise<SavedLists>
   open(id: number): Promise<SavedSession>
   save(draft: SessionDraft): Promise<SavedSummary>
   remove(id: number): Promise<void>
+  /**
+   * The same server for a piece that is someone else's: its audio is kept
+   * with its owner, so the takes and the audio files are listed, uploaded and
+   * fetched through the piece. Everything else is asked where it always is.
+   */
+  forPiece(id: number): SessionServer
+  /** Who an own piece is shared with, the first share first. */
+  shares(id: number): Promise<PieceShare[]>
+  /** Shares an own piece with an address. Answers with what the server says of it, which is the same whether or not the address has an account. */
+  share(id: number, email: string): Promise<string>
+  /** Ends one share of an own piece. */
+  endShare(id: number, share: number): Promise<void>
+  /** Ends the account's own share of someone else's piece, which takes the piece off its list. */
+  leave(id: number): Promise<void>
+  /** Copies a piece the account may open as a session of its own. */
+  copy(id: number): Promise<PieceCopy>
   /** The uids of the takes whose audio the account has. */
   takes(): Promise<string[]>
   /** Puts a take's audio in the account, as a WAV file. One it already has is left as it is. */
@@ -161,13 +290,44 @@ function summaryFrom(value: unknown): SavedSummary {
   if (!isRecord(value) || typeof value.id !== 'number' || typeof value.name !== 'string') {
     throw new ServerError('The server answered with something that is not a saved session.', 200)
   }
+  // A row of the account's own list says the owner's last save as `revision`, which is what a build from
+  // before pieces were shared goes by, and the piece's own count as `latest`.
+  const revision = typeof value.latest === 'number' ? value.latest : value.revision
+  const { saved_by: by, shared_with: sharedWith } = value
   return {
     id: value.id,
     name: value.name,
     updatedAt: typeof value.updated_at === 'string' ? value.updated_at : '',
-    revision: typeof value.revision === 'number' ? value.revision : null,
+    revision: typeof revision === 'number' ? revision : null,
+    ...(by === undefined
+      ? {}
+      : { savedBy: isRecord(by) ? { name: typeof by.name === 'string' ? by.name : null, you: by.you === true } : null }),
+    ...(typeof sharedWith === 'number' ? { sharedWith } : {}),
   }
 }
+
+function sharedFrom(value: unknown): SharedSummary {
+  const summary = summaryFrom(value)
+  const { by, opened } = value as Record<string, unknown>
+  return { ...summary, by: typeof by === 'string' ? by : '', opened: opened === true }
+}
+
+function shareFrom(value: unknown): PieceShare[] {
+  if (!isRecord(value) || typeof value.id !== 'number') return []
+  return [
+    {
+      id: value.id,
+      hint: typeof value.hint === 'string' ? value.hint : '',
+      since: typeof value.since === 'string' ? value.since : '',
+      opened: value.opened === true,
+      name: typeof value.name === 'string' ? value.name : null,
+    },
+  ]
+}
+
+const MEGABYTE = 1024 * 1024
+/** The largest take the server keeps, as the WAV file it is uploaded as: `Take::MAX_FILE_SIZE` (app/models/take.rb). */
+const TAKE_BYTES_MAX = 96 * MEGABYTE
 
 /** The Rails app, reached with `fetch`: nothing navigates, so what is playing carries on. */
 export function railsSessionServer(
@@ -198,7 +358,13 @@ export function railsSessionServer(
       if (response.status === 409 && isRecord(answer) && isRecord(answer.current)) {
         throw new SessionConflict(said ?? 'This session was saved from somewhere else.', summaryFrom(answer.current))
       }
-      throw new ServerError(said ?? `The server answered ${response.status}.`, response.status)
+      // A field beside the sentence says that a share ended: without it, the refusal is any other.
+      if (response.status === 403 && isRecord(answer) && answer.share === 'ended') {
+        const piece = /^\/arrangements\/(\d+)/.exec(path)
+        throw new ShareEnded(said ?? 'This piece is no longer shared with you.', piece ? Number(piece[1]) : null)
+      }
+      const account = response.status === 404 && isRecord(answer) && typeof answer.account === 'string' ? answer.account : null
+      throw new ServerError(said ?? `The server answered ${response.status}.`, response.status, account)
     }
     return response
   }
@@ -217,22 +383,26 @@ export function railsSessionServer(
     return read(await ask(method, path, body))
   }
 
-  return {
+  /** The server with its audio asked for under `audio`: the account's own at the top, a shared piece's under the piece. */
+  const at = (audio: string): SessionServer => ({
     async signIn(email, password) {
       const answer = await request('POST', '/session', { email_address: email, password })
-      const account = isRecord(answer) ? answer.account : null
-      if (!isRecord(account) || typeof account.email !== 'string') {
-        throw new ServerError('The server did not say who signed in.', 200)
-      }
-      return { email: account.email }
+      const account = accountFrom(isRecord(answer) ? answer.account : null)
+      if (!account) throw new ServerError('The server did not say who signed in.', 200)
+      return account
     },
     async signOut() {
       await request('DELETE', '/session')
     },
     async list() {
       const answer = await request('GET', '/arrangements')
-      const listed = isRecord(answer) && Array.isArray(answer.arrangements) ? answer.arrangements : []
-      return listed.map(summaryFrom)
+      const { arrangements, shared, account } = isRecord(answer) ? answer : {}
+      return {
+        own: (Array.isArray(arrangements) ? arrangements : []).map(summaryFrom),
+        // No such key at all is a server from before pieces were shared.
+        shared: Array.isArray(shared) ? shared.map(sharedFrom) : null,
+        account: typeof account === 'string' ? account : null,
+      }
     },
     async open(id) {
       const answer = await request('GET', `/arrangements/${id}`)
@@ -250,27 +420,55 @@ export function railsSessionServer(
     async remove(id) {
       await request('DELETE', `/arrangements/${id}`)
     },
+    forPiece: (id) => at(`/arrangements/${id}`),
+    async shares(id) {
+      const answer = await request('GET', `/arrangements/${id}/shares`)
+      return (isRecord(answer) && Array.isArray(answer.shares) ? answer.shares : []).flatMap(shareFrom)
+    },
+    async share(id, email) {
+      const answer = await request('POST', `/arrangements/${id}/shares`, { email_address: email })
+      return isRecord(answer) && typeof answer.message === 'string' ? answer.message : ''
+    },
+    async endShare(id, share) {
+      await request('DELETE', `/arrangements/${id}/shares/${share}`)
+    },
+    async leave(id) {
+      await request('DELETE', `/arrangements/${id}/shares/mine`)
+    },
+    async copy(id) {
+      const answer = await request('POST', `/arrangements/${id}/copy`)
+      const left = isRecord(answer) && Array.isArray(answer.left_out) ? answer.left_out : []
+      return { ...summaryFrom(answer), leftOut: left.filter((name): name is string => typeof name === 'string') }
+    },
     async takes() {
-      const answer = await request('GET', '/takes')
+      const answer = await request('GET', `${audio}/takes`)
       const listed = isRecord(answer) && Array.isArray(answer.takes) ? answer.takes : []
       return listed.filter((uid): uid is string => typeof uid === 'string')
     },
     async uploadTake(uid, wav) {
+      // What the server would refuse for its size is not sent only to be refused.
+      if (wav.size > TAKE_BYTES_MAX) {
+        throw new ServerError(
+          `It comes to ${Math.ceil(wav.size / MEGABYTE)} MB as a recording, and the account takes none over ${TAKE_BYTES_MAX / MEGABYTE} MB.`,
+          422,
+        )
+      }
       const form = new FormData()
       form.set('uid', uid)
       form.set('audio', wav, `${uid}.wav`)
-      await ask('POST', '/takes', form)
+      await ask('POST', `${audio}/takes`, form)
     },
     async takeAudio(uid) {
-      return (await ask('GET', `/takes/${encodeURIComponent(uid)}`)).arrayBuffer()
+      return (await ask('GET', `${audio}/takes/${encodeURIComponent(uid)}`)).arrayBuffer()
     },
     async soundFiles() {
       let answer: unknown
       try {
-        answer = await request('GET', '/sound_files')
+        answer = await request('GET', `${audio}/sound_files`)
       } catch (error) {
-        // A server from before it kept audio files has no such place.
-        if (error instanceof ServerError && error.status === 404) return null
+        // A server from before it kept audio files has no such place. One that names the account
+        // that asked has the place, and no such piece.
+        if (noSuchPiece(error)?.by === null) return null
         throw error
       }
       const listed = isRecord(answer) && Array.isArray(answer.sound_files) ? answer.sound_files : []
@@ -280,65 +478,27 @@ export function railsSessionServer(
       const form = new FormData()
       form.set('uid', uid)
       form.set('audio', file, uid)
-      await ask('POST', '/sound_files', form)
+      await ask('POST', `${audio}/sound_files`, form)
     },
     async soundFile(uid) {
-      return (await ask('GET', `/sound_files/${encodeURIComponent(uid)}`)).arrayBuffer()
+      return (await ask('GET', `${audio}/sound_files/${encodeURIComponent(uid)}`)).arrayBuffer()
     },
-  }
+  })
+
+  return at('')
 }
 
-// Which saved session is on the field ------------------------------------------------
-
-export const SESSION_LINK_KEY = 'ambient-live.session'
-
-/**
- * Where the arrangement on the field was opened from or last saved to: a
- * session in the account, a file on disk, or both. One that has been saved to
- * neither has no link.
- */
-export interface SessionLink {
-  /** The saved session in the account; null when it is in none. */
-  id: number | null
-  /** The file on disk, where the app can find a file again by its path (the desktop app); null otherwise. */
-  file: string | null
-  name: string
-  /** Changed since it was last saved there (the browser has the changes either way). */
-  edited: boolean
-  /** The account's revision of it that the field was opened from or last saved as; null when it is in no account or the server does not count. */
-  revision: number | null
-  /** Its file has a save the account does not: the account could not be reached then, and gets it at the next chance. */
-  behind: boolean
-}
-
-export function readSessionLink(storage: StorageLike | null): SessionLink | null {
-  try {
-    const saved = JSON.parse(storage?.getItem(SESSION_LINK_KEY) ?? 'null') as unknown
-    if (!isRecord(saved) || typeof saved.name !== 'string') return null
-    const id = typeof saved.id === 'number' ? saved.id : null
-    const file = typeof saved.file === 'string' && saved.file !== '' ? saved.file : null
-    if (id === null && file === null) return null
-    return {
-      id,
-      file,
-      name: saved.name,
-      edited: saved.edited === true,
-      revision: id !== null && typeof saved.revision === 'number' ? saved.revision : null,
-      behind: id !== null && saved.behind === true,
-    }
-  } catch {
-    return null
-  }
-}
-
-export function storeSessionLink(storage: StorageLike | null, link: SessionLink | null): void {
-  try {
-    if (link) storage?.setItem(SESSION_LINK_KEY, JSON.stringify(link))
-    else storage?.removeItem(SESSION_LINK_KEY)
-  } catch {
-    // Storage blocked: the link lasts as long as the page.
-  }
-}
+// Which saved session is on the field is kept track of in a file of its own (session-link.ts), and is still had from here.
+export {
+  SESSION_LINK_KEY,
+  cutLink,
+  keptSessionLink,
+  newerSave,
+  readSessionLink,
+  sessionLinkOf,
+  storeSessionLink,
+} from './session-link'
+export type { SessionLink } from './session-link'
 
 /** A name as it will be saved, or null when there is nothing left of it. */
 export function sessionName(typed: string): string | null {
@@ -583,6 +743,11 @@ export function takesNamedBy(saved: Pick<SavedSession, 'score' | 'made'>): numbe
 export interface TakeShelf {
   /** A take with the uid it keeps, given now if it had none; null for one this browser does not have. */
   identify(sampleId: number): Promise<(TakeSummary & { uid: string }) | null>
+  /**
+   * A take with a uid given now in place of the one it had, a UUID, which it
+   * keeps from here on; null for one this browser does not have.
+   */
+  identifyAnew(sampleId: number): Promise<(TakeSummary & { uid: string }) | null>
   audio(sampleId: number): Promise<PlanarAudio | null>
   /** The take here that has this uid, or null. */
   withUid(uid: string): Promise<number | null>
@@ -593,27 +758,55 @@ export interface TakeShelf {
 }
 
 /**
+ * A uid of a take's own, as `newTakeUid` gives one. A take kept from an
+ * audio file a session carried goes by that file's uid instead.
+ */
+const OWN_UID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
+/**
  * Sees to it that the account has the audio of these takes, uploading the
  * ones it lacks, and answers with what the saved session says of each. A
  * take this browser no longer has the audio of is left out: its strokes are
- * silent wherever the session is opened, as they are here.
+ * silent wherever the session is opened, as they are here. One the account
+ * will not store stops it, in a sentence that names the take.
+ *
+ * `theirs` says the account is someone else's, reached through a piece of
+ * theirs. What an account has under an audio file's uid, its owner's pages
+ * take for that file's audio in every piece that carries the file, so it
+ * keeps a take from anyone else only under a uid of the take's own. A take
+ * that goes by a file's uid is given one before it is sent, and the saved
+ * session names it by that. Where the piece lists the file's uid, its owner
+ * put the take there, and it stays as it is.
  */
 export async function keepTakes(
   server: Pick<SessionServer, 'takes' | 'uploadTake'>,
   shelf: TakeShelf,
   sampleIds: readonly number[],
+  { theirs = false }: { theirs?: boolean } = {},
 ): Promise<SavedTake[]> {
   const kept: SavedTake[] = []
   let inAccount: Set<string> | null = null
   for (const sampleId of sampleIds) {
-    const take = await shelf.identify(sampleId)
+    let take = await shelf.identify(sampleId)
     if (!take) continue
     inAccount ??= new Set(await server.takes())
     if (!inAccount.has(take.uid)) {
       const audio = await shelf.audio(sampleId)
       if (!audio) continue
-      // As it was recorded: 32-bit float, at the rate it was captured at.
-      await server.uploadTake(take.uid, wavBlob(audio, { bitDepth: 32 }))
+      if (theirs && !OWN_UID.test(take.uid)) {
+        const own = await shelf.identifyAnew(sampleId)
+        // Deleted here since it was read: left out, as a take this browser no longer has.
+        if (!own) continue
+        take = own
+      }
+      try {
+        // As it was recorded: 32-bit float, at the rate it was captured at.
+        await server.uploadTake(take.uid, wavBlob(audio, { bitDepth: 32 }))
+      } catch (error) {
+        // A refusal of the audio itself says nothing of which sound it was, and a session can have many.
+        if (!(error instanceof ServerError) || error.status !== 422) throw error
+        throw new ServerError(`“${take.name}” could not be stored. ${error.message}`, 422)
+      }
       inAccount.add(take.uid)
     }
     const { id: _id, ...summary } = take

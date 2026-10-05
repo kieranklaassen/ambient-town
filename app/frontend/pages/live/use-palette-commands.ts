@@ -3,10 +3,12 @@ import { useMemo, useRef } from 'react'
 import { REALIGN_CHOICES, REALIGN_LABELS, type Realign } from '@/audio/realign'
 import { MAX_BPM, MIN_BPM, bpmLabel, clampBpm } from '@/audio/tempo'
 import { VIBES } from '@/audio/vibes'
+import type { StationChoice } from '@/station/station-storage'
 
 import type { ShortcutAction } from './keymap'
 import { shortcutCommands, type PaletteCommand, type TypedAnswer } from './palette'
 import { SCHEMES, type Scheme } from './scheme-switch'
+import { STATION_COMMANDS } from './station-words'
 import { AGE_ROWS, type AgeRows } from './stroke-age'
 import { MAX_STROKE_ROWS } from './timeline-model'
 
@@ -39,6 +41,19 @@ export interface PaletteActions {
   strokeSelected: boolean
   /** The agent is at work: there is something to stop. */
   agentBusy: boolean
+  /**
+   * Control mode or Play here for this station: Find's two commands for the
+   * switch of the station list. Left out where the page has no station, and
+   * the two are then not listed.
+   */
+  onStation?: (choice: StationChoice) => void
+  /**
+   * Asked before one of Find's own commands runs, with the command's id:
+   * true when the page has said why it does nothing instead, as it does on a
+   * remote for a command that is switched off there. A shortcut's command is
+   * asked about where its key is (`onShortcut`).
+   */
+  refused?: (id: string) => boolean
   /** The sounds that have a strip in the mix, each with the sounds merged into its channel. Left out: none. */
   channels?: readonly PaletteChannel[]
   /** The channel in hand, whose strip is the marked one: the one a merge row carries into another. */
@@ -172,6 +187,7 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   const latest = useRef(actions)
   latest.current = actions
   const { loopEnabled, strokeSelected, agentBusy, bpm } = actions
+  const stations = actions.onStation !== undefined
   const activeChannel = actions.activeChannel ?? null
   const channels = actions.channels === undefined ? null : channelsKey(actions.channels)
 
@@ -307,6 +323,16 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         run: () => now().onStripView('chain'),
       },
     ]
+    // No key for either: Live has none for this.
+    const station: PaletteCommand[] = stations
+      ? (['control', 'play'] satisfies StationChoice[]).map((choice) => ({
+          id: `station.${choice}`,
+          title: STATION_COMMANDS[choice].title,
+          group: STATION_COMMANDS.group,
+          words: STATION_COMMANDS[choice].words,
+          run: () => now().onStation?.(choice),
+        }))
+      : []
     // A page that hands over no channels has no mix to merge in: no rows, not a row that says why not.
     const mix =
       latest.current.channels === undefined
@@ -317,7 +343,13 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
             (from, into) => now().onMergeChannels?.(from, into),
             (sampleId) => now().onSplitChannel?.(sampleId),
           )
-    return [...shortcuts, ...settings, ...mix]
+    const own = [...settings, ...station, ...mix].map((command) => ({
+      ...command,
+      run: () => {
+        if (!now().refused?.(command.id)) command.run()
+      },
+    }))
+    return [...shortcuts, ...own]
     // `channels` stands for the list the rows are made of: the page hands a new one each time it draws.
-  }, [loopEnabled, strokeSelected, agentBusy, bpm, activeChannel, channels])
+  }, [loopEnabled, strokeSelected, agentBusy, bpm, stations, activeChannel, channels])
 }

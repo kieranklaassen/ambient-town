@@ -45,6 +45,21 @@ describe('audioStatus', () => {
   })
 })
 
+describe('audioStatus, switched off', () => {
+  it('is remote whatever is left of the last engine, and whatever failed before', () => {
+    expect(audioStatus(progress({ off: true }))).toBe('remote')
+    // The engine that was switched off is still closing its context.
+    expect(audioStatus(progress({ off: true, built: true, contextState: 'running' }))).toBe('remote')
+    expect(audioStatus(progress({ off: true, contextState: 'suspended', waited: true }))).toBe('remote')
+    expect(audioStatus(progress({ off: true, failed: true }))).toBe('remote')
+  })
+
+  it('is what it would have been once the switch is on again', () => {
+    expect(audioStatus(progress({ off: false }))).toBe('starting')
+    expect(audioStatus(progress({ off: false, built: true, contextState: 'running' }))).toBe('live')
+  })
+})
+
 describe('WAKE_EVENTS', () => {
   it('covers a mouse press, a finished touch and a key', () => {
     // A touch counts as using the page when the finger lifts, not when it lands,

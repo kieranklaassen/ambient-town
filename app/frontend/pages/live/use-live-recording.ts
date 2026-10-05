@@ -112,6 +112,11 @@ interface UseLiveRecordingOptions {
   ensureSound: (sampleId: number, name: string, url: string) => void
   /** A take has been recorded and decoded: list it, keep it, show its waveform. */
   onTake: (summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) => void
+  /**
+   * Whether this station is a remote, read as a layer lands. The piece on a remote's field is the
+   * main station's, which cannot play a take of this browser: the take is kept and no stroke is laid.
+   */
+  remote?: () => boolean
 }
 
 /**
@@ -285,6 +290,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
           kept,
           loaded,
         )
+        // Control mode was chosen while the layer was on its way: the take is on the list, and the field is not this station's to lay it on.
+        if (optionsRef.current.remote?.()) {
+          bridge?.stop()
+          return
+        }
         ensureSound(sampleId, name, takeUrl(sampleId))
         const region = createSampleRegion({
           sampleId,
@@ -314,6 +324,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         }
         if (left()) {
           // The take is made, and listed: its stroke was for the session that left.
+          bridge?.stop()
+          return
+        }
+        // The stand-in took a moment, and Control mode may have been chosen in it.
+        if (optionsRef.current.remote?.()) {
           bridge?.stop()
           return
         }
@@ -461,6 +476,23 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     else void start()
   }, [start, stop])
 
+  /**
+   * The engine is going and the page stays (it was switched off): the recorder goes down with it and
+   * never says it ended, so Record is let go of here. The layer in hand is lost with its recorder; one
+   * already landing fails where it stands and says so. An engine built later records with its own.
+   */
+  const engineGone = useCallback(() => {
+    looperRef.current = null
+    for (const [pass, stroke] of passesRef.current) {
+      if (stroke.landing) continue
+      passesRef.current.delete(pass)
+      // No layer came of it: its number goes back, as a dropped layer's does.
+      optionsRef.current.takeIds.current.delete(stroke.sampleId)
+    }
+    show()
+    if (stateRef.current !== 'idle') move('idle')
+  }, [move, show])
+
   // The recorder goes down with the engine; nothing here outlives the page.
   useEffect(
     () => () => {
@@ -470,7 +502,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     [],
   )
 
-  return { state, strokes, error, fault, toggle, start, stop, clear, clearError, clearInputFault }
+  return { state, strokes, error, fault, toggle, start, stop, clear, engineGone, clearError, clearInputFault }
 }
 
 export type LiveRecording = ReturnType<typeof useLiveRecording>

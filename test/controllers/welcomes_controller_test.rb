@@ -28,12 +28,27 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     assert_operator drawn.uniq.size, :>, 1
   end
 
-  test "every other page still leads a stranger to the password" do
+  test "every other page still leads a stranger to the password, but for the one an account signs in on" do
     with_early_access do
-      [ new_session_path, download_path, invite_requests_path ].each do |path|
+      [ download_path, invite_requests_path ].each do |path|
         get path
         assert_redirected_to new_early_access_path
       end
+
+      get new_session_path
+      assert_response :success
+    end
+  end
+
+  test "a browser that is signed in is no stranger: it gets the instrument at the front door without the password" do
+    with_early_access do
+      sign_in_as users(:owner)
+
+      get root_path
+      assert_equal "live/index", inertia_props["component"]
+
+      get welcome_path
+      assert_equal true, inertia_props["props"]["inside"]
     end
   end
 

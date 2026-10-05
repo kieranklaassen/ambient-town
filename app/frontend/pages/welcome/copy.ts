@@ -112,6 +112,8 @@ export const INVITE = {
   code: 'Have a code?',
   codePlaceholder: 'Your code',
   enter: 'Enter it',
+  account: 'Have an account?',
+  signIn: 'Sign in',
   open: 'Open Ambient Town',
 }
 
@@ -265,7 +267,7 @@ export const COUNTS = {
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
    */
-  toolsOver: 150,
+  toolsOver: 160,
 }
 
 const packs = PACKS.length
@@ -562,8 +564,8 @@ export const SECTIONS: Section[] = [
       { icon: 'interface', name: 'Audio interface', text: 'Pick the output, the input and the buffer, down to 128 frames. Stereo, mono, or one side of an interface.' },
       { icon: 'link', name: 'Ableton Link', marks: ['mac'], text: 'One tempo and one place in the bar with every Link app on the network, and audio in and out over Link.' },
       { icon: 'plug', name: 'Your plug-ins', marks: ['mac'], text: 'VST3 and Audio Unit effects in the chains, and plug-in instruments under the keys.' },
-      { icon: 'phone', name: 'A phone or tablet as a remote', marks: ['soon'], text: 'It joins in control mode: it plays no sound, and what is pressed on it is done on the main station, where it is heard.' },
-      { icon: 'together', name: 'A piece shared', marks: ['next'], text: 'Invite someone into a piece with a link, and work on it together.' },
+      { icon: 'phone', name: 'A phone or tablet as a remote', marks: ['account', 'untried'], text: 'It joins in control mode: it plays no sound, and what is pressed on it is done on the main station, where it is heard.' },
+      { icon: 'together', name: 'A piece shared', marks: ['account'], text: 'Share a piece with someone else who has an account. They take a copy, or open it and save it in turn.' },
     ],
     groups: [
       {
@@ -588,9 +590,10 @@ export const SECTIONS: Section[] = [
       {
         title: 'Stations',
         features: [
-          { name: 'A remote', marks: ['soon'], text: 'Open Ambient Town on a phone or a tablet signed in to the same account and it is offered control mode: it plays no sound, shows the piece of the main station, and what is pressed on it is done there, where it is heard.' },
-          { name: 'Any number of them', marks: ['soon'], text: 'Any number can join, each with its own view of the one piece.' },
-          { name: 'A piece shared', marks: ['next'], text: 'An invitation by link, so two accounts can open one piece.' },
+          { name: 'A remote', marks: ['account', 'untried'], text: 'Open Ambient Town on a phone or a tablet signed in to the same account and it is offered control mode: it plays no sound, shows the piece of the main station, and what is pressed on it is done there, where it is heard.' },
+          { name: 'Any number of them', marks: ['account', 'untried'], text: 'Any number can join, each with its own view of the one piece.' },
+          { name: 'A piece shared', marks: ['account'], text: 'Share a piece with the address of someone who has an account. They find it under Shared with you and take a copy, or open it and save it. There is one copy: when two save, the later one is asked which stays.' },
+          { name: 'An account by invitation', marks: ['account'], text: 'The owner of the site makes an invitation for one address and sends it on. Whoever opens it sets a name and a password. Others see the name, never the address.' },
         ],
       },
     ],
@@ -783,12 +786,21 @@ export const SECTIONS: Section[] = [
   },
 ]
 
+/** The marks some row of the page carries, in the order they are explained. A mark no row carries is not explained. */
+export const MARKS_IN_USE: Mark[] = MARK_ORDER.filter((mark) =>
+  SECTIONS.some(
+    (section) =>
+      section.highlights.some((highlight) => highlight.marks?.includes(mark)) ||
+      section.groups.some((group) => group.features.some((feature) => feature.marks?.includes(mark))),
+  ),
+)
+
 export const EARLY = {
   title: 'Early, on purpose',
   paragraphs: [
     'Ambient Town is early, and this page would rather say so. Nearly all of it has been measured by machines more than it has been played by people.',
     'Some of it waits for the real thing: a Push on the desk, Live on the same network, a Pencil in a hand, a model sitting down at the agent pane. Those parts are marked, and so is what is built and not yet on the site.',
-    'Accounts are not open. With an invite you play without one: your piece stays in your browser and in the files you save.',
+    'Accounts are few, and each is made by hand for one person. With an invite you play without one: your piece stays in your browser and in the files you save.',
     'That is what the invites are for. People who will play it, and say what is wrong.',
   ],
 }

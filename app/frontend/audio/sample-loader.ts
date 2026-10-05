@@ -84,6 +84,8 @@ export interface SampleLoaderOptions {
 
 interface Loading {
   promise: Promise<LoadedSample | null>
+  /** The engine it is being loaded into. */
+  engine: SampleEngine
   /** Where it is being loaded from. */
   url: string
   /** Somebody asked for it: it is no prediction any more. */
@@ -155,6 +157,8 @@ export class SampleLoader {
     this.bring(sampleId, url, urgency, false).catch((failure: unknown) => {
       // Left unrendered on purpose: a pointer coming near it still has it made.
       if (failure instanceof NotInBackground) return
+      // Its engine went while it waited (what was queued for it is dropped with it): the next engine tries it afresh.
+      if (this.host.engine() !== engine) return
       this.failed.add(`${sampleId} ${url}`)
     })
   }
@@ -181,6 +185,15 @@ export class SampleLoader {
 
   /** A file may have changed or come back: predictions that failed are tried again. */
   retryFailed(): void {
+    this.failed.clear()
+  }
+
+  /**
+   * The engine has gone and the page stays (it was switched off): nothing is held on prediction any more,
+   * and what failed for that engine, or was dropped with it, says nothing of the next.
+   */
+  engineGone(): void {
+    this.predicted.clear()
     this.failed.clear()
   }
 
@@ -318,8 +331,9 @@ export class SampleLoader {
 
     const under = this.loading.get(sampleId)
     if (under) {
-      // On its way from another address (its folder was opened again meanwhile): this ask is not that load's.
-      const elsewhere = under.url !== url
+      // On its way from another address (its folder was opened again meanwhile), or into an engine that has
+      // gone since (the page was switched off and on again): this ask is not that load's.
+      const elsewhere = under.url !== url || under.engine !== engine
       if (asked && !elsewhere) under.asked = true
       if (moreUrgent(urgency, under.urgency) !== under.urgency) under.urgency = urgency
       // Wanted this badly, though it may have been before: a newer ask has made its work a prediction
@@ -339,6 +353,7 @@ export class SampleLoader {
 
     const entry: Loading = {
       promise: Promise.resolve(null),
+      engine,
       url,
       asked,
       urgency,

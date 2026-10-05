@@ -49,6 +49,8 @@ A page shown inside another page (the try-it page) has no viewport of its own. T
 - A mixer strip's fader and its pan line take a press that lands just beside them (8px either side of a fader, the rest of its row for the pan line).
 - The shell keeps clear of the notch and the home bar (`env(safe-area-inset-*)`), does not zoom on a double tap or when a field takes the focus, and does not bounce when a list reaches its end.
 - Pen and finger on the paint field are in [pencil.md](pencil.md). Two fingers tapped together on the field undo and three redo, as in a drawing app; a line says what was taken back.
+- The offer a station gets when another one of the account plays (Control mode, or Play here) stands with the notes: on the hand's top edge in focus mode, under the one row of a small screen's top bar, and in the notes cell of the desktop shell's top bar (`station-offer.tsx`). In the first two places its two cells are 40px tall and at least 64px wide under a finger, as the Draw and Perform tab beside them is: the answer is remembered for the browser, so a wrong press stays. On a phone held upright, 390px across, the two cells take at least 128px between them, and the sentence before them, which names the main station first, is cut off where its room ends; the whole sentence is its title. In the desktop shell's top bar, which gains no row for it, the cells keep the row's 20px and are still at least 64px wide under a finger.
+- In focus mode the station list opens from a mark on the field's top right corner, 20px each way under a pointer and 40px each way under a finger (`StationMark` in `station-cell.tsx`). The hand's bar gains no cell for it. The mark lies over that corner of the field, so a stroke that ends under it is taken hold of further left. The list hangs under the mark, 260px wide, with its right edge on the mark's; the two sides of its switch are 40px tall under a finger.
 
 ## Sound on iOS
 
@@ -62,5 +64,7 @@ Added to a home screen from Safari's share sheet, the app opens without the brow
 ## Not tried on a device
 
 Everything here was checked in headless Chromium with touch emulation, at nine phone and iPad sizes. Never on Safari on iOS itself: how audio starts there, the WASM devices and the audio worklets, the playback session, and the viewport scale are as the standards and Apple's notes describe them, not as seen. The scaled frame was tried inside a page of another origin, and inside a sandboxed one, in that same Chromium: never inside the try-it page's own host, and never in Safari, where a scaled frame may draw less sharply or map a touch differently.
+
+The offer's cells and the mark on the field's corner were not measured in a browser at all, with or without touch: the sizes above are what their classes ask for under a coarse pointer (`pointer-coarse:h-10!` and `pointer-coarse:min-w-16` on the offer, `pointer-coarse:size-10` on the mark), and the component tests check the classes, since their test page has no layout.
 
 Still small for a finger: the dividers between panes (six pixels; the browser cell and the fold cell do their work on a phone), and a fader's double-click to reset.

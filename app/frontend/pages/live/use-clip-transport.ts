@@ -5,6 +5,7 @@ import { Transport, type TransportChange } from '@kieranklaassen/live-mix'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { FIELD_BARS } from '@/audio/tempo'
 import type { LinkSync } from '@/audio/link-sync'
+import type { RemoteStatus, TransportPart } from '@/station/status'
 import { drawPlayhead, type DrawnPlayhead } from './playhead-clock'
 import { createPlayheadStore } from './playhead-store'
 import type { TransportState } from './transport'
@@ -23,6 +24,29 @@ interface UseClipTransportOptions {
    * starts on the session's bar, and Stop is told to it.
    */
   linkRef?: RefObject<Pick<LinkSync, 'play' | 'halted'> | null>
+  /**
+   * The main station's timeline while this station is its remote
+   * (`RemoteStatus`): the page then shows that one and runs none of its own.
+   * Null, or left out, where the station plays.
+   */
+  remote?: RemoteTimeline | null
+}
+
+/** What a remote reads of the main station's timeline: its transport part, whether its audio runs, and how far it has run by now. */
+export type RemoteTimeline = Pick<RemoteStatus, 'transport' | 'audio' | 'elapsedSec'>
+
+/**
+ * Where a remote's playhead is when the main station's timeline has run
+ * `elapsedSec`: the place in the loop, how far the timeline had run when that
+ * pass began, and the counted pass, which is the part's and one more for each
+ * time the loop has come round since. `saidSec` is what the part itself said,
+ * in the same seconds. With the loop off the run is the place.
+ */
+function remotePlace(part: TransportPart, elapsedSec: number, saidSec: number, lengthSec: number) {
+  if (!part.loop || lengthSec <= 0) return { positionSec: Math.min(lengthSec, elapsedSec), passStartSec: 0, pass: part.pass }
+  const positionSec = elapsedSec % lengthSec
+  const round = Math.floor(elapsedSec / lengthSec) - Math.floor(saidSec / lengthSec)
+  return { positionSec, passStartSec: elapsedSec - positionSec, pass: part.pass + round }
 }
 
 /**
@@ -66,6 +90,15 @@ interface UseClipTransportOptions {
  * takes the new length from the arrangement and the wall-clock one is told
  * here; a playhead past a nearer end is folded back into the loop by the
  * transport, and the place it was last put goes to the start.
+ *
+ * On a remote there is a third clock, the main station's. The page makes no
+ * sound, so the timeline it shows is the one that sounds, as the main
+ * station's status says it (`remote`): whether it plays, the pass, and a
+ * playhead that runs on from the last transport part by the main station's
+ * clock. This station's own wall-clock transport stays stopped meanwhile.
+ * What is pressed on a remote goes to the main station before it gets here
+ * (`use-remote-presses.ts`), so Play, a click and the pass do nothing in this
+ * hook while it is one.
  */
 export function useClipTransport({
   engineRef,
@@ -74,9 +107,16 @@ export function useClipTransport({
   bars = FIELD_BARS,
   onPlay,
   linkRef,
+  remote = null,
 }: UseClipTransportOptions) {
   const onPlayRef = useRef(onPlay)
   onPlayRef.current = onPlay
+  // Read where something is pressed or a frame is drawn: in step with the render that says it.
+  const remoteRef = useRef(remote)
+  remoteRef.current = remote
+  // The tempo changed since the main station's last transport part (`retimeSaid`): what that part
+  // says in seconds is this many times as long at the tempo of now. 1 again with its next part.
+  const remoteScaleRef = useRef(1)
   const [transport, setTransport] = useState<TransportState>('stopped')
   // Where the playhead is, and how far the timeline had run when the pass it is in began: one store for the life of the hook.
   const [playhead] = useState(() => createPlayheadStore())
@@ -116,6 +156,8 @@ export function useClipTransport({
   useEffect(() => {
     const target = activeTransport()
     const onChange = (change: TransportChange) => {
+      // A remote shows the main station's timeline: its own, told its loop is another length, says nothing here.
+      if (remoteRef.current) return
       transportRef.current = change.state
       setTransport(change.state)
       // Put somewhere else, however near: the drawn playhead starts again
@@ -134,9 +176,49 @@ export function useClipTransport({
       playhead.set(sec, passStartOf(target))
       showPass(target.pass())
     }
-    showPass(target.pass())
+    if (!remoteRef.current) showPass(target.pass())
     return target.onChange(onChange)
   }, [activeTransport, playhead, showPass, started])
+
+  /** Puts the playhead and the pass where the main station's timeline is by now. Nothing before its first transport part. */
+  const placeRemote = useCallback(() => {
+    const main = remoteRef.current
+    const part = main?.transport.get()
+    if (!main || !part) return
+    const scale = remoteScaleRef.current
+    const elapsedSec = (main.elapsedSec() ?? part.elapsedSec) * scale
+    const place = remotePlace(part, elapsedSec, part.elapsedSec * scale, LOOP_LENGTH_SEC)
+    playhead.set(Math.round(place.positionSec * 1000) / 1000, Math.max(0, Math.round(place.passStartSec * 1000) / 1000))
+    showPass(place.pass)
+  }, [playhead, showPass])
+
+  // On a remote: each transport part the main station says is shown as it comes, and so is its audio
+  // starting or stopping to run, which is what lets the playhead run on. Leaving, the page shows its
+  // own timeline again, which stood stopped all the while.
+  useEffect(() => {
+    if (!remote) return
+    const show = (said: boolean) => {
+      const part = remote.transport.get()
+      if (!part) return
+      // What the part says, it says in seconds at the tempo of now.
+      if (said) remoteScaleRef.current = 1
+      transportRef.current = part.state
+      setTransport(part.state)
+      placeRemote()
+    }
+    show(true)
+    const stops = [remote.transport.subscribe(() => show(true)), remote.audio.subscribe(() => show(false))]
+    return () => {
+      for (const stop of stops) stop()
+      remoteScaleRef.current = 1
+      const own = activeTransport()
+      transportRef.current = own.state
+      setTransport(own.state)
+      drawnRef.current = null
+      playhead.set(Math.round(own.position().positionSec * 1000) / 1000, passStartOf(own))
+      showPass(own.pass())
+    }
+  }, [activeTransport, placeRemote, playhead, remote, showPass])
 
   useEffect(() => {
     // The engine's transport takes the loop's length from the arrangement, in
@@ -162,6 +244,12 @@ export function useClipTransport({
     drawnRef.current = null
     const tick = () => {
       if (transportRef.current !== 'playing') return
+      if (remoteRef.current) {
+        // The main station's timeline, by its clock: this page has no clock of its own to even out.
+        placeRemote()
+        frame = requestAnimationFrame(tick)
+        return
+      }
       const active = activeTransport()
       const now = active.now()
       const position = active.position(now)
@@ -187,7 +275,7 @@ export function useClipTransport({
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [activeTransport, engineRef, playhead, showPass, transport])
+  }, [activeTransport, engineRef, placeRemote, playhead, showPass, transport])
 
   /**
    * When audio starts, carry the wall-clock transport's state over to the
@@ -224,6 +312,37 @@ export function useClipTransport({
     [loopEnabled, playhead],
   )
 
+  /**
+   * The engine is going away with the page left up (`useAudioStart`, switched off): the other way round.
+   * The wall clock takes the timeline from where the engine's transport has it, so the playhead goes on
+   * from there, and an engine built later picks it up from the wall clock as the first one did. Call it
+   * while the engine still stands and after this hook's listener has let go of its transport: with
+   * `started` false in the render before, both hold.
+   */
+  const releaseEngine = useCallback(
+    (engine: LiveEngine) => {
+      const wall = wallTransportRef.current as Transport
+      const from = engine.engine.transport
+      const elapsedSec = from.elapsed()
+      const counted = from.pass()
+      const state = transportRef.current
+      const sec = playhead.get()
+      const passStart = playhead.passStart()
+      wall.setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
+      // The tape's speed is the engine's to hold; the wall clock runs at its own until a hand is on it again.
+      wall.setRate(1)
+      wall.seekElapsed(elapsedSec)
+      wall.setPass(counted)
+      if (state === 'playing') wall.start()
+      else if (state === 'paused') wall.pause()
+      drawnRef.current = null
+      transportRef.current = state
+      setTransport(state)
+      playhead.set(sec, passStart)
+    },
+    [loopEnabled, playhead],
+  )
+
   /** Drops every clip start still in the queue and re-derives it from the anchor. */
   const resetSchedule = useCallback(() => {
     engineRef.current?.engine.scheduler.refresh()
@@ -231,6 +350,8 @@ export function useClipTransport({
 
   const changeTransport = useCallback(
     (next: TransportState) => {
+      // The timeline is the main station's: this station's own stays stopped.
+      if (remoteRef.current) return
       const target = activeTransport()
       const before = transportRef.current
       // Sync the ref before the re-render so shortcut handlers see Stop/Pause
@@ -292,6 +413,13 @@ export function useClipTransport({
       startRef.current *= ratio
       setStartSec(startRef.current)
       drawnRef.current = null
+      if (remoteRef.current) {
+        // This station's own clock takes the loop's new length, for when it plays again. What is
+        // shown is the main station's timeline, and that is moved by `retimeSaid`, or not at all.
+        ;(wallTransportRef.current as Transport).rescale(ratio, LOOP_LENGTH_SEC)
+        placeRemote()
+        return
+      }
       // Ahead of the transport's own word below, which then finds the playhead where it says it is.
       const sec = Math.round(playhead.get() * ratio * 1000) / 1000
       if (engineRef.current) {
@@ -305,7 +433,23 @@ export function useClipTransport({
         ;(wallTransportRef.current as Transport).rescale(ratio, LOOP_LENGTH_SEC)
       }
     },
-    [engineRef, playhead],
+    [engineRef, placeRemote, playhead],
+  )
+
+  /**
+   * On a remote: the tempo of the piece was changed on the main station, and
+   * the edit has arrived here. The main station's last transport part was
+   * said in seconds at the tempo before, so until its next one comes, what it
+   * said is read at the new tempo. Not for another piece taking the field
+   * (`retime` alone then): what the main station said, it said of that piece.
+   */
+  const retimeSaid = useCallback(
+    (ratio: number) => {
+      if (!remoteRef.current) return
+      remoteScaleRef.current *= ratio
+      retime(ratio)
+    },
+    [retime],
   )
 
   /**
@@ -315,6 +459,7 @@ export function useClipTransport({
    */
   const locate = useCallback(
     (timeSec: number) => {
+      if (remoteRef.current) return
       const target = activeTransport()
       target.seek(timeSec)
       // Where the transport took it: wrapped into the loop, or held to the timeline's ends.
@@ -329,6 +474,7 @@ export function useClipTransport({
   /** Goes to a counted pass (0 is the first), where the playhead is: what that pass has is heard at once. */
   const setPass = useCallback(
     (next: number) => {
+      if (remoteRef.current) return
       const target = activeTransport()
       target.setPass(next)
       showPass(target.pass())
@@ -344,6 +490,8 @@ export function useClipTransport({
    */
   const setTapeSpeed = useCallback(
     (speed: number): boolean => {
+      // The tape is the main station's to hold.
+      if (remoteRef.current) return true
       const engine = engineRef.current
       if (engine) return engine.setSpeed('tape', speed)
       // Before audio there is only the drawn playhead to move.
@@ -355,6 +503,7 @@ export function useClipTransport({
 
   /** Plays from where the playhead was last put, wherever it has run to since: Ableton's Space. */
   const playFromStart = useCallback(() => {
+    if (remoteRef.current) return
     const target = activeTransport()
     if (target.position().positionSec !== startRef.current) target.seek(startRef.current)
     changeTransport('playing')
@@ -374,7 +523,9 @@ export function useClipTransport({
     setTapeSpeed,
     resetSchedule,
     adoptEngine,
+    releaseEngine,
     retime,
+    retimeSaid,
   }
 }
 

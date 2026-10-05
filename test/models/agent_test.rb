@@ -86,55 +86,58 @@ class AgentTest < ActiveSupport::TestCase
       assert_equal OWN_KEY, fake.api_keys.last
       assert_equal "account", agent(users(:owner)).source
 
-      agent(users(:other)).chat.ask("hi")
+      agent(User.owner).chat.ask("hi")
       assert_equal "the-servers-key", fake.api_keys.last
-      assert_equal "server", agent(users(:other)).source
+      assert_equal "server", agent(User.owner).source
       assert_equal "the-servers-key", RubyLLM.config.anthropic_api_key
     end
   end
 
   test "says what the page may know of the key: whose it is and how the account's own ends" do
-    assert_equal({ available: false, model: "claude-sonnet-5-5", key: { source: nil, hint: nil } }, agent(users(:owner)).summary)
+    owner = User.owner
+    assert_equal({ available: false, model: "claude-sonnet-5-5", key: { source: nil, hint: nil } }, agent(owner).summary)
 
     with_ruby_llm(anthropic_api_key: "the-servers-key") do
-      assert_equal({ available: true, model: "claude-sonnet-5-5", key: { source: "server", hint: nil } }, agent(users(:owner)).summary)
+      assert_equal({ available: true, model: "claude-sonnet-5-5", key: { source: "server", hint: nil } }, agent(owner).summary)
 
-      Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
-      assert_equal({ available: true, model: "claude-sonnet-5-5", key: { source: "account", hint: "…0001" } }, agent(users(:owner)).summary)
-      assert_no_match OWN_KEY, agent(users(:owner)).summary.to_json
+      Agent::Key.keep(user: owner, api_key: OWN_KEY)
+      assert_equal({ available: true, model: "claude-sonnet-5-5", key: { source: "account", hint: "…0001" } }, agent(owner).summary)
+      assert_no_match OWN_KEY, agent(owner).summary.to_json
     end
   end
 
-  test "tells a signed-in person they can put in a key of their own, and whoever runs the server what to set" do
+  test "tells the site's owner they can put in a key of their own, and whoever runs the server what to set" do
     assert_match "Put in one of your own under Agent key in Settings, or set ANTHROPIC_API_KEY",
-      assert_raises(Agent::Unavailable) { agent(users(:owner)).chat }.message
+      assert_raises(Agent::Unavailable) { agent(User.owner).chat }.message
   end
 
   test "an account's key is Anthropic's, so it does not count for another provider's model" do
-    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
+    owner = User.owner
+    Agent::Key.keep(user: owner, api_key: OWN_KEY)
 
     with_agent_model("gpt-5.6") do
-      assert_not agent(users(:owner)).available?
-      assert_not agent(users(:owner)).takes_own_key?
-      assert_nil agent(users(:owner)).summary[:key]
+      assert_not agent(owner).available?
+      assert_not agent(owner).takes_own_key?
+      assert_nil agent(owner).summary[:key]
       assert_equal "The agent has no API key. Set OPENAI_API_KEY in the server's environment and restart it.",
-        assert_raises(Agent::Unavailable) { agent(users(:owner)).chat }.message
+        assert_raises(Agent::Unavailable) { agent(owner).chat }.message
     end
   end
 
   test "a key encrypted under a secret the server no longer has counts as none, and is said to need putting in again" do
-    Agent::Key.keep(user: users(:owner), api_key: OWN_KEY)
-    Agent::Key.where(user: users(:owner)).update_all("api_key = 'unreadable'")
+    owner = User.owner
+    Agent::Key.keep(user: owner, api_key: OWN_KEY)
+    Agent::Key.where(user: owner).update_all("api_key = 'unreadable'")
 
-    assert_not agent(users(:owner)).available?
-    assert_equal({ source: nil, hint: "…0001", unreadable: true }, agent(users(:owner)).summary[:key])
-    assert_match "can no longer be read", assert_raises(Agent::Unavailable) { agent(users(:owner)).chat }.message
+    assert_not agent(owner).available?
+    assert_equal({ source: nil, hint: "…0001", unreadable: true }, agent(owner).summary[:key])
+    assert_match "can no longer be read", assert_raises(Agent::Unavailable) { agent(owner).chat }.message
 
     with_fake_anthropic(api_key: "the-servers-key") do |fake|
       fake.reply_with FakeAnthropic.text("Hello.")
 
-      assert_equal({ source: "server", hint: "…0001", unreadable: true }, agent(users(:owner)).summary[:key])
-      agent(users(:owner)).chat.ask("hi")
+      assert_equal({ source: "server", hint: "…0001", unreadable: true }, agent(owner).summary[:key])
+      agent(owner).chat.ask("hi")
       assert_equal "the-servers-key", fake.api_keys.last
     end
   end

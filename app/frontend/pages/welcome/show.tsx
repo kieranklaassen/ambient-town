@@ -9,7 +9,7 @@ import {
   INVITE,
   MAKER,
   MARKS,
-  MARK_ORDER,
+  MARKS_IN_USE,
   NEXT,
   SECTIONS,
   SMALL_PRINT,
@@ -34,6 +34,8 @@ const CODE_PATH = '/early-access'
 const CODE_HERE = '#code'
 /** Said with a code given here, so one that is wrong comes back here and not to the page that asks for it alone. */
 const CODE_FROM = 'welcome'
+/** Where a person with an account signs in. It asks for no code. */
+const SIGN_IN_PATH = '/session/new'
 const INVITES_PATH = '/invites'
 
 interface WelcomeProps {
@@ -124,7 +126,7 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
             <div className="early-marks">
               <h3 className="label">The marks</h3>
               <dl>
-                {MARK_ORDER.map((mark) => (
+                {MARKS_IN_USE.map((mark) => (
                   <div key={mark}>
                     <dt>
                       <span className={`mark mark-${mark}`}>{MARKS[mark].label}</span>
@@ -254,11 +256,14 @@ function InviteForm({ inside, children }: { inside: boolean; children?: ReactNod
         {inside ? (
           <a href="/">{INVITE.open}</a>
         ) : (
-          !children && (
-            <>
-              {INVITE.code} <a href={CODE_HERE}>{INVITE.enter}</a>.
-            </>
-          )
+          <>
+            {!children && (
+              <>
+                {INVITE.code} <a href={CODE_HERE}>{INVITE.enter}</a>.{' '}
+              </>
+            )}
+            {INVITE.account} <a href={SIGN_IN_PATH}>{INVITE.signIn}</a>.
+          </>
         )}
       </p>
       {children}

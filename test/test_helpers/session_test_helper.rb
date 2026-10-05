@@ -62,3 +62,9 @@ end
 ActiveSupport.on_load(:action_dispatch_integration_test) do
   include SessionTestHelper
 end
+
+# A socket is let in by the same flags. Its tests write their cookies themselves:
+# a connection has no response for sign_in_as to take one from.
+ActiveSupport.on_load(:action_cable_connection_test_case) do
+  include SessionTestHelper
+end

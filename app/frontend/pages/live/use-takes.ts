@@ -188,6 +188,21 @@ export function useTakes(named: readonly number[] = []) {
     [store],
   )
 
+  /** Gives a take a uid, in place of any it had, and writes it down. */
+  const giveUid = useCallback(
+    async (summary: TakeSummary): Promise<TakeSummary & { uid: string }> => {
+      const identified = { ...summary, uid: newTakeUid() }
+      summariesRef.current.set(summary.id, identified)
+      try {
+        await (await store()).identify(summary.id, identified.uid)
+      } catch {
+        // Not written down: the take gets another uid next visit, and is uploaded again under it.
+      }
+      return identified
+    },
+    [store],
+  )
+
   /**
    * A take with the uid it is known by outside this browser, given now if it
    * had none; null for a take this browser does not have.
@@ -197,17 +212,22 @@ export function useTakes(named: readonly number[] = []) {
       await ready()
       const summary = summariesRef.current.get(id)
       if (!summary) return null
-      if (summary.uid) return { ...summary, uid: summary.uid }
-      const identified = { ...summary, uid: newTakeUid() }
-      summariesRef.current.set(id, identified)
-      try {
-        await (await store()).identify(id, identified.uid)
-      } catch {
-        // Not written down: the take gets another uid next visit, and is uploaded again under it.
-      }
-      return identified
+      return summary.uid ? { ...summary, uid: summary.uid } : giveUid(summary)
     },
-    [ready, store],
+    [giveUid, ready],
+  )
+
+  /**
+   * A take with a uid given now in place of the one it was known by, which
+   * it is known by from here on; null for a take this browser does not have.
+   */
+  const identifyAnew = useCallback(
+    async (id: number): Promise<(TakeSummary & { uid: string }) | null> => {
+      await ready()
+      const summary = summariesRef.current.get(id)
+      return summary ? giveUid(summary) : null
+    },
+    [giveUid, ready],
   )
 
   /** The take here that has this uid, or null. */
@@ -245,5 +265,5 @@ export function useTakes(named: readonly number[] = []) {
     [add, ready],
   )
 
-  return { takes, persistent, ready, ids: idsRef, audio, add, remove, identify, withUid, reserve, adopt }
+  return { takes, persistent, ready, ids: idsRef, audio, add, remove, identify, identifyAnew, withUid, reserve, adopt }
 }

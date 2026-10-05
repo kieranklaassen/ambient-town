@@ -59,23 +59,45 @@
 // change, so the document is always playable as it stands. A sound's lane
 // length (its track's `loopLengthSec`) is derived too, from the realign and
 // the order the sounds were first used (`laneOps`).
+//
+// The account can be open on several stations at once, and one of them, the
+// main station, plays. Its arrangement puts every change in order. The
+// arrangement of a remote follows it (`follow`): it holds the main station's
+// piece as it was given (`adopt`) and takes what the main station did as it
+// comes (`applyForeign`). An edit made on a remote is applied there at once
+// and handed to the main station, which applies it as that station
+// (`applyFrom`); if the remote showed something the main station then did
+// otherwise, the remote's piece is made again from what the main station
+// confirmed (`rebuild`). Undo and redo step the main station's history
+// wherever they are pressed. And what nobody pressed for (age, a decoded
+// length, the derived parts brought back in line, the clips of aged-away
+// strokes taken out) is written by the main station only: two stations
+// working the same thing out would both write it. The clips of aged-away
+// strokes go with the next stroke edit wherever it was made: the main
+// station takes them out after a remote's too, in the same undo step.
 
 import {
   CLIP_PLACEMENT_KEYS,
   PERFORM_META_KEY,
   ScoreDocument,
+  ScoreOperationError,
+  apply as applyOperation,
   emptyPerformSet,
   normalisePerformSet,
   sameJson,
   serializeScore,
+  type ApplyOptions,
+  type Author,
   type Breakpoint,
   type Clip,
   type ClipPatch,
   type JsonObject,
   type JsonValue,
+  type LogEntry,
   type Operation,
   type PerformSet,
   type Score,
+  type ScoreChange,
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
 
@@ -150,6 +172,7 @@ import {
   sameVibe,
   type VibeSetting,
 } from '@/audio/vibes'
+import type { PressedBy } from '@/station/wire'
 import { MARKER_SAME_SEC, markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { channelChoice, mergeOps, splitOps, type KeptChain } from './channel-merge'
@@ -754,6 +777,128 @@ export function settledStrokes(score: Score): SampleRegion[] {
   })
 }
 
+// Stations ---------------------------------------------------------------------
+
+/**
+ * What an edit did to the beats of the piece (`meta.beats`): the entries it
+ * set and the ones it took out. Its operation carries the whole map as the
+ * station that made it saw it; this is the part of the map the edit meant.
+ */
+export interface BeatsDelta {
+  set: JsonObject
+  removed: string[]
+}
+
+/** An edit made on a remote, as it goes to the main station. */
+export interface StationEdit {
+  op: Operation
+  /** An undo step where it was made; false for what the app wrote for itself there, such as a new sound's track. */
+  history: boolean
+  /**
+   * Names the undo step it is part of: edits that were one step where they
+   * were made carry the same name, and no other step of that arrangement ever
+   * does. Null for an edit that is no step.
+   */
+  gesture: string | null
+  label: string | null
+  /** What it did to the beats, or null when it left them alone. */
+  beats: BeatsDelta | null
+  /** Whether a person or an agent made it: who the edit was applied as where it was made. */
+  by: PressedBy
+}
+
+/** How the main station is to take an edit in: as it was made, and against which piece. */
+export type StationEditHow = Omit<StationEdit, 'op'> & {
+  /** The remote made it on a piece older than the one the main station holds now. */
+  behind: boolean
+}
+
+/** What an edit from a remote left in the main station's document. */
+export interface StationEditResult {
+  /** The entry of the edit as it was applied; null when nothing of it was left to apply. */
+  entry: LogEntry | null
+  /** The entries written after it to bring the derived parts back in line, in order: none unless the edit was behind. */
+  settled: readonly LogEntry[]
+}
+
+/** Who a remote's edits are written as in the main station's history (`applyFrom`): what tells that station's steps from every other's. */
+export function stationAuthorId(station: string): string {
+  return `station:${station}`
+}
+
+/**
+ * The main station, as an arrangement that follows it knows it: it keeps the
+ * one history, and every edit made here is its to put in order.
+ */
+export interface MainStation {
+  readonly canUndo: boolean
+  readonly canRedo: boolean
+  undo(): void
+  redo(): void
+  /** An edit was made on this station, and has been applied here already. */
+  edited(edit: StationEdit): void
+}
+
+/** What changed in the beats from one score to the next, or null when nothing did. */
+function beatsDelta(before: Score, after: Score): BeatsDelta | null {
+  const was = beatsOf(before)
+  const now = beatsOf(after)
+  if (was === now) return null
+  const set: JsonObject = {}
+  for (const [id, beat] of Object.entries(now)) {
+    if (was[id] !== beat) set[id] = beat
+  }
+  const removed = Object.keys(was).filter((id) => !(id in now))
+  return Object.keys(set).length > 0 || removed.length > 0 ? { set, removed } : null
+}
+
+/**
+ * A remote's operation as the main station can take it when the remote made
+ * it on a piece older than `score`: where it writes the beats it writes the
+ * map `score` has with what the edit did to it (`delta`) merged in, it no
+ * longer removes a clip `score` has not got, and it no longer gives a sound
+ * the place `score` has given it meanwhile (the source, the track and the
+ * level lane of `soundOps`, named after the sound: two remotes that paint a
+ * sound new to the piece at once both make them). Null when nothing is left.
+ */
+function caughtUp(score: Score, op: Operation, delta: BeatsDelta | null): Operation | null {
+  const beats: JsonObject = { ...beatsOf(score), ...delta?.set }
+  for (const id of delta?.removed ?? []) delete beats[id]
+  // A clip the same operation adds is there for it to remove.
+  const added = new Set<string>()
+  const has = (trackId: string, id: string) =>
+    added.has(id) ||
+    score.tracks.some(
+      (track) => track.id === trackId && track.kind === 'audio' && track.clips.some((clip) => clip.id === id),
+    )
+  const fit = (child: Operation): Operation | null => {
+    switch (child.type) {
+      case 'batch': {
+        const ops = child.ops.flatMap((inner) => fit(inner) ?? [])
+        return ops.length > 0 ? { ...child, ops } : null
+      }
+      case 'clip.add':
+        added.add(child.clip.id)
+        return child
+      case 'clip.remove':
+        return has(child.track, child.id) ? child : null
+      case 'source.add':
+        return score.sources.some((source) => source.id === child.source.id) ? null : child
+      case 'track.add':
+        return score.tracks.some((track) => track.id === child.track.id) ? null : child
+      case 'lane.add':
+        return score.lanes.some((lane) => lane.id === child.lane.id) ? null : child
+      case 'score.setMeta':
+        return BEATS_META in child.patch
+          ? { ...child, patch: { ...child.patch, [BEATS_META]: beats } }
+          : child
+      default:
+        return child
+    }
+  }
+  return fit(op)
+}
+
 // The store ---------------------------------------------------------------------
 
 /** What the page draws from; a new object only when one of these changed. */
@@ -900,6 +1045,30 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
 }
 
 /**
+ * True when the two lists hold the same strokes as far as a length cut from
+ * one of them goes: stroke for stroke by id, with nothing a person can change
+ * and nothing the piece has learned about them (a decoded length, a name)
+ * different. The order is left out: a stroke keeps its place in the stack by
+ * its id.
+ */
+function sameStrokes(a: readonly SampleRegion[], b: readonly SampleRegion[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  const was = new Map(a.map((stroke) => [stroke.id, stroke]))
+  return b.every((stroke) => {
+    const earlier = was.get(stroke.id)
+    return (
+      earlier !== undefined &&
+      sameStroke(earlier, stroke) &&
+      earlier.sourceDurationSec === stroke.sourceDurationSec &&
+      earlier.fixedLength === stroke.fixedLength &&
+      earlier.name === stroke.name &&
+      earlier.url === stroke.url
+    )
+  })
+}
+
+/**
  * The page's handle on the arrangement. Edits hand it the strokes as they
  * should be; it writes the difference to the document. A user's edit is an
  * undo step (one per gesture); what the app works out for itself, such as a
@@ -947,6 +1116,8 @@ export class Arrangement {
   private stepsOfThis = 0
   /** How many pieces were on the field before this one; see `piece`. */
   private piecesBefore = 0
+  /** The load under way is of the piece that is on the field, as the main station has it: no other piece (`adopt`). */
+  private madeAgain = false
   // Tempo changes since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
   /**
@@ -966,6 +1137,16 @@ export class Arrangement {
   // The turn of a reverb knob that is going on: its moves are one undo step.
   private controlTurn: { id: LiveControlId; gesture: string; atMs: number } | null = null
   private controlTurns = 0
+  /** The main station this arrangement follows, on a remote; null where the piece is this station's own. */
+  private main: MainStation | null = null
+  /** True while an operation another station made is going into the document; see `arrive`. */
+  private arriving = false
+  // The undo steps handed to the main station so far; see `handOver`.
+  private handedSteps = 0
+  // The steps of remotes that came with no name of their own; see `applyFrom`.
+  private unnamedSteps = 0
+  /** Whoever listens with `onChange`: told, too, when the main station's history moved with the document as it was. */
+  private readonly watchers = new Set<{ listener: () => void }>()
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
@@ -985,15 +1166,22 @@ export class Arrangement {
     // The tempo comes with a piece loaded past `replace` as well: the engine
     // loads an empty one over a piece it cannot play (`audio/live-engine.ts`).
     this.document.onChange((change) => {
+      // Read once and put down: what a later listener does in answer to this change is an edit made here.
+      const arrived = this.arriving
+      this.arriving = false
       if (change.kind === 'load') {
         // The document's count starts over with every load, the engine's past `replace` as well:
         // the numbers go on from the piece before, ahead of whoever reads them on hearing of it.
         this.stepsBefore += this.stepsOfThis
-        this.piecesBefore += 1
-        setFieldTempo(tempoOf(this.document.score))
+        if (!this.madeAgain) this.piecesBefore += 1
       }
       this.stepsOfThis = this.document.log.lastSeq
+      // A change of tempo made here has set the field already (`setTempo`).
+      // One another station made comes with its operation, and whoever else
+      // hears of this change reads the field at the new tempo too.
+      if (arrived || change.kind === 'load') setFieldTempo(tempoOf(this.document.score))
       setFieldBars(barsOf(this.document.score))
+      if (!arrived) this.handOver(change)
     })
     setFieldBars(barsOf(this.document.score))
     const bpm = tempoOf(this.document.score)
@@ -1015,7 +1203,8 @@ export class Arrangement {
   /** Stable between changes, so it can back `useSyncExternalStore`. */
   get snapshot(): ArrangementSnapshot {
     const score = this.document.score
-    const { canUndo } = this.document
+    // The history is the main station's while this arrangement follows one.
+    const canUndo = this.main ? this.main.canUndo : this.document.canUndo
     const canRedo = this.canRedo
     const previous = this.snapshotValue
     if (
@@ -1077,7 +1266,13 @@ export class Arrangement {
   }
 
   onChange(listener: () => void): () => void {
-    return this.document.onChange(() => listener())
+    const watcher = { listener }
+    this.watchers.add(watcher)
+    const off = this.document.onChange(() => listener())
+    return () => {
+      off()
+      this.watchers.delete(watcher)
+    }
   }
 
   // Edits -----------------------------------------------------------------------
@@ -1182,8 +1377,11 @@ export class Arrangement {
     if (changes.length === 0) return
     // An edit under a held end of the piece: the next length is cut from the piece as this leaves it.
     this.lengthBase = null
-    // And so does clearing out the strokes that have aged away since the last one.
-    const ops = [...changes, ...sweepOps(score, beatsFor(score, next, undefined, tempoOf(score)))]
+    // And so does clearing out the strokes that have aged away since the last one,
+    // where the piece plays. A remote leaves them in: that they aged away was the
+    // main station's to write, and so is taking them out.
+    const sweep = this.main ? [] : sweepOps(score, beatsFor(score, next, undefined, tempoOf(score)))
+    const ops = [...changes, ...sweep]
     const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }
     if (this.gesture) {
       this.document.apply(op, { gesture: this.gesture, label })
@@ -1214,6 +1412,11 @@ export class Arrangement {
     this.owed = []
     if (owed.length > 0) this.land(owed, this.held)
     this.held.clear()
+  }
+
+  /** Whether a gesture is open: a pointer is down, and what it commits is one undo step. */
+  get gestureOpen(): boolean {
+    return this.gesture !== null
   }
 
   /**
@@ -1258,16 +1461,27 @@ export class Arrangement {
    * closed. With `kept` false (Escape) what was typed is taken back as if it
    * had not been, and leaves no step. Nothing when no figure is being typed,
    * or a drag has taken the gesture over since.
+   *
+   * On a remote the step is the main station's to take back, which it does
+   * while that step is still its last (`retract`): never by a plain undo
+   * there, which would take back whatever that station did last. So what was
+   * typed stays for now, and the steps there were before its first key are
+   * handed back for whoever sends the main station that word. Null otherwise.
    */
-  endTyping(kept = true): void {
+  endTyping(kept = true): readonly number[] | null {
     const typing = this.typing
-    if (!typing) return
+    if (!typing) return null
     this.endGesture()
-    if (!kept) this.undoSince(typing.before)
+    if (kept) return null
+    if (this.main) return typing.before
+    this.undoSince(typing.before)
+    return null
   }
 
   /** A sound finished decoding: the document learns its length and strokes waiting on it take it. */
   sourceLoaded(sampleId: number, durationSec: number): void {
+    // The main station decodes the sound too, and the length comes from there.
+    if (this.main) return
     const source = sourceOf(this.document.score, sampleId)
     if (!source) return
     if (source.durationSec !== durationSec) {
@@ -1297,6 +1511,7 @@ export class Arrangement {
    * the name follows the sound and not what a person did to the timeline.
    */
   soundRenamed(sampleId: number, name: string): void {
+    if (this.main) return
     const source = sourceOf(this.document.score, sampleId)
     if (!source || soundMeta(source).name === name) return
     this.amend(
@@ -1667,6 +1882,8 @@ export class Arrangement {
    * out. Returns the ids of the strokes that aged away.
    */
   age(passes = 1): readonly string[] {
+    // The loop that comes round is the main station's: the strokes age there.
+    if (this.main) return []
     const whole = Math.floor(passes)
     if (whole <= 0) return []
     // What was touched was touched during the first of the passes, and sits
@@ -1712,7 +1929,16 @@ export class Arrangement {
     return this.canRedo ? (this.document.history.peekRedo()?.label ?? null) : null
   }
 
+  /**
+   * Takes the last step back. On a remote the step is the main station's to
+   * take back, whoever made it: the press is sent there, true says no more
+   * than that, and the change comes back like any other the main station makes.
+   */
   undo(): boolean {
+    if (this.main) {
+      this.main.undo()
+      return true
+    }
     const held = this.suspendGesture()
     this.controlTurn = null
     const before = this.strokes
@@ -1751,14 +1977,20 @@ export class Arrangement {
     }
   }
 
-  /** Whether there is a step to redo: one taken back for good is not one. */
+  /** Whether there is a step to redo: one taken back for good is not one. On a remote, whether the main station has one. */
   private get canRedo(): boolean {
+    if (this.main) return this.main.canRedo
     if (!this.document.canRedo) return false
     const next = this.document.history.peekRedo()
     return this.takenBack === null || next === undefined || this.stepsBefore + next.seq !== this.takenBack
   }
 
+  /** Brings the last step taken back. On a remote the press is sent to the main station, as with `undo`. */
   redo(): boolean {
+    if (this.main) {
+      this.main.redo()
+      return true
+    }
     if (!this.canRedo) return false
     const held = this.suspendGesture()
     this.controlTurn = null
@@ -1827,15 +2059,7 @@ export class Arrangement {
    * new one was saved at.
    */
   replace(score: Score = createArrangementScore()): void {
-    this.gesture = null
-    this.typing = null
-    this.controlTurn = null
-    this.touched.clear()
-    this.held.clear()
-    this.owed = []
-    this.takenBack = null
-    this.tempoEdits = 0
-    this.lengthBase = null
+    this.forget()
     const next = withVariantsHeld(withCurrentIds(score))
     // The field is read at the new document's tempo and length from here on.
     // Before the document says it changed: whoever hears that reads the field
@@ -1849,6 +2073,138 @@ export class Arrangement {
     this.amend(mixUpgradeOps(this.document.score), 'Mix')
     this.tidy()
     this.settle()
+  }
+
+  // Stations --------------------------------------------------------------------
+
+  /**
+   * Follows a main station, or with null goes back to being a piece of this
+   * station's own. The document is left as it stands either way: `adopt` the
+   * main station's piece next, or `replace` it with this station's.
+   */
+  follow(main: MainStation | null): void {
+    this.main = main
+  }
+
+  /**
+   * Holds another station's piece exactly as it was given: nothing in it is
+   * brought up to date, tidied or settled, because the station it came from
+   * has done that and every change to it comes from there. History starts
+   * over and the field takes the piece's tempo and length, as with `replace`.
+   * `again` says it is the piece already followed, sent whole once more (the
+   * line was down, or the two had come apart): whoever waited on something
+   * for that piece still writes to it (`piece`).
+   */
+  adopt(score: Score, again = false): void {
+    this.forget()
+    setFieldBars(barsOf(score))
+    setFieldTempo(tempoOf(score))
+    this.madeAgain = again
+    try {
+      this.document.load(score)
+    } finally {
+      this.madeAgain = false
+    }
+  }
+
+  /**
+   * An operation the main station applied, as it comes: applied here outside
+   * the history, which is the main station's. One that does not fit the piece
+   * held here throws what the document throws, and nothing changes.
+   */
+  applyForeign(op: Operation): void {
+    this.arrive(op, { history: false })
+  }
+
+  /**
+   * Makes the piece again from the one the main station has confirmed and
+   * the edits made here that it has not answered yet, in one amendment. For
+   * when what was shown ahead of the main station's answer has been
+   * overtaken: another station's edit landed under those edits, or one of
+   * them came back changed. An edit that no longer fits the confirmed piece
+   * is left out, as the main station will refuse it.
+   */
+  rebuild(confirmed: Score, pending: readonly Operation[]): void {
+    let score = confirmed
+    for (const op of pending) {
+      try {
+        score = applyOperation(score, op)
+      } catch (error) {
+        if (!(error instanceof ScoreOperationError)) throw error
+      }
+    }
+    this.arrive({ type: 'score.replace', score }, { history: false, label: 'Rebuild' })
+  }
+
+  /**
+   * The main station's history has another answer to whether there is
+   * something to undo or redo, with the document as it was: whoever draws
+   * from the snapshot is told.
+   */
+  historyMoved(): void {
+    for (const { listener } of [...this.watchers]) listener()
+  }
+
+  /**
+   * The main station's side: an edit a remote made, applied as that station.
+   * It is a step of the one history where it was a step on the remote, and
+   * part of the same step as the remote's other edits of the same `gesture`;
+   * a step that came with no gesture gets one of its own. Either way it is
+   * tagged, so it neither folds into a step of this station's nor ends a
+   * gesture open here. The strokes it changed sit the next pass of age out.
+   * It is applied as a person's or an agent's, as it was made.
+   *
+   * A step that changed strokes also clears out the clips of the strokes that
+   * have aged away, as `commit` does for a step made here: the remote left
+   * them in, and with only remotes painting nobody else would take them out.
+   * That is an entry of its own in the same step, after the edit and whatever
+   * put it right, so the edit is still what the remote sent and one undo
+   * takes both back.
+   *
+   * An edit made on a piece that was `behind` this one is put right in three
+   * ways. The remote's whole map of beats would drop what landed here
+   * meanwhile, so what the edit did to the beats is merged into the map here
+   * instead. The erasing of a stroke that is gone already is skipped, and the
+   * rest of the edit applies. And the parts derived from the strokes, which
+   * the remote worked out without the strokes it had not seen, are derived
+   * again afterwards (`settle`).
+   *
+   * An edit that still does not fit throws what the document throws, and
+   * nothing has changed.
+   */
+  applyFrom(station: string, op: Operation, how: StationEditHow): StationEditResult {
+    const score = this.document.score
+    const fitted = how.behind ? caughtUp(score, op, how.beats) : op
+    const before = this.strokes
+    const markers = this.markersEntry.of(score)
+    const last = this.document.log.lastSeq
+    const author: Author = { id: stationAuthorId(station), kind: how.by === 'agent' ? 'agent' : 'human' }
+    const label = how.label ?? undefined
+    let entry: LogEntry | null = null
+    // The step the edit is, by the name the history knows it by; null for an edit that is none.
+    let step: string | null = null
+    if (fitted) {
+      if (how.history) {
+        if (how.gesture === null) this.unnamedSteps += 1
+        step = `${author.id}${how.gesture === null ? `/${this.unnamedSteps}` : `:${how.gesture}`}`
+        entry = this.arrive(fitted, { author, gesture: step, label })
+      } else {
+        entry = this.arrive(fitted, { author, history: false, label })
+      }
+    }
+    if (how.behind) this.settle()
+    if (entry && step !== null && this.strokes !== before) {
+      const sweep = sweepOps(this.document.score)
+      if (sweep.length > 0) {
+        const op: Operation = sweep.length === 1 ? sweep[0] : { type: 'batch', ops: sweep, label: 'Clear aged strokes' }
+        this.arrive(op, { author, gesture: step, label })
+      }
+    }
+    const strokes = this.strokes
+    this.touch(before, strokes, false)
+    // An edit under a held end of the piece: the next length is cut from the piece as this leaves it.
+    if (strokes !== before || this.markersEntry.of(this.document.score) !== markers) this.lengthBase = null
+    return { entry, settled: this.document.log.since(entry?.seq ?? last) }
   }
 
   /**
@@ -1878,6 +2234,72 @@ export class Arrangement {
   }
 
   // Internals -------------------------------------------------------------------
+
+  /** What this arrangement keeps beside its document, as it is with a piece just put here. */
+  private forget(): void {
+    this.gesture = null
+    this.typing = null
+    this.controlTurn = null
+    this.touched.clear()
+    this.held.clear()
+    this.owed = []
+    this.takenBack = null
+    this.tempoEdits = 0
+    this.lengthBase = null
+  }
+
+  /**
+   * Applies an operation another station made. It is not an edit made here:
+   * it is not handed to a main station, and where it changes the tempo the
+   * field takes the tempo before anyone else hears of the change. Where it
+   * changes the strokes or the markers under a held end of the piece, the
+   * next length is cut from the piece as it leaves it: cut from the piece the
+   * gesture found, it would take what arrived out again.
+   */
+  private arrive(op: Operation, options: ApplyOptions): LogEntry {
+    const held = this.lengthBase
+    const strokes = held ? this.strokes : null
+    const markers = held ? this.markersEntry.of(this.document.score) : null
+    this.arriving = true
+    try {
+      return this.document.apply(op, options)
+    } finally {
+      this.arriving = false
+      if (
+        held &&
+        this.lengthBase === held &&
+        !(sameStrokes(strokes!, this.strokes) && this.markersEntry.of(this.document.score) === markers)
+      ) {
+        this.lengthBase = null
+      }
+    }
+  }
+
+  /**
+   * Hands an edit made here to the main station this arrangement follows.
+   * Whether it was an undo step is read off the history, and so is which
+   * step: the main station is told the step by a name, so that what folded
+   * into one step here (a gesture, a fader's turn) is one step there, and
+   * what was two is two. Who made it is read off the entry.
+   */
+  private handOver(change: ScoreChange): void {
+    const { entry } = change
+    if (!this.main || !entry) return
+    const step = this.document.history.peekUndo()
+    const history = change.kind === 'apply' && step?.lastSeq === entry.seq
+    // A step that starts with this operation is a new one. The count goes on
+    // over a piece adopted again, where the document's own numbers start over.
+    if (history && step?.seq === entry.seq) this.handedSteps += 1
+    this.main.edited({
+      op: entry.op,
+      history,
+      gesture: history ? `step-${this.handedSteps}` : null,
+      label: entry.label ?? null,
+      beats: beatsDelta(change.previous, change.score),
+      // The agent's edits go into the document in its own name; every other edit made here is a person's.
+      by: entry.author.kind === 'agent' ? 'agent' : 'person',
+    })
+  }
 
   /** Sounds a stroke needs before it can be written: its track, and its length once a stroke knows it. */
   private prepare(next: readonly SampleRegion[]): void {
@@ -1966,14 +2388,19 @@ export class Arrangement {
   }
 
   /** Marks the strokes of `next` that are new or differ from `before` as touched since the loop last came round. */
-  private touch(before: readonly SampleRegion[], next: readonly SampleRegion[]): void {
+  private touch(
+    before: readonly SampleRegion[],
+    next: readonly SampleRegion[],
+    // False for what another station changed: it is not in the hand of the gesture open here.
+    inHand = this.gesture !== null,
+  ): void {
     if (before === next) return
     const was = new Map(before.map((stroke) => [stroke.id, stroke]))
     for (const stroke of next) {
       const earlier = was.get(stroke.id)
       if (earlier && sameStroke(earlier, stroke)) continue
       this.touched.add(stroke.id)
-      if (this.gesture) this.held.add(stroke.id)
+      if (inHand) this.held.add(stroke.id)
     }
   }
 
@@ -2019,6 +2446,8 @@ export class Arrangement {
    * a later undo.
    */
   private settle(): void {
+    // Two stations deriving the same parts would each write them: the main station does.
+    if (this.main) return
     const score = this.document.score
     const ops = arrangementOps(score, settledStrokes(score))
     const markers = markersAtTempo(score, tempoOf(score))

@@ -38,11 +38,26 @@ export function readStoredArrangement(storage: StorageLike | null): Score | null
 }
 
 /**
+ * The mark the saved arrangement was written with (`storeArrangement`), or
+ * null when it has none. A link to someone else's piece is kept only while the
+ * piece beside it carries the link's mark: a page from before pieces were
+ * shared writes the piece without one, and what it wrote is not that piece.
+ */
+export function readStoredMark(storage: StorageLike | null): string | null {
+  try {
+    const saved = JSON.parse(storage?.getItem(ARRANGEMENT_STORAGE_KEY) ?? 'null') as { mark?: unknown } | null
+    return typeof saved?.mark === 'string' ? saved.mark : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * The score without what its hosted plug-ins hold besides their knobs. A
  * plug-in's state is as large as the plug-in makes it (a sampler's can run to
  * megabytes), and the browser's storage is small.
  */
-function withoutPluginStates(value: unknown): unknown {
+export function withoutPluginStates(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutPluginStates)
   if (typeof value !== 'object' || value === null) return value
   const entries = Object.entries(value)
@@ -60,12 +75,15 @@ function withoutPluginStates(value: unknown): unknown {
  * When the browser refuses it whole, it is written once more without the
  * plug-ins' own states, so one large plug-in does not cost the save of
  * everything else: its knobs are still in it. False when the browser refused
- * that too.
+ * that too. `mark` is the mark of the link to someone else's piece, while the
+ * piece on the field is one (`SessionLink.mark`): it is written beside the
+ * piece, for `readStoredMark`.
  */
 export function storeArrangement(
   storage: StorageLike | null,
   serialized: string,
   savedAt: Date = new Date(),
+  mark: string | null = null,
 ): boolean {
   if (!storage) return false
   // The document serialises indented, for reading and diffing; the store gets it compact.
@@ -77,6 +95,7 @@ export function storeArrangement(
         JSON.stringify({
           version: ARRANGEMENT_SAVE_VERSION,
           savedAt: savedAt.toISOString(),
+          ...(mark === null ? {} : { mark }),
           score: saved,
         }),
       )

@@ -730,6 +730,23 @@ describe('LinkSync', () => {
     expect(setup.sync.state.audio).toBe('open')
   })
 
+  it('closes its channel when the engine goes with the page left up, and sends again from the next engine', async () => {
+    const setup = await open()
+    await setup.sync.setEnabled(true)
+    await setup.sync.setAudio(true)
+    expect(setup.senders).toHaveLength(1)
+    setup.field.hasEngine = false
+    setup.sync.engineStopped()
+    expect(setup.senders[0].disposed).toBe(true)
+    expect(setup.sync.state.audio).toBe('waiting')
+    setup.field.hasEngine = true
+    setup.sync.engineStarted()
+    await setup.settle()
+    expect(setup.senders).toHaveLength(2)
+    expect(setup.senders[1].disposed).toBe(false)
+    expect(setup.sync.state.audio).toBe('open')
+  })
+
   it('stops sending when Link is switched off, and remembers to send again', async () => {
     const { sync, senders, storage } = await open()
     await sync.setEnabled(true)
@@ -1014,6 +1031,23 @@ describe('LinkSync', () => {
     await setup.settle()
     expect(statuses()).toEqual(['opening', 'playing'])
     expect(setup.receivers).toHaveLength(1)
+  })
+
+  it('lets a channel it plays go with the engine, and opens it again on the next one', async () => {
+    const setup = await open()
+    await setup.sync.setEnabled(true)
+    setup.host.link.setChannels([LIVE_MAIN])
+    const { statuses } = setup.listen()
+    await setup.settle()
+    expect(statuses()).toEqual(['opening', 'playing'])
+    setup.field.hasEngine = false
+    setup.sync.engineStopped()
+    expect(statuses()).toEqual(['opening', 'playing', 'opening'])
+    setup.field.hasEngine = true
+    setup.sync.engineStarted()
+    await setup.settle()
+    expect(statuses().at(-1)).toBe('playing')
+    expect(setup.receivers).toHaveLength(2)
   })
 
   it('offers nothing to listen through when the host was built before it could receive', async () => {

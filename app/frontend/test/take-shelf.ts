@@ -3,7 +3,7 @@
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
-import type { TakeSummary } from '@/audio/take-store'
+import { newTakeUid, type TakeSummary } from '@/audio/take-store'
 import { nextTakeSampleId, takeSampleId } from '@/audio/takes'
 import type { TakeShelf } from '@/pages/live/saved-sessions'
 
@@ -22,7 +22,11 @@ export const tone = (...values: number[]): PlanarAudio => ({
   channels: [Float32Array.from(values)],
 })
 
-/** A shelf holding `recorded`; a take given a uid here gets `<prefix>-1`, `<prefix>-2`, in the order they are asked for. */
+/**
+ * A shelf holding `recorded`; a take given a uid here gets `<prefix>-1`, `<prefix>-2`, in the order they are asked
+ * for. One given a uid in place of its own gets a UUID, as it does on the page: someone else's account keeps a
+ * take under nothing else.
+ */
 export function memoryTakeShelf(recorded: readonly RecordedTake[] = [], prefix = 'uid') {
   const summaries = new Map<number, TakeSummary>()
   const audio = new Map<number, PlanarAudio>()
@@ -47,6 +51,13 @@ export function memoryTakeShelf(recorded: readonly RecordedTake[] = [], prefix =
       const summary = summaries.get(id)
       if (!summary) return null
       const identified = { ...summary, uid: summary.uid ?? `${prefix}-${(uids += 1)}` }
+      summaries.set(id, identified)
+      return identified
+    },
+    async identifyAnew(id) {
+      const summary = summaries.get(id)
+      if (!summary) return null
+      const identified = { ...summary, uid: newTakeUid() }
       summaries.set(id, identified)
       return identified
     },

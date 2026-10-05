@@ -357,6 +357,9 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
     const arrangement = pageRef.current?.arrangement
     const history = arrangement?.undoSteps
     if (steps.length === 0 || !arrangement || !history) return null
+    // On a remote the steps are the main station's, and its history is not counted here: Undo in the top bar takes its last step back.
+    // A call the main station ran keeps that station's numbers after Play here too, when this station's own history is back and may hold the same ones.
+    if (activity.stepsOf === 'main' || pageRef.current?.station?.snapshot().follows) return null
     const first = history.findIndex((step) => steps.includes(step))
     if (first >= 0) return { changes: history.length - first }
     // A step of a piece before this one was not taken back: its piece made way for another.

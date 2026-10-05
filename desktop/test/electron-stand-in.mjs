@@ -154,6 +154,13 @@ class Session extends EventEmitter {
     this.permissionRequest = handler
   }
   setDevicePermissionHandler = () => {}
+  /** The requests the shell asked to see before they leave, and what it does with one: Electron keeps one such listener. */
+  watched = null
+  webRequest = {
+    onBeforeSendHeaders: (filter, listener) => {
+      this.watched = { filter, listener }
+    },
+  }
 }
 
 /** The menu bar as the shell last set it: its template, whose items a test clicks. */
@@ -167,7 +174,12 @@ export const Menu = {
 }
 export const clipboard = { readText: () => '' }
 export const dialog = { showErrorBox: () => {} }
-export const net = {}
+// No network here: a request the shell makes fails as one does when a server cannot be reached.
+export const net = {
+  fetch: async () => {
+    throw new TypeError('fetch failed')
+  },
+}
 export const protocol = { registerSchemesAsPrivileged: () => {}, handle: () => {} }
 export const session = { defaultSession: new Session() }
 export const shell = {}
@@ -183,4 +195,20 @@ export function invoke(channel, ...args) {
 /** `ipcRenderer.send` from the app's page. */
 export function send(channel, ...args) {
   ipcMain.emit(channel, { senderFrame: { url: PAGE } }, ...args)
+}
+
+/**
+ * A request about to leave (`url`, the `frame` that made it, its
+ * `requestHeaders`): the headers it leaves with, after the shell has seen it
+ * when it is one the shell asked to see (`webRequest.onBeforeSendHeaders`).
+ */
+export function leaving(details) {
+  const { watched } = session.defaultSession
+  if (!watched?.filter.urls.includes(details.url)) return Promise.resolve(details.requestHeaders)
+  return new Promise((resolve, reject) => {
+    watched.listener(details, (answer = {}) => {
+      if (answer.cancel) reject(new Error('The shell called the request off'))
+      else resolve(answer.requestHeaders ?? details.requestHeaders)
+    })
+  })
 }

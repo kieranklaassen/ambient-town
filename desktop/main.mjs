@@ -28,6 +28,11 @@
 // (`session-files.mjs`): the shell shows the system's dialogs, writes and
 // reads the file, and has a File menu for it.
 //
+// Signed in, the app is one of the account's stations: its page holds a
+// socket to the account server's cable, as a page of the website does. The
+// page opens that socket itself and the shell adds the sign-in to its
+// handshake (`signCableIn`), so the token stays here.
+//
 // And a folder of recordings is watched from here (`watched-folder.mjs`): one
 // the person picks in the system's folder panel, whose audio files are then
 // among the page's Local sounds by themselves, read where they are.
@@ -442,7 +447,25 @@ function accountAnswer(action) {
   if (!account) return null
   if (action === 'look') return account.look()
   if (action === 'sign-out') return account.signOut()
+  if (action === 'cable') return account.cable()
   return account.status()
+}
+
+/**
+ * The line between the account's stations is a socket the page opens itself
+ * to the server's cable, as a browser's page does (`station/cable.ts`). The
+ * server lets a socket in by its sign-in and the page has none to give, so the
+ * token is added here to that one handshake as it leaves: for the cable's
+ * address and no other, and only when the app's own page opened the socket. A
+ * handshake's headers are not the page's to read, so the page is told the
+ * address (`account.cable`) and still never the token.
+ */
+function signCableIn() {
+  if (!account) return
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [account.cableAddress] }, (details, proceed) => {
+    const signIn = fromApp(details.frame?.url) ? account.cableSignIn(details.url) : null
+    proceed(signIn ? { requestHeaders: { ...details.requestHeaders, ...signIn } } : {})
+  })
 }
 
 /** A session file the app was opened with, kept until the page asks for it. */
@@ -804,8 +827,8 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('ambient-live:session-recent', (event) =>
     fromApp(event.senderFrame?.url) ? sessionFiles.recent() : [],
   )
-  // The account: who is signed in, signing in and out, and the page's requests for saved sessions.
-  // The token stays here.
+  // The account: who is signed in, signing in and out, where its cable is, and the page's requests
+  // to it, which are the short list in `account.mjs`. The token stays here.
   ipcMain.handle('ambient-live:account', (event, action) =>
     fromApp(event.senderFrame?.url) ? accountAnswer(action) : null,
   )
@@ -857,6 +880,7 @@ if (!app.requestSingleInstanceLock()) {
     protocol.handle(SCHEME, serve)
     setMenu()
     allowPermissions()
+    signCableIn()
     // Asking a login shell takes a moment; the window does not wait for it.
     void agentKey.look()
     // The folder picked on an earlier launch: reading it takes a moment the window does not wait for either.
