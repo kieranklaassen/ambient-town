@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  DEFAULT_HOLD_MS,
   LOCAL_AUTHOR,
   findStripHost,
   parseScore,
@@ -45,7 +46,8 @@ async function refused(host: AgentHost, name: string, args: unknown = {}): Promi
 
 const RAIN = { id: 7, name: 'Rain', url: '/rain.wav' }
 const SEA = { id: 8, name: 'Sea', url: '/sea.wav' }
-const HELD = 'The person is holding that control right now, so the change was not made. Try again in a moment.'
+const HELD =
+  'The person is working that control, or let go of it in the last 5 seconds, so the change was not made. Try again in a few seconds.'
 
 const engines: LiveEngine[] = []
 
@@ -333,6 +335,23 @@ describe('set_sound_mix', () => {
     engine.arbiter.tick()
     await engine.whenRendered()
     expect((await ok(host, 'get_mix')).sounds).toEqual([{ ...untouched(RAIN, 0), level: 0.5, pan: 0.5 }])
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.1 })).toMatchObject({ level: 0.1 })
+  })
+
+  it('is refused after they let go too, for as long as the engine keeps the fader theirs, and says how long that is', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5 })
+    const fader = { kind: 'strip', owner: 'brush-7', param: 'level' } as const
+    engine.arbiter.touch(fader, LOCAL_AUTHOR)
+    engine.arbiter.release(fader, LOCAL_AUTHOR)
+    // Nobody holds it now, and the notice does not say that somebody does.
+    const notice = await refused(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.1 })
+    expect(notice).toBe(HELD)
+    expect(notice).toBe(HELD_NOTICE)
+    expect(notice).not.toContain('holding')
+    // The figure is the engine's own hold.
+    expect(notice).toContain(`let go of it in the last ${DEFAULT_HOLD_MS / 1000} seconds`)
+    engine.arbiter.clearHold(fader)
     expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.1 })).toMatchObject({ level: 0.1 })
   })
 
@@ -901,7 +920,7 @@ describe('set_strip_tools', () => {
     const knob = { kind: 'device', device: scored.id, param: 'clear' } as const
     engine.arbiter.touch(knob, LOCAL_AUTHOR)
     expect(await refused(host, 'set_strip_tools', { channel: 'master', comp: true, eq: false, limit: true })).toMatch(
-      /holding that control/,
+      /working that control/,
     )
     engine.arbiter.release(knob, LOCAL_AUTHOR)
     await engine.whenRendered()
