@@ -41,6 +41,7 @@ import {
   reverbOf,
   reverbOps,
   createLiveControlSurface,
+  followMapOfOtherTabs,
   liveMidiMapMigration,
   placedDeviceId,
   unitFromLiveControl,
@@ -375,6 +376,79 @@ describe('keys and presses on the surface', () => {
 
   it('names a device the arrangement does not hold by its strip and its place', () => {
     expect(placedDeviceId('input', 2)).toBe('@input#2')
+  })
+})
+
+/** A window, as far as storage events go: `tell` is another tab writing a key. */
+function otherTabs() {
+  const heard = new Set<(event: { key: string | null }) => void>()
+  return {
+    addEventListener: (_type: 'storage', listener: (event: { key: string | null }) => void) => void heard.add(listener),
+    removeEventListener: (_type: 'storage', listener: (event: { key: string | null }) => void) =>
+      void heard.delete(listener),
+    tell: (key: string | null) => heard.forEach((listener) => listener({ key })),
+    listening: () => heard.size,
+  }
+}
+
+describe('the table between two tabs', () => {
+  const mix = liveControl('reverb.mix').target
+  const decay = liveControl('reverb.decay').target
+  const knob = (controller: number) => ({ kind: 'cc', channel: 1, controller }) as const
+  const stored = (storage: ReturnType<typeof memoryStorage>, key = MIDI_MAP_STORAGE_KEY) =>
+    parseMappingTable(storage.getItem(key)).map((mapping) => controlTargetKey(mapping.target))
+
+  it('takes up what the other tab mapped as it happens, so its next mapping does not write over it', () => {
+    const storage = memoryStorage()
+    const here = createLiveControlSurface(() => null, { storage })
+    const there = createLiveControlSurface(() => null, { storage })
+    const events = otherTabs()
+    followMapOfOtherTabs(here, events, { storage })
+
+    there.map({ source: knob(21), target: mix })
+    const written = storage.getItem(MIDI_MAP_STORAGE_KEY)
+    events.tell(MIDI_MAP_STORAGE_KEY)
+    // Taken up, it is in storage to the letter as the other tab wrote it: the browser tells of no change, and the two do not go on answering each other.
+    expect(storage.getItem(MIDI_MAP_STORAGE_KEY)).toBe(written)
+    here.map({ source: knob(22), target: decay })
+    expect(stored(storage)).toEqual([controlTargetKey(mix), controlTargetKey(decay)])
+    expect(here.table.map((mapping) => controlTargetKey(mapping.target))).toEqual(stored(storage))
+    // What came from there has the workstation's span here too: decay stops short of 1.
+    there.map({ source: knob(23), target: decay })
+    events.tell(MIDI_MAP_STORAGE_KEY)
+    expect(mappingFor(here.table, decay)).toEqual(mappingFor(there.table, decay))
+
+    // A mapping taken away there is gone here, and so is all of it when the other tab cleared the table.
+    there.unmap(mix)
+    events.tell(MIDI_MAP_STORAGE_KEY)
+    expect(here.table.map((mapping) => controlTargetKey(mapping.target))).toEqual([controlTargetKey(decay)])
+    there.clear()
+    events.tell(MIDI_MAP_STORAGE_KEY)
+    expect(here.table).toEqual([])
+    expect(storage.getItem(MIDI_MAP_STORAGE_KEY)).toBeNull()
+  })
+
+  it('hears only of its own key, and of everything being cleared', () => {
+    const storage = memoryStorage()
+    const keys = createLiveControlSurface(() => null, { storage, key: KEY_MAP_STORAGE_KEY })
+    const events = otherTabs()
+    const stop = followMapOfOtherTabs(keys, events, { storage, key: KEY_MAP_STORAGE_KEY })
+    keys.map({ source: { kind: 'key', code: 'Digit1' }, target: mix })
+    let changes = 0
+    keys.onChange(() => (changes += 1))
+
+    // The controllers' table is another surface's.
+    events.tell(MIDI_MAP_STORAGE_KEY)
+    events.tell('ambient-live.made')
+    expect(changes).toBe(0)
+    expect(keys.table).toHaveLength(1)
+
+    storage.removeItem(KEY_MAP_STORAGE_KEY)
+    events.tell(null)
+    expect(keys.table).toEqual([])
+
+    stop()
+    expect(events.listening()).toBe(0)
   })
 })
 
