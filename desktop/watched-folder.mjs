@@ -517,12 +517,20 @@ export class WatchedFolder {
     })
     if (soonest < Infinity && this.#poll !== null) this.#lookIn(soonest + 50)
 
+    // The titles first, since each is a read of its file: what follows is then done in one go.
+    const titles = new Map()
+    for (const file of still) {
+      titles.set(file, await this.#title(file))
+      // Another folder was picked, or this one let go, while a title was read: these are not the watched folder's files.
+      if (folder !== this.folder) return
+    }
+
     const taken = new Set()
     const listed = new Map()
     const files = []
     let renamed = false
     for (const file of still) {
-      const title = await this.#title(file)
+      const title = titles.get(file)
       const slash = file.relative.lastIndexOf('/')
       const under = file.relative.slice(0, slash + 1)
       const fileName = file.relative.slice(slash + 1)

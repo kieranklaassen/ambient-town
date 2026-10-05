@@ -475,6 +475,57 @@ describe('a watched folder', () => {
     assert.equal(shown.at(-1), folder)
   })
 
+  it('says nothing of a folder that was given up while its titles were being read', async () => {
+    put(HUM, HUM)
+    const other = join(home, 'Card')
+    mkdirSync(other)
+    writeFileSync(join(other, 'gate.wav'), 'x')
+    utimesSync(join(other, 'gate.wav'), OLD, OLD)
+    // The clock is asked for once the folder has been walked, before a title is read: another folder is picked right then.
+    let pick = false
+    let picking = null
+    make({
+      now: () => {
+        if (pick) {
+          pick = false
+          answer = other
+          picking = watched.choose()
+        }
+        return now
+      },
+    })
+    answer = folder
+    await watched.choose()
+    // A recording new to the folder, whose title takes a read of the file.
+    put(RAIN, RAIN)
+    pick = true
+    await watched.look()
+    const status = await picking
+    assert.deepEqual(names(status), ['gate.wav'])
+    // The page never heard of the first folder's recordings as the second's.
+    assert.deepEqual(changes.filter((change) => change.folder?.name === 'Card').map(names), [['gate.wav']])
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, WATCHED_FILE), 'utf8')), { folder: other, names: { 'gate.wav': ['gate.wav'] } })
+
+    // And the same when the folder is let go: its files are not said to be nobody's.
+    changes = []
+    make({
+      now: () => {
+        if (pick) {
+          pick = false
+          picking = watched.forget()
+        }
+        return now
+      },
+    })
+    answer = folder
+    await watched.choose()
+    put(BARE, BARE)
+    pick = true
+    await watched.look()
+    await picking
+    assert.deepEqual(changes.filter((change) => change.folder === null).map(names), [[]])
+  })
+
   it('watches nothing when what it kept cannot be read as a folder', async () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, WATCHED_FILE), '{ not json')
