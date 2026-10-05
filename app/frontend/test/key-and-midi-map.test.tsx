@@ -457,6 +457,32 @@ describe('MIDI Map mode', () => {
     expect(model().waiting).toBe(true)
   })
 
+  it('goes on waiting too when the picked control’s controller is taken off in the list, by its × or by Clear all', () => {
+    const { model, midi } = setup()
+    act(() => model().toggle('midi'))
+    act(() => model().select(LOOP))
+    act(() => void midi.handle(pad(40)))
+    expect(model().waiting).toBe(false)
+    // The × of its row: the control is still the picked one, with nothing, so it waits as after Delete.
+    act(() => model().unmap('midi', LOOP.target))
+    expect(midi.table).toEqual([])
+    expect(model().waiting).toBe(true)
+    act(() => void midi.handle(pad(41)))
+    expect(midi.table).toMatchObject([{ source: { kind: 'note', note: 41 }, target: LOOP.target }])
+    expect(model().waiting).toBe(false)
+    act(() => model().clear('midi'))
+    expect(model().waiting).toBe(true)
+    // Another control's mapping taken off leaves the picked one as it is: mapped, and not waiting.
+    act(() => void midi.handle(pad(42)))
+    act(() => model().map('midi', { kind: 'cc', channel: 1, controller: 21 }, MARKER_2))
+    act(() => model().unmap('midi', MARKER_2.target))
+    expect(model().waiting).toBe(false)
+    // And out of the mode nothing waits.
+    act(() => model().leave())
+    act(() => model().clear('midi'))
+    expect(model().waiting).toBe(false)
+  })
+
   it('stops waiting when the mode is left, or the other mode is entered', () => {
     const { model, midi } = setup()
     act(() => model().toggle('midi'))
