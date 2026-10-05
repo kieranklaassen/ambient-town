@@ -289,6 +289,25 @@ function SoundChain({
   )
 }
 
+/**
+ * Scrolls the bar until a control the keys put the focus on stands whole in
+ * it. Only for the keys: a control pressed with the pointer stays where the
+ * pointer found it, cut or not.
+ */
+export function bringIntoBar(bar: HTMLElement, control: HTMLElement): void {
+  let byKeys = false
+  try {
+    byKeys = control.matches(':focus-visible')
+  } catch {
+    // A browser without the selector scrolls for no focus: the bar stays as it is.
+  }
+  if (!byKeys || typeof control.scrollIntoView !== 'function') return
+  const edge = bar.getBoundingClientRect()
+  const box = control.getBoundingClientRect()
+  if (box.width === 0 || (box.left >= edge.left && box.right <= edge.right)) return
+  control.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
 export default function DeviceStrip({
   enabled,
   live,
@@ -611,6 +630,9 @@ export default function DeviceStrip({
           style={{ '--lm-rack-rows': knobRows(bodyRows) } as CSSProperties}
           data-testid="device-chain"
           data-channel={shown}
+          // Tab can put the focus on a control the bar's edge cuts, and a browser does not scroll sideways
+          // for one that is partly in view: the next key would turn a knob nobody sees.
+          onFocus={(event) => bringIntoBar(event.currentTarget, event.target)}
           // Whose chain it is, the sound told from the next: what joins it is told from another chain coming up.
           data-chain={here}
           {...infoProps(
