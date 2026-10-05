@@ -127,6 +127,20 @@ describe('PickerPanel, Left and Right in a list of two columns', () => {
     }
     expect(onSide).toHaveBeenCalledTimes(1)
   })
+
+  it('leaves Up, Down and the page keys to the search field with a modifier too', () => {
+    const { onMove } = open()
+    const search = screen.getByTestId('search')
+    search.focus()
+    for (const key of ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']) {
+      for (const held of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+        expect(fireEvent.keyDown(search, { key, ...held }), `${key} ${JSON.stringify(held)}`).toBe(true)
+      }
+    }
+    expect(onMove).not.toHaveBeenCalled()
+    expect(fireEvent.keyDown(search, { key: 'ArrowDown' })).toBe(false)
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(1)
+  })
 })
 
 describe('PickerPanel, a key pressed while a word is being composed in the search', () => {

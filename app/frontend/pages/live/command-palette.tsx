@@ -31,6 +31,9 @@ type Row = PaletteResult | { kind: 'ask'; words: string }
 /** How far Page Up and Page Down go: a little less than the rows that show, so one stays in sight. */
 const PAGE_ROWS = 10
 
+/** The keys that walk the list while the typing stays in the field. */
+const WALKING_KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'])
+
 /** The list's own key, as the keymap has it: with the list open its field keeps every key, this one among them. */
 function isOwnKey(event: ReactKeyboardEvent): boolean {
   const action = resolveShortcutAction({
@@ -146,6 +149,8 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
       onClose()
       return
     }
+    // With a modifier they are the field's again: Shift+Home selects what was typed back to its start.
+    if (WALKING_KEYS.has(event.key) && (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)) return
     switch (event.key) {
       case 'ArrowDown':
         move(at + 1)

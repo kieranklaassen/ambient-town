@@ -161,6 +161,25 @@ describe('CommandPalette', () => {
     expect(lit()).toHaveLength(1)
   })
 
+  it('leaves the keys that walk the list to the field with a modifier held: Shift+Home selects what was typed', () => {
+    open()
+    type('loop')
+    const at = () => rows().indexOf(lit()[0])
+    press('ArrowDown')
+    const was = at()
+    for (const key of ['Home', 'End', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']) {
+      // Not kept from the field, and the lit row stays where it is.
+      expect(fireEvent.keyDown(field(), { key, shiftKey: true }), `Shift+${key}`).toBe(true)
+      expect(fireEvent.keyDown(field(), { key, altKey: true }), `Alt+${key}`).toBe(true)
+      expect(fireEvent.keyDown(field(), { key, ctrlKey: true }), `Ctrl+${key}`).toBe(true)
+      expect(fireEvent.keyDown(field(), { key, metaKey: true }), `Cmd+${key}`).toBe(true)
+    }
+    expect(at()).toBe(was)
+    // Bare, they are the list's as before.
+    expect(press('Home')).toBe(false)
+    expect(at()).toBe(0)
+  })
+
   it('keeps the lit row in view', () => {
     const scrolled: string[] = []
     const before = Element.prototype.scrollIntoView

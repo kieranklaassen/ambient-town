@@ -279,6 +279,8 @@ export function PickerPanel({
     const button = target.closest('button') !== null
     // A play cell is a button whose Return is the picker's: Space plays and stops, Return loads what is heard.
     const onButton = button && target.closest('[data-row-play]') === null
+    // With a modifier an arrow or a page key is the search field's: Shift selects what was typed, Alt and Mod go by the word or to the end.
+    const held = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
     switch (event.key) {
       case 'Escape':
         event.preventDefault()
@@ -287,11 +289,13 @@ export function PickerPanel({
         return
       case 'ArrowDown':
       case 'ArrowUp':
+        if (held) return
         event.preventDefault()
         onMove(event.key === 'ArrowDown' ? 1 : -1)
         return
       case 'PageDown':
       case 'PageUp': {
+        if (held) return
         event.preventDefault()
         const page = pageRows(searchRef.current)
         onMove(event.key === 'PageDown' ? page : -page)
@@ -299,8 +303,7 @@ export function PickerPanel({
       }
       case 'ArrowLeft':
       case 'ArrowRight':
-        // With a modifier the key is the search field's: Shift selects what was typed, Alt and Mod go by the word or to the end.
-        if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+        if (held) return
         if (onSide?.(event.key === 'ArrowLeft' ? 'left' : 'right')) event.preventDefault()
         return
       case 'Enter':
