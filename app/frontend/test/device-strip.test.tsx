@@ -2617,6 +2617,51 @@ describe('The mix', () => {
       scroller.scrollLeft = 0
     })
 
+    it('reads where the strips stand again when one leaves the mix under a carried name, and lets go of a name whose own strip has left', async () => {
+      const HUM = { sampleId: 11, name: 'Low hum' }
+      const { live, channels } = await mixOf(RAIN, CHOIR, HUM)
+      const merging = mergingOf()
+      const mixWith = (...left: MixChannel[]) => (
+        <Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: left, merging }} />
+      )
+      const { rerender } = render(mixWith(...channels))
+      standStrips(7, 9, 11)
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(200) })
+      expect(strip(11).getAttribute('data-drop')).toBe('true')
+
+      // The channel between the two goes while the name is in hand (an undo by key, an agent): the third
+      // strip stands where the second stood, and the pointer is over the keys now.
+      stood?.mockRestore()
+      standStrips(7, 11)
+      await act(async () => rerender(mixWith(channels[0], channels[2])))
+      expect(strip(11).hasAttribute('data-drop')).toBe(false)
+      expect(screen.getByTestId('mixer-carried').textContent).toBe('Rain on tin')
+      // Over the strip where it stands now, it is the one the name would go into.
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      expect(strip(11).getAttribute('data-drop')).toBe('true')
+      expect(screen.getByTestId('mixer-carried').textContent).toBe('Rain on tininto Low hum')
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(120) })
+      expect(merging.onRequest).toHaveBeenCalledExactlyOnceWith(7, 11)
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 0))
+      })
+
+      // The strip of the name in hand goes: there is nothing to carry any more, and nothing is lit for it.
+      merging.onRequest.mockClear()
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      expect(strip(11).getAttribute('data-drop')).toBe('true')
+      stood?.mockRestore()
+      standStrips(11)
+      await act(async () => rerender(mixWith(channels[2])))
+      expect(screen.getByTestId('mixer-strips').classList.contains('al-mix__strips--carrying')).toBe(false)
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(40) })
+      expect(strip(11).hasAttribute('data-drop')).toBe(false)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(40) })
+      expect(merging.onRequest).not.toHaveBeenCalled()
+    })
+
     it('takes a name under a finger only once it has been held, so a swipe still scrolls the strips', async () => {
       const { live, channels } = await mixOf(RAIN, CHOIR)
       const merging = mergingOf()
