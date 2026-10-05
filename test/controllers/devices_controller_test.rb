@@ -124,6 +124,33 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "a device reaches a piece that is shared with its account as a browser does, and its opening it is the person's" do
+    theirs = users(:other).arrangements.create!(name: "Theirs", score: SCORE, made: [])
+    share = PieceShare.share(theirs, @user.email_address)
+    token = device_token
+
+    get arrangements_path, headers: bearer(token)
+    assert_equal [ [ theirs.id, "Robin", false ] ], response.parsed_body["shared"].map { |piece| piece.values_at("id", "by", "opened") }
+
+    get arrangement_path(theirs), headers: bearer(token)
+    assert_response :success
+    assert_equal SCORE, response.parsed_body["score"]
+    assert_equal({ id: share.id, hint: "o…@example.com", since: share.shared_at.iso8601, opened: true, name: "Sam" }, share.reload.summary)
+
+    with_forgery_protection do
+      patch arrangement_path(theirs), params: { score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, headers: bearer(token), as: :json
+      assert_response :success
+      assert_equal [ "Theirs", 1 ], response.parsed_body.values_at("name", "revision")
+
+      delete mine_arrangement_shares_path(theirs), headers: bearer(token)
+      assert_response :no_content
+    end
+
+    get arrangement_path(theirs), headers: bearer(token)
+    assert_response :forbidden
+    assert_equal({ "error" => "This piece is no longer shared with you.", "share" => "ended" }, response.parsed_body)
+  end
+
   test "destroy signs the device out, and its token is no good after" do
     token = device_token
 

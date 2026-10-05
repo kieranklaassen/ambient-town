@@ -15,7 +15,14 @@ Rails.application.routes.draw do
   resource :account, only: :update
   resources :account_invitations, only: %i[ index create destroy ], path: "invitations"
   resources :samples, only: %i[ create destroy ]
-  resources :arrangements, only: %i[ index show create update destroy ]
+  resources :arrangements, only: %i[ index show create update destroy ] do
+    # Who a piece is shared with, which is its owner's to see and change. `mine` is the share
+    # of whoever asks, which a person it is shared with ends to take the piece off their list:
+    # it stands before the shares that go by their number, so it is never taken for one.
+    resources :shares, only: %i[ index create destroy ], controller: "piece_shares" do
+      delete :mine, on: :collection
+    end
+  end
   resources :takes, only: %i[ index show create ], param: :uid
   resources :sound_files, only: %i[ index show create ], param: :uid
 

@@ -36,6 +36,17 @@ class User < ApplicationRecord
   # long as its session is, so this is what ends the one on a lost laptop.
   after_update -> { sessions.destroy_all }, if: :saved_change_to_password_digest?
 
+  # A share is against an address, and stays with the account that opened it. An account that
+  # goes takes both kinds with it, and its mark from the pieces it saved last. That is no save
+  # of those pieces: it is written past their callbacks, and in SQL of its own, since a
+  # column and its value would have the pieces' revisions counted up. An account that changes
+  # its address leaves the shares nobody opened to nobody, so that they are not there for
+  # whoever has the address next.
+  before_destroy -> { PieceShare.live.of(self).each(&:end!) }
+  before_destroy -> { Arrangement.where(saved_by_id: id).update_all("saved_by_id = NULL") }
+  after_update -> { PieceShare.live.where(member_id: nil, email_address: email_address_before_last_save).each(&:end!) },
+    if: :saved_change_to_email_address?
+
   # The single account this app belongs to. Seeding and dev auto-login share it so a
   # fresh checkout works without a manual `db:seed`.
   def self.owner

@@ -1,6 +1,8 @@
 require "test_helper"
 
 class UserTest < ActiveSupport::TestCase
+  SCORE = { "id" => "ambient-live", "tracks" => [], "groups" => [ { "id" => "clips" } ] }.freeze
+
   test "downcases and strips email_address" do
     user = User.new(email_address: " DOWNCASED@EXAMPLE.COM ")
     assert_equal("downcased@example.com", user.email_address)
@@ -109,6 +111,67 @@ class UserTest < ActiveSupport::TestCase
     assert_not_equal owner.public_id, other.public_id
     assert_match(/\A[0-9a-f]{16}\z/, owner.public_id)
     assert_not_includes owner.public_id, owner.id.to_s
+  end
+
+  test "removing an account ends the shares of its pieces" do
+    owner, friend = users(:owner), users(:other)
+    piece = owner.arrangements.create!(name: "Dusk", score: SCORE)
+    opened = PieceShare.share(piece, "other@example.com")
+    opened.open_by(friend)
+    PieceShare.share(piece, "nobody@example.com")
+
+    owner.destroy!
+
+    assert_equal [ opened ], PieceShare.all.to_a
+    assert opened.reload.ended_at
+    assert_empty Arrangement.shared_with(friend)
+  end
+
+  test "removing an account ends the shares it opened and those against its address, and a new account with the address reaches nothing" do
+    owner, friend = users(:owner), users(:other)
+    opened = PieceShare.share(owner.arrangements.create!(name: "Dusk", score: SCORE), "other@example.com")
+    opened.open_by(friend)
+    waiting = PieceShare.share(owner.arrangements.create!(name: "Dawn", score: SCORE), "other@example.com")
+    elsewhere = PieceShare.share(owner.arrangements.create!(name: "Noon", score: SCORE), "nobody@example.com")
+
+    friend.destroy!
+
+    assert opened.reload.ended_at
+    assert_not PieceShare.exists?(waiting.id)
+    assert_nil elsewhere.reload.ended_at
+
+    later = User.create!(email_address: "other@example.com", name: "Later", password: "a long password")
+    assert_empty Arrangement.shared_with(later)
+    assert_empty PieceShare.of(later)
+  end
+
+  test "a new address ends the shares against the old one that nobody opened, and those the account opened stay its own" do
+    owner, friend = users(:owner), users(:other)
+    opened_piece = owner.arrangements.create!(name: "Dusk", score: SCORE)
+    PieceShare.share(opened_piece, "other@example.com").open_by(friend)
+    waiting = PieceShare.share(owner.arrangements.create!(name: "Dawn", score: SCORE), "other@example.com")
+
+    friend.update!(email_address: "moved@example.com")
+
+    assert_not PieceShare.exists?(waiting.id)
+    assert_equal [ opened_piece ], Arrangement.shared_with(friend).to_a
+
+    later = User.create!(email_address: "other@example.com", name: "Later", password: "a long password")
+    assert_empty Arrangement.shared_with(later)
+  end
+
+  test "removing an account that made a piece's last save leaves the piece with no saver, and its revision where it was" do
+    owner, friend = users(:owner), users(:other)
+    piece = owner.arrangements.create!(name: "Dusk", score: SCORE)
+    piece.assign_attributes(score: SCORE.merge("bpm" => 90))
+    piece.save_by(friend)
+    assert_equal({ name: "Robin", you: false }, piece.saved_by(owner))
+
+    friend.destroy!
+
+    assert_nil piece.reload.saved_by(owner)
+    assert_equal 1, piece.lock_version
+    assert_equal SCORE.merge("bpm" => 90), piece.score
   end
 
   private

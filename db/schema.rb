@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_05_090200) do
+ActiveRecord::Schema[8.1].define(version: 2026_10_05_090300) do
   create_table "account_invitations", force: :cascade do |t|
     t.datetime "accepted_at"
     t.datetime "created_at", null: false
@@ -66,6 +66,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_05_090200) do
     t.integer "lock_version", default: 0, null: false
     t.json "made", default: [], null: false
     t.string "name", null: false
+    t.integer "own_revision"
+    t.integer "saved_by_id"
+    t.integer "saved_by_revision"
     t.json "score", null: false
     t.json "takes", default: [], null: false
     t.datetime "updated_at", null: false
@@ -94,6 +97,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_05_090200) do
     t.string "email_address", null: false
     t.datetime "updated_at", null: false
     t.index ["email_address"], name: "index_invite_requests_on_email_address", unique: true
+  end
+
+  create_table "piece_shares", force: :cascade do |t|
+    t.integer "arrangement_id", null: false
+    t.string "email_address", null: false
+    t.datetime "ended_at"
+    t.integer "member_id"
+    t.datetime "opened_at"
+    t.integer "owner_id", null: false
+    t.datetime "shared_at", null: false
+    t.index ["arrangement_id", "email_address"], name: "index_piece_shares_on_arrangement_id_and_email_address", unique: true
+    t.index ["email_address"], name: "index_piece_shares_on_email_address"
+    t.index ["member_id"], name: "index_piece_shares_on_member_id"
   end
 
   create_table "samples", force: :cascade do |t|
