@@ -480,7 +480,8 @@ export class LiveEngine {
   private inputNode: AudioNode | null = null
   private inputFormat: InputFormat | null = null
   private inputModeValue: InputMode = 'stereo'
-  private inputMeter: AnalyserNode | null = null
+  // An analyser a side: one analyser folds its input down to a single channel, and a source on one side reads at half.
+  private inputMeter: { splitter: ChannelSplitterNode; sides: AnalyserNode[] } | null = null
   private takeRecorder: TakeRecorder | null = null
   private loopRecorderValue: LoopRecorder | null = null
   // Takes are recorded after the input's effects and level unless asked for dry.
@@ -1585,21 +1586,29 @@ export class LiveEngine {
 
   /**
    * The highest sample coming in right now, 0..1, after the input format and
-   * before the effects, level and monitor switch: what the device is sending.
-   * 0 while there is no input.
+   * before the effects, level and monitor switch: what the device is sending,
+   * on whichever side is the louder. 0 while there is no input.
    */
   liveInputLevel(): number {
     const format = this.inputFormat
     if (!format) return 0
     if (!this.inputMeter) {
-      this.inputMeter = this.context.createAnalyser()
-      this.inputMeter.fftSize = 1024
-      format.output.connect(this.inputMeter)
+      const splitter = this.context.createChannelSplitter(2)
+      format.output.connect(splitter)
+      const sides = [0, 1].map((side) => {
+        const analyser = this.context.createAnalyser()
+        analyser.fftSize = 1024
+        splitter.connect(analyser, side)
+        return analyser
+      })
+      this.inputMeter = { splitter, sides }
     }
-    const window = new Float32Array(this.inputMeter.fftSize)
-    this.inputMeter.getFloatTimeDomainData(window)
     let peak = 0
-    for (const sample of window) peak = Math.max(peak, Math.abs(sample))
+    for (const side of this.inputMeter.sides) {
+      const window = new Float32Array(side.fftSize)
+      side.getFloatTimeDomainData(window)
+      for (const sample of window) peak = Math.max(peak, Math.abs(sample))
+    }
     return Math.min(1, peak)
   }
 
@@ -1969,7 +1978,7 @@ export class LiveEngine {
 
   private dropInput(): void {
     this.input.detach()
-    this.inputMeter?.disconnect()
+    this.inputMeter?.splitter.disconnect()
     this.inputMeter = null
     // The format lets go of its source, which is all a node of somebody else's needs.
     this.inputFormat?.dispose()

@@ -1904,6 +1904,7 @@ describe('LiveEngine live input', () => {
 
   it('meters what the device sends, ahead of the monitor switch', async () => {
     const { ctx, live } = await build()
+    withChannelNodes(ctx)
     expect(live.liveInputLevel()).toBe(0)
     live.enableLiveInput(mockStream().stream)
     const analysers = ctx.analysers.length
@@ -1915,14 +1916,38 @@ describe('LiveEngine live input', () => {
     expect(live.liveInputLevel()).toBeCloseTo(0.4, 6)
     meter.level = 3
     expect(live.liveInputLevel()).toBe(1)
-    // One meter, however often it is read.
-    expect(ctx.analysers).toHaveLength(analysers + 1)
+    // One meter a side, however often it is read.
+    expect(ctx.analysers).toHaveLength(analysers + 2)
     live.disableLiveInput()
     expect(live.liveInputLevel()).toBe(0)
   })
 
+  it('meters each side of the input by itself: a source on one side reads at its own level', async () => {
+    const { ctx, live } = await build()
+    withChannelNodes(ctx)
+    live.enableLiveInput(mockStream().stream)
+    const analysers = ctx.analysers.length
+    live.liveInputLevel()
+    // One analyser on the pair would read it folded down to a single channel: a microphone on input 1 at half.
+    expect(ctx.analysers).toHaveLength(analysers + 2)
+    const [left, right] = ctx.analysers.slice(analysers)
+    expect(ctx.streamSources[0].reaches(left)).toBe(true)
+    expect(ctx.streamSources[0].reaches(right)).toBe(true)
+    left.level = 0.95
+    right.level = 0
+    expect(live.liveInputLevel()).toBeCloseTo(0.95, 6)
+    left.level = 0
+    right.level = 0.3
+    expect(live.liveInputLevel()).toBeCloseTo(0.3, 6)
+    // Neither is left on the input that went.
+    live.disableLiveInput()
+    expect(ctx.streamSources[0].reaches(left)).toBe(false)
+    expect(ctx.streamSources[0].reaches(right)).toBe(false)
+  })
+
   it('takes a node as the input where a stream goes: a Link channel has no stream', async () => {
     const { ctx, live } = await build()
+    withChannelNodes(ctx)
     // What a Link Audio receiver hands over: a node of this context that its owner feeds.
     const output = ctx.createGain()
     const before = ctx.streamSources.length
