@@ -87,6 +87,7 @@ The page opens the socket and the shell adds the device token to that one handsh
 | The socket: Action Cable's protocol, reopening | `app/frontend/station/cable.ts` |
 | Messages, numbering, order | `app/frontend/station/wire.ts` |
 | Who is open, who is main, the offer's facts | `app/frontend/station/roster.ts`, `names.ts`, `station-storage.ts` |
+| What a station keeps of the others: what each said, its socket, whether it is there | `app/frontend/station/known-stations.ts` |
 | Pairing of builds | `app/frontend/station/compat.ts` |
 | Sending and following the piece | `app/frontend/station/publisher.ts`, `follower.ts`, `digest.ts`; `Arrangement.follow`, `adopt`, `applyForeign` in `app/frontend/pages/live/arrangement.ts` |
 | Presses and what is held | `app/frontend/station/commands.ts` |

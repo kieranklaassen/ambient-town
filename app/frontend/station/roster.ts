@@ -22,10 +22,11 @@
 // - Nothing takes the sound over by itself. A remote whose main station is
 //   gone waits, silent, with the piece on its screen.
 //
-// The line promises no order, so what a station says of itself carries its
-// run and a count (`rev`), and of two things heard out of order the later
-// count holds. A `gone` names the socket that closed, and one that names a
-// socket the station has since replaced is not about the station.
+// What is known of each of the others is kept in `known-stations.ts`: what
+// it said of itself, the socket it was heard on, whether it is there, and
+// which of two things heard out of order holds. This file is what the
+// station makes of it: its mode and its claim, the station it is attached
+// to, the timers, what it says on the line, and what the page reads.
 //
 // Liveness: a remote sends its main station a `beat` every four seconds and
 // the main station answers `back` from its message handler, which runs in a
@@ -46,6 +47,7 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 
 import type { Line, LineStatus } from './cable'
 import { STATION_COMPAT } from './compat'
+import { KnownStations, before, count, type Known, type RosterStation } from './known-stations'
 import {
   newStationId,
   readBrowserId,
@@ -107,30 +109,8 @@ export interface StationAbout {
   library: boolean
 }
 
-/** One station as the roster lists it. */
-export interface RosterStation {
-  id: string
-  /** This page. */
-  self: boolean
-  name: string
-  kind: string
-  build: string
-  compat: number
-  /** It holds a claim. */
-  plays: boolean
-  claimedAt: number | null
-  /** It is on the line. False for a station that went less than thirty seconds ago and still has its claim. */
-  here: boolean
-  /** It is in control mode on this station. Only the station it is attached to knows. */
-  remote: boolean
-  engineReady: boolean
-  packs: readonly string[]
-  library: boolean
-  /** It carries this station's compatibility number. */
-  pairs: boolean
-  /** When they do not pair: which of the two has the older build and is to be reloaded or updated. */
-  older: 'this' | 'that' | null
-}
+/** One station as the roster lists it. What is in it is said in `known-stations.ts`, where the others' rows are made. */
+export type { RosterStation }
 
 export interface RosterSnapshot {
   role: StationRole
@@ -212,69 +192,8 @@ export function whenPageReturns(wake: () => void): () => void {
 const NO_PIECE_HELD: Pick<Beat, 'epoch' | 'seq'> = { epoch: null, seq: 0 }
 const NO_PIECE_OUT: Pick<Back, 'epoch' | 'seq' | 'digest'> = { epoch: '', seq: 0, digest: '' }
 
-/** What the roster keeps of another station. */
-interface Known {
-  id: string
-  /** What its last `hello` or `here` said; null for one heard only by its claim so far. */
-  facts: StationFacts | null
-  run: string | null
-  /** The server's time on the first message heard of its run. */
-  since: number
-  /** The count on the facts held, and on the claim held. */
-  factsRev: number
-  claimRev: number
-  claimedAt: number | null
-  /** It plays, and the time of its claim has not been heard yet. */
-  claimPending: boolean
-  /** The socket it was last heard on, the server's time of that, and the last socket of its that closed. */
-  sock: string | null
-  sockAt: number
-  closedSock: string | null
-  here: boolean
-  /** When it was last heard, and when it went, by this station's clock. */
-  heardAt: number
-  goneAt: number | null
-  /** It beats this station: it is its remote. */
-  remote: boolean
-}
-
 /** What this station has decided to be; its role follows from this and from the others. */
 type Mode = 'looking' | 'playing' | 'offered' | 'unclaimed' | 'remote'
-
-function text(value: unknown): value is string {
-  return typeof value === 'string'
-}
-
-function count(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
-}
-
-/** The facts in a `hello` or `here`, when every one this build reads is there. */
-function factsOf(body: Record<string, unknown>): StationFacts | null {
-  const { station, run, browser, name, stationKind, compat, build, rev, plays, claimedAt, engineReady, packs, library } = body
-  if (!text(station) || !text(run) || !text(browser) || !text(name) || !text(stationKind) || !text(build)) return null
-  if (!count(compat) || !count(rev) || typeof plays !== 'boolean') return null
-  return {
-    station,
-    run,
-    browser,
-    name,
-    stationKind,
-    compat,
-    build,
-    rev,
-    plays,
-    claimedAt: count(claimedAt) ? claimedAt : null,
-    engineReady: engineReady === true,
-    packs: Array.isArray(packs) ? packs.filter(text) : [],
-    library: library === true,
-  }
-}
-
-/** Whether claim `a` comes before claim `b`: the earlier time, and of two of one instant the lower id. */
-function before(a: { id: string; at: number }, b: { id: string; at: number }): boolean {
-  return a.at < b.at || (a.at === b.at && a.id < b.id)
-}
 
 /**
  * One page's view of the account's stations, and what the page itself is
@@ -306,7 +225,8 @@ export class Roster {
   private owed = false
   /** The station a remote is attached to; null for a remote that waits for any main station. */
   private attachedTo: string | null = null
-  private readonly known = new Map<string, Known>()
+  /** The other stations: what each said, and whether it is there. */
+  private readonly known: KnownStations
   /** Playing on its own because no line came: the first decision is still to be made. */
   private undecided = false
   /** It plays because no main station was found, not because anyone chose it. */
@@ -343,6 +263,7 @@ export class Roster {
     this.options = options
     this.now = options.now ?? (() => Date.now())
     this.compat = options.compat ?? STATION_COMPAT
+    this.known = new KnownStations({ now: () => this.now(), compat: this.compat, lost: (station) => this.lost(station) })
     this.run = options.run ?? newStationId()
     this.about = { ...options.about, packs: [...options.about.packs] }
     this.browser = readBrowserId(options.local)
@@ -435,16 +356,16 @@ export class Roster {
         this.keep(choice, remember && !this.beside(mine))
         return { ok: true }
       }
-      const target = this.otherMain()
+      const target = this.known.otherMain()
       if (!target) return { ok: false, why: 'no-main' }
-      if (!this.pairs(target)) return { ok: false, why: 'older-build' }
+      if (!this.known.pairs(target)) return { ok: false, why: 'older-build' }
       this.keep(choice, remember && !this.beside(target))
       this.giveUp()
       this.attach(target)
     } else {
       // Pressed while waiting it is a way out for now, not what the browser is to be from here on.
       const waiting = this.role() === 'waiting'
-      this.keep(choice, remember && !waiting && !this.beside(mine ?? this.otherMain()))
+      this.keep(choice, remember && !waiting && !this.beside(mine ?? this.known.otherMain()))
       if (this.mode !== 'playing' || this.undecided) this.play(false)
     }
     this.settle()
@@ -512,11 +433,6 @@ export class Roster {
     return this.mode === 'remote' && this.attachedTo !== null ? (this.known.get(this.attachedTo) ?? null) : null
   }
 
-  /** Whether a station holds a claim, stamped or not yet. */
-  private plays(other: Known): boolean {
-    return other.claimedAt !== null || other.claimPending
-  }
-
   /** Whether a station is another page of this browser: an answer about it holds for this page only. */
   private beside(other: Known | null): boolean {
     return other?.facts?.browser === this.browser
@@ -539,7 +455,7 @@ export class Roster {
       run: this.run,
       apart: (station) => {
         const other = this.known.get(station)
-        return other !== undefined && this.apart(other)
+        return other !== undefined && this.known.apart(other)
       },
     })
     this.line = line
@@ -641,7 +557,7 @@ export class Roster {
   /** The wait for answers is over: a station that did not answer is not there, and a station still looking decides. */
   private waited(): void {
     for (const other of this.known.values()) {
-      if (other.here && other.heardAt < this.helloAt) this.went(other)
+      if (other.here && other.heardAt < this.helloAt) this.known.went(other)
     }
     if (this.mode === 'looking' || this.undecided) this.decide()
     this.settle()
@@ -650,9 +566,9 @@ export class Roster {
   /** The first decision: what this station is, from who answered and what was chosen before. */
   private decide(): void {
     this.undecided = false
-    const main = this.otherMain()
+    const main = this.known.otherMain()
     const choice = this.choice
-    if (main && this.pairs(main)) {
+    if (main && this.known.pairs(main)) {
       if (choice === 'play') this.play(false)
       else if (choice === 'control' && !this.wasPressed) this.attach(main)
       else this.mode = 'offered'
@@ -707,28 +623,11 @@ export class Roster {
 
   /** What another station said. Answers whether it may have changed anything the roster shows. */
   private hearOther(arrival: Arrival): boolean {
-    const { from, sock, at, body } = arrival
-    const met = this.known.get(from)
-    const other = met ?? this.meet(from)
-    if (body.kind === 'gone') {
-      // A socket the station has since replaced closed: the station is still there.
-      if (other.sock !== null && sock !== other.sock) return false
-      other.closedSock = sock
-      this.went(other)
-      return true
-    }
-    // A late word from a socket that has closed says nothing about now.
-    if (sock === other.closedSock) return false
-    if (at >= other.sockAt) {
-      other.sock = sock
-      other.sockAt = at
-    }
-    const back = !met || !other.here
-    const mainBack = !other.here && from === this.attachedTo
-    other.here = true
-    other.goneAt = null
-    other.heardAt = this.now()
-    const told = this.take(other, arrival)
+    const heard = this.known.heard(arrival)
+    // A `gone`, or a late word from a socket that has closed: nothing in it to take.
+    if (!heard.other) return heard.changed
+    const mainBack = heard.away && arrival.from === this.attachedTo
+    const told = this.take(heard.other, arrival)
     if (mainBack) {
       // A main station that was gone is back: the clock is measured anew. Its page may have loaded again and
       // know no remote yet, so it is beaten now and not on the timer: what is pressed here next is to be run.
@@ -736,33 +635,26 @@ export class Roster {
       this.unanswered = 0
       this.beat()
     }
-    return told || back
+    return told || heard.back
   }
 
   /** What a station that is there said of itself, or asked. False for a word that is not the roster's. */
-  private take(other: Known, { from, at, body }: Arrival): boolean {
+  private take(other: Known, arrival: Arrival): boolean {
+    const { from, body } = arrival
     switch (body.kind) {
       case 'hello':
-      case 'here': {
-        const facts = factsOf(body as unknown as Record<string, unknown>)
-        if (!facts) return false
-        this.learn(other, at, facts, facts, body.kind === 'hello')
-        if (body.kind === 'hello') this.answer(from)
-        return true
-      }
+      case 'here':
       case 'claim':
-        if (!text(body.run) || !count(body.rev)) return false
-        this.learn(other, at, { ...body, plays: true, claimedAt: count(body.claimedAt) ? body.claimedAt : null }, null, true)
-        return true
       case 'yield':
-        if (!text(body.run) || !count(body.rev)) return false
-        this.learn(other, at, { ...body, plays: false, claimedAt: null }, null, true)
+        // What a station says of itself is read where it is kept. A `hello` is answered once it is.
+        if (!this.known.read(other, arrival)) return false
+        if (body.kind === 'hello') this.answer(from)
         return true
       case 'beat':
         // Only a station's remote beats it, and only a station that plays has remotes: a beat that
         // finds either of the two playing or in control mode by now is from before.
-        if (this.mode !== 'playing' || this.claim === null || this.plays(other) || this.apart(other)) return false
-        other.remote = true
+        if (this.mode !== 'playing' || this.claim === null || this.known.plays(other) || this.known.apart(other)) return false
+        this.known.gain(other)
         // One the stations stopped listing while its socket stayed open (its page slept) has not said who it
         // is since: it is asked, as every station is, once.
         if (other.facts === null && this.waitTimer === null) this.announce()
@@ -786,63 +678,6 @@ export class Roster {
     }
   }
 
-  private meet(id: string): Known {
-    const other: Known = {
-      id,
-      facts: null,
-      run: null,
-      since: 0,
-      factsRev: -1,
-      claimRev: -1,
-      claimedAt: null,
-      claimPending: false,
-      sock: null,
-      sockAt: 0,
-      closedSock: null,
-      here: true,
-      heardAt: this.now(),
-      goneAt: null,
-      remote: false,
-    }
-    this.known.set(id, other)
-    return other
-  }
-
-  /**
-   * Takes what a station said of itself. Of two things heard out of order the
-   * later count holds; what a run before this one said late is not heard.
-   * `toAll` is a message every station got, whose stamp is the time of a
-   * claim made without one.
-   */
-  private learn(
-    other: Known,
-    at: number,
-    said: Pick<StationFacts, 'run' | 'rev' | 'plays' | 'claimedAt'>,
-    facts: StationFacts | null,
-    toAll: boolean,
-  ): void {
-    if (said.run !== other.run) {
-      if (other.run !== null && at < other.since) return
-      other.run = said.run
-      other.since = at
-      other.factsRev = -1
-      other.claimRev = -1
-    }
-    if (facts && said.rev >= other.factsRev) {
-      other.facts = facts
-      other.factsRev = said.rev
-    }
-    if (said.rev > other.claimRev) {
-      other.claimRev = said.rev
-      other.claimedAt = !said.plays ? null : (said.claimedAt ?? (toAll ? at : null))
-      other.claimPending = said.plays && other.claimedAt === null
-    } else if (said.rev === other.claimRev && other.claimPending && said.plays && said.claimedAt !== null) {
-      other.claimedAt = said.claimedAt
-      other.claimPending = false
-    }
-    if (this.plays(other) || this.apart(other)) this.lose(other)
-  }
-
   /** `here`, to the station that said `hello`. */
   private answer(to: string): void {
     const wire = this.onLine
@@ -851,20 +686,10 @@ export class Roster {
     wire.send({ kind: 'here', ...this.facts() }, to)
   }
 
-  /** A station is not on the line any more. What it claimed is kept for thirty seconds. */
-  private went(other: Known): void {
-    if (!other.here) return
-    other.here = false
-    other.goneAt = this.now()
-    this.lose(other)
-  }
-
-  /** A station is this one's remote no longer. */
-  private lose(other: Known): void {
-    if (!other.remote) return
-    other.remote = false
+  /** A station is this one's remote no longer: whoever listens is told once the roster has settled. */
+  private lost(station: string): void {
     this.events.push(() => {
-      for (const listener of [...this.lostListeners]) listener(other.id)
+      for (const listener of [...this.lostListeners]) listener(station)
     })
   }
 
@@ -872,25 +697,7 @@ export class Roster {
 
   /** Every claim held, this station's too, the earliest first. */
   private claims(): { id: string; at: number }[] {
-    const claims: { id: string; at: number }[] = []
-    if (typeof this.claim === 'number') claims.push({ id: this.page.id, at: this.claim })
-    for (const other of this.known.values()) if (other.claimedAt !== null) claims.push({ id: other.id, at: other.claimedAt })
-    return claims.sort((a, b) => (before(a, b) ? -1 : 1))
-  }
-
-  /** The playing station with the earliest claim that is not this one. */
-  private otherMain(): Known | null {
-    const first = this.claims().find((claim) => claim.id !== this.page.id)
-    return first ? (this.known.get(first.id) ?? null) : null
-  }
-
-  private pairs(other: Known): boolean {
-    return other.facts !== null && other.facts.compat === this.compat
-  }
-
-  /** Whether a station has said it carries another compatibility number. One that has not said who it is yet is not known to. */
-  private apart(other: Known): boolean {
-    return other.facts !== null && other.facts.compat !== this.compat
+    return this.known.claims(typeof this.claim === 'number' ? { id: this.page.id, at: this.claim } : null)
   }
 
   /** Plays, with a claim: said to all, and stamped by the server on its way back. */
@@ -914,7 +721,7 @@ export class Roster {
     this.claim = null
     this.owed = false
     // Its remotes follow another station from here on.
-    for (const other of this.known.values()) other.remote = false
+    this.known.dropRemotes()
     this.persist()
     const wire = this.onLine
     if (!wire) return
@@ -936,7 +743,7 @@ export class Roster {
     const wire = this.onLine
     const mine = this.attached()
     // A main station that came back with another number is not this station's to follow, and is not asked.
-    if (this.mode !== 'remote' || this.attachedTo === null || !wire || (mine && this.apart(mine))) return
+    if (this.mode !== 'remote' || this.attachedTo === null || !wire || (mine && this.known.apart(mine))) return
     const holds = this.options.holds?.() ?? NO_PIECE_HELD
     wire.send({ kind: 'beat', clock: this.now(), epoch: holds.epoch, seq: holds.seq }, this.attachedTo)
     this.unanswered += 1
@@ -947,11 +754,11 @@ export class Roster {
     if (this.closed) return
     const now = this.now()
     for (const other of [...this.known.values()]) {
-      if (other.here && other.remote && now >= this.silentAt(other)) this.went(other)
-      if (!other.here && other.goneAt !== null && now - other.goneAt >= CLAIM_KEPT_MS) this.known.delete(other.id)
+      if (other.here && other.remote && now >= this.silentAt(other)) this.known.went(other)
+      if (!other.here && other.goneAt !== null && now - other.goneAt >= CLAIM_KEPT_MS) this.known.forget(other)
     }
-    const main = this.otherMain()
-    const paired = main && this.pairs(main) ? main : null
+    const main = this.known.otherMain()
+    const paired = main && this.known.pairs(main) ? main : null
     if (this.mode === 'offered' && !paired) {
       // The main station went before the answer. A browser remembered as a remote goes on without one, and any other plays.
       if (this.choice === 'control') this.mode = 'unclaimed'
@@ -967,13 +774,13 @@ export class Roster {
       this.mode = 'offered'
     } else if (this.mode === 'remote') {
       const mine = this.attached()
-      if (!mine || !this.plays(mine)) {
+      if (!mine || !this.known.plays(mine)) {
         // Its main station entered control mode, or has been gone too long: the next one, when there is one.
-        const from = mine ? this.entry(mine) : null
+        const from = mine ? this.known.entry(mine) : null
         this.attachedTo = null
         if (paired) {
           this.attach(paired)
-          const move: RosterMove = { from, to: this.entry(paired) }
+          const move: RosterMove = { from, to: this.known.entry(paired) }
           this.events.push(() => {
             for (const listener of [...this.moveListeners]) listener(move)
           })
@@ -1038,7 +845,7 @@ export class Roster {
       this.lastOnAt = this.lastHeardAt()
       this.persist()
       const mine = this.attached()
-      if (mine && this.unanswered >= BEATS_UNANSWERED) this.went(mine)
+      if (mine && this.unanswered >= BEATS_UNANSWERED) this.known.went(mine)
       this.beat()
     }
     this.settle()
@@ -1108,30 +915,8 @@ export class Roster {
       case 'remote': {
         if (this.lineStatus === 'refused') return 'signed-out'
         const mine = this.attached()
-        return mine && mine.here && this.pairs(mine) ? 'remote' : 'waiting'
+        return mine && mine.here && this.known.pairs(mine) ? 'remote' : 'waiting'
       }
-    }
-  }
-
-  private entry(other: Known): RosterStation {
-    const facts = other.facts
-    const pairs = this.pairs(other)
-    return {
-      id: other.id,
-      self: false,
-      name: facts?.name ?? '',
-      kind: facts?.stationKind ?? '',
-      build: facts?.build ?? '',
-      compat: facts?.compat ?? 0,
-      plays: this.plays(other),
-      claimedAt: other.claimedAt,
-      here: other.here,
-      remote: other.remote,
-      engineReady: facts?.engineReady ?? false,
-      packs: facts?.packs ?? [],
-      library: facts?.library ?? false,
-      pairs,
-      older: pairs || !facts ? null : facts.compat < this.compat ? 'that' : 'this',
     }
   }
 
@@ -1153,10 +938,7 @@ export class Roster {
       pairs: true,
       older: null,
     }
-    // A station is listed once it has said who it is, for as long as it is there or its claim is kept.
-    const others = [...this.known.values()]
-      .filter((other) => other.facts !== null && (other.here || other.claimedAt !== null))
-      .map((other) => this.entry(other))
+    const others = this.known.listed()
     const order = this.claims().map((claim) => claim.id)
     const place = (entry: RosterStation) => (order.includes(entry.id) ? order.indexOf(entry.id) : order.length)
     const stations = [self, ...others].sort(
