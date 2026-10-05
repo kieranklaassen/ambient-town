@@ -174,6 +174,29 @@ describe('runWindowCall', () => {
     expect(host.arrangement.snapshot.seed).toBe(seed)
   })
 
+  it('keeps what was rightly under arguments in the call it says to make instead', async () => {
+    const host = createTestHost()
+    const before = host.arrangement.snapshot.seed
+    const seed = before === 5 ? 6 : 5
+    // One argument where it belongs and one beside it: the call to make has both.
+    const outcome = await runWindowCall(host, {
+      name: USE_TOOL,
+      arguments: { name: 'set_seed', arguments: { seed }, reason: 'a new draw' },
+    })
+    expect(outcome.ok).toBe(false)
+    const error = outcome.ok ? '' : outcome.error
+    expect(error).toContain('"reason" beside it')
+    expect(error).toContain(`{"name": "set_seed", "arguments": {"seed":${seed},"reason":"a new draw"}}`)
+    expect(host.arrangement.snapshot.seed).toBe(before)
+
+    // The same with the arguments sent as JSON text, as some models send them.
+    const text = await runWindowCall(host, {
+      name: USE_TOOL,
+      arguments: { name: 'set_seed', arguments: JSON.stringify({ seed }), reason: 'a new draw' },
+    })
+    expect(text.ok ? '' : text.error).toContain(`"arguments": {"seed":${seed},"reason":"a new draw"}}`)
+  })
+
   it('reaches every tool there is', async () => {
     const reached = AGENT_TOOLS.filter((tool) => toolOf({ name: USE_TOOL, arguments: { name: tool.name } }).name === tool.name)
     expect(reached).toHaveLength(AGENT_TOOLS.length)
