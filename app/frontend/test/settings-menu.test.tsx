@@ -4,7 +4,7 @@
 // the colour scheme, the shortcut sheet, in a browser the way to the Mac app,
 // the outside agent, in the desktop app the agent window's key, on the site
 // the key the signed-in account keeps, clearing the field and, signed in,
-// signing out.
+// signing out; and in the desktop app the folder it watches.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -24,6 +24,8 @@ import SettingsMenu, { accountKeptLine, agentKeyLine, outsideAgentStatus } from 
 import type { AccountKey, AccountKeyStatus } from '@/pages/live/use-account-key'
 import type { AgentKey } from '@/pages/live/use-agent-key'
 import type { OutsideAgent } from '@/pages/live/use-outside-agent'
+import type { WatchedFolder } from '@/pages/live/use-watched-folder'
+import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
 
 import { undescribedControls } from './info-coverage'
 
@@ -61,6 +63,20 @@ const NO_ACCOUNT_KEY: AccountKeyStatus = { source: null, hint: null }
 const SERVERS_KEY: AccountKeyStatus = { source: 'server', hint: null }
 const OWN_KEY: AccountKeyStatus = { source: 'account', hint: '…0003' }
 
+/** The desktop app, watching nothing; then a folder of two recordings, and one the Mac will not let it read. */
+const NOT_WATCHING: WatchedFolderStatus = { folder: null, files: [], error: null, more: 0 }
+const RECORDINGS: WatchedFolderStatus = {
+  folder: { name: 'Recordings', path: '/Users/someone/Recordings' },
+  files: [
+    { key: 'a'.repeat(32), name: 'Rain on the roof.m4a', former: [], size: 4000, modified: 2000 },
+    { key: 'b'.repeat(32), name: 'Kitchen hum.m4a', former: [], size: 4000, modified: 1000 },
+  ],
+  error: null,
+  more: 0,
+}
+const SHUT_OUT =
+  'The Mac does not let the app read this folder. Allow the app under System Settings, Privacy & Security, Full Disk Access, then open the app again.'
+
 /** What the Rails app hands the page while it has a Mac app to download. */
 const DOWNLOAD: DesktopApp = { url: '/download' }
 
@@ -80,7 +96,10 @@ function setup({
   accountKey,
   kept = true,
   desktopApp,
+  watchedFolder,
 }: {
+  /** The desktop app: the panel has the watched folder's rows. Left out, a browser. */
+  watchedFolder?: Partial<Pick<WatchedFolder, 'status' | 'busy' | 'note'>>
   /** The site, signed in: the panel has the rows for the key the account keeps. Left out, anywhere else. */
   accountKey?: Partial<Pick<AccountKey, 'status' | 'busy' | 'note'>>
   /** Whether the server keeps what is pasted. */
@@ -117,6 +136,11 @@ function setup({
     keep: vi.fn((_apiKey: string) => Promise.resolve(kept)),
     forget: vi.fn(() => Promise.resolve()),
   }
+  const watched = {
+    choose: vi.fn(() => Promise.resolve()),
+    forget: vi.fn(() => Promise.resolve()),
+    look: vi.fn(() => Promise.resolve()),
+  }
 
   function Shell() {
     const [size, setSize] = useState<DisplaySize>(125)
@@ -150,6 +174,7 @@ function setup({
             }}
             agentKey={agentKey && { status: NO_KEY, busy: false, note: null, ...agentKey, ...key }}
             accountKey={accountKey && { status: NO_ACCOUNT_KEY, busy: false, note: null, ...accountKey, ...own }}
+            watchedFolder={watchedFolder && { status: NOT_WATCHING, busy: false, note: null, ...watchedFolder, ...watched }}
             canClear={canClear}
             onClear={onClear}
             account={account}
@@ -177,7 +202,7 @@ function setup({
 
   render(<Shell />)
   const toggle = screen.getByTestId('settings-toggle')
-  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange, key, own }
+  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange, key, own, watched }
 }
 
 describe('SettingsMenu', () => {
@@ -406,6 +431,14 @@ describe('SettingsMenu', () => {
           },
         },
       },
+      // The watched folder's rows in each state the desktop app's folder can be in.
+      { initiallyOpen: true, watchedFolder: { status: null } },
+      { initiallyOpen: true, watchedFolder: { status: NOT_WATCHING } },
+      { initiallyOpen: true, watchedFolder: { status: RECORDINGS, busy: true } },
+      { initiallyOpen: true, watchedFolder: { status: { ...RECORDINGS, files: [], more: 0 } } },
+      { initiallyOpen: true, watchedFolder: { status: { ...RECORDINGS, more: 12 } } },
+      { initiallyOpen: true, watchedFolder: { status: { ...RECORDINGS, files: [], error: SHUT_OUT } } },
+      { initiallyOpen: true, watchedFolder: { status: NOT_WATCHING, note: 'The app did not answer. Try again.' } },
     ]) {
       setup(state)
       expect(screen.queryByTestId('settings-panel') !== null, JSON.stringify(state)).toBe(state.initiallyOpen === true)
@@ -417,6 +450,9 @@ describe('SettingsMenu', () => {
       }
       if ('agentKey' in state) {
         expect(screen.getByTestId('agent-key-status').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
+      }
+      if ('watchedFolder' in state) {
+        expect(screen.getByTestId('watched-folder-status').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
       }
       cleanup()
     }
@@ -489,6 +525,78 @@ describe('SettingsMenu, the Mac app', () => {
     // No app to download on this site, and the static build, which has no site behind it.
     expect(macAppDownload(null, false)).toBeNull()
     expect(macAppDownload(undefined, false)).toBeNull()
+  })
+})
+
+describe('SettingsMenu, the watched folder', () => {
+  it('has no rows for it in a browser, which watches nothing', () => {
+    setup({ initiallyOpen: true })
+    expect(screen.queryByTestId('watched-folder-status')).toBeNull()
+    expect(screen.queryByTestId('watched-folder-choose')).toBeNull()
+    expect(screen.queryByTestId('watched-folder-stop')).toBeNull()
+  })
+
+  it('says that nothing is watched, and offers to choose a folder and nothing else', () => {
+    const { watched } = setup({ initiallyOpen: true, watchedFolder: { status: NOT_WATCHING } })
+    const line = screen.getByTestId('watched-folder-status')
+    expect(line.textContent).toBe('No folder is watched.')
+    expect(line.getAttribute('data-watching')).toBe('false')
+    expect(screen.queryByTestId('watched-folder-stop')).toBeNull()
+
+    const choose = screen.getByTestId('watched-folder-choose')
+    expect(choose.textContent).toBe('Choose folder…')
+    fireEvent.click(choose)
+    expect(watched.choose).toHaveBeenCalledTimes(1)
+    // The panel stays, so what was picked is read where it was asked for.
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+  })
+
+  it('waits for the app before it offers anything', () => {
+    setup({ initiallyOpen: true, watchedFolder: { status: null } })
+    expect(screen.getByTestId('watched-folder-status').textContent).toBe('Asking the app…')
+    expect((screen.getByTestId('watched-folder-choose') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('names the folder watched and how much it holds, with its place on the line', () => {
+    const { watched } = setup({ initiallyOpen: true, watchedFolder: { status: RECORDINGS } })
+    const line = screen.getByTestId('watched-folder-status')
+    expect(line.textContent).toBe('Watching Recordings · 2 audio files')
+    expect(line.getAttribute('data-watching')).toBe('true')
+    expect(line.getAttribute('title')).toBe('/Users/someone/Recordings')
+    expect(line.className).not.toContain('text-al-danger')
+    expect(screen.getByTestId('watched-folder-choose').textContent).toBe('Choose another folder…')
+
+    fireEvent.click(screen.getByTestId('watched-folder-stop'))
+    expect(watched.forget).toHaveBeenCalledTimes(1)
+    expect(watched.choose).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+  })
+
+  it('says why a folder cannot be read, in the words the app gives, and keeps both ways out', () => {
+    setup({ initiallyOpen: true, watchedFolder: { status: { ...RECORDINGS, files: [], error: SHUT_OUT } } })
+    const line = screen.getByTestId('watched-folder-status')
+    expect(line.textContent).toBe(SHUT_OUT)
+    expect(line.className).toContain('text-al-danger')
+    expect(line.getAttribute('data-lm-info')).toContain('The app keeps trying')
+    expect((screen.getByTestId('watched-folder-choose') as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByTestId('watched-folder-stop') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('takes no second press while the folder panel is up', () => {
+    const { watched } = setup({ initiallyOpen: true, watchedFolder: { status: RECORDINGS, busy: true } })
+    for (const id of ['watched-folder-choose', 'watched-folder-stop']) {
+      expect((screen.getByTestId(id) as HTMLButtonElement).disabled, id).toBe(true)
+      fireEvent.click(screen.getByTestId(id))
+    }
+    expect(watched.choose).not.toHaveBeenCalled()
+    expect(watched.forget).not.toHaveBeenCalled()
+  })
+
+  it('says when the app did not answer, in place of the line', () => {
+    setup({ initiallyOpen: true, watchedFolder: { status: RECORDINGS, note: 'The app did not answer. Try again.' } })
+    const line = screen.getByTestId('watched-folder-status')
+    expect(line.textContent).toBe('The app did not answer. Try again.')
+    expect(line.className).toContain('text-al-danger')
   })
 })
 

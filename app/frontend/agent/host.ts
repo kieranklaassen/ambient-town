@@ -55,6 +55,7 @@ import type { SampleItem } from '@/pages/live/sample-library'
 import type { SavedSummary, SessionLink } from '@/pages/live/saved-sessions'
 import type { RecentFile } from '@/pages/live/session-files'
 import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
+import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
 import type { DisplaySize } from '@/pages/live/display-size'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
@@ -348,7 +349,14 @@ export interface AgentPageState {
   exportFadeInSec: number
   /** Every sound the browser lists, across its tabs. */
   sounds: readonly SoundEntry[]
+  /** The folder opened under Local by hand, by its name; null while none is. */
   localFolderName: string | null
+  /**
+   * The folder the desktop app watches, whose audio files are among the local
+   * sounds by themselves: which it is, what it lists and what stands in the
+   * way. `asking` until the app has answered; null anywhere but the desktop app.
+   */
+  watchedFolder: WatchedFolderStatus | 'asking' | null
   /** Kind, tempo and length of the samples decoded so far. */
   sampleInfo: ReadonlyMap<number, SampleInfo>
   /** Why each sound that could not be read has no audio, as its row in the browser says. */
@@ -553,8 +561,12 @@ export interface AgentHost {
   removeMadeSound(sampleId: number): void
   playSample(sample: SampleItem): Promise<void>
   stopSample(): void
-  /** Forgets the files of the local folder. */
+  /** Forgets the files of the folder opened under Local by hand. The watched folder's stay. */
   clearLocalSamples(): void
+  /** Has the desktop app read the folder it watches again. Resolves once it has; nothing happens outside the desktop app. */
+  lookAtWatchedFolder(): Promise<void>
+  /** Has the desktop app stop watching its folder. Nothing in the folder is touched; nothing happens outside the desktop app. */
+  stopWatchingFolder(): Promise<void>
   /** Sends audio to the server's library; rejects in the static build. */
   uploadSample(name: string, wav: ArrayBuffer): Promise<void>
   deleteLibrarySample(sampleId: number): Promise<void>

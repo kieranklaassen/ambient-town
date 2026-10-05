@@ -28,6 +28,16 @@ describe('fetching a sound’s bytes', () => {
     await expect(fetchBytes('blob:pad.aif')).rejects.toThrow('moved or deleted')
   })
 
+  it('calls a file of the watched folder unreadable the same way: the shell answers 404 once it has gone', async () => {
+    const watched = `/watched-folder/${'a'.repeat(32)}?v=1000-4000`
+    answering(async () => new Response(new Uint8Array([4, 5])))
+    expect(new Uint8Array(await fetchBytes(watched))).toEqual(new Uint8Array([4, 5]))
+    answering(refused(404))
+    await expect(fetchBytes(watched)).rejects.toBeInstanceOf(UnreadableAudio)
+    answering(offline)
+    await expect(fetchBytes(watched)).rejects.toThrow('moved or deleted')
+  })
+
   it('says nothing of the file when the network or the server fails: it may be back in a moment', async () => {
     const library = '/rails/active_storage/blobs/ferry.mp3'
     answering(offline)

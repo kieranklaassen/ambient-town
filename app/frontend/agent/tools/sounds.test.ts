@@ -85,6 +85,17 @@ function withLocalFiles(host: TestHost, ...names: string[]): SoundEntry[] {
   return files
 }
 
+/** The same for the files of the folder the desktop app watches, which come to the page under addresses of the app's own. */
+function withWatchedFiles(host: TestHost, ...names: string[]): SoundEntry[] {
+  const files = names.map((name, index): SoundEntry => ({ id: -(index + 101), name, url: `/watched-folder/key${index}?v=1-2`, source: 'local' }))
+  const state = host.state
+  host.state = () => {
+    const now = state()
+    return { ...now, sounds: [...now.sounds, ...files] }
+  }
+  return files
+}
+
 function ids(result: Row): number[] {
   return result.sounds.map((sound: Row) => sound.soundId)
 }
@@ -574,6 +585,14 @@ describe('clear_local_sounds', () => {
     expect(host.log).toEqual(['clear local'])
   })
 
+  it('leaves the watched folder’s files, which are not the opened folder’s', async () => {
+    const host = createTestHost()
+    withLocalFiles(host, 'a.wav')
+    withWatchedFiles(host, 'Kitchen hum.m4a', 'Rain on the roof.m4a')
+    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 1 })
+    expect(host.log).toEqual(['clear local'])
+  })
+
   it('with no folder open clears nothing', async () => {
     const host = createTestHost({ library: [FERRY] })
     expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 0 })
@@ -587,5 +606,64 @@ describe('clear_local_sounds', () => {
     await call(host, 'clear_local_sounds')
     expect(host.arrangement.snapshot.strokes).toHaveLength(1)
     expect(host.arrangement.snapshot.strokes[0].sampleId).toBe(file.id)
+  })
+})
+
+describe('set_watched_folder', () => {
+  const RECORDINGS = { name: 'Recordings', path: '/Users/someone/Library/Recordings' }
+  const file = (name: string, index: number) => ({ key: `key${index}`, name, former: [], size: 4000, modified: 1000 + index })
+  const WATCHING = { folder: RECORDINGS, files: ['Kitchen hum.m4a', 'Rain on the roof.m4a'].map(file), error: null, more: 0 }
+
+  it('says in a browser that only the desktop app watches a folder, and changes nothing there', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_watched_folder')).toEqual({
+      desktop: false,
+      note: 'Only the desktop app watches a folder. In a browser the person opens one under Local, with Open folder, each visit.',
+    })
+    expect(await refusal(host, 'set_watched_folder', { watching: false })).toContain('Only the desktop app watches a folder')
+    expect(await refusal(host, 'set_watched_folder', { lookAgain: true })).toContain('Nothing was changed')
+    expect(host.log).toEqual([])
+  })
+
+  it('reports the folder, how many files it lists and what stands in the way', async () => {
+    const host = createTestHost()
+    host.page.watchedFolder = 'asking'
+    expect(await call(host, 'set_watched_folder')).toEqual({ desktop: true, asking: true })
+    host.page.watchedFolder = WATCHING
+    expect(await call(host, 'set_watched_folder')).toEqual({ desktop: true, watching: true, folder: RECORDINGS, files: 2 })
+    host.page.watchedFolder = { folder: RECORDINGS, files: [], error: 'The Mac does not let the app read this folder.', more: 0 }
+    expect(await call(host, 'set_watched_folder')).toEqual({
+      desktop: true,
+      watching: true,
+      folder: RECORDINGS,
+      files: 0,
+      error: 'The Mac does not let the app read this folder.',
+    })
+    host.page.watchedFolder = { ...WATCHING, more: 12 }
+    expect((await call(host, 'set_watched_folder')).more).toBe(12)
+    expect(host.log).toEqual([])
+  })
+
+  it('leaves picking a folder to the person', async () => {
+    const host = createTestHost()
+    host.page.watchedFolder = { folder: null, files: [], error: null, more: 0 }
+    const none = await call(host, 'set_watched_folder')
+    expect(none).toMatchObject({ desktop: true, watching: false })
+    expect(none.note).toContain('Choose folder')
+    expect(await refusal(host, 'set_watched_folder', { watching: true })).toContain('picking one is the person\'s to do')
+    expect(host.log).toEqual([])
+    // With a folder watched there is nothing to switch on: it is, and stays, that folder.
+    host.page.watchedFolder = WATCHING
+    expect(await call(host, 'set_watched_folder', { watching: true })).toMatchObject({ watching: true, files: 2 })
+    expect(host.log).toEqual([])
+  })
+
+  it('reads the folder again, and stops watching it', async () => {
+    const host = createTestHost()
+    host.page.watchedFolder = WATCHING
+    expect(await call(host, 'set_watched_folder', { lookAgain: true })).toMatchObject({ watching: true, files: 2 })
+    expect(host.log).toEqual(['look at watched folder'])
+    expect(await call(host, 'set_watched_folder', { watching: false })).toMatchObject({ desktop: true, watching: false })
+    expect(host.log).toEqual(['look at watched folder', 'stop watching'])
   })
 })

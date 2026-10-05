@@ -1,0 +1,573 @@
+// A folder the app keeps an eye on: the person picks it once, in the system's
+// own folder panel, and from then on its audio files are among the page's
+// Local sounds by themselves, on the next launch too, and a file that turns
+// up in it is listed a moment later. Made for the folder the Mac's Voice
+// Memos records into, and it is any folder: a field recorder's card, a folder
+// another program bounces into.
+//
+// The page never names a place. It is told what the folder is called and what
+// is in it, each file under a key, and asks for a file's bytes by that key
+// (`file`); the shell reads them where they are. Nothing here writes into the
+// folder, moves a file or deletes one, and nothing leaves the machine: a
+// recording is sent somewhere only as any Local sound is, once it is on the
+// field and the session is saved.
+//
+// A recording goes by its title where its file carries one (an M4A does, in
+// its tags: `titleOf` below), since a recorder's own file names are dates.
+// A piece knows a Local sound by its name, so the names a file has gone by
+// are kept: a recording renamed where it was made keeps its strokes.
+//
+// Nothing here knows Electron: the folder panel is handed in, so the same
+// class runs in a test with answers of the test's own.
+
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, watch as watchFolder, writeFileSync } from 'node:fs'
+import { open, readdir, stat } from 'node:fs/promises'
+import { basename, dirname, extname, join, resolve } from 'node:path'
+
+/** Where the folder and the names its files have gone by are kept, in the app's own folder. */
+export const WATCHED_FILE = 'watched-folder.json'
+/** Where the page asks for a file of the folder, under the app's own address: the key follows. */
+export const WATCHED_ROUTE = '/watched-folder/'
+
+/**
+ * What a file's name ends in when it is audio the page takes in. The page's
+ * own table is `app/frontend/audio/audio-file.ts`; a test holds the two equal.
+ */
+export const AUDIO_EXTENSIONS = [
+  'wav',
+  'wave',
+  'mp3',
+  'm4a',
+  'aac',
+  'flac',
+  'ogg',
+  'oga',
+  'opus',
+  'aif',
+  'aiff',
+  'aifc',
+  'caf',
+  'weba',
+]
+
+/** How many files are listed; a folder with more says how many were left out. */
+export const MAX_FILES = 2000
+/** How far under the folder a file is looked for. */
+const MAX_DEPTH = 6
+/** How many names a file is remembered to have gone by. */
+const NAMES_KEPT = 6
+/** How long a title may be. */
+const TITLE_LENGTH = 120
+
+/** A file is listed once it has been left alone this long: one still being recorded into is not audio yet. */
+const SETTLE_MS = 2000
+/** How long after the system says something changed the folder is read: a recorder writes in bursts. */
+const QUIET_MS = 400
+/** And it is read this often whatever the system says: not every disk tells of its changes. */
+const POLL_MS = 10_000
+
+const extensionOf = (name) => extname(name).slice(1).toLowerCase()
+const isAudioName = (name) => AUDIO_EXTENSIONS.includes(extensionOf(name))
+/** Names in the order a person reads them: `Memo 2` before `Memo 10`. */
+const byName = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+
+/** The key the page asks for a file by: it says nothing of where the file is. */
+const keyOf = (relative) => createHash('sha256').update(relative).digest('hex').slice(0, 32)
+
+// The title in a file --------------------------------------------------------------
+
+const TITLE_ATOM = '©nam'
+/** How much of a file's tags is read: a title sits in the first few hundred bytes of them. */
+const TAGS_LIMIT = 1 << 20
+
+/** The atoms between `start` and `end` of `bytes`: each with its type and where its body lies. */
+function atomsIn(bytes, start = 0, end = bytes.length) {
+  const atoms = []
+  let at = start
+  while (at + 8 <= end) {
+    let size = bytes.readUInt32BE(at)
+    let header = 8
+    if (size === 1) {
+      if (at + 16 > end) break
+      size = Number(bytes.readBigUInt64BE(at + 8))
+      header = 16
+    } else if (size === 0) {
+      size = end - at
+    }
+    if (size < header || at + size > end) break
+    atoms.push({ type: bytes.latin1Slice(at + 4, at + 8), start: at + header, end: at + size })
+    at += size
+  }
+  return atoms
+}
+
+/** The text in a tag's `data` atom, when it holds text. */
+function dataText(bytes, tag) {
+  const data = atomsIn(bytes, tag.start, tag.end).find((atom) => atom.type === 'data')
+  if (!data || data.end - data.start < 8) return null
+  // A kind of value, then a locale, then the value: 1 is UTF-8 and 2 UTF-16.
+  const kind = bytes.readUInt32BE(data.start) & 0xffffff
+  const text = bytes.subarray(data.start + 8, data.end)
+  if (kind === 1) return text.toString('utf8')
+  if (kind === 2) return Buffer.from(text).swap16().toString('utf16le')
+  return null
+}
+
+/** A `meta` atom's children. It has four bytes of version before them in an MP4 and none in a QuickTime file. */
+function metaAtoms(bytes, meta) {
+  const bare = bytes.latin1Slice(meta.start + 4, meta.start + 8) === 'hdlr'
+  return atomsIn(bytes, meta.start + (bare ? 0 : 4), meta.end)
+}
+
+/** The title among a `meta` atom's tags: under `©nam`, or under the key `com.apple.quicktime.title`. */
+function titleInMeta(bytes, meta) {
+  const atoms = metaAtoms(bytes, meta)
+  const list = atoms.find((atom) => atom.type === 'ilst')
+  if (!list) return null
+  const tags = atomsIn(bytes, list.start, list.end)
+  const named = tags.find((tag) => tag.type === TITLE_ATOM)
+  if (named) return dataText(bytes, named)
+  // QuickTime's own tags: the list numbers its entries, and `keys` says what each number is.
+  const keys = atoms.find((atom) => atom.type === 'keys')
+  if (!keys || keys.end - keys.start < 8) return null
+  const count = bytes.readUInt32BE(keys.start + 4)
+  let at = keys.start + 8
+  for (let index = 1; index <= count && at + 8 <= keys.end; index += 1) {
+    const size = bytes.readUInt32BE(at)
+    if (size < 8 || at + size > keys.end) break
+    if (bytes.latin1Slice(at + 8, at + size) === 'com.apple.quicktime.title') {
+      const tag = tags.find((entry) => bytes.readUInt32BE(entry.start - 4) === index)
+      return tag ? dataText(bytes, tag) : null
+    }
+    at += size
+  }
+  return null
+}
+
+/** The title in a `moov` atom's `udta` or `meta`, read into `bytes`; null when there is none. */
+function titleInTags(bytes, type) {
+  const whole = { start: 0, end: bytes.length }
+  if (type === 'meta') return titleInMeta(bytes, whole)
+  for (const atom of atomsIn(bytes)) {
+    if (atom.type === 'meta') {
+      const title = titleInMeta(bytes, atom)
+      if (title) return title
+    }
+    // QuickTime's older way: the text itself, behind its length and its language.
+    if (atom.type === TITLE_ATOM && atom.end - atom.start > 4 && !atomsIn(bytes, atom.start, atom.end).length) {
+      const length = bytes.readUInt16BE(atom.start)
+      return bytes.subarray(atom.start + 4, Math.min(atom.end, atom.start + 4 + length)).toString('utf8')
+    }
+  }
+  return null
+}
+
+/** A title as a name can carry it: one line, nothing a path is cut at, not endless. */
+function tidyTitle(title) {
+  const tidy = String(title ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[\\/]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, TITLE_LENGTH)
+    .trim()
+  return tidy === '' ? null : tidy
+}
+
+/**
+ * The title an MP4 or QuickTime file carries in its tags, as an M4A does;
+ * null for a file with none, one that is not such a file, or one that cannot
+ * be read. Only the tags are read, a few small reads however long the file.
+ */
+export async function titleOf(path) {
+  let file
+  try {
+    file = await open(path, 'r')
+    const { size } = await file.stat()
+    const head = Buffer.alloc(16)
+    /** The atoms from `start` to `end` of the file, by their headers alone. */
+    const atoms = async function* (start, end) {
+      let at = start
+      // A file is a handful of atoms; one that seems to be thousands is not what it claims.
+      for (let seen = 0; seen < 256 && at + 8 <= end; seen += 1) {
+        const { bytesRead } = await file.read(head, 0, 16, at)
+        if (bytesRead < 8) return
+        let length = head.readUInt32BE(0)
+        let header = 8
+        if (length === 1) {
+          if (bytesRead < 16) return
+          length = Number(head.readBigUInt64BE(8))
+          header = 16
+        } else if (length === 0) {
+          length = end - at
+        }
+        if (length < header || at + length > end) return
+        yield { type: head.latin1Slice(4, 8), start: at + header, end: at + length }
+        at += length
+      }
+    }
+    for await (const top of atoms(0, size)) {
+      if (top.type !== 'moov') continue
+      for await (const atom of atoms(top.start, top.end)) {
+        if (atom.type !== 'udta' && atom.type !== 'meta') continue
+        const length = atom.end - atom.start
+        if (length <= 0 || length > TAGS_LIMIT) continue
+        const bytes = Buffer.alloc(length)
+        const { bytesRead } = await file.read(bytes, 0, length, atom.start)
+        if (bytesRead < length) continue
+        const title = tidyTitle(titleInTags(bytes, atom.type))
+        if (title) return title
+      }
+      return null
+    }
+    return null
+  } catch {
+    // Not there any more, not ours to read, or not what its name says: it goes by its file name.
+    return null
+  } finally {
+    await file?.close().catch(() => {})
+  }
+}
+
+// The folder -----------------------------------------------------------------------
+
+/** Why the folder could not be read, in words for the person. */
+function whyUnread(error, platform) {
+  switch (error?.code) {
+    case 'ENOENT':
+    case 'ENOTDIR':
+      return 'The folder is not there now. Its recordings are listed again when it is back.'
+    case 'EPERM':
+    case 'EACCES':
+      return platform === 'darwin'
+        ? 'The Mac does not let the app read this folder. Allow the app under System Settings, Privacy & Security, Full Disk Access, then open the app again.'
+        : 'The system does not let the app read this folder.'
+    default:
+      return `The folder could not be read: ${error instanceof Error ? error.message : String(error)}.`
+  }
+}
+
+export class WatchedFolder {
+  /** One look at a time: the one under way, and the one waiting its turn, which sees whatever is asked for meanwhile. */
+  #running = Promise.resolve()
+  #next = null
+  #watcher = null
+  #poll = null
+  #soon = null
+  /** What the page was last told, as one string: it is told again only of something else. */
+  #told = ''
+  /** The files listed, by the key the page asks for each by. */
+  #listed = new Map()
+  /** The title read from each file, kept while the file stays as it was. */
+  #titles = new Map()
+
+  /**
+   * @param {object} options
+   * @param {string} options.dir  The app's own folder: which folder is watched is kept there.
+   * @param {() => string} options.home  Where the folder panel starts when nothing better is known.
+   * @param {() => string[]} [options.suggestions]  Folders the panel starts in when one of them is there, the likeliest first.
+   * @param {{ pick(defaultPath: string): Promise<string | null> }} options.dialogs
+   *   The system's folder panel: it answers with the folder picked, or null when the person closes it.
+   * @param {(status: object) => void} [options.onChange]  What the page is told changed.
+   * @param {object} [options.fs]  `readdir` and `stat`, for a test to stand in for.
+   * @param {typeof watchFolder} [options.watch]  The system's word that something changed in a folder.
+   */
+  constructor({
+    dir,
+    home,
+    suggestions = () => [],
+    dialogs,
+    onChange = () => {},
+    fs = { readdir, stat },
+    watch = watchFolder,
+    now = Date.now,
+    platform = process.platform,
+    settleMs = SETTLE_MS,
+    quietMs = QUIET_MS,
+    pollMs = POLL_MS,
+  }) {
+    this.keptIn = join(dir, WATCHED_FILE)
+    this.home = home
+    this.suggestions = suggestions
+    this.dialogs = dialogs
+    this.onChange = onChange
+    this.fs = fs
+    this.watch = watch
+    this.now = now
+    this.platform = platform
+    this.settleMs = settleMs
+    this.quietMs = quietMs
+    this.pollMs = pollMs
+    const kept = this.#read()
+    /** The folder watched, as the place it is; null while none is. */
+    this.folder = kept.folder
+    /** The names each file has gone by, by where it is under the folder, the one it goes by now first. */
+    this.names = kept.names
+    this.files = []
+    this.error = null
+    /** How many audio files were left out because the folder has more than are listed. */
+    this.more = 0
+  }
+
+  #read() {
+    try {
+      const kept = JSON.parse(readFileSync(this.keptIn, 'utf8'))
+      const names = {}
+      if (kept?.names && typeof kept.names === 'object') {
+        for (const [relative, gone] of Object.entries(kept.names)) {
+          if (Array.isArray(gone)) names[relative] = gone.filter((name) => typeof name === 'string').slice(0, NAMES_KEPT)
+        }
+      }
+      return { folder: typeof kept?.folder === 'string' && kept.folder !== '' ? resolve(kept.folder) : null, names }
+    } catch {
+      // Nothing kept yet, or a file that cannot be read: no folder is watched.
+      return { folder: null, names: {} }
+    }
+  }
+
+  #keep() {
+    try {
+      mkdirSync(dirname(this.keptIn), { recursive: true })
+      // The names of somebody's recordings: for them alone to read, as the sign-in beside it is.
+      writeFileSync(this.keptIn, `${JSON.stringify({ folder: this.folder, names: this.names }, null, 2)}\n`, { mode: 0o600 })
+    } catch {
+      // Not written down: the folder is watched until the app closes.
+    }
+  }
+
+  /** What the page may know: the folder, its audio files, and what stands in the way. */
+  status() {
+    return {
+      folder: this.folder === null ? null : { name: basename(this.folder) || this.folder, path: this.folder },
+      files: this.files,
+      error: this.error,
+      more: this.more,
+    }
+  }
+
+  /** The place of the file the page asks for by `key`; null for anything that is not listed now. */
+  file(key) {
+    return this.#listed.get(key) ?? null
+  }
+
+  /** Begins watching the folder kept from an earlier launch. */
+  start() {
+    if (this.folder === null) return Promise.resolve()
+    this.#watch()
+    return this.look()
+  }
+
+  /** Where the folder panel starts: on the folder watched now, else on a likely one that is there, else at home. */
+  #start() {
+    if (this.folder !== null) return this.folder
+    return this.suggestions().find((folder) => existsSync(folder)) ?? this.home()
+  }
+
+  /**
+   * Shows the folder panel and watches what is picked, in place of the folder
+   * watched before. Answers as `status`, or null when the person closes the panel.
+   */
+  async choose() {
+    const picked = await this.dialogs.pick(this.#start())
+    if (!picked) return null
+    const folder = resolve(picked)
+    if (folder !== this.folder) {
+      this.#unwatch()
+      this.folder = folder
+      // The names were another folder's files'.
+      this.names = {}
+      this.#titles.clear()
+      this.#keep()
+      this.#watch()
+    }
+    await this.look()
+    return this.status()
+  }
+
+  /** Stops watching and lets the folder go. Nothing in the folder is touched. */
+  async forget() {
+    this.#unwatch()
+    this.folder = null
+    this.names = {}
+    this.#titles.clear()
+    this.#keep()
+    await this.look()
+    return this.status()
+  }
+
+  /** Reads the folder again, after whatever look is under way. */
+  look() {
+    if (this.#next) return this.#next
+    const run = () => {
+      this.#next = null
+      return this.#look()
+    }
+    this.#next = this.#running.then(run, run)
+    this.#running = this.#next
+    return this.#next
+  }
+
+  /** The app is closing. */
+  close() {
+    this.#unwatch()
+  }
+
+  #watch() {
+    this.#unwatch()
+    const folder = this.folder
+    if (folder === null) return
+    try {
+      this.#watcher = this.watch(folder, { recursive: true, persistent: false }, () => this.#lookIn(this.quietMs))
+      // A folder that went away, or a system that will not say: the reading every few seconds is left.
+      this.#watcher.on?.('error', () => this.#unhear())
+    } catch {
+      this.#watcher = null
+    }
+    this.#poll = setInterval(() => void this.look(), this.pollMs)
+    this.#poll.unref?.()
+  }
+
+  #unhear() {
+    try {
+      this.#watcher?.close()
+    } catch {
+      // Already gone.
+    }
+    this.#watcher = null
+  }
+
+  #unwatch() {
+    this.#unhear()
+    clearInterval(this.#poll)
+    clearTimeout(this.#soon)
+    this.#poll = null
+    this.#soon = null
+  }
+
+  #lookIn(ms) {
+    clearTimeout(this.#soon)
+    this.#soon = setTimeout(() => void this.look(), ms)
+    this.#soon.unref?.()
+  }
+
+  /** The audio files under `folder`, those of its folders included, and how many were more than are listed. */
+  async #walk(folder) {
+    const found = []
+    let more = 0
+    const into = async (dir, prefix, depth) => {
+      const entries = await this.fs.readdir(dir, { withFileTypes: true })
+      entries.sort((a, b) => byName.compare(a.name, b.name))
+      for (const entry of entries) {
+        // What the system hides is not a recording: `._Memo.m4a` beside `Memo.m4a` on a drive that is not a Mac's.
+        if (entry.name.startsWith('.')) continue
+        const path = join(dir, entry.name)
+        const relative = prefix ? `${prefix}/${entry.name}` : entry.name
+        if (entry.isDirectory()) {
+          // A folder under it that cannot be read is passed over; the folder itself not being readable is said.
+          if (depth < MAX_DEPTH) await into(path, relative, depth + 1).catch(() => {})
+          continue
+        }
+        if (!entry.isFile() || !isAudioName(entry.name)) continue
+        if (found.length >= MAX_FILES) {
+          more += 1
+          continue
+        }
+        const info = await this.fs.stat(path).catch(() => null)
+        if (info) found.push({ relative, path, size: info.size, modified: Math.round(info.mtimeMs) })
+      }
+    }
+    await into(folder, '', 0)
+    return { found, more }
+  }
+
+  /** A file's title, read once for as long as the file stays as it is. */
+  async #title(file) {
+    if (extensionOf(file.relative) !== 'm4a') return null
+    const held = this.#titles.get(file.relative)
+    if (held && held.size === file.size && held.modified === file.modified) return held.title
+    const title = await titleOf(file.path)
+    this.#titles.set(file.relative, { size: file.size, modified: file.modified, title })
+    return title
+  }
+
+  async #look() {
+    const folder = this.folder
+    let found = []
+    let more = 0
+    let error = null
+    if (folder !== null) {
+      try {
+        ;({ found, more } = await this.#walk(folder))
+      } catch (failure) {
+        error = whyUnread(failure, this.platform)
+      }
+    }
+    // Another folder was picked, or this one let go, while it was read.
+    if (folder !== this.folder) return
+
+    // A file written a moment ago may still be written: it is listed once it has been left alone.
+    const now = this.now()
+    let soonest = Infinity
+    const still = found.filter((file) => {
+      const age = now - file.modified
+      if (age < 0 || age >= this.settleMs) return true
+      soonest = Math.min(soonest, this.settleMs - age)
+      return false
+    })
+    if (soonest < Infinity && this.#poll !== null) this.#lookIn(soonest + 50)
+
+    const taken = new Set()
+    const listed = new Map()
+    const files = []
+    let renamed = false
+    for (const file of still) {
+      const title = await this.#title(file)
+      const slash = file.relative.lastIndexOf('/')
+      const under = file.relative.slice(0, slash + 1)
+      const fileName = file.relative.slice(slash + 1)
+      const extension = extname(fileName)
+      // Under its title where it has one, and with the file's own name beside it when another recording has that title.
+      let name = title ? `${under}${title}${extension}` : file.relative
+      if (taken.has(name)) name = `${under}${title} (${basename(fileName, extension)})${extension}`
+      if (taken.has(name)) name = file.relative
+      taken.add(name)
+
+      const gone = this.names[file.relative] ?? []
+      if (gone[0] !== name) {
+        this.names[file.relative] = [name, ...gone.filter((other) => other !== name)].slice(0, NAMES_KEPT)
+        renamed = true
+      }
+      const key = keyOf(file.relative)
+      listed.set(key, file.path)
+      files.push({
+        key,
+        name,
+        former: this.names[file.relative].slice(1),
+        size: file.size,
+        modified: file.modified,
+      })
+    }
+    // What is known of a file that has gone goes with it, unless the folder itself could not be read just now.
+    if (error === null) {
+      const there = new Set(found.map((file) => file.relative))
+      for (const relative of [...this.#titles.keys()]) if (!there.has(relative)) this.#titles.delete(relative)
+      for (const relative of Object.keys(this.names)) {
+        if (there.has(relative)) continue
+        delete this.names[relative]
+        renamed = true
+      }
+    }
+    if (renamed) this.#keep()
+
+    this.#listed = listed
+    this.files = files
+    this.error = error
+    this.more = more
+    const status = this.status()
+    const told = JSON.stringify(status)
+    if (told === this.#told) return
+    this.#told = told
+    this.onChange(status)
+  }
+}

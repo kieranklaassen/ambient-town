@@ -13,6 +13,7 @@ import { RestRow, useDrawAhead, useDrawnRows } from './staged-rows'
 import { usePickPrefs } from './use-pick-prefs'
 import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
 import { warmTarget } from './warm-intent'
+import { watchedFolderInfo, watchedFolderLine, type WatchedFolderStatus } from './watched-folder'
 import type { SoundKind } from '@kieranklaassen/live-mix'
 import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
 import { SOUND_KIND_LABELS, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
@@ -205,8 +206,12 @@ interface SampleBrowserProps extends PreviewModeProps {
   presets?: ReactNode
   chains?: ReactNode
   effects?: ReactNode
+  /** The Local sounds: those of the watched folder first, then those of the folder opened here. */
   localSamples: SampleItem[]
+  /** The folder opened here, by its name; null while none is. */
   localFolderName: string | null
+  /** What the desktop app says of the folder it watches; left out in a browser, null until the app has answered. */
+  watchedFolder?: WatchedFolderStatus | null
   enabled: boolean
   playingSampleId: number | null
   /** The sample asked for and still being read or rendered: its play cell shows stop before it sounds. */
@@ -295,7 +300,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -610,7 +615,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           <button type="button" role="tab" aria-selected={tab === 'made'} onClick={() => setTab('made')} className={tabClass(tab === 'made')} data-testid="browser-tab-made" {...infoProps('Made', TAB_INFO.made)}>Made</button>
         )}
         <button type="button" role="tab" aria-selected={tab === 'library'} onClick={() => setTab('library')} className={tabClass(tab === 'library')} data-testid="browser-tab-library" {...infoProps('Library', TAB_INFO.library)}>Library</button>
-        <button type="button" role="tab" aria-selected={tab === 'local'} onClick={() => setTab('local')} className={`${tabClass(tab === 'local')} ${takes ? '' : 'border-r-0'}`} data-testid="browser-tab-local" {...infoProps('Local', TAB_INFO.local)}>Local</button>
+        <button type="button" role="tab" aria-selected={tab === 'local'} onClick={() => setTab('local')} className={`${tabClass(tab === 'local')} ${takes ? '' : 'border-r-0'}`} data-testid="browser-tab-local" {...infoProps('Local', infoText(TAB_INFO.local, watchedFolder !== undefined && 'A folder watched from Settings is listed here by itself.'))}>Local</button>
         {takes && (
           <button type="button" role="tab" aria-selected={tab === 'takes'} onClick={() => setTab('takes')} className={`${tabClass(tab === 'takes')} border-r-0`} data-testid="browser-tab-takes" title="What you recorded from the live input" {...infoProps('Takes', `${TAB_INFO.takes}${takes.length > 0 ? ' The number counts them.' : ''}`)}>Takes{takes.length > 0 ? ` ${takes.length}` : ''}</button>
         )}
@@ -660,11 +665,14 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
             </button>
             <span className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-muted" {...infoProps('Folder', localFolderName ? 'Name of the folder whose audio files are listed below.' : 'No folder is open. Its name shows here once one is.')}>{localFolderName ?? ''}</span>
             {localFolderName && (
-              <button type="button" onClick={clearLocal} className="al-cell w-10 border-l border-r-0" data-testid="clear-local-folder" {...infoProps('Clear', 'Closes the folder and empties this list. Strokes painted with its files stay on the field and fall silent until the folder is opened again.')}>Clear</button>
+              <button type="button" onClick={clearLocal} className="al-cell w-10 border-l border-r-0" data-testid="clear-local-folder" {...infoProps('Clear', infoText(watchedFolder?.folder ? 'Closes the folder opened here and takes its files off this list. The watched folder’s stay: Settings has Stop watching.' : 'Closes the folder and empties this list.', 'Strokes painted with its files stay on the field and fall silent until the folder is opened again.'))}>Clear</button>
             )}
           </div>
           <input ref={localFileInput} type="file" accept="audio/*" multiple className="hidden" data-testid="local-file-input" {...infoProps('Open files', 'The file picker of this computer, which the button above opens.')} {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => { onLocalFilesSelected(e.target.files); e.target.value = '' }} />
           {localError && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{localError}</p>}
+          {watchedFolder?.folder && (
+            <p className={`border-t border-al-line px-1.5 text-[10px] leading-5 ${watchedFolder.error ? 'text-al-danger' : 'truncate text-al-muted'}`} role="status" title={watchedFolder.folder.path} data-testid="watched-folder-line" {...infoProps('Watched folder', infoText(watchedFolderInfo(watchedFolder), 'Settings has the folder and Stop watching.'))}>{watchedFolderLine(watchedFolder)}</p>
+          )}
         </div>
       )}
       <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of. Folded groups open while something is typed." onInto={intoList} previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
