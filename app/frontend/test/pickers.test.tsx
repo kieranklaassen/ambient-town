@@ -2130,6 +2130,41 @@ describe('The instrument and preset picker', () => {
     expect(onPick).toHaveBeenCalledWith('bell')
   })
 
+  it('loads nothing on return when a chip pressed after a search that found a preset leaves the search with nothing', async () => {
+    const { live } = await withInstruments()
+    const onPick = vi.fn()
+    render(<Keys live={live} onPick={onPick} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    fireEvent.click(screen.getByTestId('instrument-star-bell'))
+    // Found among Bell's presets: the cursor is on the preset, at the right.
+    type(soundSearch(), 'dark')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Dark onto Keys')
+    // Instruments has the search look at instruments' names alone, and none is called that.
+    fireEvent.click(screen.getByTestId('sound-filter-instruments'))
+    expect(screen.getByTestId('sound-search-count').textContent).toMatch(/^0 of /)
+    // The cursor is back on what plays, as when the same search is typed under the chip: not on Bell's first preset.
+    expect(screen.getByTestId('sound-action').textContent).toBe('Pad is on Keys')
+    expect(screen.getByTestId('instrument-pad').getAttribute('aria-selected')).toBe('true')
+    await press(soundSearch(), 'Enter')
+    expect(onPick).not.toHaveBeenCalled()
+    expect(live.instrumentId).toBe('pad')
+    // Starred lists Bell alone and no preset of it: the search that found Dark there finds nothing, and Bell is not loaded bare.
+    fireEvent.click(screen.getByTestId('sound-filter-instruments'))
+    type(soundSearch(), 'dar')
+    type(soundSearch(), 'dark')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Dark onto Keys')
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    expect(screen.getByTestId('sound-action').textContent).toBe('Nothing to load')
+    await press(soundSearch(), 'Enter')
+    expect(onPick).not.toHaveBeenCalled()
+    // A chip that leaves the search its answer leaves the cursor on it.
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    type(soundSearch(), 'dar')
+    type(soundSearch(), 'dark')
+    fireEvent.click(screen.getByTestId('sound-filter-presets'))
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Dark onto Keys')
+  })
+
   it('finds a preset in another instrument, and one return swaps the instrument and puts the preset on', async () => {
     const { live } = await withInstruments()
     const onPick = vi.fn()
