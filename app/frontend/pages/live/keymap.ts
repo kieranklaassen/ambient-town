@@ -7,12 +7,12 @@
  * (docs/shortcuts.md lists them side by side). Where Live has none (the
  * select and erase tools, the chord control, the sheet itself) the app keeps
  * a key of its own that Live leaves free. `?` shows and hides the info view,
- * as it does in Live, so the sheet sits on Mod+/. Three of Live's keys are moved:
+ * as it does in Live, so the sheet sits on Mod+/. Two of Live's keys are moved:
  * Mod+K finds things by name here (`palette.ts`), so Key Map is on Mod+Shift+K;
- * a bare M is the mixer, so the computer keyboard's switch, Live's M, is
- * on N beside it; and 0 sends the playhead to the start of the piece, so the
- * activator of what is selected, Live's 0, is on Shift+0. Live's own keys for
- * the mixer and the start, Mod+Alt+M and Home, do what M and 0 do.
+ * and a bare M is the mixer, so the computer keyboard's switch, Live's M, is
+ * on N beside it. Live's own key for the mixer, Mod+Alt+M, does what M does.
+ * 0 is Live's activator, the mute of what is selected, and the start of the
+ * piece is on Live's key for it, Home.
  *
  * Letters work as they do in Live: with the computer keyboard on (N), the
  * note keys A S D F G H J K L and W E T Y U O P play the instrument and Z/X
@@ -215,7 +215,7 @@ export interface ShortcutHelpSection {
 const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'transport.spaceStop': 'Space',
   'transport.continue': 'Shift+Space',
-  'transport.home': '0',
+  'transport.home': 'Home',
   'transport.record': 'F9',
   'marker.set': 'Shift+M',
   'marker.previous': ',',
@@ -252,7 +252,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'tool.drawMode': 'B',
   'tool.automationMode': 'A',
   'stroke.delete': 'Delete',
-  'stroke.mute': 'Shift+0',
+  'stroke.mute': '0',
   'stroke.reverse': 'R',
   'stroke.duplicate': 'Mod+D',
   'stroke.copy': 'Mod+C',
@@ -293,12 +293,10 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'Space', description: 'Play from where the playhead was put / stop and return to it' },
       { keys: 'Shift+Space', description: 'Continue play / pause at current playhead' },
       {
-        keys: '0',
+        keys: 'Home',
         description:
-          'Put the playhead at the start of the piece, on the top row or the number pad. Playing, it carries on from there',
-        own: true,
+          'Put the playhead at the start of the piece (Fn+← on a Mac laptop). Playing, it carries on from there',
       },
-      { keys: 'Home', description: 'The start, as 0 does: the key Live has for it (Fn+← on a Mac laptop)' },
       { keys: 'F9', description: 'Record the live input onto the field / stop recording' },
       {
         keys: 'Mod+Shift+C',
@@ -335,7 +333,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
   {
     title: 'Editing',
     entries: [
-      { keys: 'Shift+0', description: 'Mute or unmute the selected stroke (0 in Live)' },
+      { keys: '0', description: 'Mute or unmute the selected stroke, on the top row or the number pad' },
       { keys: 'R', description: 'Play the selected stroke backwards, or forwards again' },
       {
         keys: 'Mod+D',
@@ -760,13 +758,12 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   // Keep on one key: the key left of 1, by place, which Live leaves free.
   if (bareKey(event) && !event.shiftKey && event.code === 'Backquote') return 'transport.keep'
 
-  // 0 is the start of the piece, on the top row by place and on the number
-  // pad while it types its figure (with Num Lock off that key is Insert).
+  // 0 is Live's own, the activator of what is selected: on the top row by
+  // place and on the number pad while it types its figure (with Num Lock off
+  // that key is Insert).
   if (bareKey(event) && !event.shiftKey && (event.code === 'Digit0' || (event.code === 'Numpad0' && event.key === '0'))) {
-    return 'transport.home'
+    return 'stroke.mute'
   }
-  // So Live's 0, the activator of what is selected, is the same key shifted.
-  if (bareKey(event) && event.shiftKey && event.code === 'Digit0') return 'stroke.mute'
 
   // The tools Live has no key for sit on the digits, which no note key uses.
   if (bareKey(event) && !event.shiftKey) {
