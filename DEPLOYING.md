@@ -297,7 +297,10 @@ owner alone, so an invited account's agent spends nothing of the owner's: it
 runs on a key of that account's own or not at all.
 
 With `AMBIENT_OWNER_ONLY=true` none of it applies: only the owner signs in,
-and no invitation is made or accepted.
+and no invitation is made or accepted. That goes for the Mac app too: another
+account's sign-in there is refused with the reason, and one that was signed in
+before keeps its sign-in and is refused each request (403) until the site is
+opened again.
 
 ### Remove an account, change its address, set a lost password
 

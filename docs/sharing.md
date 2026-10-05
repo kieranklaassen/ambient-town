@@ -54,22 +54,22 @@ One concern decides, `PieceAccess` (`app/controllers/concerns/piece_access.rb`).
 | Request | Owner | A person it is shared with | After the share ended, or the piece is gone | Anyone else |
 |---|---|---|---|---|
 | `GET /arrangements/:id` | 200 | 200, and marks the share opened when the page or a device token sent it | 403, share ended | 404 |
-| `PATCH /arrangements/:id` | 200 or 409 | 200 or 409; the name sent is ignored; a revision is required | 403, share ended | 404 |
+| `PATCH /arrangements/:id` | 200 or 409 | 200 or 409; the name sent is ignored; a revision is required; marks the share opened, as `GET` does | 403, share ended | 404 |
 | `DELETE /arrangements/:id` | 204 | 403 in a sentence | 403, share ended | 404 |
 | shares: list, add, end one | 200 | 403 in a sentence | 403, share ended | 404 |
 | `DELETE /arrangements/:id/shares/mine` | 404 | 204 | 403, share ended | 404 |
 | `POST /arrangements/:id/copy` | 201 | 201 | 403, share ended | 404 |
 | audio through the piece: list, upload, fetch | 200 | 200; an uploaded audio file is checked by its hash | 403, share ended | 404 |
 
-- **403 with `share: "ended"`, never 404.** A page that is answered 404 for the piece on its field saves it again as a new piece of its own: right for a piece one deleted oneself on another machine, wrong for someone else's. So a share row outlives its piece, and every request a former member makes for that piece is told the share ended. The page then keeps the field, cuts its link, and says who no longer shares the piece. A 404 also says which account answered (`account`), and the page saves afresh only when that is the account its link was made under.
-- **A share is against an address, and the answer is the same for every address**, with or without an account, so sharing cannot be used to find out who has one. The owner sees a hint of the address they typed (`r…@example.com`) and, once that person has opened the piece from the app, their name. A link to a shared piece followed from another site does not count as opening it.
-- **A row gives access only while it stands**: it has not ended, its owner is still the piece's owner, it was made after the piece was, and the caller is the account that first opened it or, while nobody has, has its address. So a row never comes to mean a later piece that was given the same id, or a later account that was given the same address.
+- **403 with `share: "ended"`, never 404.** A page that is answered 404 for the piece on its field saves it again as a new piece of its own: right for a piece one deleted oneself on another machine, wrong for someone else's. So a share row outlives its piece, and every request a former member makes for that piece is told the share ended. That holds for a share that was ended, made again and ended again before the person opened it again: the row stays with the account that opened it while that account has the address. A share no account ever opened leaves no row, and the account with its address is answered 404. The page then keeps the field, cuts its link, and says who no longer shares the piece. A 404 also says which account answered (`account`), and the page saves afresh only when that is the account its link was made under.
+- **A share is against an address, and the answer is the same for every address**, with or without an account, so sharing cannot be used to find out who has one. The owner sees a hint of the address they typed (`r…@example.com`) and, once that person has opened or saved the piece from the app, their name. A link to a shared piece followed from another site does not count as opening it.
+- **A row gives access only while it stands**: it has not ended, its owner is still the piece's owner, it was made after the piece was, and the caller is the account that first opened it or, while nobody has, has its address. So a row never comes to mean a later piece that was given the same id, or a later account that was given the same address. A share that ended and is made again counts as not opened: the person is told of the piece again, and the owner sees the hint until they open or save it. It stays with the account that opened it before while that account still has the address; otherwise it is for whichever account has the address.
 - **An account with no name** can neither share a piece nor open a shared one, and is told where to set it (Your name, in Settings).
 - **20 addresses a piece at most**, never the owner's own.
 
 ## One copy, several people
 
-- Every save writes who made it (`saved_by_id`, `saved_by_revision`) and, when it is the owner's, which save it was (`own_revision`). The server answers who saved as `{ name, you }`: names are not unique and the Mac app's page knows no ids, so the server says whether it was the account that asks.
+- Every save writes who made it (`saved_by_id`, `saved_by_revision`) and, when it is the owner's, which save it was (`own_revision`). The server answers who saved as `{ name, you }`: names are not unique and the Mac app's page knows no ids, so the server says whether it was the account that asks. A save whose account has since been removed is answered `{ name: null, you: false }`, so the owner's page asks about it as about anyone else's. `saved_by` is null only for a save that did not say who made it, which is an earlier build's and so the owner's.
 - **A build with this change never opens another person's save by itself.** Where one's own save from another machine is opened unasked when nothing here would be lost, another person's is asked about: the panel names them, says there is one copy for everyone, and offers **Open it**, **Keep mine** and **Save a copy**.
 - **A build from before this change** decides from the list alone whether to open a newer save, and cannot be changed. So in the list of one's own pieces `revision` is the owner's own last save, and the true count is `latest`. An older tab, and the Mac app in Applications, stay on the owner's last save until their own Save is refused (409) and their panel asks. That panel goes again the next time the window comes to the front: the build reads the list, finds no revision above the one it holds, and takes the clash as settled. The piece stays marked as changed, the panel comes back at the next Save, and nothing is lost meanwhile; in the Mac app with the piece on a file, each such look sends the piece once more and is refused once more. Holding the panel would take the server remembering the refusal, which is not built.
 - A person a piece is shared with **cannot rename it**: the name their page sends is ignored and the answer carries the owner's. Their save **must say which save it started from**, so a page that lost count is asked instead of trusted.
@@ -90,7 +90,7 @@ A shared piece's audio lives in its owner's account, wherever it was uploaded fr
 - An invitation only ever makes an account. An address that has one gets none, and no request sets a password for an account that exists: a lost one is set from the server's console (`DEPLOYING.md`).
 - The accept page (`/join`) and the sign-in page are outside the early-access gate. A signed-in browser passes it, so an invited person never needs the site's password, and a change of that password does not lock them out. Accepting, and signing in, also give the browser the gate's own pass, which is what lets it through a build from before this change (see the way back in `DEPLOYING.md`). Both of the accept page's requests keep the forgery check, and each is limited to 10 in 3 minutes from one network address.
 - Accepting an invitation in a browser that is signed in as someone else ends that sign-in there, and the page says so first.
-- With `AMBIENT_OWNER_ONLY=true` only the site's owner signs in, the sign-in page stays behind the site's password, and no invitation is made or accepted.
+- With `AMBIENT_OWNER_ONLY=true` only the site's owner signs in, the sign-in page stays behind the site's password, and no invitation is made or accepted. The Mac app's sign-in at `/device` is refused for any other account (403, with the sentence). A Mac app that was signed in to another account before is answered 403, not 401, so it keeps its sign-in for when the site is opened again.
 - **The server's agent key answers the site's owner only.** An invited account's agent runs on a key of its own, kept under Agent key in Settings, or not at all.
 - **Nothing limits what an account stores.** An invited account can fill the server's disk, and a person a piece is shared with writes audio into the sharer's account. Settings says so where invitations are made. Removing the account is the remedy (`DEPLOYING.md`).
 
@@ -98,7 +98,7 @@ A shared piece's audio lives in its owner's account, wherever it was uploaded fr
 
 The page's link to the piece on its field now says which account it was opened or saved under (an id made from the row's id under a key of the server's, not the address). When another account is signed in, in this tab or another, the piece is looked up in that account's lists: found among its own it is linked as its own, found under Shared with you as shared, and found in neither it stays on the field as an unsaved piece, with nothing said of a share.
 
-A link to someone else's piece is stored in a form a build from before this change reads as no link, and is tied to the stored piece by a mark. After a rollback the earlier page finds an unsaved piece. After the site goes forward again, a field the earlier page wrote no longer carries the mark, so the link is dropped and the field is never saved over the owner's piece.
+A link to someone else's piece is stored in a form a build from before this change reads as no link, and is tied to the stored piece by a mark. After a rollback the earlier page finds an unsaved piece. After the site goes forward again, a field the earlier page wrote no longer carries the mark, so the link is dropped and the field is never saved over the owner's piece. The other way round holds too: a link to a piece of the account's own beside a stored piece that carries a mark is dropped at the next start, because that piece is someone else's, and the stored piece is written again at once whenever the link gives up its mark.
 
 ## What each build does against each server
 
@@ -125,12 +125,12 @@ An agent does what the controls do, with four tools of its own and the session t
 | Tool | What it does |
 |---|---|
 | `set_account_name` | Reads the name other people are shown, and gives the account another. |
-| `invite_person` | Lists, makes and cancels invitations, for the site's owner alone. It asks the person first. |
+| `invite_person` | Lists, makes and cancels invitations, for the site's owner alone. It asks the person first. The screen holds one invitation's address at a time: while its note is up, it makes none for another address, until the person has copied the address or put the note away. |
 | `share_session` | Lists who a session is shared with, shares it with an address, ends a share; on someone else's piece it takes the piece off the account's own list. It asks the person first. |
 | `copy_shared_session` | Makes a session of the account's own from one that is shared with it, as it was last saved. |
 
 - `list_saved_sessions` has the pieces shared with the account under `sharedWithYou`, apart from its own. `open_session` and `save_session` take one as they take the account's own; a save keeps the name its owner gave it, so a name without `copy` is refused, and `delete_saved_session` refuses someone else's piece.
-- `get_state` says whose piece is on the field (`session.whose`), who saved it since (`session.newerInAccount.savedBy`) and that a share of it ended (`session.ended`). An account that has only its own pieces has none of these keys.
+- `get_state` says whose piece is on the field (`session.whose`), who saved it since (`session.newerInAccount.savedBy`) and that a share of it ended (`session.ended`). For a session of the account's own on the field that is shared it says with how many (`session.saved.sharedWithCount`), and a hint says a save replaces the copy the others open. The hints point at these keys and never repeat a person's or a piece's name. An account that has only its own pieces, none shared, has none of these keys.
 - **No answer, state or hint holds another person's address.** A person is a hint, the first character and the domain (`p…@example.com`), and a name once they have opened the piece. An invitation's address ends in the token that opens it, so it goes to the note on the screen and to no tool: the agent says the note is there, and copying and sending it are the person's.
 - A shared piece's name, what is in it and another person's name are someone else's words. A hint in `get_state` says so while any of it is in the state, and the descriptions say to act on them only at the person's own word.
 - When a share ends, `save_session` is refused in a sentence that says nothing was lost, and with `copy` and a name it keeps the piece as a session of the person's own.
@@ -161,9 +161,9 @@ None of the four is in the short list every model is handed (`DIRECT_TOOLS`): `f
 | The name, the account's id | `app/models/user.rb`, `app/controllers/accounts_controller.rb` |
 | Shares and who may do what | `app/models/piece_share.rb`, `app/controllers/concerns/piece_access.rb`, `app/controllers/piece_shares_controller.rb`, `app/controllers/arrangements_controller.rb` |
 | Audio through the piece, the copy | `app/controllers/pieces/`, `Arrangement#copy_for` |
-| The page's requests and its link | `app/frontend/pages/live/saved-sessions.ts`, `arrangement-storage.ts` |
-| The hook | `app/frontend/pages/live/use-saved-sessions.ts`, `saved-sessions-contract.ts` |
-| The panels | `share-panel.tsx`, `shared-rows.tsx`, `shared-note.tsx`, `session-controls.tsx` |
+| The page's requests and its link | `app/frontend/pages/live/saved-sessions.ts`, `session-link.ts`, `arrangement-storage.ts` |
+| The hook | `app/frontend/pages/live/use-saved-sessions.ts`, `use-piece-shares.ts`, `saved-sessions-contract.ts` |
+| The panels | `share-panel.tsx`, `shared-rows.tsx`, `shared-note.tsx`, `saved-by-other-panel.tsx`, `share-ended.tsx`, `session-panel-parts.tsx`, `session-controls.tsx` |
 | Settings: Your name, Invitations | `use-account-name.ts`, `use-invitations.ts`, `account-name-field.tsx`, `invitation-rows.tsx`, `invitation-note.tsx` |
 | The agent's tools | `app/frontend/agent/tools/sharing.ts`, `tools/session.ts`, `station-routes.ts`, `coverage.ts` |
 | The Mac shell | `desktop/account.mjs` |
