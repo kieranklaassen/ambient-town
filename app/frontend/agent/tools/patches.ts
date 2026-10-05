@@ -14,7 +14,7 @@ import {
 import { withCurrentPatchIds } from '@/audio/device-ids'
 import { PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
 import { PACKS, packById } from '@/audio/factory-packs'
-import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, soundPacksArrived } from '@/audio/factory-sounds'
 import { checkPatch, playsSample } from '@/audio/made-render'
 import {
   DRY_CHAIN,
@@ -304,7 +304,7 @@ export const patchTools: AgentTool[] = [
     name: 'list_packs',
     title: 'List the packs',
     description:
-      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets. Each has its id, its name, a line on what it is and how many presets and sounds it holds. The Pack bars of the Presets list and of the Factory sounds. list_patches with pack reads one pack\'s presets, list_sounds with pack its sounds.',
+      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets. Each has its id, its name, a line on what it is and how many presets and sounds it holds. The Pack bars of the Presets list and of the Factory sounds. list_patches with pack reads one pack\'s presets, list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, and one whose sounds could not says soundsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds.',
     area: 'patches',
     input: object({}),
     readOnly: true,
@@ -319,6 +319,8 @@ export const patchTools: AgentTool[] = [
           sounds,
           // False only when the packs could not be fetched (the page is offline): list_patches then has none of its presets.
           ...(loaded.has(id) ? {} : { fetched: false }),
+          // The sounds come in a fetch of their own, which may fail where the presets' did not: list_sounds then has none of the pack's.
+          ...(sounds > 0 && !soundPacksArrived() ? { soundsFetched: false } : {}),
         })),
         factory: { pack: FACTORY_PACK, name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length },
       }

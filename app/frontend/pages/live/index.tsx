@@ -1840,7 +1840,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // The ghosts that wait count as the strokes do wherever a variant is chosen: one of a factory sound came with
   // its variant (agent/tools/proposals.ts), a stroke laid before it is kept should not be the same one while the
-  // piece has room, and one laid before its own is ready can share a ghost's, as it can a stroke's.
+  // piece has room, and one laid once the piece is full can share a ghost's, as it can a stroke's.
   const offeredStrokes = () => proposals.snapshot.waiting.map((proposal) => proposal.stroke)
 
   // Every stroke of a factory sound plays a variant of it (stroke-variants.ts).
@@ -2001,6 +2001,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       await ensureSampleLoaded(sample.id, sample.url)
       // Walking the list with the arrows asks for row after row: only the last one sounds.
       if (ask !== auditionAskRef.current) return
+      // A sound whose audio is not here (a pack's sound while the packs cannot be fetched) plays nothing,
+      // and has no length to end the mark on: its row is not marked as playing.
+      if (!engine.sample(sample.id)) return
       engine.playSample(sample.id)
       markSamplePlaying(sample.id)
     } catch {
@@ -2305,14 +2308,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * Keep all. However many are kept at once, they are one undo step. A ghost
    * of a factory sound has had its variant since it was proposed, and its
    * audio with it: it is laid as it is. One proposed while Vary was at 0 has
-   * none, and takes what is ready now, as a painted stroke does.
+   * none, and takes its own now, as a painted stroke does.
    */
   const keepProposals = useCallback(
     (ids: readonly string[], by: ProposalAnswerer = 'person') => {
       const kept = proposals.answer(ids, 'kept', by)
       if (kept.length === 0) return
       for (const { stroke } of kept) ensureSound(stroke.sampleId, stroke.name, stroke.url)
-      // The ones kept before it in the same answer count, so two of one sound do not both take the one that was ready.
+      // The ones kept before it in the same answer count, so two of one sound do not both take the same one.
       const laid = kept.reduce<SampleRegion[]>(
         (strokes, proposal) => [...strokes, varied(proposal.stroke, strokes)],
         [...arrangement.strokes],
@@ -2333,7 +2336,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * A sketch is filled: it goes, and the stroke of its new sound stands where
    * it was drawn, selected. One undo step; the sketch itself was none. Whoever
    * fills it says which variant of a factory sound it plays (`fillSketchWith`);
-   * a stroke that comes without one takes what is ready, as a painted one does.
+   * a stroke that comes without one takes its own, as a painted one does.
    */
   const fillSketch = useCallback(
     (sketchId: string, stroke: SampleRegion) => {
@@ -5048,7 +5051,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             activeSampleId: selected?.sampleId ?? brushSample?.id ?? null,
             onSelect: (sampleId) => {
               const sample = library.get(sampleId)
-              if (sample) pickBrush(sample)
+              if (sample) {
+                pickBrush(sample)
+                return
+              }
+              // A strip can stand for a sound no list holds any more (deleted, and a stroke of it brought back
+              // by an undo; a file whose folder is not open). One of its strokes shows it then, as the agent's
+              // show_channel does: the chain that opens is this sound's, not the one of whatever is in the brush.
+              const stroke = arrangement.strokes.find((entry) => entry.sampleId === sampleId)
+              if (stroke) setSelectedId(stroke.id)
             },
             keys: {
               level: controls['synth.level'],

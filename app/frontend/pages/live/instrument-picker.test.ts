@@ -189,6 +189,15 @@ describe('soundResults', () => {
       expect(among([SINE, STRINGS], 'qqzz').startAt).toBe(-1)
     })
 
+    it('is no instrument when the search found nothing, unless the cursor was put on one that is listed', () => {
+      // Not the first of the rows the search left under No match: Return there would load it.
+      expect(among([SINE, STRINGS], 'qqzz').shown).toBeNull()
+      expect(among([SINE, STRINGS], 'qqzz', { shownId: 'gone' }).shown).toBeNull()
+      expect(among([SINE, STRINGS], 'qqzz', { shownId: 'strings' }).shown).toBe(STRINGS)
+      // With nothing typed the first of the list is where the cursor starts, as before.
+      expect(among([SINE, STRINGS], '', { shownId: 'gone' }).shown).toBe(SINE)
+    })
+
     it('leaves an instrument found by name ahead of a preset named as typed', () => {
       // "glass" is in the name of Glass and is no instrument's whole preset name here; a preset called Glass would not take the cursor from it either.
       const glass = among([SINE, instrument('keys', 'Keys', ['Glass']), GLASS], 'glass')

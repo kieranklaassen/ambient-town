@@ -476,6 +476,22 @@ describe('The Add effect picker', () => {
     expect(live.document.canUndo).toBe(false)
   })
 
+  it('says nothing of an effect that was undone before the engine had made it', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="input" />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    type(search(), 'repeat')
+    // Return, and undo while the effect is still being made: the piece no longer holds it once the chain is drawn.
+    await act(async () => {
+      fireEvent.keyDown(search(), { key: 'Enter' })
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(live.input.strip.inserts).toEqual([])
+    expect(live.document.score.tracks.find((track) => track.id === 'input')!.strip.inserts).toEqual([])
+    expect(screen.queryByTestId('input-chain-add-error')).toBeNull()
+  })
+
   it('closes on escape with the focus back on the cell, and on a press outside', async () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="instrument" />)
@@ -755,6 +771,21 @@ describe('The swap cell on an effect', () => {
     })
     expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
     expect(live.synth.strip.inserts[0].getParam('amount')).toBe(0.9)
+  })
+
+  it('says nothing of a swap that was undone before the engine had made the new effect', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(swapCell(0))
+    type(search(), 'qwert')
+    await act(async () => {
+      fireEvent.keyDown(search(), { key: 'Enter' })
+      live.document.undo()
+      await live.whenRendered()
+    })
+    // Repeat is back where it was, and nothing failed to load.
+    expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
   })
 
   it('swaps in on a preset picked for it, by the action or a double-click', async () => {
@@ -1063,6 +1094,28 @@ describe('An effect dragged onto a chain', () => {
       await live.whenRendered()
     })
     expect(keysChain(live)).toEqual(['repeat'])
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
+  })
+
+  it('takes nothing on a preset the effect does not have, and leaves out a knob it does not have', async () => {
+    const { live } = await keysWith('fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const [only] = layOutChain('instrument')
+    const written = () => live.document.score.tracks[0].strip.inserts.map((device) => [device.deviceId, device.params])
+    // A row dragged out of another build of the app can name what this one does not have: written, the piece would not render.
+    drag('drop', only, carrying({ deviceId: 'repeat', preset: 'No such preset', name: 'No such preset' }), 10)
+    await act(async () => {
+      await live.whenRendered()
+    })
+    expect(written()).toEqual([['fuzz', {}]])
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
+    drag('drop', only, carrying({ deviceId: 'qwert', params: { amount: 0.3, bogus: 1, constructor: 2 }, name: 'Mine' }), 10)
+    await waitFor(() => expect(keysChain(live)).toEqual(['qwert', 'fuzz']))
+    expect(written()).toEqual([
+      ['qwert', { amount: 0.3 }],
+      ['fuzz', {}],
+    ])
+    expect(live.synth.strip.inserts[0].getParam('amount')).toBe(0.3)
     expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
   })
 
@@ -2044,6 +2097,35 @@ describe('The instrument and preset picker', () => {
     // The rest stay listed under No match, and one of them can still be shown and loaded by hand.
     fireEvent.click(screen.getByTestId('instrument-bell'))
     expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell onto Keys')
+    await press(soundSearch(), 'Enter')
+    expect(onPick).toHaveBeenCalledWith('bell')
+  })
+
+  it('loads nothing on return when a search finds nothing under a chip that leaves out what plays', async () => {
+    const { live } = await withInstruments()
+    const onPick = vi.fn()
+    render(<Keys live={live} onPick={onPick} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    // Bell alone is starred: under Starred the list has no row for Pad, which plays.
+    fireEvent.click(screen.getByTestId('instrument-star-bell'))
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    type(soundSearch(), 'zzzz')
+    await press(soundSearch(), 'Enter')
+    expect(onPick).not.toHaveBeenCalled()
+    expect(live.instrumentId).toBe('pad')
+    // Nothing answers, and what plays is not listed to go back to: the cursor is on no row, not on the first one under No match.
+    expect(screen.getByTestId('instrument-bell').getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Nothing to load')
+    expect((screen.getByTestId('sound-action') as HTMLButtonElement).disabled).toBe(true)
+    // The same search typed first and the chip pressed after it.
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    expect(screen.getByTestId('instrument-pad').getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    await press(soundSearch(), 'Enter')
+    expect(onPick).not.toHaveBeenCalled()
+    // Down puts the cursor on the first row under No match, and Return then loads it.
+    await press(soundSearch(), 'ArrowDown')
+    expect(screen.getByTestId('instrument-bell').getAttribute('aria-selected')).toBe('true')
     await press(soundSearch(), 'Enter')
     expect(onPick).toHaveBeenCalledWith('bell')
   })

@@ -237,13 +237,15 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
 
 - **A stroke never waits for one.** The next variant of the brush's sound is
   rendered ahead, when the brush is picked and again each time a stroke takes
-  the one that was ready. A stroke laid before the next is ready takes a
-  variant the piece already has, or the sound as it is listed. In focus mode
-  the same is done for every sound of the hand, since Scatter lays all five
-  at once and Any takes them in turn: five made ready, not one. Outside
-  focus mode the hand costs nothing until it is dealt or thrown (from Find,
-  by a key or by an agent); from then on it is made ready there too, so only
-  a first throw made outside focus mode lays its sounds as they are listed.
+  the one that was ready. A stroke laid before the next is ready takes it
+  all the same, its own next variant at the amounts Vary is at: it has the
+  audio a moment later, as a stroke of a sound still being read does, and
+  draws its sound's wave until then. In focus mode the same is done for
+  every sound of the hand, since Scatter lays all five at once and Any takes
+  them in turn: five made ready, not one. Outside focus mode the hand costs
+  nothing until it is dealt or thrown (from Find, by a key or by an agent);
+  from then on it is made ready there too, so only a first throw made
+  outside focus mode has its variants' audio a moment after its strokes.
 - **What is made ready follows the piece.** Which variant is next comes
   from the ones the strokes play. When those change by an undo, strokes
   removed or another piece opened, what was made ready is looked at again,

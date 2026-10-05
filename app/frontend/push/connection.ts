@@ -283,7 +283,7 @@ export class PushConnection implements PushControl {
     // Asked for again while it is being connected: how that ends is the answer, not "not connected".
     if (this.current.midi === 'connecting' && this.connecting) return this.connecting
     if (this.current.midi !== 'off') return
-    const connecting = this.takeUp()
+    const connecting = this.takeUp(this.connecting)
     this.connecting = connecting
     try {
       await connecting
@@ -292,11 +292,17 @@ export class PushConnection implements PushControl {
     }
   }
 
-  private async takeUp(): Promise<void> {
+  private async takeUp(before: Promise<void> | null): Promise<void> {
     const attempt = (this.attempt += 1)
     this.wanted = true
     this.store()
     this.update({ midi: 'connecting', error: null })
+    // A connection that was let go of while it opened closes its device once that has opened, on
+    // the same ports: opened before that, this one would lose its answers and then its lights to it.
+    if (before) {
+      await before.catch(() => undefined)
+      if (attempt !== this.attempt) return
+    }
     let opening: PushDevice | null = null
     try {
       if (!this.access) {
@@ -413,7 +419,7 @@ export class PushConnection implements PushControl {
     // Asked for again while it is being taken: how that ends is the answer.
     if (this.current.screen === 'connecting' && this.takingScreen) return this.takingScreen
     if (!this.usb || this.current.midi !== 'on' || this.current.screen !== 'off') return
-    const taking = this.takeScreen(ask)
+    const taking = this.takeScreen(ask, this.takingScreen)
     this.takingScreen = taking
     try {
       await taking
@@ -422,10 +428,16 @@ export class PushConnection implements PushControl {
     }
   }
 
-  private async takeScreen(ask: boolean): Promise<void> {
+  private async takeScreen(ask: boolean, before: Promise<void> | null): Promise<void> {
     if (!this.usb) return
     const attempt = (this.screenAttempt += 1)
     this.update({ screen: 'connecting', screenError: null })
+    // A taking that was switched off while it opened lets go of the device once it has opened it,
+    // and it is the same device: taken before that, the display would be closed under this one.
+    if (before) {
+      await before.catch(() => undefined)
+      if (attempt !== this.screenAttempt) return
+    }
     const options = {
       onError: (error: unknown) => {
         this.display = null
