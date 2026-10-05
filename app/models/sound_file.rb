@@ -31,9 +31,12 @@ class SoundFile < ApplicationRecord
     where(user: user, created_at: ...UNCLAIMED_FOR.ago).where.not(uid: claimed)
   end
 
-  # Which files are named is read inside the transaction that deletes, as it is for takes (Take.prune).
+  # Which files are named is read inside the transaction that deletes, after a first look
+  # outside it that asks whether there is anything to prune, as it is for takes (Take.prune).
   def self.prune(user)
-    transaction { unclaimed_by(user).destroy_all }
+    return unless unclaimed_by(user).exists?
+
+    transaction { uncached { unclaimed_by(user).destroy_all } }
   end
 
   private

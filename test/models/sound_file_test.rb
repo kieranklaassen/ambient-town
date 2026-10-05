@@ -128,29 +128,33 @@ class SoundFilePruneAtOnceTest < ActiveSupport::TestCase
     ActiveStorage::Blob.find_each(&:purge)
   end
 
-  test "a save that comes while a prune is under way names no file that the prune then takes" do
-    @user.sound_files.new(uid: SoundFileTest::UID).tap do |file|
-      file.audio.attach(io: file_fixture("tone.wav").open, filename: SoundFileTest::UID)
-    end.save!
-    SoundFile.update_all(created_at: 2.hours.ago)
-    naming_it = -> { Arrangement.new(user: @user, name: "Dusk", score: SoundFileTest::SCORE, files: [ { "uid" => SoundFileTest::UID } ]).save }
+  # The prune looks twice at what the saved sessions name: once to ask whether there is
+  # anything to prune, and again inside the transaction that deletes.
+  { 1 => "has asked whether there is anything to prune", 2 => "has looked inside its transaction" }.each do |look, at|
+    test "a save that comes once a prune #{at} names no file that the prune then takes" do
+      @user.sound_files.new(uid: SoundFileTest::UID).tap do |file|
+        file.audio.attach(io: file_fixture("tone.wav").open, filename: SoundFileTest::UID)
+      end.save!
+      SoundFile.update_all(created_at: 2.hours.ago)
+      naming_it = -> { Arrangement.new(user: @user, name: "Dusk", score: SoundFileTest::SCORE, files: [ { "uid" => SoundFileTest::UID } ]).save }
 
-    after_its_look_at_what_is_named(naming_it) { SoundFile.prune(@user) }
+      after_its_look_at_what_is_named(naming_it, look: look) { SoundFile.prune(@user) }
 
-    named = @user.arrangements.flat_map(&:file_uids)
-    assert_equal named, @user.sound_files.where(uid: named).pluck(:uid)
+      named = @user.arrangements.flat_map(&:file_uids)
+      assert_equal named, @user.sound_files.where(uid: named).pluck(:uid)
+    end
   end
 
   private
-    # Runs the block, and has another connection save right after the block's look at which
-    # files the saved sessions name. The save is given time to go in, and where it has to
-    # wait for the block's own writes it is waited for after them.
-    def after_its_look_at_what_is_named(save)
-      looked, saving = false, nil
+    # Runs the block, and has another connection save right after this one of the block's
+    # looks at which files the saved sessions name. The save is given time to go in, and
+    # where it has to wait for the block's own writes it is waited for after them.
+    def after_its_look_at_what_is_named(save, look:)
+      looked, saving = 0, nil
       looks = ActiveSupport::Notifications.subscribe("sql.active_record") do |event|
-        next if looked || !event.payload[:sql].include?('"arrangements"."files"')
+        next if saving || !event.payload[:sql].include?('"arrangements"."files"')
+        next if (looked += 1) < look
 
-        looked = true
         saving = Thread.new { ActiveRecord::Base.connection_pool.with_connection { save.call } }
         saving.join(0.3)
       end
