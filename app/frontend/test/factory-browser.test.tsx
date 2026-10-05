@@ -2685,6 +2685,9 @@ describe('useFactory', () => {
     const listeners = new Set<() => void>()
     const renders = new Set<() => void>()
     const effects = new Map<string, string[]>()
+    // Each device as the piece names it: one put on a channel is a new one, whatever its kind.
+    const devices = new Map<string, string[]>()
+    let made = 0
     const key = (channel: string, sampleId: number | null = null) =>
       channel === 'sound' ? `sound:${sampleId}` : channel
     const engine = {
@@ -2712,9 +2715,22 @@ describe('useFactory', () => {
       }),
       effectIds: (channel: string, sampleId: number | null = null) =>
         effects.get(key(channel, sampleId)) ?? [],
-      /** What the device strip, a load or an undo does to a channel. */
+      effectDeviceIds: (channel: string, sampleId: number | null = null) =>
+        devices.get(key(channel, sampleId)) ?? [],
+      /** What the device strip or a load does to a channel. */
       setEffects(channel: string, ids: string[], sampleId: number | null = null) {
         effects.set(key(channel, sampleId), ids)
+        devices.set(key(channel, sampleId), ids.map((id) => `${id}-${(made += 1)}`))
+        for (const listener of [...listeners]) listener()
+      },
+      /** What a channel holds, for `putBack`. */
+      held(channel: string, sampleId: number | null = null) {
+        return { ids: effects.get(key(channel, sampleId)) ?? [], devices: devices.get(key(channel, sampleId)) ?? [] }
+      },
+      /** What an undo or a redo does to a channel: the devices it held come back, the same ones. */
+      putBack(channel: string, was: { ids: string[]; devices: string[] }, sampleId: number | null = null) {
+        effects.set(key(channel, sampleId), was.ids)
+        devices.set(key(channel, sampleId), was.devices)
         for (const listener of [...listeners]) listener()
       },
       loadChain: vi.fn(async (channel: string, loaded: Patch, sampleId: number | null = null) => {
@@ -2829,6 +2845,36 @@ describe('useFactory', () => {
     expect(hook.result.current.chainsOn).toEqual({ instrument: chain.id })
     act(() => engine.setEffects('instrument', [...own, MASTER_LIMITER]))
     expect(hook.result.current.chainsOn).toEqual({})
+  })
+
+  it('unmarks a chain whose load was undone, though the chain that comes back is made of the same effects', async () => {
+    // Two chains of the same effects in the same order: among the packs' chains most have such a twin.
+    const kinds = (patch: Patch) => patch.effects.map((effect) => effect.deviceId)
+    const first = CHAINS.find((one) => CHAINS.some((other) => other !== one && kinds(other).join() === kinds(one).join()))!
+    const second = CHAINS.find((other) => other !== first && kinds(other).join() === kinds(first).join())!
+    const { engine, hook } = setup({ channel: 'input' })
+    await act(() => hook.result.current.loadChain(first))
+    const before = engine.held('input')
+    await act(() => hook.result.current.loadChain(second))
+    const after = engine.held('input')
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+
+    // Undo: the first chain's devices are on the channel again, and the second is not loaded anywhere.
+    act(() => engine.putBack('input', before))
+    expect(hook.result.current.chainsOn).toEqual({})
+    // Redo: the second chain's own devices are back.
+    act(() => engine.putBack('input', after))
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+
+    // A load undone while the graph was still catching up with it marks nothing new.
+    engine.loadChain.mockImplementationOnce(async (channel: string, loaded: Patch) => {
+      const was = engine.held(channel)
+      engine.setEffects(channel, kinds(loaded))
+      engine.putBack(channel, was)
+      return true
+    })
+    await act(() => hook.result.current.loadChain(first))
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
   })
 
   it('says the effects on a channel one id each, a plug-in whose id has its two-word name in it too', () => {

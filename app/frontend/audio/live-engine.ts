@@ -1258,6 +1258,18 @@ export class LiveEngine {
   }
 
   /**
+   * The same effects, each by the id the piece knows it by. Two chains made
+   * of the same effects have the same registry ids and never the same ones of
+   * these: every load writes devices of its own, and an undo brings back the
+   * ones that were there.
+   */
+  effectDeviceIds(channel: EffectChannel, sampleId: number | null = null): string[] {
+    const target = this.effectHost(channel, sampleId)
+    if (!target) return []
+    return target.host.inserts.slice(target.pinned).map((device) => this.arbiter.deviceIdFor(device) ?? '')
+  }
+
+  /**
    * Put a chain on a channel in place of the effects it has; the inserts the
    * app pins (a sound's level trim, the master's plate) stay, and so does the
    * master's limiter, after the chain, unless the chain has its own. Every
