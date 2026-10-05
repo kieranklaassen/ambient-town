@@ -27,6 +27,7 @@ import {
   isFactoryUrl,
   soundPacksArrived,
 } from './factory-sounds'
+import { isLocalFileUrl } from './local-file-url'
 import { madeSampleIdFromUrl, type MadeSound } from './made-sounds'
 import { renderJobKey, soundJob, type JobAudio, type RenderJob } from './render-jobs'
 import type { SoundLook } from './render-store'
@@ -260,6 +261,19 @@ export class SampleLoader {
     return this.host.inUse(sampleId) || this.predictedBytes < this.budgetBytes * 0.9
   }
 
+  /**
+   * True when a sound that was being loaded from `url` is that sound no
+   * longer: a made sound that was deleted, or a file of this computer that was
+   * written again, or whose folder was closed or opened again. What was read
+   * of it is not taken in: the file as it is now, or another sound given the
+   * id later, would be answered with it.
+   */
+  private left(sampleId: number, url: string): boolean {
+    const madeId = madeSampleIdFromUrl(url)
+    if (madeId !== null) return !this.host.made(madeId)
+    return isLocalFileUrl(url) && this.host.sampleUrl(sampleId) !== url
+  }
+
   private touch(sampleId: number): void {
     const bytes = this.predicted.get(sampleId)
     if (bytes === undefined) return
@@ -418,6 +432,8 @@ export class SampleLoader {
       entry.hurry = null
     }
     if (this.host.engine() !== engine) return null
+    // It went, or was written again, while it was rendered or fetched: the page has let go of it by now.
+    if (this.left(sampleId, url)) return null
     const already = engine.sample(sampleId)
     if (!already && !entry.asked && entry.urgency === 'idle' && !this.hasRoomFor(sampleId)) {
       // Background work with no room left to hold it: its render is kept, and that is enough.
@@ -430,6 +446,11 @@ export class SampleLoader {
         ? await engine.adoptSample(sampleId, audio, read)
         : await engine.loadSample(sampleId, encoded!, read))
     entry.raise = () => {}
+    // Or while it was decoded, which takes as long again: what the engine was just given is let go as well.
+    if (!already && this.left(sampleId, url)) {
+      if (engine.sample(sampleId) === loaded) engine.forgetSample(sampleId)
+      return null
+    }
 
     if (entry.asked) this.predicted.delete(sampleId)
     else this.predicted.set(sampleId, loaded.bytes)
