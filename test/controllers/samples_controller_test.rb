@@ -30,6 +30,21 @@ class SamplesControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to root_path
   end
 
+  test "a sample whose audio the disk would not take is not in the library, and the form says so" do
+    sign_in_as(@user)
+
+    while_the_disk_takes_nothing do
+      assert_no_difference -> { Sample.count } do
+        post samples_path, params: { name: "Pad", audio_file: wav_upload }
+      end
+    end
+
+    assert_redirected_to root_path
+    follow_redirect!
+    assert_equal AccountEndpoint::NOT_STORED, inertia_props["props"]["errors"]["audio_file"]
+    assert_equal [], inertia_props["props"]["samples"]
+  end
+
   test "create signed out keeps the page and says to sign in" do
     assert_no_difference -> { Sample.count } do
       post samples_path, params: { audio_file: wav_upload }
@@ -84,4 +99,14 @@ class SamplesControllerTest < ActionDispatch::IntegrationTest
     end
     assert_redirected_to root_path
   end
+
+  private
+    # As with the disk full: the row is written, and the bytes that follow it are not.
+    def while_the_disk_takes_nothing
+      disk = ActiveStorage::Blob.service
+      disk.define_singleton_method(:upload) { |*, **| raise Errno::ENOSPC }
+      yield
+    ensure
+      disk.singleton_class.send(:remove_method, :upload)
+    end
 end
