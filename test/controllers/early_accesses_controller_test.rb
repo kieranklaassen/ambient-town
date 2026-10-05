@@ -154,4 +154,15 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
       end
     end
   end
+
+  test "the front door is a page asked for too: the password given from it opens the instrument" do
+    with_early_access do
+      get download_path
+      get root_path
+      assert_response :success
+
+      post early_access_path, params: { password: PASSWORD }
+      assert_redirected_to root_url
+    end
+  end
 end
