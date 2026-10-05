@@ -7,7 +7,8 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { cleanup, renderHook } from '@testing-library/react'
+import { Fader, Knob } from '@kieranklaassen/live-mix/react'
+import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ShortcutAction } from '@/pages/live/keymap'
@@ -328,6 +329,29 @@ describe('Delete with the keys on a knob', () => {
     ;(document.activeElement as HTMLElement).blur()
     expect(resetFocusedControl()).toBe(false)
     expect(heard).not.toHaveBeenCalled()
+  })
+
+  // The kit's own knob and fader, which may take the key themselves before the page hears it.
+  // Whoever takes it, it is one move to the default: started once, one value, ended once.
+  it.each(['Delete', 'Backspace'])('%s puts the kit’s knob and fader back in one move each', (key) => {
+    const heard: string[] = []
+    listen({ onAction: (action) => void (action === 'control.reset' && resetFocusedControl()), strokeSelected: true })
+    const hears = (name: string) => ({
+      onChangeStart: () => heard.push('start'),
+      onChange: (value: number) => heard.push(`${name} ${value}`),
+      onChangeEnd: () => heard.push('end'),
+    })
+    render(
+      <>
+        <Knob label="Mix" value={0.8} min={0} max={1} step={0.01} defaultValue={0.35} {...hears('knob')} />
+        <Fader label="Level" value={-12} min={-60} max={6} step={0.1} defaultValue={0} {...hears('fader')} />
+      </>,
+    )
+    for (const control of screen.getAllByRole('slider')) {
+      control.focus()
+      fireEvent.keyDown(control, { key, code: key })
+    }
+    expect(heard).toEqual(['start', 'knob 0.35', 'end', 'start', 'fader 0', 'end'])
   })
 })
 
