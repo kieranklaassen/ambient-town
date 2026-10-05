@@ -3733,7 +3733,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     measureError: input.measureError,
     playingSampleId,
     previewingId: factory.preview.previewingId ?? factory.preview.renderingId,
-    exporting,
+    // Read as it is asked for: the rest is the page as last drawn, and an export begins between two
+    // draws. A second one asked for in the same tick is told that one is rendering.
+    get exporting() {
+      return exporting || exportRunning()
+    },
     exportNote,
     lastExport: exportSummary,
     exportPasses,
@@ -3775,9 +3779,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     push: push.connection,
     soundcloud,
     engine: () => engineRef.current,
-    // `pageState` is the page as last drawn, and an export begins between two draws:
-    // a second one asked for in the same tick is told that one is rendering.
-    state: () => (exportRunning() && !pageState.exporting ? { ...pageState, exporting: true } : pageState),
+    state: () => pageState,
     settle: agent.settle,
     renderContext: () => ({ sampleRate: engineRef.current?.context.sampleRate ?? 48_000 }),
     renderMade: (recipe, source) => {
