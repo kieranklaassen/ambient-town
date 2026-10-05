@@ -1201,6 +1201,22 @@ describe('the presets a person saves from an effect', () => {
     const on = await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo', preset: 'Old hall' })
     expect(on.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 0.6 })
   })
+
+  it('a preset saved when a knob reached further than it does today loads with the knob at the end of its range', async () => {
+    const { host } = await audioHost()
+    host.made.saveEffectPreset({ name: 'Wide', deviceId: 'tape-echo', deviceVersion: 1, params: { mix: 1.6 } })
+    // As a click on its row leaves it: the piece's knob stops where the range does.
+    const on = await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo', preset: 'Wide', params: { time: 900 } })
+    expect(on.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 1, time: 900 })
+    await ok(host, 'update_effect', { ...AT, params: { mix: 0.2 } })
+    expect((await ok(host, 'update_effect', { ...AT, preset: 'Wide' })).effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 1 })
+    const swapped = await ok(host, 'replace_effect', { ...AT, deviceId: 'tape-echo', preset: 'Wide' })
+    expect(swapped.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 1 })
+    // What the agent gives itself is still held to the range.
+    expect(await refused(host, 'update_effect', { ...AT, preset: 'Wide', params: { mix: 1.6 } })).toBe(
+      'params.mix 1.6 is outside 0..1. See get_device.',
+    )
+  })
 })
 
 describe('audition_instrument_preset', () => {

@@ -2551,6 +2551,18 @@ describe('tempo', () => {
     expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 50, name: 'Late' }])
   })
 
+  it('reads the field at the tempo of a piece loaded past it, as the engine loads an empty one over a piece it cannot play', () => {
+    const arrangement = new Arrangement()
+    arrangement.setTempo(90)
+    expect(LOOP_LENGTH_SEC).toBeCloseTo((16 * 4 * 60) / 90, 6)
+    // What `makePlayable` does to the page's own document (`audio/live-engine.ts`).
+    arrangement.document.load(createArrangementScore())
+    expect(arrangement.bpm).toBe(DEFAULT_BPM)
+    // The field is as long as the piece that is on it, and snaps to its beat.
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(SNAP_SEC).toBe(0.5)
+  })
+
   it('is an edit, though not one undo takes back', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke()], 'Paint')

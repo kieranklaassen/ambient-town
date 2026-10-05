@@ -15,7 +15,7 @@
 
 import { createEngine } from '@kieranklaassen/live-mix'
 
-import { factorySample, variantOf, variantUrl } from '@/audio/factory-sounds'
+import { factorySample, factorySampleKnown, variantOf, variantUrl } from '@/audio/factory-sounds'
 import { factoryShift } from '@/audio/generated-sounds'
 import { LIVE_ENGINE_OPTIONS, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId, madeSoundUrl } from '@/audio/made-sounds'
@@ -69,6 +69,20 @@ export interface OpenedPiece {
 export interface OpenPieceOptions {
   /** Fetches a sound that is a file somewhere; the browser's own `fetch` unless given. */
   fetch?: (url: string) => Promise<ArrayBuffer>
+}
+
+/**
+ * Where a sound the piece names has its audio, or null when it has none here.
+ * `known` is what the piece as opened can say. A cue names its sound by id
+ * alone and that sound need not be on the field, so a cue of a pack's sound
+ * has no address until the packs' sounds are fetched, which nothing else here
+ * does for it: they are asked for.
+ */
+export async function pieceSoundUrl(
+  sampleId: number,
+  known: (sampleId: number) => string | null,
+): Promise<string | null> {
+  return known(sampleId) ?? (await factorySampleKnown(sampleId))?.url ?? null
 }
 
 async function fetchBytes(url: string): Promise<ArrayBuffer> {
@@ -189,7 +203,7 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
           if (!quiet.has(name)) silent.push({ name, why })
           quiet.add(name)
         }
-        const url = variant?.url ?? urlOf(sampleId)
+        const url = variant?.url ?? (await pieceSoundUrl(sampleId, urlOf))
         if (url === null) return miss('Its audio is not with the piece.')
         try {
           const loaded = await loader.load(sampleId, url)

@@ -1516,6 +1516,16 @@ describe('LiveEngine follows the arrangement', () => {
     expect(live.clips.name).toBe('clips')
   })
 
+  it('loads the empty arrangement over the one it cannot play, which whoever follows the document hears', async () => {
+    const foreign = new ScoreDocument()
+    const heard: string[] = []
+    foreign.onChange((change) => heard.push(change.kind))
+    const { live } = await build(undefined, foreign)
+    expect(live.unplayable).not.toBeNull()
+    // The page's saved sessions let go of the session the piece was on at this (`use-saved-sessions.ts`).
+    expect(heard[0]).toBe('load')
+  })
+
   it('hands a clip to the graph once its start is inside the lookahead', async () => {
     const { ctx, live } = await build()
     await live.loadSample(7, new ArrayBuffer(2))

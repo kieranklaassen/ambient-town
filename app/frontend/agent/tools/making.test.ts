@@ -967,6 +967,26 @@ describe('delete_sound', () => {
     expect((await ok(host, 'create_sound', TWO_SINES)).soundId).toBe(FIRST + 2)
   })
 
+  it('does not give a new sound’s id out again when the sound is deleted before its making has answered', async () => {
+    const host = createTestHost()
+    // The sound is kept, and listed, a moment before create_sound reads it back: another caller deletes it in between.
+    const settle = host.settle
+    let deleted = false
+    host.settle = async () => {
+      if (!deleted && host.made.sound(FIRST)) {
+        deleted = true
+        await ok(host, 'delete_sound', { soundId: FIRST })
+      }
+      return settle()
+    }
+    expect(await refused(host, 'create_sound', TWO_SINES)).toBe(
+      `There is no sound ${FIRST}. Call list_sounds for the ids there are.`,
+    )
+    expect(deleted).toBe(true)
+    // The id was a sound's, if only for a moment: a stroke an undo brings back may name it, so the next sound takes another.
+    expect((await ok(host, 'create_sound', TWO_SINES)).soundId).toBe(FIRST + 1)
+  })
+
   it('is refused while the sound has strokes on the timeline, and allowed once they are gone', async () => {
     const host = createTestHost()
     await ok(host, 'create_sound', TWO_SINES)

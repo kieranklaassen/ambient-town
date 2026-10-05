@@ -920,6 +920,112 @@ describe('useLiveRecording', () => {
     expect(arrangement.strokes[1]).toMatchObject({ row: TAKE_ROWS, sampleId: takeSampleId(2) })
   })
 
+  /** What the page does at New and Open (`swapArrangement`): refused while a take is recorded, and Keep and the recording are told. */
+  function replaceSession(page: ReturnType<typeof setup>) {
+    if (page.hook.result.current.state !== 'idle') throw new Error('A take is being recorded. Stop recording first.')
+    act(() => {
+      page.arrangement.strokes = []
+      page.hook.result.current.clear()
+    })
+  }
+  const turns = () =>
+    act(async () => {
+      for (let turn = 0; turn < 12; turn += 1) await Promise.resolve()
+    })
+
+  it('drops a layer that is still being read in when the session is replaced: it is no stroke of the one that came', async () => {
+    const page = setup()
+    const { hook, engine, arrangement, onTake, ensureSound, takeIds, layer, land } = page
+    await act(() => hook.result.current.start())
+    // The engine is still taking the last layer in when the recording ends.
+    let read: (loaded: { durationSec: number; peaks: null; buffer: object }) => void = () => {}
+    engine.adoptSample.mockImplementationOnce(() => new Promise((resolve) => (read = resolve)))
+    const stop = vi.fn()
+    await land(layer(0, 4, 28, 0.5, { stop } as unknown as TakeBridge))
+    await act(() => hook.result.current.stop())
+    expect(hook.result.current.state).toBe('idle')
+
+    replaceSession(page)
+    read({ durationSec: 28, peaks: null, buffer: {} })
+    await turns()
+    expect(arrangement.strokes).toEqual([])
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    // No take is made for the session that left, as Keep makes none: its number goes back and its stand-in stops.
+    expect(onTake).not.toHaveBeenCalled()
+    expect(ensureSound).not.toHaveBeenCalled()
+    expect(takeIds.current.size).toBe(0)
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.strokes).toEqual([])
+    expect(hook.result.current.error).toBeNull()
+  })
+
+  it('lays no stroke of a take whose stand-in was being handed over when the session was replaced', async () => {
+    const page = setup()
+    const { hook, engine, arrangement, onTake, takeIds, layer, land } = page
+    await act(() => hook.result.current.start())
+    let handed: () => void = () => {}
+    engine.standInFor.mockImplementationOnce(() => new Promise<void>((resolve) => (handed = resolve)))
+    const stop = vi.fn()
+    await land(layer(0, 4, 28, 0.5, { stop } as unknown as TakeBridge))
+    await act(() => hook.result.current.stop())
+
+    replaceSession(page)
+    handed()
+    await turns()
+    expect(arrangement.strokes).toEqual([])
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(engine.takeLaid).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalledTimes(1)
+    // The take was made before the session left: it is on the Takes list under its number, with no stroke.
+    expect(onTake).toHaveBeenCalledTimes(1)
+    expect([...takeIds.current]).toEqual([takeSampleId(1)])
+    expect(hook.result.current.strokes).toEqual([])
+  })
+
+  it('says nothing on the session that came of a layer of the one that left which could not be read in', async () => {
+    const page = setup()
+    const { hook, engine, arrangement, onTake, takeIds, layer, land } = page
+    await act(() => hook.result.current.start())
+    let refuse: (failure: Error) => void = () => {}
+    engine.adoptSample.mockImplementationOnce(() => new Promise((_resolve, reject) => (refuse = reject)))
+    const stop = vi.fn()
+    await land(layer(0, 4, 28, 0.5, { stop } as unknown as TakeBridge))
+    await act(() => hook.result.current.stop())
+
+    replaceSession(page)
+    // The old layer is off the field from the moment the new piece arrives.
+    expect(hook.result.current.strokes).toEqual([])
+    refuse(new Error('The take could not be read.'))
+    await turns()
+    // The layer is dropped as it would have been had it been read in: what went wrong with it is not this session's to hear.
+    expect(hook.result.current.error).toBeNull()
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(onTake).not.toHaveBeenCalled()
+    expect(takeIds.current.size).toBe(0)
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.strokes).toEqual([])
+  })
+
+  it('hands no stand-in to the engine for a take whose session left while the engine was rendering', async () => {
+    const page = setup()
+    const { hook, engine, arrangement, layer, land } = page
+    await act(() => hook.result.current.start())
+    let rendered: () => void = () => {}
+    engine.whenRendered.mockImplementationOnce(() => new Promise<void>((resolve) => (rendered = resolve)))
+    const stop = vi.fn()
+    await land(layer(0, 4, 28, 0.5, { stop } as unknown as TakeBridge))
+    await act(() => hook.result.current.stop())
+
+    replaceSession(page)
+    rendered()
+    await turns()
+    // The take's track was in the piece that left: the stand-in has nowhere to play in this one.
+    expect(engine.standInFor).not.toHaveBeenCalled()
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.error).toBeNull()
+  })
+
   it('stops the stand-in and says what went wrong when a take cannot be made', async () => {
     const { hook, engine, arrangement, layer, land } = setup()
     await act(() => hook.result.current.start())
