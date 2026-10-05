@@ -1900,6 +1900,16 @@ describe('Chords in front of the instrument', () => {
     expect(edits).toHaveLength(4)
   })
 
+  it('says of Drift what the piece keeps: the switch and the chords it starts from, not where they have got to', () => {
+    render(<Strip enabled seed={7} />)
+    const drift = screen.getByTestId('chords-drift')
+    const said = () => findInfo(drift, document.body)?.entry.text ?? ''
+    expect(said()).not.toContain('is saved with the arrangement')
+    fireEvent.click(drift)
+    expect(said()).not.toContain('is saved with the arrangement')
+    expect(said()).toContain('worked out from the seed of the piece each time and not saved')
+  })
+
   it('drifts the same way every time for one seed, and another way for another', () => {
     const first = drifted(7, 6)
     expect(drifted(7, 6)).toEqual(first)
