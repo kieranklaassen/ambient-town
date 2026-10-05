@@ -338,10 +338,14 @@ export class PushPerform {
 
   private playCue(page: AgentHost, cue: PerformCue): void {
     const silent = () => this.owner.say(`${cue.name} did not play: the sound is off, or its sample could not be read`)
+    const { piece } = page.arrangement
     page
       .playCue(cue.id)
       .then((at) => {
-        if (at === null) silent()
+        if (at !== null) return
+        // The page plays nothing on a piece that took the field while the cue's sound was read: that is no fault of the sound's.
+        if (page.arrangement.piece !== piece) this.owner.say(`${cue.name} did not play: another piece took the field`)
+        else silent()
       })
       .catch(silent)
   }

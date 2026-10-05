@@ -614,6 +614,44 @@ describe('SampleLoader', () => {
     expect(loader.audioKey(madeId)).toMatch(new RegExp(`^made:[^:]+:${loader.audioKey(pad.id)}$`))
   })
 
+  it('fails a made sound that is made from itself, where its load would wait on itself for ever', async () => {
+    const { loader, engine, run, recipe, host } = setup()
+    const within = (loading: Promise<unknown>) =>
+      Promise.race([
+        loading.then(
+          () => 'loaded',
+          (failure: unknown) => failure,
+        ),
+        new Promise((resolve) => setTimeout(() => resolve('still loading'), 100)),
+      ])
+    // Recipes as a damaged or hand-made file can bring them; no tool keeps such a one.
+    // Its own source:
+    recipe(2_000_000_003, 2_000_000_003)
+    // Each the other's:
+    recipe(2_000_000_004, 2_000_000_005)
+    recipe(2_000_000_005, 2_000_000_004)
+    // And one made from a sound of such a ring.
+    recipe(2_000_000_006, 2_000_000_004)
+    for (const madeId of [2_000_000_003, 2_000_000_004, 2_000_000_006]) {
+      const outcome = await within(loader.load(madeId, madeSoundUrl(madeId)))
+      expect(outcome, String(madeId)).toBeInstanceOf(UnreadableAudio)
+      expect(loader.isLoading(madeId)).toBe(false)
+      expect(engine.sample(madeId)).toBeUndefined()
+    }
+    expect(host.unreadable).toHaveBeenCalledWith(2_000_000_003, 'This sound is made from itself, so there is nothing to make it from.')
+    expect(host.unreadable).toHaveBeenCalledWith(2_000_000_004, 'This sound is made from itself, so there is nothing to make it from.')
+    // The one made from a sound of the ring is not made from itself, and is not told so.
+    expect(host.unreadable).toHaveBeenCalledWith(
+      2_000_000_006,
+      'This sound is made from a sound that is made from itself, so there is nothing to make it from.',
+    )
+    expect(run).not.toHaveBeenCalled()
+    // A sound made from another that is whole loads as ever.
+    recipe(2_000_000_007, pad.id)
+    recipe(2_000_000_008, 2_000_000_007)
+    expect(await within(loader.load(2_000_000_008, madeSoundUrl(2_000_000_008)))).toBe('loaded')
+  })
+
   it('names a made sound only when what it is made from has a name', () => {
     const { loader, recipe, urls } = setup()
     urls.set(9, 'blob:local-file')
@@ -822,6 +860,21 @@ describe('SampleLoader', () => {
     host.takeAudio.mockResolvedValueOnce(null)
     await expect(loader.load(takeId, takeUrl(takeId))).rejects.toBeInstanceOf(UnreadableAudio)
     expect(host.unreadable).toHaveBeenCalledWith(takeId, 'This take is no longer kept in this browser.')
+  })
+
+  it('says a made sound is unreadable too when the take it is made from is no longer kept', async () => {
+    const { loader, host, urls, recipe } = setup()
+    const takeId = 3_000_000_002
+    const madeId = 2_000_000_030
+    // The take is still listed, by its number, with no audio behind it.
+    urls.set(takeId, takeUrl(takeId))
+    recipe(madeId, takeId)
+    host.takeAudio.mockResolvedValueOnce(null)
+    await expect(loader.load(madeId, madeSoundUrl(madeId))).rejects.toBeInstanceOf(UnreadableAudio)
+    expect(host.unreadable.mock.calls).toEqual([
+      [takeId, 'This take is no longer kept in this browser.'],
+      [madeId, 'This take is no longer kept in this browser.'],
+    ])
   })
 
   it('leaves a sound unrendered in the background where that takes the page\u2019s thread, until the pointer nears it', async () => {

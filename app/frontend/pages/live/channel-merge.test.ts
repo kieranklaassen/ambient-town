@@ -24,7 +24,7 @@ import { memoryStorage } from '@/agent/testing'
 import { createLiveControlSurface, followMovedDevices, movedDevices } from '@/audio/live-controls'
 
 import { Arrangement, soundsOf } from './arrangement'
-import { channelChoice, channelEffects, hostsPlugin, mergeOps, splitOps } from './channel-merge'
+import { afterPluginState, channelChoice, channelEffects, hostsPlugin, mergeOps, splitOps } from './channel-merge'
 import { layerFadeOps } from './layer-fade'
 import { renumberSounds } from './saved-sessions'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
@@ -710,6 +710,97 @@ describe('a merge or a split with nothing to do', () => {
     expect(arrangement.undoSteps.length).toBe(steps + 1)
     arrangement.undo()
     expect(arrangement.strokes.find((entry) => entry.id === 'w1')?.startSec).toBe(5)
+  })
+})
+
+describe('a merge or a split that reads a hosted plug-in first', () => {
+  /** An engine whose reading of the plug-ins lasts until `read` is called, or fails when `fail` is. */
+  function slowEngine() {
+    let read = () => {}
+    let fail = () => {}
+    let asked = 0
+    const reading = new Promise<void>((resolve, reject) => {
+      read = resolve
+      fail = () => reject(new Error('the host went away'))
+    })
+    return {
+      engine: {
+        capturePluginState: () => {
+          asked += 1
+          return reading
+        },
+      },
+      read: async () => {
+        read()
+        await reading
+        await Promise.resolve()
+      },
+      fail: async () => {
+        fail()
+        await reading.catch(() => {})
+        await Promise.resolve()
+      },
+      asked: () => asked,
+    }
+  }
+
+  /** The piece with a hosted plug-in on Piano's channel. */
+  function hosting(): Arrangement {
+    const arrangement = piece()
+    effect(arrangement, 'brush-8', { id: 'plug-1', deviceId: 'native:vst3-Tape-1a2b-3c4d' })
+    return arrangement
+  }
+
+  it('makes the edit at once where no plug-in is hosted, or there is no engine to read one from', () => {
+    const plain = piece()
+    const { engine, asked } = slowEngine()
+    afterPluginState(plain, engine, [RAIN, PIANO], () => plain.mergeChannel(RAIN, PIANO))
+    expect(buses(plain.score)).toEqual(['channel-8'])
+    expect(asked()).toBe(0)
+
+    const silent = hosting()
+    afterPluginState(silent, null, [RAIN, PIANO], () => silent.mergeChannel(RAIN, PIANO))
+    expect(buses(silent.score)).toEqual(['channel-8'])
+  })
+
+  it('makes it once the plug-ins are read, and also when they could not be', async () => {
+    const arrangement = hosting()
+    const first = slowEngine()
+    afterPluginState(arrangement, first.engine, [RAIN, PIANO], () => arrangement.mergeChannel(RAIN, PIANO))
+    expect(first.asked()).toBe(1)
+    expect(buses(arrangement.score)).toEqual([])
+    await first.read()
+    expect(buses(arrangement.score)).toEqual(['channel-8'])
+
+    const second = slowEngine()
+    afterPluginState(arrangement, second.engine, [RAIN], () => arrangement.splitChannel(RAIN))
+    await second.fail()
+    expect(buses(arrangement.score)).toEqual([])
+  })
+
+  it('merges nothing into a piece that took the field while the plug-ins were read', async () => {
+    const arrangement = hosting()
+    // The same sounds, apart, as a session saved earlier has them.
+    const saved = arrangement.score
+    const { engine, read } = slowEngine()
+    afterPluginState(arrangement, engine, [RAIN, PIANO], () => arrangement.mergeChannel(RAIN, PIANO))
+    arrangement.replace(saved)
+    await read()
+    expect(buses(arrangement.score)).toEqual([])
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('splits nothing in a piece that took the field while the plug-ins were read', async () => {
+    const arrangement = hosting()
+    arrangement.mergeChannel(RAIN, PIANO)
+    // The same sounds, merged, as a session saved earlier has them.
+    const saved = arrangement.score
+    const { engine, fail } = slowEngine()
+    afterPluginState(arrangement, engine, [RAIN], () => arrangement.splitChannel(RAIN))
+    arrangement.replace(saved)
+    await fail()
+    expect(buses(arrangement.score)).toEqual(['channel-8'])
+    expect(arrangement.snapshot.canUndo).toBe(false)
   })
 })
 
