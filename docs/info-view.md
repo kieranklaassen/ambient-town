@@ -26,7 +26,7 @@ import { keyLine } from './info-keys'
 - The **title** is what is printed on the control, or what a musician would call it.
 - The **text** is one to three sentences on what it does to the music or the page, in the first paragraph. Where a press does something different by state (on or off, playing or stopped, disabled), the text follows the state.
 - A **key** goes in a last paragraph of its own: `keyLine(action)` takes it from the keymap, so it follows the map when a key moves; `keysLine('Enter')` is for a key the keymap has no action for.
-- The kit's controls take the text as a prop: `<Knob info="…">`, `<Fader info="…">`, `<Meter info="…">`, `<DeviceFrame info="…">`. A knob or a fader adds how it is worked (drag, scroll, Shift, double-click) by itself.
+- The kit's controls take the text as a prop: `<Knob info="…">`, `<Fader info="…">`, `<Meter info="…">`, `<DeviceFrame info="…">`. A knob or a fader adds how it is worked (drag, scroll, Shift, double-click) by itself; a knob of two places, a switch, says a press or Enter switches it and Delete puts it back.
 - A device's own knobs are described in live-mix: `description` on each parameter of its `device.json`.
 
 An entry on a pane is what its empty space says; each control inside still needs its own.

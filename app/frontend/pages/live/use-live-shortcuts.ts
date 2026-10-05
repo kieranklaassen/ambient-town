@@ -80,7 +80,10 @@ export function useNumberFieldReturn(): void {
  * Puts the knob, fader or dial the keys are on back to its default. Each of
  * them does that on a double-click, the kit's and the app's own alike, as one
  * step of undo, so the key hands it one. A slider with no default (the end of
- * the loop's brace) hears it and stays where it is.
+ * the loop's brace) hears it and stays where it is. So does a switch of the
+ * kit (a knob of two places): a double-click is two presses to it, and
+ * nothing here puts it back. The kit takes Delete and Backspace on its own
+ * knobs before the page hears them, and puts a switch back itself.
  */
 export function resetFocusedControl(): boolean {
   const control = sliderOf(document.activeElement)

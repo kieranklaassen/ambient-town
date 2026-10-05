@@ -494,7 +494,7 @@ export const SECTIONS: Section[] = [
           { name: 'A live display', text: 'A compressor shows its curve and the gain it takes off. An EQ shows its curve over the live spectrum. A delay shows its repeats in seconds, a reverb its tail falling over time.' },
           { name: 'Points to drag', text: `On ${COUNTS.dragged} of the displays you drag the picture itself: an EQ band, a threshold, a delay time, the length of a reverb.` },
           { name: `${n(COUNTS.effectPresets)} presets`, text: 'Every effect names the preset it is on, steps to the next, and lets you hear one before loading it. Save your own beside them.' },
-          { name: 'Knobs', text: 'A knob turns by drag or wheel, a double press resets it, and one gesture is one undo step. The face shows the main knobs and the rest are one press away.' },
+          { name: 'Knobs', text: 'A knob turns by drag or wheel and a double press resets it; a switch goes over at one press. One gesture is one undo step. The face shows the main knobs and the rest are one press away.' },
         ],
       },
       {

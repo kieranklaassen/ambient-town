@@ -2735,6 +2735,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const beginGesture = useCallback(() => arrangement.beginGesture(), [arrangement])
   const endGesture = useCallback(() => arrangement.endGesture(), [arrangement])
 
+  // A figure typed into a field of the selected stroke is one undo step from its first key until the field is left.
+  const typing = useMemo(
+    () => ({ begin: () => arrangement.beginTyping(), end: (kept: boolean) => arrangement.endTyping(kept) }),
+    [arrangement],
+  )
+
   // Every number field is dragged up and down, and a drag is one undo step.
   useEffect(
     () => installNumberDrag(document, { begin: beginGesture, end: endGesture }),
@@ -5024,6 +5030,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onFadeInSelected={(sec) => selected && changeClip(setFadeIn(selected, sec))}
               onFadeOutSelected={(sec) => selected && changeClip(setFadeOut(selected, sec))}
               onLevelSelected={(db) => selected && changeClip(setClipGain(selected, db))}
+              typing={typing}
               onChanceSelected={(chance) =>
                 selected && changeClip({ ...selected, chance: clampChance(chance) })
               }

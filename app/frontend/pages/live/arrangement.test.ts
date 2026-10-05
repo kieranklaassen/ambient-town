@@ -595,6 +595,101 @@ describe('Arrangement', () => {
     expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'c'])
   })
 
+  describe('a figure typed into a field', () => {
+    const fadeOut = (arrangement: Arrangement, sec: number) =>
+      arrangement.commit(
+        arrangement.strokes.map((item) => ({ ...item, fadeOutSec: sec })),
+        'Edit stroke',
+      )
+    /** The keys of "2.25", each handing on what the field reads so far. */
+    function type(arrangement: Arrangement) {
+      for (const sec of [2, 2.2, 2.25]) {
+        arrangement.beginTyping()
+        fadeOut(arrangement, sec)
+      }
+    }
+
+    it('is one undo step from its first key until the field is left, however many keys', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      const before = arrangement.undoSteps
+      type(arrangement)
+      arrangement.endTyping()
+      expect(arrangement.strokes[0].fadeOutSec).toBe(2.25)
+      expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.strokes[0].fadeOutSec).toBe(0)
+      expect(arrangement.undoSteps).toEqual(before)
+
+      // The next figure is a step of its own, and so is an edit made after the field was left.
+      type(arrangement)
+      arrangement.endTyping()
+      fadeOut(arrangement, 3)
+      fadeOut(arrangement, 1)
+      expect(arrangement.undoSteps).toHaveLength(before.length + 3)
+    })
+
+    it('leaves no step when Escape gives it up, and puts back what was there', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke({ fadeOutSec: 1 })], 'Paint')
+      const before = arrangement.undoSteps
+      type(arrangement)
+      arrangement.endTyping(false)
+      expect(arrangement.strokes[0].fadeOutSec).toBe(1)
+      expect(arrangement.undoSteps).toEqual(before)
+      expect(arrangement.snapshot.canRedo).toBe(false)
+      // Escape in a field nothing was typed into takes nothing back.
+      arrangement.endTyping(false)
+      expect(arrangement.undoSteps).toEqual(before)
+    })
+
+    it('takes an undo made while the field has the keys, and goes on as one step after it', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      const before = arrangement.undoSteps
+      type(arrangement)
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.strokes[0].fadeOutSec).toBe(0)
+      type(arrangement)
+      arrangement.endTyping()
+      expect(arrangement.strokes[0].fadeOutSec).toBe(2.25)
+      expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+      // The field was left: what is done next is not part of the figure.
+      fadeOut(arrangement, 3)
+      expect(arrangement.undoSteps).toHaveLength(before.length + 2)
+    })
+
+    it('leaves a drag begun meanwhile its own step, and does not end it when the field is left', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      const before = arrangement.undoSteps
+      type(arrangement)
+      // A press on the field begins a drag before the browser takes the keys from the number.
+      arrangement.beginGesture()
+      arrangement.endTyping()
+      for (const startSec of [4, 5, 6]) {
+        arrangement.commit(
+          arrangement.strokes.map((item) => ({ ...item, startSec })),
+          'Edit stroke',
+        )
+      }
+      arrangement.endGesture()
+      expect(arrangement.undoSteps).toHaveLength(before.length + 2)
+      // Escape after the drag took over is not the drag's to take back.
+      arrangement.endTyping(false)
+      expect(arrangement.strokes[0].startSec).toBe(6)
+
+      // A figure handed on under a drag that is open (a number dragged) is part of the drag.
+      const steps = arrangement.undoSteps.length
+      arrangement.beginGesture()
+      type(arrangement)
+      arrangement.endTyping()
+      fadeOut(arrangement, 1)
+      arrangement.endGesture()
+      expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    })
+  })
+
   it('does not bring a step that was taken back for good back with redo', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke()], 'Paint')
