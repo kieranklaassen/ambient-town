@@ -9,14 +9,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LOCAL_AUTHOR, findTrack, parseScore } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
-import { NativeHostClient, type NativeHostAddress } from '@kieranklaassen/live-mix/native'
+import { NativeHostClient, missingNativeDescriptor, type NativeHostAddress } from '@kieranklaassen/live-mix/native'
 import {
   FAKE_BROKEN_REASON,
   FAKE_HOST_ADDRESS,
   FakePluginHost,
 } from '@kieranklaassen/live-mix/testing'
 
-import { INPUT_TRACK } from '@/audio/arrangement-score'
+import { INPUT_TRACK, SYNTH_TRACK } from '@/audio/arrangement-score'
 import { PluginHost } from '@/audio/plugin-host'
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
 
@@ -1046,6 +1046,48 @@ describe('audition_effect_preset', () => {
   })
 })
 
+/**
+ * A hosted plug-in as the registry holds one: its descriptor names no knobs,
+ * which are only known once it is loaded, and the device it makes has them.
+ * Like the real one, it is made with the knobs it has out of those it is
+ * given, and throws at a name it lacks once it is made.
+ */
+function registerPlugin(
+  engine: LiveEngine,
+  context: Parameters<typeof registerStandIn>[1],
+  { id = 'native:test-verb', category = 'plugin' }: { id?: string; category?: 'plugin' | 'instrument' } = {},
+) {
+  const made = registerStandIn(engine, context, {
+    id,
+    name: 'Test Verb',
+    kind: 'native',
+    category,
+    description: 'A plug-in the host found.',
+    version: 1,
+    params: { mix: { id: 0, min: 0, max: 1, default: 0.5 }, size: { id: 1, min: 0, max: 1, default: 0.5 } },
+  })
+  const loaded = engine.engine.devices.get(id)!
+  engine.engine.devices.register(
+    {
+      ...loaded,
+      params: {},
+      dynamicParams: true,
+      create: async (asked, options) => {
+        const given = Object.entries(options.params ?? {}).filter(([name]) => name in loaded.params)
+        const device = await loaded.create(asked, { ...options, params: Object.fromEntries(given) })
+        const set = device.setParam.bind(device)
+        device.setParam = (name, value) => {
+          if (!device.params[name]) throw new Error(`live-mix: ${device.id} has no parameter "${name}"`)
+          set(name, value)
+        }
+        return device
+      },
+    },
+    { replace: true },
+  )
+  return made
+}
+
 describe('the presets a person saves from an effect', () => {
   const AT = { channel: 'instrument' as const, index: 0 }
   const SLOW = { ...TAPE_ECHO_DEFAULTS, time: 500, mix: 0.6 }
@@ -1212,6 +1254,42 @@ describe('the presets a person saves from an effect', () => {
     // And it loads: the piece takes the knobs the effect has.
     const on = await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo', preset: 'Old hall' })
     expect(on.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 0.6 })
+  })
+
+  it('a preset saved for a hosted plug-in loads with the values it was saved with', async () => {
+    const { host, engine, context } = await audioHost()
+    registerPlugin(engine, context)
+    host.made.saveEffectPreset({ name: 'Far', deviceId: 'native:test-verb', deviceVersion: 1, params: { mix: 0.25, size: 0.8 } })
+    const on = await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'native:test-verb', preset: 'Far' })
+    expect(on.effects[0].params).toEqual({ mix: 0.25, size: 0.8 })
+    // What is given beside the preset still goes on top.
+    const turned = await ok(host, 'update_effect', { ...AT, preset: 'Far', params: { mix: 0.5 } })
+    expect(turned.effects[0].params).toEqual({ mix: 0.5, size: 0.8 })
+  })
+
+  it('a preset saved for a hosted plug-in goes on one that is loaded with the knobs that one has, each within its range', async () => {
+    const { host, engine, context } = await audioHost()
+    registerPlugin(engine, context)
+    // Saved when the plug-in had a knob it has since dropped, and one that reached further.
+    host.made.saveEffectPreset({ name: 'Old', deviceId: 'native:test-verb', deviceVersion: 1, params: { mix: 1.6, depth: 0.4 } })
+    await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'native:test-verb', params: { size: 0.8 } })
+    const errors = vi.spyOn(console, 'error')
+    const turned = await ok(host, 'update_effect', { ...AT, preset: 'Old' })
+    // Every knob the plug-in has: the one the preset does not name is where it starts.
+    expect(turned.effects[0].params).toEqual({ mix: 1, size: 0.5 })
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+  })
+
+  it('a name every object answers to in a preset saved for a hosted plug-in is left out of what goes on', async () => {
+    const { host, engine, context } = await audioHost()
+    registerPlugin(engine, context)
+    // Storage can hold anything.
+    const params = JSON.parse('{"mix":0.25,"constructor":1,"__proto__":2}') as Record<string, number>
+    host.made.saveEffectPreset({ name: 'Odd', deviceId: 'native:test-verb', deviceVersion: 1, params })
+    const on = await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'native:test-verb', preset: 'Odd' })
+    expect(on.effects[0].params).toEqual({ mix: 0.25, size: 0.5 })
+    expect(Object.keys(findTrack(engine.arbiter.score, SYNTH_TRACK)!.strip.inserts.at(-1)!.params)).toEqual(['mix'])
   })
 
   it('a preset saved when a knob reached further than it does today loads with the knob at the end of its range', async () => {
@@ -1397,6 +1475,91 @@ describe('open_device_window', () => {
       window: 'closed',
     })
     expect(calls).toEqual(['open', 'open', 'close'])
+  })
+})
+
+describe('the knobs of a hosted plug-in', () => {
+  it('are turned as the tools say: by add_effect, update_effect and replace_effect', async () => {
+    const { host, engine, context } = await audioHost()
+    registerPlugin(engine, context)
+    const on = await ok(host, 'add_effect', { channel: 'input', deviceId: 'native:test-verb', params: { mix: 0.25 } })
+    expect(on.effects[0].params).toEqual({ mix: 0.25, size: 0.5 })
+    const turned = await ok(host, 'update_effect', { channel: 'input', index: 0, params: { size: 0.8 } })
+    expect(turned.effects[0].params).toEqual({ mix: 0.25, size: 0.8 })
+    const swapped = await ok(host, 'replace_effect', { channel: 'input', index: 0, deviceId: 'native:test-verb', params: { size: 0.1 } })
+    expect(swapped.effects[0].params).toEqual({ mix: 0.5, size: 0.1 })
+    // One of the app's own effects is still held to the knobs it has.
+    expect(await refused(host, 'add_effect', { channel: 'input', deviceId: 'tape-echo', params: { size: 0.8 } })).toMatch(
+      /^params.size "tape-echo" has no parameter "size"/,
+    )
+  })
+
+  it('are held to the names and ranges the loaded plug-in has, once it is on a channel', async () => {
+    const { host, engine, context } = await audioHost()
+    registerPlugin(engine, context)
+    await ok(host, 'add_effect', { channel: 'input', deviceId: 'native:test-verb', params: { mix: 0.25 } })
+    const errors = vi.spyOn(console, 'error')
+    expect(await refused(host, 'update_effect', { channel: 'input', index: 0, params: { wet: 0.3 } })).toBe(
+      'params.wet "native:test-verb" has no parameter "wet"; it has mix, size. See get_channel.',
+    )
+    expect(await refused(host, 'update_effect', { channel: 'input', index: 0, params: { size: 1.5, constructor: 1 } })).toBe(
+      'params.size 1.5 is outside 0..1; params.constructor "native:test-verb" has no parameter "constructor"; it has mix, size. See get_channel.',
+    )
+    // Nothing was written: the piece is as the add left it, and the next edit reaches the plug-in.
+    expect(findTrack(engine.arbiter.score, INPUT_TRACK)!.strip.inserts.at(-1)!.params).toEqual({ mix: 0.25 })
+    const turned = await ok(host, 'update_effect', { channel: 'input', index: 0, params: { size: 0.8 }, bypass: true })
+    expect(turned.effects[0]).toMatchObject({ bypass: true, params: { mix: 0.25, size: 0.8 } })
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+  })
+
+  it('are the instrument\'s too: set_instrument_params takes the ones the loaded plug-in has', async () => {
+    const { host, engine, context } = await audioHost()
+    registerPlugin(engine, context, { id: 'native:test-keys', category: 'instrument' })
+    await ok(host, 'set_instrument', { deviceId: 'native:test-keys' })
+    const errors = vi.spyOn(console, 'error')
+    expect(await refused(host, 'set_instrument_params', { params: { wet: 0.3, mix: -1 } })).toBe(
+      'params.wet "native:test-keys" has no parameter "wet"; it has mix, size; params.mix -1 is outside 0..1. See get_channel.',
+    )
+    const turned = await ok(host, 'set_instrument_params', { params: { mix: 0.25 } })
+    expect(turned.instrument).toEqual({ deviceId: 'native:test-keys', params: { mix: 0.25, size: 0.5 } })
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+  })
+
+  it('are not there to turn on a plug-in that did not load: its stand-in keeps the settings it came with', async () => {
+    const { host, engine } = await audioHost()
+    engine.engine.devices.register(missingNativeDescriptor('native:gone', 'Gone'))
+    host.made.saveEffectPreset({ name: 'Far', deviceId: 'native:gone', deviceVersion: 1, params: { mix: 0.25 } })
+    await ok(host, 'add_effect', { channel: 'input', deviceId: 'native:gone', params: { mix: 0.5 } })
+    const notLoaded =
+      '"native:gone" is not loaded here, so its parameters cannot be set. This plug-in is not available here. Its sound passes through unchanged and its settings are kept.'
+    expect(await refused(host, 'update_effect', { channel: 'input', index: 0, params: { mix: 0.3 } })).toBe(notLoaded)
+    expect(await refused(host, 'update_effect', { channel: 'input', index: 0, preset: 'Far' })).toBe(notLoaded)
+    expect(findTrack(engine.arbiter.score, INPUT_TRACK)!.strip.inserts.at(-1)!.params).toEqual({ mix: 0.5 })
+    // Switching it off and on is still the chain's to do.
+    const off = await ok(host, 'update_effect', { channel: 'input', index: 0, bypass: true })
+    expect(off.effects[0].bypass).toBe(true)
+  })
+
+  it('cannot be named as what every object answers to, where the plug-in is not made yet', async () => {
+    const { host, engine, context } = await audioHost()
+    registerPlugin(engine, context)
+    await fill(host, { channel: 'input' }, 'tape-echo')
+    const unsafe = (name: string) => `params.${name} "${name}" is not a name a parameter can have. See get_device.`
+    expect(await refused(host, 'add_effect', { channel: 'input', deviceId: 'native:test-verb', params: { constructor: 1 } })).toBe(
+      unsafe('constructor'),
+    )
+    expect(
+      await refused(host, 'add_effect', { channel: 'input', deviceId: 'native:test-verb', params: JSON.parse('{"__proto__":1}') }),
+    ).toBe(unsafe('__proto__'))
+    expect(
+      await refused(host, 'replace_effect', { channel: 'input', index: 0, deviceId: 'native:test-verb', params: { toString: 1 } }),
+    ).toBe(unsafe('toString'))
+    expect(await chainOf(host, { channel: 'input' })).toEqual(['tape-echo'])
+    // Any other name is the plug-in's to know: it is made with the ones it has.
+    const on = await ok(host, 'add_effect', { channel: 'input', deviceId: 'native:test-verb', params: { wet: 0.3, mix: 0.25 } })
+    expect(on.effects[1].params).toEqual({ mix: 0.25, size: 0.5 })
   })
 })
 

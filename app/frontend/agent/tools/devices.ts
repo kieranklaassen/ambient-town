@@ -22,6 +22,7 @@ import {
   type Operation,
   type PatchDevice,
 } from '@kieranklaassen/live-mix'
+import { isMissingNativeDevice } from '@kieranklaassen/live-mix/native'
 
 import { addedEffectIndex } from '@/audio/arrangement-score'
 import { currentDeviceId } from '@/audio/device-ids'
@@ -58,7 +59,7 @@ import {
   resolveChannel,
   type ChannelTarget,
 } from './shared'
-import { ownKey } from '@/audio/own-key'
+import { inheritedKey, ownKey } from '@/audio/own-key'
 
 const EFFECT_INDEX = integer('Which effect: its place in the chain, 0 first (see get_channel).', {
   minimum: 0,
@@ -168,7 +169,7 @@ function checkEffect(host: AgentHost, device: PatchDevice): void {
  * name, as it does when the person picks the preset. A name the effect ships
  * is left to the effect.
  */
-function withSavedPreset(host: AgentHost, effect: PatchDevice): PatchDevice {
+function withSavedPreset(host: AgentHost, effect: PatchDevice, loaded?: Device): PatchDevice {
   if (effect.preset === undefined) return effect
   const descriptor = describeDevice(host)(effect.deviceId)
   if (!descriptor || hasPreset(descriptor, effect.preset)) return effect
@@ -176,14 +177,42 @@ function withSavedPreset(host: AgentHost, effect: PatchDevice): PatchDevice {
   if (!own) return effect
   const { preset: _name, ...rest } = effect
   // A value from when the knob reached further stops where its range does today, as the knob does when the
-  // preset is clicked: it is not a value the caller gave, to be refused for.
-  const params = Object.fromEntries(
-    Object.entries(descriptor.params).map(([name, spec]) => [
-      name,
-      own.params[name] === undefined ? spec.default : clampParam(spec, own.params[name]),
-    ]),
-  )
+  // preset is clicked: it is not a value the caller gave, to be refused for. A hosted plug-in's knobs are
+  // its own to say and its descriptor names none: the one on the channel says them, and one not made yet
+  // takes the preset as it was saved, as a click puts it.
+  const knobs = descriptor.dynamicParams ? loaded?.params : descriptor.params
+  const params = knobs
+    ? Object.fromEntries(
+        Object.entries(knobs).map(([name, spec]) => [
+          name,
+          own.params[name] === undefined ? spec.default : clampParam(spec, own.params[name]),
+        ]),
+      )
+    : Object.fromEntries(Object.entries(own.params).filter(([name]) => !inheritedKey(name)))
   return { ...rest, params: { ...params, ...(effect.params ?? {}) } }
+}
+
+/**
+ * A hosted plug-in says its knobs once it is loaded, so what is set on one that is on a channel is held to
+ * the plug-in itself, by name and by range: the engine throws at a name the plug-in lacks, and nothing
+ * written after that reaches the graph. One that did not load is a stand-in with no knob to hold a name
+ * to: it keeps the settings it came with, and a name written beside them is one the plug-in may lack
+ * when it is here again. The app's own devices are held to their descriptors (`checkPatch`).
+ */
+function checkLoaded(host: AgentHost, device: Device, asked: { preset?: string; params?: Record<string, number> }): void {
+  if (!describeDevice(host)(device.id)?.dynamicParams) return
+  const given = Object.entries(asked.params ?? {})
+  if (isMissingNativeDevice(device)) {
+    if (asked.preset === undefined && given.length === 0) return
+    fail(`"${device.id}" is not loaded here, so its parameters cannot be set. ${device.notice}`)
+  }
+  const problems = given.flatMap(([name, value]) => {
+    const spec = ownKey(device.params, name) ? device.params[name] : undefined
+    if (!spec) return [`params.${name} "${device.id}" has no parameter "${name}"; it has ${Object.keys(device.params).join(', ')}`]
+    if (Number.isFinite(value) && value >= spec.min && value <= spec.max) return []
+    return [`params.${name} ${value} is outside ${spec.min}..${spec.max}${spec.unit ? ` ${spec.unit}` : ''}`]
+  })
+  if (problems.length > 0) fail(`${problems.join('; ')}. See get_channel.`)
 }
 
 /** The presets the person saved for an effect, by name, for an answer that lists an effect's presets. */
@@ -351,6 +380,7 @@ export const deviceTools: AgentTool[] = [
       const engine = needEngine(host)
       const device = engine.synth.device
       const settings: PatchDevice = { deviceId: engine.instrumentId, preset: args.preset, params: args.params }
+      checkLoaded(host, device, args)
       checkInstrument(host, settings)
       const descriptor = findDeviceDescriptor(host, engine.instrumentId)
       // A preset names every value it sets; without one only what was given changes.
@@ -546,7 +576,8 @@ export const deviceTools: AgentTool[] = [
       const engine = needEngine(host)
       const resolved = await resolveChannel(host, args)
       const device = effectAt(resolved.target, args.index)
-      const settings = withSavedPreset(host, { deviceId: device.id, preset: args.preset, params: args.params })
+      checkLoaded(host, device, args)
+      const settings = withSavedPreset(host, { deviceId: device.id, preset: args.preset, params: args.params }, device)
       checkEffect(host, settings)
       const values =
         settings.preset !== undefined

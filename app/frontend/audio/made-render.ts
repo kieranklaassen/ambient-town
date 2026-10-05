@@ -10,7 +10,7 @@ import { FACTORY_PEAK_DB, SAMPLE_DEVICE_IDS, renderPatch } from '@kieranklaassen
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { describeFactoryDevice, sinePhrase, type FactoryRenderContext } from './factory'
 import type { MadeSound } from './made-sounds'
-import { ownKey } from './own-key'
+import { inheritedKey, ownKey } from './own-key'
 
 /** True for a patch whose instrument plays a sample: its recipe needs a `source`. */
 export function playsSample(patch: Pick<Patch, 'instrument'>): boolean {
@@ -56,7 +56,15 @@ function checkDevice(
   for (const [name, value] of Object.entries(device.params ?? {})) {
     // Its own parameters only: `constructor` is on every object.
     const spec = ownKey(descriptor.params, name) ? descriptor.params[name] : undefined
-    if (!spec) {
+    if (!spec && descriptor.dynamicParams) {
+      // A hosted plug-in's parameters are only known once it is loaded: there is no name or range
+      // to hold one to here, only that it is a number, under a name that is not every object's.
+      if (inheritedKey(name)) {
+        problems.push({ path: `${path}.params.${name}`, message: `"${name}" is not a name a parameter can have` })
+      } else if (!Number.isFinite(value)) {
+        problems.push({ path: `${path}.params.${name}`, message: `${value} is not a number` })
+      }
+    } else if (!spec) {
       problems.push({
         path: `${path}.params.${name}`,
         message: `"${device.deviceId}" has no parameter "${name}"; it has ${Object.keys(descriptor.params).join(', ')}`,
