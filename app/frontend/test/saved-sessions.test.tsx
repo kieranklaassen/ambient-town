@@ -23,12 +23,9 @@ import { MadeLibrary } from '@/pages/live/made-library'
 import {
   SESSION_LINK_KEY,
   ServerError,
-  SessionConflict,
   packSession,
   readSessionLink,
   type Account,
-  type SavedSession,
-  type SessionDraft,
   type SessionServer,
   type TakeShelf,
 } from '@/pages/live/saved-sessions'
@@ -45,6 +42,7 @@ import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-mod
 import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
 import { unzip, zipFiles } from '@/pages/live/zip'
 
+import { OWNER, PASSWORD, fakeServer } from './fake-session-server'
 import { undescribedControls } from './info-coverage'
 import { memoryTakeShelf, tone } from './take-shelf'
 
@@ -53,122 +51,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const OWNER = { email: 'kieran@example.com' }
-const PASSWORD = 'ambient-live'
 const MADE = MADE_SAMPLE_ID_BASE
-
-/** The account as the Rails app keeps it: sessions by id, a name used once, a sign-in that can lapse. */
-function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
-  const kept = new Map<number, SavedSession>()
-  // The audio of takes, by uid, as it was uploaded.
-  const audio = new Map<string, ArrayBuffer>()
-  // The audio files of Local and Library sounds, by uid, as they were uploaded.
-  const soundFiles = new Map<string, Uint8Array>()
-  let lastId = 0
-  let clock = 0
-  // `keepsSoundFiles` false is a server from before it kept audio files.
-  const state = { signedIn, down: false, keepsSoundFiles: true }
-  const calls: string[] = []
-
-  const reach = (call: string) => {
-    calls.push(call)
-    if (state.down) throw new ServerError('The server could not be reached.', 0)
-  }
-  const account = (call: string) => {
-    reach(call)
-    if (!state.signedIn) throw new ServerError('Sign in to save sessions and open them again.', 401)
-  }
-  const summary = ({ id, name, updatedAt, revision }: SavedSession) => ({ id, name, updatedAt, revision })
-
-  const server: SessionServer = {
-    async signIn(email, password) {
-      reach('signIn')
-      if (email !== OWNER.email || password !== PASSWORD) {
-        throw new ServerError('Try another email address or password.', 401)
-      }
-      state.signedIn = true
-      return OWNER
-    },
-    async signOut() {
-      reach('signOut')
-      state.signedIn = false
-    },
-    async list() {
-      account('list')
-      const own = [...kept.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(summary)
-      // Nothing is shared in this account, and it does not say which account it is.
-      return { own, shared: null, account: null }
-    },
-    async open(id) {
-      account(`open ${id}`)
-      const saved = kept.get(id)
-      if (!saved) throw new ServerError('That saved session is gone.', 404)
-      return JSON.parse(JSON.stringify(saved)) as SavedSession
-    },
-    async save({ id, revision, name, score, made, takes, files = [] }: SessionDraft) {
-      account(id === undefined ? 'create' : `update ${id}`)
-      const before = id === undefined ? undefined : kept.get(id)
-      if (id !== undefined && !before) throw new ServerError('That saved session is gone.', 404)
-      // Saved from somewhere else since the revision this save started from: refused, as the Rails app does.
-      if (before && revision !== undefined && revision !== before.revision) {
-        throw new SessionConflict('This session was saved from somewhere else since it was opened here.', summary(before))
-      }
-      const missing = takes.filter((take) => !audio.has(take.uid)).length
-      if (missing > 0) throw new ServerError(`The audio of ${missing} recorded take was not uploaded`, 422)
-      const lacking = files.filter((file) => !soundFiles.has(file.uid)).length
-      if (lacking > 0) throw new ServerError(`${lacking} audio file was not uploaded`, 422)
-      if ([...kept.values()].some((other) => other.name === name && other.id !== id)) {
-        throw new ServerError('Name is already the name of a saved session', 422)
-      }
-      const saved: SavedSession = {
-        id: id ?? ++lastId,
-        name,
-        updatedAt: new Date(Date.UTC(2026, 9, 2, 4, 0, ++clock)).toISOString(),
-        revision: before ? (before.revision ?? 0) + 1 : 0,
-        score: JSON.parse(JSON.stringify(score)) as unknown,
-        made: JSON.parse(JSON.stringify(made)) as unknown[],
-        takes: JSON.parse(JSON.stringify(takes)) as unknown[],
-        // A save that says nothing of audio files leaves none behind.
-        files: JSON.parse(JSON.stringify(files)) as unknown[],
-      }
-      kept.set(saved.id, saved)
-      return summary(saved)
-    },
-    async remove(id) {
-      account(`remove ${id}`)
-      if (!kept.delete(id)) throw new ServerError('That saved session is gone.', 404)
-    },
-    async takes() {
-      account('takes')
-      return [...audio.keys()]
-    },
-    async uploadTake(uid, wav) {
-      account(`upload ${uid}`)
-      if (!audio.has(uid)) audio.set(uid, await wav.arrayBuffer())
-    },
-    async takeAudio(uid) {
-      account(`fetch ${uid}`)
-      const wav = audio.get(uid)
-      if (!wav) throw new ServerError('The audio of that take is not in your account.', 404)
-      return wav
-    },
-    async soundFiles() {
-      account('files')
-      return state.keepsSoundFiles ? [...soundFiles.keys()] : null
-    },
-    async uploadSoundFile(uid, file) {
-      account(`upload file ${uid}`)
-      if (!soundFiles.has(uid)) soundFiles.set(uid, new Uint8Array(await file.arrayBuffer()))
-    },
-    async soundFile(uid) {
-      account(`fetch file ${uid}`)
-      const file = soundFiles.get(uid)
-      if (!file) throw new ServerError("That sound's file is not in your account.", 404)
-      return file.slice().buffer
-    },
-  }
-  return { server, kept, audio, soundFiles, state, calls }
-}
 
 function stroke(id: string, sampleId = 7, url = '/rain.wav'): SampleRegion {
   return {

@@ -462,6 +462,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     canRedo,
     saveState,
     saveNow,
+    setStoredMark,
     drawnAtOpen,
   } = useArrangement(browserStorage(), stationSwitches.arrangement)
   // What is pressed on a remote and is no edit of the piece is the main station's to do: the handlers
@@ -529,6 +530,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       decode: (bytes) => decodeSoundFile(bytes, engineRef.current?.context),
     },
     station: stationSwitches.sessions,
+    // The piece the browser keeps is marked as the one a link to someone else's piece goes with.
+    setStoredMark,
   })
   const [sessionPanel, setSessionPanel] = useState<SessionPanel | null>(null)
   const [sessionError, setSessionError] = useState<string | null>(null)

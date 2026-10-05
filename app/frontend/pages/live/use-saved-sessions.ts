@@ -3,10 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { parseScore, type Score, type StorageLike } from '@kieranklaassen/live-mix'
 
 import type { Arrangement } from './arrangement'
+import { readStoredMark } from './arrangement-storage'
 import type { MadeLibrary } from './made-library'
 import {
+  SESSION_NAME_LENGTH,
   ServerError,
   SessionConflict,
+  ShareEnded,
   fetchTakes,
   isReadableSession,
   keepTakes,
@@ -20,9 +23,11 @@ import {
   takesNamedBy,
   unpackSession,
   type Account,
+  type SavedLists,
   type SavedSummary,
   type SessionLink,
   type SessionServer,
+  type SharedSummary,
   type TakeShelf,
 } from './saved-sessions'
 import type {
@@ -87,8 +92,19 @@ const LEFT_BEFORE_SAVING = 'The session was not saved: another took its place on
 const CHANGED_BEFORE_OPENING = 'The session here was changed before the newer save could take its place.'
 /** What an open says when another session has taken the field since it was asked for. */
 const LEFT_BEFORE_OPENING = 'The session was not opened: another took its place on the field first.'
-/** What a link made here says besides where the piece is saved: an own piece, under an account the link does not name. */
-const OWN_PIECE = { account: null, shared: null, mark: null } as const
+/** What a save to the account is refused with while the piece has no name there. */
+const NAME_IT = 'Give the session a name to save it under.'
+/** What a save of someone else's piece is refused with where the server shares no pieces: one from before it did. */
+const SERVER_SHARES_NONE =
+  'This server cannot save a piece that is shared with you. Save a copy keeps it in your own account.'
+/** What a link to a file alone says of the account: the piece is in none. */
+const IN_NO_ACCOUNT = { account: null, shared: null, mark: null } as const
+/**
+ * The revision of a link that was stored with none and has since turned out
+ * to be another kind of piece to the account that is signed in: no save has
+ * this count, so the piece is taken as saved since, and the next save asks.
+ */
+const NO_SAVE_KNOWN = -1
 /** No sound is silent: one list, so that saying so again changes nothing. */
 const NO_SILENT_SOUNDS: readonly SilentSound[] = []
 /** What the person is told of the sounds that could not be read. */
@@ -128,9 +144,81 @@ interface UseSavedSessionsOptions {
   soundFiles?: Partial<SoundFileHost>
   /** The page's station, where it has one. */
   station?: SessionsStation | null
+  /**
+   * Tells the autosave which link the piece on the field goes with
+   * (`setStoredMark` of `useArrangement`): the link's mark while the piece
+   * is someone else's, null otherwise, and `now` when the piece is to be
+   * written at once with a mark the link has just been given.
+   */
+  setStoredMark?: (mark: string | null, now?: boolean) => void
 }
 
 const messageFrom = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** The saved session a save goes over, as the link on the field has it. */
+type Over = Pick<SessionLink, 'revision' | 'account' | 'shared'> & { id: number }
+
+/** A value no other link has: what ties a link to someone else's piece to the piece the browser keeps beside it. */
+function newMark(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
+}
+
+/** The link once its piece is in no account: still on its file where it has one, and changed since; otherwise none. */
+function cutLink(link: SessionLink): SessionLink | null {
+  if (link.file === null) return null
+  return { ...link, id: null, revision: null, behind: false, edited: true, ...IN_NO_ACCOUNT }
+}
+
+/**
+ * The link the browser kept, as the page takes it up. One to someone else's
+ * piece is that piece's only while the piece kept beside it carries the
+ * link's mark. A page from before pieces were shared read no such link, and
+ * wrote the piece without a mark: what it left on the field is not the piece
+ * the link names, and must never be saved over it. The link is cut then, and
+ * the field stays as a piece saved nowhere in the account.
+ */
+function keptLink(storage: StorageLike | null): SessionLink | null {
+  const kept = readSessionLink(storage)
+  if (!kept?.shared || (kept.mark !== null && readStoredMark(storage) === kept.mark)) return kept
+  const cut = cutLink(kept)
+  storeSessionLink(storage, cut)
+  return cut
+}
+
+/** The server a piece is asked of. Someone else's piece keeps its audio with its owner, so that goes through the piece. */
+function serverFor(server: SessionServer, piece: Pick<SessionLink, 'id' | 'shared'> | null): SessionServer {
+  return piece?.shared && piece.id !== null ? server.forPiece(piece.id) : server
+}
+
+/**
+ * `name`, or where `taken` has it, the name with the first count after it
+ * that is free ("Dusk 2", then "Dusk 3"), cut to make room for the count:
+ * what the server calls a copy it makes itself (`name_free_for` in `arrangement.rb`).
+ */
+function freeName(name: string, taken: readonly string[]): string {
+  if (!taken.includes(name)) return name
+  for (let count = 2; ; count += 1) {
+    const tail = ` ${count}`
+    // Half a character that takes two places is none (`sessionName`).
+    const head = name.slice(0, SESSION_NAME_LENGTH - tail.length).replace(/[\uD800-\uDBFF]$/, '')
+    const counted = `${head.trimEnd()}${tail}`
+    if (!taken.includes(counted)) return counted
+  }
+}
+
+/**
+ * What a newer save in the account asks. A save by another person is never
+ * one that loses nothing to open: there is one copy for everyone, and theirs
+ * went over the one the field started from. On someone else's piece a saver
+ * the server cannot name is another person too: such a save went in under a
+ * build that takes a piece's saves from its owner alone.
+ */
+function newerSave(theirs: SavedSummary, mine: boolean, shared: boolean): NewerSave {
+  const by = theirs.savedBy
+  if (by?.you === true || (!by && !shared)) return { theirs, mine }
+  return { theirs, mine: true, savedBy: { name: by?.name ?? null } }
+}
 
 /** True while the field holds something a person made: a stroke, a sound, or an edit that can be undone. */
 function touched(arrangement: Arrangement): boolean {
@@ -157,22 +245,38 @@ export function useSavedSessions({
   onAccountChange,
   soundFiles,
   station = null,
+  setStoredMark,
 }: UseSavedSessionsOptions): SavedSessions & SessionsForStation {
   const [account, setAccount] = useState<Account | null>(servedAccount)
   const [sessions, setSessions] = useState<readonly SavedSummary[]>([])
+  // What other people share with the account, and whether the server has said that it shares no pieces at all.
+  const [shared, setShared] = useState<readonly SharedSummary[] | null>(null)
+  const [sharesNone, setSharesNone] = useState(false)
+  const sharedRef = useRef(shared)
+  const sharesNoneRef = useRef(sharesNone)
+  const [ended, setEnded] = useState<SavedSessions['ended']>(null)
   const [busy, setBusy] = useState<SessionBusy>(null)
   // A page that opened on the piece its tab put aside as a remote has that piece's marks, which were put
   // aside with it: the link the browser keeps may be another tab's by now.
   const own = station?.own ?? null
   const [link, setLink] = useState<SessionLink | null>(() => {
-    const kept = own ? own.link : readSessionLink(storage)
+    const kept = own ? own.link : keptLink(storage)
     if (!kept) return null
     // A link to what this build cannot reach is none: an account with no server, a file with no way to it.
     const id = server ? kept.id : null
     const file = files?.keepsPaths ? kept.file : null
-    return id === null && file === null ? null : { ...kept, id, file }
+    if (id === null && file === null) return null
+    return { ...kept, id, file, ...(id === null ? { shared: null, mark: null } : {}) }
   })
   const linkRef = useRef(link)
+  // The id of the account that answers: whoever the page was served to or signed in as, and since then
+  // whoever a list or a piece that is gone was answered as. Another tab of the browser may have signed in.
+  const whoRef = useRef(servedAccount?.id ?? null)
+  // The mark the autosave was last told: the link's, while the piece on the field is someone else's.
+  const markRef = useRef(link?.mark ?? null)
+  const setStoredMarkRef = useRef(setStoredMark)
+  setStoredMarkRef.current = setStoredMark
+  useEffect(() => setStoredMarkRef.current?.(markRef.current), [])
   // The arrangement's edit mark when it last matched what was saved, or when
   // it was put on the field. The page opens with nothing to undo, so that is
   // mark 0, unless the session had changes the last visit left unsaved, or
@@ -253,9 +357,23 @@ export function useSavedSessions({
       linkRef.current = next
       setLink(next)
       storeSessionLink(storage, next)
+      // The piece the browser keeps says which link it goes with, and is written anew for a mark just given:
+      // after the link, so that what a restart in between finds is a link without its piece, which it drops.
+      const mark = next?.mark ?? null
+      if (mark === markRef.current) return
+      markRef.current = mark
+      setStoredMarkRef.current?.(mark, mark !== null)
     },
     [storage],
   )
+
+  /** What is shared with the account, as the server listed it or as it is known to have changed since. */
+  const sharing = useCallback((rows: readonly SharedSummary[] | null, none: boolean) => {
+    sharedRef.current = rows
+    sharesNoneRef.current = none
+    setShared(rows)
+    setSharesNone(none)
+  }, [])
 
   /** The arrangement as it stands is what was saved (or, with no link, is a fresh start). */
   const markSaved = useCallback(
@@ -308,9 +426,54 @@ export function useSavedSessions({
   // is followed by the server signing the owner straight back in.
   useEffect(() => {
     setAccount(servedAccount)
+    whoRef.current = servedAccount?.id ?? null
   }, [servedAccount])
 
-  /** A request the server refused for want of a sign-in means the sign-in has lapsed. */
+  /** Signed out, by the person or by the server: the lists go, and so does any question about the account's copy. */
+  const signedOut = useCallback(() => {
+    setAccount(null)
+    whoRef.current = null
+    setSessions([])
+    sharing(null, false)
+    setNewer(null)
+    setEnded(null)
+  }, [sharing])
+
+  /** The piece on the field is in no account any more: its link is cut, and what is on the field would be lost. */
+  const cut = useCallback(
+    (link: SessionLink) => {
+      setNewer(null)
+      relink(cutLink(link))
+      savedMarkRef.current = Number.NaN
+      setLoose(loose())
+    },
+    [loose, relink],
+  )
+
+  /**
+   * A piece that was someone else's is no longer shared with the account:
+   * the share ended, the piece is gone, or the person took it off their list.
+   * Where it is the piece on the field, the field stays as it is and its
+   * link to the piece is cut. `say` is set where it was not the person's own
+   * doing, for `ended` to tell them. Answers whether it was that piece.
+   */
+  const unshared = useCallback(
+    (id: number | null, say: boolean): boolean => {
+      const link = linkRef.current
+      // A remote's own piece is put aside, link and all.
+      if (id === null || !link?.shared || link.id !== id || follows?.get()) return false
+      setEnded(say ? { by: link.shared.by, name: link.name } : null)
+      cut(link)
+      return true
+    },
+    [cut, follows],
+  )
+
+  /**
+   * A request the server refused for want of a sign-in means the sign-in has
+   * lapsed, and one it refused because a share ended means that of whichever
+   * piece was asked for: each is seen to here, once, whatever was asked.
+   */
   const asking = useCallback(
     <T,>(what: SessionBusy, ask: () => Promise<T>): Promise<T> => {
       const asked = (async () => {
@@ -319,11 +482,10 @@ export function useSavedSessions({
         try {
           return await ask()
         } catch (error) {
-          if (error instanceof ServerError && error.status === 401 && what !== 'signing-in') {
-            setAccount(null)
-            setSessions([])
-            setNewer(null)
-          }
+          if (error instanceof ServerError && error.status === 401 && what !== 'signing-in') signedOut()
+          if (error instanceof ShareEnded) unshared(error.id, true)
+          // An account that has no such piece says which account it is: another may have signed in, in another tab.
+          if (error instanceof ServerError && error.status === 404 && error.account !== null) whoRef.current = error.account
           throw error
         } finally {
           if (what !== null) setBusy(null)
@@ -331,7 +493,7 @@ export function useSavedSessions({
       })()
       return what === null ? asked : out(asked)
     },
-    [out],
+    [out, signedOut, unshared],
   )
 
   const requireServer = useCallback((): SessionServer => {
@@ -339,24 +501,87 @@ export function useSavedSessions({
     return server
   }, [server])
 
-  const refresh = useCallback(async () => {
-    const { own: listed } = await asking(null, () => requireServer().list())
-    setSessions(listed)
-    return listed
-  }, [asking, requireServer])
+  /**
+   * Aims the link at the account that answered, where that is not the one
+   * the piece was opened or saved under, or the link names none: the piece is
+   * what that account's lists say it is. One of its own, or one shared with
+   * it, stays linked at the save the link was stored with, never the list's.
+   * One in neither list is no piece of that account's: the field stays,
+   * saved nowhere there, and nothing is said of a share.
+   */
+  const aim = useCallback(
+    (lists: SavedLists) => {
+      const link = linkRef.current
+      const who = lists.account
+      // A remote's own piece is put aside, link and all.
+      if (who === null || !link || link.id === null || link.account === who || follows?.get()) return
+      const theirs = lists.shared?.find((entry) => entry.id === link.id)
+      if (!theirs && !lists.own.some((entry) => entry.id === link.id)) return cut(link)
+      const whose = theirs ? { by: theirs.by } : null
+      // Another kind of piece to this account than to the one before it: someone else's now, or its own now.
+      const crossed = (whose === null) !== (link.shared === null)
+      relink({
+        ...link,
+        account: who,
+        shared: whose,
+        revision: crossed && link.revision === null ? NO_SAVE_KNOWN : link.revision,
+        // Someone else's piece under this account has a mark of its own, which the piece the browser keeps is written with.
+        mark: whose === null ? null : newMark(),
+      })
+    },
+    [cut, follows, relink],
+  )
 
-  /** Signed out, by the person or by the server: the list goes, and so does any question about the account's copy. */
-  const signedOut = useCallback(() => {
-    setAccount(null)
-    setSessions([])
-    setNewer(null)
-  }, [])
+  /** Reads what the account holds, its own sessions and what is shared with it, and aims the link by it. */
+  const read = useCallback(async (): Promise<SavedLists> => {
+    const asked = linkRef.current?.id ?? null
+    const lists = await asking(null, () => requireServer().list())
+    setSessions(lists.own)
+    // No list of shared pieces at all is a server from before pieces were shared.
+    sharing(lists.shared, lists.shared === null)
+    whoRef.current = lists.account
+    // A list asked for before the field's piece was the saved session it is now says nothing of that one:
+    // one saved for the first time since is on no list that was made before it.
+    if ((linkRef.current?.id ?? null) === asked) aim(lists)
+    return lists
+  }, [aim, asking, requireServer, sharing])
+
+  const refresh = useCallback(async () => (await read()).own, [read])
 
   /**
-   * Puts what was read of the arrangement in the account: over the session
-   * `id` names, which the server refuses when it has been saved from somewhere
-   * else since `revision` (`newer` then says so), or as a new one.
+   * Before the piece on the field is saved: another account may be signed in
+   * than the one its link names, and the piece is asked for as what it is to
+   * that one. Where the lists cannot be read now the link stays, and the
+   * server refuses what is no piece of the account that asks.
    */
+  const aimed = useCallback(async () => {
+    const link = linkRef.current
+    const who = whoRef.current
+    if (who === null || !link || link.id === null || link.account === who) return
+    await read().catch(() => {})
+  }, [read])
+
+  /** A save landed: its row is the first of the list it is on, and says that this account saved it. */
+  const landed = useCallback(
+    (saved: SavedSummary, theirs: boolean) => {
+      // Who saved it is said only where the server says it at all.
+      const by = (before: SavedSummary | undefined) =>
+        before?.savedBy === undefined ? {} : { savedBy: { name: accountRef.current?.name ?? null, you: true } }
+      if (!theirs) {
+        setSessions((rows) => {
+          const before = rows.find((entry) => entry.id === saved.id)
+          return [{ ...before, ...saved, ...by(before) }, ...rows.filter((entry) => entry.id !== saved.id)]
+        })
+        return
+      }
+      const rows = sharedRef.current
+      const before = rows?.find((entry) => entry.id === saved.id)
+      if (!rows || !before) return
+      sharing([{ ...before, ...saved, ...by(before) }, ...rows.filter((entry) => entry !== before)], false)
+    },
+    [sharing],
+  )
+
   /** The audio files of the Local and Library sounds a save needs, read as they are where they can be. */
   const readCarried = useCallback(
     async (serialized: string): Promise<Carried> => {
@@ -366,48 +591,93 @@ export function useSavedSessions({
     [made],
   )
 
+  /**
+   * Puts what was read of the arrangement in the account: over the session
+   * `over` names, which the server refuses when it has been saved from
+   * somewhere else since its revision (`newer` then says so), or as a new one.
+   */
   const push = useCallback(
     async (
-      target: SessionServer,
+      plain: SessionServer,
       serialized: string,
       name: string,
-      {
-        id,
-        revision,
-        carried,
-        field = fieldRef.current,
-      }: { id?: number; revision?: number | null; carried?: Carried; field?: number } = {},
+      { over = null, carried, field = fieldRef.current }: { over?: Over | null; carried?: Carried; field?: number } = {},
     ): Promise<SavedSummary> => {
       // Which of two saves stays is asked of the session this save is of, and of no other: once
       // another has taken the field, neither the question nor its being settled is that one's.
       const onField = () => fieldRef.current === field
-      // The audio of its takes goes first: the session is saved once the account has it.
-      const kept = await keepTakes(target, takesRef.current, takesIn(parseScore(serialized), made))
-      // So do the audio files of its Local and Library sounds, as they are. One that cannot be read
-      // here now keeps the file the account's copy names for it.
-      const { sounds, read } = carried ?? (await readCarried(serialized))
-      const files = await keepSoundFiles(target, sounds, read, async () =>
-        id === undefined ? [] : (await target.open(id)).files,
-      )
-      const packed = { ...packSession(serialized, made, kept), ...(files === null ? {} : { files }) }
+      // Set where the save goes over someone else's piece.
+      const theirs = over?.shared ? over : null
+      // A server from before pieces were shared has no way to take a save of such a piece.
+      if (theirs && sharesNoneRef.current) throw new Error(SERVER_SHARES_NONE)
+      const target = serverFor(plain, over)
       let saved: SavedSummary
       try {
-        saved = await target.save({
-          ...(id === undefined ? {} : { id, ...(revision == null ? {} : { revision }) }),
-          name,
-          ...packed,
-        })
+        // The audio of its takes goes first: the session is saved once the account has it.
+        const kept = await keepTakes(target, takesRef.current, takesIn(parseScore(serialized), made))
+        // So do the audio files of its Local and Library sounds, as they are. One that cannot be read
+        // here now keeps the file the account's copy names for it.
+        const { sounds, read } = carried ?? (await readCarried(serialized))
+        const files = await keepSoundFiles(target, sounds, read, async () =>
+          over === null ? [] : (await target.open(over.id)).files,
+        )
+        const packed = { ...packSession(serialized, made, kept), ...(files === null ? {} : { files }) }
+        try {
+          saved = await target.save({
+            ...(over === null ? {} : { id: over.id, ...(over.revision == null ? {} : { revision: over.revision }) }),
+            name,
+            ...packed,
+          })
+        } catch (error) {
+          if (error instanceof SessionConflict && onField()) setNewer(newerSave(error.theirs, true, theirs !== null))
+          // Deleted from the account meanwhile (in another browser): it is saved afresh. Only a piece of the
+          // account's own is, and only where the account that has no such piece is the one it was saved under.
+          const gone = error instanceof ServerError && error.status === 404 ? error : null
+          if (!gone || over === null || theirs || gone.account !== over.account) throw error
+          saved = await target.save({ name, ...packed })
+        }
       } catch (error) {
-        if (error instanceof SessionConflict && onField()) setNewer({ theirs: error.theirs, mine: true })
-        // Deleted from the account meanwhile (in another browser): it is saved afresh.
-        if (!(error instanceof ServerError && error.status === 404 && id !== undefined)) throw error
-        saved = await target.save({ name, ...packed })
+        // Someone else's piece is never saved afresh, wherever in the save the server had no such piece.
+        if (!(theirs && error instanceof ServerError && error.status === 404)) throw error
+        // A server that names no account is one from before pieces were shared: the piece is not gone, and it cannot be saved there.
+        if (error.account === null) {
+          sharing(null, true)
+          throw new Error(SERVER_SHARES_NONE)
+        }
+        // The account the piece was opened under has it no longer: its share ended, by another name.
+        if (error.account === theirs.account) throw new ShareEnded(error.message, theirs.id)
+        throw error
       }
-      if (onField()) setNewer(null)
-      setSessions((listed) => [saved, ...listed.filter((entry) => entry.id !== saved.id)])
+      if (onField()) {
+        setNewer(null)
+        setEnded(null)
+      }
+      landed(saved, theirs !== null)
       return saved
     },
-    [made, readCarried],
+    [landed, made, readCarried, sharing],
+  )
+
+  /**
+   * A copy under the name of the session on the field, as a session of the
+   * account's own: under that name where the account has none of it, and
+   * otherwise counted on. A name the server answers as taken after all (saved
+   * from another browser since the list was read) is counted on once more.
+   */
+  const pushCopy = useCallback(
+    async (plain: SessionServer, serialized: string, name: string, options: { carried?: Carried; field?: number }) => {
+      const names = (rows: readonly SavedSummary[]) => rows.map((row) => row.name)
+      const called = freeName(name, names(sessionsRef.current))
+      try {
+        return await push(plain, serialized, called, options)
+      } catch (error) {
+        if (!(error instanceof ServerError && error.status === 422)) throw error
+        const listed = await refresh().catch(() => null)
+        if (!listed?.some((row) => row.name === called)) throw error
+        return push(plain, serialized, freeName(name, names(listed)), options)
+      }
+    },
+    [push, refresh],
   )
 
   /**
@@ -441,6 +711,7 @@ export function useSavedSessions({
     async (address: string, password: string) => {
       const signedIn = await asking('signing-in', () => requireServer().signIn(address, password))
       setAccount(signedIn)
+      whoRef.current = signedIn.id
       onAccountChangeRef.current?.()
       return signedIn
     },
@@ -457,56 +728,83 @@ export function useSavedSessions({
     async (name?: string, options: { copy?: boolean } = {}) => {
       requireOwnPiece()
       const target = requireServer()
-      // Asked for again while a save is out (the key, pressed twice): it starts from what that
-      // save leaves, or the account would take the first for a save from somewhere else.
-      while (savingRef.current) await savingRef.current.catch(() => {})
-      const current = linkRef.current
-      const wanted = sessionName(name ?? current?.name ?? '')
-      if (!wanted) throw new Error('Give the session a name to save it under.')
-      const field = fieldRef.current
-      const saving = asking('saving', async () => {
-        await beforeSaveRef.current?.()
-        // Another session took the field while that was waited for: what would be read now is not
-        // the one this save was asked of, and would go over it.
-        if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
-        // Read together: edits made while the requests are out are not in it.
-        const mark = arrangement.editMark
-        const serialized = arrangement.serialize()
-        const over = options.copy || current?.id == null ? undefined : current.id
-        // A sound that cannot be read here keeps the audio the session's own file has for it.
-        const carried = await carriedForFile(serialized, current?.file ?? null)
-        const saved = await push(target, serialized, wanted, { id: over, revision: current?.revision, carried, field })
-        // Another session took the field while the request was out: the account has this save, and the field is not it.
-        if (fieldRef.current !== field) return saved
-        setSilent(NO_SILENT_SOUNDS)
-        const file = options.copy ? null : (current?.file ?? null)
-        if (file !== null && current) {
-          // On a file too, which this did not write: the account has what is on the field, and the
-          // session is as much changed since its file was written as it was.
-          const now = linkRef.current ?? current
-          relink({ ...now, id: saved.id, revision: saved.revision, behind: false })
+      for (let again = false; ; again = true) {
+        // Asked for again while a save is out (the key, pressed twice): it starts from what that
+        // save leaves, or the account would take the first for a save from somewhere else.
+        while (savingRef.current) await savingRef.current.catch(() => {})
+        await aimed()
+        const current = linkRef.current
+        const over = options.copy || current?.id == null ? null : { ...current, id: current.id }
+        // Asked once more of an account that has no such piece: nothing goes there under a name nobody gave.
+        if (again && over === null && name === undefined) throw new Error(NAME_IT)
+        // Someone else's piece keeps the name its owner gave it.
+        const wanted = sessionName(over?.shared ? over.name : (name ?? current?.name ?? ''))
+        if (!wanted) throw new Error(NAME_IT)
+        const field = fieldRef.current
+        const saving = asking('saving', async () => {
+          await beforeSaveRef.current?.()
+          // Another session took the field while that was waited for: what would be read now is not
+          // the one this save was asked of, and would go over it.
+          if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
+          // Read together: edits made while the requests are out are not in it.
+          const mark = arrangement.editMark
+          const serialized = arrangement.serialize()
+          // A sound that cannot be read here keeps the audio the session's own file has for it.
+          const carried = await carriedForFile(serialized, current?.file ?? null)
+          // A copy nobody named takes the name of the one on the field, or the next one that is free.
+          const saved =
+            options.copy && name === undefined
+              ? await pushCopy(target, serialized, wanted, { carried, field })
+              : await push(target, serialized, wanted, { over, carried, field })
+          // Another session took the field while the request was out: the account has this save, and the field is not it.
+          if (fieldRef.current !== field) return saved
+          setSilent(NO_SILENT_SOUNDS)
+          const file = options.copy ? null : (current?.file ?? null)
+          if (file !== null && current) {
+            // On a file too, which this did not write: the account has what is on the field, and the
+            // session is as much changed since its file was written as it was.
+            const now = linkRef.current ?? current
+            relink({ ...now, id: saved.id, revision: saved.revision, behind: false, account: whoRef.current })
+            return saved
+          }
+          // A copy is a session of the account's own; the file, if it has one, stays the first one's.
+          relink({
+            id: saved.id,
+            file,
+            name: saved.name,
+            edited: false,
+            revision: saved.revision,
+            behind: false,
+            account: whoRef.current,
+            shared: over?.shared ?? null,
+            mark: over?.shared ? over.mark : null,
+          })
+          markSaved(mark)
           return saved
+        })
+        savingRef.current = saving
+        try {
+          return await saving
+        } catch (error) {
+          // Answered by another account than the one the piece was saved under, which has no such piece:
+          // nothing was saved afresh. The save is asked once more, of what the piece is to that account.
+          const elsewhere =
+            error instanceof ServerError && error.status === 404 && error.account !== null && error.account !== over?.account
+          if (again || over === null || !elsewhere) throw error
+        } finally {
+          if (savingRef.current === saving) savingRef.current = null
         }
-        // A copy is a session of its own; the file, if it has one, stays the first one's.
-        relink({ id: saved.id, file, name: saved.name, edited: false, revision: saved.revision, behind: false, ...OWN_PIECE })
-        markSaved(mark)
-        return saved
-      })
-      savingRef.current = saving
-      try {
-        return await saving
-      } finally {
-        if (savingRef.current === saving) savingRef.current = null
       }
     },
-    [arrangement, asking, carriedForFile, markSaved, push, relink, requireOwnPiece, requireServer],
+    [aimed, arrangement, asking, carriedForFile, markSaved, push, pushCopy, relink, requireOwnPiece, requireServer],
   )
 
-  const open = useCallback(
-    // `lost` is asked just before the field is taken, by an open nobody pressed for: true leaves the field alone.
-    async (id: number, lost?: () => boolean) => {
+  const openPiece = useCallback(
+    // `whose` is set for someone else's piece. `lost` is asked just before the field is taken, by an open
+    // nobody pressed for: true leaves the field alone.
+    async (id: number, whose: SessionLink['shared'], lost?: () => boolean) => {
       requireOwnPiece()
-      const target = requireServer()
+      const target = serverFor(requireServer(), { id, shared: whose })
       const field = fieldRef.current
       return asking('opening', async () => {
         const saved = await target.open(id)
@@ -536,6 +834,7 @@ export function useSavedSessions({
         swapIn(score)
         fieldRef.current += 1
         setNewer(null)
+        setEnded(null)
         const unread = unreadSoundsNote(brought.unread)
         setSilent(silentSounds(brought.unread))
         const silent = new Map(brought.unread.map(({ uid }) => [uid, soundFile(uid)]))
@@ -546,8 +845,24 @@ export function useSavedSessions({
                 files: carried.filter((entry) => isSavedSoundFile(entry) && silent.has(entry.uid)),
                 soundFile: (uid) => silent.get(uid) ?? null,
               }
-        relink({ id: saved.id, file: null, name: saved.name, edited: false, revision: saved.revision, behind: false, ...OWN_PIECE })
+        // Someone else's piece has taken the field: its link has a mark of its own, which the piece the browser keeps is written with.
+        relink({
+          id: saved.id,
+          file: null,
+          name: saved.name,
+          edited: false,
+          revision: saved.revision,
+          behind: false,
+          account: whoRef.current,
+          shared: whose,
+          mark: whose ? newMark() : null,
+        })
         markSaved(arrangement.editMark)
+        // Opened from this account now, as the server has it from here on.
+        const rows = sharedRef.current
+        if (whose && rows?.some((row) => row.id === id && !row.opened)) {
+          sharing(rows.map((row) => (row.id === id ? { ...row, opened: true } : row)), false)
+        }
         return {
           id: saved.id,
           name: saved.name,
@@ -557,7 +872,25 @@ export function useSavedSessions({
         }
       })
     },
-    [arrangement, asking, made, markSaved, relink, requireOwnPiece, requireServer, swapIn],
+    [arrangement, asking, made, markSaved, relink, requireOwnPiece, requireServer, sharing, swapIn],
+  )
+
+  const open = useCallback(
+    async (id: number) => {
+      requireOwnPiece()
+      // Whose it is, by the account's lists: a piece on neither, where the server may share some, has them read again.
+      const among = (own: readonly SavedSummary[], theirs: readonly SharedSummary[] | null) => {
+        const row = theirs?.find((entry) => entry.id === id)
+        return row ? { by: row.by } : own.some((entry) => entry.id === id) || sharesNoneRef.current ? null : undefined
+      }
+      let whose = among(sessionsRef.current, sharedRef.current)
+      if (whose === undefined) {
+        const lists = await read().catch(() => null)
+        whose = lists ? among(lists.own, lists.shared) : undefined
+      }
+      return openPiece(id, whose ?? null)
+    },
+    [openPiece, read, requireOwnPiece],
   )
 
   const remove = useCallback(
@@ -619,14 +952,15 @@ export function useSavedSessions({
     async (
       serialized: string,
       fileName: string,
-      { id, revision, carried }: { id: number | null; revision: number | null; carried?: Carried },
+      // `over` is the session of the account the file's save goes over as well; null for its first save there.
+      { over, carried }: { over: Over | null; carried?: Carried },
     ): Promise<Pick<SessionFile, 'account' | 'note'>> => {
       if (!server) return {}
       const field = fieldRef.current
       // The link of the session this save is of: none once another has taken the field.
       const linkNow = () => (fieldRef.current === field ? linkRef.current : null)
       try {
-        if (id === null) {
+        if (over === null) {
           // Its first save to the account. One of its name there is most likely this session,
           // saved from another machine: neither goes over the other until the person says which.
           const listed = await refresh().catch(() => sessionsRef.current)
@@ -639,21 +973,30 @@ export function useSavedSessions({
         }
         // The account keeps the name it has for it: two machines may call their files differently.
         // A list that was not read yet (the app opened while the account was away) is read for it now.
-        const nameThere = (listed: readonly SavedSummary[]) => listed.find((entry) => entry.id === id)?.name
-        const there =
-          nameThere(sessionsRef.current) ??
-          (id === null ? undefined : nameThere(await refresh().catch(() => sessionsRef.current)))
+        // Someone else's piece is among what is shared with the account, and its name is its owner's.
+        const nameThere = (own: readonly SavedSummary[], theirs: readonly SharedSummary[] | null) =>
+          (over?.shared ? (theirs ?? []) : own).find((entry) => entry.id === over?.id)?.name
+        let there = nameThere(sessionsRef.current, sharedRef.current)
+        if (there === undefined && over !== null) {
+          const lists = await read().catch(() => null)
+          if (lists) there = nameThere(lists.own, lists.shared)
+        }
         const name = there ?? sessionName(fileName) ?? UNTITLED
-        const saved = await push(server, serialized, name, { id: id ?? undefined, revision, carried, field })
+        const saved = await push(server, serialized, name, { over, carried, field })
         const now = linkNow()
         // Edits made while the request was out stay marked.
-        if (now) relink({ ...now, id: saved.id, revision: saved.revision, behind: false })
+        if (now) relink({ ...now, id: saved.id, revision: saved.revision, behind: false, account: whoRef.current })
         return { account: 'saved' }
       } catch (error) {
         if (error instanceof SessionConflict) return { account: 'newer' }
+        // No longer shared with the account: the piece is on its file alone from here, and in no account.
+        if (error instanceof ShareEnded && unshared(error.id, true)) return { note: error.message }
+        // An account that has no such piece says which account it is: the next save looks the piece up there.
+        if (error instanceof ServerError && error.status === 404 && error.account !== null) whoRef.current = error.account
         // The file has the save and the account does not, whether or not it had the session before.
         const now = linkNow()
         if (now && !now.behind) relink({ ...now, behind: true })
+        if (messageFrom(error) === SERVER_SHARES_NONE) return { account: 'behind', note: `Saved to its file. ${SERVER_SHARES_NONE}` }
         if (error instanceof ServerError && error.status === 401) {
           signedOut()
           return { account: 'behind', note: 'Saved to its file. Sign in again to save it to your account too.' }
@@ -662,7 +1005,7 @@ export function useSavedSessions({
         return { account: 'behind', note: `Saved to its file. ${why.replace(/\.$/, '')}: your account gets it at the next save.` }
       }
     },
-    [push, refresh, relink, server, signedOut],
+    [push, read, refresh, relink, server, signedOut, unshared],
   )
 
   const saveFile = useCallback(
@@ -672,6 +1015,7 @@ export function useSavedSessions({
       // Asked for again while a save is out (an agent's, beside the person's): it starts from what
       // that save leaves, or the account would take the first for a save from somewhere else.
       while (savingRef.current) await savingRef.current.catch(() => {})
+      await aimed()
       const current = linkRef.current
       const field = fieldRef.current
       const saving = asking('saving', async () => {
@@ -679,7 +1023,7 @@ export function useSavedSessions({
         // Another session took the field while that was waited for: it is not the one whose file this is.
         if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
         // Read together: edits made while the file is written are not in it.
-        const mark = arrangement.editMark
+        const saved = arrangement.editMark
         const serialized = arrangement.serialize()
         const name = current?.name ?? UNTITLED
         const carried = await carriedForFile(serialized, current?.file ?? null)
@@ -691,6 +1035,7 @@ export function useSavedSessions({
         // Another session took the field while the file was written: the file has this save, and the field is not it.
         if (fieldRef.current !== field) return file
         setSilent(NO_SILENT_SOUNDS)
+        setEnded(null)
         // In a browser the file is a copy: the session stays where it was.
         if (written.path === null) return file
         // The session is on this file from here on, under the file's name. Saved as another file, it
@@ -701,12 +1046,23 @@ export function useSavedSessions({
         // A save the account was meant to have and did not get is owed it still, and goes with this one.
         const behind = id !== null || (!detached && current?.behind === true)
         const goes = accountRef.current !== null && (behind || toAccount)
-        relink({ id, file: written.path, name: written.name, edited: false, revision, behind, ...OWN_PIECE })
-        markSaved(mark)
+        // What the link says of the account's session stays with it: under which account, and whose piece it is.
+        const over = id === null || !current ? null : { id, revision, account: current.account, shared: current.shared }
+        const mark = over?.shared ? (current?.mark ?? null) : null
+        relink({
+          id,
+          file: written.path,
+          name: written.name,
+          edited: false,
+          revision,
+          behind,
+          ...(over ? { account: over.account, shared: over.shared, mark } : IN_NO_ACCOUNT),
+        })
+        markSaved(saved)
         // On another file now, and not in the account: what was asked of the first one is not asked of this.
         if (as && id === null) setNewer(null)
         if (!goes) return file
-        return { ...file, ...(await pushAfterFile(serialized, written.name, { id, revision, carried })) }
+        return { ...file, ...(await pushAfterFile(serialized, written.name, { over, carried })) }
       })
       savingRef.current = saving
       try {
@@ -715,7 +1071,7 @@ export function useSavedSessions({
         if (savingRef.current === saving) savingRef.current = null
       }
     },
-    [arrangement, asking, carriedForFile, fileBytes, markSaved, pushAfterFile, readRecent, relink, requireFiles, requireOwnPiece],
+    [aimed, arrangement, asking, carriedForFile, fileBytes, markSaved, pushAfterFile, readRecent, relink, requireFiles, requireOwnPiece],
   )
 
   const openFile = useCallback(
@@ -743,10 +1099,11 @@ export function useSavedSessions({
         fieldRef.current += 1
         // In a browser the file was only where it came from: the session is on none.
         setNewer(null)
+        setEnded(null)
         relink(
           picked.path === null
             ? null
-            : { id: null, file: picked.path, name: picked.name, edited: false, revision: null, behind: false, ...OWN_PIECE },
+            : { id: null, file: picked.path, name: picked.name, edited: false, revision: null, behind: false, ...IN_NO_ACCOUNT },
         )
         markSaved(arrangement.editMark)
         readRecent()
@@ -763,6 +1120,7 @@ export function useSavedSessions({
   const letGo = useCallback(() => {
     fieldRef.current += 1
     setNewer(null)
+    setEnded(null)
     setSilent(NO_SILENT_SOUNDS)
     relink(null)
     markSaved(arrangement.editMark)
@@ -798,12 +1156,14 @@ export function useSavedSessions({
     async (id: number, onto: SessionLink | null = null, lost?: () => boolean) => {
       const before = linkRef.current
       const kept = onto ?? (before?.id === id ? before : null)
-      const opened = await open(id, lost)
-      if (!kept || kept.file === null || !files) return
+      // Whose piece it is, the link it is opened in place of says.
+      await openPiece(id, kept?.shared ?? null, lost)
+      const opened = linkRef.current
+      if (!kept || kept.file === null || !files || opened?.id !== id) return
       const { file } = kept
       // Still on its file, which has yet to be given what was opened: should
       // the write fail, the session shows as changed and Save tries again.
-      relink({ id, file, name: kept.name, edited: true, revision: opened.revision, behind: false, ...OWN_PIECE })
+      relink({ ...opened, file, name: kept.name, edited: true })
       savedMarkRef.current = Number.NaN
       const serialized = arrangement.serialize()
       const mark = arrangement.editMark
@@ -816,12 +1176,12 @@ export function useSavedSessions({
         if (!written || written.path === null) return
         // Another session took the field while the file was written: it is not on this file.
         if (fieldRef.current !== field) return void readRecent()
-        relink({ id, file: written.path, name: written.name, edited: false, revision: opened.revision, behind: false, ...OWN_PIECE })
+        relink({ ...opened, file: written.path, name: written.name, edited: false })
         markSaved(mark)
         readRecent()
       })
     },
-    [arrangement, asking, carriedForFile, fileBytes, files, markSaved, open, readRecent, relink],
+    [arrangement, asking, carriedForFile, fileBytes, files, markSaved, openPiece, readRecent, relink],
   )
 
   const look = useCallback(
@@ -829,9 +1189,9 @@ export function useSavedSessions({
       const current = linkRef.current
       // A remote asks the account nothing: its own session is put aside, and the one on the field is not its own.
       if (!server || accountRef.current === null || busyRef.current !== null || follows?.get()) return null
-      let listed: readonly SavedSummary[]
+      let lists: SavedLists
       try {
-        listed = await refresh()
+        lists = await read()
       } catch {
         // Not reachable, or signed out meanwhile: nothing to say about it now.
         return null
@@ -840,7 +1200,12 @@ export function useSavedSessions({
       // It became a remote while the list was fetched.
       if (follows?.get()) return null
       if (!current || current.id === null || link?.id !== current.id || busyRef.current !== null) return null
-      const theirs = listed.find((entry) => entry.id === link.id)
+      // Someone else's piece is among what is shared with the account. A server that shares none
+      // cannot say how it stands: the link stays, and `cannotSave` says the piece cannot be saved there.
+      if (link.shared && lists.shared === null) return null
+      const theirs = (link.shared ? (lists.shared ?? []) : lists.own).find((entry) => entry.id === link.id)
+      // No longer among what is shared with the account: the share ended.
+      if (!theirs && link.shared) unshared(link.id, true)
       // Gone from the account (the next save puts it back), or a server that does not count saves.
       if (!theirs || theirs.revision === null) return null
       if (link.revision === null) {
@@ -859,7 +1224,7 @@ export function useSavedSessions({
             const serialized = arrangement.serialize()
             // On a launch the folder is not open: a sound that cannot be read keeps what its file has.
             const carried = await carriedForFile(serialized, link.file)
-            return push(server, serialized, theirs.name, { id: link.id ?? undefined, revision: link.revision, carried, field })
+            return push(server, serialized, theirs.name, { over: { ...link, id: theirs.id }, carried, field })
           })
           const now = linkRef.current
           if (now?.id === saved.id) relink({ ...now, revision: saved.revision, behind: false })
@@ -868,9 +1233,10 @@ export function useSavedSessions({
           return error instanceof SessionConflict ? 'newer' : null
         }
       }
-      const mine = link.edited || link.behind
-      if (mine || !mayPull) {
-        setNewer({ theirs, mine })
+      // A save by another person is asked about whatever has changed here: it never comes by itself.
+      const asks = newerSave(theirs, link.edited || link.behind, link.shared !== null)
+      if (asks.mine || !mayPull) {
+        setNewer(asks)
         return 'newer'
       }
       try {
@@ -884,11 +1250,11 @@ export function useSavedSessions({
         // It is on the field and its file could not be written: the session shows as changed, and Save writes it.
         if (now.revision !== null && now.revision >= theirs.revision) return 'pulled'
         // It could not take the field's place right now, or the session here has changed since: the person is asked instead.
-        setNewer({ theirs, mine: now.edited || now.behind })
+        setNewer(newerSave(theirs, now.edited || now.behind, now.shared !== null))
         return 'newer'
       }
     },
-    [arrangement, asking, carriedForFile, follows, pull, push, refresh, relink, server],
+    [arrangement, asking, carriedForFile, follows, pull, push, read, relink, server, unshared],
   )
   const sync = useCallback((options?: { pull?: boolean }) => out(look(options)), [look, out])
 
@@ -902,7 +1268,13 @@ export function useSavedSessions({
       if (!asked || !link || (link.id !== asked.theirs.id && !theirsToBe)) return void setNewer(null)
       if (keep === 'theirs') return pull(asked.theirs.id, link)
       // This one goes over theirs: it is saved as if it had started from their save.
-      relink({ ...link, id: asked.theirs.id, revision: asked.theirs.revision })
+      relink({
+        ...link,
+        id: asked.theirs.id,
+        revision: asked.theirs.revision,
+        // One that was in no account until now is the account's from here.
+        account: link.id === null ? whoRef.current : link.account,
+      })
       setNewer(null)
       if (link.file !== null && files) {
         const written = await saveFile()
@@ -922,19 +1294,90 @@ export function useSavedSessions({
   syncRef.current = sync
   useEffect(() => {
     if (!server || email === null) {
-      // Signed out, here or by a token the shell found dead: the list goes, and so does any question about the account's copy.
+      // Signed out, here or by a token the shell found dead: the lists go, and so does any question about the account's copy.
       setSessions([])
+      sharing(null, false)
       setNewer(null)
+      setEnded(null)
       return
     }
     void syncRef.current({ pull: true })
-  }, [server, email])
+  }, [server, email, sharing])
+
+  const shares = useCallback(
+    async (id: number) => {
+      requireOwnPiece()
+      const target = requireServer()
+      const listed = await asking(null, () => target.shares(id))
+      // How many it is shared with is on its row too.
+      setSessions((rows) => rows.map((row) => (row.id === id ? { ...row, sharedWith: listed.length } : row)))
+      return listed
+    },
+    [asking, requireOwnPiece, requireServer],
+  )
+
+  const share = useCallback(
+    async (id: number, address: string) => {
+      requireOwnPiece()
+      const target = requireServer()
+      return asking(null, () => target.share(id, address))
+    },
+    [asking, requireOwnPiece, requireServer],
+  )
+
+  const endShare = useCallback(
+    async (id: number, ending: number) => {
+      requireOwnPiece()
+      const target = requireServer()
+      await asking(null, () => target.endShare(id, ending))
+      setSessions((rows) => rows.map((row) => (row.id === id && row.sharedWith ? { ...row, sharedWith: row.sharedWith - 1 } : row)))
+    },
+    [asking, requireOwnPiece, requireServer],
+  )
+
+  const leaveShared = useCallback(
+    async (id: number) => {
+      requireOwnPiece()
+      const target = requireServer()
+      await asking('deleting', async () => {
+        try {
+          await target.leave(id)
+        } catch (error) {
+          // No longer shared with the account, or gone, is what was asked for.
+          if (!(error instanceof ShareEnded || (error instanceof ServerError && error.status === 404))) throw error
+        }
+      })
+      sharing(sharedRef.current?.filter((row) => row.id !== id) ?? null, sharesNoneRef.current)
+      // What is on the field stays, as a piece saved nowhere in the account. Nobody but the person ended this share.
+      unshared(id, false)
+    },
+    [asking, requireOwnPiece, requireServer, sharing, unshared],
+  )
+
+  const copyShared = useCallback(
+    async (id: number) => {
+      requireOwnPiece()
+      const target = requireServer()
+      const copy = await asking('saving', () => target.copy(id))
+      const { leftOut: _leftOut, ...row } = copy
+      setSessions((rows) => [row, ...rows.filter((entry) => entry.id !== row.id)])
+      return copy
+    },
+    [asking, requireOwnPiece, requireServer],
+  )
+
+  const unopened = useMemo(() => (shared ?? []).filter((row) => !row.opened), [shared])
 
   return {
     available: server !== null && reachable,
     account,
     sessions,
+    shared,
+    unopened,
     current: link,
+    whose: link?.shared?.by ?? null,
+    ended,
+    cannotSave: sharesNone && link !== null && link.shared !== null,
     files: files ? { keepsPaths: files.keepsPaths } : null,
     unsaved: link ? link.edited : isLoose,
     busy,
@@ -949,6 +1392,11 @@ export function useSavedSessions({
     silent,
     note,
     remove,
+    shares,
+    share,
+    endShare,
+    leaveShared,
+    copyShared,
     saveFile,
     openFile,
     recentFiles,

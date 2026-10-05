@@ -3,7 +3,7 @@
 // hook and the page's station say to each other. Types only, so that naming
 // one of them does not name the hook.
 
-import type { Account, SavedSummary, SessionLink } from './saved-sessions'
+import type { Account, PieceCopy, PieceShare, SavedSummary, SessionLink, SharedSummary } from './saved-sessions'
 import type { SilentSound } from './session-audio-files'
 import type { RecentFile } from './session-files'
 import type { ReadableValue } from './value-store'
@@ -44,6 +44,14 @@ export interface NewerSave {
   theirs: SavedSummary
   /** The session here has something that copy lacks: opening theirs loses it. */
   mine: boolean
+  /**
+   * Another person saved it, and not this account from somewhere else: their
+   * name, or null where the server cannot say who. Absent for a save of the
+   * account's own. There is one copy of the piece for everyone and theirs
+   * went over the one this started from, which only the field still has, so
+   * `mine` is true with it whatever has changed here.
+   */
+  savedBy?: { name: string | null }
   /**
    * The session here was never in the account, and the account has one of
    * its name: taken to be the same session, saved from another machine, for
@@ -97,8 +105,33 @@ export interface SavedSessions {
   account: Account | null
   /** The account's saved sessions, latest first; empty while signed out. */
   sessions: readonly SavedSummary[]
+  /**
+   * The pieces other people share with the account, latest first. Null where
+   * the server shares none (one from before pieces were shared), while signed
+   * out, and until the server has listed them: there is nothing to share
+   * with, and nothing to show of sharing, until it is a list.
+   */
+  shared: readonly SharedSummary[] | null
+  /** The ones of `shared` that have not been opened from this account yet. */
+  unopened: readonly SharedSummary[]
   /** Where the session on the field is saved, in the account, a file or both; null for one that has never been saved. */
   current: SessionLink | null
+  /** The name of the person whose piece is on the field, where it is someone else's; null for a piece of the account's own, and for one saved nowhere. */
+  whose: string | null
+  /**
+   * The piece on the field was someone else's and is no longer shared with
+   * the account: `by` is whose it was and `name` what it was called. The
+   * field is as it was and saved nowhere in the account, and Save keeps it
+   * there under a name. Null again once it is saved, or another piece has the field.
+   */
+  ended: { by: string; name: string } | null
+  /**
+   * The piece on the field is someone else's, and the server that answers
+   * shares no pieces (the site runs a build from before it did): it cannot be
+   * saved over there. The link stays, and `save` with `copy` keeps what is on
+   * the field as a piece of the account's own.
+   */
+  cannotSave: boolean
   /** Sessions can be saved to a file and opened from one here; `keepsPaths` where a file is saved over again by itself. */
   files: { keepsPaths: boolean } | null
   /** Something on the field would be lost by opening another session or starting a new one. */
@@ -110,6 +143,10 @@ export interface SavedSessions {
   /**
    * Saves the arrangement to the account: over the session on the field, or
    * as a new one when there is none or `copy` is set. `name` renames it.
+   * Someone else's piece keeps the name its owner gave it, whatever `name`
+   * says. A copy with no `name` is a session of the account's own under the
+   * name of the one on the field, or under that name counted on ("Dusk 2")
+   * where the account has one of it.
    */
   save: (name?: string, options?: { copy?: boolean }) => Promise<SavedSummary>
   /**
@@ -128,6 +165,7 @@ export interface SavedSessions {
   sync: (options?: { pull?: boolean }) => Promise<'pulled' | 'pushed' | 'newer' | null>
   /** Answers `newer`: `theirs` opens the account's copy in place of this one, `mine` saves this one over it. */
   settle: (keep: 'theirs' | 'mine') => Promise<void>
+  /** Opens a session of the account's own, or a piece that is shared with it, by its id. */
   open: (id: number) => Promise<OpenedSession>
   /**
    * The sounds the last session opened here carries that could not be read,
@@ -139,6 +177,28 @@ export interface SavedSessions {
   /** `silent` in one line, as an agent is told it. Null when there are none. */
   note: string | null
   remove: (id: number) => Promise<void>
+  /** Who a session of the account's own is shared with, the first share first. */
+  shares: (id: number) => Promise<PieceShare[]>
+  /**
+   * Shares a session of the account's own with an address. Answers with what
+   * the server says of it, which is the same whether or not the address has
+   * an account; `shares` lists it from then on.
+   */
+  share: (id: number, email: string) => Promise<string>
+  /** Ends one share of a session of the account's own. */
+  endShare: (id: number, share: number) => Promise<void>
+  /**
+   * Takes a piece that is shared with the account off its list, which ends
+   * that share. Where it is the piece on the field, the field stays as a
+   * piece saved nowhere, and `ended` says nothing.
+   */
+  leaveShared: (id: number) => Promise<void>
+  /**
+   * Copies a piece that is shared with the account as a session of its own,
+   * on the server: the piece as it was last saved, and not what is on the
+   * field. The copy is listed among `sessions`; the field stays as it is.
+   */
+  copyShared: (id: number) => Promise<PieceCopy>
   /**
    * Writes the session to a file: over its own, or to one the person picks
    * when it has none or `as` is set, and it is on that file from then on.
