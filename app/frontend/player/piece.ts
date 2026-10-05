@@ -282,7 +282,12 @@ export function playedPiece(opened: OpenedPiece): PlayedPiece {
       get state() {
         return transport.state
       },
-      start: (at) => transport.start(at),
+      start: (at) => {
+        // A piece that does not loop stands at its end once it has played through, and a start from there
+        // is over at once: it goes back to its start first.
+        if (transport.state !== 'playing') transport.stop()
+        transport.start(at)
+      },
       stop: () => transport.stop(),
       onChange: (listener) => transport.onChange(() => listener()),
     },

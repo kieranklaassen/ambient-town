@@ -901,6 +901,14 @@ export class Arrangement {
   private readonly held = new Set<string>()
   /** The step `undoSince` took back for good, by its number: redo does not bring it back. */
   private takenBack: number | null = null
+  /**
+   * How many numbers the pieces before this one used up. The document numbers
+   * a new piece's steps from one again, and whoever kept a step's number (the
+   * agent pane's Undo on a row, a throw Scatter would take back) would find it
+   * again on a step of the new piece and take that back. Added to every
+   * number handed out, so one is never given twice while the page is up.
+   */
+  private stepsBefore = 0
   // Tempo changes since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
   /**
@@ -1506,12 +1514,14 @@ export class Arrangement {
   }
 
   /**
-   * The steps undo would take back, oldest first, each by the number the
-   * document gave it. Whoever made a step can find it here again later, and
-   * count how many undos reach it.
+   * The steps undo would take back, oldest first, each by a number of its
+   * own: the one the document gave it, counted on from the pieces before
+   * (`stepsBefore`). Whoever made a step can find it here again later, and
+   * count how many undos reach it; a step of a piece since replaced is never
+   * found.
    */
   get undoSteps(): readonly number[] {
-    return this.document.history.undoStack.map((entry) => entry.seq)
+    return this.document.history.undoStack.map((entry) => this.stepsBefore + entry.seq)
   }
 
   /** What the next undo would take back, as its step was named; null when it has no name or there is none. */
@@ -1540,7 +1550,8 @@ export class Arrangement {
   /** Whether there is a step to redo: one taken back for good is not one. */
   private get canRedo(): boolean {
     if (!this.document.canRedo) return false
-    return this.takenBack === null || this.document.history.peekRedo()?.seq !== this.takenBack
+    const next = this.document.history.peekRedo()
+    return this.takenBack === null || next === undefined || this.stepsBefore + next.seq !== this.takenBack
   }
 
   redo(): boolean {
@@ -1619,6 +1630,8 @@ export class Arrangement {
     setFieldBars(barsOf(next))
     const bpm = tempoOf(next)
     setFieldTempo(bpm)
+    // Before the load: the document's count starts over with it.
+    this.stepsBefore += this.document.log.lastSeq
     this.document.load(next)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
     // A piece from before the document kept the mix gets its strips now, before anything is turned.

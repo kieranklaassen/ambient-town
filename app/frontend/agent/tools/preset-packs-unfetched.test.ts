@@ -1,0 +1,58 @@
+// The packs' presets as the agent's tools answer for them when they could not
+// be fetched: the page went offline as it opened. The tool runner asks for
+// them before every tool (run.ts) and goes on without them, with the factory
+// presets alone. The twin of sound-packs-unfetched.test.ts, for the presets.
+
+import { describe, expect, it, vi } from 'vitest'
+
+import { PRESETS } from '@/audio/factory'
+import { PACKS, loadPacks, packPresets } from '@/audio/factory-packs'
+
+import { runTool } from '../run'
+import { createTestHost, type TestHost } from '../testing'
+
+// The packs never arrive here: every fetch fails, as the script's does.
+vi.mock('@/audio/factory-packs', async (original) => ({
+  ...(await original<typeof import('@/audio/factory-packs')>()),
+  loadPacks: vi.fn(() => Promise.reject(new Error('offline'))),
+}))
+
+type Row = Record<string, any>
+
+async function call(host: TestHost, name: string, args: unknown = {}) {
+  const outcome = await runTool(host, name, args, 'script')
+  if (!outcome.ok) throw new Error(`${name} was refused: ${outcome.error}`)
+  return outcome.result as Row
+}
+
+const [first] = PACKS
+
+describe('the packs’ presets when they could not be fetched', () => {
+  it('list_patches says so where a pack’s presets were asked for, instead of answering that there are none', async () => {
+    const host = createTestHost()
+    const pack = await call(host, 'list_patches', { pack: first.id })
+    expect(loadPacks).toHaveBeenCalled()
+    expect(packPresets()).toHaveLength(0)
+    expect(pack).toMatchObject({ total: 0, patches: [] })
+    expect(String(pack.note)).toContain('could not be fetched')
+    // Every patch, and every preset: the factory presets are listed, and the note says what is missing.
+    expect((await call(host, 'list_patches', { limit: 1 })).note).toBe(pack.note)
+    const presets = await call(host, 'list_patches', { type: 'preset', made: false, limit: 1 })
+    expect(presets.total).toBe(PRESETS.length)
+    expect(presets.note).toBe(pack.note)
+  })
+
+  it('list_patches says nothing of it where no pack’s preset could have been listed', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'list_patches', { pack: 'factory', limit: 1 })).note).toBeUndefined()
+    expect((await call(host, 'list_patches', { type: 'chain', limit: 1 })).note).toBeUndefined()
+    expect((await call(host, 'list_patches', { made: true })).note).toBeUndefined()
+  })
+
+  it('list_packs marks each pack whose presets are not here, beside the number it holds', async () => {
+    const host = createTestHost()
+    const { packs } = await call(host, 'list_packs')
+    expect(packs.map((pack: Row) => pack.presets)).toEqual(PACKS.map((pack) => pack.count))
+    expect(packs.every((pack: Row) => pack.fetched === false)).toBe(true)
+  })
+})

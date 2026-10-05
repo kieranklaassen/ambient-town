@@ -121,22 +121,51 @@ export function openPlayer(options: OpenPlayerOptions): Promise<Player> {
     return response.arrayBuffer()
   }
 
+  // A piece's bytes are read before it can be sent. The player does its calls in the order they reach it, so
+  // what is asked while a piece is still being read is sent after that piece: a `play` asked for right after
+  // an `open` starts the piece that was opened, not the one before it.
+  let reading: Promise<void> | null = null
+
+  /** Sends a call at once, or after the pieces asked for before it that are still being read. */
+  function ask<Name extends PlayerCallName>(name: Name, args: PlayerCalls[Name]): Promise<PlayerState> {
+    return reading ? reading.then(() => call(name, args)) : call(name, args)
+  }
+
+  function open(given: PlayerPiece): Promise<PlayerState> {
+    const before = reading
+    const bytes = bytesOf(given)
+    return new Promise((resolve, reject) => {
+      const read = (async () => {
+        const file = await bytes.catch((failure: unknown) => {
+          reject(failure instanceof Error ? failure : new Error(String(failure)))
+          return null
+        })
+        await before
+        if (file) resolve(call('open', { file }))
+      })()
+      reading = read
+      void read.then(() => {
+        if (reading === read) reading = null
+      })
+    })
+  }
+
   const player: Player = {
     frame,
     get state() {
       return state
     },
-    open: async (given) => call('open', { file: await bytesOf(given) }),
-    play: (scene) => call('play', scene === undefined ? {} : { scene }),
-    stop: () => call('stop', {}),
-    go: (scene, moves = {}) => call('go', { scene, ...moves }),
-    dial: (dial, value, moves = {}) => call('dial', { dial, value, ...moves }),
-    cue: (cue, moves = {}) => call('cue', { cue, ...moves }),
-    sound: (sound, isIn, moves = {}) => call('sound', { sound, in: isIn, ...moves }),
-    follow: (on) => call('follow', { on }),
-    reset: (seconds) => call('reset', seconds === undefined ? {} : { seconds }),
-    volume: (value) => call('volume', { value }),
-    refresh: () => call('state', {}),
+    open,
+    play: (scene) => ask('play', scene === undefined ? {} : { scene }),
+    stop: () => ask('stop', {}),
+    go: (scene, moves = {}) => ask('go', { scene, ...moves }),
+    dial: (dial, value, moves = {}) => ask('dial', { dial, value, ...moves }),
+    cue: (cue, moves = {}) => ask('cue', { cue, ...moves }),
+    sound: (sound, isIn, moves = {}) => ask('sound', { sound, in: isIn, ...moves }),
+    follow: (on) => ask('follow', { on }),
+    reset: (seconds) => ask('reset', seconds === undefined ? {} : { seconds }),
+    volume: (value) => ask('volume', { value }),
+    refresh: () => ask('state', {}),
     on(event, listener) {
       const set = listeners.get(event) ?? new Set()
       listeners.set(event, set)

@@ -154,6 +154,26 @@ describe('runWindowCall', () => {
     expect(seen).toHaveLength(1)
   })
 
+  it('refuses a tool\'s arguments given beside its name, and runs nothing with none', async () => {
+    const host = createTestHost()
+    const seen = toolCalls()
+    const before = host.arrangement.snapshot.seed
+    const seed = before === 5 ? 6 : 5
+    // set_seed takes no argument it must be given: run with none it reads the seed and answers ok.
+    const outcome = await runWindowCall(host, { name: USE_TOOL, arguments: { name: 'set_seed', seed } })
+    expect(outcome.ok).toBe(false)
+    const error = outcome.ok ? '' : outcome.error
+    expect(error).toContain('"seed"')
+    expect(error).toContain(`{"name": "set_seed", "arguments": {"seed":${seed}}}`)
+    expect(host.arrangement.snapshot.seed).toBe(before)
+    expect(seen).toHaveLength(1)
+
+    // Under arguments it is set.
+    const set = await runWindowCall(host, { name: USE_TOOL, arguments: { name: 'set_seed', arguments: { seed } } })
+    expect(set.ok).toBe(true)
+    expect(host.arrangement.snapshot.seed).toBe(seed)
+  })
+
   it('reaches every tool there is', async () => {
     const reached = AGENT_TOOLS.filter((tool) => toolOf({ name: USE_TOOL, arguments: { name: tool.name } }).name === tool.name)
     expect(reached).toHaveLength(AGENT_TOOLS.length)

@@ -637,8 +637,16 @@ function LoadedBlock({
       count={count}
       on={filter === id}
       onClick={() => {
-        setFilter(filter === id ? null : id)
+        const next = filter === id ? null : id
+        setFilter(next)
         setPresetCursor(null)
+        // A chip can leave the search with nothing where it had found a preset. The cursor then goes back to
+        // what plays, as it does for a search typed that finds nothing: not to the first preset of the row it was on.
+        const under = soundResults({ instruments, query, filter: next, shownId: null, loadedId: device.id, starred, recent })
+        if (searching && !under.left[0]?.match) {
+          setShownId(device.id)
+          setPane('left')
+        }
       }}
       title={title}
       testId={`sound-filter-${id}`}

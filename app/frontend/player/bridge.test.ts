@@ -1378,7 +1378,7 @@ describe('a piece as it is opened, played through the bridge', () => {
   const START = 100
 
   /** What `openPiece` answers with, hand-made: an arrangement of two sounds, the library's engine over its mocks, and a rig on it. */
-  function openedPiece() {
+  function openedPiece(init: { loop?: boolean } = {}) {
     const arrangement = new Arrangement()
     arrangement.commit(
       [
@@ -1392,7 +1392,7 @@ describe('a piece as it is opened, played through the bridge', () => {
     const ctx = createMockContext({ sampleRate: 48_000, currentTime: START })
     const engine = createEngine({
       context: asAudioContext(ctx),
-      loop: { enabled: true, lengthSec: 16 },
+      loop: { enabled: init.loop ?? true, lengthSec: 16 },
       setIntervalFn: () => 0 as unknown as ReturnType<typeof setInterval>,
       clearIntervalFn: () => {},
     })
@@ -1526,6 +1526,24 @@ describe('a piece as it is opened, played through the bridge', () => {
       [1, 1, 1, expect.closeTo(first)],
       [1, 2, 1, expect.closeTo(first + 0.5)],
     ])
+  })
+
+  it('starts a piece that does not loop from its start again once it has played through', async () => {
+    const { piece, advance, engine } = openedPiece({ loop: false })
+    const { done, host } = stage({ open: async () => playedPiece(piece) })
+    await done('open', { file: FILE })
+    await done('play')
+    // Sixteen seconds and a little: the piece is through, and stands at its end.
+    for (let pass = 0; pass < 33; pass += 1) advance(0.5)
+    await settle()
+    expect(engine.transport.state).toBe('paused')
+    expect(host.events('state').at(-1)).toMatchObject({ playing: false })
+    host.posted.length = 0
+
+    expect(await done('play')).toMatchObject({ playing: true })
+    advance(START_LEAD_SEC + 0.5)
+    expect(engine.transport.state).toBe('playing')
+    expect(engine.transport.position().positionSec).toBeCloseTo(0.5)
   })
 
   it('plays a cue whose sound is loaded, and refuses one whose sound is not', async () => {
