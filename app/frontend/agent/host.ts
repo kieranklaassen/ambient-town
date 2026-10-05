@@ -624,7 +624,8 @@ export interface AgentHost {
   // These three are the agent's own edits of the arrangement: the page makes them in the agent's name.
   changeInstrument(deviceId: string): Promise<void>
   loadPreset(preset: PresetPatch): Promise<void>
-  loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<void>
+  /** False when the load did not start: the page loads one chain at a time, and another is still loading. */
+  loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<boolean>
   previewPreset(preset: PresetPatch): void
   previewChain(chain: ChainPatch): void
   stopPreview(): void
