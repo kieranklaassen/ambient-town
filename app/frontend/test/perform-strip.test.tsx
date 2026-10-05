@@ -598,6 +598,29 @@ describe('Play, Reset and Leave', () => {
   })
 })
 
+describe('a key held down on this bar', () => {
+  it('presses a cell once for a Return that is held: the repeats are kept from the browser', () => {
+    strip({ set: { scenes: [DAWN] } })
+    // The browser presses the button in focus for every repeat of the key: a voice of the hand's sound each, a scene kept each.
+    for (const id of ['cue-drone', 'capture', 'scene-1', 'play', 'leave']) {
+      expect(fireEvent.keyDown(cell(id), { key: 'Enter', repeat: true }), id).toBe(false)
+    }
+    // Let go and pressed again, Return is the cell's own press. Space held is the browser's, which presses once as it comes up.
+    expect(fireEvent.keyDown(cell('cue-drone'), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(cell('cue-drone'), { key: ' ', repeat: true })).toBe(true)
+  })
+
+  it('goes on walking a dial with an arrow that is held', () => {
+    const { rig } = strip()
+    fireEvent.keyDown(cell('dial-energy'), { key: 'ArrowLeft' })
+    fireEvent.keyDown(cell('dial-energy'), { key: 'ArrowLeft', repeat: true })
+    expect(rig.snapshot.dials.energy).toBeLessThan(1)
+    const once = rig.snapshot.dials.energy
+    fireEvent.keyDown(cell('dial-energy'), { key: 'ArrowLeft', repeat: true })
+    expect(rig.snapshot.dials.energy).toBeLessThan(once)
+  })
+})
+
 describe('what a key or a controller can be given on this bar', () => {
   it('is the scenes and Reset by their place, and each dial as a macro, as on the deck', () => {
     strip({ set: { scenes: [DAWN, NIGHT] } })

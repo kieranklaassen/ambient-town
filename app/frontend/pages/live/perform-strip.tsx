@@ -149,6 +149,13 @@ export default function PerformStrip({
       className="al-hand al-stage"
       data-testid="perform-strip"
       data-compact={compact ? '' : undefined}
+      // As on the deck: Return held down is one press of the cell in focus, not a voice of a cue or a scene kept for
+      // every repeat of the key.
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.repeat && (event.target as Element).closest('button') !== null) {
+          event.preventDefault()
+        }
+      }}
       {...infoProps(
         'Perform',
         'Focus mode while the piece is performed: the field and this bar. The scenes are in the first cells; then the five sounds of the hand, each played once by a press; then Energy, Space and Tone. A press on a stroke on the field brings its sound in or takes it out. Nothing played here is written to the piece.',

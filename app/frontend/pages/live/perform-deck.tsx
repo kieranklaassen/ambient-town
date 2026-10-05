@@ -374,6 +374,14 @@ export default function PerformDeck({
       data-fill-block-end={fillsFoot ? '' : undefined}
       data-narrow={narrow ? '' : undefined}
       aria-label="Perform"
+      // Return held down comes again and again, and the browser presses the cell in focus for each one. A cue pad
+      // then played a voice for every repeat, all of them on the one beat; Capture kept a scene for each; and a
+      // scene pad went and was called off in turn. A press is one press: its repeats are kept from the browser.
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.repeat && (event.target as Element).closest('button') !== null) {
+          event.preventDefault()
+        }
+      }}
       {...infoProps(
         'Perform',
         'The bottom bar while the piece is performed. Scenes to go to, the sounds that are in, three dials and the cues. What is played here rides on top of the piece and is not written to it: Reset gives it back as it was composed, and an export is the piece as composed.',

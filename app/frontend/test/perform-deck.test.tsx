@@ -834,6 +834,33 @@ describe('cues', () => {
   })
 })
 
+describe('a key held down', () => {
+  it('presses a cell once for a Return that is held: the repeats are kept from the browser', () => {
+    deck({ set: { scenes: [DAWN], cues: [{ id: 'bowl', name: 'Bowl', sample: '21' }] } })
+    // The browser presses the button in focus for every repeat of the key: a voice of the cue each, all on one beat.
+    for (const id of ['cue-1', 'cue-add', 'capture', 'scene-add', 'scene-1', 'sound-12', 'go-beat', 'leave']) {
+      expect(fireEvent.keyDown(cell(id), { key: 'Enter', repeat: true }), id).toBe(false)
+    }
+    // Let go and pressed again, Return is the cell's own press. Space held is the browser's, which presses once as it comes up.
+    expect(fireEvent.keyDown(cell('cue-1'), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(cell('cue-1'), { key: ' ', repeat: true })).toBe(true)
+    // The cells of a scene's settings are the deck's as well; the field of its name keeps its keys.
+    press('edit')
+    for (const id of ['scene-duplicate', 'scene-later', 'scene-never', 'cue-remove-1']) {
+      expect(fireEvent.keyDown(cell(id), { key: 'Enter', repeat: true }), id).toBe(false)
+    }
+    expect(fireEvent.keyDown(field('scene-name'), { key: 'Enter', repeat: true })).toBe(true)
+  })
+
+  it('goes on walking the pad of the two dials with an arrow that is held', () => {
+    const { rig } = deck()
+    fireEvent.keyDown(cell('pad'), { key: 'ArrowLeft' })
+    fireEvent.keyDown(cell('pad'), { key: 'ArrowLeft', repeat: true })
+    fireEvent.keyDown(cell('pad'), { key: 'ArrowLeft', repeat: true })
+    expect(rig.snapshot.dials.energy).toBeCloseTo(0.94)
+  })
+})
+
 describe('what a key or a controller can be given', () => {
   it('names the first sixteen scenes by their place, and no further', () => {
     const scenes = Array.from({ length: PERFORM_PLACES + 2 }, (_, index) => scene(`s${index + 1}`, `Part ${index + 1}`))
