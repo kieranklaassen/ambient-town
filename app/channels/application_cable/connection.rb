@@ -1,6 +1,8 @@
 module ApplicationCable
   # A socket is let in as the pages are: by the token a device signed in for, or
-  # by a browser's session cookie where that browser has passed early access
+  # by a browser's session cookie, either of which says more than the
+  # early-access password does. On a site that is its owner's alone only its
+  # owner's sign-ins are let in, and a browser's needs the password as well
   # (Authentication, EarlyAccessGate). It is known by its session as well as its
   # user, so that a sign-in that ends hangs up its own sockets and no other's
   # (Session#hang_up).
@@ -31,10 +33,16 @@ module ApplicationCable
       # A socket starts no session of its own, not in development either: the page
       # that opens it has one already, and each reconnect would leave another row.
       def set_current_session
-        if session = find_session_by_token || find_session_by_cookie
+        if session = admitted(find_session_by_token || find_session_by_cookie)
           self.current_session = session
           self.current_user = session.user
         end
+      end
+
+      # A site that is its owner's alone lets in no other account's sign-in, as
+      # its pages resume none (Authentication).
+      def admitted(session)
+        session unless session && owner_only? && !session.user.owner?
       end
 
       # The desktop app keeps no cookie and has no page to give the early-access
@@ -44,12 +52,18 @@ module ApplicationCable
         Session.for_device(token) if token
       end
 
+      # A site that is its owner's alone keeps the early-access password in
+      # front of the sign-in, so there a browser's socket needs the pass as well.
       def find_session_by_cookie
-        Session.find_by(id: cookies.signed[:session_id]) if cookies.signed[:session_id] && early_access?
+        Session.find_by(id: cookies.signed[:session_id]) if cookies.signed[:session_id] && (!owner_only? || early_access?)
       end
 
       def early_access?
         !EarlyAccess.required? || EarlyAccess.pass?(cookies.signed[:early_access])
+      end
+
+      def owner_only?
+        Rails.configuration.x.owner_only.present?
       end
   end
 end

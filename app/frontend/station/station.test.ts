@@ -14,6 +14,7 @@ import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/
 import { Arrangement } from '@/pages/live/arrangement'
 import type { SessionLink } from '@/pages/live/saved-sessions'
 import { createValueStore, type ValueStore } from '@/pages/live/value-store'
+import { earlierSessionLinkOf } from '@/test/earlier-build'
 import type { Line, LineStatus } from './cable'
 import { pieceText, testStroke } from './piece-testing'
 import { CLAIM_KEPT_MS, ROSTER_WAIT_MS } from './roster'
@@ -42,7 +43,17 @@ function memory(initial: Record<string, string> = {}): StorageLike & { held: Map
 }
 
 /** A session in the account that the piece on a page belongs to, changed since it was saved. */
-const LINK: SessionLink = { id: 7, file: null, name: 'Evening', edited: true, revision: 3, behind: false }
+const LINK: SessionLink = {
+  id: 7,
+  file: null,
+  name: 'Evening',
+  edited: true,
+  revision: 3,
+  behind: false,
+  account: '5a3c9e1b7d2f4a60',
+  shared: null,
+  mark: null,
+}
 
 /** A page with a station: what `index.tsx` and its hooks are to the station, kept small. */
 interface Page {
@@ -214,12 +225,12 @@ async function playing(id = 'a', options: OpenOptions = {}): Promise<Page> {
 }
 
 /** A second station with a piece of its own, in control mode on the first and holding its piece. */
-async function pair(): Promise<{ a: Page; b: Page; own: string }> {
+async function pair(link: SessionLink = LINK): Promise<{ a: Page; b: Page; own: string }> {
   const a = await playing('a')
   a.paint('theirs', 1)
   const b = page('b')
   b.paint('mine', 2)
-  b.link = LINK
+  b.link = link
   b.saved = false
   await decided()
   const own = b.arrangement.serialize()
@@ -679,5 +690,18 @@ describe('the piece a tab keeps aside', () => {
     a2.station.choose('control')
     await settle()
     expect(readOwnPiece(a2.session)).toEqual({ piece: plain, link: null, saved: true })
+  })
+
+  it('keeps a link to someone else\'s piece where a page of the build before reads none', async () => {
+    const shared: SessionLink = { ...LINK, shared: { by: 'Robin' }, mark: 'mark-1' }
+    const { b, own } = await pair(shared)
+    const kept = JSON.parse(aside(b) ?? 'null') as { link: unknown }
+    // To that build the piece is saved nowhere: it would otherwise save it over its owner's by its own rules.
+    expect(earlierSessionLinkOf(kept.link)).toBeNull()
+    expect(readOwnPiece(b.session)).toEqual({ piece: own, link: shared, saved: false })
+    // Back out of control mode, the page has the link as it gave it.
+    b.station.choose('play')
+    await settle()
+    expect(b.link).toEqual(shared)
   })
 })

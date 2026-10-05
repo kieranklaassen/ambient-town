@@ -258,6 +258,15 @@ async function untilWindow() {
   }
 }
 
+describe('who is signed in', () => {
+  it('is told to the page with a name, an id and whether they make invitations: none yet from a sign-in kept before there were any, and never the token', async () => {
+    await untilWindow()
+    const status = await electron.invoke('ambient-live:account', 'status')
+    assert.deepEqual(status.account, { email: 'owner@example.com', name: null, id: null, invites: false })
+    assert.equal(JSON.stringify(status).includes(TOKEN), false)
+  })
+})
+
 describe('the page’s socket to the account’s cable', () => {
   const CABLE = 'wss://account.example/cable'
   const PAGE = { url: 'app://ambient-live/' }

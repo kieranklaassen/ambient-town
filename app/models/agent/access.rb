@@ -1,6 +1,8 @@
 # How one account reaches the agent's model: the provider that serves it, and the key it is
 # asked with. An account may keep an Anthropic API key of its own (Agent::Key), and that one
-# comes before the server's. With nobody signed in the server's is all there is.
+# comes before the server's. The server's key is the site owner's: it answers that account and
+# no other, so an account made by an invitation asks with a key of its own or not at all. With
+# nobody signed in the server's is all there is to tell of, and nothing is asked without a sign-in.
 class Agent::Access
   # The one refusal the person can do something about themselves.
   OWN_KEY_REFUSED = "Anthropic did not accept the API key kept with your account. It may have been revoked: " \
@@ -41,7 +43,7 @@ class Agent::Access
   def source
     if own_key
       "account"
-    elsif provider && missing_settings.none?
+    elsif provider && servers_key?
       "server"
     end
   end
@@ -69,9 +71,20 @@ class Agent::Access
       if provider.nil?
         "The agent's model, #{Agent.model}, is not one RubyLLM can place. " \
           "Set AMBIENT_LIVE_AGENT_PROVIDER to the provider that serves it and restart the server."
-      elsif own_key.nil? && missing_settings.any?
+      elsif own_key.nil? && !servers_key?
         no_key
       end
+    end
+
+    # Whether the server's key is there, and this account's to ask with.
+    def servers_key?
+      missing_settings.none? && may_use_servers_key?
+    end
+
+    # The server's key is the site owner's, whatever other accounts there are. With nobody
+    # signed in there is no account to keep it from.
+    def may_use_servers_key?
+      @user.nil? || @user.owner?
     end
 
     # What to do about it depends on who can: the account's own key is the person's to give,
@@ -79,10 +92,14 @@ class Agent::Access
     def no_key
       on_the_server = "#{missing_settings.to_sentence} in the server's environment"
 
-      if @user.nil? || !takes_own_key?
-        "The agent has no API key. Set #{on_the_server} and restart it."
-      elsif unreadable?
+      if unreadable?
         "The API key kept with your account can no longer be read. Put it in again under Agent key in Settings."
+      elsif !may_use_servers_key? && takes_own_key?
+        "The server's API key is its owner's alone. Put in one of your own under Agent key in Settings."
+      elsif !may_use_servers_key?
+        "The server's API key is its owner's alone, and the agent's model here, #{Agent.model}, takes no key of your own."
+      elsif @user.nil? || !takes_own_key?
+        "The agent has no API key. Set #{on_the_server} and restart it."
       else
         "The agent has no API key. Put in one of your own under Agent key in Settings, or set #{on_the_server} and restart it."
       end

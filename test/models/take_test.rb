@@ -123,3 +123,49 @@ class TakeTest < ActiveSupport::TestCase
       { "sampleId" => 3_000_000_001, "uid" => uid, "name" => "Take 1", "durationSec" => 1.0 }
     end
 end
+
+# A prune beside a save is two connections to the database, which a test that runs inside
+# one transaction does not have. So this writes for real, and takes what it wrote away again.
+class TakePruneAtOnceTest < ActiveSupport::TestCase
+  self.use_transactional_tests = false
+
+  setup { @user = users(:owner) }
+
+  teardown do
+    Arrangement.delete_all
+    Take.destroy_all
+    ActiveStorage::Blob.find_each(&:purge)
+  end
+
+  test "a save that comes while a prune is under way names no take that the prune then takes" do
+    @user.takes.new(uid: TakeTest::UID).tap do |take|
+      take.audio.attach(io: file_fixture("tone.wav").open, filename: "#{TakeTest::UID}.wav", content_type: "audio/wav")
+    end.save!
+    Take.update_all(created_at: 2.hours.ago)
+    naming_it = -> { Arrangement.new(user: @user, name: "Dusk", score: TakeTest::SCORE, takes: [ { "uid" => TakeTest::UID } ]).save }
+
+    after_its_look_at_what_is_named(naming_it) { Take.prune(@user) }
+
+    named = @user.arrangements.flat_map(&:take_uids)
+    assert_equal named, @user.takes.where(uid: named).pluck(:uid)
+  end
+
+  private
+    # Runs the block, and has another connection save right after the block's look at which
+    # takes the saved sessions name. The save is given time to go in, and where it has to
+    # wait for the block's own writes it is waited for after them.
+    def after_its_look_at_what_is_named(save)
+      looked, saving = false, nil
+      looks = ActiveSupport::Notifications.subscribe("sql.active_record") do |event|
+        next if looked || !event.payload[:sql].include?('"arrangements"."takes"')
+
+        looked = true
+        saving = Thread.new { ActiveRecord::Base.connection_pool.with_connection { save.call } }
+        saving.join(0.3)
+      end
+      yield
+      saving.value
+    ensure
+      ActiveSupport::Notifications.unsubscribe(looks)
+    end
+end

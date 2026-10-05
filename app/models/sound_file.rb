@@ -19,14 +19,21 @@ class SoundFile < ApplicationRecord
   validates :uid, format: { with: UID, message: "is not a sound file's id" }, uniqueness: { scope: :user_id }
   validate :audio_must_be_attached
 
+  # The uid the page gives a file of these bytes where its browser hands it a hash
+  # (`soundFileUid`): the first half of their SHA-256, in hex.
+  def self.uid_of(path)
+    Digest::SHA256.file(path).hexdigest.first(32)
+  end
+
   # Uploaded a while ago and named by none of the account's saved sessions.
   def self.unclaimed_by(user)
     claimed = user.arrangements.pluck(:files).flatten.filter_map { |file| file["uid"] if file.is_a?(Hash) }
     where(user: user, created_at: ...UNCLAIMED_FOR.ago).where.not(uid: claimed)
   end
 
+  # Which files are named is read inside the transaction that deletes, as it is for takes (Take.prune).
   def self.prune(user)
-    unclaimed_by(user).destroy_all
+    transaction { unclaimed_by(user).destroy_all }
   end
 
   private

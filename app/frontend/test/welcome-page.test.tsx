@@ -146,6 +146,28 @@ describe('the landing page', () => {
     expect(screen.queryByRole('link', { name: 'Enter code' })).toBeNull()
   })
 
+  it('offers a person with an account the way to sign in, beside the way to give a code', () => {
+    render(<Welcome inside={false} />)
+    const ways = screen.getAllByRole('link', { name: 'Sign in' })
+    expect(ways).toHaveLength(2)
+    for (const way of ways) {
+      expect(way.getAttribute('href')).toBe('/session/new')
+      expect(way.parentElement?.textContent).toContain('Have a code?')
+    }
+
+    cleanup()
+    render(<Welcome inside />)
+    expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull()
+  })
+
+  it('does not say that nobody has an account, now that some people do', () => {
+    render(<Welcome inside={false} />)
+
+    const early = document.getElementById('early')!.textContent
+    expect(early).not.toContain('Accounts are not open.')
+    expect(early).toContain('With an invite you play without one')
+  })
+
   it('explains every mark it puts on a feature, where the mark leads', () => {
     render(<Welcome inside={false} />)
 

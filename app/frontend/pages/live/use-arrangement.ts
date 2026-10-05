@@ -19,6 +19,16 @@ interface UseArrangement extends ArrangementSnapshot {
   saveState: SaveState
   /** Writes the save now instead of a moment after the last change. */
   saveNow: () => void
+  /**
+   * Says which link the piece on the field goes with: the mark of a link to
+   * someone else's piece (`SessionLink.mark`), or null for any other piece.
+   * Every write from then on carries it (`storeArrangement`), and with `now`
+   * the piece is written at once: a link that has just been given its mark
+   * is not left beside a piece that lacks it, nor one that has just dropped
+   * its mark beside a piece that still carries it. The next start would take
+   * either for a piece that is not the link's.
+   */
+  setStoredMark: (mark: string | null, now?: boolean) => void
   /** The piece was made as the page opened, on a start drawn then, and not read back from the browser. */
   drawnAtOpen: boolean
 }
@@ -90,6 +100,9 @@ export function useArrangement(storage: StorageLike | null, station: Arrangement
   const [saveState, setSaveState] = useState<SaveState>('saved')
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirtyRef = useRef(false)
+  // The mark of the link to someone else's piece, while the field holds one: held here and not read from
+  // the browser, where the link may by now be another tab's.
+  const markRef = useRef<string | null>(null)
 
   const saveNow = useCallback(() => {
     if (timerRef.current !== null) clearTimeout(timerRef.current)
@@ -98,12 +111,22 @@ export function useArrangement(storage: StorageLike | null, station: Arrangement
     if (follows?.get()) return
     if (!dirtyRef.current) return
     dirtyRef.current = false
-    const stored = storeArrangement(storage, arrangement.serialize())
+    const stored = storeArrangement(storage, arrangement.serialize(), undefined, markRef.current)
     // A save the browser refused is still owed: the next ask tries it again.
     if (!stored) dirtyRef.current = true
     setSaveState(stored ? 'saved' : 'failed')
     if (stored) onStoredRef.current?.()
   }, [arrangement, follows, storage])
+
+  const setStoredMark = useCallback(
+    (mark: string | null, now = false) => {
+      markRef.current = mark
+      if (!now) return
+      dirtyRef.current = true
+      saveNow()
+    },
+    [saveNow],
+  )
 
   // This station's own piece is back on the field. The browser may have another tab's piece by
   // now, and the tab is about to forget the one it kept aside: it is written at once.
@@ -140,5 +163,5 @@ export function useArrangement(storage: StorageLike | null, station: Arrangement
     }
   }, [arrangement, follows, saveNow])
 
-  return { arrangement, ...snapshot, saveState, saveNow, drawnAtOpen }
+  return { arrangement, ...snapshot, saveState, saveNow, setStoredMark, drawnAtOpen }
 }

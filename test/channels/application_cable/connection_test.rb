@@ -18,14 +18,53 @@ module ApplicationCable
       assert_equal @session, connection.current_session
     end
 
-    test "a session cookie without the early-access pass is rejected while a password is set" do
+    test "a session cookie connects without the early-access pass while a password is set, and with one from an earlier password" do
       cookies.signed[:session_id] = @session.id
 
       with_early_access do
-        assert_reject_connection { connect }
+        connect
+        assert_equal @session, connection.current_session
 
-        cookies.signed[:early_access] = "not the pass"
+        cookies.signed[:early_access] = with_early_access("an earlier one") { EarlyAccess.pass }
+        connect
+        assert_equal @session, connection.current_session
+      end
+    end
+
+    test "the early-access pass alone connects nothing" do
+      with_early_access do
+        cookies.signed[:early_access] = EarlyAccess.pass
+
         assert_reject_connection { connect }
+      end
+    end
+
+    test "a site that is its owner's alone connects its owner's sign-in and no other account's, cookie or token" do
+      owners = User.owner.sessions.create!
+
+      with_owner_only do
+        cookies.signed[:session_id] = @session.id
+        assert_reject_connection { connect }
+        assert_reject_connection { connect headers: bearer(@session.device_token) }
+
+        cookies.signed[:session_id] = owners.id
+        connect
+        assert_equal owners, connection.current_session
+      end
+    end
+
+    test "a site that is its owner's alone still asks a browser for the early-access pass" do
+      owners = User.owner.sessions.create!
+      cookies.signed[:session_id] = owners.id
+
+      with_early_access do
+        with_owner_only do
+          assert_reject_connection { connect }
+
+          cookies.signed[:early_access] = EarlyAccess.pass
+          connect
+          assert_equal owners, connection.current_session
+        end
       end
     end
 

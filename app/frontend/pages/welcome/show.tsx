@@ -30,6 +30,8 @@ import { Player } from './player'
 
 /** Where the early access code is given. It is another page with its own entry, so a plain link. */
 const CODE_PATH = '/early-access/new'
+/** Where a person with an account signs in. It asks for no code. */
+const SIGN_IN_PATH = '/session/new'
 const INVITES_PATH = '/invites'
 
 interface WelcomeProps {
@@ -259,7 +261,7 @@ function InviteForm({ inside }: { inside: boolean }) {
           <a href="/">{INVITE.open}</a>
         ) : (
           <>
-            {INVITE.code} <a href={CODE_PATH}>{INVITE.enter}</a>.
+            {INVITE.code} <a href={CODE_PATH}>{INVITE.enter}</a>. {INVITE.account} <a href={SIGN_IN_PATH}>{INVITE.signIn}</a>.
           </>
         )}
       </p>

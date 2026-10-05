@@ -72,10 +72,14 @@ if (desktop) {
     },
     // The account, where there is a server to sign in to: the Rails app that
     // keeps saved sessions. `status` says the server's name, whether it has
-    // ever answered and who is signed in; `look` asks the server first.
-    // `signIn` answers `{ account }` or `{ error, status }`; `signOut` as
-    // `status`. `request` is one request for saved sessions or the audio of
-    // their takes (`method`, `path`, and `json` or `form`) and answers
+    // ever answered and who is signed in (`account`: their `email`, the
+    // `name` other people see and an `id` that is not the address, each null
+    // where the server has said none, and whether the account `invites`);
+    // `look` asks the server first. `signIn` answers `{ account }`, the same
+    // four, or `{ error, status }`; `signOut` as `status`. `request` is one
+    // request (`method`, `path`, and `json` or `form`) for saved sessions and
+    // their audio, who a session is shared with and a copy of it, the
+    // account's name or the invitations to the site, and answers
     // `{ status, type, body }`. The shell adds the sign-in: the token never
     // comes here, and nothing else on the server can be asked for. `cable`
     // answers where the page opens its socket to the account's other stations

@@ -3,8 +3,10 @@
 // The header's Settings cell and the panel it opens into the themed shell:
 // the colour scheme, the shortcut sheet, in a browser the way to the Mac app,
 // the outside agent, in the desktop app the agent window's key, on the site
-// the key the signed-in account keeps, clearing the field and, signed in,
-// signing out; and in the desktop app the folder it watches.
+// the key the signed-in account keeps, the account's name, for the site's
+// owner the invitations accounts are made by, clearing the field and, signed
+// in, signing out; and in the desktop app the folder it watches. With them,
+// the page's note that shows the address of an invitation just made.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -15,13 +17,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import HistoryControls from '@/pages/live/history-controls'
+import { InvitationNote } from '@/pages/live/invitation-note'
 import { shortcutLabel } from '@/pages/live/keymap'
 import { MAC_APP_INFO, macAppDownload, type DesktopApp } from '@/pages/live/mac-app-link'
+import type { Account } from '@/pages/live/saved-sessions'
 import { SCHEMES, type Scheme } from '@/pages/live/scheme-switch'
 import type { AgentKeyStatus } from '@/agent/desktop'
 import { accountKeyLine } from '@/pages/live/account-key-field'
 import SettingsMenu, { accountKeptLine, agentKeyLine, outsideAgentStatus } from '@/pages/live/settings-menu'
 import type { AccountKey, AccountKeyStatus } from '@/pages/live/use-account-key'
+import { railsAccountNameServer, useAccountName, type AccountName } from '@/pages/live/use-account-name'
+import { railsInvitationServer, useInvitations, type Invitation, type Invitations } from '@/pages/live/use-invitations'
 import type { AgentKey } from '@/pages/live/use-agent-key'
 import type { OutsideAgent } from '@/pages/live/use-outside-agent'
 import type { WatchedFolder } from '@/pages/live/use-watched-folder'
@@ -77,6 +83,13 @@ const RECORDINGS: WatchedFolderStatus = {
 const SHUT_OUT =
   'The Mac does not let the app read this folder. Allow the app under System Settings, Privacy & Security, Full Disk Access, then open the app again.'
 
+/** The site's invitations as its owner is shown them: one that waits, one that made an account, one that ran out. */
+const INVITED: Invitation[] = [
+  { id: 3, email: 'robin@example.com', state: 'waiting', expiresAt: '2026-10-12T09:00:00.000Z', name: null },
+  { id: 2, email: 'kim@example.com', state: 'accepted', expiresAt: '2026-10-01T09:00:00.000Z', name: 'Kim' },
+  { id: 1, email: 'lee@example.com', state: 'expired', expiresAt: '2026-09-20T09:00:00.000Z', name: null },
+]
+
 /** What the Rails app hands the page while it has a Mac app to download. */
 const DOWNLOAD: DesktopApp = { url: '/download' }
 
@@ -94,10 +107,16 @@ function setup({
   restarts = false,
   agentKey,
   accountKey,
+  accountName,
+  invitations,
   kept = true,
   desktopApp,
   watchedFolder,
 }: {
+  /** The site's owner, signed in: the panel has the invitations' rows. Left out, anyone else. */
+  invitations?: Partial<Pick<Invitations, 'rows' | 'busy' | 'note'>>
+  /** The site, signed in: the panel has the row for the account's name. Left out, anywhere else. */
+  accountName?: Partial<Pick<AccountName, 'name' | 'busy' | 'note'>>
   /** The desktop app: the panel has the watched folder's rows. Left out, a browser. */
   watchedFolder?: Partial<Pick<WatchedFolder, 'status' | 'busy' | 'note'>>
   /** The site, signed in: the panel has the rows for the key the account keeps. Left out, anywhere else. */
@@ -135,6 +154,12 @@ function setup({
   const own = {
     keep: vi.fn((_apiKey: string) => Promise.resolve(kept)),
     forget: vi.fn(() => Promise.resolve()),
+  }
+  const invite = {
+    look: () => Promise.resolve(null),
+    make: () => Promise.resolve(null),
+    cancel: () => Promise.resolve(null),
+    dismiss: () => {},
   }
   const watched = {
     choose: vi.fn(() => Promise.resolve()),
@@ -174,6 +199,8 @@ function setup({
             }}
             agentKey={agentKey && { status: NO_KEY, busy: false, note: null, ...agentKey, ...key }}
             accountKey={accountKey && { status: NO_ACCOUNT_KEY, busy: false, note: null, ...accountKey, ...own }}
+            accountName={accountName && { name: null, busy: false, note: null, save: () => Promise.resolve(null), ...accountName }}
+            invitations={invitations && { rows: null, busy: false, note: null, made: null, ...invitations, ...invite }}
             watchedFolder={watchedFolder && { status: NOT_WATCHING, busy: false, note: null, ...watchedFolder, ...watched }}
             canClear={canClear}
             onClear={onClear}
@@ -439,6 +466,18 @@ describe('SettingsMenu', () => {
       { initiallyOpen: true, watchedFolder: { status: { ...RECORDINGS, more: 12 } } },
       { initiallyOpen: true, watchedFolder: { status: { ...RECORDINGS, files: [], error: SHUT_OUT } } },
       { initiallyOpen: true, watchedFolder: { status: NOT_WATCHING, note: 'The app did not answer. Try again.' } },
+      // The row for the account's name in each state the name can be in.
+      { initiallyOpen: true, accountName: { name: null } },
+      { initiallyOpen: true, accountName: { name: 'Sam' } },
+      { initiallyOpen: true, accountName: { name: 'Sam', busy: true } },
+      { initiallyOpen: true, accountName: { name: 'Sam', note: 'A name has no @ in it.' } },
+      // The invitations' rows in each state the list can be in.
+      { initiallyOpen: true, invitations: { rows: null } },
+      { initiallyOpen: true, invitations: { rows: [] } },
+      { initiallyOpen: true, invitations: { rows: INVITED } },
+      { initiallyOpen: true, invitations: { rows: INVITED, busy: true } },
+      { initiallyOpen: true, invitations: { rows: [], note: 'That does not look like an email address.' } },
+      { initiallyOpen: true, accountName: { name: 'Sam' }, invitations: { rows: INVITED } },
     ]) {
       setup(state)
       expect(screen.queryByTestId('settings-panel') !== null, JSON.stringify(state)).toBe(state.initiallyOpen === true)
@@ -453,6 +492,16 @@ describe('SettingsMenu', () => {
       }
       if ('watchedFolder' in state) {
         expect(screen.getByTestId('watched-folder-status').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
+      }
+      if ('accountName' in state) {
+        expect(screen.getByTestId('account-name').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
+      }
+      if ('invitations' in state) {
+        expect(screen.getByTestId('invitation-email').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
+        expect(screen.getByTestId('invitation-cost').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
+        for (const row of screen.queryAllByTestId('invitation')) {
+          expect(row.getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
+        }
       }
       cleanup()
     }
@@ -945,6 +994,367 @@ describe('SettingsMenu, the key the account keeps', () => {
       'Your key can no longer be read. Paste it again.',
     )
     expect(accountKeyLine({ status: OWN_KEY, note: 'Too many keys in a row.' })).toBe('Too many keys in a row.')
+  })
+})
+
+/** Who is signed in to the site, as the page is told: an account that makes no invitations, and the site's owner. */
+const SAM: Account = { email: 'sam@example.com', name: 'Sam', id: 'a1b2c3d4e5f60718', invites: false }
+const OWNER: Account = { email: 'owner@example.com', name: null, id: '8170f6e5d4c3b2a1', invites: true }
+
+/** The token an invitation's address ends in. This one is made up and opens nothing. */
+const TOKEN = 'made-up-for-the-tests-and-opens-nothing-0001'
+const ADDRESS = `https://ambient.test/join#${TOKEN}`
+
+/** An invitation as the Rails app writes it out. */
+interface InvitationRow {
+  id: number
+  email_address: string
+  state: string
+  expires_at: string
+  name?: string | null
+}
+
+const ROWS: InvitationRow[] = [
+  { id: 3, email_address: 'robin@example.com', state: 'waiting', expires_at: '2026-10-12T09:00:00.000Z' },
+  { id: 2, email_address: 'kim@example.com', state: 'accepted', expires_at: '2026-10-01T09:00:00.000Z', name: 'Kim' },
+  { id: 1, email_address: 'lee@example.com', state: 'expired', expires_at: '2026-09-20T09:00:00.000Z' },
+]
+
+/**
+ * The account's server as the tests stand in for it. It keeps the account's
+ * name and the site's invitations, and answers as the Rails app does, a
+ * refusal in the server's own sentence. `closed` is a site that is its
+ * owner's alone. `asked` is every request that reached it.
+ */
+function site({
+  account = SAM,
+  rows = [],
+  closed = false,
+}: { account?: Account; rows?: InvitationRow[]; closed?: boolean } = {}) {
+  let held = account
+  let invitations = rows
+  const asked: { method: string; path: string }[] = []
+  const answer = (status: number, body?: unknown) =>
+    new Response(body === undefined ? null : JSON.stringify(body), { status })
+  const send = ((input, init) => {
+    const method = init?.method ?? 'GET'
+    const path = String(input)
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {}
+    asked.push({ method, path })
+    if (method === 'PATCH' && path === '/account') {
+      // A name is kept with single spaces and none at its ends.
+      const name = String(body.name ?? '').replace(/\s+/g, ' ').trim()
+      if (name.includes('@')) return Promise.resolve(answer(422, { error: 'A name has no @ in it.' }))
+      held = { ...held, name }
+      return Promise.resolve(answer(200, { account: held }))
+    }
+    if (path === '/invitations' || path.startsWith('/invitations/')) {
+      if (!held.invites) return Promise.resolve(answer(403, { error: 'Only the site’s owner makes invitations.' }))
+      if (closed) {
+        const error = 'This site is set to be its owner’s alone, so there are no invitations here.'
+        return Promise.resolve(answer(403, { error }))
+      }
+      if (method === 'GET') return Promise.resolve(answer(200, { invitations }))
+      if (method === 'POST') {
+        const email = String(body.email_address ?? '').trim().toLowerCase()
+        // Whoever accepted an invitation has an account.
+        if (invitations.some((row) => row.email_address === email && row.state === 'accepted')) {
+          const error = 'That address has an account already, so it gets no invitation.'
+          return Promise.resolve(answer(422, { error }))
+        }
+        const made = { id: 4, email_address: email, state: 'waiting', expires_at: '2026-10-12T10:00:00.000Z' }
+        invitations = [made, ...invitations.filter((row) => row.email_address !== email)]
+        return Promise.resolve(answer(201, { ...made, address: ADDRESS }))
+      }
+      if (method === 'DELETE') {
+        invitations = invitations.filter((row) => `/invitations/${row.id}` !== path)
+        return Promise.resolve(answer(204))
+      }
+    }
+    return Promise.resolve(answer(404, { error: 'Not found.' }))
+  }) as typeof fetch
+  return { send, asked }
+}
+
+/**
+ * The panel, open, on a page of the site, and beside it the page's note for an
+ * invitation just made: what they show of the account comes from the hooks
+ * the page uses, asked of `site`.
+ */
+function setupAccount({
+  account = SAM,
+  rows,
+  closed,
+}: { account?: Account | null; rows?: InvitationRow[]; closed?: boolean } = {}) {
+  const served = site({ ...(account ? { account } : {}), rows, closed })
+  const onSaved = vi.fn()
+
+  function Shell() {
+    const [open, setOpen] = useState(true)
+    const [nameServer] = useState(() => railsAccountNameServer(served.send))
+    const accountName = useAccountName({ account, server: nameServer, onSaved })
+    const [invitationServer] = useState(() => railsInvitationServer(served.send))
+    const invitations = useInvitations({ account, server: invitationServer })
+    return (
+      <main className="workstation-shell" data-lm-theme="graphite" data-testid="shell">
+        <div data-testid="notes">
+          <InvitationNote invitations={invitations} />
+        </div>
+        <header>
+          <SettingsMenu
+            open={open}
+            onOpenChange={setOpen}
+            scheme="graphite"
+            onSchemeChange={() => {}}
+            onShortcuts={() => {}}
+            outsideAgent={{ ...NO_BRIDGE, setOn: () => {} }}
+            accountName={accountName ?? undefined}
+            invitations={invitations ?? undefined}
+            canClear
+            onClear={() => {}}
+            account={account?.email ?? null}
+            onSignOut={() => {}}
+          />
+        </header>
+      </main>
+    )
+  }
+
+  render(<Shell />)
+  return { ...served, onSaved }
+}
+
+describe('SettingsMenu, your name', () => {
+  const field = () => screen.getByTestId('account-name') as HTMLInputElement
+  const save = () => screen.getByTestId('account-name-save') as HTMLButtonElement
+
+  it('has no row for it while nobody is signed in', () => {
+    setupAccount({ account: null })
+    expect(screen.queryByTestId('account-name')).toBeNull()
+    expect(screen.queryByTestId('account-name-save')).toBeNull()
+  })
+
+  it('shows the name the account has, with nothing to save until it is changed', () => {
+    setupAccount()
+    expect(field().value).toBe('Sam')
+    expect(save().disabled).toBe(true)
+    fireEvent.change(field(), { target: { value: 'Sam B' } })
+    expect(save().disabled).toBe(false)
+    // The same name with a space after it is no other name.
+    fireEvent.change(field(), { target: { value: 'Sam ' } })
+    expect(save().disabled).toBe(true)
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('is an empty field for an account that has given no name yet', () => {
+    setupAccount({ account: { ...SAM, name: null } })
+    expect(field().value).toBe('')
+    expect(save().disabled).toBe(true)
+  })
+
+  it('saves a new name, shows it as the server kept it, and tells the page', async () => {
+    const { asked, onSaved } = setupAccount()
+    fireEvent.change(field(), { target: { value: 'Sam   B' } })
+    fireEvent.click(save())
+    await vi.waitFor(() => expect(field().value).toBe('Sam B'))
+    expect(asked).toEqual([{ method: 'PATCH', path: '/account' }])
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith({ ...SAM, name: 'Sam B' })
+    // The name the account has now is no name to save.
+    expect(save().disabled).toBe(true)
+    expect(screen.queryByTestId('account-name-status')).toBeNull()
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+  })
+
+  it('shows the server’s sentence for a name it refused, and keeps what was typed', async () => {
+    const { onSaved } = setupAccount()
+    fireEvent.change(field(), { target: { value: 'sam@home' } })
+    fireEvent.submit(field().closest('form')!)
+    const line = await screen.findByTestId('account-name-status')
+    expect(line.textContent).toBe('A name has no @ in it.')
+    expect(line.className).toContain('text-al-danger')
+    expect(field().value).toBe('sam@home')
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+})
+
+describe('SettingsMenu, invitations', () => {
+  const field = () => screen.getByTestId('invitation-email') as HTMLInputElement
+  const invite = () => screen.getByTestId('invitation-make') as HTMLButtonElement
+  /** The rows as they read: the address, where the invitation stands, and whether it can be cancelled. */
+  const shown = () =>
+    screen.queryAllByTestId('invitation').map((row) => ({
+      email: within(row).getByTestId('invitation-for').textContent,
+      state: row.getAttribute('data-state'),
+      line: within(row).getByTestId('invitation-state').textContent,
+      cancel: within(row).queryByTestId('invitation-cancel') !== null,
+    }))
+
+  it('has no rows for them for an account that makes none, nor with nobody signed in, and asks the server nothing', () => {
+    for (const account of [SAM, null]) {
+      const { asked } = setupAccount({ account, rows: ROWS })
+      expect(screen.queryByTestId('invitation-email'), String(account?.email)).toBeNull()
+      expect(screen.queryByTestId('invitation-cost'), String(account?.email)).toBeNull()
+      expect(screen.queryAllByTestId('invitation'), String(account?.email)).toEqual([])
+      expect(asked, String(account?.email)).toEqual([])
+      cleanup()
+    }
+  })
+
+  it('says what an account costs the server, where invitations are made', async () => {
+    setupAccount({ account: OWNER })
+    const cost = screen.getByTestId('invitation-cost')
+    expect(cost.textContent).toBe('Each account keeps its pieces and audio on this server, and nothing limits how much.')
+    const info = cost.getAttribute('data-lm-info') ?? ''
+    expect(info).toContain('can fill the disk')
+    expect(info).toContain('API key')
+    expect(info.length).toBeLessThanOrEqual(300)
+    // Nobody has been invited yet, and the line says so once the server has.
+    expect((await screen.findByTestId('invitation-status')).textContent).toBe('No invitation has been made yet.')
+  })
+
+  it('lists the invitations with where each stands: Cancel on one that waits, the name on one that made an account', async () => {
+    const { asked } = setupAccount({ account: OWNER, rows: ROWS })
+    await vi.waitFor(() => expect(shown()).toHaveLength(3))
+    expect(asked).toEqual([{ method: 'GET', path: '/invitations' }])
+    const [waiting, accepted, expired] = shown()
+    expect(waiting).toMatchObject({ email: 'robin@example.com', state: 'waiting', cancel: true })
+    expect(waiting.line).toContain('Waiting')
+    expect(accepted).toEqual({ email: 'kim@example.com', state: 'accepted', line: 'Accepted · Kim', cancel: false })
+    expect(expired).toEqual({ email: 'lee@example.com', state: 'expired', line: 'Expired', cancel: false })
+    expect(screen.queryByTestId('invitation-status')).toBeNull()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('makes an invitation: a waiting row comes first, the field is emptied, and the panel never holds its address', async () => {
+    const { asked } = setupAccount({ account: OWNER, rows: ROWS })
+    await vi.waitFor(() => expect(shown()).toHaveLength(3))
+    expect(invite().disabled).toBe(true)
+    fireEvent.change(field(), { target: { value: ' Pat@Example.com ' } })
+    expect(invite().disabled).toBe(false)
+    fireEvent.click(invite())
+
+    await vi.waitFor(() => expect(shown()).toHaveLength(4))
+    expect(shown()[0]).toMatchObject({ email: 'pat@example.com', state: 'waiting', cancel: true })
+    expect(field().value).toBe('')
+    expect(asked).toContainEqual({ method: 'POST', path: '/invitations' })
+    // The address ends in the token that opens the invitation: it is in no row, no title and no info text.
+    const panel = screen.getByTestId('settings-panel')
+    expect(panel.outerHTML).not.toContain(TOKEN)
+    expect(panel.outerHTML).not.toContain('/join')
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+    expect(undescribedControls(panel)).toEqual([])
+  })
+
+  it('cancels an invitation that waits: its row goes, and the others stay', async () => {
+    const { asked } = setupAccount({ account: OWNER, rows: ROWS })
+    await vi.waitFor(() => expect(shown()).toHaveLength(3))
+    fireEvent.click(within(screen.getAllByTestId('invitation')[0]).getByTestId('invitation-cancel'))
+    await vi.waitFor(() => expect(shown()).toHaveLength(2))
+    expect(shown().map((row) => row.email)).toEqual(['kim@example.com', 'lee@example.com'])
+    expect(asked).toContainEqual({ method: 'DELETE', path: '/invitations/3' })
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+  })
+
+  it('shows the server’s sentence for an address that has an account, makes no row, and keeps what was typed', async () => {
+    setupAccount({ account: OWNER, rows: ROWS })
+    await vi.waitFor(() => expect(shown()).toHaveLength(3))
+    fireEvent.change(field(), { target: { value: 'kim@example.com' } })
+    fireEvent.submit(field().closest('form')!)
+    const line = await screen.findByTestId('invitation-status')
+    expect(line.textContent).toBe('That address has an account already, so it gets no invitation.')
+    expect(line.className).toContain('text-al-danger')
+    expect(shown().map((row) => row.email)).toEqual(['robin@example.com', 'kim@example.com', 'lee@example.com'])
+    expect(field().value).toBe('kim@example.com')
+    expect(screen.queryByTestId('invitation-note')).toBeNull()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('says so, in the server’s sentence, where the site is its owner’s alone', async () => {
+    setupAccount({ account: OWNER, rows: ROWS, closed: true })
+    const line = await screen.findByTestId('invitation-status')
+    expect(line.textContent).toBe('This site is set to be its owner’s alone, so there are no invitations here.')
+    expect(shown()).toEqual([])
+  })
+
+  it('asks again which invitations there are each time the panel opens', async () => {
+    const { asked } = setupAccount({ account: OWNER, rows: ROWS })
+    await vi.waitFor(() => expect(shown()).toHaveLength(3))
+    fireEvent.click(screen.getByTestId('settings-toggle'))
+    expect(screen.queryByTestId('settings-panel')).toBeNull()
+    fireEvent.click(screen.getByTestId('settings-toggle'))
+    await vi.waitFor(() => expect(asked).toEqual(Array(2).fill({ method: 'GET', path: '/invitations' })))
+    // What was listed shows at once, while the server is asked.
+    expect(shown()).toHaveLength(3)
+  })
+})
+
+describe('InvitationNote', () => {
+  /** Invites an address from the panel, and waits for the note that says where its invitation is. */
+  async function inviting(email: string) {
+    fireEvent.change(screen.getByTestId('invitation-email'), { target: { value: email } })
+    fireEvent.click(screen.getByTestId('invitation-make'))
+    return screen.findByTestId('invitation-note')
+  }
+
+  it('is not there until an invitation is made', async () => {
+    setupAccount({ account: OWNER, rows: ROWS })
+    await vi.waitFor(() => expect(screen.getAllByTestId('invitation')).toHaveLength(3))
+    expect(screen.queryByTestId('invitation-note')).toBeNull()
+    expect(screen.getByTestId('notes').textContent).toBe('')
+  })
+
+  it('shows the address of the invitation just made, once, beside the page’s notes and not in the panel', async () => {
+    setupAccount({ account: OWNER, rows: ROWS })
+    const note = await inviting('pat@example.com')
+    expect(screen.getByTestId('notes').contains(note)).toBe(true)
+    expect(note.textContent).toContain('pat@example.com')
+    expect(screen.getByTestId('invitation-address').textContent).toBe(ADDRESS)
+    expect(screen.getByTestId('settings-panel').outerHTML).not.toContain(TOKEN)
+    // Held in memory, and in nothing the browser keeps.
+    expect(localStorage.length + sessionStorage.length).toBe(0)
+    expect(undescribedControls(screen.getByTestId('notes'))).toEqual([])
+  })
+
+  it('copies the address, and says so', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    try {
+      setupAccount({ account: OWNER })
+      await inviting('pat@example.com')
+      const copy = screen.getByTestId('invitation-copy')
+      expect(copy.textContent).toBe('Copy')
+      fireEvent.click(copy)
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(ADDRESS)
+      await vi.waitFor(() => expect(copy.textContent).toBe('Copied'))
+      // Copying is not putting away: the note stays.
+      expect(screen.queryByTestId('invitation-note')).not.toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('stays while the panel is shut, and once closed its address is nowhere on the page', async () => {
+    setupAccount({ account: OWNER })
+    await inviting('pat@example.com')
+    fireEvent.click(screen.getByTestId('settings-toggle'))
+    expect(screen.queryByTestId('settings-panel')).toBeNull()
+    expect(screen.getByTestId('invitation-address').textContent).toBe(ADDRESS)
+
+    fireEvent.click(screen.getByTestId('invitation-dismiss'))
+    expect(screen.queryByTestId('invitation-note')).toBeNull()
+    fireEvent.click(screen.getByTestId('settings-toggle'))
+    await vi.waitFor(() => expect(screen.getAllByTestId('invitation')).toHaveLength(1))
+    // The invitation still waits; what opens it is not given again.
+    expect(document.body.outerHTML).not.toContain(TOKEN)
+  })
+
+  it('goes when its invitation is cancelled, since the address opens nothing then', async () => {
+    setupAccount({ account: OWNER })
+    await inviting('pat@example.com')
+    fireEvent.click(within(screen.getByTestId('invitation')).getByTestId('invitation-cancel'))
+    await vi.waitFor(() => expect(screen.queryByTestId('invitation-note')).toBeNull())
+    expect(screen.queryAllByTestId('invitation')).toEqual([])
   })
 })
 

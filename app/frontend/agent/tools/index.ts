@@ -20,6 +20,7 @@ import { playingTools } from './playing'
 import { proposalTools } from './proposals'
 import { pushTools } from './push'
 import { sessionTools } from './session'
+import { sharingTools } from './sharing'
 import { sketchTools } from './sketches'
 import { stationTools } from './stations'
 import { soundcloudTools } from './soundcloud'
@@ -29,6 +30,7 @@ import { transportTools } from './transport'
 
 export const AGENT_TOOLS: readonly AgentTool[] = [
   ...sessionTools,
+  ...sharingTools,
   ...stationTools,
   ...findingTools(() => ({ tools: AGENT_TOOLS, areas: TOOL_AREAS })),
   ...transportTools,

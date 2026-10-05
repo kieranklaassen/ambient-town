@@ -22,6 +22,13 @@ export function memoryShelf(): TakeShelf {
       summaries.set(sampleId, identified)
       return identified
     },
+    async identifyAnew(sampleId) {
+      const summary = summaries.get(sampleId)
+      if (!summary) return null
+      const identified = { ...summary, uid: newTakeUid() }
+      summaries.set(sampleId, identified)
+      return identified
+    },
     audio: async (sampleId) => audio.get(sampleId) ?? null,
     async withUid(uid) {
       for (const summary of summaries.values()) if (summary.uid === uid) return summary.id

@@ -21,21 +21,6 @@ class SoundFilesController < ApplicationController
   # Uploading a file the account already has changes nothing: the uid is a
   # hash of its bytes.
   def create
-    file = Current.user.sound_files.find_or_initialize_by(uid: params[:uid].to_s)
-    return render json: { uid: file.uid } if file.persisted?
-
-    file.audio.attach(params[:audio]) if params[:audio].respond_to?(:tempfile)
-    if file.save
-      render json: { uid: file.uid }, status: :created
-    elsif file.errors.of_kind?(:uid, :taken)
-      # Sent twice at once: the other upload went in after this one looked for the file.
-      render json: { uid: file.uid }
-    else
-      render_error file.errors.full_messages.to_sentence, :unprocessable_entity
-    end
-  rescue ActiveRecord::RecordNotUnique
-    render json: { uid: file.uid }
-  rescue SystemCallError, ActiveStorage::IntegrityError
-    not_stored file
+    keep_audio Current.user.sound_files.find_or_initialize_by(uid: params[:uid].to_s), created: :created
   end
 end

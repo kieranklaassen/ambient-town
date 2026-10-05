@@ -2,7 +2,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ServerError, SessionConflict } from './saved-sessions'
+import { ServerError, SessionConflict, ShareEnded, type Account } from './saved-sessions'
 import {
   desktopSessionServer,
   findDesktopAccount,
@@ -16,6 +16,8 @@ afterEach(() => {
 })
 
 const OWNER = { email: 'kieran@example.com' }
+/** An account as a shell of this build tells it: all the server says of who is signed in. */
+const SAM: Account = { email: 'sam@example.com', name: 'Sam', id: '5a3c9e1b7d2f4a60', invites: true }
 const text = (value: unknown) => new TextEncoder().encode(JSON.stringify(value))
 const json = (value: unknown, status = 200) => ({ status, type: 'application/json; charset=utf-8', body: text(value) })
 
@@ -72,7 +74,7 @@ describe('the account, asked through the shell', () => {
     )
     const server = desktopSessionServer(account)
 
-    expect(await server.list()).toEqual([listed])
+    expect(await server.list()).toEqual({ own: [listed], shared: null, account: null })
     expect(await server.open(4)).toEqual({ ...listed, score: { tracks: [] }, made: [], takes: [], files: [] })
     expect(await server.save({ name: 'Rain study', score: { tracks: [] }, made: [], takes: [] })).toEqual(listed)
     expect(
@@ -142,6 +144,71 @@ describe('the account, asked through the shell', () => {
     expect(await server.soundFiles()).toBeNull()
   })
 
+  it('asks for a shared piece\'s audio through the piece, and about shares and a copy, by the shell too', async () => {
+    const wav = new Uint8Array([82, 73, 70, 70, 1, 2, 3, 4])
+    const { account, asked } = shell(
+      json({ takes: ['uid-1'] }),
+      json({ uid: 'uid-2' }),
+      json({ sound_files: [] }),
+      json({ shares: [{ id: 2, hint: 'r…@example.com', since: '2026-10-03T08:00:00Z', opened: false }] }),
+      json({ message: 'This piece is shared with that address.' }, 201),
+      { status: 204, type: '', body: new Uint8Array() },
+      { status: 204, type: '', body: new Uint8Array() },
+      json({ ...summary, id: 12, revision: 0, left_out: [] }, 201),
+    )
+    const server = desktopSessionServer(account)
+    const piece = server.forPiece(7)
+
+    expect(await piece.takes()).toEqual(['uid-1'])
+    await piece.uploadTake('uid-2', new Blob([wav], { type: 'audio/wav' }))
+    expect(await piece.soundFiles()).toEqual([])
+    expect(await server.shares(4)).toEqual([
+      { id: 2, hint: 'r…@example.com', since: '2026-10-03T08:00:00Z', opened: false, name: null },
+    ])
+    expect(await server.share(4, 'robin@example.com')).toBe('This piece is shared with that address.')
+    await server.endShare(4, 2)
+    await server.leave(7)
+    expect(await server.copy(7)).toEqual({ ...listed, id: 12, revision: 0, leftOut: [] })
+
+    expect(asked.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      'GET /arrangements/7/takes',
+      'POST /arrangements/7/takes',
+      'GET /arrangements/7/sound_files',
+      'GET /arrangements/4/shares',
+      'POST /arrangements/4/shares',
+      'DELETE /arrangements/4/shares/2',
+      'DELETE /arrangements/7/shares/mine',
+      'POST /arrangements/7/copy',
+    ])
+    expect(asked[1].form?.fields).toEqual({ uid: 'uid-2' })
+    expect(JSON.parse(asked[4].json!)).toEqual({ email_address: 'robin@example.com' })
+
+    // Signing in is the shell's for the piece's server as for the account's: nothing of it is a request of the page's.
+    expect(await piece.signIn(OWNER.email, 'right')).toMatchObject(OWNER)
+    await piece.signOut()
+    expect(account.signIn).toHaveBeenCalledWith(OWNER.email, 'right')
+    expect(account.signOut).toHaveBeenCalledTimes(1)
+    expect(asked).toHaveLength(8)
+  })
+
+  it('tells a share that ended from what the shell itself will not ask', async () => {
+    const { account } = shell(
+      json({ error: 'This piece is no longer shared with you.', share: 'ended' }, 403),
+      json({ error: 'The app does not ask the account for that.' }, 403),
+    )
+    const server = desktopSessionServer(account)
+    const refused = (doing: Promise<unknown>) => doing.then(() => null, (error: unknown) => error)
+
+    const ended = await refused(server.forPiece(7).takes())
+    expect(ended).toBeInstanceOf(ShareEnded)
+    expect(ended).toMatchObject({ id: 7, message: 'This piece is no longer shared with you.' })
+
+    const own = await refused(server.forPiece(7).takes())
+    expect(own).toBeInstanceOf(ServerError)
+    expect(own).not.toBeInstanceOf(ShareEnded)
+    expect(own).toMatchObject({ status: 403, message: 'The app does not ask the account for that.' })
+  })
+
   it('takes an answer whose status says there is no body, whichever of them it is', async () => {
     const { account } = shell(
       { status: 204, type: '', body: new Uint8Array() },
@@ -182,8 +249,12 @@ describe('the account, asked through the shell', () => {
   it('signs in and out through the shell, which keeps the sign-in', async () => {
     const { account } = shell()
     const server = desktopSessionServer(account)
-    expect(await server.signIn(OWNER.email, 'right')).toEqual(OWNER)
+    // A shell from before accounts had more than an address says the address alone.
+    expect(await server.signIn(OWNER.email, 'right')).toEqual({ ...OWNER, name: null, id: null, invites: false })
     expect(account.signIn).toHaveBeenCalledWith(OWNER.email, 'right')
+    // One of this build says everything the server said of who signed in.
+    vi.mocked(account.signIn).mockResolvedValueOnce({ account: SAM })
+    expect(await server.signIn(SAM.email, 'right')).toEqual(SAM)
     await expect(server.signIn(OWNER.email, 'wrong')).rejects.toMatchObject({
       status: 401,
       message: 'Try another email address or password.',
@@ -232,10 +303,10 @@ describe('useDesktopAccount', () => {
     await act(async () => finishLook(answered))
     expect(result.current).toMatchObject({ reachable: true, account: null, serverAddress: 'https://ambient.town' })
 
-    // Signed in since: a look says who.
-    vi.mocked(account.look).mockResolvedValue({ ...answered, account: OWNER })
+    // Signed in since: a look says who, with their name, their id and whether they make invitations.
+    vi.mocked(account.look).mockResolvedValue({ ...answered, account: SAM })
     await act(async () => result.current.look())
-    expect(result.current.account).toEqual(OWNER)
+    expect(result.current.account).toEqual(SAM)
   })
 
   it('offers the account at once to someone who signed in at an earlier launch, before the server has answered', async () => {
@@ -243,7 +314,12 @@ describe('useDesktopAccount', () => {
     vi.mocked(account.status).mockResolvedValue({ server: 'ambient.town', available: true, account: OWNER })
     vi.mocked(account.look).mockImplementation(() => new Promise(() => {}))
     const { result } = renderHook(() => useDesktopAccount(account))
-    await waitFor(() => expect(result.current.account).toEqual(OWNER))
+    // The shell was signed in by a build that kept the address alone: no name, no id, no invitations.
+    await waitFor(() => expect(result.current.account).toEqual({ ...OWNER, name: null, id: null, invites: false }))
     expect(result.current.reachable).toBe(true)
+    // The same account for as long as the shell says the same: the page is not handed another at every look of its own.
+    const told = result.current.account
+    await act(async () => {})
+    expect(result.current.account).toBe(told)
   })
 })

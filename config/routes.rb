@@ -4,9 +4,32 @@ Rails.application.routes.draw do
   resource :welcome, only: :show, format: false
   resources :invite_requests, only: %i[ index create ], path: "invites"
   resource :session
+  # An invitation's page: it opens for any browser, says who the invitation is for, and makes
+  # the account (JoinsController). The token comes after the # and never in a path.
+  resource :join, only: %i[ show create ] do
+    post :invitation, action: :lookup
+  end
   resource :device, only: %i[ show create destroy ]
+  # The name of the account that is signed in, and the invitations the site's owner makes
+  # accounts by. "Invites" is the landing page's list, above.
+  resource :account, only: :update
+  resources :account_invitations, only: %i[ index create destroy ], path: "invitations"
   resources :samples, only: %i[ create destroy ]
-  resources :arrangements, only: %i[ index show create update destroy ]
+  resources :arrangements, only: %i[ index show create update destroy ] do
+    # Who a piece is shared with, which is its owner's to see and change. `mine` is the share
+    # of whoever asks, which a person it is shared with ends to take the piece off their list:
+    # it stands before the shares that go by their number, so it is never taken for one.
+    resources :shares, only: %i[ index create destroy ], controller: "piece_shares" do
+      delete :mine, on: :collection
+    end
+    # A shared piece's audio is in its owner's account, and is asked for through the piece by
+    # whoever may open it. So is a copy of the piece as a piece of one's own.
+    scope module: :pieces do
+      resources :takes, only: %i[ index show create ], param: :uid
+      resources :sound_files, only: %i[ index show create ], param: :uid
+      resource :copy, only: :create
+    end
+  end
   resources :takes, only: %i[ index show create ], param: :uid
   resources :sound_files, only: %i[ index show create ], param: :uid
 

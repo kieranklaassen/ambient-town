@@ -10,9 +10,11 @@ import { createPortal } from 'react-dom'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import AccountKeyField, { accountKeyLine, accountKeyLineInfo } from './account-key-field'
+import AccountNameField from './account-name-field'
 import AudioRows, { type AudioSettings } from './audio-settings'
 import { DISPLAY_SIZES, type DisplaySize } from './display-size'
 import { keyLine } from './info-keys'
+import InvitationRows from './invitation-rows'
 import { shortcutLabel } from './keymap'
 import type { LinkAudioState } from '@/audio/link-sync'
 import { HOST_REBUILD_COMMAND } from './live-input-settings'
@@ -20,7 +22,9 @@ import MacAppLink, { type DesktopApp } from './mac-app-link'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
 import type { AccountKeyKept, KeyPassed, KeySource } from '@/agent/desktop'
 import type { AccountKey } from './use-account-key'
+import type { AccountName } from './use-account-name'
 import type { AgentKey } from './use-agent-key'
+import type { Invitations } from './use-invitations'
 import type { OutsideAgent } from './use-outside-agent'
 import type { WatchedFolder } from './use-watched-folder'
 import { watchedFolderInfo, watchedFolderLine } from './watched-folder'
@@ -89,6 +93,10 @@ interface SettingsMenuProps {
   agentKey?: AgentKey
   /** The account's own API key for the agent, in the Rails app with someone signed in; left out anywhere else. */
   accountKey?: AccountKey
+  /** The signed-in account's name, where there is an account's server; left out with nobody signed in, and in the static build. */
+  accountName?: AccountName
+  /** The invitations accounts are made by, for the site's owner; left out for every other account. */
+  invitations?: Invitations
   /** There is at least one stroke to take off the field. */
   canClear: boolean
   onClear: () => void
@@ -521,6 +529,38 @@ function AccountKeyRows({ accountKey }: { accountKey: AccountKey }) {
 }
 
 /**
+ * The account's name, signed in: what other people are shown of the account
+ * in place of its address, in a field to change it in, and under it why the
+ * server did not take the last one given.
+ */
+function AccountNameRows({ accountName }: { accountName: AccountName }) {
+  return (
+    <>
+      <p
+        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        {...infoProps(
+          'Your name',
+          'What other people are shown of your account: a name, never its address. An account made by an invitation gave its name there; one from before has none until it is given here.',
+        )}
+      >
+        Your name
+      </p>
+      <AccountNameField accountName={accountName} testId="account-name" />
+      {accountName.note && (
+        <p
+          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-danger"
+          role="status"
+          data-testid="account-name-status"
+          {...infoProps('Your name', 'Why the server did not take the name that was typed. Nothing was changed.')}
+        >
+          {accountName.note}
+        </p>
+      )}
+    </>
+  )
+}
+
+/**
  * The agent window's key, in the desktop app: whether the app looks for one
  * on this computer, where the one in use came from, a key of the person's
  * own from the clipboard, what the signed-in account keeps of it, and the
@@ -707,9 +747,10 @@ function AgentKeyRows({ agentKey, signedIn }: { agentKey: AgentKey; signedIn: bo
 /**
  * The header's last cell and the panel it opens: the colour scheme, in the
  * desktop app the watched folder, the shortcut sheet, in a browser the way to
- * the Mac app, the outside agent, clearing the field and, signed in, signing out. The header clips what
- * hangs out of it, so the panel is rendered into the shell beside it, where
- * the scheme's colours still reach it.
+ * the Mac app, the outside agent, signed in the account's name and for the
+ * site's owner the invitations, clearing the field and, signed in, signing
+ * out. The header clips what hangs out of it, so the panel is rendered into
+ * the shell beside it, where the scheme's colours still reach it.
  */
 export default function SettingsMenu({
   open,
@@ -721,6 +762,8 @@ export default function SettingsMenu({
   outsideAgent,
   agentKey,
   accountKey,
+  accountName,
+  invitations,
   canClear,
   onClear,
   account = null,
@@ -979,6 +1022,8 @@ export default function SettingsMenu({
             <OutsideAgentRows agent={outsideAgent} />
             {agentKey && <AgentKeyRows agentKey={agentKey} signedIn={account !== null} />}
             {accountKey && <AccountKeyRows accountKey={accountKey} />}
+            {accountName && <AccountNameRows accountName={accountName} />}
+            {invitations && <InvitationRows invitations={invitations} />}
             <button
               type="button"
               onClick={() => run(onClear)}

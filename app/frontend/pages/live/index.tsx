@@ -122,6 +122,7 @@ import {
   type ShortcutAction,
 } from './keymap'
 import { lanePlayheads } from './lane-playheads'
+import { InvitationNote } from './invitation-note'
 import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
@@ -184,14 +185,18 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { SavedEffectPresetsProvider, fittedEffectPreset, moveOffShippedNames, moveStar } from './saved-effect-presets'
 import { railsSessionServer, type Account } from './saved-sessions'
-import { findDesktopAccount, useDesktopAccount } from './session-account'
+import { desktopSend, findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, {
+  ShareEndedNote,
   SignInCell,
   SilentSoundsNote,
+  sessionFailure,
+  useShareEndedPanel,
   useSilentSoundsPanel,
   type SessionPanel,
 } from './session-controls'
 import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
+import { SharedNote, useSharedNote } from './shared-note'
 import { BrowserCell, MenuCell } from './shell-cells'
 import { visitInTurn } from './server-visit'
 import { droppedStroke, noRoomAcross, strokeAcross, type DraggedSample, type SampleDragPayload } from './sample-drag'
@@ -250,6 +255,8 @@ import {
 import Transport, { FollowCell, ZoomCells, type LinkMenu, type TransportState } from './transport'
 import { agentOut, useAgent, type AgentServer } from './use-agent'
 import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-account-key'
+import { railsAccountNameServer, useAccountName } from './use-account-name'
+import { railsInvitationServer, useInvitations } from './use-invitations'
 import { useAgentKey } from './use-agent-key'
 import { useArrangement } from './use-arrangement'
 import { useAudioOutput } from './use-audio-output'
@@ -474,6 +481,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     canRedo,
     saveState,
     saveNow,
+    setStoredMark,
     drawnAtOpen,
   } = useArrangement(browserStorage(), stationSwitches.arrangement)
   // What is pressed on a remote and is no edit of the piece is the main station's to do: the handlers
@@ -541,6 +549,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       decode: (bytes) => decodeSoundFile(bytes, engineRef.current?.context),
     },
     station: stationSwitches.sessions,
+    // The piece the browser keeps is marked as the one a link to someone else's piece goes with.
+    setStoredMark,
   })
   const [sessionPanel, setSessionPanel] = useState<SessionPanel | null>(null)
   const [sessionError, setSessionError] = useState<string | null>(null)
@@ -558,6 +568,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }, [newerSaveId])
   // The session just opened carries sounds that could not be read here: the panel says which and why.
   useSilentSoundsPanel(saved.silent, setSessionPanel)
+  // The piece on the field is no longer shared with the account: Save asks under what name it is kept.
+  useShareEndedPanel(saved.ended, setSessionPanel)
+  // A piece someone shared with the account that it has not opened yet: said once, in the top bar.
+  const sharedNote = useSharedNote(saved.unopened)
   // Back at the window after a while away: the session may have been saved from another machine meanwhile.
   // Nothing is opened by itself while the app is in use; a newer save is asked about.
   const syncSession = saved.sync
@@ -585,6 +599,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [accountKeyServer] = useState(() => (agentServer !== undefined ? railsAccountKeyServer() : null))
   const accountKey = useAccountKey({ served: agentServer, server: accountKeyServer, signedIn })
   const servedAgent = accountKey.agent
+  // The account's name and, for the site's owner, the invitations: a page of the site asks the Rails app itself, the desktop app through its shell.
+  const [accountServers] = useState(() => {
+    if (hosted) return { name: railsAccountNameServer(), invitations: railsInvitationServer() }
+    if (!desktopAccountShell) return null
+    const send = desktopSend(desktopAccountShell)
+    return { name: railsAccountNameServer(send), invitations: railsInvitationServer(send) }
+  })
+  const accountName = useAccountName({
+    account: saved.account,
+    server: accountServers?.name ?? null,
+    // The page's props, or the shell, are told the name too.
+    onSaved: () => (hosted ? router.reload({ only: ['account'] }) : desktopAccount.look()),
+  })
+  const invitations = useInvitations({ account: saved.account, server: accountServers?.invitations ?? null })
   const agentAccess = useMemo<AgentServer | null>(
     () =>
       servedAgent
@@ -2750,7 +2778,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     factory.clearPreset()
   }
 
-  const sessionFailed = (error: unknown) => setSessionError(error instanceof Error ? error.message : String(error))
+  // A share that ended is said by its own line, with whose piece it was.
+  const sessionFailed = (error: unknown) => setSessionError(sessionFailure(error, saved.current))
 
   /**
    * Mod+S, and the Save cell: over the session's file, or over its saved
@@ -4026,11 +4055,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     session: {
       available: saved.available,
       account: saved.account?.email ?? null,
+      accountName: accountName?.name ?? null,
       current: saved.current,
       unsaved: saved.unsaved,
       newer: saved.newer,
       note: saved.note,
       saved: saved.sessions,
+      shared: saved.shared,
+      whose: saved.whose,
+      ended: saved.ended,
       files: saved.files,
       recentFiles: saved.recentFiles,
     },
@@ -4163,6 +4196,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     push: push.connection,
     soundcloud,
     station: stationAgent.station,
+    accountName,
+    // Not the invitation that was made: its address ends in the token that opens it, and is the note's alone to show.
+    // Of it the tools have only whom it was made for, which opens nothing: a note that is up is then not replaced unseen.
+    invitations: invitations && {
+      look: invitations.look,
+      make: invitations.make,
+      cancel: invitations.cancel,
+      note: invitations.note,
+      shownFor: invitations.made?.email ?? null,
+    },
     engine: () => engineRef.current,
     state: () => stationAgent.read(pageState),
     settle: stationAgent.settle,
@@ -4215,6 +4258,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     saveSessionFile: (as, account) => saved.saveFile({ as, account }),
     syncSession: () => saved.sync(),
     settleNewerSave: saved.settle,
+    sessionShares: saved.shares,
+    shareSession: saved.share,
+    endShare: saved.endShare,
+    leaveSharedSession: saved.leaveShared,
+    copySharedSession: saved.copyShared,
     openSessionFile: saved.openFile,
     setTransport: changeTransport,
     seek: placePlayhead,
@@ -4357,6 +4405,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         }}
         onDismiss={linkOffers.dismiss}
       />
+      <InvitationNote invitations={invitations} />
+      {/* Sessions are opened on the main station: a remote has no list to show. */}
+      {!stationNotes.session && (
+        <SharedNote
+          showing={sharedNote.showing}
+          waits={sessionError !== null || saved.ended !== null}
+          onShow={() => setSessionPanel(hosted ? 'open' : 'account')}
+          onDismiss={sharedNote.dismiss}
+        />
+      )}
       {/* The offer, and the one station note that holds: a line that passes, or the lasting one (`useStationNotes`). */}
       {!offerOnField && stationOffer}
       <StationNoteLine station={stationNotes} />
@@ -4477,7 +4535,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {sessionError}
         </p>
       )}
-      {!sessionError && <SilentSoundsNote sessions={saved} onShow={() => setSessionPanel('silent')} />}
+      {!sessionError &&
+        (saved.ended ? (
+          <ShareEndedNote ended={saved.ended} />
+        ) : (
+          <SilentSoundsNote sessions={saved} onShow={() => setSessionPanel('silent')} />
+        ))}
       {exportNote && !exportOpen && (
         <p
           className={`truncate px-1.5 text-[10px] ${exportNote.kind === 'error' ? 'text-al-danger' : 'text-al-muted'}`}
@@ -4680,6 +4743,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       outsideAgent={outsideAgent}
       agentKey={agentKey.key ?? undefined}
       accountKey={accountKey.key ?? undefined}
+      accountName={accountName ?? undefined}
+      invitations={invitations ?? undefined}
       watchedFolder={watchedFolder ?? undefined}
       canClear={regions.length > 0}
       onClear={clearField}
