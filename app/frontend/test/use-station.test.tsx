@@ -308,6 +308,38 @@ describe('the saved sessions while the station is a remote', () => {
     })
     expect(ids(page.arrangement)).toEqual(['theirs'])
   })
+
+  it('save nothing of the main station\'s piece for a save that waited its turn as the station became one', async () => {
+    const page = await linked()
+    page.account.calls.length = 0
+    act(() => paint(page.arrangement, 'more', 3))
+    const answer = page.account.hold('update')
+    let first: Promise<unknown> = Promise.resolve()
+    let second: Promise<unknown> = Promise.resolve()
+    act(() => {
+      first = page.sessions.save()
+      // An agent asks for a copy while that save is out: it waits its turn.
+      second = page.sessions.save('Night', { copy: true }).then(
+        () => null,
+        (error: unknown) => error,
+      )
+    })
+    await waitFor(() => expect(page.account.calls).toContain('update 1'))
+    enter(page)
+    let said: unknown = null
+    await act(async () => {
+      answer()
+      await first
+      said = await second
+    })
+    // The copy was asked of this station's own piece: the main station's is not saved under its name.
+    expect(said).toMatchObject({ message: 'The session was not saved: another took its place on the field first.' })
+    expect(page.account.calls).not.toContain('create')
+    expect([...page.account.kept.values()].map((saved) => saved.name)).toEqual(['Evening'])
+    // The save that was out had this station's own piece in hand, and the account has it.
+    expect(page.account.strokes(1)).toEqual(['mine', 'more'])
+    expect(ids(page.arrangement)).toEqual(['theirs'])
+  })
 })
 
 describe('the saved sessions when the station plays again', () => {

@@ -3353,6 +3353,40 @@ describe('Save, pressed again before the first save has landed', () => {
     expect(strokesOf(kept.get(1)!.score)).toEqual(['a', 'b'])
     expect(page.sessions.current).toMatchObject({ id: 1, edited: false })
   })
+
+  it('saves nothing of a session that took the field while the second save waited its turn', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('one')], 'Paint')
+    await act(async () => void (await page.sessions.save('One')))
+    page.arrangement.commit([stroke('one'), stroke('two')], 'Paint')
+    await act(async () => void (await page.sessions.save('Two', { copy: true })))
+    act(() => page.arrangement.commit([stroke('one'), stroke('two'), stroke('three')], 'Paint'))
+
+    let second: Promise<unknown> = Promise.resolve()
+    const save = server.save.bind(server)
+    vi.spyOn(server, 'save').mockImplementationOnce(async (draft) => {
+      // An agent asks for a copy of this session while the person's Save is out, and the other session is opened.
+      second = page.sessions.save('Evening', { copy: true }).then(
+        () => null,
+        (error: unknown) => error,
+      )
+      await page.sessions.open(1)
+      return save(draft)
+    })
+    let said: unknown = null
+    await act(async () => {
+      await page.sessions.save()
+      said = await second
+    })
+    // The copy was asked of the session that has left: the one opened meanwhile is not saved under its name.
+    expect(said).toMatchObject({ message: 'The session was not saved: another took its place on the field first.' })
+    expect([...kept.values()].map((saved) => saved.name).sort()).toEqual(['One', 'Two'])
+    expect(strokesOf(kept.get(2)!.score)).toEqual(['one', 'two', 'three'])
+    // And it stays the session it is: its next Save goes over itself.
+    expect(page.arrangement.strokes.map((each) => each.id)).toEqual(['one'])
+    expect(page.sessions.current).toMatchObject({ id: 1, name: 'One', edited: false })
+  })
 })
 
 describe('another session takes the field while the account is given a save it was owed', () => {
@@ -3423,6 +3457,47 @@ describe('Save to the file, asked for again before the first save has landed', (
     expect(screen.queryByTestId('session-newer')).toBeNull()
     expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'b'])
     expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, revision: 2, behind: false })
+  })
+
+  it('writes nothing of a session that took the field while the second save waited its turn', async () => {
+    const OTHER = '/music/Dusk.ambient'
+    const COPY = '/music/Rain study 2.ambient'
+    const disk = fakeDisk()
+    const page = setup({ files: disk.files, menu: true })
+    // Another session, in a file of its own.
+    act(() => page.arrangement.commit([stroke('dusk')], 'Paint'))
+    disk.pick(OTHER)
+    await act(async () => void (await page.sessions.saveFile()))
+    // The one this is about.
+    act(() => page.sessions.startNew())
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile()))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    let second: Promise<unknown> = Promise.resolve()
+    const write = disk.files.save.bind(disk.files)
+    vi.spyOn(disk.files, 'save').mockImplementationOnce(async (request) => {
+      // An agent asks for this session under another name while the person's Save is out, and the other file is opened.
+      second = page.sessions.saveFile({ as: true }).then(
+        () => null,
+        (error: unknown) => error,
+      )
+      await page.sessions.openFile(OTHER)
+      return write(request)
+    })
+    disk.pick(COPY)
+    let said: unknown = null
+    await act(async () => {
+      await page.sessions.saveFile()
+      said = await second
+    })
+    // Save As was asked of the session that has left: the one opened meanwhile is not written under that name.
+    expect(said).toMatchObject({ message: 'The session was not saved: another took its place on the field first.' })
+    expect(disk.kept.has(COPY)).toBe(false)
+    expect(strokesOf((await readSessionFile(disk.kept.get(PLACE)!)).score)).toEqual(['a', 'b'])
+    // And it stays on its own file.
+    expect(page.sessions.current).toMatchObject({ file: OTHER, name: 'Dusk', edited: false })
   })
 })
 

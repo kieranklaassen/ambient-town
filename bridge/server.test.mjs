@@ -161,6 +161,30 @@ describe('who may ask', () => {
     expect(page.headers.get('access-control-allow-origin')).toBe('https://someone.github.io')
   })
 
+  it('takes the address of the page for the origin it is on', async () => {
+    // What a person copies from the address bar has a path, and a browser names the page without it.
+    const bridge = await test.bridge({ origins: ['https://someone.github.io/ambient-live/', 'https://ambient.example/'] })
+    for (const origin of ['https://someone.github.io', 'https://ambient.example']) {
+      const preflight = await fetch(`${bridge.url}/page/hello`, { method: 'OPTIONS', headers: { Origin: origin } })
+      expect(preflight.status, origin).toBe(204)
+      expect(preflight.headers.get('access-control-allow-origin')).toBe(origin)
+    }
+    // Still that origin and no other.
+    for (const origin of ['http://someone.github.io', 'https://someone.github.io.example', 'https://github.io']) {
+      const preflight = await fetch(`${bridge.url}/page/hello`, { method: 'OPTIONS', headers: { Origin: origin } })
+      expect(preflight.status, origin).toBe(403)
+    }
+  })
+
+  it('lets no page in for an address with a name before an @', async () => {
+    // A browser opening such an address lands on the host after the @, which is not the one its text begins with.
+    const bridge = await test.bridge({ origins: ['https://ambient.example@other.example/', 'http://localhost:pw@other.example'] })
+    for (const origin of ['https://other.example', 'http://other.example', 'https://ambient.example']) {
+      const preflight = await fetch(`${bridge.url}/page/hello`, { method: 'OPTIONS', headers: { Origin: origin } })
+      expect(preflight.status, origin).toBe(403)
+    }
+  })
+
   it('has nothing elsewhere', async () => {
     const bridge = await test.bridge()
     expect((await fetch(`${bridge.url}/`)).status).toBe(404)
