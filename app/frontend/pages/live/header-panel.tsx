@@ -144,6 +144,13 @@ export default function HeaderPanel({
   }, [open, onOpenChange])
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    // Return held down comes again and again, and the browser presses the button in focus for each one. The
+    // focus goes into the panel as it opens and into each thing it shows after that, so a Return held a moment
+    // too long on File went on through New to the answer of the question it asks, and the piece was gone unasked.
+    if (event.key === 'Enter' && event.repeat && (event.target as Element).closest('button') !== null) {
+      event.preventDefault()
+      return
+    }
     // An Escape that calls off a word being composed in one of the panel's fields is not the panel's.
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
     event.preventDefault()

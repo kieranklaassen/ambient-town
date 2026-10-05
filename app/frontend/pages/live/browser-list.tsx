@@ -197,7 +197,9 @@ export function SearchRow({ value, onChange, placeholder, shown, total, label, t
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
-          const into = onInto && (event.key === 'Enter' || event.key === 'ArrowDown') && !event.nativeEvent.isComposing
+          // With a modifier the key is the field's: Shift+Down selects what was typed to its end.
+          const bare = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+          const into = onInto && bare && (event.key === 'Enter' || event.key === 'ArrowDown') && !event.nativeEvent.isComposing
           if (!into && (event.key !== 'Escape' || !typed || event.nativeEvent.isComposing)) return
           // Escape empties the field and stays in it; the page's own shortcuts do not see it.
           event.preventDefault()
