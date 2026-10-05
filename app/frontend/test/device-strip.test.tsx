@@ -738,7 +738,12 @@ describe('Plug-ins in the desktop app', () => {
       />,
     )
     expect(screen.getByTestId('plugin-host-status').getAttribute('data-status')).toBe('lost')
-    expect(screen.getByRole('alert').textContent).toContain('Restart the app')
+    // The status names the state and the line under it says the sentence, once.
+    expect(screen.getByTestId('plugin-host-status').textContent).toBe('Stopped')
+    expect(screen.getByRole('alert').textContent).toBe(
+      'The plug-in host stopped. Restart the app to use plug-ins again.',
+    )
+    expect(screen.getByTestId('plugin-host').textContent?.split('The plug-in host stopped.')).toHaveLength(2)
     expect((screen.getByTestId('plugin-host-rescan') as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -784,9 +789,42 @@ describe('Plug-ins in the desktop app', () => {
     )
     openChain('plugins')
     expect(screen.getByTestId('plugin-list').textContent).not.toContain('No plug-ins found')
-    expect(screen.getByTestId('plugin-list').textContent).toContain('the plug-in host is not running')
+    expect(screen.getByTestId('plugin-list').textContent).toContain(
+      'Nothing is listed: the plug-in host is not running.',
+    )
     rerender(<Strip plugins={hostProps({ status: 'lost', plugins: [] }).plugins} />)
     expect(screen.getByTestId('plugin-list').textContent).not.toContain('No plug-ins found')
+  })
+
+  // A host that connected and then did not answer was called one that did not
+  // start, over a line that said it did not answer.
+  it('does not say a host that did not answer did not start', () => {
+    const problem = 'The plug-in host did not answer: connection refused'
+    render(<Strip plugins={hostProps({ status: 'failed', info: null, plugins: [], error: problem }).plugins} />)
+    openChain('plugins')
+    expect(screen.getByTestId('plugin-host-status').textContent).toBe('Not running')
+    expect(screen.getByTestId('plugin-host-error').textContent).toBe(problem)
+    expect(screen.getByTestId('plugin-host').textContent).not.toContain('did not start')
+  })
+
+  // Nothing looks through a folder while the page is only connecting: the
+  // list and the Scan cell both spoke of a scan.
+  it('speaks of no scan while the host is only connecting', () => {
+    const { rerender } = render(
+      <Strip plugins={hostProps({ status: 'connecting', info: null, plugins: [] }).plugins} />,
+    )
+    openChain('plugins')
+    expect(screen.getByTestId('plugin-host-status').textContent).toBe('Starting the plug-in host…')
+    expect(screen.getByTestId('plugin-list').textContent).toBe(
+      'Plug-insNothing is listed yet: the plug-in host is starting.',
+    )
+    const scan = screen.getByTestId('plugin-host-scan') as HTMLButtonElement
+    expect(scan.textContent).toBe('Scan')
+    expect(scan.disabled).toBe(true)
+    // A scan under way still says so in both.
+    rerender(<Strip plugins={hostProps({ status: 'scanning', plugins: [] }).plugins} />)
+    expect(screen.getByTestId('plugin-list').textContent).toContain('Looking through the plug-in folders.')
+    expect(screen.getByTestId('plugin-host-scan').textContent).toBe('Scanning…')
   })
 
   it('offers a plug-in instrument in the list and a plug-in effect in every picker, once there is audio', async () => {
@@ -3017,6 +3055,50 @@ describe('The mix', () => {
       live.document.undo()
       await waitFor(() => expect(state(7, 'comp')).toBe('none'))
       expect(state(7, 'eq')).toBe('on')
+    })
+
+    // A press that failed was told only in the console: the cell went back to how it was and said nothing.
+    it('say on the cell that a press failed, until a press of it goes through', async () => {
+      const { live, ctx, channels } = await mixWithTools(RAIN)
+      const comp = STRIP_TOOLS.find((tool) => tool.id === 'comp')!
+      live.engine.devices.register(
+        { ...live.engine.devices.describe(comp.deviceId), create: () => Promise.reject(new Error('the module did not load')) },
+        { replace: true },
+      )
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const { container } = render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} />)
+        expect(part('master', 'comp').getAttribute('data-fault')).toBeNull()
+        fireEvent.click(part('master', 'comp'))
+        const sentence = `${comp.name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`
+        await waitFor(() => expect(part('master', 'comp').getAttribute('data-fault')).toBe(sentence))
+        // The cell is as it was, and says why in its title and in the info view.
+        expect(state('master', 'comp')).toBe('none')
+        expect((part('master', 'comp') as HTMLButtonElement).disabled).toBe(false)
+        expect(part('master', 'comp').title).toBe(sentence)
+        expect(part('master', 'comp').classList.contains('text-al-danger')).toBe(true)
+        expect(findInfo(part('master', 'comp'), container)?.entry.text).toContain(
+          `The last press on this cell did not go through: ${sentence}`,
+        )
+        // The console still has it, and no other cell is marked.
+        expect(logged.mock.calls.some(([line]) => String(line).includes(`${comp.name} could not be switched`))).toBe(true)
+        expect(part('master', 'eq').getAttribute('data-fault')).toBeNull()
+        expect(part('keys', 'comp').getAttribute('data-fault')).toBeNull()
+        expect(undescribedControls(container)).toEqual([])
+
+        // Undo takes the tool out of the piece, as the sentence says; with a device that can be made the
+        // next press goes through, and the cell says what it is again.
+        live.document.undo()
+        await live.whenRendered()
+        standIn(live, ctx, comp.deviceId)
+        fireEvent.click(part('master', 'comp'))
+        await waitFor(() => expect(state('master', 'comp')).toBe('on'))
+        await waitFor(() => expect(part('master', 'comp').getAttribute('data-fault')).toBeNull())
+        expect(part('master', 'comp').title).toBe(`${comp.name}: on. Click to switch it off; its knobs are in the chain.`)
+        expect(part('master', 'comp').classList.contains('text-al-danger')).toBe(false)
+      } finally {
+        logged.mockRestore()
+      }
     })
 
     it('switch a tool that is there off and on again without losing it', async () => {

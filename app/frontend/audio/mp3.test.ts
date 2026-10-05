@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { MP3_BITRATE_KBPS, encodeMp3, mp3SampleRate, type Mp3EncoderLike } from './mp3'
+import { MP3_BITRATE_KBPS, encodeMp3, mp3BitrateKbps, mp3SampleRate, type Mp3EncoderLike } from './mp3'
 
 const SAMPLE_RATE = 48000
 
@@ -136,5 +136,25 @@ describe('encodeMp3', () => {
     expect(file.length % 960).toBe(0)
     expect(file.length).toBeGreaterThanOrEqual(seconds * 40_000)
     expect(file.length).toBeLessThan(seconds * 40_000 + 4 * 960)
+  })
+
+  // Under 32 kHz the format has no 320 kbps: the real encoder writes the most the rate holds, and
+  // `mp3BitrateKbps` is what is said of the file, so the two are held together here.
+  it('names the bit rate the real encoder writes at each rate a device may run at', async () => {
+    /** kbps by the header's index: MPEG-1 layer III, then MPEG-2 and 2.5 layer III. */
+    const FULL = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+    const HALF = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+    const written: Record<number, number> = {}
+    for (const rate of [48000, 44100, 32000, 24000, 22050, 16000, 8000]) {
+      const tone = Float32Array.from({ length: rate }, (_, frame) => 0.5 * Math.sin((2 * Math.PI * 220 * frame) / rate))
+      const file = new Uint8Array(await encodeMp3({ channels: [tone, tone], sampleRate: rate }))
+      expect(file[0], `${rate}`).toBe(0xff)
+      // Bits 4 and 3 of the second byte are the version: 11 is MPEG-1, anything else a lower one.
+      const table = ((file[1] >> 3) & 0b11) === 0b11 ? FULL : HALF
+      written[rate] = table[file[2] >> 4]
+    }
+    expect(written).toEqual({ 48000: 320, 44100: 320, 32000: 320, 24000: 160, 22050: 160, 16000: 160, 8000: 64 })
+    for (const [rate, kbps] of Object.entries(written)) expect(mp3BitrateKbps(Number(rate)), rate).toBe(kbps)
+    expect(mp3BitrateKbps(96000)).toBe(MP3_BITRATE_KBPS)
   })
 })

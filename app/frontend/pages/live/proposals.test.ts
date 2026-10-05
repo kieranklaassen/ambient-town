@@ -7,6 +7,7 @@ import {
   proposalAt,
   proposalHint,
   proposalOnField,
+  proposalsPastEnd,
   proposalsUnderErase,
   proposedLabel,
   type Proposal,
@@ -307,6 +308,16 @@ describe('what the toolbar says', () => {
   it('counts the ghosts', () => {
     expect(proposedLabel(1)).toBe('1 proposed')
     expect(proposedLabel(12)).toBe('12 proposed')
+  })
+
+  it('says how many of them a shorter piece left past its end', () => {
+    expect(proposedLabel(3, 0)).toBe('3 proposed')
+    expect(proposedLabel(3, 1)).toBe('3 proposed, 1 past the end')
+    const waiting = [proposal({ startSec: 4 }), proposal({ startSec: 30 }), proposal({ startSec: 32 }), proposal({ startSec: 40 })]
+    // One that starts before the end and runs over it is on the field; one that starts at the end is not.
+    expect(proposalsPastEnd(waiting, 32)).toBe(2)
+    expect(proposalsPastEnd(waiting, 64)).toBe(0)
+    expect(proposalsPastEnd([], 32)).toBe(0)
   })
 
   it('reads out who proposed a ghost and why, then what the tool in hand does to it', () => {

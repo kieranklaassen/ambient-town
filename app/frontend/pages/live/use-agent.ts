@@ -82,10 +82,12 @@ export interface AgentProgress {
 /**
  * What Undo on a tool call would do. History is one line, so taking a step
  * back takes back every change made after it too: `changes` counts them all.
- * `undone` is a call whose steps are no longer there to take back, and null
- * one that never left any (reading, the instrument, a made sound).
+ * `undone` is a call whose steps are no longer there to take back, `gone`
+ * one whose steps were made in a piece since replaced (New, or a session
+ * opened), which nobody took back, and null one that never left any (reading,
+ * the instrument, a made sound).
  */
-export type StepUndo = { changes: number } | 'undone' | null
+export type StepUndo = { changes: number } | 'undone' | 'gone' | null
 
 /**
  * How a message sent to the agent ended, for a control that sent it and
@@ -352,20 +354,23 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
   // Read from the arrangement's history at each call: the page renders again on every change to it.
   const undoFor = useCallback((activity: ToolActivity): StepUndo => {
     const steps = activity.steps ?? []
-    const history = pageRef.current?.arrangement.undoSteps
-    if (steps.length === 0 || !history) return null
+    const arrangement = pageRef.current?.arrangement
+    const history = arrangement?.undoSteps
+    if (steps.length === 0 || !arrangement || !history) return null
     // On a remote the steps are the main station's, and its history is not counted here: Undo in the top bar takes its last step back.
     // A call the main station ran keeps that station's numbers after Play here too, when this station's own history is back and may hold the same ones.
     if (activity.stepsOf === 'main' || pageRef.current?.station?.snapshot().follows) return null
     const first = history.findIndex((step) => steps.includes(step))
-    return first < 0 ? 'undone' : { changes: history.length - first }
+    if (first >= 0) return { changes: history.length - first }
+    // A step of a piece before this one was not taken back: its piece made way for another.
+    return steps.every((step) => step <= arrangement.stepsOfEarlierPieces) ? 'gone' : 'undone'
   }, [])
 
   const undo = useCallback(
     (activity: ToolActivity) => {
       const arrangement = pageRef.current?.arrangement
       const reach = undoFor(activity)
-      if (!arrangement || reach === null || reach === 'undone') return
+      if (!arrangement || reach === null || reach === 'undone' || reach === 'gone') return
       for (let taken = 0; taken < reach.changes; taken += 1) arrangement.undo()
     },
     [undoFor],

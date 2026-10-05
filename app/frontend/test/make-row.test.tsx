@@ -449,6 +449,26 @@ describe('Make: when it cannot be used', () => {
     expect(line()).toBeNull()
   })
 
+  // The line of a failed Make is an alert. Once the agent is busy elsewhere the row says that
+  // instead, in the colour and the info text of a plain line: it kept the alert's role.
+  it('does not call the busy agent’s line an alert after a Make that failed', async () => {
+    const other = held()
+    const { send } = fakeSend(says('I could not find an instrument for that.'), other.reply, says('Done.'))
+    const view = setup({ mode: 'presets', send })
+    write('a tuba')
+    enter()
+    await settled()
+    expect(root().dataset.state).toBe('failed')
+    expect(line()!.getAttribute('role')).toBe('alert')
+    view.sayInPane('Make it light')
+    expect(line()!.textContent).toBe('The agent is at work on something else. Make is free once it is done.')
+    expect(root().dataset.state).toBe('failed')
+    expect(line()!.getAttribute('role')).toBe('status')
+    expect(line()!.className).not.toContain('text-al-danger')
+    await act(async () => other.answer(says('It is light now.')))
+    await eventually(() => expect(start().disabled).toBe(false))
+  })
+
   it('is one dim line where there is no agent to ask, which says what is missing', () => {
     expect(makeUnavailable({ available: true, model: 'claude-test' })).toBeNull()
     expect(makeUnavailableShort({ available: true, model: 'claude-test' })).toBeNull()

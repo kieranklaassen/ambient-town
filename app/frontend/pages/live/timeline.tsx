@@ -72,7 +72,7 @@ import {
 } from './pen-input'
 import { usePlayheadSelector, type PlayheadStore } from './playhead-store'
 import ProposedStroke from './proposed-stroke'
-import { proposalAt, proposalHint, proposalsUnderErase, type Proposal } from './proposals'
+import { proposalAt, proposalHint, proposalOnField, proposalsUnderErase, type Proposal } from './proposals'
 import { carriesEffect } from './effect-drag'
 import { readSampleDragData, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import { DraggedStroke, FloatingStroke, useSampleDragGhost } from './sample-drag-ghost'
@@ -725,7 +725,7 @@ export default function Timeline({
   recording = NO_RECORDING,
   played = NO_PLAYED,
   onKeepPlayed = NO_KEEP,
-  proposals = NO_PROPOSALS,
+  proposals: proposalsWaiting = NO_PROPOSALS,
   onProposalKeep,
   onProposalDrop,
   onProposalPress,
@@ -751,6 +751,14 @@ export default function Timeline({
   style,
 }: TimelineProps) {
   const fieldBeats = bars * BEATS_PER_BAR
+  // A piece made shorter has no place for a ghost that starts past its end, as with a sketch: it is not on the
+  // field, so it is not drawn, pointed at, kept or erased there. Nothing of it is lost, and a longer piece has
+  // it again. One that starts on the field and runs over the end is on it whole (`proposalOnField`).
+  const proposalsLoopSec = LOOP_LENGTH_SEC
+  const proposals = useMemo(() => {
+    const onField = proposalsWaiting.filter((proposal) => proposalOnField(proposal, proposalsLoopSec))
+    return onField.length === proposalsWaiting.length ? proposalsWaiting : onField
+  }, [proposalsWaiting, proposalsLoopSec])
   const laneRef = useRef<HTMLDivElement>(null)
   // The room the pane has for the field: as wide as the loop is drawn, and as
   // tall as there is. The field is fitted into it, every row of the room.

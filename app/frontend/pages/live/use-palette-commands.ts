@@ -135,18 +135,18 @@ const NEEDS_STROKE: ReadonlySet<string> = new Set(['stroke.mute', 'stroke.revers
 export const TEMPO_TYPED = 'tempo '
 
 /**
- * The tempo typed into Find: "tempo 96", "96 bpm", "bpm 96", "tempo 98.5".
- * The number, `bare` for the name alone ("tempo", "bpm"), or null for
- * anything else.
+ * The tempo typed into Find: "tempo 96", "96 bpm", "bpm 96", "tempo 98.5",
+ * or "tempo 98,5" from a keyboard whose decimal key is a comma. The number,
+ * `bare` for the name alone ("tempo", "bpm"), or null for anything else.
  */
 export function typedTempo(query: string): number | 'bare' | null {
   const typed = query.trim().toLowerCase().replace(/\s+/g, ' ')
   if (typed === 'tempo' || typed === 'bpm') return 'bare'
-  const figure = '(\\d+(?:\\.\\d*)?)'
+  const figure = '(\\d+(?:[.,]\\d*)?)'
   const found =
     new RegExp(`^(?:tempo|bpm) ?(?:to |= ?)?${figure} ?(?:bpm)?$`).exec(typed) ??
     new RegExp(`^${figure} ?(?:bpm|tempo)$`).exec(typed)
-  return found ? Number(found[1]) : null
+  return found ? Number(found[1].replace(',', '.')) : null
 }
 
 /**
@@ -164,9 +164,11 @@ export function tempoAnswer(query: string, bpm: number, set: (bpm: number) => vo
       run: () => {},
     }
   }
-  if (typed < MIN_BPM || typed > MAX_BPM) {
+  // The figure as it would be set and as the row names it, to a hundredth: 39.996 is 40, which is in range.
+  const figure = Math.round(typed * 100) / 100
+  if (figure < MIN_BPM || figure > MAX_BPM) {
     return {
-      title: `The tempo goes from ${MIN_BPM} to ${MAX_BPM} bpm: ${bpmLabel(typed)} is ${typed < MIN_BPM ? 'under' : 'over'} it`,
+      title: `The tempo goes from ${MIN_BPM} to ${MAX_BPM} bpm: ${bpmLabel(typed)} is ${figure < MIN_BPM ? 'under' : 'over'} it`,
       disabled: true,
       run: () => {},
     }
