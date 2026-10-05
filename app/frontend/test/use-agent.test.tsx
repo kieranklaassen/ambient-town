@@ -636,18 +636,27 @@ describe('useAgent: the agent window', () => {
     expect(page.model.undoFor(painted)).toEqual({ changes: 1 })
 
     // A new session: the stroke is gone with the piece it was in, and there is nothing to take back.
+    // Nobody undid it, so the row does not say so: it is a step of an earlier piece.
     await runTool(host, 'new_session', {}, 'script')
     expect(host.arrangement.strokes).toHaveLength(0)
-    expect(page.model.undoFor(painted)).toBe('undone')
+    expect(page.model.undoFor(painted)).toBe('gone')
 
     // The first stroke painted in the new piece is the same kind of step, made at the same point in
     // its piece. It is not that step come back: the row's Undo stays away, and a press on it takes
     // nothing of the new piece.
     await runTool(host, 'add_strokes', { strokes: [{ soundId: sound, startSec: 8 }] }, 'script')
     expect(host.arrangement.strokes).toHaveLength(1)
-    expect(page.model.undoFor(painted)).toBe('undone')
+    expect(page.model.undoFor(painted)).toBe('gone')
     act(() => page.model.undo(painted))
     expect(host.arrangement.strokes).toHaveLength(1)
+
+    // A step of this piece that is taken back is still one that was undone.
+    const before = new Set(host.arrangement.undoSteps)
+    await runTool(host, 'add_strokes', { strokes: [{ soundId: sound, startSec: 12 }] }, 'script')
+    const here = { ...painted, id: 99, steps: host.arrangement.undoSteps.filter((step) => !before.has(step)) }
+    expect(page.model.undoFor(here)).toEqual({ changes: 1 })
+    act(() => page.model.undo(here))
+    expect(page.model.undoFor(here)).toBe('undone')
   })
 
   it('has no undo to offer before the page has handed over its host', () => {

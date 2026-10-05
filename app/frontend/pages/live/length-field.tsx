@@ -15,7 +15,7 @@ import { DEFAULT_BPM, MAX_BARS, clampBars } from '@/audio/tempo'
 
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
-import { barSecAt, barsForSeconds, pieceSec, pieceSecRange, secondsFigure, secondsShort, secondsWords, typedSeconds } from './time-text'
+import { barSecAt, barsForSeconds, lengthTyped, pieceSec, pieceSecRange, secondsFigure, secondsShort, secondsWords, typedSeconds } from './time-text'
 import { LENGTH_SHIFT_STEP } from './use-length-drag'
 
 /** Pixels of a drag on the Length field for one step: slow enough to land on a length. */
@@ -108,7 +108,8 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, onChange, onDupli
           data-drag-decimals={sec >= LENGTH_WHOLE_FROM_SEC ? 0 : 1}
           data-drag-px={LENGTH_DRAG_PX}
           value={shown}
-          onChange={(event) => setDraft(event.target.value.replace(/[^0-9.:]/g, '').slice(0, LENGTH_TYPED_MOST))}
+          // A comma stays as it is typed: it is the decimal key of many keyboards, and is read as the point.
+          onChange={(event) => setDraft(lengthTyped(event.target.value).slice(0, LENGTH_TYPED_MOST))}
           onBlur={commit}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {

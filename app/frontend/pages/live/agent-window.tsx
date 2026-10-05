@@ -197,7 +197,19 @@ function ToolRow({ activity, model, flush }: ToolRowProps) {
             Undone
           </span>
         )}
-        {undo !== null && undo !== 'undone' && (
+        {undo === 'gone' && (
+          <span
+            className="flex shrink-0 items-center px-1.5 text-al-dim"
+            data-testid="agent-gone"
+            {...infoProps(
+              'Earlier piece',
+              'This step was made in the piece that was here before: a new session, or one that was opened, took its place. It was not taken back, and nothing in this piece undoes it.',
+            )}
+          >
+            Earlier piece
+          </span>
+        )}
+        {undo !== null && undo !== 'undone' && undo !== 'gone' && (
           <button
             type="button"
             onClick={() => model.undo(activity)}

@@ -60,6 +60,19 @@ export function mp3SampleRate(sampleRate: number): number {
   return sampleRate % 44100 === 0 ? 44100 : 48000
 }
 
+/**
+ * The bit rate the MP3 of a render at `sampleRate` is written at, in kbps.
+ * Only the full rates hold 320: under 32 kHz (an output device in call mode
+ * runs at 16 or 24 kHz) the format's half rates stop at 160, and its quarter
+ * rates, under 16 kHz, at 64. The encoder is asked for 320 all the same and
+ * writes the most the rate holds.
+ */
+export function mp3BitrateKbps(sampleRate: number): number {
+  const written = mp3SampleRate(sampleRate)
+  if (written >= MP3_RATES[0]) return MP3_BITRATE_KBPS
+  return written >= MP3_RATES[0] / 2 ? 160 : 64
+}
+
 async function loadEncoder(): Promise<Mp3EncoderLike> {
   const { createMp3Encoder } = await import('wasm-media-encoders')
   return (await createMp3Encoder()) as Mp3EncoderLike

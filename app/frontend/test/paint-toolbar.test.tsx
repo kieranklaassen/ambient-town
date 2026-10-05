@@ -12,6 +12,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { LOOP_LENGTH_SEC } from '@/audio/tempo'
 import { NO_VIBE, VIBES } from '@/audio/vibes'
 import DepthRuler, { depthMarks, depthWeavePath, panX } from '@/pages/live/depth-ruler'
 import { DEPTH_ROWS, placeAt, strokePlace } from '@/pages/live/paint-depth'
@@ -319,6 +320,39 @@ describe('PaintToolbar proposals', () => {
     expect(props.onDropProposed).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('proposals-drop'))
     expect(props.onDropProposed).toHaveBeenCalledTimes(1)
+  })
+
+  // A ghost that starts past the end of a piece made shorter is not on the field and Keep all leaves it:
+  // the count named it with the rest, and with only such ghosts left Keep all was a press that did nothing.
+  it('says how many ghosts wait past the end, and holds Keep all when they all do', () => {
+    const some = toolbar({ proposed: 3, proposedPastEnd: 1 })
+    const count = screen.getByTestId('proposals-count')
+    expect(count.textContent).toBe('3 proposed, 1 past the end')
+    expect(count.title).toContain('1 starts past the end of the piece')
+    expect(infoOf('proposals-count')?.text).toMatch(/\n1 of them starts past the end of the piece/)
+    // The ones on the field are still kept, and the cell says which are not.
+    const keep = () => screen.getByTestId('proposals-keep') as HTMLButtonElement
+    expect(keep().disabled).toBe(false)
+    expect(infoOf('proposals-keep')?.text).toMatch(/\nOne that starts past the end of the piece is not kept: it goes on waiting\.$/)
+    fireEvent.click(keep())
+    expect(some.onKeepProposed).toHaveBeenCalledTimes(1)
+    cleanup()
+
+    const all = toolbar({ proposed: 2, proposedPastEnd: 2 })
+    expect(screen.getByTestId('proposals-count').textContent).toBe('2 proposed, 2 past the end')
+    expect(keep().disabled).toBe(true)
+    expect(keep().title).toBe(
+      'Held: every proposed stroke starts past the end of the piece. Make the piece longer to keep them, or drop them.',
+    )
+    expect(infoOf('proposals-keep')?.text.split('\n').at(-1)).toBe(keep().title)
+    fireEvent.click(keep())
+    expect(all.onKeepProposed).not.toHaveBeenCalled()
+    // Drop all still lets them go.
+    const drop = screen.getByTestId('proposals-drop') as HTMLButtonElement
+    expect(drop.disabled).toBe(false)
+    fireEvent.click(drop)
+    expect(all.onDropProposed).toHaveBeenCalledTimes(1)
+    expect(undescribedControls(document.body)).toEqual([])
   })
 })
 
@@ -894,6 +928,86 @@ describe('PaintToolbar depth', () => {
   })
 })
 
+// A field keeps what is typed until it is left. One that had the focus went on showing it after an undo
+// or an agent's change had set the value to something else, and so said what the stroke no longer held.
+describe('PaintToolbar, a number field set from elsewhere while it is typed in', () => {
+  /** A toolbar whose fields hold what is typed into them, as the page's do, and can be set from outside. */
+  function live(picked = true) {
+    let set: (change: { stroke?: Partial<SampleRegion>; depth?: number; vibe?: number }) => void = () => {}
+    function Held() {
+      const [selected, setSelected] = useState(stroke())
+      const [depth, setDepth] = useState(1)
+      const [vibe, setVibe] = useState({ id: 'tape', amount: 0.5 })
+      set = (change) => {
+        if (change.stroke) setSelected((was) => ({ ...was, ...change.stroke }))
+        if (change.depth !== undefined) setDepth(change.depth)
+        if (change.vibe !== undefined) setVibe((was) => ({ ...was, amount: change.vibe! }))
+      }
+      return (
+        <PaintToolbar
+          {...BARE}
+          selected={picked ? selected : null}
+          onFadeInSelected={(fadeInSec) => setSelected((was) => ({ ...was, fadeInSec }))}
+          onFadeOutSelected={(fadeOutSec) => setSelected((was) => ({ ...was, fadeOutSec }))}
+          onLevelSelected={(gainDb) => setSelected((was) => ({ ...was, gainDb }))}
+          depth={depth}
+          onDepthChange={setDepth}
+          vibe={vibe}
+          onVibeChange={(change) => setVibe((was) => ({ ...was, ...change }))}
+        />
+      )
+    }
+    render(<Held />)
+    return (change: Parameters<typeof set>[0]) => act(() => set(change))
+  }
+  const field = (id: string) => screen.getByTestId<HTMLInputElement>(id)
+
+  it('shows the value an undo or an agent set, and still waits out a number on its way', () => {
+    type Outside = ReturnType<typeof live>
+    // The stroke's own fields show with a stroke in hand, the piece's with none.
+    const cases: [boolean, string, string, Parameters<Outside>[0], string][] = [
+      [true, 'fade-in-field', '2.50', { stroke: { fadeInSec: 0.5 } }, '0.5'],
+      [true, 'fade-out-field', '1.50', { stroke: { fadeOutSec: 0 } }, '0'],
+      [true, 'level-field', '-6.0', { stroke: { gainDb: 3 } }, '3'],
+      [false, 'depth-field', '40.0', { depth: 0.9 }, '90'],
+      [false, 'vibe-amount', '25.0', { vibe: 1 }, '100'],
+    ]
+    let outside: Outside = live(true)
+    let shows = true
+    for (const [picked, id, typed, change, after] of cases) {
+      if (picked !== shows) {
+        cleanup()
+        outside = live(picked)
+        shows = picked
+      }
+      const shown = typed
+      fireEvent.focus(field(id))
+      fireEvent.change(field(id), { target: { value: typed } })
+      // What was typed gave the value, so it stays as it was typed.
+      expect(field(id).value, id).toBe(shown)
+      // Set from elsewhere, with the field never left: it shows what the piece holds now.
+      outside(change)
+      expect(field(id).value, id).toBe(after)
+      // And goes on taking what is typed.
+      fireEvent.change(field(id), { target: { value: typed } })
+      expect(field(id).value, id).toBe(shown)
+      fireEvent.blur(field(id))
+    }
+  })
+
+  it('lets go of a field cleared to type when the value is set from elsewhere, and of nothing when another value is', () => {
+    const outside = live()
+    fireEvent.change(field('level-field'), { target: { value: '' } })
+    expect(field('level-field').value).toBe('')
+    // Another field's value changing is not this one's: the cleared field stays cleared.
+    outside({ stroke: { fadeInSec: 1 } })
+    expect(field('level-field').value).toBe('')
+    expect(field('fade-in-field').value).toBe('1')
+    outside({ stroke: { gainDb: -12 } })
+    expect(field('level-field').value).toBe('-12')
+  })
+})
+
 describe('PaintToolbar vibe', () => {
   const select = () => screen.getByTestId<HTMLSelectElement>('vibe-select')
   const amount = () => screen.getByTestId<HTMLInputElement>('vibe-amount')
@@ -1359,6 +1473,33 @@ describe('The field in the info view', () => {
     } finally {
       measure.mockRestore()
     }
+  })
+
+  // A ghost that starts past the end of a piece made shorter waits, as a sketch there does: Keep all does not
+  // lay it. The field drew it all the same, where it was proposed, out past the end of the loop.
+  it('does not draw a ghost that starts past the end of the piece, and has it again once the piece is as long', () => {
+    const ghost = (id: string, startSec: number): Proposal => ({
+      id,
+      stroke: stroke({ id, name: id, startSec, durationSec: 4 }),
+      by: 'Claude Code',
+      at: 0,
+    })
+    const before = ghost('before-the-end', LOOP_LENGTH_SEC - 2)
+    const past = ghost('past-the-end', LOOP_LENGTH_SEC + 2)
+    const drawn = () => screen.queryAllByTestId('proposed-stroke').map((node) => node.dataset.proposal)
+    laidOut(() => {
+      // One that starts on the field and runs over its end is on it whole.
+      const { props, view } = field({ proposals: [before, past] })
+      expect(drawn()).toEqual([before.id])
+      // Alone, it leaves the field as empty as it looks.
+      view.rerender(<Timeline {...props} proposals={[past]} />)
+      expect(drawn()).toEqual([])
+      expect(screen.queryByTestId('timeline-empty')).not.toBeNull()
+      view.rerender(<Timeline {...props} proposals={[ghost('at-the-end', LOOP_LENGTH_SEC)]} />)
+      expect(drawn()).toEqual([])
+      view.rerender(<Timeline {...props} proposals={[before]} />)
+      expect(drawn()).toEqual([before.id])
+    })
   })
 })
 

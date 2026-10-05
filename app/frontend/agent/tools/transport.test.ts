@@ -7,6 +7,7 @@ import { DEFAULT_BPM, setFieldTempo } from '@/audio/tempo'
 
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
+import { AGENT_TOOLS } from './index'
 import { AUDIO_OFF } from './shared'
 
 // The transport tools only ask that audio has started; the test host keeps the playhead.
@@ -622,6 +623,13 @@ describe('set_tempo', () => {
 })
 
 describe('set_length', () => {
+  // The field a person sets the length in is Length, in seconds: the description named a Bars field.
+  it('names the field a person sees, which is Length and is typed in seconds', () => {
+    const { description } = AGENT_TOOLS.find((tool) => tool.name === 'set_length')!
+    expect(description).toContain('the Length field in the row over the field, where a person types the length in seconds')
+    expect(description).not.toContain('Bars field')
+  })
+
   it('reads the length when called with nothing: sixteen bars on a fresh session', async () => {
     const host = createTestHost()
     expect(await call(host, 'set_length')).toMatchObject({ bars: 16, loopLengthSec: 32, strokes: 0 })

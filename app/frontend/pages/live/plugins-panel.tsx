@@ -21,8 +21,9 @@ const STATUS: Record<PluginHostState['status'], string> = {
   connecting: 'Starting the plug-in host…',
   ready: 'Ready',
   scanning: 'Looking for plug-ins…',
-  lost: 'The plug-in host stopped.',
-  failed: 'The plug-in host did not start.',
+  // The line under these two says what happened, whole: the status only names the state, as Ready does.
+  lost: 'Stopped',
+  failed: 'Not running',
 }
 
 /** What each state of the host means, as the info view says it. */
@@ -145,7 +146,6 @@ export default function PluginsPanel({
 }: PluginsPanelProps) {
   const { status, plugins, failed, crashed, names, reasons, scanning, stopped, error, info, buffer } =
     state
-  const busy = status === 'scanning' || status === 'connecting'
   const usable = status === 'ready'
   const effects = plugins.filter((plugin) => !plugin.isInstrument).length
   const instruments = plugins.length - effects
@@ -213,7 +213,7 @@ export default function PluginsPanel({
                 ),
               )}
             >
-              {busy ? 'Scanning…' : 'Scan'}
+              {status === 'scanning' ? 'Scanning…' : 'Scan'}
             </button>
             {status === 'scanning' ? (
               <button
@@ -370,19 +370,23 @@ export default function PluginsPanel({
             className="p-1.5 text-[10px] leading-4 text-al-dim"
             {...infoProps(
               'No plug-ins',
-              busy
-                ? 'Nothing is listed yet because the host is still starting or scanning. Plug-ins show here when the scan is done, which can take minutes.'
-                : usable
-                  ? 'The host found nothing in the standard VST3 and Audio Unit folders of this machine. Install a plug-in there and scan again.'
-                  : 'Nothing is listed because the plug-in host is not running.',
+              status === 'connecting'
+                ? 'Nothing is listed yet because the plug-in host is still starting. What it already knows shows here once it has answered.'
+                : status === 'scanning'
+                  ? 'Nothing is listed yet because the host is still scanning. Plug-ins show here as the scan finds them, which can take minutes.'
+                  : usable
+                    ? 'The host found nothing in the standard VST3 and Audio Unit folders of this machine. Install a plug-in there and scan again.'
+                    : 'Nothing is listed because the plug-in host is not running.',
             )}
           >
-            {/* A host that never started, or has stopped, looked in no folder. */}
-            {busy
-              ? 'Looking through the plug-in folders.'
-              : usable
-                ? 'No plug-ins found in the standard VST3 and Audio Unit folders.'
-                : 'Nothing is listed: the plug-in host is not running.'}
+            {/* A host that never started, has stopped, or is only connecting, looked in no folder. */}
+            {status === 'connecting'
+              ? 'Nothing is listed yet: the plug-in host is starting.'
+              : status === 'scanning'
+                ? 'Looking through the plug-in folders.'
+                : usable
+                  ? 'No plug-ins found in the standard VST3 and Audio Unit folders.'
+                  : 'Nothing is listed: the plug-in host is not running.'}
           </p>
         ) : (
           <ul className="h-full overflow-y-auto bg-al-sunken" aria-label="Plug-ins">

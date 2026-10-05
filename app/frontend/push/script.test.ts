@@ -509,6 +509,12 @@ describe('the mix page', () => {
     await engine.whenRendered()
     push.tap('mix')
     expect(script.render()?.bottom.slice(0, 2).map((button) => button?.label)).toEqual(['Rain', 'Away'])
+    // What each button says it does is what its press does: only a sound a list holds becomes the brush.
+    const says = (button: string) => script.describe().find((entry) => entry.button === button)?.does
+    expect([says('lower1'), says('lower2')]).toEqual([
+      'Picks Rain: it becomes the brush, and the sound Mute and Solo act on',
+      'Picks Away: one of its strokes is selected, and it is the sound Mute and Solo act on. No list holds it, so the brush stays as it is',
+    ])
     push.tap('lower1')
     expect(host.page.brush?.id).toBe(RAIN.id)
     push.tap('lower2')

@@ -212,8 +212,8 @@ export default function MapPanel({ model, kind, className = '', style, children 
             table.length === 0
               ? 'Removes every mapping of this map. Nothing is mapped yet.'
               : kind === 'key'
-                ? `Removes all ${table.length} key mappings. Every key is its shortcut and its note again.`
-                : `Removes all ${table.length} MIDI mappings. The pads play notes again.`,
+                ? `Removes ${table.length === 1 ? 'the one key mapping' : `all ${table.length} key mappings`}. Every key is its shortcut and its note again.`
+                : `Removes ${table.length === 1 ? 'the one MIDI mapping' : `all ${table.length} MIDI mappings`}. The pads play notes again.`,
           )}
         >
           Clear all

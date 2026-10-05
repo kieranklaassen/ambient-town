@@ -52,11 +52,31 @@ export function pieceSecRange(bpm: number = TEMPO_BPM): { min: number; max: numb
 }
 
 /**
- * The seconds a typed length means: a number of seconds ("45", "48.9") or a
- * clock ("1:30"). NaN for anything else, an empty field among them.
+ * A figure typed on a keyboard whose decimal key is a comma: "45,5" is 45.5.
+ * A comma is read as the point only where the text has no point and one
+ * comma; anything else is left as it was typed.
+ */
+export function commaAsPoint(text: string): string {
+  return !text.includes('.') && text.split(',').length === 2 ? text.replace(',', '.') : text
+}
+
+/**
+ * What the Length field keeps of what is typed into it: figures, a point, a
+ * colon, and one comma where there is no point, which is then the decimal
+ * mark. Commas beside a point, or several of them, go as any other sign does.
+ */
+export function lengthTyped(text: string): string {
+  const kept = text.replace(/[^0-9.,:]/g, '')
+  return kept.includes('.') || kept.split(',').length > 2 ? kept.replace(/,/g, '') : kept
+}
+
+/**
+ * The seconds a typed length means: a number of seconds ("45", "48.9", or
+ * "48,9" with a comma for the point) or a clock ("1:30"). NaN for anything
+ * else, an empty field among them.
  */
 export function typedSeconds(text: string): number {
-  const typed = text.trim()
+  const typed = commaAsPoint(text.trim())
   const clock = /^(\d+):(\d{1,2}(?:\.\d*)?)$/.exec(typed)
   if (clock) return Number(clock[1]) * 60 + Number(clock[2])
   return /^(\d+\.?\d*|\.\d+)$/.test(typed) ? Number(typed) : Number.NaN
