@@ -146,6 +146,62 @@ describe('a second launch with a session file', () => {
   })
 })
 
+describe('a session file handed over once the window is there', () => {
+  let window
+  /** What the window's page was sent. */
+  let sent
+
+  before(async () => {
+    electron.app.becomeReady()
+    for (let tries = 0; electron.BrowserWindow.getAllWindows().length === 0; tries += 1) {
+      assert.ok(tries < 500, 'the app made no window')
+      await wait(10)
+    }
+    ;[window] = electron.BrowserWindow.getAllWindows()
+    sent = []
+    window.webContents.send = (channel, request) => sent.push([channel, request])
+  })
+
+  /** A session file of this name, there to be opened. */
+  function sessionFile(name) {
+    const file = join(electron.userDir, name)
+    writeFileSync(file, 'a session')
+    return file
+  }
+
+  it('waits for a page that is in the window and does not listen for one yet', async () => {
+    const file = sessionFile('Night.ambient')
+    // The page has come in and is done loading; what hears of a file is set up a moment later.
+    window.webContents.emit('did-navigate')
+    window.webContents.isLoading = () => false
+
+    electron.app.emit('second-instance', {}, [process.execPath, file])
+
+    assert.deepEqual(sent, [])
+    assert.equal(await electron.invoke('ambient-live:session-pending'), file)
+  })
+
+  it('is sent to a page that listens', async () => {
+    const file = sessionFile('Noon.ambient')
+
+    electron.app.emit('second-instance', {}, [process.execPath, file])
+
+    assert.deepEqual(sent, [['ambient-live:file-request', { action: 'open-file', path: file }]])
+    assert.equal(await electron.invoke('ambient-live:session-pending'), null)
+  })
+
+  it('waits again for the page a reload brings in', async () => {
+    const file = sessionFile('Dawn.ambient')
+    sent.length = 0
+    window.webContents.emit('did-navigate')
+
+    electron.app.emit('second-instance', {}, [process.execPath, file])
+
+    assert.deepEqual(sent, [])
+    assert.equal(await electron.invoke('ambient-live:session-pending'), file)
+  })
+})
+
 describe('quitting', () => {
   it('ends the app when what it stops first takes no time: no plug-in host, and nobody on the bridge', async () => {
     electron.app.becomeReady()

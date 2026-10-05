@@ -368,13 +368,19 @@ function accountAnswer(action) {
 
 /** A session file the app was opened with, kept until the page asks for it. */
 let pendingFile = null
+/**
+ * The page in the window has asked for that file, which it does as it starts to listen for the
+ * ones that follow. A page that is done loading sets that up a moment later, and what it is sent
+ * before then nobody hears.
+ */
+let pageListens = false
 
 /** A file the system handed the app: the page opens it, asking first when something would be lost. */
 function handOver(path) {
   if (!sessionFiles.allow(path)) return
   const [window] = BrowserWindow.getAllWindows()
   // No page yet to hear of it: it asks when it is there.
-  if (!window || window.webContents.isLoading()) pendingFile = path
+  if (!window || window.webContents.isLoading() || !pageListens) pendingFile = path
   else askPage({ action: 'open-file', path }, window)
 }
 
@@ -489,6 +495,10 @@ function createWindow() {
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+  // A page that has just come in, the first or one a reload brought, does not listen for a file yet.
+  window.webContents.on('did-navigate', () => {
+    pageListens = false
   })
   holdCloseForPage(window)
   void window.loadURL(`${ORIGIN}/`)
@@ -717,6 +727,7 @@ if (!app.requestSingleInstanceLock()) {
   // The file the app was opened with, once: the page asks when it is there to open it.
   ipcMain.handle('ambient-live:session-pending', (event) => {
     if (!fromApp(event.senderFrame?.url)) return null
+    pageListens = true
     const file = pendingFile
     pendingFile = null
     return file
