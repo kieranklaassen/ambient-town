@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
 // The transport bar without a tempo cell, its Link cell, which says what the
-// tempo is, and Link's two switches in the settings panel.
+// tempo is, the arrow beside it with Link's menu, and Link's two switches in
+// the settings panel.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -12,7 +13,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import SettingsMenu, { linkAudioLabel, type LinkSettings } from '@/pages/live/settings-menu'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
-import Transport, { linkInfo, linkLabel, linkTitle, tempoLine, type LinkCell } from '@/pages/live/transport'
+import Transport, {
+  linkAudioStands,
+  linkInfo,
+  linkLabel,
+  linkPeerRows,
+  linkTitle,
+  tempoLine,
+  type LinkCell,
+  type LinkMenu,
+} from '@/pages/live/transport'
 
 import { undescribedControls } from './info-coverage'
 
@@ -163,6 +173,165 @@ describe('what the info view says', () => {
     // With the tempo handed over, the tooltip and the info view both end on it.
     expect(linkTitle(OFF, 120)).toBe(`${linkTitle(OFF)}. ${tempoLine(120)}`)
     expect(linkInfo(OFF, 120).split('\n')[0]).toBe(`${linkTitle(OFF)}.`)
+  })
+})
+
+describe("the arrow beside the Link cell, and Link's menu", () => {
+  function menu(over: Partial<LinkMenu> = {}): LinkMenu {
+    return {
+      startStopSync: false,
+      audio: 'off',
+      audioError: null,
+      named: [],
+      onStartStopSyncChange: vi.fn(),
+      onAudioChange: vi.fn(),
+      onConfigure: vi.fn(),
+      ...over,
+    }
+  }
+
+  // A panel hangs in the themed shell, which is what the page renders the bar in.
+  function renderInShell(link: LinkCell, linkMenu?: LinkMenu) {
+    return render(
+      <div data-lm-theme="graphite">
+        <Transport
+          transport="stopped"
+          playhead={createPlayheadStore()}
+          loopEnabled
+          onTransportChange={vi.fn()}
+          onLoopEnabledChange={vi.fn()}
+          onLinkToggle={vi.fn()}
+          bpm={120}
+          link={link}
+          linkMenu={linkMenu}
+        />
+      </div>,
+    )
+  }
+
+  const rows = () => [...screen.getByTestId('transport-link-menu-panel').children].map((row) => row.textContent)
+
+  it('is a cell of its own after the Link cell, lit with it while Link is on', () => {
+    renderInShell({ ...ON, peers: 1 }, menu())
+    const cell = screen.getByTestId('transport-link')
+    const arrow = screen.getByTestId('transport-link-menu')
+    expect(cell.nextElementSibling).toBe(arrow)
+    for (const each of [cell, arrow]) {
+      expect(each.className).toContain('al-cell--on')
+      expect(each.className).toContain('al-cell--session')
+    }
+    cleanup()
+    renderInShell(OFF, menu())
+    expect(screen.getByTestId('transport-link-menu').className).not.toContain('al-cell--on')
+  })
+
+  it('opens the menu and leaves joining and leaving to the Link cell', () => {
+    const onLinkToggle = vi.fn()
+    render(
+      <div data-lm-theme="graphite">
+        <Transport
+          transport="stopped"
+          playhead={createPlayheadStore()}
+          loopEnabled
+          onTransportChange={vi.fn()}
+          onLoopEnabledChange={vi.fn()}
+          onLinkToggle={onLinkToggle}
+          bpm={120}
+          link={OFF}
+          linkMenu={menu()}
+        />
+      </div>,
+    )
+    fireEvent.click(screen.getByTestId('transport-link-menu'))
+    expect(onLinkToggle).not.toHaveBeenCalled()
+    expect(rows()).toEqual(['Link Start Stop Sync', 'Link Audio', 'Configure Link…'])
+  })
+
+  it('ticks what is on, and a press on a row switches it', () => {
+    const linkMenu = menu({ startStopSync: true })
+    renderInShell(ON, linkMenu)
+    fireEvent.click(screen.getByTestId('transport-link-menu'))
+    const sync = screen.getByTestId('link-menu-start-stop')
+    const audio = screen.getByTestId('link-menu-audio')
+    expect(sync.textContent).toBe('✓Link Start Stop Sync')
+    expect(sync.getAttribute('aria-pressed')).toBe('true')
+    expect(audio.textContent).toBe('Link Audio')
+    expect(audio.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(sync)
+    expect(linkMenu.onStartStopSyncChange).toHaveBeenCalledWith(false)
+    fireEvent.click(audio)
+    expect(linkMenu.onAudioChange).toHaveBeenCalledWith(true)
+  })
+
+  it('says at the row\'s end when Link Audio is on and not sending', () => {
+    expect(linkAudioStands('off')).toBe('')
+    expect(linkAudioStands('open')).toBe('')
+    expect(linkAudioStands('waiting')).toBe('Waiting')
+    expect(linkAudioStands('connecting')).toBe('Waiting')
+    expect(linkAudioStands('closed')).toBe('Stopped')
+    renderInShell(ON, menu({ audio: 'waiting', audioError: 'No output device' }))
+    fireEvent.click(screen.getByTestId('transport-link-menu'))
+    const audio = screen.getByTestId('link-menu-audio')
+    expect(audio.textContent).toBe('✓Link AudioWaiting')
+    expect(audio.getAttribute('title')).toBe('No output device')
+  })
+
+  it('names the programs that have a name, each once, and counts the rest', () => {
+    expect(linkPeerRows(0, [])).toEqual([])
+    expect(linkPeerRows(1, [])).toEqual([{ name: '1 program', stands: 'In time' }])
+    expect(linkPeerRows(3, [])).toEqual([{ name: '3 programs', stands: 'In time' }])
+    expect(linkPeerRows(1, ['Studio', 'Studio'])).toEqual([{ name: 'Studio', stands: 'Connected' }])
+    expect(linkPeerRows(3, ['Studio'])).toEqual([
+      { name: 'Studio', stands: 'Connected' },
+      { name: '2 other programs', stands: 'In time' },
+    ])
+    // A name with no peer counted yet is still a program that sends: it is listed, and nothing is counted below zero.
+    expect(linkPeerRows(0, ['Studio'])).toEqual([{ name: 'Studio', stands: 'Connected' }])
+    renderInShell({ ...ON, peers: 2 }, menu({ named: ['Studio'] }))
+    fireEvent.click(screen.getByTestId('transport-link-menu'))
+    expect(rows()).toEqual([
+      'Link Start Stop Sync',
+      'Link Audio',
+      'StudioConnected',
+      '1 other programIn time',
+      'Configure Link…',
+    ])
+  })
+
+  it('lists nobody while Link is off, whatever was last heard of', () => {
+    renderInShell({ ...OFF, peers: 2 }, menu({ named: ['Studio'] }))
+    fireEvent.click(screen.getByTestId('transport-link-menu'))
+    expect(screen.queryAllByTestId('link-menu-peer')).toHaveLength(0)
+  })
+
+  it('goes to the settings from its last row, and shuts', () => {
+    const linkMenu = menu()
+    renderInShell(ON, linkMenu)
+    fireEvent.click(screen.getByTestId('transport-link-menu'))
+    fireEvent.click(screen.getByTestId('link-menu-configure'))
+    expect(linkMenu.onConfigure).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('transport-link-menu-panel')).toBeNull()
+  })
+
+  it('is there and does nothing where Link cannot run', () => {
+    for (const status of ['absent', 'unavailable'] as const) {
+      renderInShell({ ...OFF, status }, menu())
+      const arrow = screen.getByTestId<HTMLButtonElement>('transport-link-menu')
+      expect(arrow.disabled).toBe(true)
+      fireEvent.click(arrow)
+      expect(screen.queryByTestId('transport-link-menu-panel')).toBeNull()
+      cleanup()
+    }
+    renderInShell(OFF)
+    expect(screen.getByTestId<HTMLButtonElement>('transport-link-menu').disabled).toBe(true)
+  })
+
+  it('has every row described for the info view', () => {
+    const { container } = renderInShell({ ...ON, peers: 1 }, menu({ named: ['Studio'] }))
+    fireEvent.click(screen.getByTestId('transport-link-menu'))
+    expect(undescribedControls(container)).toEqual([])
+    expect(resolveInfo(screen.getByTestId('transport-link-menu'))?.title).toBe('Link menu')
+    expect(resolveInfo(screen.getByTestId('link-menu-configure'))?.title).toBe('Configure Link')
   })
 })
 

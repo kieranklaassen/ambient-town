@@ -95,6 +95,8 @@ export interface AgentLinkState extends LinkCell {
   /** The master as a Link Audio channel. */
   audio: LinkAudioState
   audioError: string | null
+  /** The programs in the session that have a name: the ones that send a channel, each once. Link names no other. */
+  named: readonly string[]
 }
 
 /** Link in a browser tab, where it cannot run. */
@@ -108,6 +110,7 @@ export const ABSENT_LINK: AgentLinkState = {
   startStopSync: false,
   audio: 'off',
   audioError: null,
+  named: [],
 }
 
 export interface AgentPageState {
