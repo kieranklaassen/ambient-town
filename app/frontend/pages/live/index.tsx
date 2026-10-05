@@ -88,7 +88,7 @@ import AgentWindow from './agent-window'
 import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId } from '@/audio/takes'
-import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
+import DeviceStrip, { type ActiveSound } from './device-strip'
 import {
   renderedFile,
   saveBlob,
@@ -256,6 +256,7 @@ import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
 import { useLink } from './use-link'
 import { useExport } from './use-export'
+import { useShownChannel } from './use-shown-channel'
 import { useFactory } from './use-factory'
 import EffectBrowser from './effect-browser'
 import { pressSwapCell } from './effect-picker'
@@ -751,10 +752,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const exportPasses = clampExportPasses(keptExportPasses)
   // The kind of file an export writes, its shape and its fade; with the passes, what the panel is set to.
   const [exportChoices, setExportChoices] = useState(() => readStoredExportChoices(browserStorage()))
-  // The channel the device strip shows; the browser's chains load onto it.
-  const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
-  // How many times the page has asked the strip for a chain: see `showChain`.
-  const [chainAsked, setChainAsked] = useState(0)
   // The desktop app's plug-in host; null in a browser tab.
   const { host: pluginHost, state: pluginState } = usePluginHost(browserStorage())
   // The way to the Mac app, for a browser tab only: the app itself, known by its plug-in host or its bridge, offers none.
@@ -889,17 +886,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [brushSample, brushRows],
   )
 
-  /**
-   * Brings a channel up in the bottom bar as its chain, where its effects are:
-   * the bar opens if it was folded, and the mix or the plug-in list gives way.
-   * What the door of a mixer strip does, from anywhere else on the page.
-   */
-  function showChain(channel: DeviceChannel) {
-    setDeviceChannel(channel)
-    setStripView('chain')
-    setBarOpen(true)
-    setChainAsked((asked) => asked + 1)
-  }
+  // The channel the device strip shows; the browser's chains load onto it. `showChain` brings one
+  // up in the bottom bar from anywhere else on the page, and `showInput` the Input tab.
+  const {
+    channel: deviceChannel,
+    setChannel: setDeviceChannel,
+    asked: chainAsked,
+    showChain,
+    showInput,
+  } = useShownChannel({ setStripView, setBarOpen })
 
   // The sound the strip's Sound channel edits: the selected stroke's, else the brush's.
   const activeSound: ActiveSound | null = useMemo(() => {
@@ -1690,12 +1685,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   )
 
   // Recording the live input ---------------------------------------------------
-
-  /** The Input tab, in front of the mix: where the device is picked and a refusal is spelled out. */
-  const showInput = useCallback(() => {
-    setDeviceChannel('input')
-    setStripView('chain')
-  }, [setStripView])
 
   const recording = useLiveRecording({
     engineRef,
