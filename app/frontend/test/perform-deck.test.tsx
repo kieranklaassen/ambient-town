@@ -1367,6 +1367,27 @@ describe('Edit', () => {
     expect(info('scene-never').text).toContain('This scene hands over by its rule.')
     expect(undescribedControls(document.body)).toEqual([])
   })
+
+  it('shows Stay where a rule names a scene that is gone, as the pad says and the music does', () => {
+    const toNight: PerformFollow = { ...RULE, a: { scene: 'night' }, b: { scene: 'night' } }
+    const { kept } = deck({ set: { scenes: [{ ...DAWN, follow: toNight }, NOON, NIGHT] } })
+    press('edit')
+    expect(['scene-goto', 'scene-else'].map((id) => field(id).value)).toEqual(['scene:night', 'scene:night'])
+    press('scene-3')
+    press('scene-delete')
+    // The rule still names it, and the music stays where it is when the time comes.
+    expect(field('scene-name').value).toBe('Dawn')
+    expect(kept().scenes[0].follow).toEqual(toNight)
+    expect(cell('scene-1').textContent).toBe('1Dawnstay, after 4 bars')
+    // A list with no line for the scene would show its first one, Next, which is not what happens.
+    expect(['scene-goto', 'scene-else'].map((id) => field(id).value)).toEqual(['stay', 'stay'])
+  })
+
+  it('shows Stay where a rule names the scene itself, which the list has no line for', () => {
+    deck({ set: { scenes: [{ ...DAWN, follow: { ...RULE, a: { scene: 'dawn' } } }, NOON] } })
+    press('edit')
+    expect(['scene-goto', 'scene-else'].map((id) => field(id).value)).toEqual(['stay', 'other'])
+  })
 })
 
 describe('folded', () => {

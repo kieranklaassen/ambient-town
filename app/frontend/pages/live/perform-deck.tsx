@@ -1300,9 +1300,13 @@ interface FollowTargetProps {
 }
 
 function FollowTarget({ value, disabled, set, scene, testId, info, onChange }: FollowTargetProps) {
+  const others = set.scenes.filter((other) => other.id !== scene.id)
+  // A rule can name a scene that has since been deleted, or the scene itself: the music stays then, and the pad says
+  // so. The list has no line for either and would show its first one, Next, so it shows Stay as well.
+  const named = typeof value === 'string' || others.some((other) => other.id === value.scene)
   return (
     <select
-      value={followTargetKey(value)}
+      value={named ? followTargetKey(value) : 'stay'}
       disabled={disabled}
       onChange={(event) => onChange(followTargetOf(event.target.value))}
       className="al-field al-deck__select"
@@ -1314,13 +1318,11 @@ function FollowTarget({ value, disabled, set, scene, testId, info, onChange }: F
           {target.label}
         </option>
       ))}
-      {set.scenes
-        .filter((other) => other.id !== scene.id)
-        .map((other) => (
-          <option key={other.id} value={`scene:${other.id}`}>
-            {other.name}
-          </option>
-        ))}
+      {others.map((other) => (
+        <option key={other.id} value={`scene:${other.id}`}>
+          {other.name}
+        </option>
+      ))}
     </select>
   )
 }
