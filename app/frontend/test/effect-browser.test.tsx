@@ -442,6 +442,19 @@ describe('EffectBrowser', () => {
     expect(onChannelChange).toHaveBeenCalledWith('input')
   })
 
+  it('marks a plug-in that is on the channel, whose id has its two-word name in it', () => {
+    const id = 'native:VST3-Far Room-0a0b-0c0d'
+    const plugin = { id, name: 'Far Room', category: 'plugin', params: {} } as unknown as DeviceDescriptor
+    const registry = {
+      list: () => [TAPE_ECHO, plugin],
+      get: (asked: string) => [TAPE_ECHO, plugin].find((device) => device.id === asked),
+      onChange: () => () => {},
+    } as unknown as DeviceRegistry
+    draw({ registry, channel: 'input', onChannel: [id, 'tape-echo'] })
+    expect(within(rowOf(effectRowId(id))!).getByTestId('effect-where').textContent).toBe('on Mic')
+    expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-where').textContent).toBe('on Mic')
+  })
+
   it('holds the add while Strokes has no sound to put an effect on', () => {
     const { onAdd } = draw({ channel: 'sound' })
     expect(screen.getByTestId('effect-needs-sound')).toBeTruthy()

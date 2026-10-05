@@ -167,9 +167,11 @@ export default function EffectBrowser({
       lead,
     }
   }, [channel, target, effects])
-  const on = onChannel.join(' ')
+  // One string of them, so the rows are marked anew only when the chain changes. Parted by a line break:
+  // a plug-in's id has its name in it, spaces and all.
+  const on = onChannel.join('\n')
   const loadedOn = useMemo(
-    () => new Map(on === '' ? [] : on.split(' ').map((id): [string, string] => [effectRowId(id), target])),
+    () => new Map(on === '' ? [] : on.split('\n').map((id): [string, string] => [effectRowId(id), target])),
     [on, target],
   )
 

@@ -2612,6 +2612,13 @@ describe('useFactory', () => {
     expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
   })
 
+  it('says the effects on a channel one id each, a plug-in whose id has its two-word name in it too', () => {
+    const { engine, hook } = setup()
+    act(() => engine.setEffects('master', ['native:VST3-Far Room-0a0b-0c0d', 'tape-echo']))
+    expect(hook.result.current.effectsOn.master).toEqual(['native:VST3-Far Room-0a0b-0c0d', 'tape-echo'])
+    expect(hook.result.current.effectsOn.input).toEqual([])
+  })
+
   it('gives a sound its track before a chain goes onto it, and needs a sound to do so', async () => {
     const { engine, hook, onSoundNeeded } = setup({ channel: 'sound' })
     await act(() => hook.result.current.loadChain(chain))
