@@ -3130,6 +3130,21 @@
 }
 
 /*
+  On a phone 320 wide the drawer is 180, and the four names of the head with
+  their letters spaced are 180 by themselves: in four equal cells Samples lay
+  over the drawer's edge and the names ran together. There the letters stand
+  as they are set and each cell is as wide as its name and its share of what
+  is left, so every name is whole with the same room each side.
+*/
+@container (max-width: 279px) {
+  .al-browser > .al-bar:first-child > [role='tab'] {
+    flex-basis: auto;
+    padding-inline: 0;
+    letter-spacing: 0;
+  }
+}
+
+/*
   The browser in groups: where to look, what to show, and the list. Samples
   have what to make between the first two. A list stands on its pane; only
   the search box is sunken.

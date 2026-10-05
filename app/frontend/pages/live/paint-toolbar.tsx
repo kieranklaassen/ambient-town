@@ -472,11 +472,12 @@ function VaryFields({ amounts, onChange, line }: VaryFieldsProps) {
     <div
       role="group"
       aria-label="Vary: how far each new stroke is from its sound"
-      className={`flex shrink-0 items-center ${line === "left" ? "border-l" : "border-r"} border-al-border pl-1 text-al-muted`}
+      // Cells of the bar that belong together: each is a cell high, as the bar's own fields are, and in a bar narrower than the four (a phone at 320) they go onto the next row one by one.
+      className={`al-wrapbar__group ${line === "left" ? "border-l" : "border-r"} border-al-border pl-1 text-al-muted`}
       data-testid="vary-field"
     >
       <span
-        className="whitespace-nowrap text-al-dim"
+        className="flex items-center whitespace-nowrap text-al-dim"
         data-testid="vary-label"
         {...infoProps(
           "Vary",

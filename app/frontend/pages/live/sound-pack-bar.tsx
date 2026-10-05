@@ -81,7 +81,8 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
           aria-label="Pack"
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          className="al-field min-w-0 flex-1"
+          // In a phone's drawer at 320 wide a long pack's name and count are wider than the field. Cut plainly, "· 100" read "· 10": the cut ends in dots.
+          className="al-field min-w-0 flex-1 pr-1 text-ellipsis"
           data-testid="sound-pack"
           {...infoProps(
             'Pack',

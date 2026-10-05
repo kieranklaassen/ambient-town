@@ -1051,7 +1051,8 @@ function clearSolo(live: LiveEngine, strips: readonly ChannelStrip[]) {
 }
 
 const LINE = 'flex h-5 shrink-0 items-center border-b border-al-line pl-1.5 text-[11px] text-al-muted'
-const VALUE = 'ml-auto pr-1.5 font-mono text-[10px] tabular-nums text-al-text'
+// A value keeps a gap before it, so in a line as narrow as its words it does not run into its label.
+const VALUE = 'ml-auto pl-1.5 pr-1.5 font-mono text-[10px] tabular-nums text-al-text'
 
 /** Rows of the module the hints want under the lines above them. */
 const HINT_ROWS = 6
@@ -1090,7 +1091,8 @@ export function MixSide({
   const soloed = useSoloCount(strips)
   return (
     <div
-      className={across ? 'flex min-w-0 flex-1 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:border-l' : 'flex min-h-0 flex-1 flex-col'}
+      // Across a phone's head the two lines share the row, and neither is narrower than its words: at 320 wide equal halves left Clear under the fold cell.
+      className={across ? 'flex min-w-0 flex-1 [&>*]:min-w-max [&>*]:flex-1 [&>*]:border-l' : 'flex min-h-0 flex-1 flex-col'}
       data-testid="mix-side"
       {...infoProps('Mix', 'What the mix holds: how many sounds have a strip, and how many strips are soloed.')}
     >
