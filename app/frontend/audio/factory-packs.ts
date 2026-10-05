@@ -17,6 +17,8 @@ import {
   type FactoryPreset,
 } from '@kieranklaassen/live-mix/dsp'
 
+import { fetchingAnew } from './fetch-anew'
+
 export type { FactoryPack }
 
 /** The packs in the library's order, known before any of their presets are. */
@@ -96,6 +98,9 @@ let chainsById: ReadonlyMap<string, FactoryChain> = new Map()
 let chainsArrived = CHAIN_PACKS.length === 0
 let chainsAsked: Promise<readonly FactoryChain[]> | null = null
 const chainListeners = new Set<() => void>()
+// A later fetch asks for the script under a fresh address: the browser keeps the first one as failed (fetch-anew.ts).
+// The presets' script cannot be fetched so: it leans on a script of data the browser keeps as failed as well.
+const fetchChains = fetchingAnew(loadFactoryPackChains, 'PACK_CHAINS')
 
 /** Every pack chain that has arrived: none until `loadPackChains` has finished, all of them after. */
 export function packChains(): readonly FactoryChain[] {
@@ -114,11 +119,12 @@ export function packChainsArrived(): boolean {
 /**
  * Fetches the packs' chains, once: every call shares the one fetch. A fetch
  * that failed (the page went offline as it opened) is tried again by the next
- * call. Where no pack has chains nothing is fetched.
+ * call, which asks the network anew. Where no pack has chains nothing is
+ * fetched.
  */
 export function loadPackChains(): Promise<readonly FactoryChain[]> {
   if (CHAIN_PACKS.length === 0) return Promise.resolve(NO_CHAINS)
-  return (chainsAsked ??= loadFactoryPackChains().then(
+  return (chainsAsked ??= fetchChains().then(
     (loaded) => {
       chains = loaded
       chainsById = new Map(loaded.map((chain) => [chain.id, chain]))
