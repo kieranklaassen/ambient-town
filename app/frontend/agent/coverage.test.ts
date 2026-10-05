@@ -61,7 +61,9 @@ describe('the parity matrix', () => {
     // The seventh is a login too: SoundCloud's own, on its own page. The eighth is putting a
     // track on SoundCloud for anyone to hear, which cannot be taken back from here. The ninth is a
     // credential, as a login is: the API key the person gives the desktop app for its agent window.
-    expect(personOnly).toBeLessThanOrEqual(9)
+    // The tenth is a file picker again, the system's own: the folder the desktop app keeps watching
+    // is picked in its folder panel, so that no agent points the app at a place on the person's disk.
+    expect(personOnly).toBeLessThanOrEqual(10)
   })
 
   // `UPDATE_DOCS=1 npx vitest run app/frontend/agent/coverage.test.ts` rewrites the document's tables.

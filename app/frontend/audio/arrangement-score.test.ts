@@ -368,6 +368,14 @@ describe('arrangement score', () => {
     expect(document.score.sources).toEqual([{ id: '-1', meta: { local: true, name: 'kick.wav' } }])
   })
 
+  it('keeps a file of the desktop app’s watched folder the same way: by name, with no address', () => {
+    // The address is the shell's, good on this computer only; another machine finds the sound by its name.
+    const document = new ScoreDocument(createArrangementScore())
+    const watched = { sampleId: -2, name: 'Rain on the roof.m4a', url: `/watched-folder/${'b'.repeat(32)}?v=2000-4000` }
+    for (const op of soundOps(document.score, watched)) document.apply(op)
+    expect(document.score.sources).toEqual([{ id: '-2', meta: { local: true, name: 'Rain on the roof.m4a' } }])
+  })
+
   it('repairs what the registry no longer has, and leaves a sound document alone', () => {
     const document = withSound(7)
     expect(repairOps(document.score, devices)).toEqual([])
