@@ -713,7 +713,7 @@ export const SECTIONS: Section[] = [
     highlights: [
       { icon: 'browser', name: 'In the browser', text: 'Nothing to install. Built and checked in Chrome.' },
       { icon: 'mac', name: 'The Mac app', marks: ['mac'], text: 'The same instrument in its own window, with plug-ins, Ableton Link and sessions as files.' },
-      { icon: 'phone', name: 'Phone and pad', marks: ['untried'], text: 'On a small screen the instrument folds itself. A pen paints while the hand selects.' },
+      { icon: 'phone', name: 'Phone and pad', text: 'On a small screen the instrument folds itself. A pen paints while the hand selects.' },
       { icon: 'focus', name: 'Focus mode', text: 'The field and a hand of five sounds. Deal brings five others, Scatter throws them on.' },
       { icon: 'themes', name: 'Nine themes', text: 'Four dark and five light, each with six brush colours of its own.' },
       { icon: 'find', name: 'The keys you know', text: 'Wherever Ableton Live has a key for it, the app uses the same one. Find does the rest by name.' },
@@ -724,7 +724,7 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'In the browser', text: 'Nothing to install. Built and checked in Chrome. Other browsers are written for and not yet tried.' },
           { name: 'The Mac app', marks: ['mac'], text: 'The same instrument in a window of its own, with a plug-in host beside it, sessions as files you double click, and Ableton Link.' },
-          { name: 'Phone and pad', marks: ['untried'], text: 'On a small screen the instrument folds itself: a menu for the top bar, the browser as a drawer, the field with the screen to itself. It adds to a home screen as an app.' },
+          { name: 'Phone and pad', text: 'On a small screen the instrument folds itself: a menu for the top bar, the browser as a drawer, the field with the screen to itself. It adds to a home screen as an app.' },
         ],
       },
       {
