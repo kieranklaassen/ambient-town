@@ -25,6 +25,15 @@ import {
   type SessionServer,
   type TakeShelf,
 } from './saved-sessions'
+import type {
+  NewerSave,
+  PieceMarks,
+  SavedSessions,
+  SessionBusy,
+  SessionFile,
+  SessionsForStation,
+  SessionsStation,
+} from './saved-sessions-contract'
 import {
   adoptSoundFiles,
   browserSoundFiles,
@@ -44,34 +53,19 @@ import {
 import { packSessionFile, readSessionFile } from './session-file'
 import type { RecentFile, SessionFiles } from './session-files'
 import { switchedOffLine } from './station-words'
-import type { ReadableValue } from './value-store'
 
-/** What the session controls are waiting on, so they can say so and hold their buttons. */
-export type SessionBusy = 'signing-in' | 'saving' | 'opening' | 'deleting' | null
-
-/** A session file that was written or opened: its name, where it is when the app can say, and its size. */
-export interface SessionFile {
-  name: string
-  /** The file's path in the desktop app; null in a browser, where it is a copy the session does not stay on. */
-  path: string | null
-  bytes: number
-  /**
-   * How it went with the account, for a session that is kept there too:
-   * `saved` when the account has this save, `behind` when it could not be
-   * given it (`note` says why; it gets it at the next chance), `newer` when
-   * the account's copy was saved from somewhere else meanwhile and the person
-   * has to choose. Absent for a session that is in no account.
-   */
-  account?: 'saved' | 'behind' | 'newer'
-  /** Something the person should be told: why the account lacks a save, or which carried sounds are silent where a file was opened. */
-  note?: string
-}
-
-/** A saved session opened from the account. */
-export type OpenedSession = SavedSummary & {
-  /** Which of the sounds it carries are silent here, and why. */
-  note?: string
-}
+// What the saved sessions are to the rest of the page is declared in a file of its own, which has no
+// hook in it, and is still had from here.
+export type {
+  NewerSave,
+  OpenedSession,
+  PieceMarks,
+  SavedSessions,
+  SessionBusy,
+  SessionFile,
+  SessionsForStation,
+  SessionsStation,
+} from './saved-sessions-contract'
 
 /** The audio files an earlier copy of the session has: its own file, or what the account sent. */
 interface EarlierCopy {
@@ -83,23 +77,6 @@ interface EarlierCopy {
 interface Carried {
   sounds: readonly SoundToCarry[]
   read: readonly CarriedSoundFile[]
-}
-
-/**
- * The account's copy of the session on the field was saved from somewhere
- * else since this one was opened or last saved here.
- */
-export interface NewerSave {
-  /** The account's copy as it stands. */
-  theirs: SavedSummary
-  /** The session here has something that copy lacks: opening theirs loses it. */
-  mine: boolean
-  /**
-   * The session here was never in the account, and the account has one of
-   * its name: taken to be the same session, saved from another machine, for
-   * the person to say which stays.
-   */
-  named?: boolean
 }
 
 /** What a session that has never been saved is called, in the file it is first saved to. */
@@ -149,113 +126,6 @@ interface UseSavedSessionsOptions {
   soundFiles?: Partial<SoundFileHost>
   /** The page's station, where it has one. */
   station?: SessionsStation | null
-}
-
-/** The marks a piece has beside what is in it: the saved session it belongs to, and whether it is as it was saved. */
-export interface PieceMarks {
-  link: SessionLink | null
-  /** Nothing of it would be lost: it is as it was last saved or opened, or a start nobody has touched. */
-  saved: boolean
-}
-
-/** What the page's station says to the saved sessions (`use-station.ts`). */
-export interface SessionsStation {
-  /**
-   * True while the field holds a main station's piece: this station is a
-   * remote. Nothing here reads or writes its saved sessions then, the link
-   * stays as it is, and every session control is refused with the line that
-   * names the main station. When it turns false this station's own piece is
-   * back, and its marks are what they were.
-   */
-  follows: ReadableValue<boolean>
-  /** The main station's name, for that line; null while it has none. */
-  main: () => string | null
-  /**
-   * The marks of the piece this tab put aside when it became a remote, where
-   * the page opened on that piece (`readOwnPiece` in `station/station.ts`);
-   * null where it kept none.
-   */
-  own: PieceMarks | null
-}
-
-/** What the saved sessions tell the page's station. */
-export interface SessionsForStation {
-  /**
-   * Resolves once nothing is out that could still change the piece or its
-   * link: the look at the account made as the page opened, which may bring a
-   * newer save, and any save, open or delete. The piece is put aside after it.
-   */
-  settled: () => Promise<void>
-  /** The marks of the piece on the field as they stand. */
-  marks: () => PieceMarks
-}
-
-export interface SavedSessions {
-  /** There is a server to sign in to and save on. */
-  available: boolean
-  account: Account | null
-  /** The account's saved sessions, latest first; empty while signed out. */
-  sessions: readonly SavedSummary[]
-  /** Where the session on the field is saved, in the account, a file or both; null for one that has never been saved. */
-  current: SessionLink | null
-  /** Sessions can be saved to a file and opened from one here; `keepsPaths` where a file is saved over again by itself. */
-  files: { keepsPaths: boolean } | null
-  /** Something on the field would be lost by opening another session or starting a new one. */
-  unsaved: boolean
-  busy: SessionBusy
-  signIn: (email: string, password: string) => Promise<Account>
-  signOut: () => Promise<void>
-  refresh: () => Promise<readonly SavedSummary[]>
-  /**
-   * Saves the arrangement to the account: over the session on the field, or
-   * as a new one when there is none or `copy` is set. `name` renames it.
-   */
-  save: (name?: string, options?: { copy?: boolean }) => Promise<SavedSummary>
-  /**
-   * The account's copy of the session on the field is not the one this
-   * started from: someone saved it from another machine or browser. Null
-   * while the two are in step.
-   */
-  newer: NewerSave | null
-  /**
-   * Looks at the account's copy of the session on the field. When the account
-   * is only missing the last save to the file, it is given it. When the
-   * account has a newer save and nothing here has changed, `pull` opens it
-   * (and writes it to the session's file); otherwise `newer` says so and the
-   * person chooses. Answers with what it did, or null for nothing.
-   */
-  sync: (options?: { pull?: boolean }) => Promise<'pulled' | 'pushed' | 'newer' | null>
-  /** Answers `newer`: `theirs` opens the account's copy in place of this one, `mine` saves this one over it. */
-  settle: (keep: 'theirs' | 'mine') => Promise<void>
-  open: (id: number) => Promise<OpenedSession>
-  /**
-   * The sounds the last session opened here carries that could not be read,
-   * each with why: their strokes are silent. Empty when there are none; a
-   * save that lands, the next open or a new session empties it. The same
-   * list as long as nothing of it changes, so an effect can wait on it.
-   */
-  silent: readonly SilentSound[]
-  /** `silent` in one line, as an agent is told it. Null when there are none. */
-  note: string | null
-  remove: (id: number) => Promise<void>
-  /**
-   * Writes the session to a file: over its own, or to one the person picks
-   * when it has none or `as` is set, and it is on that file from then on.
-   * Null when they cancel. In a browser every save asks, and the session
-   * stays where it was: the file is a copy. A session that is in the account
-   * too goes there with the same press, and `account` puts one there that is
-   * not yet.
-   */
-  saveFile: (options?: { as?: boolean; account?: boolean }) => Promise<SessionFile | null>
-  /**
-   * Opens a session from the file at `path` (one saved or opened here
-   * before), or from one the person picks. Null when they cancel.
-   */
-  openFile: (path?: string) => Promise<SessionFile | null>
-  /** The files saved or opened lately that are still there, latest first; none in a browser. */
-  recentFiles: readonly RecentFile[]
-  /** Clears the field, the instrument and the effects: an empty session, saved nowhere yet. Throws when it cannot right now. */
-  startNew: () => void
 }
 
 const messageFrom = (error: unknown): string => (error instanceof Error ? error.message : String(error))

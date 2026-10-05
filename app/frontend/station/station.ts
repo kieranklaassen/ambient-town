@@ -47,7 +47,8 @@ import type { AgentHost } from '@/agent/host'
 import { mainStationCheck } from '@/agent/station-routes'
 import type { SoundLook } from '@/audio/sound-look'
 import type { Arrangement, MainStation } from '@/pages/live/arrangement'
-import { sessionLinkOf, type SessionLink } from '@/pages/live/saved-sessions'
+import { sessionLinkOf } from '@/pages/live/saved-sessions'
+import type { PieceMarks } from '@/pages/live/saved-sessions-contract'
 import type { ReadableValue } from '@/pages/live/value-store'
 import { StationCable, type Line } from './cable'
 import { MainCommands, RemoteCommands, type MainCommandsOptions } from './commands'
@@ -73,13 +74,9 @@ import type { Wire } from './wire'
 export const OWN_PIECE_KEY = 'ambient-live.station.own'
 
 /** A station's own piece as it was when it went into control mode, with its marks. */
-export interface OwnPiece {
+export interface OwnPiece extends PieceMarks {
   /** The piece in its saved form (`Arrangement.serialize`). */
   piece: string
-  /** The saved session it belongs to, with whether it has changed since; null for a piece that belongs to none. */
-  link: SessionLink | null
-  /** The piece was as it was last saved, or a start nobody had touched: nothing of it would be lost. */
-  saved: boolean
 }
 
 /**

@@ -41,11 +41,11 @@ import {
 } from '@/station/station'
 import { readStationPage, readStoredChoice } from '@/station/station-storage'
 import type { Arrangement } from './arrangement'
+import type { SessionsForStation, SessionsStation } from './saved-sessions-contract'
 import type { DesktopAccount } from './session-account'
 import { SIGNED_OUT_NOTE, type StationNote } from './station-words'
 import type { ArrangementStation } from './use-arrangement'
 import { usePackSamples } from './use-pack-sounds'
-import type { SessionsForStation, SessionsStation } from './use-saved-sessions'
 import { createValueStore, type ReadableValue, type ValueStore } from './value-store'
 
 // The way to the line ---------------------------------------------------------------
@@ -120,7 +120,7 @@ export function useStationSwitches({ account, local, session }: StationSwitchesO
     const main = createValueStore<string | null>(null)
     return {
       arrangement: { follows, own: own ? own.piece : null, onStored: () => forgetOwnPiece(tab) },
-      sessions: { follows, main: main.get, own: own && { link: own.link, saved: own.saved } },
+      sessions: { follows, main: main.get, own },
       engine,
       set: { follows, engine, main },
       local: browser,
