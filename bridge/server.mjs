@@ -54,6 +54,21 @@ export function originAllowed(origin, extra = []) {
   )
 }
 
+/**
+ * An address of the app as a browser names the page on it: a scheme, a host and
+ * a port. What a person copies from the address bar has a path or at least a
+ * closing slash (`https://someone.github.io/ambient-live/`), and no page would
+ * ever be let in under that. What is no address stays as it was given.
+ */
+function originOf(address) {
+  try {
+    const { origin } = new URL(address)
+    return origin === 'null' ? address : origin
+  } catch {
+    return address
+  }
+}
+
 /** The body as text, or null when it is larger than the bridge reads. */
 function readBody(request) {
   return new Promise((resolve, reject) => {
@@ -111,6 +126,7 @@ export function startBridge(options = {}) {
   return new Promise((resolve, reject) => {
     const token = ensureToken(stateDir)
     const expected = Buffer.from(token)
+    const allowed = origins.map(originOf)
     const command = ['node', stdio]
     // Set once the port is known.
     let url = ''
@@ -370,7 +386,7 @@ export function startBridge(options = {}) {
         return plain(response, 403, 'The bridge answers to 127.0.0.1 only.')
       }
       const { origin } = request.headers
-      if (origin !== undefined && !originAllowed(origin, origins)) {
+      if (origin !== undefined && !originAllowed(origin, allowed)) {
         return plain(response, 403, 'This page may not use the bridge. Start it with --origin and the address of the page.')
       }
       // A browser leaves the origin off a plain GET made for another site (an
