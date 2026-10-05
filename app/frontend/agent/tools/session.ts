@@ -956,15 +956,35 @@ export const sessionTools: AgentTool[] = [
     name: 'sync_session',
     title: 'Check the account',
     description:
-      'For a session that is kept in the account: asks the account whether its copy is still the one this session started from. Answers inStep; pushed, when the account lacked the last save to the file and has now been given it; or newer, when the account\'s copy was saved from somewhere else since (another machine, or a browser). Nothing on the field changes: a newer save waits for settle_newer_save. The app does the same by itself when it starts, at sign-in and when its window comes forward, and at the start it opens a newer save by itself when nothing here would be lost. Needs an account and the person signed in.',
+      'For a session that is kept in the account: asks the account whether its copy is still the one this session started from. Answers inStep; pushed, when the account lacked the last save to the file and has now been given it; behind, when it lacks that save still (the session was changed here since, or the account did not take it: save_session_file writes both); or newer, when the account\'s copy was saved from somewhere else since (another machine, or a browser). Nothing on the field changes: a newer save waits for settle_newer_save. An account that cannot be reached is a failure that says so, never inStep, and a session deleted from the account since is answered as not in it. The app does the same by itself when it starts, at sign-in and when its window comes forward, and at the start it opens a newer save by itself when nothing here would be lost. Needs an account and the person signed in.',
     area: 'session',
     input: NO_ARGUMENTS,
     run: async (_args, host) => {
       requireAccount(host)
+      // The page's own check says nothing when the account cannot be reached or no longer has the
+      // session: it is made when a window comes forward, with nobody to tell. Here somebody asked, and
+      // nothing said would come out as inStep. So the account is asked for its list first: what went
+      // wrong with that is the answer, and the list says whether the session is still there.
+      const linked = host.state().session.current?.id != null
+      const listed = linked ? await asked(host.listSessions()) : []
       const did = await asked(host.syncSession())
       await host.settle()
       const { newer, current } = host.state().session
       if (current?.id == null) return { inAccount: false, note: 'The session on the field is not in the account: save_session puts it there.' }
+      if (linked && !listed.some((saved) => saved.id === current.id)) {
+        return {
+          inAccount: false,
+          note: 'The account no longer has this session: it was deleted there. What is on the field is as it was, and save_session puts it back in the account.',
+        }
+      }
+      // The file's last save is not in the account, and this check did not put it there.
+      if (did === null && current.behind) {
+        return {
+          inAccount: true,
+          result: 'behind',
+          note: 'The account does not have the last save to the file. save_session_file writes the file and the account together, and save_session gives the account what is on the field.',
+        }
+      }
       return {
         inAccount: true,
         result: did ?? 'inStep',
