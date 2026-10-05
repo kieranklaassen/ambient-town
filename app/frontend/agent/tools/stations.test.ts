@@ -900,13 +900,25 @@ describe('an agent outside the agent window, when another piece takes the field 
     expect(main.host.arrangement.strokes).toHaveLength(1)
   })
 
-  it('is never refused a call that only reads, and reading does not use the refusal up', async () => {
+  it('is never refused a call that only reads, and reading the piece does not use the refusal up', async () => {
     const { main, phone } = await atWork()
     await personEnters(phone)
-    expect(result(await call(phone, 'get_state')).station).toMatchObject({ mode: 'control' })
     result(await call(phone, 'list_strokes'))
+    result(await call(phone, 'get_guide'))
     expect(refusal(await call(phone, 'set_seed', { seed: 9 }))).toContain('Not run')
     expect(main.host.arrangement.snapshot.seed).not.toBe(9)
+  })
+
+  it.each(['get_state', 'get_stations'])('is not refused once it has read where this station now stands (%s)', async (read) => {
+    const { main, phone } = await atWork()
+    await personEnters(phone)
+    result(await call(phone, read))
+    result(await call(phone, 'set_seed', { seed: 9 }))
+    expect(main.host.arrangement.snapshot.seed).toBe(9)
+    // Told by what it read, and of that switch only: the next one is a surprise again.
+    expect(phone.station.choose('alone')).toEqual({ ok: true })
+    await settle()
+    expect(refusal(await call(phone, 'set_seed', { seed: 11 }))).toContain('left control mode')
   })
 
   it('is refused once when the station leaves control mode', async () => {

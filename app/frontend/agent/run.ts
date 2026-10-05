@@ -15,7 +15,8 @@
 //
 // Two things follow from the stations for an agent that works over many
 // calls. One that comes from outside the window is told, once, when another
-// piece has taken the field since its last call (`fieldSurprise`). And what
+// piece has taken the field since its last call (`fieldSurprise`), unless it
+// has read where the station stands since. And what
 // any agent changed counts as something done on this station, as a press of
 // the person's does.
 
@@ -349,14 +350,21 @@ function fieldSurprise(host: AgentHost, tool: AgentTool, context: ToolContext): 
     see(now)
     return null
   }
-  // A call that only reads is safe on any piece, and does not count as having been told.
+  // A call that only reads is safe on any piece. It does not count as having been told, but for the ones that say where the station stands (`sawField`).
   if (tool.readOnly || !fieldReplaced(was, now)) return null
   see(now)
   return fieldMoved(was, now)
 }
 
-/** A switch an agent from outside made itself is no surprise to it: set_station has answered with where the station now stands. */
-function sawOwnSwitch(host: AgentHost, context: ToolContext): void {
+/**
+ * The calls whose answer says where this station stands, so that whoever
+ * made one knows whose piece is on the field: a switch of its own, and the
+ * two that read the stations.
+ */
+const TELLS_THE_FIELD: ReadonlySet<string> = new Set(['set_station', 'get_state', 'get_stations'])
+
+/** An agent from outside has been answered by one of those calls: the field as it is now is no surprise to it. */
+function sawField(host: AgentHost, context: ToolContext): void {
   if (!fromOutside(context.caller)) return
   const { was, see } = seenBy(host, context)
   const now = fieldOf(host)
@@ -382,7 +390,7 @@ async function run<Answer>(
   const before = new Set(host?.arrangement.undoSteps)
   const surprise = host && tool ? fieldSurprise(host, tool, context) : null
   const tried = await (surprise !== null ? refused(surprise) : attempt(host, tool, name, args, context))
-  if (host && surprise === null && name === 'set_station' && tried.outcome.ok) sawOwnSwitch(host, context)
+  if (host && surprise === null && TELLS_THE_FIELD.has(name) && tried.outcome.ok) sawField(host, context)
   // What an agent changed counts as something done on this station, as a press of the person's does: a browser remembered as a remote then asks before it puts the piece aside. What a station asked for was pressed there, not here.
   if (tried.outcome.ok && tool && !tool.readOnly && context.caller !== 'station') host?.station?.pressed()
   const outcome = context.caller === 'station' ? forAnotherStation(tried.outcome) : tried.outcome

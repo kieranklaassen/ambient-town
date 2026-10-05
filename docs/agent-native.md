@@ -207,7 +207,9 @@ entered or left control mode, or follows another main station.
   an agent over the bridge by the name it gave. A call that only reads is
   never refused, an agent's first call has no piece behind it to be wrong
   about, and a switch the agent made itself with `set_station` is no
-  surprise to it.
+  surprise to it. Nor is one it has read of since: `get_state` and
+  `get_stations` say where the station stands, and after either the next
+  call runs.
 
 What an agent changes counts as something done on the station, as a press of
 the person's does. A browser remembered as a remote enters control mode by

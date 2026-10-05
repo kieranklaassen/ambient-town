@@ -28,7 +28,7 @@ Nothing here is stored in a piece or in the account. The server passes messages 
 
 An agent has the same: `get_stations` reads them, `set_station` enters and leaves control mode, and every other tool on a remote is refused in a sentence, run on the main station, or run against the followed piece, as `app/frontend/agent/station-routes.ts` says for each. `docs/agent-native.md` has the section "Stations: an agent on a remote".
 
-An agent is told when another piece takes the field under it, because the station entered or left control mode or follows another main station: in the agent window the calls of the message that were still to run are not run, and an agent from outside has its next call that changes something refused once, in the same sentence. What an agent changes counts as something done on the station, as a press does: a browser remembered as a remote then offers control mode in place of putting the agent's piece aside unasked.
+An agent is told when another piece takes the field under it, because the station entered or left control mode or follows another main station: in the agent window the calls of the message that were still to run are not run, and an agent from outside has its next call that changes something refused once, in the same sentence, unless it has read `get_state` or `get_stations` since. What an agent changes counts as something done on the station, as a press does: a browser remembered as a remote then offers control mode in place of putting the agent's piece aside unasked.
 
 ## How it works
 
