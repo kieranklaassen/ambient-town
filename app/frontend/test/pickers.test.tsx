@@ -834,6 +834,37 @@ describe('The swap cell on an effect', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('instrument-chain-add')))
   })
 
+  it('leaves the keys on the next cross also after a move cell was pressed where it moved nothing', async () => {
+    const { live } = await keysWith('repeat', 'fuzz', 'qwert')
+    render(<Chain live={live} channel="instrument" />)
+    const still = { detail: 1, clientX: 40, clientY: 10 }
+    const later = () => screen.getByTestId('instrument-chain-later-0')
+    const step = async () => {
+      await act(async () => {
+        fireEvent.click(later(), still)
+        await live.whenRendered()
+      })
+    }
+    // Repeat is stepped to the chain's end by two presses where the pointer is.
+    await step()
+    await waitFor(() => expect(keysChain(live)).toEqual(['fuzz', 'repeat', 'qwert']))
+    await step()
+    await waitFor(() => expect(keysChain(live)).toEqual(['fuzz', 'qwert', 'repeat']))
+    // A third press there, with the keys on the cell under the pointer: nothing moves.
+    later().focus()
+    await step()
+    expect(keysChain(live)).toEqual(['fuzz', 'qwert', 'repeat'])
+    // Later the cross of the middle effect, by keys: the kit has no move cell left to hand the keys to.
+    const crosses = () => [...screen.getByTestId('instrument-chain').querySelectorAll<HTMLElement>('.lm-device__remove')]
+    const last = crosses()[2].getAttribute('aria-label')
+    const middle = crosses()[1]
+    middle.focus()
+    await act(async () => fireEvent.click(middle))
+    await waitFor(() => expect(keysChain(live)).toEqual(['fuzz', 'repeat']))
+    await waitFor(() => expect(middle.isConnected).toBe(false))
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe(last))
+  })
+
   it('leaves the focus alone when the cross is pressed by the pointer', async () => {
     const { live } = await keysWith('repeat', 'fuzz')
     render(<Chain live={live} channel="instrument" />)
