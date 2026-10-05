@@ -66,7 +66,6 @@ function ask(run: () => Promise<PlayerState>): void {
 
 function openFile(file: Blob): void {
   busy = true
-  show()
   ask(async () => {
     try {
       return await bridge.call('open', { file: await file.arrayBuffer() })
@@ -74,6 +73,8 @@ function openFile(file: Blob): void {
       busy = false
     }
   })
+  // Shown once it is asked: what the last file failed with is let go of by then, and this one is opening.
+  show()
 }
 
 // The page ----------------------------------------------------------------------
