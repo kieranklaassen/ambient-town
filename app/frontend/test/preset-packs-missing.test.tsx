@@ -13,7 +13,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { findInfo } from '@kieranklaassen/live-mix/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { loadPacks } from '@/audio/factory-packs'
+import { PRESETS } from '@/audio/factory'
+import { PACKS, PACK_PRESET_COUNT, loadPacks } from '@/audio/factory-packs'
 import { ALL_PACKS, FACTORY_ONLY, PACK_CHOICE_STORAGE_KEY, PresetBrowser } from '@/pages/live/factory-browser'
 import type { FactoryPreview } from '@/pages/live/use-factory-preview'
 
@@ -82,6 +83,26 @@ describe('the Presets list when the packs did not arrive', () => {
     expect(loadPacks).toHaveBeenCalledTimes(2)
     await waitFor(() => expect(screen.getByTestId('preset-packs-retry')).toBeTruthy())
     expect(screen.queryByTestId('preset-packs-reload')).toBeNull()
+  })
+
+  it('counts in its Pack field the presets that are here, and gives a pack no count until its presets are', async () => {
+    online(true)
+    await draw()
+    const field = screen.getByTestId('preset-pack') as HTMLSelectElement
+    // As the Samples' Pack field: every pack's list is the factory presets alone, which is what the search under it counts.
+    expect([...field.options].map((option) => option.textContent)).toEqual([
+      `All packs · ${PRESETS.length}`,
+      `Factory · ${PRESETS.length}`,
+      ...PACKS.map((pack) => pack.name),
+    ])
+    expect((screen.getByTestId('patch-filter') as HTMLInputElement).placeholder).toBe(`Search ${PRESETS.length} sounds`)
+    expect(findInfo(field)?.entry.text).toContain(
+      `They have not arrived yet, so the list holds the ${PRESETS.length} factory presets; with them it holds ${PRESETS.length + PACK_PRESET_COUNT}.`,
+    )
+    fireEvent.change(field, { target: { value: PACKS[0].id } })
+    expect(findInfo(field)?.entry.text).toContain(
+      `The list will hold the ${PACKS[0].count} presets of ${PACKS[0].name} once the packs have arrived: `,
+    )
   })
 
   it('says nothing of the packs while the list holds the factory presets alone', async () => {

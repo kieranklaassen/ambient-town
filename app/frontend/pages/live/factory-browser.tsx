@@ -299,17 +299,18 @@ export function PresetBrowser({
               {...infoProps(
                 'Pack',
                 chosenPack
-                  ? `The list holds the ${chosenPack.count} presets of ${chosenPack.name}: ${chosenPack.description} All packs shows every preset again.`
+                  ? `The list ${packsWaiting ? 'will hold' : 'holds'} the ${chosenPack.count} presets of ${chosenPack.name}${packsWaiting ? ' once the packs have arrived' : ''}: ${chosenPack.description} All packs shows every preset again.`
                   : pack === FACTORY_ONLY
                     ? `The list holds the ${PRESETS.length} factory presets alone, twenty for each instrument. All packs adds the ${PACKS.length} packs, a hundred presets each.`
-                    : `Which presets the list holds. A pack is a hundred presets across every instrument that share one idea of sound; there are ${PACKS.length}. All packs shows them with the factory presets, ${PRESETS.length + PACK_PRESET_COUNT} in all.`,
+                    : `Which presets the list holds. A pack is a hundred presets across every instrument that share one idea of sound; there are ${PACKS.length}. ${packsWaiting ? `They have not arrived yet, so the list holds the ${PRESETS.length} factory presets; with them it holds ${PRESETS.length + PACK_PRESET_COUNT}.` : `All packs shows them with the factory presets, ${PRESETS.length + PACK_PRESET_COUNT} in all.`}`,
               )}
             >
-              <option value={ALL_PACKS}>All packs · {PRESETS.length + PACK_PRESET_COUNT}</option>
+              {/* A count is of the presets that are here, as in the Samples' Pack field: until the packs' have arrived every pack's list is the factory presets alone and one pack's is empty. */}
+              <option value={ALL_PACKS}>All packs · {packsWaiting ? PRESETS.length : PRESETS.length + PACK_PRESET_COUNT}</option>
               <option value={FACTORY_ONLY}>Factory · {PRESETS.length}</option>
               {PACKS.map(({ id, name, count }) => (
                 <option key={id} value={id}>
-                  {name} · {count}
+                  {packsWaiting ? name : `${name} · ${count}`}
                 </option>
               ))}
             </select>
