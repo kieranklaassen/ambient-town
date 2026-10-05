@@ -132,6 +132,18 @@ describe('a second launch with a session file', () => {
     // Once: a reload does not open it again.
     assert.equal(await electron.invoke('ambient-live:session-pending'), null)
   })
+
+  it('finds a file named from the folder that launch was made in, which is not this one’s', async () => {
+    const folder = join(electron.userDir, 'pieces')
+    mkdirSync(folder)
+    const file = join(folder, 'Morning.ambient')
+    writeFileSync(file, 'a session')
+
+    // From a terminal standing in that folder: `ambient-town Morning.ambient`.
+    electron.app.emit('second-instance', {}, [process.execPath, 'Morning.ambient'], folder)
+
+    assert.equal(await electron.invoke('ambient-live:session-pending'), file)
+  })
 })
 
 describe('quitting', () => {

@@ -651,15 +651,16 @@ if (!app.requestSingleInstanceLock()) {
   // Two copies would write the same storage and scan the same plug-in list.
   app.quit()
 } else {
-  app.on('second-instance', (_event, args) => {
+  app.on('second-instance', (_event, args, workingDirectory) => {
     const [window] = BrowserWindow.getAllWindows()
     if (window) {
       if (window.isMinimized()) window.restore()
       window.focus()
     }
     // Started again with a session file (Windows and Linux open one so): this copy opens it,
-    // once its window is there when it is still starting.
-    const file = sessionFileAmong(args.slice(1))
+    // once its window is there when it is still starting. A name is counted from the folder
+    // that launch was made in, which is not this copy's.
+    const file = sessionFileAmong(args.slice(1), workingDirectory)
     if (file) handOver(file)
   })
 
