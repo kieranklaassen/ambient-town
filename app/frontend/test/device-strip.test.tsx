@@ -47,6 +47,7 @@ import DeviceStrip, {
 import { CARRY_HOLD_MS } from '@/pages/live/channel-carry'
 import { mergeOps } from '@/pages/live/channel-merge'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
+import { mapTargetFor } from '@/pages/live/map-targets'
 import type { MidiMapLink } from '@/pages/live/midi-map-cell'
 import { resetPickPrefs } from '@/pages/live/pick-prefs'
 import {
@@ -2692,6 +2693,71 @@ describe('The mix', () => {
       expect(bus.inserts.map((device) => device.id)).toEqual(['tape-echo'])
       expect(live.effectIds('sound', 7)).toEqual(['tape-echo'])
       expect(rain.inserts.map((device) => device.id)).toEqual(['utility'])
+
+      // Map mode finds a knob of that effect on the bus, by the id the arrangement has for it.
+      const chain = document.createElement('div')
+      chain.setAttribute('data-lm-strip', 'channel-7')
+      chain.innerHTML =
+        '<div data-lm-insert="0"><div data-lm-device aria-label="Tape echo"><div data-lm-param="time"><span role="slider" aria-label="Time"></span></div></div></div>'
+      const [echo] = findStripHost(live.document.score, 'channel-7')!.strip.inserts
+      expect(mapTargetFor(chain.querySelector('[data-lm-param]')!, live)).toEqual({
+        target: { kind: 'device', device: echo.id, param: 'time' },
+        label: 'Tape echo Time',
+      })
+    })
+
+    it('counts and clears the solo of a merged channel whose strokes are gone, which has no strip to show it', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      // The choir went into the rain, the channel was soloed, and then the last stroke of both was removed.
+      await act(async () => {
+        live.document.apply({ type: 'batch', ops: mergeOps(live.document.score, 9, 7, 'into'), label: 'Merge' })
+        live.arbiter.apply({ type: 'strip.solo', owner: 'channel-7', solo: true })
+        await live.whenRendered()
+      })
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: [], merging: mergingOf() }} />)
+      expect(channels.length).toBe(2)
+      expect(screen.queryByTestId('mixer-strip-7')).toBeNull()
+      expect(strip('keys').getAttribute('data-quiet')).toBe('true')
+      expect(screen.getByTestId('mix-soloed').textContent).toBe('1')
+      fireEvent.click(screen.getByTestId('mix-clear-solo'))
+      await waitFor(() => expect(live.channelBus(7)!.strip.solo).toBe(false))
+      expect(findStripHost(live.document.score, 'channel-7')?.strip.solo).toBe(false)
+      await waitFor(() => expect(strip('keys').getAttribute('data-quiet')).toBeNull())
+      expect(screen.getByTestId('mix-soloed').textContent).toBe('none')
+    })
+
+    it('holds the chain out of reach until the engine has built the strip a merge gave the channel', async () => {
+      const { live } = await mixOf(RAIN, CHOIR)
+      const sound = { ...RAIN, colour: 2 }
+      const { rerender } = render(<Strip live={live} sound={sound} />)
+      openChain('sound')
+      const zone = () => screen.getByTestId('sound-chain-zone')
+      await waitFor(() => expect(zone().hasAttribute('inert')).toBe(false))
+      // The arrangement has the merge at once; the chain drawn is the rain's own track's until the engine has the bus.
+      act(() => {
+        live.document.apply({ type: 'batch', ops: mergeOps(live.document.score, 9, 7, 'into'), label: 'Merge' })
+      })
+      rerender(<Strip live={live} sound={{ ...sound }} />)
+      expect(live.channelBus(7)).toBeNull()
+      expect(zone().hasAttribute('inert')).toBe(true)
+      await act(async () => {
+        await live.whenRendered()
+      })
+      await waitFor(() => expect(zone().hasAttribute('inert')).toBe(false))
+      expect(live.channelBus(7)).not.toBeNull()
+    })
+
+    it('holds a strip out of reach while the engine has not built the channel a merge gave it', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      const { rerender } = render(
+        <Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels, merging: mergingOf() }} />,
+      )
+      expect(strip(7).hasAttribute('inert')).toBe(false)
+      // The arrangement has the merge, the engine not yet: the strip drawn is still the rain's own track's.
+      const behind: MixChannel[] = [{ ...channels[0], behind: true }]
+      rerender(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: behind, merging: mergingOf() }} />)
+      expect(strip(7).hasAttribute('inert')).toBe(true)
+      expect(strip('keys').hasAttribute('inert')).toBe(false)
     })
 
     it('counts the sounds of a merged channel, lists them from that line, and splits one off or all', async () => {

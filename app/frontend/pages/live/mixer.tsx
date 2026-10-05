@@ -69,6 +69,12 @@ export interface MixChannel {
   pinned: number
   /** The sounds merged into this channel, first used first; none for a channel of one sound. */
   merged?: readonly CarriedSound[]
+  /**
+   * A merge or a split has moved the channel to another strip and the engine has not built it yet: `strip`
+   * is still the one from before, which an edit would reach under a name the arrangement no longer uses for
+   * this channel. The strip takes no edit until the engine has caught up.
+   */
+  behind?: boolean
 }
 
 /** Merging two channels of the mix into one, and splitting a merged one again: the page does both. */
@@ -273,6 +279,8 @@ interface StripProps {
   /** Switched off altogether, as the mic is until it is enabled. */
   off?: boolean
   disabled?: boolean
+  /** Drawn as it is, and out of reach of the pointer and the keys for the moment (`MixChannel.behind`). */
+  inert?: boolean
   pan?: { value: number; onChange: (pan: number) => void; onStart?: () => void; onEnd?: () => void }
   mute?: Toggle
   solo?: Toggle
@@ -326,6 +334,7 @@ function Strip({
   quiet = false,
   off = false,
   disabled = false,
+  inert = false,
   pan,
   mute,
   solo,
@@ -463,6 +472,7 @@ function Strip({
         aria-label={`${name} strip`}
         data-testid={testId}
         data-side=""
+        inert={inert}
         data-quiet={quiet || undefined}
         {...info.strip}
       >
@@ -491,6 +501,7 @@ function Strip({
       aria-label={`${name} strip`}
       data-testid={testId}
       data-channel={channel}
+      inert={inert}
       data-selected={selected || undefined}
       data-quiet={quiet || undefined}
       data-carried={carried || undefined}
@@ -712,6 +723,7 @@ function SoundStrip({
       carried={carried}
       dropTarget={dropTarget}
       onNote={merged.length > 0 ? onShowMerged : undefined}
+      inert={channel.behind}
       name={channel.name}
       icon={
         <span
@@ -1265,12 +1277,13 @@ export function MixSide({
 }) {
   const strips = useMemo(
     () => [
-      // Every sound's track, not only the ones with a strip here: a sound soloed and then left with no strokes
-      // keeps its track and its solo, which silences the rest with no strip to show it or to take it off.
-      // `channels` is a new list whenever the graph has changed, which is when a track can have come.
+      // Every sound's track and every merged channel's bus, not only the ones with a strip here: a channel
+      // soloed and then left with no strokes keeps its solo, which silences the rest with no strip to show it
+      // or to take it off. `channels` is a new list whenever the graph has changed, which is when one can have come.
       ...new Set([
         ...channels.map((channel) => channel.strip),
         ...(live ? live.brushTracks().map((brush) => brush.track.strip) : []),
+        ...(live ? live.channelBuses().map(({ bus }) => bus.strip) : []),
       ]),
       ...(live ? [live.synth.strip, live.input.strip] : []),
     ],

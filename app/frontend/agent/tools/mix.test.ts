@@ -16,7 +16,7 @@ import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LIVE_CONTROLS, liveControlsOf } from '@/audio/live-controls'
-import type { LiveEngine } from '@/audio/live-engine'
+import { HELD_NOTICE, type LiveEngine } from '@/audio/live-engine'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
 
 import type { AgentHost } from '../host'
@@ -369,6 +369,26 @@ describe('merge_channels and split_channel', () => {
         .filter((track) => track.kind === 'audio' && track.id.startsWith('brush-'))
         .map((track) => [track.id, track.clips.map((clip) => clip.sourceId).sort()]),
     )
+
+  it('leave a fader the person has in hand: the merge or the split would set it afresh under their finger', async () => {
+    const { host, engine } = await painted()
+    const level = (owner: string) => ({ kind: 'strip', owner, param: 'level' }) as const
+    // The person holds the sea's fader.
+    engine.arbiter.touch(level('brush-8'))
+    const before = engine.document.score
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toBe(HELD_NOTICE)
+    expect(engine.document.score).toBe(before)
+    engine.arbiter.clearHold(level('brush-8'))
+    await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })
+
+    // Now the fader of the merged channel, which a split of its last other sound takes away.
+    engine.arbiter.touch(level('channel-8'))
+    const merged = engine.document.score
+    expect(await refused(host, 'split_channel', { soundId: RAIN.id })).toBe(HELD_NOTICE)
+    expect(engine.document.score).toBe(merged)
+    engine.arbiter.clearHold(level('channel-8'))
+    expect((await ok(host, 'split_channel', { soundId: RAIN.id })).split).toHaveLength(1)
+  })
 
   it('need the audio engine', async () => {
     const host = createTestHost({ library: [RAIN, SEA] })

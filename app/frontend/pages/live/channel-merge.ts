@@ -21,9 +21,9 @@
 //
 // A sound's own track under a bus is left at unity, in the middle, unmuted:
 // what is heard is what the one strip shows. Split off again, a sound takes
-// the channel's level, pan and mute with it, so nothing jumps but the effects
-// it leaves behind; and a bus left with only its own sound is taken away
-// again, its level and its effects back on that sound's track.
+// the channel's level, pan, mute and solo with it, so nothing jumps but the
+// effects it leaves behind; and a bus left with only its own sound is taken
+// away again, its level and its effects back on that sound's track.
 //
 // An effect that changes strip is a new device as far as the engine goes
 // (it builds a strip at a time, and cannot have one id on two strips in
@@ -163,16 +163,18 @@ const [PAN_MIN, PAN_MAX] = STRIP_PARAM_RANGES.pan
 
 /**
  * Where a track's strip stands once it plays without the bus it fed: the two
- * in a row as one, so the sound is as loud and as far to one side as it was.
+ * in a row as one, so the sound is as loud and as far to one side as it was,
+ * and heard where it was heard: a sound that leaves a soloed channel is
+ * soloed, or it would fall silent under the solo it has just left.
  * A track under a bus is left with nothing set, and then this is the bus's
  * own setting; a take turned down under it (`layer-fade.ts`) stays turned down.
  */
-function withoutBus(track: ScoreStrip, bus: ScoreStrip, solo: boolean): StripSetting {
+function withoutBus(track: ScoreStrip, bus: ScoreStrip): StripSetting {
   return {
     level: Math.min(LEVEL_MAX, Math.max(LEVEL_MIN, track.level * bus.level)),
     pan: Math.min(PAN_MAX, Math.max(PAN_MIN, track.pan + bus.pan)),
     mute: track.mute || bus.mute,
-    solo,
+    solo: track.solo || bus.solo,
   }
 }
 
@@ -286,9 +288,9 @@ export interface ChannelSplit {
  * leaves it alone, and the sound a channel is named after gives up every
  * sound merged into it. Null when there is nothing to split.
  *
- * A sound that leaves takes the channel's level, pan and mute to its own
- * track, which then plays where the bus does. A bus left with only its own
- * sound is taken away: its level, pan, mute, solo and effects go back on
+ * A sound that leaves takes the channel's level, pan, mute and solo to its
+ * own track, which then plays where the bus does. A bus left with only its
+ * own sound is taken away: its level, pan, mute, solo and effects go back on
  * that sound's track.
  */
 export function splitOps(score: Score, sampleId: number): ChannelSplit | null {
@@ -309,12 +311,12 @@ export function splitOps(score: Score, sampleId: number): ChannelSplit | null {
     const track = audioTrack(score, sound)
     if (!track) continue
     if (!dissolve) ops.push({ type: 'strip.route', id: track.id, destination: bus.destination })
-    ops.push(...stripOps(track.id, track.strip, withoutBus(track.strip, bus.strip, false)))
+    ops.push(...stripOps(track.id, track.strip, withoutBus(track.strip, bus.strip)))
   }
   if (dissolve) {
     const taken = new Set(allDevices(score).map(({ device }) => device.id))
     const moved = movedChain(score, bus.strip.inserts, taken)
-    ops.push(...stripOps(own.id, own.strip, withoutBus(own.strip, bus.strip, bus.strip.solo)))
+    ops.push(...stripOps(own.id, own.strip, withoutBus(own.strip, bus.strip)))
     for (const device of moved.devices) ops.push({ type: 'device.add', owner: own.id, device })
     ops.push(...moved.after)
   }

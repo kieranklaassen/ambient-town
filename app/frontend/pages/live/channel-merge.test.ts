@@ -17,7 +17,11 @@ import {
   mergedInto,
   soundStrip,
   soundStripOwner,
+  upgradeOps,
 } from '@/audio/arrangement-score'
+
+import { memoryStorage } from '@/agent/testing'
+import { createLiveControlSurface, followMovedDevices, movedDevices } from '@/audio/live-controls'
 
 import { Arrangement, soundsOf } from './arrangement'
 import { channelChoice, channelEffects, hostsPlugin, mergeOps, splitOps } from './channel-merge'
@@ -459,8 +463,8 @@ describe('splitting a merged channel', () => {
       { id: 'brush-8-trim' },
       { deviceId: 'echo', params: { time: 0.3 } },
     ])
-    // The rain is as loud and as far left as it was heard, without the effects, and with no solo of its own.
-    expect(setting(track(score, RAIN).strip)).toEqual({ level: 0.7, pan: -0.5, mute: true, solo: false })
+    // The rain is as loud and as far left as it was heard, without the effects, and soloed as the channel it leaves.
+    expect(setting(track(score, RAIN).strip)).toEqual({ level: 0.7, pan: -0.5, mute: true, solo: true })
     expect(onTrack(score, RAIN)).toEqual([])
     expect(clipIds(score, RAIN).sort()).toEqual(['r1', 'r2'])
     expect(validateScore(score)).toEqual([])
@@ -525,6 +529,19 @@ describe('splitting a merged channel', () => {
     expect(validateScore(score)).toEqual([])
   })
 
+  it('leaves a soloed channel soloed: a sound split off it is still heard, the rest of the channel too', () => {
+    const arrangement = piece()
+    arrangement.mergeChannel(RAIN, WIND)
+    arrangement.mergeChannel(PIANO, WIND)
+    mix(arrangement, 'channel-9', { solo: true })
+    arrangement.splitChannel(PIANO)
+    const { score } = arrangement
+    expect(bus(score, WIND).strip.solo).toBe(true)
+    expect(track(score, PIANO).strip.solo).toBe(true)
+    // Under the bus a track has no solo of its own, before the split or after it.
+    expect([track(score, RAIN).strip.solo, track(score, WIND).strip.solo]).toEqual([false, false])
+  })
+
   it('keeps a take that was turned down under the bus turned down by as much', () => {
     const arrangement = piece()
     arrangement.mergeChannel(RAIN, PIANO)
@@ -576,6 +593,126 @@ describe('a merge made while something else is in hand', () => {
   })
 })
 
+describe('a key or a controller mapped to an effect that changes strip', () => {
+  const knob = (surface: ReturnType<typeof createLiveControlSurface>) =>
+    surface.table.map(({ target }) => (target.kind === 'device' ? `${target.device}.${target.param}` : target.kind))
+
+  it('follows the effect onto the bus, back on an undo, and again on a redo', () => {
+    const arrangement = piece()
+    effect(arrangement, 'brush-8', { id: 'echo-1', deviceId: 'echo', params: { time: 0.3 } })
+    const storage = memoryStorage()
+    const surface = createLiveControlSurface(() => null, { storage })
+    const stop = followMovedDevices(arrangement.document, [surface])
+    surface.map({ source: { kind: 'cc', channel: 1, controller: 21 }, target: { kind: 'device', device: 'echo-1', param: 'time' } })
+    surface.map({ source: { kind: 'cc', channel: 1, controller: 22 }, target: { kind: 'master', control: 'level' } })
+
+    const before = arrangement.score
+    arrangement.mergeChannel(RAIN, PIANO)
+    const onBus = bus(arrangement.score, PIANO).strip.inserts[0].id
+    expect(onBus).not.toBe('echo-1')
+    expect(movedDevices(before, arrangement.score)).toEqual(new Map([['echo-1', [onBus]]]))
+    expect(knob(surface)).toEqual([`${onBus}.time`, 'master'])
+    // It is the table that is kept, so the next visit finds the knob where the effect is.
+    expect(createLiveControlSurface(() => null, { storage }).table).toEqual(surface.table)
+
+    arrangement.undo()
+    expect(knob(surface)).toEqual(['echo-1.time', 'master'])
+    arrangement.redo()
+    expect(knob(surface)).toEqual([`${onBus}.time`, 'master'])
+
+    // Split again, the chain goes back to the piano's own track under another id still.
+    arrangement.splitChannel(RAIN)
+    const onTrackId = track(arrangement.score, PIANO).strip.inserts[1].id
+    expect(knob(surface)).toEqual([`${onTrackId}.time`, 'master'])
+
+    stop()
+    arrangement.undo()
+    expect(knob(surface)).toEqual([`${onTrackId}.time`, 'master'])
+  })
+
+  it('keeps a chain of several effects in its order, each mapping on the effect it was on', () => {
+    const arrangement = piece()
+    effect(arrangement, 'brush-8', { id: 'echo-1', deviceId: 'echo', params: { time: 0.3 } })
+    effect(arrangement, 'brush-8', { id: 'echo-2', deviceId: 'echo', params: { time: 0.3 } })
+    const surface = createLiveControlSurface(() => null, { storage: memoryStorage() })
+    followMovedDevices(arrangement.document, [surface])
+    surface.map({ source: { kind: 'cc', channel: 1, controller: 22 }, target: { kind: 'device', device: 'echo-2', param: 'time' } })
+    arrangement.mergeChannel(RAIN, PIANO)
+    const [, second] = bus(arrangement.score, PIANO).strip.inserts
+    expect(knob(surface)).toEqual([`${second.id}.time`])
+  })
+
+  it('leaves a mapping alone where no effect moved: one taken off, one turned, another piece opened', () => {
+    const arrangement = piece()
+    effect(arrangement, 'brush-8', { id: 'echo-1', deviceId: 'echo', params: { time: 0.3 } })
+    effect(arrangement, 'brush-7', { id: 'plate-1', deviceId: 'plate', params: {} })
+    const surface = createLiveControlSurface(() => null, { storage: memoryStorage() })
+    followMovedDevices(arrangement.document, [surface])
+    surface.map({ source: { kind: 'cc', channel: 1, controller: 21 }, target: { kind: 'device', device: 'echo-1', param: 'time' } })
+    surface.map({ source: { kind: 'cc', channel: 1, controller: 23 }, target: { kind: 'device', device: 'plate-1', param: 'mix' } })
+
+    // The rain's plate is not kept: it has not gone anywhere, and its mapping stays on the id it had.
+    arrangement.mergeChannel(RAIN, PIANO, 'into')
+    const kept = bus(arrangement.score, PIANO).strip.inserts[0].id
+    expect(knob(surface)).toEqual([`${kept}.time`, 'plate-1.mix'])
+    const merged = surface.table
+
+    arrangement.document.apply({ type: 'device.setParams', device: kept, params: { time: 0.5 } })
+    arrangement.document.endGesture()
+    expect(surface.table).toBe(merged)
+
+    // Another piece with an echo of its own under another id: the mapping is not carried onto it.
+    const other = piece()
+    effect(other, 'brush-9', { id: 'echo-7', deviceId: 'echo', params: { time: 0.5 } })
+    arrangement.document.load(other.score)
+    expect(surface.table).toBe(merged)
+  })
+
+  it('follows onto the one effect kept of two alike, whichever channel the mapped one was on', () => {
+    // Both channels have the same echo, as two sounds given one preset do, and the merge keeps one of them.
+    for (const keep of ['into', 'from'] as const) {
+      const arrangement = piece()
+      effect(arrangement, 'brush-7', { id: 'echo-2', deviceId: 'echo', params: { time: 0.3 } })
+      effect(arrangement, 'brush-8', { id: 'echo-1', deviceId: 'echo', params: { time: 0.3 } })
+      const surface = createLiveControlSurface(() => null, { storage: memoryStorage() })
+      followMovedDevices(arrangement.document, [surface])
+      surface.map({ source: { kind: 'cc', channel: 1, controller: 21 }, target: { kind: 'device', device: 'echo-1', param: 'time' } })
+      arrangement.mergeChannel(RAIN, PIANO, keep)
+      const [kept] = bus(arrangement.score, PIANO).strip.inserts
+      expect(knob(surface)).toEqual([`${kept.id}.time`])
+      // Two knobs that would land on one: the first keeps it, and the other stays where it was.
+      arrangement.undo()
+      surface.map({ source: { kind: 'cc', channel: 1, controller: 22 }, target: { kind: 'device', device: 'echo-2', param: 'time' } })
+      arrangement.redo()
+      expect(knob(surface)).toEqual([`${kept.id}.time`, 'echo-2.time'])
+    }
+  })
+})
+
+describe('a merge or a split with nothing to do', () => {
+  it('leaves what is in hand alone: the drag it was asked in the middle of stays one step', () => {
+    const arrangement = piece()
+    arrangement.mergeChannel(RAIN, PIANO)
+    const steps = arrangement.undoSteps.length
+    const move = (startSec: number) =>
+      arrangement.commit(
+        arrangement.strokes.map((entry) => (entry.id === 'w1' ? { ...entry, startSec } : entry)),
+        'Move stroke',
+      )
+    arrangement.beginGesture()
+    move(6)
+    // One channel already, a sound alone in its channel, a sound with no track: none of them is an edit.
+    expect(arrangement.mergeChannel(RAIN, PIANO)).toBe(false)
+    expect(arrangement.mergeChannel(WIND, 99)).toBe(false)
+    expect(arrangement.splitChannel(WIND)).toEqual([])
+    move(7)
+    arrangement.endGesture()
+    expect(arrangement.undoSteps.length).toBe(steps + 1)
+    arrangement.undo()
+    expect(arrangement.strokes.find((entry) => entry.id === 'w1')?.startSec).toBe(5)
+  })
+})
+
 describe('a merged channel in a saved piece', () => {
   it('is the score’s own bus and routes: it opens as it was saved, and saves the same again', () => {
     const arrangement = piece()
@@ -624,6 +761,55 @@ describe('a merged channel in a saved piece', () => {
       ['r2', 70],
       ['w1', WIND],
     ])
+  })
+
+  it('mends a bus an earlier build left under a number no sound has: it is named after the first sound that feeds it', () => {
+    const arrangement = piece()
+    effect(arrangement, 'brush-8', { id: 'echo-1', deviceId: 'echo', params: { time: 0.3 } })
+    arrangement.mergeChannel(RAIN, PIANO)
+    mix(arrangement, 'channel-8', { level: 0.6, mute: true })
+    const echo = bus(arrangement.score, PIANO).strip.inserts[0].id
+    arrangement.document.apply({
+      type: 'lane.add',
+      lane: { id: 'echo-time', target: { kind: 'device', device: echo, param: 'time' }, breakpoints: [] },
+    })
+    const renumbered = parseScore(
+      renumberSounds(
+        parseScore(arrangement.serialize()),
+        new Map([
+          [RAIN, 70],
+          [PIANO, 80],
+        ]),
+      ),
+    )
+    // As a build from before merged channels leaves it: the sounds under new numbers, the bus under the old one.
+    const stray = parseScore(JSON.parse(JSON.stringify(renumbered).replaceAll('channel-80', 'channel-8')))
+    expect(validateScore(stray)).toEqual([])
+    // No sound is in a channel with another, and the bus still mutes both with no strip to say so.
+    expect([channelOf(stray, 70), channelOf(stray, 80)]).toEqual([70, 80])
+    expect(splitOps(stray, 70)).toBeNull()
+
+    const opened = new Arrangement(stray)
+    opened.document.apply({ type: 'batch', ops: upgradeOps(stray), label: 'Bring up to this build' }, { history: false })
+    const { score } = opened
+    expect(validateScore(score)).toEqual([])
+    expect(buses(score)).toEqual(['channel-70'])
+    expect([feeds(score, 70), feeds(score, 80), feeds(score, WIND)]).toEqual(['channel-70', 'channel-70', 'clips'])
+    expect(opened.mergedInto(70)).toEqual([80])
+    expect(setting(bus(score, 70).strip)).toEqual({ level: 0.6, pan: 0, mute: true, solo: false })
+    expect(bus(score, 70).strip.inserts).toEqual(bus(stray, PIANO).strip.inserts)
+    expect(score.lanes.find((lane) => lane.id === 'echo-time')).toEqual(stray.lanes.find((lane) => lane.id === 'echo-time'))
+    expect(upgradeOps(score)).toEqual([])
+    // It is a channel again: a sound can be split off it.
+    expect(opened.splitChannel(80)).toEqual([80])
+    expect(buses(opened.score)).toEqual([])
+  })
+
+  it('takes away a stray bus that nothing feeds', () => {
+    const arrangement = piece()
+    arrangement.mergeChannel(RAIN, PIANO)
+    arrangement.document.apply({ type: 'group.add', group: { ...bus(arrangement.score, PIANO), id: 'channel-5' } })
+    expect(upgradeOps(arrangement.score)).toEqual([{ type: 'group.remove', id: 'channel-5' }])
   })
 
   it('writes a piece with nothing merged exactly as before, and one merged and split again too', () => {

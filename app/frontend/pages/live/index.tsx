@@ -32,7 +32,7 @@ import CommandPalette from './command-palette'
 import { palettePlaces, type PaletteAsk } from './palette'
 import { usePaletteCommands } from './use-palette-commands'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
-import { isArrangementScore } from '@/audio/arrangement-score'
+import { isArrangementScore, soundStripOwner } from '@/audio/arrangement-score'
 import { clampFadeSec } from '@/audio/bounce'
 import { clampFadeInSec } from '@/audio/fade-in'
 import { newPieceScore } from '@/audio/piece-start'
@@ -63,6 +63,7 @@ import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
   createLiveControlSurface,
+  followMovedDevices,
   STRIP_LEVEL_MAX,
   liveControl,
   type LiveControlId,
@@ -704,6 +705,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [sampleInfo],
   )
   const mapSurfaces = useMemo(() => [surface, keySurface], [surface, keySurface])
+  // A merge or a split of two channels gives the effects that change strip ids of their own: what a key or a
+  // controller was mapped to on one of them follows it there, and back on an undo.
+  useEffect(() => followMovedDevices(arrangement.document, mapSurfaces), [arrangement, mapSurfaces])
   const perform = usePerform({
     arrangement,
     engineRef,
@@ -1494,6 +1498,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         strokes: sound.carries,
         strip: channel.strip,
         pinned: channel.pinned,
+        behind: channel.owner !== soundStripOwner(live.arbiter.score, sound.sampleId),
         merged: sounds
           .filter((other) => other.channel === sound.sampleId && other.sampleId !== sound.sampleId)
           .map((other) => ({
@@ -2748,7 +2753,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     const engine = engineRef.current
     if (!engine) return
     if (index < mixChannels.length) {
-      toggleStrip(engine, mixChannels[index].strip, 'mute')
+      const { strip, sampleId } = mixChannels[index]
+      toggleStrip(engine, strip, 'mute', soundStripOwner(engine.arbiter.score, sampleId))
     } else if (index === mixChannels.length) {
       toggleStrip(engine, engine.synth.strip, 'mute')
     } else if (index === mixChannels.length + 1) {
@@ -2761,7 +2767,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   function toggleActiveSolo() {
     const engine = engineRef.current
     const strip = activeSound && engine?.channelStrip(activeSound.sampleId)?.strip
-    if (engine && strip) toggleStrip(engine, strip, 'solo')
+    if (!engine || !strip) return
+    toggleStrip(engine, strip, 'solo', soundStripOwner(engine.arbiter.score, activeSound.sampleId))
   }
 
   // Merging two channels of the mix (`channel-merge.ts`). A merge that has to ask which chain of effects

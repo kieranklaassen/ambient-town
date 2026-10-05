@@ -26,7 +26,7 @@ import {
   stripToolsFor,
   type StripToolId,
 } from '@/audio/strip-tools'
-import { channelChoice, hostsPlugin, type KeptChain, type MergeSide } from '@/pages/live/channel-merge'
+import { channelChoice, hostsPlugin, splitOps, type KeptChain, type MergeSide } from '@/pages/live/channel-merge'
 
 import type { AgentHost } from '../host'
 import {
@@ -123,6 +123,20 @@ function applyStripOps(engine: LiveEngine, ops: Operation[], label: string): voi
     // A deferred write would land when the person lets go, after the caller was told it was not made.
     if (ticket !== undefined) engine.arbiter.cancel(ticket)
     fail(HELD_NOTICE)
+  }
+}
+
+/**
+ * Refuses while the person has the fader or the pan of one of these sounds'
+ * channels in hand: a merge or a split sets both afresh, under their finger.
+ */
+function leaveInHand(engine: LiveEngine, ...sampleIds: number[]): void {
+  for (const sampleId of sampleIds) {
+    const owner = soundStripOwner(engine.arbiter.score, sampleId)
+    for (const param of ['level', 'pan'] as const) {
+      const { holder } = engine.arbiter.stateOf({ kind: 'strip', owner, param })
+      if (holder && holder.kind !== AGENT_AUTHOR.kind) fail(HELD_NOTICE)
+    }
   }
 }
 
@@ -295,6 +309,7 @@ export const mixTools: AgentTool[] = [
         )
       }
       const kept = choice.ask ? args.keep! : choice.keep
+      leaveInHand(engine, choice.from.sampleId, choice.into.sampleId)
       // A chain that changes strip is made again from the arrangement: what a hosted plug-in holds is read in first.
       if (hostsPlugin(score, choice.from.sampleId, choice.into.sampleId)) await engine.capturePluginState()
       host.arrangement.mergeChannel(choice.from.sampleId, choice.into.sampleId, kept)
@@ -311,16 +326,19 @@ export const mixTools: AgentTool[] = [
     name: 'split_channel',
     title: 'Split a merged sound off its channel',
     description:
-      'Takes a merge_channels apart: gives a sound that was merged into another\'s channel a strip of its own again. Its strip starts at the level, pan and mute of the channel it leaves, so it sounds as loud as it did, without its effects: those stay with the channel. Given the sound a channel is named after, every sound merged into it is split off. One undo step. get_mix says which sounds are merged: a row with playsThrough is merged into that sound, a row with carries has those sounds merged into it.',
+      'Takes a merge_channels apart: gives a sound that was merged into another\'s channel a strip of its own again. Its strip starts at the level, pan, mute and solo of the channel it leaves, so it sounds as loud as it did, without its effects: those stay with the channel. Given the sound a channel is named after, every sound merged into it is split off. One undo step. get_mix says which sounds are merged: a row with playsThrough is merged into that sound, a row with carries has those sounds merged into it.',
     area: 'mix',
     input: object({ soundId: SOUND_ID }, ['soundId']),
     needsAudio: true,
     run: async (args: { soundId: number }, host) => {
       const engine = needEngine(host)
       const sound = findSound(host, args.soundId)
+      const unmerged = `"${sound.name}" is not merged with any other sound.`
+      if (!splitOps(engine.arbiter.score, sound.id)) fail(unmerged)
+      leaveInHand(engine, sound.id)
       if (hostsPlugin(engine.arbiter.score, sound.id)) await engine.capturePluginState()
       const split = host.arrangement.splitChannel(sound.id)
-      if (split.length === 0) fail(`"${sound.name}" is not merged with any other sound.`)
+      if (split.length === 0) fail(unmerged)
       await engine.whenRendered()
       await host.settle()
       return { split: split.map((sampleId) => describeMixRow(host, sampleId)) }

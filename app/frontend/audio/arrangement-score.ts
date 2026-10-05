@@ -81,6 +81,7 @@ import {
   type DeviceRegistry,
   type JsonObject,
   type Operation,
+  type ParamTarget,
   type Patch,
   type Score,
   type ScoreAudioTrack,
@@ -407,8 +408,9 @@ export function mixUpgradeOps(score: Score, index?: number): Operation[] {
  * one: the synth track, the live input's track and the seed, when it has
  * none, the master's limiter for a piece that was never given one, and the
  * level the Master fader stood at while the document did not keep it. A piece
- * saved with a limiter on its master keeps that one as it is, on or off.
- * Nothing for a current document.
+ * saved with a limiter on its master keeps that one as it is, on or off. A
+ * merged channel an earlier build left under a number no sound has is mended
+ * (`strayBusOps`). Nothing for a current document.
  */
 export function upgradeOps(score: Score): Operation[] {
   const ops: Operation[] = []
@@ -426,6 +428,49 @@ export function upgradeOps(score: Score): Operation[] {
       ops.push({ type: 'device.add', owner: MASTER_OWNER, device: masterLimiter(score) })
     }
     ops.push({ type: 'score.setMeta', patch: { [MASTER_LIMITER_META]: { given: true } } })
+  }
+  ops.push(...strayBusOps(score))
+  return ops
+}
+
+/**
+ * What it takes to mend the bus of a merged channel that the sound it is
+ * named after does not feed. A build from before merged channels gives the
+ * sounds of a piece it takes in new numbers without renaming the bus, and
+ * the piece comes back with the bus under a number no sound has: its level,
+ * mute and effects still on everything that feeds it, and no strip in the
+ * mix to reach them by. The bus is named after the first sound that feeds
+ * it, as the channel it was; one that nothing feeds is taken away.
+ */
+function strayBusOps(score: Score): Operation[] {
+  const ops: Operation[] = []
+  const named = new Set(score.groups.map((group) => group.id))
+  for (const group of score.groups) {
+    const sampleId = channelSampleId(group.id)
+    if (sampleId === null || fedChannel(score, sampleId) === sampleId) continue
+    const fed = brushTracksOf(score).filter(
+      ({ track }) => track.destination.kind === 'group' && track.destination.id === group.id,
+    )
+    const id = fed.length > 0 ? channelGroupName(fed[0].sampleId) : null
+    // Taking a bus away sends what fed it where the bus went, and takes the automation of its effects with it.
+    ops.push({ type: 'group.remove', id: group.id })
+    if (id === null || named.has(id)) continue
+    named.add(id)
+    ops.push({ type: 'group.add', group: { ...group, id } })
+    for (const { track } of fed) ops.push({ type: 'strip.route', id: track.id, destination: groupDestination(id) })
+    const devices = new Set(group.strip.inserts.map((device) => device.id))
+    const renamed = (target: ParamTarget): ParamTarget | null => {
+      if (target.kind === 'strip') return target.owner === group.id ? { ...target, owner: id } : null
+      return devices.has(target.device) ? target : null
+    }
+    for (const lane of score.lanes) {
+      const target = renamed(lane.target)
+      if (target) ops.push({ type: 'lane.add', lane: { ...lane, target } })
+    }
+    for (const route of score.routes) {
+      const target = renamed(route.target)
+      if (target) ops.push({ type: 'route.add', route: { ...route, target } })
+    }
   }
   return ops
 }

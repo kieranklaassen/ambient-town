@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSPropertie
 import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
 import { DeviceFrame, infoProps, infoText, type MeterSource } from '@kieranklaassen/live-mix/react'
 
+import { soundStripOwner } from '@/audio/arrangement-score'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
@@ -237,6 +238,9 @@ function SoundChain({
   const track = live.brushTrack(sound.sampleId)?.track ?? null
   // A merged channel's effects are on the bus its sounds share, with no trim in front of them.
   const bus = track ? live.channelBus(sound.sampleId) : null
+  // Right after a merge or a split the engine still has the chain where it was: an effect added to it now
+  // would go on a strip the arrangement no longer counts as this channel's, so it waits for the engine.
+  const behind = track !== null && (bus ?? track).strip.name !== soundStripOwner(live.arbiter.score, sound.sampleId)
   const askForTrack = useEffectEvent(() => onSoundNeeded?.(sound))
   useEffect(() => {
     if (!track) askForTrack()
@@ -274,6 +278,7 @@ function SoundChain({
             channelLabel={channelLabel}
             pinned={bus ? 0 : BRUSH_PINNED_INSERTS}
             panelProps={CHAIN_PANEL}
+            inert={behind}
             data-testid="sound-chain"
           />
           <Flow kind="audio" />

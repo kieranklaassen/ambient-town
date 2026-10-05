@@ -33,11 +33,21 @@ import {
   type MappingTable,
   type Operation,
   type Score,
+  type ScoreDevice,
+  type ScoreDocument,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 import { PLATE_REVERB_PARAMS, type PlateReverbParamName } from '@kieranklaassen/live-mix/dsp'
 
-import { DEFAULT_MASTER_GAIN, REVERB_META, brushSampleId, soundStripOwner } from './arrangement-score'
+import {
+  DEFAULT_MASTER_GAIN,
+  REVERB_META,
+  brushSampleId,
+  brushTracksOf,
+  brushTrimId,
+  channelSampleId,
+  soundStripOwner,
+} from './arrangement-score'
 import type { LiveEngine } from './live-engine'
 
 export type LiveControlId =
@@ -503,4 +513,105 @@ export function createLiveControlSurface(
     saveMappingTable(storage, change.table, { key })
   })
   return surface
+}
+
+// Effects that change strip ---------------------------------------------------------
+
+/** The effects of every painted sound's channel: on its own track after the trim, or on the bus of a merged channel. */
+function soundEffects(score: Score): ScoreDevice[] {
+  return [
+    ...brushTracksOf(score).flatMap(({ sampleId, track }) =>
+      track.strip.inserts.filter((device) => device.id !== brushTrimId(sampleId)),
+    ),
+    ...score.groups.filter((group) => channelSampleId(group.id) !== null).flatMap((group) => group.strip.inserts),
+  ]
+}
+
+/** What tells one effect from another besides its id: its kind, whether it is on, its preset and its knobs. */
+function settingsOf({ deviceId, bypass, preset, params }: ScoreDevice): string {
+  const knobs = Object.entries(params).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return JSON.stringify([deviceId, bypass, preset ?? null, knobs])
+}
+
+/**
+ * The effects of painted sounds that changed strip in one edit, by the id
+ * each had: the ids it may have now, likeliest first. Merging two channels
+ * of the mix, or splitting one, takes a chain off one strip and puts it on
+ * another, and there each effect is a device with an id of its own
+ * (`pages/live/channel-merge.ts`); undoing either does the same the other
+ * way round. An effect that left the arrangement in the same edit as one of
+ * its kind with its settings arrived is that effect, moved.
+ *
+ * As many arrived as left: each is the one in its place. Fewer arrived (two
+ * channels with the same echo merged, and one echo kept): nothing in the
+ * arrangement says which of them it was, and nothing can be heard of it
+ * either, so each that left may be any that arrived.
+ */
+export function movedDevices(previous: Score, score: Score): Map<string, readonly string[]> {
+  const moved = new Map<string, readonly string[]>()
+  const before = soundEffects(previous)
+  const after = soundEffects(score)
+  if (before.length === 0 || after.length === 0) return moved
+  const here = new Set(after.map((device) => device.id))
+  const was = new Set(before.map((device) => device.id))
+  const arrived = new Map<string, string[]>()
+  for (const device of after) {
+    if (was.has(device.id)) continue
+    const settings = settingsOf(device)
+    arrived.set(settings, [...(arrived.get(settings) ?? []), device.id])
+  }
+  if (arrived.size === 0) return moved
+  const left = new Map<string, string[]>()
+  for (const device of before) {
+    if (here.has(device.id)) continue
+    const settings = settingsOf(device)
+    left.set(settings, [...(left.get(settings) ?? []), device.id])
+  }
+  for (const [settings, ids] of left) {
+    const now = arrived.get(settings)
+    if (!now) continue
+    ids.forEach((id, index) => moved.set(id, ids.length === now.length ? [now[index]] : now))
+  }
+  return moved
+}
+
+/**
+ * Keeps what a key or a controller is mapped to on an effect that changes
+ * strip (`movedDevices`): the mapping names the effect by its id, which a
+ * merge or a split of its channel changes, and left alone it would go dead
+ * there and wake on whatever effect was given the old id later. A table has
+ * one mapping to a knob, so of two that would land on one knob the first
+ * does; and a mapping that followed an effect one way goes back the way it
+ * came on an undo, where two effects alike come back and either could be it.
+ * Opening another piece moves nothing. Returns what stops it.
+ */
+export function followMovedDevices(document: ScoreDocument, surfaces: readonly ControlSurface[]): () => void {
+  // By the id a mapping was moved to, the id it was moved from.
+  const cameFrom = new Map<string, string>()
+  return document.onChange(({ kind, previous, score }) => {
+    if (kind === 'load') return
+    const moved = movedDevices(previous, score)
+    if (moved.size === 0) return
+    for (const surface of surfaces) {
+      const { table } = surface
+      const named = table.some(({ target }) => target.kind === 'device' && moved.has(target.device))
+      if (!named) continue
+      const taken = new Set(table.map(({ target }) => controlTargetKey(target)))
+      surface.replace(
+        table.map((mapping) => {
+          const { target } = mapping
+          if (target.kind !== 'device') return mapping
+          const back = cameFrom.get(target.device)
+          const free = [...(moved.get(target.device) ?? [])]
+            .sort((a, b) => Number(b === back) - Number(a === back))
+            .map((device) => ({ ...target, device }))
+            .find((candidate) => !taken.has(controlTargetKey(candidate)))
+          if (!free) return mapping
+          taken.add(controlTargetKey(free))
+          cameFrom.set(free.device, target.device)
+          return { ...mapping, target: free }
+        }),
+      )
+    }
+  })
 }

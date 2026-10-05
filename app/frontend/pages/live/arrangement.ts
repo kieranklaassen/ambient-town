@@ -1098,14 +1098,14 @@ export class Arrangement {
 
   /**
    * Splits a sound off the channel it was merged into: it has a strip of its
-   * own again, at the channel's level, pan and mute, and the channel keeps
-   * its effects. Given the sound a channel is named after, every sound
+   * own again, at the channel's level, pan, mute and solo, and the channel
+   * keeps its effects. Given the sound a channel is named after, every sound
    * merged into it is split off. One undo step. Returns the sounds that were
    * split off; none, with nothing changed, when there was nothing to split.
    */
   splitChannel(sampleId: number): readonly number[] {
     let sounds: readonly number[] = []
-    this.ownStep((score) => {
+    const done = this.ownStep((score) => {
       const split = splitOps(score, sampleId)
       if (!split) return null
       sounds = split.sounds
@@ -1118,7 +1118,7 @@ export class Arrangement {
             : `Split the sounds of ${name(split.channel)}`,
       }
     })
-    return sounds
+    return done ? sounds : []
   }
 
   /** The other sounds of the channel a sound plays through, in the order they were first used. */
@@ -1129,15 +1129,19 @@ export class Arrangement {
   /**
    * An edit as one undo step of its own, whatever was being done: what was in
    * hand goes on after it. The edit is worked out once what was in hand has
-   * landed, from the document as that leaves it. False when there is nothing to do.
+   * landed, from the document as that leaves it. False when there is nothing
+   * to do, and then what was in hand is left as it is: a drag is not cut in two
+   * by a merge of two sounds that are one channel already.
    */
   private ownStep(edit: (score: Score) => { ops: Operation[]; label: string } | null): boolean {
+    const some = (made: { ops: Operation[] } | null): boolean => made !== null && made.ops.length > 0
+    if (!some(edit(this.document.score))) return false
     // Ended first: a pass that came round while the pointer was down ages the strokes as the gesture closes.
     const held = this.suspendGesture()
     this.controlTurn = null
     this.lengthBase = null
     const made = edit(this.document.score)
-    const done = made !== null && made.ops.length > 0
+    const done = some(made)
     if (made && done) this.step({ type: 'batch', ops: made.ops, label: made.label }, made.label)
     this.resumeGesture(held)
     return done
