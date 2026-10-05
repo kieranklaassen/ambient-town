@@ -125,6 +125,10 @@ Inside a field of text (Length, the seed, a marker's name, a search) Mod+Z is th
 
 The app can be shown inside another page. There a press on the paint field used to leave the keyboard with the page around it, so no key reached the app until something else in it was clicked. The app now takes the keyboard at every press.
 
+## On a station in control mode
+
+On a remote (`docs/stations.md`) a key does what it does anywhere, on the station it belongs to. Space, Home, the pass and the tape, the note keys, Undo and Redo are done on the main station. The keys that edit the piece or change this station's own view (the tools, zoom, selection, delete, duplicate, focus mode, the mixer and browser switches) work here. A key for something that is the main station's alone, such as **Mod+S**, **Mod+N**, **Mod+O**, record and Keep, does nothing and says so in a line that passes. Which is which is one table, `KEYS` in `app/frontend/agent/station-routes.ts` (read through `keymapRoute`), and a test fails for a keymap action with no row.
+
 ## Live keys with nothing behind them yet
 
 The app has no multiple selection and no split, so Mod+A and Mod+E do nothing. Cut, copy and paste are about one stroke; the clipboard is the app's own and is forgotten when the page is closed. Mod+R names a marker and nothing else: strokes have no names. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C and V (velocity) are free too: the computer keys play at one level.

@@ -201,6 +201,29 @@ for an upload of one. It keeps none of what goes out (`buffering` in
 with their length and in parts when asked, so a download that was cut off
 carries on, and a download costs the disk the sites share nothing.
 
+## Stations: one account open in several places
+
+Signed in on two machines, the pages find each other through the server and
+one can work the other (`docs/stations.md`). Each open page holds a socket to
+`/cable`, through kamal-proxy and Thruster as every request goes; nothing is
+set up for it and the proxy's configuration is as it was.
+
+The server keeps nothing of what the pages say. It hands each message from
+one socket to the next in the memory of the one Puma process
+(`config/cable.yml`): no database is written, and with no page open it does
+no work. That holds for one process. Before Puma is given workers
+(`WEB_CONCURRENCY`) or the site a second server, put `solid_cable` back in
+`config/cable.yml`; a test fails until then
+(`test/integration/cable_one_process_test.rb`), and `docs/stations.md` has
+what the database costs. The `cable` database of `config/database.yml` is
+kept, empty, for that.
+
+Every deploy closes every open socket when the proxy switches to the new
+container. Each page opens another within a second and asks for what it
+missed, and says nothing unless its line stays down for three. A session
+ended from a console (`bin/kamal console`) keeps its socket until the next
+deploy; signing out in the app, and a new password, hang it up at once.
+
 ## Answers that take a while
 
 Thruster and kamal-proxy each give up on an answer after 30 seconds by

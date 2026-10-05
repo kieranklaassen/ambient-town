@@ -87,6 +87,10 @@ A request with a token needs no forgery token: a header no other site can add fo
 
 An agent has `sync_session` (look at the account now) and `settle_newer_save` (`mine` or `theirs`, when `get_state` shows `session.newerInAccount`), and `save_session_file` takes `account: true`. It cannot sign in: only the person does.
 
+## With several stations open
+
+Signed in on two machines at once, one can work the other (`docs/stations.md`). A station in control mode shows the main station's piece and saves nothing: its own piece, with its unsaved mark and its link to a saved session, is put aside and comes back when it leaves, and while it is a remote it neither looks at the account nor writes its autosave. **Save**, **Open** and **New** are the main station's, and on a remote the session's name cell shows that station's session.
+
 ## What has been checked, and what has not
 
 Checked on one machine: two desktop apps with homes of their own and the Rails app run locally with early access on (sign in, save to both, open on the other, a newer save opened, a clash asked about and settled, a take's audio and a Local MP3 up and down, sign out), and the Rails page in headless Chromium against saves made with a device's token. `desktop/test/desktop.test.mjs` drives the real app against a stand-in for the server.
