@@ -126,7 +126,8 @@ class ContainerTest
       check "with an early-access password set, /up still answers 200", app.get("/up").code == "200"
 
       door = app.get("/")
-      check "a visitor at the front door is shown the landing page", door.code == "200" && door.body.include?("welcome/show"), door.code
+      # The page Node rendered names itself with its slash escaped; the one left for the browser does not.
+      check "a visitor at the front door is shown the landing page", door.code == "200" && door.body.match?(%r{welcome\\?/show}), door.code
       # Puma starts the Node process that renders it once it has booted itself: it may be a moment behind /up.
       rendered = 20.times.any? { app.get("/").body.include?("data-server-rendered") || !sleep(0.5) }
       check "which the image renders itself, before the browser has it", rendered
