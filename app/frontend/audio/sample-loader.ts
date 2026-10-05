@@ -307,6 +307,9 @@ export class SampleLoader {
       if (moreUrgent(urgency, under.urgency) !== under.urgency) {
         under.urgency = urgency
         under.raise(urgency)
+      } else if (asked) {
+        // Asked for before and asked for again: a newer ask may have put it behind what is predicted since (warmer.ts).
+        under.raise(urgency)
       }
       if (asked) under.hurry?.()
       if (elsewhere) {
