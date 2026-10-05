@@ -3042,6 +3042,25 @@ describe('LiveEngine chains', () => {
     await live.close()
   })
 
+  it('does not say an effect could not be loaded because another left the chain as it was added', async () => {
+    const { ctx, live } = await build()
+    registerRecorded(live, ctx, 'hall', 'reverb')
+    const echoes = registerRecorded(live, ctx, 'echo', 'delay')
+    expect(await live.addEffect('instrument', { deviceId: 'hall' })).toBe(true)
+    // Taken off the chain, and the graph has not caught up when the next one is added (it is
+    // still making a plug-in elsewhere): the chain is no longer after than before, and has the effect.
+    live.document.apply({ type: 'device.remove', id: 'hall-1' })
+    await expect(live.addEffect('instrument', { deviceId: 'echo' })).resolves.toBe(true)
+    expect(live.synth.strip.inserts).toEqual([standing(echoes)[0].device])
+    expect(instrumentInserts(live).map((device) => device.id)).toEqual(['echo-1'])
+
+    // The same id again, for one taken off and added in the same breath.
+    live.document.apply({ type: 'device.remove', id: 'echo-1' })
+    await expect(live.addEffect('instrument', { deviceId: 'echo' })).resolves.toBe(true)
+    expect(live.effectIds('instrument')).toEqual(['echo'])
+    await live.close()
+  })
+
   it('loads a chain onto the instrument as one edit of the arrangement, saved with it', async () => {
     const { ctx, live } = await build()
     const halls = registerRecorded(live, ctx, 'hall', 'reverb')

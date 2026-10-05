@@ -1265,7 +1265,6 @@ export class LiveEngine {
               : brushTrackName(sampleId)
     if (owner === null || (channel === 'sound' && !findTrack(this.document.score, owner))) return false
     const index = addedEffectIndex(this.document.score, owner)
-    const before = this.effectIds(channel, sampleId).length
     const device = scoreDeviceFromPatch(freshDeviceId(this.document.score, effect.deviceId), effect)
     const applied = this.write(
       { type: 'device.add', owner, device, ...(index !== undefined ? { index } : {}) },
@@ -1275,12 +1274,23 @@ export class LiveEngine {
     await this.whenRendered()
     // Undone while it was being made: it is in no piece to be missing from, and not there to show.
     if (applied && !findDevice(this.document.score, device.id)) return false
-    // The engine only logs a device it could not make: a chain that has not grown says so.
-    if (applied && this.effectIds(channel, sampleId).length <= before) {
+    // The engine only logs a device it could not make: one the graph does not have says so. The
+    // chain is not counted for it, as another effect may have come or gone while this one was made.
+    if (applied && !this.inGraph(device.id)) {
       const name = this.engine.devices.get(effect.deviceId)?.name ?? effect.deviceId
       throw new Error(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
     }
     return applied
+  }
+
+  /** Whether the graph has the device the document calls `id`. */
+  private inGraph(id: string): boolean {
+    try {
+      this.renderer.device(id)
+      return true
+    } catch {
+      return false
+    }
   }
 
   private async loadScoredChain(
