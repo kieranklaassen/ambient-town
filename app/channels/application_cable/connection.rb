@@ -9,9 +9,25 @@ module ApplicationCable
 
     def connect
       set_current_session || reject_unauthorized_connection
+      send_at_once
     end
 
     private
+      # A socket holds back a short message while the one before it is still
+      # unanswered by the other end, which waits up to 40 ms to answer: two
+      # messages to one station in a row, as every drag sends them, and the
+      # second arrives 40 ms late. Web requests do not mind; the stations do.
+      # Puma can be told this where it listens, but not through `bin/rails
+      # server`, which the image starts it with, so it is said here, socket by
+      # socket, of the one Puma handed over.
+      def send_at_once
+        socket = request.env["puma.socket"]
+        socket = socket.to_io if socket.respond_to?(:to_io)
+        socket.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1) if socket.is_a?(TCPSocket)
+      rescue SystemCallError => error
+        logger.error "Could not ask a socket to send at once: #{error.class}"
+      end
+
       # A socket starts no session of its own, not in development either: the page
       # that opens it has one already, and each reconnect would leave another row.
       def set_current_session

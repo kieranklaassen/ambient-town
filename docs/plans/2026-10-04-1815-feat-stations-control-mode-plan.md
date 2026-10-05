@@ -147,7 +147,7 @@ The owner plays on a computer with good speakers and wants to hold the controls 
 
 ### Success Criteria
 
-- On one machine against the app run in production mode with `solid_cable`, an edit made on a remote is in the main station's piece within 150 ms at the 95th percentile, and a press of Play on a remote starts the main station's transport within the same bound.
+- On one machine against the app run in production mode (Thruster in front of Puma, TLS on localhost), an edit made on a remote is in the main station's piece within 150 ms at the 95th percentile, and a press of Play on a remote starts the main station's transport within the same bound.
 - A remote is in step within 3 seconds of its socket reopening.
 - A thousand random edits interleaved from a main station and two remotes over a line that reorders and delays messages leave three byte-identical serialized pieces.
 - A page in control mode has constructed no `AudioContext` since it entered.
@@ -192,7 +192,7 @@ Considered and not built:
 - KTD8. **Order and loss are handled on the line, not assumed.** Action Cable may reorder messages in both directions and replays nothing after a reconnect. Each sender numbers its ordered messages and receivers hold a short reorder buffer. Every page load has a `run` id of its own, carried in `hello` and in each ordered message; receivers keep a sender's numbering, applied set and seen call ids by station and run and start them again when the run changes, so a station that reloads under the same id is not read with its old counters. An epoch is the main station's run plus its count of loaded pieces. A remote reconnects by saying which epoch and sequence it holds and gets the entries since, or the piece whole when the epoch is another. Pending operations are sent again and the main station ignores the ones it has applied. The follower, which owns the pending list, sends at most 30 `op` messages a second: what it has not yet sent goes as one batch in order, and its pending list holds exactly what it sent. A digest of the serialized piece rides on the main station's answers to beats.
 - KTD9. **The page speaks Action Cable's protocol with a small client of its own.** The protocol is three client messages and five server ones. A client written here takes its socket as a parameter, which the tests and the fallback in KTD10 need, reconnects on its own schedule, and treats a subscription the server never confirms as "no stations on this server" and stays quiet.
 - KTD10. **In the Mac app the page opens the socket and the shell adds the token to that one handshake.** The shell's `session.webRequest` adds `Authorization: Bearer` to requests for the account server's `/cable` made by the app's own frame, and the server allows the origin `app://ambient-live`. The token stays in the shell and the request uses Chromium's network stack like every other account request. If Electron will not add a header to a WebSocket handshake, the fallback is a socket held by the shell and relayed over IPC, behind the same client.
-- KTD11. **`solid_cable` stays, polled every 20 ms, keeping messages for 10 minutes.** At the present 100 ms each hop waits 50 ms on average; at 20 ms it waits 10. Nothing replays old messages, so a day of them buys nothing. The cost is 50 small indexed reads a second while the process lives, measured under Success Criteria; 50 ms is the fallback.
+- KTD11. **Production's cable passes messages inside the one Puma process (the `async` adapter), and each cable socket is told to send at once.** Changed on 2026-10-05 from "`solid_cable` stays, polled every 20 ms", which the measurement of U13 refused: with two silent stations open the poll took 9.3 % of a core, and 6.4 % from then on, against the 3 % of Success Criteria; at 100 ms it met that and missed the 150 ms; every relayed message, whole pieces among them, was written to the cable database for ten minutes with two log lines each. In memory the same run takes 0.1 % of a core with two silent stations and nothing is stored. The site runs one Puma process with no workers, and `test/integration/cable_one_process_test.rb` fails with the remedy if that changes. What it gives up: a second process is not heard, so a session ended from a console keeps its socket until the next deploy (signing out and a new password run in the web process and hang up at once). The `cable` database stays in `config/database.yml`, unused as it is on `main`. Second finding of the same run: Puma started by `bin/rails server` leaves each socket holding a short message back until the one before it is acknowledged, about 40 ms on every second message to one station; `ApplicationCable::Connection` sets `TCP_NODELAY` on the socket Puma hands over. Together: a message to all and its answer, 59.1 ms before and 6.9 ms after (medians, this machine).
 - KTD12. **A remote asks and the main station answers.** A remote sends a beat every 4 seconds; the main station answers from its message handler, which runs in a throttled background tab where a timer would not. Three unanswered beats mean the main station is gone. The answer carries the main station's clock, from which the remote estimates the offset it draws the playhead with. A `gone` sent by the server when a socket closes cleanly is the fast path.
 - KTD13. **Where each tool runs on a remote is declared in one table.** `app/frontend/agent/station-routes.ts` maps every tool name to `here`, `main` or `refuse`, and a test fails for a tool with no row. One file keeps the change out of the tool files other branches are editing.
 - KTD14. **Plug-in state stays on the main station.** `device.setState` entries are not published and the snapshot is taken without plug-in states, as the browser autosave already does; the digest is computed over the same form on both sides.
@@ -220,7 +220,7 @@ flowchart LR
   end
   subgraph Rails
     CH[StationChannel relay]
-    SC[(solid_cable)]
+    SC([in-process pub/sub])
     CH <--> SC
   end
   subgraph Main page
@@ -345,7 +345,7 @@ Messages on the line. The server wraps each in `{ from, sock, at, body }`, where
 | The engine going away mid-session leaves a hook holding a dead engine | U7's headless check enters and leaves control mode and measures sound afterwards; if a hook cannot follow, leaving reloads the page |
 | A false digest mismatch loops a remote through snapshots | A mismatch straight after a snapshot with nothing applied since turns the check off for that epoch and is counted; the convergence test requires zero |
 | Electron does not allow a header on a WebSocket handshake | Proved first in U12 under a virtual display; the IPC relay is the fallback behind the same client |
-| The 20 ms poll costs more than measured on the shared server | One line in `config/cable.yml`; 50 ms is the fallback |
+| Puma is one day given workers, and half of an account's stations stop hearing the other half | `test/integration/cable_one_process_test.rb` fails first and names the remedy: `solid_cable` back in `config/cable.yml` (KTD11 has what that costs) |
 | `main` moves under a long branch, most of all `index.tsx` and the tool files | New code lives in `app/frontend/station/`; edits to shared files are small and the routes table is one file (KTD13) |
 
 ### Alternative Approaches Considered
@@ -397,7 +397,7 @@ Messages on the line. The server wraps each in `{ from, sock, at, body }`, where
   3. One client action relays `body` to the account's line or to the station named in `to`, stamped with the sender's station id, its socket id and the server's time in milliseconds. It refuses a payload over 4 MB, which is room for a whole compressed piece in one message, and one that is not an object.
   4. `unsubscribed` relays a `gone` for that station carrying the socket id, so a `gone` about a socket the page has since replaced can be told from one about the socket it is on. The server notices a socket that died without a close frame long after the page opened its next one.
   5. `Session` hangs up its own sockets after it is destroyed; the call is rescued and logged.
-  6. `config/cable.yml` takes the production values of KTD11.
+  6. `config/cable.yml` takes the production adapter of KTD11, and the connection asks its socket to send at once.
 - **Patterns to follow:** the comment voice and private-helper layout of `app/controllers/devices_controller.rb` and `authentication.rb`; test names as full sentences as in `test/controllers/devices_controller_test.rb`.
 - **Test scenarios:**
   - A session cookie with early access not required connects and is identified as that session's user.
@@ -747,7 +747,7 @@ Messages on the line. The server wraps each in `{ from, sock, at, body }`, where
   2. A second script in the same folder is written for the rehearsal: two browsers on the rehearsed origin, one relaying to the other through the real chain, timing the round trip, sending one message the size of a large piece, holding through a deploy and reporting how long each took to be in step again. Whether anything in the chain cuts a socket at an hour (Thruster's write timeout is set to 3600 seconds) is measured there by holding one longer, or listed in the pull request as not tried; the client treats that close as any other.
   3. `docs/stations.md` has the vocabulary, the message table, "Where the code is" and "What has been checked, and what has not".
 - **Test expectation:** none in the repo's test run; this unit is measurement and prose. Its checks are listed under Verification Contract.
-- **Verification:** the headless check passes against the app in development and in production mode with `solid_cable`, and its printed numbers meet the Success Criteria or the pull request says which did not.
+- **Verification:** the headless check passes against the app in development and in production mode, and its printed numbers meet the Success Criteria or the pull request says which did not.
 
 ---
 
@@ -761,7 +761,7 @@ Messages on the line. The server wraps each in `{ from, sock, at, body }`, where
 | Ruby style and security | `bin/rubocop`, `bin/brakeman --exit-on-warn --exit-on-error` | U1, U12 |
 | Shell tests | `node --test` in `desktop/`, and the Electron test under `xvfb-run` | U12 |
 | Builds | `npm run build` and `npm run standalone`; the static build opens no socket | all |
-| Three browsers | the headless check of U13 against a local server, in development and in production mode with `solid_cable` over TLS on localhost | U7 to U13 |
+| Three browsers | the headless check of U13 against a local server, in development and in production mode over TLS on localhost | U7 to U13 |
 | Older checks | the focus-mode and saved-session headless checks in the shared folder, with their counts unchanged | U7, U8, U10 |
 | Rehearsal | the head named in the thread is run by the deploy rehearsal as an upgrade from the live build and back, with U13's second script | before merge |
 

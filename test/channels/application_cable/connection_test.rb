@@ -77,6 +77,27 @@ module ApplicationCable
       assert_no_broadcasts elsewhere
     end
 
+    test "the socket Puma handed over is asked to send each message at once" do
+      listener = TCPServer.new("127.0.0.1", 0)
+      near = TCPSocket.new("127.0.0.1", listener.addr[1])
+      far = listener.accept
+      assert_not far.getsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY).bool
+
+      cookies.signed[:session_id] = @session.id
+      connect env: { "puma.socket" => far }
+
+      assert far.getsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY).bool
+    ensure
+      [ near, far, listener ].each { |io| io&.close }
+    end
+
+    test "a server that hands over nothing of the kind is connected to all the same" do
+      cookies.signed[:session_id] = @session.id
+      connect env: { "puma.socket" => Object.new }
+
+      assert_equal @session, connection.current_session
+    end
+
     private
       def bearer(token)
         { "Authorization" => "Bearer #{token}" }
