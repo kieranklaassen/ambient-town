@@ -1,3 +1,8 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { FactoryChain } from '@kieranklaassen/live-mix/dsp'
@@ -94,6 +99,26 @@ describe('the packs’ chains', () => {
     expect(await packs.loadPackChains()).toHaveLength(fake.length)
     expect(packs.packChainById(fake[0].id)).toEqual(fake[0])
     expect(library.asked).toBe(2)
+  })
+
+  it('fetches them under a fresh address when the browser keeps the first fetch as failed', async () => {
+    const { packs, fake } = await opened()
+    // The script as a file, and the failure as Chromium words it: the same one every time, the network never asked.
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'pack-chains-'))
+    const script = path.join(folder, 'all.mjs')
+    fs.writeFileSync(script, `export const PACK_CHAINS = ${JSON.stringify(fake)}\n`)
+    library.fetch = () => Promise.reject(new TypeError(`Failed to fetch dynamically imported module: ${pathToFileURL(script).href}`))
+    try {
+      await expect(packs.loadPackChains()).rejects.toThrow('Failed to fetch')
+      expect(packs.packChainsArrived()).toBe(false)
+      // A press, or a tool that waits for them: the library fails as before, and the chains arrive all the same.
+      expect(await packs.loadPackChains()).toEqual(fake)
+      expect(library.asked).toBe(2)
+      expect(packs.packChainsArrived()).toBe(true)
+      expect(packs.packChainById(fake[0].id)).toEqual(fake[0])
+    } finally {
+      fs.rmSync(folder, { recursive: true })
+    }
   })
 
   it('fetches nothing where no pack has chains: they have arrived, all none of them', async () => {
