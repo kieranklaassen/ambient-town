@@ -2147,7 +2147,8 @@ export class LiveEngine {
   }
 
   private dropInput(): void {
-    this.input.detach()
+    // An engine taken down before this one (a render that fails lets go of its own) took the input's strip with it.
+    if (!this.renderer.isDisposed) this.input.detach()
     this.inputMeter?.splitter.disconnect()
     this.inputMeter = null
     // The format lets go of its source, which is all a node of somebody else's needs.

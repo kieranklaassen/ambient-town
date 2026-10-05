@@ -519,13 +519,15 @@ describe('set_realign', () => {
   it('draws a stroke left to chance on the pass of its own lane', async () => {
     const host = createTestHost()
     const [first, second] = FACTORY_SAMPLES
+    // Four on the lane: a stroke's draws go by its id, which is new each run, and one alone
+    // gives the lane's pass and the field's the same answer sixteen times over once in 33,000 runs.
     const { painted } = await call(host, 'add_strokes', {
       strokes: [
         { soundId: first.id, startSec: 0, durationSec: 2, chance: 0.5 },
-        { soundId: second.id, startSec: 4, durationSec: 2, chance: 0.5 },
+        ...[4, 8, 12, 16].map((startSec) => ({ soundId: second.id, startSec, durationSec: 2, chance: 0.5 })),
       ],
     })
-    const [onField, onLane] = painted.map((stroke: { strokeId: string }) => ({ id: stroke.strokeId, chance: 0.5 }))
+    const [onField, ...onLane] = painted.map((stroke: { strokeId: string }) => ({ id: stroke.strokeId, chance: 0.5 }))
     const { lanes } = await call(host, 'set_realign', { every: '10m' })
     const laneSec = lanes[1].lengthSec
     const seed = host.arrangement.snapshot.seed
@@ -538,11 +540,13 @@ describe('set_realign', () => {
       const lanePass = Math.floor(host.page.elapsedSec / laneSec)
       const listed = (await call(host, 'list_strokes')).strokes as { strokeId: string; soundsThisPass: boolean }[]
       expect(listed.find((stroke) => stroke.strokeId === onField.id)?.soundsThisPass).toBe(strokeSounds(onField, pass, seed))
-      expect(listed.find((stroke) => stroke.strokeId === onLane.id)?.soundsThisPass).toBe(strokeSounds(onLane, lanePass, seed))
-      expect(sittingOutThisPass.some((stroke: { strokeId: string }) => stroke.strokeId === onLane.id)).toBe(
-        !strokeSounds(onLane, lanePass, seed),
-      )
-      if (strokeSounds(onLane, lanePass, seed) !== strokeSounds(onLane, pass, seed)) told += 1
+      for (const stroke of onLane) {
+        expect(listed.find((one) => one.strokeId === stroke.id)?.soundsThisPass).toBe(strokeSounds(stroke, lanePass, seed))
+        expect(sittingOutThisPass.some((one: { strokeId: string }) => one.strokeId === stroke.id)).toBe(
+          !strokeSounds(stroke, lanePass, seed),
+        )
+        if (strokeSounds(stroke, lanePass, seed) !== strokeSounds(stroke, pass, seed)) told += 1
+      }
     }
     // The lane's pass and the field's gave different answers at least once, so the check tells them apart.
     expect(told).toBeGreaterThan(0)

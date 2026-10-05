@@ -1905,6 +1905,20 @@ describe('LiveEngine live input', () => {
     expect(stopped).toEqual(['mic'])
   })
 
+  it('lets go of what is its own when its engine was taken down first', async () => {
+    const { live } = await build()
+    const { stream, stopped } = mockStream()
+    live.enableLiveInput(stream)
+    await live.keepBuffer({}, { createNode: mockNodeFactory })
+    live.setKeepSource('mix')
+    // What a render that fails does with the engine it made, before the bounce disposes the one it built on it.
+    live.engine.dispose()
+    expect(() => live.dispose()).not.toThrow()
+    expect(stopped).toEqual(['mic'])
+    // And once more, as `close` after it would.
+    expect(() => live.dispose()).not.toThrow()
+  })
+
   it('reports the context latency figures and refuses to measure without an input', async () => {
     const { live } = await build()
     expect(live.latency()).toEqual({ sampleRate: 48000, baseLatencySec: 0, outputLatencySec: 0 })
