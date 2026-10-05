@@ -73,6 +73,7 @@ import {
   PlusGlyph,
   StarCell,
   cursorStep,
+  focusCell,
   useRowInView,
 } from './picker'
 import { Flow } from './signal-flow'
@@ -206,14 +207,26 @@ export function findEffects(rows: readonly EffectRow[], query: string): { named:
     if (taken.has(row)) continue
     const more = [...about(row), ...row.controls, ...row.presets]
     if (searchScore({ name: row.name, more }, query) === null) continue
-    // The word the name and kind did not have is the one a control or preset answered.
+    // The words the name and kind did not have are the ones a control or preset answered. The one
+    // that holds the most of them is named: "dark infinite" was found by the preset of that name,
+    // not by the first that has "dark". Of two that hold as many, a control leads, then the earlier.
     const lead = `${row.name} ${about(row).join(' ')}`.toLowerCase()
-    const word = words.find((entry) => !lead.includes(entry)) ?? words[0]
-    const control = row.controls.find((name) => name.toLowerCase().includes(word))
-    const preset = row.presets.find((name) => name.toLowerCase().includes(word))
+    const left = words.filter((entry) => !lead.includes(entry))
+    const asked = left.length > 0 ? left : words.slice(0, 1)
+    const holds = (name: string) => asked.filter((entry) => name.toLowerCase().includes(entry)).length
+    const best = (names: readonly string[]) =>
+      names.reduce<{ text: string; held: number } | null>((kept, name) => {
+        const held = holds(name)
+        return held > (kept?.held ?? 0) ? { text: name, held } : kept
+      }, null)
+    const control = best(row.controls)
+    const preset = best(row.presets)
     deep.push({
       row,
-      found: control ? { where: 'control', text: control } : { where: 'preset', text: preset ?? '' },
+      found:
+        control && control.held >= (preset?.held ?? 0)
+          ? { where: 'control', text: control.text }
+          : { where: 'preset', text: preset?.text ?? '' },
     })
   }
   return { named, deep }
@@ -736,8 +749,14 @@ function AddEffect({
     // One of the person's own presets goes into the piece as its knob values, never by its name.
     const effect = effectOnPreset(saved.all, row.id, on)
     if (target) {
+      // The cell the list hangs off goes with the old effect: the keys go on to the same cell of the new one.
+      const item = anchorRef.current?.closest<HTMLElement>('.lm-chain__item') ?? null
+      const at = item?.parentElement ? chainItems(item.parentElement).indexOf(item) : -1
+      const chain = item?.parentElement ?? null
       // The one place is taken: there is nothing to keep the list open for.
-      void replace(target, effect)
+      void replace(target, effect).then(() => {
+        if (item && chain && at >= 0) focusSwapped(chain, at, item)
+      })
       close()
       return
     }
@@ -1058,7 +1077,8 @@ function AddEffect({
             ))}
             {flat.length === 0 && (
               <p
-                className="p-1.5 text-[10px] leading-4 text-al-dim"
+                // A long word typed with no space breaks inside the list: the list never scrolls sideways for it.
+                className="p-1.5 text-[10px] leading-4 text-al-dim [overflow-wrap:anywhere]"
                 data-testid="pick-empty"
                 {...infoProps(
                   'Nothing to list',
@@ -1418,6 +1438,49 @@ export function pressSwapCell(root: ParentNode = document): boolean {
   return true
 }
 
+/** The kit's cell on an effect that takes it out of the chain. */
+const REMOVE_CELL = '.lm-device__remove'
+
+/** The effects a chain shows, in order. */
+const chainItems = (chain: Element) => [...chain.querySelectorAll<HTMLElement>(':scope > .lm-chain__item')]
+
+/**
+ * An effect that leaves the chain takes the focus on one of its cells with it,
+ * and the focus falls to the page: the keys are then about nothing, and Tab
+ * starts over. Once `old` is gone the focus goes to `next()`; a focus that
+ * went elsewhere meanwhile stays there.
+ */
+function focusOnceGone(old: Element, next: () => HTMLElement | null | undefined, frames = 30): void {
+  if (old.isConnected) {
+    // Not drawn yet (or the change was refused, and the old effect stays with the focus it has).
+    if (frames > 0) requestAnimationFrame(() => focusOnceGone(old, next, frames - 1))
+    return
+  }
+  const active = document.activeElement
+  if (active !== null && active !== document.body) return
+  focusCell(next())
+}
+
+/** After a swap: the swap cell of the effect now in that place. */
+function focusSwapped(chain: Element, at: number, old: Element): void {
+  focusOnceGone(old, () => chainItems(chain)[at]?.querySelector<HTMLElement>('[data-effect-swap]'))
+}
+
+/**
+ * After an effect is taken out by keys: the cross of the effect that moved
+ * into its place, else of the nearest one before it, else the cell that adds.
+ */
+function focusAfterRemoved(zone: Element, chain: Element, at: number, old: Element): void {
+  focusOnceGone(old, () => {
+    const crosses = chainItems(chain).map((item) => item.querySelector<HTMLElement>(REMOVE_CELL))
+    return (
+      crosses.slice(at).find((cross) => cross !== null) ??
+      crosses.slice(0, at).reverse().find((cross) => cross !== null) ??
+      zone.querySelector<HTMLElement>('.al-add__cell')
+    )
+  })
+}
+
 /** Whether an element is drawn at all: false under anything put away with `hidden` or `display: none`. */
 function isShown(element: HTMLElement): boolean {
   return typeof element.checkVisibility !== 'function' || element.checkVisibility()
@@ -1546,6 +1609,19 @@ export default function EffectChain({
       onDragOver={over}
       onDragLeave={leave}
       onDrop={drop}
+      // A key held down is one press. Return leaned on over a cell of the chain does not walk a plate to
+      // the chain's end and back, or switch a lamp once for every repeat.
+      onKeyDownCapture={(event) => {
+        if (event.repeat && event.key === 'Enter' && (event.target as HTMLElement).closest('button')) event.preventDefault()
+      }}
+      // The cross pressed by keys (a click no pointer made): the focus stays in the chain afterwards.
+      onClickCapture={(event) => {
+        if (event.detail !== 0) return
+        const item = (event.target as HTMLElement).closest(REMOVE_CELL)?.closest<HTMLElement>('.lm-chain__item')
+        const chain = item?.parentElement
+        if (!item || !chain || !zone.current) return
+        focusAfterRemoved(zone.current, chain, chainItems(chain).indexOf(item), item)
+      }}
       data-receiving={receiving || undefined}
       data-testid={`${testId}-zone`}
     >

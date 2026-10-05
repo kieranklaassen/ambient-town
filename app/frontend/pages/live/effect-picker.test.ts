@@ -5,6 +5,7 @@ import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 import { isInsertDevice } from '@kieranklaassen/live-mix/react'
 
 import { DEVICE_CHANNELS } from './device-strip'
+import { queryWords } from './pick-search'
 import { CHANNEL_FITS, effectResults, effectRows, findEffects, type EffectContext } from './effect-picker'
 import { deviceKey } from './pick-prefs'
 
@@ -93,6 +94,30 @@ describe('findEffects', () => {
     }
     const byPreset = findEffects(ROWS, 'three heads').deep.find((entry) => entry.row.id === 'tape-echo')
     expect(byPreset?.found).toEqual({ where: 'preset', text: 'Three heads' })
+  })
+
+  it('names the preset that holds every typed word, not the first that holds one of them', () => {
+    const found = (query: string, name: string) =>
+      findEffects(ROWS, query).deep.find((entry) => entry.row.name === name)?.found
+    // "Dark hall" comes first among the Ether's presets and has the first word only.
+    expect(found('dark infinite', 'Ether Reverb')).toEqual({ where: 'preset', text: 'Dark infinite' })
+    expect(found('slow lurch', 'Analog Delay')).toEqual({ where: 'preset', text: 'Slow lurch' })
+    // Every preset of two words or more, typed whole: what its effect is said to be found by has all of them.
+    let tried = 0
+    for (const row of ROWS) {
+      const lead = `${row.name} ${row.kind}`.toLowerCase()
+      for (const preset of row.presets) {
+        const words = queryWords(preset)
+        const entry = words.length < 2 ? undefined : findEffects(ROWS, preset).deep.find((each) => each.row === row)
+        if (!entry) continue
+        tried += 1
+        for (const word of words.filter((each) => !lead.includes(each)))
+          expect(entry.found!.text.toLowerCase(), `${row.id}: ${preset}`).toContain(word)
+      }
+    }
+    expect(tried).toBeGreaterThan(40)
+    // One word is answered as before: a control before a preset, and of two the earlier.
+    expect(found('three', 'Tape Echo')).toEqual({ where: 'preset', text: 'Three heads' })
   })
 
   it('finds nothing for a word nothing has', () => {
