@@ -204,6 +204,11 @@ describe('get_soundcloud', () => {
   it('in the desktop app, sends the person to the site to connect and uploads through the account once they have', async () => {
     const signedOut = createTestHost({ engine, server: true, soundcloudFromDesktop: true })
     expect((await call(signedOut, 'get_soundcloud')).needs).toMatch(/Nobody is signed in.*sign in to ambient\.town under File/)
+    // A draft asks the same server, so it names the same sign-in, not the site's cell.
+    const noDraft = await refusal(signedOut, 'set_soundcloud', { draft: true })
+    expect(noDraft).toMatch(/needs the person signed in.*sign in to ambient\.town under File, or in the Upload panel/)
+    expect(noDraft).not.toMatch(/top right/)
+    expect(await refusal(createTestHost({ engine, server: true }), 'set_soundcloud', { draft: true })).toMatch(/Sign in at the top right/)
 
     const notConnected = createTestHost({ engine, account: ACCOUNT, soundcloudFromDesktop: true })
     const read = await call(notConnected, 'get_soundcloud')
