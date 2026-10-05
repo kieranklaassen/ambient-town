@@ -73,8 +73,12 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent, 
   const [shellStatus, setStatus] = useState<AgentKeyStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
-  // Counts the asks: an answer that comes back after a later one was asked is stale.
+  // Counts the asks: what an answer says of the key is taken from the newest one alone.
   const asks = useRef(0)
+  // The asks the shell has not answered yet, and the presses made so far: the line under the
+  // switch is the newest press's to clear.
+  const out = useRef(0)
+  const presses = useRef(0)
   // Counts the changes of who is signed in: what an answer asked before one says of an
   // account is about the last person, and is not held for the next to be shown as theirs.
   const person = useRef({ signedIn, changes: 0 })
@@ -85,23 +89,38 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent, 
     (request: (agent: DesktopAgent) => Promise<AgentKeyAnswer | null>, quiet = false): Promise<void> => {
       if (!agent) return Promise.resolve()
       const mine = ++asks.current
+      const press = quiet ? null : ++presses.current
       const whose = person.current.changes
+      out.current += 1
       setBusy(true)
       if (!quiet) setNote(null)
+      // What an older press has to say is still said; with nothing to say it leaves the newer one's line.
+      const say = (said: string | null) => {
+        if (press !== null && (press === presses.current || said !== null)) setNote(said)
+      }
       return request(agent)
         .then(
           (answer) => {
-            if (mine !== asks.current || !answer) return
+            if (!answer) return
             const { refused, failed, accountFailed, ...next } = answer
-            setStatus(whose === person.current.changes || !next.account ? next : { ...next, account: null })
-            if (!quiet) setNote(refusalNote({ refused, failed, accountFailed }))
+            const theirs = whose === person.current.changes
+            if (mine === asks.current) {
+              setStatus(theirs || !next.account ? next : { ...next, account: null })
+            } else if (theirs && next.account) {
+              // An older ask's answer says of the key how it stood when the shell began on it, which the
+              // asks since may have changed: a slow look is not to put "no key" over one given meanwhile.
+              // What the account keeps is read once the shell is done, so that much is taken: a slow
+              // word from the account's server is not dropped for a quicker ask made after it.
+              const { account } = next
+              setStatus((held) => held && { ...held, account })
+            }
+            say(refusalNote({ refused, failed, accountFailed }))
           },
-          () => {
-            if (mine === asks.current && !quiet) setNote('The app did not answer. Try again.')
-          },
+          () => say('The app did not answer. Try again.'),
         )
         .finally(() => {
-          if (mine === asks.current) setBusy(false)
+          out.current -= 1
+          if (out.current === 0) setBusy(false)
         })
     },
     [agent],
