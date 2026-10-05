@@ -217,7 +217,7 @@ import {
   type FollowState,
 } from './timeline-view'
 import SettingsMenu from './settings-menu'
-import { soundTrack, trackSound, type MoveOptions } from './perform'
+import { playOnceRead, soundTrack, trackSound, type MoveOptions } from './perform'
 import PerformDeck, { type CueLook } from './perform-deck'
 import { cueSampleId } from './perform-view'
 import PerformStrip, { FOCUS_PERFORM_STORAGE_KEY, FocusBarTab, type FocusBar } from './perform-strip'
@@ -1282,25 +1282,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     const sampleId = cueSampleId(cue)
     const url = sampleId === null ? null : sampleUrl(sampleId)
     if (sampleId === null || url === null) return null
-    try {
-      await ensureSampleLoaded(sampleId, url)
-    } catch {
-      // It could not be read: its row in the browser says why.
-      return null
-    }
-    return perform.rig.cue(cue.id)
+    return playOnceRead(arrangement, () => ensureSampleLoaded(sampleId, url), () => perform.rig.cue(cue.id))
   }
 
   /** Plays any sound the page lists once, on the cue grid: a sound of the hand on the perform bar of focus mode. */
   async function fireSound(sampleId: number): Promise<number | null> {
     const url = sampleUrl(sampleId)
     if (url === null) return null
-    try {
-      await ensureSampleLoaded(sampleId, url)
-    } catch {
-      return null
-    }
-    return perform.rig.fire(sampleId)
+    return playOnceRead(arrangement, () => ensureSampleLoaded(sampleId, url), () => perform.rig.fire(sampleId))
   }
 
   /** What a cue's pad shows of its sound, and whether the page can play it. */
