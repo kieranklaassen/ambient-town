@@ -113,6 +113,7 @@ import {
   sampleSourceId,
   soundOps,
 } from './arrangement-score'
+import { clipSoundId } from './clip-sound'
 import { REVERB_PARAMS } from './live-controls'
 import { VIBE_META, type VibeSetting } from './vibes'
 import {
@@ -171,28 +172,48 @@ export interface BrushVariant {
 }
 
 /**
- * A sound's strokes as a render plays them, with the audio of the variants
- * they name. A stroke whose variant has no audio here (it is still being
- * rendered, or could not be) plays the sound as it is listed: a file has no
- * stroke that is silent for that.
+ * The strokes on a sound's track as a render plays them, with the audio of
+ * what they name besides the track's own sound: a variant of it, or a sound
+ * merged into its channel (`arrangement-score.ts`, `meta.channels`) and a
+ * variant of that one. `soundOf` says which sound a clip is a stroke of; left
+ * out, every clip is the track's own.
+ *
+ * A stroke whose variant has no audio here (it is still being rendered, or
+ * could not be) plays its sound as it is listed: a file has no stroke that
+ * is silent for that. A merged sound with no audio at all is named in
+ * `missing`, and its strokes still name it: they are silent, as the sound's
+ * strokes would be on a track of its own.
  */
 export function playedVariants(
   sampleId: number,
   clips: readonly Clip[],
   audio: (sampleId: number) => AudioBuffer | null,
-): { clips: Clip[]; variants: BrushVariant[] } {
+  soundOf?: (clip: Clip) => number,
+): { clips: Clip[]; variants: BrushVariant[]; missing: number[] } {
   const own = sampleSourceId(sampleId)
   const variants = new Map<string, BrushVariant | null>()
-  const played = clips.map((clip) => {
-    if (clip.sourceId === own) return { ...clip }
-    if (!variants.has(clip.sourceId)) {
-      const variant = Number(clip.sourceId)
+  const missing = new Set<number>()
+  const has = (sourceId: string): boolean => {
+    if (!variants.has(sourceId)) {
+      const variant = Number(sourceId)
       const buffer = Number.isSafeInteger(variant) ? audio(variant) : null
-      variants.set(clip.sourceId, buffer ? { sampleId: variant, buffer } : null)
+      variants.set(sourceId, buffer ? { sampleId: variant, buffer } : null)
     }
-    return variants.get(clip.sourceId) ? { ...clip } : { ...clip, sourceId: own }
+    return variants.get(sourceId) !== null
+  }
+  const played = clips.map((clip) => {
+    if (clip.sourceId === own || has(clip.sourceId)) return { ...clip }
+    const sound = soundOf?.(clip) ?? sampleId
+    if (sound === sampleId) return { ...clip, sourceId: own }
+    const listed = sampleSourceId(sound)
+    if (!has(listed)) missing.add(sound)
+    return { ...clip, sourceId: listed }
   })
-  return { clips: played, variants: [...variants.values()].filter((variant) => variant !== null) }
+  return {
+    clips: played,
+    variants: [...variants.values()].filter((variant) => variant !== null),
+    missing: [...missing],
+  }
 }
 
 /** One sound's part of the mix: its strokes, its level lane, its mixer row and its effects. */
@@ -208,6 +229,11 @@ export interface BrushState {
    * when every stroke plays the sound as it is listed.
    */
   variants?: BrushVariant[]
+  /**
+   * The sounds merged into this one's channel that have strokes on its
+   * track and no audio here: their clips name them, and are silent.
+   */
+  missing?: number[]
   automation: Breakpoint[]
   strip: StripState
   effects: DeviceState[]
@@ -342,6 +368,8 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
   // A performance is not the piece: with the Space dial turned, the mix goes in as composed. By where the
   // graph has the dial: on its way back to rest the dial reads at rest and the plate is not there yet.
   if (live.performSpaceOnGraph !== PERFORM_SPACE_REST) plate.params.mix = live.composedReverbMix
+  const tracks = live.brushTracks()
+  const sounds = new Set(tracks.map(({ sampleId }) => sampleId))
   return {
     sampleRate: live.context.sampleRate,
     masterLevel: master.targetLevel,
@@ -353,11 +381,12 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
       strip: stripState(live.clips.strip),
       effects: effectsOf(live.clips.strip.inserts, 0, states),
     },
-    brushes: live.brushTracks().map(({ sampleId, track, automation }) => {
-      const { clips, variants } = playedVariants(
+    brushes: tracks.map(({ sampleId, track, automation }) => {
+      const { clips, variants, missing } = playedVariants(
         sampleId,
         track.clips.all(),
         (variant) => live.sample(variant)?.buffer ?? null,
+        (clip) => clipSoundId(clip, sampleId, sounds),
       )
       return {
         sampleId,
@@ -365,6 +394,7 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
         buffer: live.sample(sampleId)?.buffer ?? null,
         clips,
         ...(variants.length > 0 ? { variants } : {}),
+        ...(missing.length > 0 ? { missing } : {}),
         automation: automation.breakpoints.map((point) => ({ ...point })),
         strip: stripState(track.strip),
         effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states),
@@ -642,9 +672,13 @@ export function arrangementEndSec(mix: MixState): number {
  * (`BounceOptions.gone`).
  */
 export function undecodedSamples(mix: MixState): number[] {
-  return mix.brushes
-    .filter((brush) => brush.clips.length > 0 && brush.buffer === null)
-    .map((brush) => brush.sampleId)
+  const own = (brush: BrushState): boolean => {
+    const source = sampleSourceId(brush.sampleId)
+    return brush.buffer === null && brush.clips.some((clip) => clip.sourceId === source)
+  }
+  return [
+    ...new Set(mix.brushes.flatMap((brush) => [...(own(brush) ? [brush.sampleId] : []), ...(brush.missing ?? [])])),
+  ]
 }
 
 // A render starts at time zero, so a ramp from unity would be heard on the
@@ -737,8 +771,8 @@ async function arrange(
 ): Promise<void> {
   const ops: Operation[] = []
   if (instrumentFadeIn) ops.push(...fadeInOps(SYNTH_TRACK, instrumentFadeIn))
-  // A sound that comes in by layer is here more than once, with the same variants each time.
-  const variants = new Set<number>()
+  // Every sound's source and track first: a stroke of a sound merged into
+  // another's channel is on that one's track and names its own sound.
   for (const brush of brushes) {
     // Each sound's ops are worked out against a document the ones before it
     // have not reached yet; they only ever name their own sound, so that holds.
@@ -748,12 +782,19 @@ async function arrange(
         name: brushTrackName(brush.sampleId),
       }),
     )
-    // The variants its strokes name: a source each, before the clips that play them.
-    for (const variant of brush.variants ?? []) {
-      if (variants.has(variant.sampleId)) continue
-      variants.add(variant.sampleId)
-      ops.push({ type: 'source.add', source: { id: sampleSourceId(variant.sampleId) } })
+  }
+  // What the strokes name besides: a source each, before the clips that play
+  // them. A sound that comes in by layer is here more than once, with the
+  // same variants each time, and a merged sound has a source of its own above.
+  const sources = new Set(brushes.map((brush) => brush.sampleId))
+  for (const brush of brushes) {
+    for (const sampleId of [...(brush.variants ?? []).map((variant) => variant.sampleId), ...(brush.missing ?? [])]) {
+      if (sources.has(sampleId)) continue
+      sources.add(sampleId)
+      ops.push({ type: 'source.add', source: { id: sampleSourceId(sampleId) } })
     }
+  }
+  for (const brush of brushes) {
     for (const clip of brush.clips) {
       ops.push({ type: 'clip.add', track: brushTrackName(brush.sampleId), clip })
     }
@@ -847,7 +888,9 @@ export async function applyMix(
   for (const brush of mix.brushes) {
     const { track } = brushOf(offline, brush.sampleId)
     for (const device of await make(brush.effects)) track.strip.addInsert(device)
-    if (brush.buffer) await engine.samples.load(String(brush.sampleId), brush.buffer)
+    if (brush.buffer && engine.samples.get(String(brush.sampleId))?.buffer !== brush.buffer) {
+      await engine.samples.load(String(brush.sampleId), brush.buffer)
+    }
     for (const variant of brush.variants ?? []) {
       if (engine.samples.get(String(variant.sampleId))) continue
       await engine.samples.load(String(variant.sampleId), variant.buffer)

@@ -22,6 +22,12 @@
 //   gone        it aged away (`stroke-age.ts`): off the field and silent,
 //               but still in the document until the next edit takes it out
 //
+// A stroke's sound is what its clip names as its source; its track says which
+// channel of the mix it plays through. The two are the same sound until that
+// sound's channel is merged into another (`channel-merge.ts`): from then on
+// its strokes are clips on the other sound's track, the ones painted later
+// too, and split off again they go back to its own.
+//
 // The key of the scale bar and the chord loop are in the document too, as
 // entries of its own `meta`, so a chord swapped is saved and undone like a
 // stroke moved. So is how much a stroke's height on the field does to its
@@ -82,6 +88,7 @@ import {
 import {
   AGE_META,
   BEATS_META,
+  CHANNELS_META,
   CHORDS_META,
   DEPTH_META,
   KEY_META,
@@ -90,11 +97,15 @@ import {
   brushLaneId,
   brushTrackName,
   brushTracksOf,
+  channelOf,
+  channelsMeta,
+  channelsOf,
   createArrangementScore,
   mixUpgradeOps,
   sampleSourceId,
   soundMeta,
   soundOps,
+  soundTrackName,
   tempoOf,
   barsOf,
   lengthOps,
@@ -102,6 +113,7 @@ import {
   type SoundSpec,
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
+import { clipSoundId } from '@/audio/clip-sound'
 import { variantOf, variantSoundSampleId, variantUrl } from '@/audio/factory-sounds'
 import { withCurrentIds } from '@/audio/device-ids'
 import {
@@ -150,7 +162,16 @@ import {
 } from '@/audio/vibes'
 import { MARKER_SAME_SEC, markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
+import {
+  channelChoice,
+  keptChainOps,
+  mergedChannels,
+  mergedInto,
+  splitChannels,
+  type KeptChain,
+} from './channel-merge'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
+import { withChannelsSaved } from './saved-channels'
 import { withVariantsHeld, withVariantsSaved } from './saved-variants'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
@@ -320,7 +341,13 @@ function cachedStroke(
   beat: number | null,
 ): SampleRegion {
   const cached = strokeCache.get(clip)
-  if (cached && cached.source === source && cached.bpm === bpm && cached.beat === beat) {
+  if (
+    cached &&
+    cached.source === source &&
+    cached.bpm === bpm &&
+    cached.beat === beat &&
+    cached.stroke.sampleId === sampleId
+  ) {
     return cached.stroke
   }
   const stroke = strokeOf(clip, sampleId, source, bpm, beat)
@@ -335,20 +362,28 @@ function sourceOf(score: Score, sampleId: number): ScoreSource | undefined {
 
 /**
  * Every stroke on the field, in stacking order: the last one draws on top.
- * One that aged away is not among them.
+ * One that aged away is not among them. A stroke is of the sound its clip
+ * names, whichever channel's track it is on (`audio/clip-sound.ts`).
  */
 export function strokesOf(score: Score): SampleRegion[] {
   const stacked: { z: number; stroke: SampleRegion }[] = []
   const bpm = tempoOf(score)
   const beats = beatsOf(score)
-  for (const { sampleId, track } of brushTracksOf(score)) {
-    const source = sourceOf(score, sampleId)
+  const tracks = brushTracksOf(score)
+  const sounds = new Set(tracks.map(({ sampleId }) => sampleId))
+  const sources = new Map<number, ScoreSource | undefined>()
+  const source = (sampleId: number): ScoreSource | undefined => {
+    if (!sources.has(sampleId)) sources.set(sampleId, sourceOf(score, sampleId))
+    return sources.get(sampleId)
+  }
+  for (const { sampleId: channel, track } of tracks) {
     for (const clip of track.clips) {
       const paint = paintOf(clip)
       if (paint.gone) continue
+      const sampleId = clipSoundId(clip, channel, sounds)
       stacked.push({
         z: paint.z,
-        stroke: cachedStroke(clip, sampleId, source, bpm, beatOf(beats, clip)),
+        stroke: cachedStroke(clip, sampleId, source(sampleId), bpm, beatOf(beats, clip)),
       })
     }
   }
@@ -367,17 +402,44 @@ export interface ArrangementSound {
   /** It came from the local folder, so only opening that folder again brings its audio back. */
   local: boolean
   durationSec: number | null
+  /** How many strokes of this sound are on the field, whichever channel they play through. */
   strokes: number
-  /** How long the sound's lane is: the field's loop, or a length of its own under a realign. */
+  /**
+   * The sound whose channel of the mix its strokes play through: its own,
+   * unless its channel was merged into another sound's (`channel-merge.ts`).
+   */
+  channel: number
+  /**
+   * How many strokes play through this sound's own channel: its own and
+   * those of the sounds merged into it. None for a sound merged elsewhere,
+   * which has no strip of its own.
+   */
+  carries: number
+  /** How long the lane of the channel it plays through is: the field's loop, or a length of its own under a realign. */
   laneSec: number
 }
 
 /** Every sound that has a track, in the order they were first used. */
 export function soundsOf(score: Score): ArrangementSound[] {
   const fieldSec = fieldSecOf(score)
-  return brushTracksOf(score).map(({ sampleId, track }) => {
+  const tracks = brushTracksOf(score)
+  const ids = new Set(tracks.map(({ sampleId }) => sampleId))
+  const own = new Map<number, number>()
+  const carried = new Map<number, number>()
+  const laneOf = new Map<number, number>()
+  for (const { sampleId: channel, track } of tracks) {
+    laneOf.set(channel, track.loopLengthSec ?? fieldSec)
+    for (const clip of track.clips) {
+      if (isGone(clip)) continue
+      carried.set(channel, (carried.get(channel) ?? 0) + 1)
+      const sound = clipSoundId(clip, channel, ids)
+      own.set(sound, (own.get(sound) ?? 0) + 1)
+    }
+  }
+  return tracks.map(({ sampleId, track }) => {
     const source = sourceOf(score, sampleId)
     const meta = soundMeta(source)
+    const channel = channelOf(score, sampleId)
     return {
       sampleId,
       name: meta.name ?? track.name,
@@ -385,8 +447,10 @@ export function soundsOf(score: Score): ArrangementSound[] {
       colour: meta.colour ?? null,
       local: meta.local === true,
       durationSec: source?.durationSec ?? null,
-      strokes: track.clips.filter((clip) => !isGone(clip)).length,
-      laneSec: track.loopLengthSec ?? fieldSec,
+      strokes: own.get(sampleId) ?? 0,
+      channel,
+      carries: carried.get(sampleId) ?? 0,
+      laneSec: laneOf.get(channel) ?? fieldSec,
     }
   })
 }
@@ -582,12 +646,18 @@ function goneOp(track: string, clip: Clip): Operation {
 
 /**
  * The operations that make the document hold exactly `next`: strokes added,
- * removed and changed on their sounds' tracks, with the crossfades and level
- * lanes that follow from them. Empty when the document already does. Every
- * sound in `next` needs its track first (`soundOps`); strokes of a sound
- * without one are left out. `depth` is the depth the clips are written for,
- * and `bpm` the tempo `next` is in seconds of: the document's own, unless the
- * same edit is changing them.
+ * removed and changed on the tracks they play through, with the crossfades
+ * and level lanes that follow from them. Empty when the document already
+ * does. Every sound in `next` needs its track first (`soundOps`); strokes of
+ * a sound without one are left out. `depth` is the depth the clips are
+ * written for, and `bpm` the tempo `next` is in seconds of: the document's
+ * own, unless the same edit is changing them.
+ *
+ * A stroke is written on the track of its sound's channel: its sound's own,
+ * unless `channels` says that sound was merged into another (the document's
+ * own word for it, unless the same edit is changing that). A stroke found on
+ * another track than that is moved: taken off the one before it is put on
+ * the other.
  *
  * `aged` names the strokes missing from `next` because they aged away with
  * this change: their clips stay, muted and marked `gone`, so an undo step
@@ -600,13 +670,15 @@ export function arrangementOps(
   depth: number = depthAmountOf(score),
   aged?: ReadonlySet<string>,
   bpm: number = tempoOf(score),
+  channels: ReadonlyMap<number, number> = channelsOf(score),
 ): Operation[] {
   const ops: Operation[] = []
   const fades = effectiveFades(next)
+  const tracks = brushTracksOf(score)
 
   const stacking = new Map<string, number>()
   let top = 0
-  for (const { track } of brushTracksOf(score)) {
+  for (const { track } of tracks) {
     for (const clip of track.clips) {
       const { z } = paintOf(clip)
       stacking.set(clip.id, z)
@@ -614,15 +686,23 @@ export function arrangementOps(
     }
   }
 
-  const bySample = new Map<number, SampleRegion[]>()
+  const sounds = new Set(tracks.map(({ sampleId }) => sampleId))
+  const byChannel = new Map<number, SampleRegion[]>()
+  const trackOf = new Map<string, number>()
   for (const stroke of next) {
-    const list = bySample.get(stroke.sampleId)
+    if (!sounds.has(stroke.sampleId)) continue
+    const merged = channels.get(stroke.sampleId)
+    const channel = merged !== undefined && sounds.has(merged) ? merged : stroke.sampleId
+    trackOf.set(stroke.id, channel)
+    const list = byChannel.get(channel)
     if (list) list.push(stroke)
-    else bySample.set(stroke.sampleId, [stroke])
+    else byChannel.set(channel, [stroke])
   }
 
-  for (const { sampleId, track } of brushTracksOf(score)) {
-    const strokes = bySample.get(sampleId) ?? []
+  // A stroke that changes track comes off the one it is on first.
+  const moved: Operation[] = []
+  for (const { sampleId, track } of tracks) {
+    const strokes = byChannel.get(sampleId) ?? []
     const wanted = strokes.map((stroke) =>
       strokeClip(stroke, fades.get(stroke.id) ?? stroke, stacking.get(stroke.id) ?? ++top, depth),
     )
@@ -630,6 +710,10 @@ export function arrangementOps(
     const current = new Map(track.clips.map((clip) => [clip.id, clip]))
     for (const clip of track.clips) {
       if (wantedIds.has(clip.id) || isGone(clip)) continue
+      if (trackOf.has(clip.id)) {
+        moved.push({ type: 'clip.remove', track: track.id, id: clip.id })
+        continue
+      }
       ops.push(
         aged?.has(clip.id)
           ? goneOp(track.id, clip)
@@ -658,7 +742,7 @@ export function arrangementOps(
   if (!sameJson(beatsOf(score), beats)) {
     ops.push({ type: 'score.setMeta', patch: { [BEATS_META]: beats } })
   }
-  return ops
+  return [...moved, ...ops]
 }
 
 /**
@@ -832,6 +916,8 @@ function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound
         sound.local === other.local &&
         sound.durationSec === other.durationSec &&
         sound.strokes === other.strokes &&
+        sound.channel === other.channel &&
+        sound.carries === other.carries &&
         sound.laneSec === other.laneSec
       )
     })
@@ -1040,11 +1126,95 @@ export class Arrangement {
     this.addSound(soundOps(this.document.score, sound))
   }
 
-  /** The mixer level of a sound's track (1 is unity), or null while the sound has no track. */
+  /** The mixer level of the channel a sound plays through (1 is unity), or null while the sound has no track. */
   soundLevel(sampleId: number): number | null {
-    const id = brushTrackName(sampleId)
-    const track = this.document.score.tracks.find((candidate) => candidate.id === id)
+    const id = this.soundOwner(sampleId)
+    const track = id === null ? null : this.document.score.tracks.find((candidate) => candidate.id === id)
     return track ? track.strip.level : null
+  }
+
+  /** The track of the channel a sound plays through, or null while the sound has no track. */
+  soundOwner(sampleId: number): string | null {
+    const { score } = this.document
+    if (!score.tracks.some((candidate) => candidate.id === brushTrackName(sampleId))) return null
+    return soundTrackName(score, sampleId)
+  }
+
+  /**
+   * Merges the channel `from` plays through into the one `into` plays
+   * through (`channel-merge.ts`): every stroke of the first channel's sounds
+   * moves to the second one's track, and so does every stroke painted with
+   * them later. Level, pan, mute and solo are the second channel's. Of the
+   * two chains of effects one is kept, `keep`: left out, the chain of the
+   * channel that has one, and the second channel's when both have. One undo
+   * step for all of it. False, with nothing changed, when the two are one
+   * channel already or either sound has no track.
+   */
+  mergeChannel(from: number, into: number, keep?: KeptChain): boolean {
+    const score = this.document.score
+    const choice = channelChoice(score, from, into)
+    if (!choice) return false
+    const channels = mergedChannels(score, choice.from.sampleId, choice.into.sampleId)
+    const ops: Operation[] = [
+      { type: 'score.setMeta', patch: { [CHANNELS_META]: channelsMeta(channels) } },
+      ...this.rehomeOps(channels),
+      ...keptChainOps(score, choice.from.sampleId, choice.into.sampleId, keep ?? choice.keep),
+    ]
+    this.ownStep(ops, `Merge ${choice.from.name} into ${choice.into.name}`)
+    return true
+  }
+
+  /**
+   * Splits a sound off the channel it was merged into: its strokes go back
+   * to its own track, whose strip and effects are as they were left, and the
+   * channel keeps the rest. Given a channel other sounds were merged into,
+   * all of those are split off it. One undo step. Returns the sounds that
+   * were split off; none, with nothing changed, when there was nothing to split.
+   */
+  splitChannel(sampleId: number): readonly number[] {
+    const score = this.document.score
+    const split = splitChannels(score, sampleId)
+    if (!split) return []
+    const name = (id: number) => soundMeta(sourceOf(score, id)).name ?? `Sample ${id}`
+    const ops: Operation[] = [
+      { type: 'score.setMeta', patch: { [CHANNELS_META]: channelsMeta(split.channels) } },
+      ...this.rehomeOps(split.channels),
+    ]
+    this.ownStep(
+      ops,
+      split.sounds.length === 1
+        ? `Split ${name(split.sounds[0])} from ${name(split.channel)}`
+        : `Split the sounds of ${name(split.channel)}`,
+    )
+    return split.sounds
+  }
+
+  /** The sounds merged into the channel a sound plays through, in the order they were first used. */
+  mergedInto(sampleId: number): readonly number[] {
+    return mergedInto(this.document.score, sampleId)
+  }
+
+  /** What puts every stroke on the track `channels` gives its sound, as the document stands. */
+  private rehomeOps(channels: ReadonlyMap<number, number>): Operation[] {
+    const score = this.document.score
+    return arrangementOps(
+      score,
+      settledStrokes(score),
+      depthAmountOf(score),
+      undefined,
+      tempoOf(score),
+      channels,
+    )
+  }
+
+  /** Edits as one undo step of their own, whatever was being done: what was in hand goes on after it. */
+  private ownStep(ops: Operation[], label: string): void {
+    // Ended first: a pass that came round while the pointer was down ages the strokes as the gesture closes.
+    const held = this.suspendGesture()
+    this.controlTurn = null
+    this.lengthBase = null
+    this.step(ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, label)
+    this.resumeGesture(held)
   }
 
   /**
@@ -1599,12 +1769,15 @@ export class Arrangement {
   /**
    * The saved form: the whole document as text. A stroke on a variant is
    * written on its sound, with the variant in its paint, so a build from
-   * before there were variants plays the piece (`saved-variants.ts`). A piece
-   * with none is written as the document writes it.
+   * before there were variants plays the piece (`saved-variants.ts`); and a
+   * stroke whose sound was merged into another channel is written on its own
+   * sound's track, so a build from before channels could be merged reads
+   * every stroke as the sound it is (`saved-channels.ts`). A piece with
+   * neither is written as the document writes it.
    */
   serialize(): string {
     const score = this.document.score
-    const saved = withVariantsSaved(score)
+    const saved = withVariantsSaved(withChannelsSaved(score))
     return saved === score ? this.document.serialize() : serializeScore(saved)
   }
 

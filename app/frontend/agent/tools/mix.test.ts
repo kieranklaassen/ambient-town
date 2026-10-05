@@ -337,6 +337,200 @@ describe('set_sound_mix', () => {
   })
 })
 
+describe('merge_channels and split_channel', () => {
+  /** The rain and the sea, a stroke of each and a second of the sea. */
+  async function painted() {
+    const made = await audioHost()
+    await ok(made.host, 'add_strokes', {
+      strokes: [
+        { soundId: RAIN.id, startSec: 0 },
+        { soundId: SEA.id, startSec: 2 },
+        { soundId: SEA.id, startSec: 6 },
+      ],
+    })
+    return made
+  }
+
+  const echo = (host: AgentHost, soundId: number) =>
+    ok(host, 'add_effect', { channel: 'sound', soundId, deviceId: 'tape-echo' })
+
+  /** The sounds of the clips on each sound's track, in order of sound. */
+  const clipsOn = (engine: LiveEngine) =>
+    Object.fromEntries(
+      engine.document.score.tracks
+        .filter((track) => track.kind === 'audio' && track.id.startsWith('brush-'))
+        .map((track) => [track.id, track.clips.map((clip) => clip.sourceId).sort()]),
+    )
+
+  it('need the audio engine', async () => {
+    const host = createTestHost({ library: [RAIN, SEA] })
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toBe(AUDIO_OFF)
+    expect(await refused(host, 'split_channel', { soundId: RAIN.id })).toBe(AUDIO_OFF)
+  })
+
+  it('merges one sound’s channel into another’s: its strokes play through the strip that stays', async () => {
+    const { host, engine } = await painted()
+    await ok(host, 'set_sound_mix', { soundId: SEA.id, level: 0.5, pan: 0.25 })
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 1.5, solo: true })
+
+    const sea = { ...untouched(SEA, 2), level: 0.5, pan: 0.25, carries: [{ soundId: RAIN.id, name: 'Rain' }] }
+    expect(await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toEqual({
+      merged: { soundId: RAIN.id, name: 'Rain' },
+      keptEffectsOf: 'Sea',
+      into: sea,
+    })
+    // The rain's row reads the strip it plays through, and says whose it is.
+    expect((await ok(host, 'get_mix')).sounds).toEqual([
+      { ...untouched(RAIN, 1), level: 0.5, pan: 0.25, playsThrough: { soundId: SEA.id, name: 'Sea' } },
+      sea,
+    ])
+    // The clips are on the sea's track, each still its own sound; the solo that would have silenced the rest is off.
+    expect(clipsOn(engine)).toEqual({ 'brush-7': [], 'brush-8': ['7', '8', '8'] })
+    expect(engine.brushTrack(RAIN.id)!.track.strip.solo).toBe(false)
+    expect(engine.soundTrack(RAIN.id)).toBe(engine.brushTrack(SEA.id))
+
+    // A stroke painted with the rain afterwards goes the same way.
+    await ok(host, 'add_strokes', { strokes: [{ soundId: RAIN.id, startSec: 9 }] })
+    expect(clipsOn(engine)['brush-7']).toEqual([])
+    expect(clipsOn(engine)['brush-8']).toHaveLength(4)
+
+    // Setting the merged sound's strip sets the channel's, for every sound in it.
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.75, mute: true })).toEqual({
+      ...untouched(RAIN, 2),
+      level: 0.75,
+      pan: 0.25,
+      mute: true,
+      playsThrough: { soundId: SEA.id, name: 'Sea' },
+    })
+    const strip = engine.brushTrack(SEA.id)!.track.strip
+    expect([strip.level, strip.mute]).toEqual([0.75, true])
+    expect(engine.brushTrack(RAIN.id)!.track.strip.level).toBe(1.5)
+  })
+
+  it('is one undo step, and one redo', async () => {
+    const { host, engine } = await painted()
+    await echo(host, RAIN.id)
+    const before = (await ok(host, 'get_mix')).sounds
+    const apart = clipsOn(engine)
+    await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })
+    const merged = (await ok(host, 'get_mix')).sounds
+    const together = clipsOn(engine)
+    expect(merged).not.toEqual(before)
+
+    expect(await ok(host, 'undo')).toMatchObject({ undone: 1 })
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds).toEqual(before)
+    expect(clipsOn(engine)).toEqual(apart)
+    expect(await ok(host, 'redo')).toMatchObject({ redone: 1 })
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds).toEqual(merged)
+    expect(clipsOn(engine)).toEqual(together)
+  })
+
+  it('keeps the one chain there is, whichever channel it was on', async () => {
+    // On the channel that goes: the chain moves to the one that stays.
+    const first = await painted()
+    await echo(first.host, RAIN.id)
+    expect(await ok(first.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toMatchObject({
+      keptEffectsOf: 'Rain',
+      into: { soundId: SEA.id, effects: ['tape-echo'] },
+    })
+    expect(first.engine.effectIds('sound', SEA.id)).toEqual(['tape-echo'])
+    expect(first.engine.brushTrack(RAIN.id)!.track.strip.inserts).toHaveLength(1)
+
+    // On the channel that stays: it stays.
+    const second = await painted()
+    await echo(second.host, SEA.id)
+    expect(await ok(second.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toMatchObject({
+      keptEffectsOf: 'Sea',
+      into: { soundId: SEA.id, effects: ['tape-echo'] },
+    })
+    // keep is only an answer to a question: with one chain it changes nothing.
+    const third = await painted()
+    await echo(third.host, RAIN.id)
+    expect(
+      await ok(third.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id, keep: 'into' }),
+    ).toMatchObject({ keptEffectsOf: 'Rain', into: { effects: ['tape-echo'] } })
+  })
+
+  it('with effects on both is refused until keep says which chain, and then keeps that one', async () => {
+    const setUp = async () => {
+      const made = await painted()
+      await echo(made.host, RAIN.id)
+      await ok(made.host, 'set_strip_tools', { channel: 'sound', soundId: SEA.id, eq: true })
+      await echo(made.host, SEA.id)
+      return made
+    }
+    const asked = await setUp()
+    const before = (await ok(asked.host, 'get_mix')).sounds
+    expect(await refused(asked.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toBe(
+      'Both channels have effects: "Sea" (ambient-eq, tape-echo) and "Rain" (tape-echo). Say which chain to keep: keep "into" for those of "Sea", "from" for those of "Rain".',
+    )
+    expect((await ok(asked.host, 'get_mix')).sounds).toEqual(before)
+
+    expect(
+      await ok(asked.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id, keep: 'into' }),
+    ).toMatchObject({ keptEffectsOf: 'Sea', into: { effects: ['ambient-eq', 'tape-echo'], tools: { eq: 'on' } } })
+
+    const other = await setUp()
+    expect(
+      await ok(other.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id, keep: 'from' }),
+    ).toMatchObject({ keptEffectsOf: 'Rain', into: { effects: ['tape-echo'], tools: { eq: 'none' } } })
+    // The chain that was not kept comes back with the undo.
+    await ok(other.host, 'undo')
+    await other.engine.whenRendered()
+    expect((await ok(other.host, 'get_mix')).sounds).toEqual(before)
+  })
+
+  it('refuses a sound with no channel, one that is not there, and two that are one channel already', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'add_strokes', { strokes: [{ soundId: RAIN.id, startSec: 0 }] })
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toBe(
+      '"Sea" has no channel yet: a sound has one once it has a stroke or an effect.',
+    )
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: RAIN.id })).toBe(
+      '"Rain" and "Rain" play through one channel already.',
+    )
+    expect(await refused(host, 'merge_channels', { soundId: 999, intoSoundId: RAIN.id })).toMatch(/999/)
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id, keep: 'both' })).toMatch(/keep/)
+
+    await ok(host, 'add_strokes', { strokes: [{ soundId: SEA.id, startSec: 2 }] })
+    await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toBe(
+      '"Rain" and "Sea" play through one channel already.',
+    )
+    expect(await refused(host, 'merge_channels', { soundId: SEA.id, intoSoundId: RAIN.id })).toBe(
+      '"Sea" and "Rain" play through one channel already.',
+    )
+  })
+
+  it('splits a merged sound off again, onto its own strip as it was left', async () => {
+    const { host, engine } = await painted()
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 1.5 })
+    await echo(host, SEA.id)
+    expect(await refused(host, 'split_channel', { soundId: RAIN.id })).toBe('"Rain" is not merged with any other sound.')
+    const apart = clipsOn(engine)
+    await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })
+
+    expect(await ok(host, 'split_channel', { soundId: RAIN.id })).toEqual({
+      split: [{ ...untouched(RAIN, 1), level: 1.5 }],
+    })
+    expect((await ok(host, 'get_mix')).sounds).toEqual([
+      { ...untouched(RAIN, 1), level: 1.5 },
+      { ...untouched(SEA, 2), effects: ['tape-echo'] },
+    ])
+    expect(clipsOn(engine)).toEqual(apart)
+    expect(await refused(host, 'split_channel', { soundId: SEA.id })).toBe('"Sea" is not merged with any other sound.')
+
+    // One step back is the merge again; named by the channel's own sound, every sound in it is split off.
+    expect(await ok(host, 'undo')).toMatchObject({ undone: 1 })
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds[1]).toMatchObject({ carries: [{ soundId: RAIN.id, name: 'Rain' }] })
+    expect(await ok(host, 'split_channel', { soundId: SEA.id })).toMatchObject({ split: [{ soundId: RAIN.id }] })
+    expect(clipsOn(engine)).toEqual(apart)
+  })
+})
+
 describe('set_channel_mix', () => {
   it('needs the audio engine', async () => {
     expect(await refused(createTestHost(), 'set_channel_mix', { channel: 'instrument', mute: true })).toBe(AUDIO_OFF)

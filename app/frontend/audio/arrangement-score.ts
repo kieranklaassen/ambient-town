@@ -29,6 +29,7 @@
 //   transport.seed               what everything left to chance is drawn from
 //   meta   vibe                  the room behind the strokes and the medium the mix is on (`vibes.ts`)
 //   meta   realign               how long before the piece comes round to the same place
+//   meta   channels              the sounds merged into another sound's channel, by track
 //
 // With a realign set, each sound's track has a loop length of its own
 // (`loopLengthSec`), worked out from that one choice (`audio/realign.ts`).
@@ -49,6 +50,14 @@
 // with the rest. A piece saved before the Master fader was kept has the
 // library's level of 1 in its document where the app played it at
 // `DEFAULT_MASTER_GAIN`; `upgradeOps` writes that in, once (`meta.mix`).
+//
+// Two channels of the mix can be merged into one (`pages/live/channel-merge.ts`).
+// The sound that gave up its channel keeps its source, its track and its lane,
+// empty: its strokes are clips on the track of the channel they now play
+// through, each still naming its own sound as its source, and `meta.channels`
+// says where the sound went, so a stroke painted with it later goes there too.
+// Split off again, its strokes go back to the track it kept. In a saved piece
+// every clip is written on its own sound's track (`saved-channels.ts`).
 //
 // So is a limiter on the master, set very soft: the mix cannot leave the page
 // over full scale, and under that it is left alone. It is an effect of the
@@ -198,6 +207,85 @@ export function brushSampleId(trackId: string): number | null {
   if (!trackId.startsWith(BRUSH_PREFIX)) return null
   const sampleId = Number(trackId.slice(BRUSH_PREFIX.length))
   return Number.isInteger(sampleId) && brushTrackName(sampleId) === trackId ? sampleId : null
+}
+
+/**
+ * The entry that holds the merged channels: `{ "brush-<sound>": "brush-<channel>" }`,
+ * a sound's track against the track its strokes play through. Written by
+ * track and not by sample id, so a sound that is given another id (a saved
+ * session opened beside sounds of the same number) takes its entry with it.
+ * `pages/live/channel-merge.ts` reads and writes it.
+ */
+export const CHANNELS_META = 'channels'
+
+const NO_CHANNELS: ReadonlyMap<number, number> = new Map()
+// Read once per entry: the document hands the same object back until the entry is written again.
+const channelsRead = new WeakMap<object, ReadonlyMap<number, number>>()
+
+/**
+ * The channel each merged sound plays through, by sample id, as the entry
+ * says it. A channel that was itself merged on into another takes its sounds
+ * there with it; a ring of them is no merge at all. Whether both still have
+ * a track is `channelOf`'s to say.
+ */
+export function channelsOf(score: Score): ReadonlyMap<number, number> {
+  const entry = score.meta?.[CHANNELS_META]
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return NO_CHANNELS
+  const read = channelsRead.get(entry)
+  if (read) return read
+  const named = new Map<number, number>()
+  for (const [from, to] of Object.entries(entry)) {
+    const sound = brushSampleId(from)
+    const channel = typeof to === 'string' ? brushSampleId(to) : null
+    if (sound !== null && channel !== null && sound !== channel) named.set(sound, channel)
+  }
+  const channels = new Map<number, number>()
+  for (const sound of named.keys()) {
+    const seen = new Set([sound])
+    let at = sound
+    while (named.has(at)) {
+      at = named.get(at)!
+      if (seen.has(at)) break
+      seen.add(at)
+    }
+    if (!named.has(at)) channels.set(sound, at)
+  }
+  const out: ReadonlyMap<number, number> = channels.size > 0 ? channels : NO_CHANNELS
+  channelsRead.set(entry, out)
+  return out
+}
+
+/** The entry for a set of merged channels; null when none is merged, which takes the entry away. */
+export function channelsMeta(channels: ReadonlyMap<number, number>): Record<string, string> | null {
+  const entry: Record<string, string> = {}
+  for (const [sound, channel] of channels) {
+    if (sound !== channel) entry[brushTrackName(sound)] = brushTrackName(channel)
+  }
+  return Object.keys(entry).length > 0 ? entry : null
+}
+
+/**
+ * The sound whose channel a sound's strokes play through: its own, unless it
+ * was merged into another sound's and that sound still has its track.
+ */
+export function channelOf(score: Score, sampleId: number): number {
+  const channel = channelsOf(score).get(sampleId)
+  if (channel === undefined) return sampleId
+  return findTrack(score, brushTrackName(channel))?.kind === 'audio' ? channel : sampleId
+}
+
+/**
+ * Whether a sound's own channel is in the mix: its track has strokes on it,
+ * its own or those of sounds merged into it. A list that counts only
+ * `strokes` is from where nothing is merged, and there the two are one.
+ */
+export function inTheMix(sound: { strokes: number; carries?: number }): boolean {
+  return (sound.carries ?? sound.strokes) > 0
+}
+
+/** The track a sound's strokes play through: the owner of its strip and its effects in the document. */
+export function soundTrackName(score: Score, sampleId: number): string {
+  return brushTrackName(channelOf(score, sampleId))
 }
 
 /** An instance id for a new `deviceId` device that nothing in the document has: `tape-1`, `tape-2`, … */

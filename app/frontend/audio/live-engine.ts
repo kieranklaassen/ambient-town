@@ -124,6 +124,7 @@ import {
   brushLaneId,
   brushTrackName,
   brushTracksOf,
+  channelOf,
   chainOps,
   createArrangementScore,
   freshDeviceId,
@@ -131,6 +132,7 @@ import {
   isArrangementScore,
   isRenderable,
   repairOps,
+  soundTrackName,
   upgradeOps,
 } from './arrangement-score'
 import {
@@ -1139,7 +1141,7 @@ export class LiveEngine {
       case 'instrument':
         return { host: this.synth.strip, pinned: 0 }
       case 'sound': {
-        const brush = sampleId === null ? null : this.brushTrack(sampleId)
+        const brush = sampleId === null ? null : this.soundTrack(sampleId)
         return brush ? { host: brush.track.strip, pinned: BRUSH_PINNED_INSERTS } : null
       }
       case 'input':
@@ -1174,7 +1176,7 @@ export class LiveEngine {
     if (channel === 'master') return this.loadScoredChain(MASTER_OWNER, 0, chain, author)
     if (channel === 'instrument') return this.loadScoredChain(SYNTH_TRACK, 0, chain, author)
     if (channel === 'input') return this.loadScoredChain(INPUT_TRACK, 0, chain, author)
-    const owner = sampleId === null ? null : brushTrackName(sampleId)
+    const owner = sampleId === null ? null : soundTrackName(this.document.score, sampleId)
     if (owner === null || !findTrack(this.document.score, owner)) return false
     // The trim is the track's first insert in the document too.
     return this.loadScoredChain(owner, BRUSH_PINNED_INSERTS, chain, author)
@@ -1203,7 +1205,7 @@ export class LiveEngine {
             ? INPUT_TRACK
             : sampleId === null
               ? null
-              : brushTrackName(sampleId)
+              : soundTrackName(this.document.score, sampleId)
     if (owner === null || (channel === 'sound' && !findTrack(this.document.score, owner))) return false
     const index = addedEffectIndex(this.document.score, owner)
     const before = this.effectIds(channel, sampleId).length
@@ -1461,6 +1463,15 @@ export class LiveEngine {
       // Declared but not in the graph yet: the next render brings it.
       return null
     }
+  }
+
+  /**
+   * The track a sound's strokes play through: its own, or the track of the
+   * channel it was merged into. What is done to a sound's strip or its
+   * effects is done here.
+   */
+  soundTrack(sampleId: number): BrushTrack | null {
+    return this.brushTrack(channelOf(this.document.score, sampleId))
   }
 
   /** Every brush track in the graph, in the order the sounds were first used. */
@@ -1824,7 +1835,7 @@ export class LiveEngine {
         continue
       }
       if (strokeId === null) continue
-      const stroke = this.brushTrack(sampleId)
+      const stroke = this.soundTrack(sampleId)
         ?.track.clips.audible()
         .find((clip) => clip.id === strokeId)
       if (stroke) {
@@ -1885,7 +1896,7 @@ export class LiveEngine {
    */
   private standInTailTrack(sampleId: number, endsAt: number): AudioTrack {
     this.sweepStandInTracks()
-    const into = this.brushTrack(sampleId)?.track.strip.input
+    const into = this.soundTrack(sampleId)?.track.strip.input
     if (!into) return this.standInHeadTrack()
     const known = this.standInTails.get(sampleId)
     if (known && known.into === into) {
@@ -2039,7 +2050,7 @@ export class LiveEngine {
    * fall silent until the sound is loaded again.
    */
   forgetSample(sampleId: number): void {
-    this.brushTrack(sampleId)?.track.stopAll()
+    this.soundTrack(sampleId)?.track.stopAll()
     this.engine.samples.forget(String(sampleId))
     if (this.voiceSampleId === sampleId) this.voiceSampleId = null
     if (this.instrumentSampleId === sampleId) this.instrumentSampleId = null

@@ -6,6 +6,7 @@
 // the cursor is on).
 
 import type { AgentHost, SoundEntry } from '@/agent/host'
+import { inTheMix } from '@/audio/arrangement-score'
 import {
   CHORD_FEELS,
   CHORD_LENGTHS,
@@ -505,7 +506,7 @@ export class PushPages {
       }
     }
     const param = this.mixMode
-    const sounds = page.arrangement.snapshot.sounds.filter((sound) => sound.strokes > 0)
+    const sounds = page.arrangement.snapshot.sounds.filter(inTheMix)
     const banked = this.banked('mix', sounds.length)
     const shown = sounds.slice(banked.bank * PUSH_SCREEN_COLUMNS, (banked.bank + 1) * PUSH_SCREEN_COLUMNS)
     const colors: (string | undefined)[] = []

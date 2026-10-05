@@ -1546,6 +1546,22 @@
     font-size: 10px;
   }
 
+  /* The note of a merged channel is the way to the sounds it carries: a cell to press, in the ink of one. */
+  button.al-strip__note--door {
+    color: var(--lm-text);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  button.al-strip__note--door:hover {
+    background: var(--lm-raised);
+  }
+
+  button.al-strip__note--door > svg:last-child {
+    margin-inline-start: auto;
+    color: var(--lm-muted);
+  }
+
   .al-strip__pan {
     font-size: 10px;
   }
@@ -2326,6 +2342,72 @@
     background: var(--lm-raised);
     color: var(--lm-dim);
     cursor: default;
+  }
+
+  /*
+    The two small panels of a merged channel (`channel-panels.tsx`): the
+    question a merge asks when both channels have effects, and the list of
+    sounds a merged channel carries. A head that names it, then rows to press;
+    the row the keys are on wears the cursor's ring.
+  */
+  .al-channel-panel__head {
+    display: flex;
+    flex: 0 0 20px;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    padding: 0 6px;
+    border-block-end: 1px solid var(--lm-border);
+    background: var(--lm-sunken);
+    white-space: nowrap;
+  }
+
+  .al-channel-panel__note {
+    flex: 0 0 20px;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0 6px;
+    border-block-end: 1px solid var(--lm-grid-line-strong);
+    overflow: hidden;
+    color: var(--lm-muted);
+    font-size: 10px;
+    line-height: 19px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .al-channel-panel__row {
+    flex: 0 0 20px;
+    gap: 6px;
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 0 6px;
+    border-inline: 0;
+    border-block-start: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: var(--lm-font-size);
+    line-height: 1;
+    text-align: start;
+  }
+
+  .al-channel-panel__row:focus,
+  .al-channel-panel__row:focus:hover {
+    outline: 1px solid var(--lm-accent);
+    outline-offset: -1px;
+    background: var(--lm-raised);
+  }
+
+  .al-channel-panel:focus {
+    outline: 0;
+  }
+
+  /* The plates of a chain, as its strip shows them: as many as fit beside the name. */
+  .al-channel-panel__plates {
+    flex: 0 1 auto;
+    max-inline-size: 64px;
   }
 
   /* In a panel's foot the action is as high as the foot is under its rule: a cell of its own height stood a pixel past the panel's edge. */
@@ -3363,6 +3445,59 @@
 /* The band is the colour of the sound, so the dot that said it steps out. */
 .al-mix .al-strip__dot {
   display: none;
+}
+
+/*
+  Merging two channels (`channel-carry.ts`): a strip is carried by its name
+  onto another. While the name is in hand its strip is dimmed where it
+  stands, and the strip the pointer is over is lit all the way down, edge
+  and head in the accent: let go there, the one goes into the other. The
+  name itself rides at the pointer, over everything.
+*/
+.al-mix__strips--carrying,
+.al-mix__strips--carrying * {
+  cursor: grabbing;
+}
+
+.al-mix .al-strip--carried {
+  opacity: 0.45;
+}
+
+.al-mix .al-strip--drop {
+  border-color: var(--lm-accent);
+  background-image: linear-gradient(var(--lm-accent-soft), var(--lm-accent-soft));
+  box-shadow:
+    0 0 0 1px var(--lm-accent),
+    0 1px 3px var(--lm-shade);
+}
+
+.al-mix .al-strip--drop > .al-strip__name,
+.al-mix .al-strip--drop > button.al-strip__name:hover {
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+  box-shadow: none;
+}
+
+.al-mix__carried {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  block-size: 20px;
+  max-inline-size: 260px;
+  padding: 0 6px;
+  outline: 1px solid var(--lm-accent);
+  background: var(--lm-panel);
+  box-shadow: 0 2px 6px var(--lm-shade);
+  color: var(--lm-text);
+  font-size: var(--lm-font-size);
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* The level: a well that holds the scale, the fader and the meter. */
