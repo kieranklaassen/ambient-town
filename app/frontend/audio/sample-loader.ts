@@ -371,10 +371,17 @@ export class SampleLoader {
       const sourceUrl = this.host.sampleUrl(recipe.source) ?? (await factorySampleKnown(recipe.source))?.url ?? null
       // While they cannot be fetched the made sound is left unloaded, as the pack's own sound is: rendered with no source it would fail for good.
       if (sourceUrl === null && isFactoryOrVariantSampleId(recipe.source) && !soundPacksArrived()) return null
-      const loaded = sourceUrl ? await this.bring(recipe.source, sourceUrl, entry.urgency, entry.asked) : null
+      const askedFor = entry.asked
+      const loaded = sourceUrl ? await this.bring(recipe.source, sourceUrl, entry.urgency, askedFor) : null
       if (loaded) source = { key: this.audioKey(recipe.source), audio: planarFromSample(loaded.buffer) }
       // So is one whose source is itself made from a pack's sound, and came back unloaded for want of the packs.
       else if (this.lacksPacks(recipe.source)) return null
+      // And one whose source nobody had asked for, which may have been left out for want of room: this
+      // sound is left out with it, and an ask that joined meanwhile starts over, asking for the source too.
+      else if (sourceUrl && !askedFor) {
+        entry.leftOut = true
+        return null
+      }
     }
 
     // The render behind the sound as it is at this moment. A factory sound is

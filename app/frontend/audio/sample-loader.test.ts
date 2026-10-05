@@ -672,6 +672,54 @@ describe('SampleLoader', () => {
     expect(samples.has(bass.id)).toBe(true)
   })
 
+  describe('a made sound whose source was left out for want of room', () => {
+    const MADE = 2_000_000_030
+    /** A made sound of the bass, predicted with room to spare; the room is gone by the time the bass has rendered. */
+    async function predicted() {
+      const all = setup({ budgetBytes: BYTES })
+      const { loader, run, recipe } = all
+      recipe(MADE, bass.id)
+      const render = run.getMockImplementation()!
+      let release = () => {}
+      run.mockImplementation(async (job: RenderJob, sampleRate: number) => {
+        // As the render does (made-render.ts): effects with nothing to run through them fail.
+        if (job.kind === 'made' && !job.source) throw new Error('"Made" has no sound to run through its effects')
+        if (job.kind === 'sound' && job.soundId === bass.sound.id) {
+          await new Promise<void>((resolve) => {
+            release = resolve
+          })
+        }
+        return render(job, sampleRate)
+      })
+      loader.preload(MADE, madeSoundUrl(MADE), 'idle')
+      await settle()
+      loader.preload(pad.id, pad.url, 'near')
+      await settle()
+      expect(loader.predictedIds).toEqual([pad.id])
+      return { ...all, release: () => release() }
+    }
+
+    it('is left out too, not rendered without it: the pointer coming near it still has it made', async () => {
+      const { loader, samples, release } = await predicted()
+      release()
+      await settle()
+      expect(samples.has(bass.id)).toBe(false)
+      expect(samples.has(MADE)).toBe(false)
+      loader.preload(MADE, madeSoundUrl(MADE), 'near')
+      await settle()
+      expect(samples.has(MADE)).toBe(true)
+    })
+
+    it('is loaded with its source for an ask that came while the source rendered', async () => {
+      const { loader, engine, samples, release } = await predicted()
+      // A stroke of it is on the field of the piece that opens now.
+      const asked = loader.load(MADE, madeSoundUrl(MADE))
+      release()
+      expect(await asked).toBe(engine.sample(MADE))
+      expect(samples.has(bass.id)).toBe(true)
+    })
+  })
+
   describe('the key of the piece', () => {
     const GENERATED = 2_000_000_010
     const BY_HAND = 2_000_000_011
