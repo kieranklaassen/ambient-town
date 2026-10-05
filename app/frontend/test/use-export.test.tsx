@@ -257,4 +257,48 @@ describe('the page’s export', () => {
     })
     expect(page().running()).toBe(false)
   })
+
+  it('keeps the files of a piece that has left out of the next one’s panel, and hands them to the browser all the same', async () => {
+    const { asked, save, page } = mount()
+    let exported = Promise.resolve()
+    act(() => {
+      exported = page().exportAudio()
+    })
+    // Another session is opened while the render runs.
+    act(() => page().forget())
+    await act(async () => {
+      asked[0].done()
+      await exported
+    })
+    expect(save.mock.calls.map(([, name]) => name)).toEqual(['piece.wav'])
+    // The panel is the new piece's: nothing there to play back, or to send up under its title.
+    expect(page().result).toBeNull()
+    expect(page().note).toEqual({ kind: 'done', text: 'Saved piece.wav (0:12)' })
+    expect(page().exporting).toBe(false)
+
+    // The next export, of the piece that is there now, is kept as ever.
+    act(() => {
+      exported = page().exportAudio()
+    })
+    await act(async () => {
+      asked[1].done()
+      await exported
+    })
+    expect(page().result?.files.map((file) => file.name)).toEqual(['piece.wav'])
+  })
+
+  it('still hands an upload the render it asked for when the piece has left, and keeps it out of the panel', async () => {
+    const { asked, page } = mount()
+    let rendered: Promise<unknown> = Promise.resolve()
+    act(() => {
+      rendered = page().renderForUpload()
+    })
+    act(() => page().forget())
+    await act(async () => {
+      asked[0].done()
+      await rendered
+    })
+    await expect(rendered).resolves.toMatchObject({ name: 'piece.wav' })
+    expect(page().result).toBeNull()
+  })
 })

@@ -55,7 +55,11 @@ export interface PageExport {
    * both, the WAV goes up: SoundCloud makes its own smaller copies.
    */
   renderForUpload: () => Promise<RenderedFile>
-  /** Another piece takes the field: what was exported, and the line about it, were the one's that leaves. */
+  /**
+   * Another piece takes the field: what was exported, and the line about it,
+   * were the one's that leaves. So is an export still rendering: its files
+   * are saved when it ends, as was asked, and the panel does not take them.
+   */
   forget: () => void
 }
 
@@ -71,6 +75,8 @@ export function useExport({
   // Set as a render begins, before anything is waited for: `exporting` is a
   // draw behind, and two asks in one tick would both find it false.
   const runningRef = useRef(false)
+  // Counts the pieces that have taken the field: a render knows by it whether its piece is still there.
+  const pieceRef = useRef(0)
   const [progress, setProgress] = useState<ExportProgress | null>(null)
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [result, setResult] = useState<ExportResult | null>(null)
@@ -79,7 +85,9 @@ export function useExport({
   /**
    * Renders the piece as `settings` say and keeps the files in the export
    * panel, with what was measured of them. Null when the sound is off or an
-   * export is already running.
+   * export is already running. A render that ends after another piece has
+   * taken the field is handed back all the same, and is not kept: the panel
+   * is that piece's, and Upload would send the files up under its title.
    */
   async function produce(settings: ExportSettings): Promise<ExportResult | null> {
     const engine = engineRef.current
@@ -88,9 +96,10 @@ export function useExport({
     setExporting(true)
     setStartedAt(Date.now())
     setProgress({ phase: 'rendering', fraction: 0, renderedSec: 0, totalSec: 0 })
+    const piece = pieceRef.current
     try {
       const rendered = await run(engine, settings, notes(), setProgress, undefined, faults)
-      setResult(rendered)
+      if (pieceRef.current === piece) setResult(rendered)
       return rendered
     } finally {
       runningRef.current = false
@@ -124,6 +133,7 @@ export function useExport({
   }
 
   function forget() {
+    pieceRef.current += 1
     setNote(null)
     setResult(null)
   }
