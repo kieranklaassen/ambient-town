@@ -715,6 +715,24 @@ describe('update_sound', () => {
     expect(host.made.nextSampleId()).toBe(FIRST + 1)
   })
 
+  it('keeps both changes when one sound is changed twice at once', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'create_sound', TWO_SINES)
+    // Two calls side by side, each of another part of the recipe: the second starts from what the first keeps.
+    const [described, shortened] = await Promise.all([
+      ok(host, 'update_sound', { soundId: FIRST, description: 'C and G.', peakDb: -9 }),
+      ok(host, 'update_sound', { soundId: FIRST, durationSec: 1, notes: [{ note: 72, atSec: 0, durSec: 0.5 }] }),
+    ])
+    expect(described).toMatchObject({ description: 'C and G.', durationSec: 2 })
+    expect(shortened).toMatchObject({ description: 'C and G.', durationSec: 1 })
+    expect(shortened.level.peakDb).toBe(-9)
+    expect(await ok(host, 'get_sound', { soundId: FIRST })).toMatchObject({
+      description: 'C and G.',
+      durationSec: 1,
+      recipe: { peakDb: -9, notes: [{ note: 72, atSec: 0, durSec: 0.5 }] },
+    })
+  })
+
   it('replaces the audio when the recipe changes, and leaves what was not named', async () => {
     const { host, engine } = await audioHost()
     await ok(host, 'create_sound', { ...TWO_SINES, description: 'A fifth on the sine.', peakDb: -9 })
