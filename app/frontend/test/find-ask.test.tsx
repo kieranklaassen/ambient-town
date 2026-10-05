@@ -302,6 +302,20 @@ describe('Find hands what no command does to the agent', () => {
     expect(line()).toBeNull()
   })
 
+  // Not all the agent does is a step in the piece's history: a tempo is set
+  // for good. The line then has no Undo, and its info spoke of one beside it.
+  it('does not speak of an Undo beside the line when what the agent did left none', async () => {
+    const { send } = fakeSend(calls('', through('c1', 'set_tempo', { bpm: 90 })), says('The tempo is 90 now.'))
+    const view = setup({ send })
+    ask('slow it down to ninety')
+    await ended('done')
+    expect(view.page.arrangement.bpm).toBe(90)
+    expect(screen.queryByTestId('agent-line-undo')).toBeNull()
+    const info = resolveInfo(screen.getByTestId('agent-line-text'), document.body)?.text
+    expect(info).not.toContain('Undo beside this takes it back')
+    expect(info).toContain('What the agent did with the words Find handed it.')
+  })
+
   it('stops on Stop, and says that nothing was changed', async () => {
     const { send } = fakeSend(hangs)
     const view = setup({ send })
