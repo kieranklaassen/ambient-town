@@ -15,6 +15,7 @@ import { useControlSurface } from '@kieranklaassen/live-mix/react'
 
 import { isTypingTarget } from './keymap'
 import {
+  MAP_LABELS_STORAGE_KEY,
   fallbackTargetLabel,
   mappableKeyCode,
   markerJumpAction,
@@ -90,6 +91,15 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
   const [mode, setMode] = useState<MapKind | null>(null)
   const [selected, setSelected] = useState<MapSelection | null>(null)
   const [labels, setLabels] = useState(() => readMapLabels(storage))
+  // Another tab of the app keeps the same names, and each writes all it knows: one that did not hear of
+  // a name given there would not show it, and would write over it with the next one given here.
+  useEffect(() => {
+    const heard = (event: StorageEvent) => {
+      if (event.key === MAP_LABELS_STORAGE_KEY || event.key === null) setLabels(readMapLabels(storage))
+    }
+    window.addEventListener('storage', heard)
+    return () => window.removeEventListener('storage', heard)
+  }, [storage])
 
   // The key handler is one listener for the page's life: it reads these as they stand.
   const modeRef = useRef(mode)

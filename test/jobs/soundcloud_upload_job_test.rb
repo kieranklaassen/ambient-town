@@ -199,6 +199,20 @@ class SoundcloudUploadJobTest < ActiveJob::TestCase
     end
   end
 
+  test "a refresh answered with a yes that holds no tokens ends failed: nothing was sent" do
+    with_fake_soundcloud do |fake|
+      connect_to(fake, expires_at: 1.second.ago)
+      upload = stage_upload
+      fake.refuse :token, 200, "Down for maintenance."
+
+      SoundcloudUploadJob.perform_now(upload)
+
+      assert_equal [ "failed", "SoundCloud's answer to the sign-in could not be read." ], [ upload.reload.status, upload.error ]
+      assert_predicate upload, :can_retry?
+      assert_equal [ "/oauth/token" ], fake.requests.map(&:path)
+    end
+  end
+
   test "anything else going wrong ends interrupted" do
     with_fake_soundcloud do |fake|
       connect_to(fake)

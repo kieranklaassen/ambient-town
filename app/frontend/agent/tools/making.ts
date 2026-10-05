@@ -48,6 +48,7 @@ import {
   isChannelOnly,
   isPlugin,
   listDevices,
+  needName,
 } from './shared'
 
 /** A render quieter than this is treated as silence: nothing is kept. */
@@ -363,6 +364,7 @@ export const makingTools: AgentTool[] = [
       ['name', 'durationSec'],
     ),
     run: async (args: RecipeArguments & { name: string; durationSec: number; audition?: boolean; brush?: boolean }, host) => {
+      needName(args.name)
       // Checked before an id is taken for the sound: a patch that is refused uses none up.
       const patch = patchFrom(host, args, args.name)
       const sampleId = host.made.claimSampleId()
@@ -407,14 +409,15 @@ export const makingTools: AgentTool[] = [
       const current =
         host.made.sound(args.soundId) ??
         fail(`Sound ${args.soundId} is not a made sound, so it has no recipe to change. Make a new one from it with create_sound and sourceSoundId.`)
+      if (args.name !== undefined) needName(args.name)
       const name = args.name ?? current.name
       const repatched =
         args.presetId !== undefined || args.instrument !== undefined || args.effects !== undefined
-      // Effects alone keep the instrument that is there.
+      // Effects alone keep the instrument that is there; one named by an id it had is kept under the id of today, as patchFrom keeps it.
       const patch = !repatched
         ? { ...current.patch, name }
         : args.presetId === undefined && args.instrument === undefined
-          ? { ...current.patch, name, effects: args.effects ?? [] }
+          ? withCurrentPatchIds({ ...current.patch, name, effects: args.effects ?? [] })
           : patchFrom(host, args.presetId !== undefined ? args : { ...args, effects: args.effects ?? current.patch.effects }, name)
       const durationSec = args.durationSec ?? current.durationSec
       const recipe: MadeSound = {

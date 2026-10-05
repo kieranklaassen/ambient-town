@@ -43,6 +43,17 @@ class SoundcloudUploadTest < ActiveSupport::TestCase
     assert_equal [ "Sharing must be private or public" ], errors_with(sharing: "friends")
   end
 
+  test "a line break in the description is one character, however the form that carried it wrote it" do
+    lines = Array.new(10) { "d" * 399 }
+    # The panel counts 4,000 here: ten lines of 399 and the ten breaks after them.
+    panel = lines.map { |line| "#{line}\n" }.join
+    # A form writes each break as a carriage return and a line feed.
+    upload = create_upload(description: panel.gsub("\n", "\r\n"))
+
+    assert_equal panel, upload.description
+    assert_equal [ "Description is too long (maximum is 4000 characters)" ], errors_with(uid: OTHER_UID, description: "#{panel}d")
+  end
+
   test "a piece may go up with no description" do
     assert_equal "", create_upload(description: nil).description
   end

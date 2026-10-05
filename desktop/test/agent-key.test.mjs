@@ -182,6 +182,19 @@ describe('a login shell', () => {
     assert.deepEqual(found, { ANTHROPIC_API_KEY: KEY })
   })
 
+  it('finds it after a shell file that prints something and does not end the line', async (t) => {
+    if (!existsSync('/bin/bash')) return t.skip('no bash here')
+    // The terminal's title, set the way many shell files set it: nothing ends that line.
+    writeFileSync(
+      join(home, '.bash_profile'),
+      `printf '\\033]0;%s\\007' "at home"\nexport ANTHROPIC_API_KEY=${KEY}\n`,
+    )
+    const found = await readShellEnvironment(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL'], {
+      env: { SHELL: '/bin/bash', HOME: home, PATH: process.env.PATH },
+    })
+    assert.deepEqual(found, { ANTHROPIC_API_KEY: KEY })
+  })
+
   it('still answers in a shell whose own files turn on nounset', async (t) => {
     if (!existsSync('/bin/bash')) return t.skip('no bash here')
     writeFileSync(join(home, '.bash_profile'), `set -u\nexport ANTHROPIC_API_KEY=${KEY}\n`)

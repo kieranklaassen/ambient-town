@@ -37,6 +37,10 @@ class TakeTest < ActiveSupport::TestCase
     text = @user.takes.new(uid: UID)
     text.audio.attach(io: file_fixture("not_audio.txt").open, filename: "take.wav", content_type: "text/plain")
     assert_equal [ "Audio must be a WAV file" ], text.tap(&:valid?).errors.full_messages
+
+    empty = @user.takes.new(uid: UID)
+    empty.audio.attach(io: StringIO.new(""), filename: "take.wav", content_type: "audio/wav")
+    assert_equal [ "Audio must not be empty" ], empty.tap(&:valid?).errors.full_messages
   end
 
   test "a saved session can only name takes the account has" do

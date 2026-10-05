@@ -538,6 +538,15 @@ describe('save_preset', () => {
     expect(host.page.browser.mode).toBe('samples')
   })
 
+  it('refuses a name of spaces alone, which would be a row with nothing on it', async () => {
+    const host = createTestHost()
+    const blank = 'A name of spaces alone would leave its row blank: give it a name.'
+    expect(await refused(host, 'save_preset', { name: '   ', instrument: { deviceId: 'sine' } })).toBe(blank)
+    expect(await refused(host, 'save_chain', { name: ' \t ', effects: [{ deviceId: 'tape-echo' }] })).toBe(blank)
+    expect(host.made.snapshot.presets).toEqual([])
+    expect(host.made.snapshot.chains).toEqual([])
+  })
+
   it('cannot capture the instrument channel before audio has started', async () => {
     const host = createTestHost()
     expect(await refused(host, 'save_preset', { name: 'As it stands' })).toBe(AUDIO_OFF)

@@ -457,7 +457,11 @@ export class LiveEngine {
    * The saved arrangement as text, when the engine could not render it and
    * started from an empty one instead. Null when what was handed in plays.
    */
-  readonly unplayable: string | null
+  get unplayable(): string | null {
+    return this.setAside
+  }
+  // Written by the build alone, which may set a second piece aside after the engine is made.
+  private setAside: string | null
   readonly plate: PlateReverb
   /** Where a vibe's medium sits on the master, after the plate. */
   readonly vibeStage: VibeStage
@@ -560,7 +564,7 @@ export class LiveEngine {
     this.document = document
     this.renderer = renderer
     this.arbiter = new Arbiter(document, { renderer })
-    this.unplayable = unplayable
+    this.setAside = unplayable
     this.clips = renderer.group(CLIPS_GROUP)
     this.plate = plate
     // The plate was made on these.
@@ -672,32 +676,66 @@ export class LiveEngine {
     const toneStage = new ToneStage(context)
     engine.master.addInsert(toneStage)
 
-    const unplayable = makePlayable(document, engine)
-    // The app fetches and decodes samples itself (it wants their peaks and
-    // kind for the field), so the renderer is told not to.
-    const renderer = loadScore(engine, document, {
-      instrumentTailSec: INSTRUMENT_TAIL_MS / 1000,
-      resolveSource: () => undefined,
-      onError: (error) => console.error('Ambient Town: the arrangement did not render', error),
+    let unplayable = makePlayable(document, engine)
+    // The page is up while the rest of this waits, with no engine yet to ask whether another piece
+    // can be played here (`playable`): a session opened now, or the account's newer save coming by
+    // itself, is loaded as it is. Each one is brought up to this build as the first was.
+    let loaded = false
+    const stopNoting = document.onChange((change) => {
+      if (change.kind === 'load') loaded = true
     })
-    await renderer.whenIdle()
+    const didNotRender = (error: unknown): void =>
+      console.error('Ambient Town: the arrangement did not render', error)
+    const bringUpLoaded = async (renderer: ScoreRenderer): Promise<void> => {
+      // Setting a piece aside loads the empty arrangement, which goes round once more and needs nothing.
+      while (loaded) {
+        loaded = false
+        registerMissingNativeDevices(document.score, engine.devices)
+        // The first piece set aside is the one a copy is kept of: it was the browser's own and is
+        // nowhere else, where a session opened since is still in its file or its account.
+        const aside = makePlayable(document, engine)
+        unplayable = unplayable ?? aside
+      }
+      // Asked for outright: where a stand-in was all it lacked the document has not changed, and
+      // the renderer, which could not make it as it came, has nothing new to follow.
+      await renderer.render(document.score).catch(didNotRender)
+      await renderer.whenIdle()
+    }
+    try {
+      // The app fetches and decodes samples itself (it wants their peaks and
+      // kind for the field), so the renderer is told not to.
+      const renderer = loadScore(engine, document, {
+        instrumentTailSec: INSTRUMENT_TAIL_MS / 1000,
+        resolveSource: () => undefined,
+        onError: didNotRender,
+      })
+      await renderer.whenIdle()
+      while (loaded) await bringUpLoaded(renderer)
 
-    const live = new LiveEngine(
-      context,
-      engine,
-      document,
-      renderer,
-      unplayable,
-      plate,
-      vibeStage,
-      toneStage,
-      audition,
-    )
-    if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
-    // The vibe the arrangement was saved with is there before the first sound.
-    live.followVibe({ settle: false })
-    await live.whenVibeSettled()
-    return live
+      const live = new LiveEngine(
+        context,
+        engine,
+        document,
+        renderer,
+        unplayable,
+        plate,
+        vibeStage,
+        toneStage,
+        audition,
+      )
+      if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
+      // The vibe the arrangement was saved with is there before the first sound.
+      live.followVibe({ settle: false })
+      await live.whenVibeSettled()
+      // And one that came while the vibe was made: from here the page has the engine to ask.
+      while (loaded) {
+        await bringUpLoaded(renderer)
+        live.setAside = unplayable
+      }
+      return live
+    } finally {
+      stopNoting()
+    }
   }
 
   // Following the document -----------------------------------------------------

@@ -94,6 +94,25 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_nil inertia_props["props"]["account"]
   end
 
+  test "signing in at the login page leads back to a page that was asked for, never to something that was sent" do
+    # The page's own sign-out, from a tab whose sign-in was ended in another.
+    delete session_path, as: :json
+    post session_path, params: { email_address: @user.email_address, password: "password" }
+    assert_redirected_to root_url
+
+    sign_out
+    with_owner_only do
+      get download_path
+      assert_redirected_to new_session_path
+      # Connect, pressed where the sign-in had ended: its form is posted into a tab of its own.
+      post soundcloud_connection_path
+      assert_redirected_to new_session_path
+
+      post session_path, params: { email_address: @user.email_address, password: "password" }
+      assert_redirected_to download_url
+    end
+  end
+
   test "auto-login is disabled unless the environment opts in" do
     assert_not Rails.configuration.x.auto_login.present?
   end

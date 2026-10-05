@@ -63,6 +63,7 @@ import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
   createLiveControlSurface,
+  followMapOfOtherTabs,
   followMovedDevices,
   STRIP_LEVEL_MAX,
   liveControl,
@@ -403,6 +404,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       key: KEY_MAP_STORAGE_KEY,
       action: (id) => mapActionRef.current(id),
     }),
+  )
+  // Another tab of the app keeps the same two tables: what is mapped there is taken up here as it happens.
+  useEffect(() => followMapOfOtherTabs(surface, window, { storage: browserStorage() }), [surface])
+  useEffect(
+    () => followMapOfOtherTabs(keySurface, window, { storage: browserStorage(), key: KEY_MAP_STORAGE_KEY }),
+    [keySurface],
   )
   // Set when the saved arrangement could not be played and the engine started on an empty one.
   const [unplayableNote, setUnplayableNote] = useState<string | null>(null)
