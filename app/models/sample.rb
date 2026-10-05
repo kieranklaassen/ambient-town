@@ -31,6 +31,9 @@ class Sample < ApplicationRecord
         errors.add(:audio_file, "must be an audio file (wav, mp3, m4a, flac, ogg, or aiff)")
       end
 
+      # An empty file is taken for whatever its name says it is, and no page can play it.
+      errors.add(:audio_file, "must not be empty") if audio_file.byte_size.zero?
+
       if audio_file.byte_size > MAX_FILE_SIZE
         errors.add(:audio_file, "must be smaller than #{MAX_FILE_SIZE / 1.megabyte}MB")
       end
