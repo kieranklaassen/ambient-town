@@ -27,8 +27,8 @@ import {
   type MockAudioNode,
 } from '@kieranklaassen/live-mix/testing'
 
-import { DEFAULT_CHORDS, chordParameters, withChord, type ChordSetup } from '@/audio/chords'
-import { voiceChords } from '@/audio/lilt/music'
+import { DEFAULT_CHORDS, chordParameters, withChord, withColour, type ChordSetup } from '@/audio/chords'
+import { noteName, voiceChords } from '@/audio/lilt/music'
 import { standIn, standInFor } from '@/agent/testing-engine'
 import { MASTER_LIMITER, soundOps } from '@/audio/arrangement-score'
 import { STRIP_LEVEL_MAX, createLiveControlSurface } from '@/audio/live-controls'
@@ -1881,6 +1881,34 @@ describe('Chords in front of the instrument', () => {
     expect(notes.filter((note) => note.startsWith('on'))).toEqual(
       voiced(withChord(DEFAULT_CHORDS, 2, 3))[1].map((note) => `on ${note}`),
     )
+  })
+
+  it('says of a held chord the notes it sounds with, which are not the ones it has in the loop', () => {
+    const notes: string[] = []
+    const clock = { now: 50, tick: () => {} }
+    render(<Strip enabled notes={notes} clock={clock} />)
+    fireEvent.change(select('chords-colour'), { target: { value: '2' } })
+    // In the loop Em7 is led to from Cmaj7 and sits on its seventh.
+    expect(chord(1).title).toContain('Em7/D: D2 E3 G4 B4.')
+    fireEvent.click(chord(1))
+    fireEvent.click(screen.getByTestId('chords-play'))
+    advance(clock, 1)
+    notes.length = 0
+    fireEvent.click(screen.getByTestId('chords-hold'))
+    advance(clock, 0.05)
+    advance(clock, 0.05)
+    // Held, it sits on its fifth: what is struck is what its name and its info text say.
+    const struck = notes.filter((note) => note.startsWith('on')).map((note) => noteName(Number(note.slice(3))))
+    expect(struck).toEqual(['B1', 'E3', 'G4', 'D5'])
+    expect(chord(1).title).toContain(`Em7/B: ${struck.join(' ')}.`)
+    expect(findInfo(chord(1), document.body)?.entry.text).toContain(`Em7/B: ${struck.join(' ')}. It sounds now`)
+    // The others say how they would sit once the loop is moved to them.
+    expect(chord(0).title).toContain(
+      `: ${voiced(withColour(DEFAULT_CHORDS, null, 2), 0)[0].map(noteName).join(' ')}.`,
+    )
+    // Hold off, the four are led from one to the next again.
+    fireEvent.click(screen.getByTestId('chords-hold'))
+    expect(chord(1).title).toContain('Em7/D: D2 E3 G4 B4.')
   })
 
   it('points the arrows and New chord at the chord that was clicked', () => {

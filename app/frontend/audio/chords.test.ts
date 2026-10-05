@@ -29,6 +29,8 @@ import { scales, voiceChords } from './lilt/music'
 import { SCALES, inScale, type ScaleLock } from './play-tools'
 
 const C_MAJOR: ScaleLock = { root: 0, scale: 'major' }
+/** The twelve notes as a chord's detail spells them. */
+const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B']
 
 /** The generator of Lilt's own tests: repeatable, so a failure can be found again. */
 function seeded(seed = 42): () => number {
@@ -239,6 +241,22 @@ describe('chordNames', () => {
     ])
     const part = chordNames({ ...withFeel(DEFAULT_CHORDS, 2), degrees: [0, 1, 2, 3] }, { root: 2, scale: 'minor' })
     expect(part.map(({ label }) => label)).toEqual(['D · A', 'E · D', 'F · D', 'G · F'])
+  })
+
+  it('names a place of a held loop with the notes it sounds with while the loop stays on it', () => {
+    const sevenths = withColour(DEFAULT_CHORDS, null, 2)
+    const looped = chordNames(sevenths, C_MAJOR)
+    for (const hold of [0, 1, 2, 3]) {
+      const held = chordNames(sevenths, C_MAJOR, hold)
+      // The chords are the same four; only how each one sits is another.
+      expect(held.map(({ label }) => label)).toEqual(looped.map(({ label }) => label))
+      const sounding = voiceChords(chordParameters(sevenths, C_MAJOR, hold))[0]
+      const [, notes] = held[hold].detail.split(': ')
+      expect(notes).toBe(sounding.map((note) => `${NAMES[note % 12]}${Math.floor(note / 12) - 1}`).join(' '))
+    }
+    // Em7 in the loop is led to from Cmaj7 and sits on its seventh; held, it sits on its fifth.
+    expect(looped[1].detail).toBe('Em7/D: D2 E3 G4 B4')
+    expect(chordNames(sevenths, C_MAJOR, 1)[1].detail).toBe('Em7/B: B1 E3 G4 D5')
   })
 })
 

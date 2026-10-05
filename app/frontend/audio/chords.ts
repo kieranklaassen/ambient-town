@@ -256,9 +256,20 @@ export interface ChordName {
   detail: string
 }
 
-export function chordNames(setup: ChordSetup, lock: ScaleLock): ChordName[] {
+/**
+ * The four chords by name. With `hold` (0 to 3) the loop stays on one chord,
+ * and each place has the notes it sounds with while the loop stays on it: a
+ * chord that is held sits for itself, not led to and from its neighbours.
+ */
+export function chordNames(
+  setup: ChordSetup,
+  lock: ScaleLock,
+  hold: number | null = null,
+): ChordName[] {
   const p = chordParameters(setup, lock)
-  return voiceChords(p).map((notes, step) => {
+  const looped = voiceChords(p)
+  return CHORD_SLOTS.map((step) => {
+    const notes = hold === null ? looped[step] : voiceChords(chordParameters(setup, lock, step))[step]
     const degree = setup.degrees[step]
     const voiced = chordLabel(p, degree, step, notes[0])
     return {
