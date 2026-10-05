@@ -61,7 +61,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, describeVibe, findSound, stillThere, withinLoop } from './shared'
+import { NOTHING_SOUNDS, SOUND_ID, describeVibe, isHeard, paintSound, remoteOf, stillThere, withinLoop } from './shared'
 
 const STROKE_ID = string('A stroke id from list_strokes or add_strokes.')
 
@@ -381,7 +381,7 @@ export const strokeTools: AgentTool[] = [
       const { vary } = host.state()
       const { seed } = host.arrangement.snapshot
       for (const fields of args.strokes) {
-        const sound = findSound(host, fields.soundId)
+        const sound = paintSound(host, fields.soundId)
         const base = createSampleRegion({
           sampleId: sound.id,
           name: sound.name,
@@ -401,8 +401,8 @@ export const strokeTools: AgentTool[] = [
             rowLimit(stroke.rows),
           )
         stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
-        // Each stroke plays a variant of its sound, as one laid by hand does (stroke-variants.ts).
-        const variant = variantToLay([...laidAndOffered(host), ...painted], sound.id, seed, vary)
+        // Each stroke plays a variant of its sound, as one laid by hand does (stroke-variants.ts). On a remote it takes the sound as it is listed: which variant comes next is the main station's to say.
+        const variant = remoteOf(host) ? undefined : variantToLay([...laidAndOffered(host), ...painted], sound.id, seed, vary)
         sounds.set(sound.id, sound)
         painted.push(variant === undefined ? stroke : { ...stroke, variant })
       }
@@ -420,7 +420,7 @@ export const strokeTools: AgentTool[] = [
       return {
         painted: painted.map((stroke) => describe(held.get(stroke.id) ?? stroke)),
         total: host.arrangement.strokes.length,
-        ...(host.engine() ? {} : { note: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
+        ...(isHeard(host) ? {} : { note: NOTHING_SOUNDS }),
       }
     },
   },
@@ -687,7 +687,7 @@ export const strokeTools: AgentTool[] = [
       if (args.soundId === undefined && args.rows === undefined && (args.vary === undefined || Object.keys(args.vary).length === 0)) {
         fail('Give a soundId, rows, vary, or any of them together.')
       }
-      if (args.soundId !== undefined) host.pickBrush(findSound(host, args.soundId))
+      if (args.soundId !== undefined) host.pickBrush(paintSound(host, args.soundId))
       if (args.rows !== undefined) host.setBrushRows(args.rows)
       if (args.vary !== undefined) host.setVary(args.vary)
       await host.settle()

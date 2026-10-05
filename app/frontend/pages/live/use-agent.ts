@@ -354,6 +354,8 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
     const steps = activity.steps ?? []
     const history = pageRef.current?.arrangement.undoSteps
     if (steps.length === 0 || !history) return null
+    // On a remote the steps are the main station's, and its history is not counted here: Undo in the top bar takes its last step back.
+    if (pageRef.current?.station?.snapshot().follows) return null
     const first = history.findIndex((step) => steps.includes(step))
     return first < 0 ? 'undone' : { changes: history.length - first }
   }, [])

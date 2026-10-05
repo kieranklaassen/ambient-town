@@ -8,7 +8,6 @@ import { NOT_COMMANDS, shortcutCommands } from '@/pages/live/palette'
 import { usePaletteCommands, type PaletteActions } from '@/pages/live/use-palette-commands'
 
 import {
-  AHEAD_OF_THEIR_TOOLS,
   TOOL_ROUTES,
   findRoute,
   keymapRoute,
@@ -22,10 +21,9 @@ import {
 import { AGENT_TOOLS } from './tools'
 
 const TOOLS = AGENT_TOOLS.map((tool) => tool.name)
-const AHEAD: readonly string[] = AHEAD_OF_THEIR_TOOLS
 
-/** Every tool the table has to answer for: the agent's own, and the two whose rows are here before they are. */
-const ROUTED = [...TOOLS, ...AHEAD]
+/** Every tool the table has to answer for. */
+const ROUTED = TOOLS
 
 const MAIN = 'Kitchen iPad'
 
@@ -62,14 +60,17 @@ describe('the routes of a station in control mode', () => {
     ).toEqual([])
   })
 
-  it('names no tool that does not exist, but the two that are ahead of their tools', () => {
+  it('names no tool that does not exist', () => {
     const tools = new Set(TOOLS)
     const unknown = Object.keys(TOOL_ROUTES).filter((name) => !tools.has(name))
-    expect(AHEAD).toEqual(['get_stations', 'set_station'])
-    expect(
-      unknown,
-      'A row names a tool that is gone, or a tool on the ahead list is now one of the agent\'s: take it off AHEAD_OF_THEIR_TOOLS',
-    ).toEqual(AHEAD)
+    expect(unknown, `A row of app/frontend/agent/station-routes.ts names a tool that is gone: ${unknown.join(', ')}`).toEqual([])
+  })
+
+  it('reads the stations and switches this one on the station itself', () => {
+    expect(toolRoute('get_stations')).toEqual({ route: 'here' })
+    expect(toolRoute('set_station', { mode: 'alone' })).toEqual({ route: 'here' })
+    // The main station runs neither for another station: a station is switched where its person or its agent is.
+    expect(mainStationCheck('set_station')).toContain('does not run set_station')
   })
 
   it('assumes nothing for a tool with no row', () => {
@@ -411,6 +412,9 @@ describe('a command of Find on a station in control mode', () => {
       ['strip.chain', 'here'],
       ['panel.agent', 'here'],
       ['agent.stop', 'here'],
+      // The station cell's two: a remote leaves with Play here.
+      ['station.control', 'here'],
+      ['station.play', 'here'],
       ['hand.new', 'refuse'],
       ['panel.export', 'refuse'],
       ['panel.upload', 'refuse'],

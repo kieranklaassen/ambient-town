@@ -154,6 +154,24 @@ function resultText(outcome: ToolOutcome): string {
 const notRun = (why: string) => JSON.stringify({ error: `Not run: ${why}` })
 
 /**
+ * Whose piece is on the field, as far as the stations go: this station's
+ * own, or that of the main station it follows in control mode.
+ */
+function fieldOf(host: AgentHost | null): { main: string | null; name: string | null } {
+  const snapshot = host?.station?.snapshot()
+  return snapshot?.follows ? { main: snapshot.main?.id ?? '', name: snapshot.main?.name ?? null } : { main: null, name: null }
+}
+
+/** Why the calls of a message are not run once another piece has taken the field under it. */
+function fieldMoved(now: ReturnType<typeof fieldOf>): string {
+  const how =
+    now.main === null
+      ? 'this station left control mode, and its own piece is back on the field'
+      : `this station entered control mode, and the field now shows the piece of the main station${now.name === null ? '' : `, ${now.name}`}`
+  return `the piece on the field was replaced while this message was written: ${how}. What the message asked for was meant for the piece before, so none of it was run. Read the state again (get_state), then go on from what is there now.`
+}
+
+/**
  * A tool's result, or once the person has pressed Stop and the tool is still
  * at it a moment later, a line that says so. A tool cannot be called off, so
  * it is left to finish by itself and what it brings back is not kept.
@@ -249,6 +267,8 @@ export class AgentChat {
     const tools = windowTools()
     const conversation = this.conversation
     const stopped = () => signal.aborted || conversation !== this.conversation
+    // The piece the model was told of, and after each call the one that call left on the field.
+    let field = fieldOf(this.host())
     for (let step = 0; step < this.maxSteps; step += 1) {
       if (stopped()) return 'stopped'
       this.letGoOfOldExchanges()
@@ -278,6 +298,14 @@ export class AgentChat {
         for (const call of calls) this.history.push({ role: 'tool', tool_call_id: call.id, content })
         return 'cut-short'
       }
+      // The station entered or left control mode while the model wrote: its calls were meant for another piece. Refused once, and the next message is written knowing.
+      const now = fieldOf(this.host())
+      if (now.main !== field.main) {
+        field = now
+        const content = notRun(fieldMoved(now))
+        for (const call of calls) this.history.push({ role: 'tool', tool_call_id: call.id, content })
+        continue
+      }
       // The window shows the tool that runs: for use_tool, the one it names.
       onEvent({ type: 'calls', calls: calls.map((call) => ({ ...call, ...toolOf(call) })) })
       // Every call gets a result, or the next request is one the provider refuses.
@@ -287,6 +315,8 @@ export class AgentChat {
           : await unlessStopped(runWindowCall(this.host(), call).then(resultText), signal, this.stopGraceMs)
         if (conversation !== this.conversation) return 'stopped'
         this.history.push({ role: 'tool', tool_call_id: call.id, content })
+        // A call of its own that switched the station (set_station) is no surprise to the model.
+        field = fieldOf(this.host())
       }
     }
     return signal.aborted ? 'stopped' : 'out-of-steps'

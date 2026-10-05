@@ -616,6 +616,19 @@ describe('useAgent: the agent window', () => {
     expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 
+  it('offers no undo of a call on a station in control mode: the history is the main station\'s', () => {
+    const host = createTestHost()
+    host.arrangement.setDepth(0.5)
+    const undo = vi.spyOn(host.arrangement, 'undo')
+    // A remote: the steps of a call are numbers of the main station's history, and this page's own says nothing of them.
+    host.station = { snapshot: () => ({ follows: true }) } as unknown as AgentHost['station']
+    const page = setup({ page: host })
+    const activity = { id: 1, caller: 'script', tool: 'set_start', title: 'Set the start', arguments: {}, outcome: { ok: true, result: null }, at: 0, steps: [3] } satisfies ToolActivity
+    expect(page.model.undoFor(activity)).toBeNull()
+    act(() => page.model.undo(activity))
+    expect(undo).not.toHaveBeenCalled()
+  })
+
   it('has no undo to offer before the page has handed over its host', () => {
     const page = setup({ page: null })
     const activity = { id: 1, caller: 'script', tool: 'add_strokes', title: 'Paint strokes', arguments: {}, outcome: { ok: true, result: null }, at: 0, steps: [3] } satisfies ToolActivity

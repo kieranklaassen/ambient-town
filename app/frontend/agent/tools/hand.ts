@@ -11,7 +11,7 @@ import { LOOP_LENGTH_SEC } from '@/pages/live/timeline-model'
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, integer, object, round, type AgentTool } from '../tool'
-import { SOUND_ID, findSound } from './shared'
+import { NOTHING_SOUNDS, SOUND_ID, isHeard, paintSound } from './shared'
 import { describeIn } from './strokes'
 
 const SLOT_WORDS = 'drone, pad, texture, oneshot (a single hit) or melodic (a short phrase)'
@@ -116,7 +116,7 @@ export const handTools: AgentTool[] = [
       if (args.slot !== undefined && args.held === undefined && args.soundId === undefined) {
         fail('slot names the slot that held or soundId is about: give one of them, or pick to make a slot the brush. Nothing was changed.')
       }
-      if (args.soundId !== undefined) findSound(host, args.soundId)
+      if (args.soundId !== undefined) paintSound(host, args.soundId)
       // Refused before anything is changed: skip is about Any, as the pick will stand once this call is done.
       if (args.skip && (args.pick ?? (hand.snapshot.pick === 'any' ? 'any' : 'slot')) !== 'any') {
         fail('skip passes over the sound Any has come to: it needs pick "any". Nothing was changed.')
@@ -171,7 +171,7 @@ export const handTools: AgentTool[] = [
         ...(thrown.laid.length === 0
           ? { note: 'Nothing was laid: the field has no room left where the hand\'s sounds fall. Remove some strokes (remove_strokes) or make the piece longer (set_length), and throw again.' }
           : {}),
-        ...(host.engine() ? {} : { audio: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
+        ...(isHeard(host) ? {} : { audio: NOTHING_SOUNDS }),
       }
     },
   },

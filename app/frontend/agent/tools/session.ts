@@ -21,7 +21,7 @@ import { agentGuide } from '../guide'
 import { describeMarkers } from './markers'
 import { describePerformBriefly } from './perform'
 import type { KeySource, ModelFrom } from '../desktop'
-import type { AgentHost } from '../host'
+import type { AgentHost, AgentStationState } from '../host'
 import {
   NO_ARGUMENTS,
   boolean,
@@ -44,6 +44,10 @@ import {
   findPatch,
   findSound,
   listDevices,
+  mainStationNamed,
+  remoteOf,
+  requireAccount,
+  type Remote,
 } from './shared'
 import { describeSoundcloudBriefly, soundcloudHint } from './soundcloud'
 import { realignOf } from './transport'
@@ -202,17 +206,6 @@ export function describeAgentModel(host: AgentHost) {
   return { desktop: true, model: key.model, modelFrom: key.modelFrom, from: MODEL_FROM[key.modelFrom], models: key.models }
 }
 
-const NO_SERVER =
-  'There is no account to save to here: the static build has none, and the desktop app has one only once its server has answered. The session is kept in this browser by itself, save_session_file writes it to a file, and new_session still works.'
-const SIGNED_OUT =
-  'Nobody is signed in, so there is no account to save to. Signing in is the person\'s: ask them to use Sign in at the top right, or under File in the desktop app. The session is kept in this browser meanwhile.'
-
-/** Stops a tool that needs the account where there is none, saying what there is instead. */
-function requireAccount(host: AgentHost): void {
-  if (!host.state().session.available) fail(NO_SERVER)
-  if (host.state().session.account === null) fail(SIGNED_OUT)
-}
-
 /** What the server or the page said went wrong, as a refusal the caller can act on. */
 async function asked<T>(doing: Promise<T> | (() => T)): Promise<T> {
   try {
@@ -268,6 +261,123 @@ function absoluteUrl(url: string): string {
   }
 }
 
+/** The station as get_state and get_stations say it: what set_station sets, what this station is, and where what is done on it is heard. */
+export function describeStation(station: AgentStationState) {
+  return {
+    // What set_station sets: control mode, or playing here.
+    mode: station.role === 'remote' || station.role === 'waiting' ? 'control' : 'alone',
+    role: station.role,
+    name: station.name,
+    mainStation: station.main,
+    // Where what is done on this station is heard; null while nothing sounds it.
+    heardOn: station.heard === 'here' ? 'this station' : station.heard === 'main' ? station.main : null,
+    stationsOpen: station.open,
+    // The stations in control mode on this one.
+    ...(station.remotes.length > 0 ? { remotes: station.remotes } : {}),
+    // Another station plays, and the person has not answered whether this one is to be its remote.
+    ...(station.offered ? { offered: true } : {}),
+  }
+}
+
+/** What a remote's state leaves out, as the hint names it: the main station's own, which it does not send. */
+const NOT_SENT =
+  'transport.positionSec and transport.placedSec, timeline.save, session.saved and the rest of session but its name and unsavedChanges, devices.effects, liveInput, auditioning, export and made'
+
+/** How the main station's audio stands, for a remote whose own there is none of. Nothing while it is live. */
+function mainAudioHint(state: ReturnType<AgentHost['state']>, main: string): string | null {
+  const { status, error } = state.audio
+  if (status === 'live') return null
+  if (status === 'held') {
+    return `The browser of ${main} is holding sound back until someone clicks or presses a key there. Everything works meanwhile, but nothing is heard: ask the person to click once on the main station.`
+  }
+  if (status === 'failed') return `The audio of ${main} did not start${error ? `: ${error}` : ''}. Nothing is heard until Retry is pressed there.`
+  return `The audio of ${main} has not started yet: nothing is heard until it has. It starts by itself there.`
+}
+
+/** What get_state says of the stations: a hint for the situation this station is in, and on a remote for what its state leaves out. */
+function stationHints(host: AgentHost, remote: Remote | null): string[] {
+  const state = host.state()
+  const { station } = state
+  if (!station) return []
+  const main = mainStationNamed(station.role === 'main' ? null : station.main)
+  const lineDown = host.station !== null && host.station.snapshot().line !== 'on'
+  if (remote?.waiting) {
+    return [
+      `This station is in control mode, and ${main} is not there: closed, asleep or off the line. The piece stays as it was and nothing done here is kept until it is back; after thirty seconds another station that plays is followed, if there is one. set_station with mode "alone" plays here again, on this station's own piece.`,
+      `What this state says of the sound, the transport, the history and the session is what the main station last said. Left out, because the main station does not send them: ${NOT_SENT}.`,
+    ]
+  }
+  if (remote) {
+    const audio = mainAudioHint(state, main)
+    return [
+      `This station is in control mode: it is silent and shows the piece of ${main}, where everything is heard. A tool that sounds, moves the transport, steps the history or performs is run there and answers from there; an edit to the piece is made here and handed over; what is worked on the main station alone refuses in a sentence that says so. Nothing is to be started here. set_station with mode "alone" plays here again, on this station's own piece.`,
+      ...(lineDown ? ['This station\'s line is down right now, so nothing reaches the main station: a call there is refused until the line is back, which it tries by itself.'] : []),
+      ...(audio ? [audio] : []),
+      `What this state says of the sound, the transport, the history and the session is the main station's. Left out, because the main station does not send them to a station in control mode: ${NOT_SENT}. set_transport and seek answer with the position; get_mix, get_channel and get_live_input read the main station's own.`,
+    ]
+  }
+  switch (station.role) {
+    case 'remote':
+    case 'waiting':
+      return [
+        `Control mode is chosen, and the piece of ${main} has not arrived yet: until it has, this station still plays its own piece. get_stations says how it stands.`,
+      ]
+    case 'main':
+      if (station.remotes.length === 0) return []
+      return [
+        `This is the main station: ${station.remotes.join(', ')} ${station.remotes.length === 1 ? 'is' : 'are'} in control mode on it, silent, and what is pressed there is heard here. A call an agent makes there is listed here under that station's name.`,
+      ]
+    case 'offered':
+      return [
+        `Another station already plays, ${main}, and this one is offered control mode: a note in the top bar asks the person. The answer is theirs, so set_station gives it only when they say which.`,
+      ]
+    case 'alone':
+      return [`This station plays its own piece beside ${main}. set_station with mode "control" makes it a remote of that one.`]
+    case 'alone-unclaimed':
+      return [
+        'This browser is remembered as a remote, and no station plays for it to follow: it plays its own piece until one does, and then enters control mode by itself if nothing was pressed here meanwhile.',
+      ]
+    case 'signed-out':
+      return [
+        'The account turned this station away as signed out, so it plays on its own and knows no other station. Signing in again is the person\'s.',
+      ]
+    default:
+      return []
+  }
+}
+
+/** The state as a remote says it: without what the main station does not send, and the session as the main station names it. */
+function onRemote<
+  Whole extends {
+    transport: { positionSec: number; placedSec: number }
+    timeline: { save: unknown }
+    session: { account: string | null; unsavedChanges: boolean }
+    devices: { effects: unknown }
+    liveInput: unknown
+    auditioning: unknown
+    export: unknown
+    made: unknown
+  },
+>(whole: Whole, host: AgentHost, remote: Remote) {
+  const { liveInput: _input, auditioning: _auditioning, export: _export, made: _made, ...sent } = whole
+  const { positionSec: _position, placedSec: _placed, ...transport } = whole.transport
+  const { save: _save, ...timeline } = whole.timeline
+  const { effects: _effects, ...devices } = whole.devices
+  return {
+    ...sent,
+    // How long the main station's timeline has run, every pass counted in: its playhead is not sent.
+    transport: { ...transport, elapsedSec: round(host.state().elapsedSec, 2) },
+    timeline,
+    session: {
+      account: whole.session.account,
+      // The session the main station has on its field, by name; null for one never saved.
+      name: remote.status.session.get()?.name ?? null,
+      unsavedChanges: whole.session.unsavedChanges,
+    },
+    devices,
+  }
+}
+
 export function describeState(host: AgentHost) {
   const state = host.state()
   const engine = host.engine()
@@ -275,9 +385,14 @@ export function describeState(host: AgentHost) {
   const instrument = describeDevice(host)(state.instrumentId)
   const made = host.made.snapshot
   const hints: string[] = []
-  if (!state.audio.started) hints.push(AUDIO_OFF)
-  if (state.audio.status === 'held') hints.push(AUDIO_HELD)
-  if (state.audio.error) hints.push(`Audio: ${state.audio.error}`)
+  const remote = remoteOf(host)
+  // On a remote the sound is the main station's: its hints say how that stands, and nothing here is to be started.
+  if (!remote) {
+    if (!state.audio.started) hints.push(AUDIO_OFF)
+    if (state.audio.status === 'held') hints.push(AUDIO_HELD)
+    if (state.audio.error) hints.push(`Audio: ${state.audio.error}`)
+  }
+  hints.push(...stationHints(host, remote))
   if (state.unplayable) hints.push(state.unplayable)
   if (!host.server) {
     hints.push(
@@ -312,8 +427,10 @@ export function describeState(host: AgentHost) {
   }
   const uploading = soundcloudHint(host)
   if (uploading) hints.push(uploading)
-  return {
+  const whole = {
     audio: state.audio.status,
+    // This page among the account's stations; left out where it has none.
+    ...(state.station ? { station: describeStation(state.station) } : {}),
     transport: {
       state: state.transport,
       positionSec: round(state.playheadSec, 2),
@@ -490,6 +607,7 @@ export function describeState(host: AgentHost) {
     server: host.server,
     hints,
   }
+  return remote ? onRemote(whole, host, remote) : whole
 }
 
 const PICK_KEY_FORMS =
@@ -531,7 +649,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -545,7 +663,16 @@ export const sessionTools: AgentTool[] = [
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
-    run: () => ({ guide: agentGuide() }),
+    run: (_args, host) => ({
+      guide: agentGuide(),
+      // The guide is written for a station that plays.
+      ...(remoteOf(host)
+        ? {
+            station:
+              'This station is in control mode: it is silent and shows the piece of the main station. Where the guide says audio starts with the page, that is the main station\'s audio here, and nothing is to be started on this station. get_state says what each tool does from here.',
+          }
+        : {}),
+    }),
   },
   {
     name: 'start_audio',
@@ -554,7 +681,7 @@ export const sessionTools: AgentTool[] = [
       'Audio starts by itself when the page opens; this waits until the engine is there, and tries again if it failed (the "Retry" button). The answer says whether sound is live or held: a browser keeps a page silent until the person has clicked or pressed a key on it, and only they can do that. Everything else works while it is held.',
     area: 'session',
     input: NO_ARGUMENTS,
-    run: async (_args, host) => {
+    run: async (_args, host, context) => {
       if (host.state().audio.status === 'failed') await host.startAudio()
       const deadline = Date.now() + START_AUDIO_TIMEOUT_MS
       while (!host.engine() && host.state().audio.status !== 'failed' && Date.now() < deadline) {
@@ -565,10 +692,16 @@ export const sessionTools: AgentTool[] = [
       const engine = host.engine()
       if (audio.status === 'failed') fail(`Audio did not start: ${audio.error ?? 'no reason was given'}`)
       if (!engine) fail('The audio engine is still starting. Try again in a moment.')
+      // Asked from a station in control mode: the audio there is to start is this one's, and that station has none.
+      const elsewhere =
+        context.caller === 'station'
+          ? `This is the audio of ${mainStationNamed(host.state().station?.name ?? null)}. The station that asked is in control mode: it is silent, with no audio of its own to start, and what is done on it is heard there.`
+          : null
+      const notes = [...(elsewhere ? [elsewhere] : []), ...(audio.status === 'held' ? [AUDIO_HELD] : [])]
       return {
         audio: audio.status,
         sampleRate: engine.context.sampleRate,
-        ...(audio.status === 'held' ? { note: AUDIO_HELD } : {}),
+        ...(notes.length > 0 ? { note: notes.join(' ') } : {}),
       }
     },
   },

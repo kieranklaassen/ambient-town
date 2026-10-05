@@ -71,6 +71,14 @@ describe('searchTools', () => {
     expect(found('paint a stroke')[0]).toBe('add_strokes')
   })
 
+  it('finds the stations by the words a person has for them', () => {
+    expect(found('control mode')[0]).toBe('set_station')
+    expect(found('leave control mode')[0]).toBe('set_station')
+    expect(found('play here')[0]).toBe('set_station')
+    expect(found('main station').slice(0, 2)).toEqual(['get_stations', 'set_station'])
+    expect(found('stations').slice(0, 2)).toEqual(['get_stations', 'set_station'])
+  })
+
   it('puts a tool named whole first', () => {
     expect(found('set_vibe')[0]).toBe('set_vibe')
     expect(found('  Undo ')[0]).toBe('undo')

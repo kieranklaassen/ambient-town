@@ -54,7 +54,7 @@ import { startOf } from '@/pages/live/soundcloud/track-text'
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
-import { AUDIO_HELD, SOUND_ID, findSound } from './shared'
+import { AUDIO_HELD, CUE_WAITS_FOR_AUDIO, MOVES_UNHEARD, MOVES_UNHEARD_THERE, SOUND_ID, findSound, paintSound, remoteOf } from './shared'
 
 /** The longest name a scene or a cue takes: what the deck's own field holds. */
 const NAME_LENGTH = 40
@@ -262,13 +262,25 @@ function describeCue(host: AgentHost, cue: PerformCue, index: number, set: Perfo
   }
 }
 
+/**
+ * Where the performance stands, and the beats until what waits lands. On a
+ * remote they are the main station's, as its status last said them, with the
+ * set of the piece this station follows: nothing is performed here.
+ */
+function standingOf(host: AgentHost) {
+  const own = host.perform.snapshot
+  const said = remoteOf(host)?.status.perform.get()
+  if (!said) return { state: own, clock: host.perform.clock.get() }
+  const { clock, ...there } = said
+  return { state: { ...there, set: own.set }, clock }
+}
+
 /** The set and where the performance stands, as every perform tool hands it over. */
 export function describePerform(host: AgentHost) {
-  const state = host.perform.snapshot
+  const { state, clock } = standingOf(host)
   const page = host.state()
   const { set } = state
   const sounds = pieceSounds(host)
-  const clock = host.perform.clock.get()
   const placed = (id: string | null) => {
     const index = set.scenes.findIndex((scene) => scene.id === id)
     return index === -1 ? null : { number: index + 1, id: set.scenes[index].id, name: set.scenes[index].name }
@@ -283,7 +295,8 @@ export function describePerform(host: AgentHost) {
     notes.push('Follow rules is off, so no scene hands over by its rule: set_perform_options with followRules true lets the set play itself.')
   }
   if (!state.live) {
-    notes.push('The sound is off, so a move stands at once and nothing is heard, and a cue cannot be played: start_audio waits for the sound.')
+    // A remote has no sound of its own to wait for: what is off is the main station's.
+    notes.push(remoteOf(host) ? MOVES_UNHEARD_THERE : MOVES_UNHEARD)
   }
   if (!shown) {
     notes.push(
@@ -340,7 +353,7 @@ export function describePerform(host: AgentHost) {
 
 /** The performance in a line of get_state: how much there is to perform with, and whether anything is. */
 export function describePerformBriefly(host: AgentHost) {
-  const state = host.perform.snapshot
+  const { state } = standingOf(host)
   return {
     scenes: state.set.scenes.length,
     cues: state.set.cues.length,
@@ -576,7 +589,7 @@ export const performTools: AgentTool[] = [
         fail(
           host.perform.snapshot.live
             ? `"${played.name}" was not played: its sound could not be read. get_sound with its soundId says why.`
-            : `The sound is off, so "${played.name}" was not played: a cue needs the audio engine. start_audio waits for it; then call this again.`,
+            : `The sound is off, so "${played.name}" was not played: ${CUE_WAITS_FOR_AUDIO}`,
         )
       }
       const now = host.engine()?.context.currentTime ?? at
@@ -604,7 +617,7 @@ export const performTools: AgentTool[] = [
     ),
     run: async (args: { soundId: number; name?: string }, host) => {
       await host.settle()
-      const sound = findSound(host, args.soundId)
+      const sound = paintSound(host, args.soundId)
       const set = host.arrangement.snapshot.perform
       // A sound's name may be longer than a cue's: its start, with no character cut in two.
       const name = nameFor(args.name ?? startOf(sound.name, NAME_LENGTH), 'cue', set.cues)

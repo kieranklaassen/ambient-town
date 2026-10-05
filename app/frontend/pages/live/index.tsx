@@ -287,6 +287,7 @@ import { useOpeningStart } from './use-opening-start'
 import { useStartPlugins } from './use-start-plugins'
 import { useSavedSessions } from './use-saved-sessions'
 import { desktopLine, pageLine, useStation, useStationSwitches, type LineOpener } from './use-station'
+import { useStationAgent } from './use-station-agent'
 import { SwitchedOffContext, useStationNotes, useSwitchedOff } from './use-station-notes'
 import { createValueStore, useValue } from './value-store'
 import { useLiveShortcuts } from './use-live-shortcuts'
@@ -3703,6 +3704,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     ],
     [factoryItems, madeSamples, samples, localSamples, takes.takes],
   )
+  // The page's station as the agent's tools have it.
+  const stationAgent = useStationAgent(pageStation, { arrangement, factory: factoryItems, library: samples, settle: agent.settle })
   const pageState: AgentPageState = {
     audio: { started, status: audioStatus, error: startError },
     scheme,
@@ -3856,6 +3859,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     agentKey: agentKey.key ? (agentKey.key.status ?? 'looking') : null,
     accountKey: accountKey.key?.status ?? null,
     desktopApp: macApp,
+    station: stationAgent.state,
   }
   const page: AgentHost = {
     server: agentServer !== undefined,
@@ -3870,9 +3874,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     picks: pickPrefs(),
     push: push.connection,
     soundcloud,
+    station: stationAgent.station,
     engine: () => engineRef.current,
-    state: () => pageState,
-    settle: agent.settle,
+    state: () => stationAgent.read(pageState),
+    settle: stationAgent.settle,
     renderContext: () => ({ sampleRate: engineRef.current?.context.sampleRate ?? 48_000 }),
     renderMade: (recipe, source) => {
       const renders = sampleLoading.renders()

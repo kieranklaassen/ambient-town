@@ -12,7 +12,7 @@ import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-mod
 
 import type { AgentHost, SoundEntry } from '../host'
 import { agentName, boolean, choice, fail, integer, list, object, string, type AgentTool } from '../tool'
-import { SOUND_ID, findSound, stillThere } from './shared'
+import { NOTHING_SOUNDS, SOUND_ID, isHeard, paintSound, remoteOf, stillThere } from './shared'
 import {
   STROKE_FIELDS,
   describeIn,
@@ -112,7 +112,7 @@ export const proposalTools: AgentTool[] = [
       const { seed } = host.arrangement.snapshot
       const sounds = new Map<number, SoundEntry>()
       for (const { note, ...fields } of args.strokes) {
-        const sound: SoundEntry = findSound(host, fields.soundId)
+        const sound: SoundEntry = paintSound(host, fields.soundId)
         sounds.set(sound.id, sound)
         const base = createSampleRegion({
           sampleId: sound.id,
@@ -130,7 +130,8 @@ export const proposalTools: AgentTool[] = [
         stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
         // A ghost is the stroke as it would be painted, so it has its variant already (stroke-variants.ts):
         // kept, it plays that one. The other ghosts count, so two of one sound are not offered the same.
-        const variant = variantToLay(taken, sound.id, seed, vary)
+        // On a remote it is the sound as it is listed: which variant comes next is the main station's to say.
+        const variant = remoteOf(host) ? undefined : variantToLay(taken, sound.id, seed, vary)
         proposed.push({ stroke: variant === undefined ? stroke : { ...stroke, variant }, note: (note ?? args.note)?.trim() || null })
       }
       // Rendered before the ghosts are there: one painted over at once is heard on the next pass.
@@ -199,7 +200,7 @@ export const proposalTools: AgentTool[] = [
         }),
         waiting,
         total: host.arrangement.strokes.length,
-        ...(host.engine() ? {} : { note: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
+        ...(isHeard(host) ? {} : { note: NOTHING_SOUNDS }),
       }
     },
   },

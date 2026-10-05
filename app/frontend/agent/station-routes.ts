@@ -286,17 +286,11 @@ const INPUT = {
   set_push: HERE,
 } satisfies Record<string, ToolRow>
 
-// The stations themselves: which stations there are, and this one's switch between control mode and Play here. Their rows are here before the tools are.
+// The stations themselves: which stations there are, and this one's switch between control mode and Play here.
 const STATIONS = {
   get_stations: HERE,
   set_station: HERE,
 } satisfies Record<string, ToolRow>
-
-/**
- * The tools that have a row before they are tools. The test holds this list
- * to exactly those: a name comes off it when its tool is registered.
- */
-export const AHEAD_OF_THEIR_TOOLS = ['get_stations', 'set_station'] as const satisfies readonly (keyof typeof STATIONS)[]
 
 const ROWS = {
   ...SESSION,
@@ -490,6 +484,9 @@ const FIND: Readonly<Record<string, PressRow>> = {
   'hand.new': stands('generate_sound'),
   'strip.mix': stands('set_layout'),
   'strip.chain': stands('set_layout'),
+  // The station cell's own switch: a remote presses Play here to leave, and Control mode there changes nothing.
+  'station.control': stands('set_station'),
+  'station.play': stands('set_station'),
 }
 
 const FIND_OF: ReadonlyMap<string, PressRow> = new Map(Object.entries(FIND))

@@ -19,7 +19,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, findSound, needEngine } from './shared'
+import { SOUND_ID, findSound, isOffered, needEngine } from './shared'
 
 const SOUND_KINDS = ['texture', 'pad', 'drone', 'oneshot', 'melodic', 'beat'] as const
 /** In place of a pack's id: the factory sounds that belong to no pack, as list_patches has it for presets. */
@@ -96,6 +96,8 @@ export const soundTools: AgentTool[] = [
       }
       const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
       const rows = everySound(host)
+        // On a remote, the sounds its main station can play: what this browser alone has is not painted with there.
+        .filter((sound) => isOffered(host, sound.id))
         .filter(inPack)
         .map((sound) => describeSound(host, sound))
         .filter((row) => !args.source || row.source === args.source)

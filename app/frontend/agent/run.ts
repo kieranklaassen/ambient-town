@@ -6,6 +6,12 @@
 // nothing an agent does is silent: every call shows in the agent window.
 // What a person pressed on a remote takes the same path and is not listed:
 // it is no agent's doing.
+//
+// On a station in control mode, a remote, a call does not all run here. The
+// routes table (`station-routes.ts`) is asked first, before anything is asked
+// of an audio engine the remote does not have: the call is refused in a
+// sentence that names the main station, sent there and answered with what the
+// main station answered, or run here against the piece this station follows.
 
 import { validateSchema } from '@kieranklaassen/live-mix'
 
@@ -13,10 +19,11 @@ import { loadPacks } from '@/audio/factory-packs'
 import { loadSoundPacks, soundPacksArrived } from '@/audio/factory-sounds'
 
 import type { AgentHost } from './host'
+import { refusalSentence, toolRoute } from './station-routes'
 import { ToolError, type AgentTool, type ToolCaller, type ToolContext, type ToolOutcome } from './tool'
 import { AGENT_TOOLS, agentTool } from './tools'
 import { searchTools } from './tools/finding'
-import { AUDIO_OFF } from './tools/shared'
+import { AUDIO_OFF, FOR_ANOTHER_STATION, mainStationNamed, remoteOf, type Remote } from './tools/shared'
 
 export type { ToolCaller } from './tool'
 
@@ -34,7 +41,8 @@ export interface ToolActivity {
    * The undo steps the call left in the arrangement's history, as
    * `Arrangement.undoSteps` numbers them: what the agent pane's Undo on this
    * call takes back. Empty or absent for a call that put nothing there
-   * (reading, the instrument, a made sound).
+   * (reading, the instrument, a made sound). On a remote they are the main
+   * station's numbers, for a call it ran, and none for a call run here.
    */
   steps?: readonly number[]
 }
@@ -73,41 +81,174 @@ function noSuchTool(name: string): string {
   return `There is no tool "${name}".${near.length > 0 ? ` Close to that: ${near.join(', ')}.` : ''} find_tools finds one by what it does, and with no arguments lists them all.`
 }
 
+/** What a call came to, and the undo steps it left where they are not the ones this station's own history counts. */
+interface Attempt {
+  outcome: ToolOutcome
+  /** The main station's steps, for a call it ran; none for one a remote ran itself, whose history is not its own. */
+  steps?: readonly number[]
+}
+
+function refused(error: string): Attempt {
+  return { outcome: { ok: false, error } }
+}
+
+/** How long a remote's call that lets go of something waits for a line that is down before it answers that it is kept. */
+const KEPT_WAIT_MS = 3000
+
+/**
+ * Has the main station run a call, and answers with what it answered. The
+ * commands answer by themselves when there is no main station, when a press
+ * finds the line down and when the main station does not take the call up
+ * (`station/commands.ts`). A letting go is kept while the line is down and
+ * sent when it is back, which may be long after: that one is answered here,
+ * and still sent.
+ */
+async function sendToMain(host: AgentHost, remote: Remote, name: string, input: unknown): Promise<Attempt> {
+  const sent = remote.commands.call(name, input, 'agent')
+  if (host.station?.snapshot().line === 'on') {
+    const { steps, ...outcome } = await sent
+    return { outcome, steps: steps ?? [] }
+  }
+  let waited: ReturnType<typeof setTimeout> | undefined
+  const kept = new Promise<null>((resolve) => {
+    waited = setTimeout(() => resolve(null), KEPT_WAIT_MS)
+  })
+  const answered = await Promise.race([sent, kept])
+  clearTimeout(waited)
+  if (answered === null) {
+    return refused(
+      `This station's line to ${mainStationNamed(remote.main)} is down. ${name} lets go of something held there, so it is kept and sent when the line is back: it has not run yet. get_stations says when the line is on.`,
+    )
+  }
+  const { steps, ...outcome } = answered
+  return { outcome, steps: steps ?? [] }
+}
+
+/** Every text in `value` with the sentences of `table` said the other way. */
+function reworded(value: unknown, table: readonly (readonly [string, string])[]): unknown {
+  if (typeof value === 'string') return table.reduce((text, [from, to]) => text.split(from).join(to), value)
+  if (Array.isArray(value)) return value.map((entry) => reworded(entry, table))
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, reworded(entry, table)]))
+  }
+  return value
+}
+
+/** An answer as the station that asked is to read it: the audio it speaks of is the main station's, and not the asker's to start. */
+function forAnotherStation(outcome: ToolOutcome): ToolOutcome {
+  return outcome.ok
+    ? { ok: true, result: reworded(outcome.result, FOR_ANOTHER_STATION) }
+    : { ok: false, error: reworded(outcome.error, FOR_ANOTHER_STATION) as string }
+}
+
+/** A key pressed or let go on another station: it sounds now, with the presets and sounds there are. */
+function isKey(name: string, context: ToolContext): boolean {
+  return context.caller === 'station' && (name === 'note_on' || name === 'note_off')
+}
+
 async function attempt(
   host: AgentHost | null,
   tool: AgentTool | undefined,
   name: string,
   args: unknown,
   context: ToolContext,
-): Promise<ToolOutcome> {
-  if (!tool) return { ok: false, error: noSuchTool(name) }
-  if (!host) return { ok: false, error: 'Ambient Town is still opening. Try again in a moment.' }
+): Promise<Attempt> {
+  if (!tool) return refused(noSuchTool(name))
+  if (!host) return refused('Ambient Town is still opening. Try again in a moment.')
   const input = args ?? {}
+  // Asked before the arguments are: a tool that is the main station's alone says so whatever it was handed.
+  const remote = remoteOf(host)
+  const routed = remote ? toolRoute(name, input) : null
+  if (remote && !routed) {
+    return refused(`${name} has no place on a station in control mode yet, so it was not run. set_station with mode "alone" plays here again, where every tool runs.`)
+  }
+  if (routed?.route === 'refuse') return refused(refusalSentence(routed.reason, remote?.main ?? null))
   const issues = validateSchema(tool.input, input)
   if (issues.length > 0) {
     const detail = issues
       .slice(0, 6)
       .map((issue) => `${issue.path || 'arguments'} ${issue.message}`)
       .join('; ')
-    return { ok: false, error: `Those arguments do not fit ${name}: ${detail}.` }
+    return refused(`Those arguments do not fit ${name}: ${detail}.`)
   }
-  if (tool.needsAudio && !host.engine()) return { ok: false, error: AUDIO_OFF }
+  if (remote && routed?.route === 'main') return sendToMain(host, remote, name, input)
+  // No tool that needs audio runs on a remote: the table sends each one to the main station.
+  if (tool.needsAudio && !host.engine()) return refused(AUDIO_OFF)
   // A call may name a preset or a sound of a pack, and those are fetched after the page is up: they are here before a tool runs. Offline they are not, and the tools go by the factory presets and the factory bank alone.
   // Once the sounds are here only the presets are asked after, as before there were sounds in packs: nothing more is waited for.
-  if (!soundPacksArrived()) {
-    await loadSoundPacks().catch(() => undefined)
-    // The presets are read from their own script, but the sounds reach the tools through the page's lists: it has to render them first.
-    if (soundPacksArrived()) await host.settle()
+  if (!isKey(name, context)) {
+    if (!soundPacksArrived()) {
+      await loadSoundPacks().catch(() => undefined)
+      // The presets are read from their own script, but the sounds reach the tools through the page's lists: it has to render them first.
+      if (soundPacksArrived()) await host.settle()
+    }
+    await loadPacks().catch(() => undefined)
   }
-  await loadPacks().catch(() => undefined)
+  if (remote) return runOnRemote(host, remote, tool, input, context)
   try {
-    return { ok: true, result: plain(await tool.run(input, host, context)) }
+    return { outcome: { ok: true, result: plain(await tool.run(input, host, context)) } }
   } catch (error) {
-    if (error instanceof ToolError) return { ok: false, error: error.message }
-    // Not a refusal but a fault: say what broke, and keep it in the console for whoever debugs it.
-    console.error(`Ambient Town: tool ${name} failed`, error)
-    return { ok: false, error: `${name} failed: ${error instanceof Error ? error.message : String(error)}` }
+    return { outcome: failed(name, error) }
   }
+}
+
+function failed(name: string, error: unknown): ToolOutcome {
+  if (error instanceof ToolError) return { ok: false, error: error.message }
+  // Not a refusal but a fault: say what broke, and keep it in the console for whoever debugs it.
+  console.error(`Ambient Town: tool ${name} failed`, error)
+  return { ok: false, error: `${name} failed: ${error instanceof Error ? error.message : String(error)}` }
+}
+
+/**
+ * Runs a tool on a remote, against the piece it follows. An edit made here is
+ * the main station's to take: the answer waits until it has (`host.settle`),
+ * and says so when it did not, or when there is no main station to take it.
+ * The steps of this station's own history are not reported: the history is
+ * the main station's.
+ */
+async function runOnRemote(
+  host: AgentHost,
+  remote: Remote,
+  tool: AgentTool,
+  input: unknown,
+  context: ToolContext,
+): Promise<Attempt> {
+  const { follower } = remote
+  const refusedBefore = follower.status.refused
+  // The piece changed while the tool ran. A tool that only reads did not change it: the person did, or the main station.
+  let changed = false
+  const stop = host.arrangement.onChange(() => {
+    changed = true
+  })
+  let outcome: ToolOutcome
+  try {
+    outcome = { ok: true, result: plain(await tool.run(input, host, context)) }
+    if (changed) await host.settle()
+  } catch (error) {
+    outcome = failed(tool.name, error)
+  } finally {
+    stop()
+  }
+  if (!changed || tool.readOnly) return { outcome, steps: [] }
+  if (remoteOf(host)?.waiting) {
+    return {
+      outcome: {
+        ok: false,
+        error: `The main station is not there, so what ${tool.name} changed in the piece was not kept: a station in control mode takes no edits while its main station is away. Wait for it to come back, which get_stations says, or call set_station with mode "alone" to work on this station's own piece.`,
+      },
+      steps: [],
+    }
+  }
+  if (follower.status.refused > refusedBefore) {
+    return {
+      outcome: {
+        ok: false,
+        error: `The main station${remote.main === null ? '' : `, ${remote.main},`} did not take an edit made here while ${tool.name} ran, so what it changed may not be in the piece: something else was done there at the same moment, or another piece took the field. Read the state before trying again.`,
+      },
+      steps: [],
+    }
+  }
+  return { outcome, steps: [] }
 }
 
 /**
@@ -127,8 +268,10 @@ async function run<Answer>(
   if (typeof name !== 'string') name = ''
   const tool = agentTool(name)
   const before = new Set(host?.arrangement.undoSteps)
-  const outcome = await attempt(host, tool, name, args, context)
-  const steps = (host?.arrangement.undoSteps ?? []).filter((step) => !before.has(step))
+  const tried = await attempt(host, tool, name, args, context)
+  const outcome = context.caller === 'station' ? forAnotherStation(tried.outcome) : tried.outcome
+  // On a remote the steps are the ones the main station counted; elsewhere the ones this call left in the history here.
+  const steps = tried.steps ?? (host?.arrangement.undoSteps ?? []).filter((step) => !before.has(step))
   if (listed) {
     const { caller, agent } = context
     const activity: ToolActivity = {

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-240 things a person can do: 231 an agent can do too, through 153 tools, and 9 only a person can.
+246 things a person can do: 237 an agent can do too, through 155 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -133,6 +133,62 @@ No model has answered Find but a scripted stand-in
 | The Rails app (`bin/dev`) | Yes, once a key is set | Yes, with `npm run bridge` | Yes |
 | The static build (`npm run standalone`, GitHub Pages) | No: there is no server to reach a model through. The window says so. | Yes, with `npm run bridge` (and `--origin` for a copy not served from this machine) | Yes |
 | The desktop app (`npm run desktop`) | Yes, once the app has a key: it looks for one on the machine | Yes: the app runs the bridge | Yes, plug-in tools included |
+
+## Stations: an agent on a remote
+
+With the account open in more than one place, each open copy is a station.
+One plays and is the main station. A station in control mode, a remote, is
+silent: it shows the main station's piece and sends what is pressed on it
+there. An agent has the stations as two tools and a part of the state:
+
+- `get_stations` lists them and says which is the main station.
+- `set_station` switches this one: `mode: "control"` makes it a remote,
+  `mode: "alone"` plays here again on its own piece, and with no arguments it
+  reports. On a main station that has remotes it refuses until the person has
+  said yes, and is then called again with `confirmed: true`.
+- `get_state` has `station`: the mode, the role, this station's name, the main
+  station's name and where what is done here is heard, with one hint for the
+  situation the station is in.
+
+From a script in a signed-in page:
+
+```js
+await window.ambientLive.call('get_stations')
+await window.ambientLive.call('set_station', { mode: 'control' })
+await window.ambientLive.call('set_station', { mode: 'alone' })
+window.ambientLive.state().station
+```
+
+On a remote every tool does one of three things, and one table says which
+(`agent/station-routes.ts`); `runTool` asks it before anything is asked of an
+audio engine the remote does not have.
+
+| Route | What happens | Which tools |
+|---|---|---|
+| here | Runs on this station, against the piece it follows. An edit is handed to the main station like one made by hand, and the answer waits until the main station has it, three seconds at most | Edits to the piece, reading it, the view, the stations |
+| main | Sent to the main station, run there, and answered with what it answered | What sounds, moves the transport, reads the engine, steps the history or performs |
+| refuse | Not done from a remote: a sentence names the main station and says what to do instead | Sessions, export, uploads, recording, Keep, live input, the mixer, instruments and effects, making sounds, the audio output and plug-ins |
+
+The main station runs for another station only what the table sends to it,
+so a call put on the line by hand for anything else is refused there too. A
+call an agent made on a remote is a step in the main station's agent pane
+under that station's name; what a person pressed on a remote is not listed.
+
+What a remote's `get_state` says of the sound, the transport, the history and
+unsaved changes is the main station's, as its status last said it. What the
+main station does not send is left out, and a hint names it. No tool on a
+remote tells an agent to start audio: there is none there to start.
+
+A remote paints the sounds its main station can play. A sound kept in this
+browser alone (made here, a take, a local file) is refused with a sentence,
+and `list_sounds` leaves it out. A new stroke takes its sound as listed,
+whatever Vary is set to.
+
+The steps of a call are counted in the main station's history, so a step in
+a remote's agent pane has no Undo of its own: Undo in the top bar takes the
+main station's last step back. When the station enters or leaves control
+mode while the model is writing, the calls of that message are not run: they
+were meant for the piece that was on the field, and the model is told so.
 
 ## Setting up the model
 
@@ -305,7 +361,9 @@ A new control needs its tool and its row:
    words they would use. The row is what the agent finds the tool by:
    `agent/tools/finding.test.ts` fails a row whose own words do not find one
    of its tools.
-4. `UPDATE_DOCS=1 npx vitest run app/frontend/agent/coverage.test.ts` rewrites
+4. Add its row to `agent/station-routes.ts`: where it runs on a station in
+   control mode. `agent/station-routes.test.ts` fails a tool without one.
+5. `UPDATE_DOCS=1 npx vitest run app/frontend/agent/coverage.test.ts` rewrites
    the tables below.
 
 That is all. There is no count of tools to stay under and no line to add to
@@ -356,6 +414,12 @@ message.
 | Keep a session that is on a file in the account too, so one press saves both | Desktop app: File, Save to account; Save from then on | `save_session_file` | save_session_file with account. When the account cannot be reached the file is still written, and the account is given the save at the next chance. |
 | See whether the account has a newer save of the session than the one here, from another machine or a browser | By itself when the app starts, at sign-in and when its window comes forward; File, In your account | `sync_session` | At the start a newer save is opened by itself when nothing here would be lost; otherwise it is asked about. |
 | Choose between the session here and a newer save of it in the account | The panel under File (under Save in the Rails app): Open it, Keep mine | `settle_newer_save` | One of the two is lost either way; the agent is told to ask first. |
+| See the stations: every open copy of the app signed in to the account, and which of them is the main station | Top bar, the station cell and its list | `get_stations` | Needs an account and the person signed in. |
+| See which station this one is, whether it is in control mode, and where what is done on it is heard | Top bar, the station cell; on a remote, the mark in the corner of the field | `get_state`, `get_stations` | get_state has it under station, with a hint for the situation the station is in. |
+| Answer the offer a station gets when another one already plays: Control mode, or Play here | Top bar, the note that asks when this station opens beside a main station | `set_station` | The answer is the person's: the agent gives it once they have said which. |
+| Enter control mode: make this station a silent remote of the main station | Top bar, the station cell, Control mode; Find | `set_station` | With mode "control". This station's own piece is put aside. Refused in a sentence when no other station plays; on a main station that has remotes the agent is told to ask first. |
+| Leave control mode and play here again, on this station's own piece | Top bar, the station cell, Play here; Find | `set_station` | With mode "alone". The piece comes back as it was put aside. |
+| Read on a remote what is done on the main station, what is done here, and what is switched off until Play here | A station in control mode: the panes and cells that are switched off, and the line each says when pressed | `get_state` | On a remote every tool is sent to the main station, run on this station against the piece it follows, or refused in a sentence that names the main station. A hint of get_state says so, and its sound, transport, history and unsaved changes are the main station's. |
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Top bar, the CPU cell at its right end (the CPU and RAM cell in the menu on a small screen); a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Find where the Mac app is downloaded | Settings menu, Get the Mac app (in a browser, where the site has one to download) | `get_state` | get_state gives the address under desktopApp when the site has an app to download. The agent tells the person where it is; downloading and installing are the person's. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
@@ -648,6 +712,8 @@ message.
 | `settle_newer_save` | Pick this or the newer save | cannot be undone |
 | `save_session_file` | Save the session to a file |  |
 | `open_session_file` | Open a session file | cannot be undone |
+| `get_stations` | Read the stations | reads only |
+| `set_station` | Control mode or play here |  |
 | `find_tools` | Find a tool | reads only |
 
 ### Transport and history
@@ -844,6 +910,9 @@ message.
   WebMCP, nor from Codex itself. `window.ambientLive` was driven from a
   headless Chromium.
 - The plug-in tools have not been run against a real plug-in host.
+- The tools on a remote have been run between whole stations on a line kept
+  in memory, under a clock the tests move. They have not been run between two
+  browsers by an agent.
 - Nothing was listened to. Made sounds are checked by measurement.
 - The agent pane follows the design canvas (board Y). The sketch has Undo on
   every step and "Step 5 of about 7"; the pane has Undo only where the

@@ -40,6 +40,7 @@ import type { ExportNote, ExportSummary } from '@/pages/live/export-file'
 import type { ExportSettings } from '@/pages/live/export-settings'
 import type { Hand } from '@/pages/live/focus-hand'
 import type { MoveOptions, PerformRig } from '@/pages/live/perform'
+import type { RemotePaint } from '@/pages/live/remote-sounds'
 import type { FocusBar } from '@/pages/live/perform-strip'
 import type { LayerFadeDb } from '@/pages/live/layer-fade'
 import type { TakeLatency } from '@/pages/live/live-input-settings'
@@ -69,6 +70,9 @@ import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
 import type { RecordingState } from '@/pages/live/use-live-recording'
+import type { ChooseResult, StationRole } from '@/station/roster'
+import type { StationSnapshot } from '@/station/station'
+import type { StationChoice } from '@/station/station-storage'
 
 import type { BridgeState } from './bridge'
 
@@ -108,6 +112,29 @@ export const ABSENT_LINK: AgentLinkState = {
   startStopSync: false,
   audio: 'off',
   audioError: null,
+}
+
+/**
+ * This page among the stations of the account, the open copies of the app
+ * signed in to it, as the page last drew it. One of them plays and is the
+ * main station; a station in control mode, a remote, is silent, shows the
+ * main station's piece and sends what is pressed on it there.
+ */
+export interface AgentStationState {
+  /** What this station is among them (`station/roster.ts`). */
+  role: StationRole
+  /** This station's name, as the stations list it ("iPhone"). */
+  name: string
+  /** The main station's name: the one a remote follows, and for a station that plays the one that has played longest, which may be itself. Null while none plays. */
+  main: string | null
+  /** Where what is done on this station is heard: here, on the main station, or nowhere while a remote's main station is gone. */
+  heard: 'here' | 'main' | 'nowhere'
+  /** How many stations are open, this one counted. */
+  open: number
+  /** Another station plays, and whether this one is to be its remote has not been answered: the offer stands. */
+  offered: boolean
+  /** The names of the stations in control mode on this one. */
+  remotes: readonly string[]
 }
 
 export interface AgentPageState {
@@ -380,6 +407,23 @@ export interface AgentPageState {
    * static build, and in the desktop app, which is that app already.
    */
   desktopApp: { url: string } | null
+  /** This page among the account's stations. Null where it has no station: the static build, with nobody signed in, and until its line has been asked for. */
+  station: AgentStationState | null
+}
+
+/**
+ * The page's station as the tools reach it (`station/station.ts`): the
+ * stations as they stand, the switch between control mode and playing here,
+ * and on a remote what it has of its main station (`snapshot().remote`: the
+ * calls it sends there, the status it is told, the follower of the piece).
+ */
+export interface AgentStation {
+  /** The stations as this one has them now, read off the station itself and not off the last render: a tool that switches waits on it. */
+  snapshot(): StationSnapshot
+  /** Control mode or Play here, as the switch in the station cell does it: the browser keeps the answer. */
+  choose(choice: StationChoice): ChooseResult
+  /** Whether a remote may paint with a sound: one the piece has or the main station can play (`pages/live/remote-sounds.ts`). */
+  mayPaint(soundId: number): RemotePaint
 }
 
 /**
@@ -426,10 +470,12 @@ export interface AgentHost {
   push: PushControl
   /** The Upload panel's state. It is the page's as last rendered, so a tool reads it again after `settle()`. */
   readonly soundcloud: AgentSoundcloud
+  /** The page's station among the account's; null where it has none (`AgentPageState.station`). */
+  readonly station: AgentStation | null
   /** Null until audio has started. */
   engine(): LiveEngine | null
   state(): AgentPageState
-  /** Resolves once the page shows what was just changed. */
+  /** Resolves once the page shows what was just changed. On a remote it also waits, for up to three seconds, until the main station has answered the edits made here. */
   settle(): Promise<void>
   /** How to render a preview or a made sound here: at the engine's rate once there is one. */
   renderContext(): FactoryRenderContext
