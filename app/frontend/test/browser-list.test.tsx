@@ -136,7 +136,7 @@ describe('the head of a group, which stays at the top of its list', () => {
 
 describe('the page keys of a list that has the keys', () => {
   /** A bare list of `count` rows on the shared keys; a move picks the row, as the lists do. */
-  function Rows({ count, moves }: { count: number; moves: string[] }) {
+  function Rows({ count, moves, near }: { count: number; moves: string[]; near?: (string | null)[] }) {
     const container = useRef<HTMLDivElement>(null)
     const [current, setCurrent] = useState<string | null>(null)
     const rows = Array.from({ length: count }, (_, at) => `row-${at}`)
@@ -149,6 +149,7 @@ describe('the page keys of a list that has the keys', () => {
         moves.push(row)
         setCurrent(row)
       },
+      onNearEnd: near && (() => near.push(current)),
       onToggle: () => {},
     })
     return (
@@ -161,7 +162,7 @@ describe('the page keys of a list that has the keys', () => {
   }
 
   /** Draws the list, with the page listening behind it and each row brought into view noted. */
-  function rowsOf(count: number) {
+  function rowsOf(count: number, near?: (string | null)[]) {
     const moves: string[] = []
     const shown: (string | undefined)[] = []
     const page = vi.fn()
@@ -170,7 +171,7 @@ describe('the page keys of a list that has the keys', () => {
       shown.push(this.dataset.rowKey)
     }
     window.addEventListener('keydown', page)
-    render(<Rows count={count} moves={moves} />)
+    render(<Rows count={count} moves={moves} near={near} />)
     const list = screen.getByTestId('rows')
     return {
       list,
@@ -186,6 +187,41 @@ describe('the page keys of a list that has the keys', () => {
       },
     }
   }
+
+  it('says when a step down or a page down comes within a page of the last row, and at no other key', () => {
+    // Each entry is the row the pick was on when the key said so.
+    const near: (string | null)[] = []
+    const { press, at, restore } = rowsOf(25, near)
+    try {
+      // Fifteen rows in, the last is still more than a page off.
+      for (let step = 0; step < 15; step++) press('ArrowDown')
+      expect(at()).toBe('row-14')
+      expect(near).toEqual([])
+      // The step onto the tenth row from the end says so, and each one after it.
+      press('ArrowDown')
+      expect(at()).toBe('row-15')
+      expect(near).toEqual(['row-14'])
+      press('ArrowUp')
+      press('PageUp')
+      press('Home')
+      expect(near).toEqual(['row-14'])
+      // A page down that lands within a page of the last row says so too.
+      press('PageDown')
+      expect(at()).toBe('row-10')
+      expect(near).toEqual(['row-14'])
+      press('PageDown')
+      expect(at()).toBe('row-20')
+      expect(near).toEqual(['row-14', 'row-10'])
+      // End has the rest drawn by its own means, and on the last row Down still asks: more may be waiting under it.
+      press('End')
+      expect(near).toEqual(['row-14', 'row-10'])
+      press('ArrowDown')
+      expect(at()).toBe('row-24')
+      expect(near).toEqual(['row-14', 'row-10', 'row-24'])
+    } finally {
+      restore()
+    }
+  })
 
   it('moves the pick a page of rows, to the first row and to the last, each picked as Down picks and brought into view', () => {
     const { moves, shown, page, press, at, restore } = rowsOf(35)

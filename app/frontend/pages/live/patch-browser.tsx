@@ -706,6 +706,10 @@ export default function PatchBrowser<T extends Patch>({
       const all = flat ? shown : sections.flatMap((section) => (section.open ? section.standing : []))
       return all[all.length - 1]
     },
+    // The walk never waits on the view to draw what comes next: near the last drawn row a whole lot more is drawn.
+    onNearEnd: () => {
+      if (waiting > 0) drawMore(ROWS_AT_A_TIME)
+    },
     onToggle: (entry) => {
       if (!enabled) return
       // Whatever sounds is stopped, the picked row or one started from its play cell; in silence the picked row plays.

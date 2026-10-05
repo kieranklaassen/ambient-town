@@ -617,6 +617,14 @@ interface ListKeysInput<T> {
    * and gives the last row there is. Left out, End lands on the last of `rows`.
    */
   onEnd?: () => T | undefined
+  /**
+   * In a list that draws its rows a part at a time: a step down or a page
+   * down came within a page of the last row that is drawn. The view nearing
+   * that row draws more by itself, but only once the browser has a moment
+   * between two keys to say so; with a key held on a machine that has none,
+   * the walk would stand still on the last drawn row. Left out, nothing is asked.
+   */
+  onNearEnd?: () => void
   /** Space: stop what sounds, or start the row's preview. No row when the list is empty: there is still something to stop. */
   onToggle: (row: T | undefined) => void
   /**
@@ -650,7 +658,7 @@ const ROWS_A_PAGE = 10
  * the footer). The keys it takes stop here: Space elsewhere is the
  * transport's, the arrows nudge a stroke, and Home is the playhead's.
  */
-export function useListKeys<T>({ container, rows, keyOf, current, onMove, onEnd, onToggle, onEnter, onSide }: ListKeysInput<T>) {
+export function useListKeys<T>({ container, rows, keyOf, current, onMove, onEnd, onNearEnd, onToggle, onEnter, onSide }: ListKeysInput<T>) {
   const rowElement = (key: string) =>
     [...(container.current?.querySelectorAll<HTMLElement>('[data-row-key]') ?? [])].find((element) => element.dataset.rowKey === key)
   // Only a move by key brings the row into view: a click is already on it.
@@ -688,6 +696,7 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onEnd,
       const down = event.key === 'ArrowDown'
       // An empty list still has the keys: nothing moves, and no stroke is nudged behind it.
       const next = at < 0 ? (down ? 0 : rows.length - 1) : at + (down ? 1 : -1)
+      if (down && next >= rows.length - ROWS_A_PAGE) onNearEnd?.()
       if (next < 0 || next >= rows.length) return
       moved.current = true
       onMove(rows[next])
@@ -705,6 +714,7 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onEnd,
             : at < 0
               ? (down ? 0 : rows.length - 1)
               : Math.min(Math.max(at + (down ? rowsAPage() : -rowsAPage()), 0), rows.length - 1)
+      if (down && to >= rows.length - ROWS_A_PAGE) onNearEnd?.()
       const row = last ?? rows[to]
       // On that row already, at the top or the end: nothing is picked again.
       if (keyOf(row) === current) return

@@ -3156,7 +3156,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // Why the last Return in the browser laid nothing: said under the list until the field or the brush changes.
   const [layNote, setLayNote] = useState<string | null>(null)
-  useEffect(() => setLayNote(null), [regions, brushSample?.id, brushRows])
+  // Taken back as the page is drawn, not in an effect after it: the brush changes with every key held in the
+  // Samples list, and a state set after each of those keeps one more drawing waiting behind every key.
+  const layNoteUnder = [regions, brushSample?.id, brushRows] as const
+  const [layNoteWas, setLayNoteWas] = useState(layNoteUnder)
+  if (layNoteWas.some((was, at) => was !== layNoteUnder[at])) {
+    setLayNoteWas(layNoteUnder)
+    setLayNote(null)
+  }
 
   /**
    * Return on a row of the browser: its sound as one stroke across the whole
