@@ -770,6 +770,20 @@ describe('Plug-ins in the desktop app', () => {
     expect(screen.getByTestId('plugin-host-status').textContent).toBe('Scanning aufx,Fake,Verb')
   })
 
+  // No folder was looked in when the host never started, or stopped: the
+  // list said none was found in them all the same.
+  it('does not say the folders had no plug-ins when the host is not running', () => {
+    const problem = 'The plug-in host did not start: it was not built.'
+    const { rerender } = render(
+      <Strip plugins={hostProps({ status: 'failed', info: null, plugins: [], error: problem }).plugins} />,
+    )
+    openChain('plugins')
+    expect(screen.getByTestId('plugin-list').textContent).not.toContain('No plug-ins found')
+    expect(screen.getByTestId('plugin-list').textContent).toContain('the plug-in host is not running')
+    rerender(<Strip plugins={hostProps({ status: 'lost', plugins: [] }).plugins} />)
+    expect(screen.getByTestId('plugin-list').textContent).not.toContain('No plug-ins found')
+  })
+
   it('offers a plug-in instrument in the list and a plug-in effect in every picker, once there is audio', async () => {
     const { ctx, live } = await buildEngine()
     registerFake(live, ctx, `native:${FAKE_SYNTH.id}`, 'Fake Synth', 'instrument')

@@ -377,9 +377,12 @@ export default function PluginsPanel({
                   : 'Nothing is listed because the plug-in host is not running.',
             )}
           >
+            {/* A host that never started, or has stopped, looked in no folder. */}
             {busy
               ? 'Looking through the plug-in folders.'
-              : 'No plug-ins found in the standard VST3 and Audio Unit folders.'}
+              : usable
+                ? 'No plug-ins found in the standard VST3 and Audio Unit folders.'
+                : 'Nothing is listed: the plug-in host is not running.'}
           </p>
         ) : (
           <ul className="h-full overflow-y-auto bg-al-sunken" aria-label="Plug-ins">
