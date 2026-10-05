@@ -621,7 +621,7 @@ const OFF_LINES: Readonly<Record<SwitchedOff, (main: string | null) => string>> 
 
 const OFF_INFO: Readonly<Record<SwitchedOff, (main: string | null) => string>> = {
   session: (main) =>
-    `This station is in control mode and shows the piece of ${mainInFull(main)}. Sessions are opened, saved and started new there, and the saves of this station are left alone meanwhile. ${WAY_BACK} brings this station's own session back.`,
+    `This station is in control mode and shows the piece of ${mainInFull(main)}. Sessions are opened, saved, shared and started new there, and the saves of this station are left alone meanwhile. ${WAY_BACK} brings this station's own session back.`,
   export: (main) =>
     `The piece sounds on ${mainInFull(main)}, so it is exported there. ${WAY_BACK} lets this station export its own piece.`,
   upload: (main) =>

@@ -63,7 +63,9 @@ describe('the parity matrix', () => {
     // credential, as a login is: the API key the person gives the desktop app for its agent window.
     // The tenth is a file picker again, the system's own: the folder the desktop app keeps watching
     // is picked in its folder panel, so that no agent points the app at a place on the person's disk.
-    expect(personOnly).toBeLessThanOrEqual(10)
+    // The eleventh is a login once more: accepting an invitation sets the name and the password of
+    // a new account, on a page of its own that nobody is signed in on yet.
+    expect(personOnly).toBeLessThanOrEqual(11)
   })
 
   // `UPDATE_DOCS=1 npx vitest run app/frontend/agent/coverage.test.ts` rewrites the document's tables.

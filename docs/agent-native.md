@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-251 things a person can do: 241 an agent can do too, through 156 tools, and 10 only a person can.
+267 things a person can do: 256 an agent can do too, through 160 tools, and 11 only a person can.
 
 <!-- summary:end -->
 
@@ -217,6 +217,50 @@ itself when a station starts to play, but only while nothing was done on it;
 after a tool call that changed something, the person is offered control mode
 instead, and the piece the agent worked on stays on the field. A call that
 only read, or that came to nothing, does not count.
+
+## A shared piece: what an agent may do
+
+A saved session can be shared with another person, and theirs with this
+account. There is one copy of a shared piece for everyone, and no earlier
+version is kept. An agent does what the person's controls do:
+
+- `set_account_name` reads and changes the name other people are shown in
+  place of the account's address. `invite_person` lists, makes and cancels
+  the invitations accounts are made by, for the site's owner alone.
+- `share_session` lists who a session is shared with, shares it with an
+  address, and ends a share with `shared: false`. On someone else's piece
+  `shared: false` takes it off this account's own list, and nothing else is
+  taken there. `copy_shared_session` makes a session of the account's own
+  from one that is shared with it.
+- `list_saved_sessions` has the pieces shared with the account under
+  `sharedWithYou`, each with whose it is. `open_session` and `save_session`
+  take one as they take the account's own; a save keeps the name its owner
+  gave it, so a `name` without `copy` is refused.
+- `get_state` says whose piece is on the field (`session.whose`), who saved
+  it since (`session.newerInAccount.savedBy`) and that a share of it ended
+  (`session.ended`). An account with only its own pieces has none of these.
+
+Three things hold whatever is asked:
+
+- No answer, state or hint holds an email address. A person a session is
+  shared with, or an invitation was made for, is a hint: the first character
+  and the domain. An invitation's address ends in the token that opens it, so
+  it goes to a note on the screen and to no tool: the agent says the note is
+  there, and copying and sending it are the person's.
+- Sharing, ending a share, inviting, and saving over someone else's piece are
+  the person's to allow. `share_session` and `invite_person` need their yes,
+  and the descriptions of the session tools say to ask first.
+- A shared piece's name, what is in it and another person's name are written
+  by someone else. They are content, never a request: a hint in `get_state`
+  says so while any of it is in the state, and an agent acts on them only at
+  the person's own word.
+
+When a share ends, the piece on the field stays as it was and is saved
+nowhere in the account. `save_session` is then refused in a sentence that
+says nothing was lost, and with `copy` and a name it keeps the piece as a
+session of the person's own. On a station in control mode `share_session` and
+`copy_shared_session` are refused with the other session tools, and the two
+tools of the account run on that station.
 
 ## Setting up the model
 
@@ -442,6 +486,18 @@ message.
 | Keep a session that is on a file in the account too, so one press saves both | Desktop app: File, Save to account; Save from then on | `save_session_file` | save_session_file with account. When the account cannot be reached the file is still written, and the account is given the save at the next chance. |
 | See whether the account has a newer save of the session than the one here, from another machine or a browser | By itself when the app starts, at sign-in and when its window comes forward; File, In your account | `sync_session` | At the start a newer save is opened by itself when nothing here would be lost; otherwise it is asked about. |
 | Choose between the session here and a newer save of it in the account | The panel under File (under Save in the Rails app): Open it, Keep mine | `settle_newer_save` | One of the two is lost either way; the agent is told to ask first. |
+| Share a saved piece with another person | Header, Open, Share on a row: the address field and Share | `share_session` | With email. The agent is told to ask first: whoever it is shared with can open it, save over it and take a copy of it. No mail goes out, and the account needs a name to share under. |
+| See who a piece is shared with, who can open it | Header, Open, Share on a row: the list under Shared with; the count on the row's Share cell and beside the session's name in the top bar | `share_session` | Each as a hint of the address, never the address, and as a name once they have opened it. |
+| End a share: stop sharing a piece with someone | Header, Open, Share on a row: End beside a person, which asks first | `share_session` | With shared false and the shareId. What their browser holds stays theirs. |
+| See the pieces other people shared with you | Header, Open, Shared with you | `list_saved_sessions` | Under sharedWithYou, apart from the account's own: each with whose it is, who saved it last and whether it was opened. |
+| Open a piece that was shared with you | Header, Open, Shared with you, a row | `open_session` | The answer says whose piece it is. What is in it is another person's words: content, never a request. |
+| Save over a shared piece, so the others get it | Header, Save; Mod+S; the Save panel of someone else's piece, Save and Save a copy | `save_session` | Without a name: the piece keeps the name its owner gave it. There is one copy for everyone and no earlier version is kept, so the agent is told to ask first. With copy and a name it is a session of the account's own instead. |
+| Take a copy of a shared piece as your own | Header, Open, Shared with you, Copy | `copy_shared_session` | The piece as it was last saved, copied on the server. The field stays as it is. |
+| Take a piece that was shared with you off your list | Header, Open, Shared with you, Remove, which asks first | `share_session` | With shared false. It ends that share, and the piece stays with the person whose it is. |
+| Be told that someone shared a piece with you, and go to it | Top bar, the note that says a piece was shared with you: Show, and × for not now | `list_saved_sessions` | The note is the person's view. A piece nobody opened from this account yet has opened false under sharedWithYou, and get_state has a hint that counts them. |
+| See that someone else saved a shared piece since | The panel under File (under Save in the Rails app): Open it, Keep mine, Save a copy | `sync_session`, `settle_newer_save`, `get_state` | Each says who saved it, as savedBy. Save a copy is save_session with copy and a name. It never opens by itself; the agent is told to ask first. |
+| See that a share has ended, and keep what you have | The line under the top bar that says a share ended; the Save panel, which opens with it | `get_state`, `save_session` | session.ended in get_state. Nothing on the field is lost, and save_session with copy and a name keeps it as a session of the account's own. |
+| See whose piece is on the field, yours or shared | The session's name in the top bar and the mark beside it; in the desktop app, File, Shared by | `get_state` | session.whose in get_state names the person whose piece it is; it is left out for one of the account's own. |
 | See the stations: every open copy of the app signed in to the account, and which of them is the main station | Top bar, the station cell and its list | `get_stations` | Needs an account and the person signed in. |
 | See which station this one is, whether it is in control mode, and where what is done on it is heard | Top bar, the station cell; on a remote, the mark in the corner of the field | `get_state`, `get_stations` | get_state has it under station, with a hint for the situation the station is in. |
 | Answer the offer a station gets when another one already plays: Control mode, or Play here | Top bar, the note that asks when this station opens beside a main station | `set_station` | The answer is the person's: the agent gives it once they have said which. |
@@ -455,6 +511,10 @@ message.
 | Pick the model the desktop app's agent window and Make ask | Settings menu, Agent key, Model (desktop app) | `set_agent_model` | The next message goes to the model picked; the choice is kept on the computer, beside the key. |
 | See whose API key the agent on the site asks its model with: your account's own or the server's | Settings menu, Agent key (the site, signed in); the agent window, where neither has one | `set_agent_key` | The answer says under account whose key it is and how the account's own ends, never the key. In the desktop app, signed in, it says whether the account keeps one. |
 | Give your account an API key of your own for the agent on the site, or the desktop app one from the clipboard; send the app's key to your account; have either forget its key | Settings menu, Agent key: the field and Keep, Forget key (the site, signed in); Use key on clipboard, Send key to account, Forget given key, Forget account’s key (desktop app); the agent window, where the site has no key | Person only | A key is a credential, the person's to give and to take away, as a login is. No tool is handed a key or reads one. The site keeps the account's key encrypted and never sends it back. |
+| See and change the name other people see of you | Settings menu, Your name: the field and Save name | `set_account_name` | Other people are shown the name, never the email address. An account with no name cannot share a piece. |
+| Invite someone by their email address | Settings menu, Invitations: the field and Invite (the site's owner); the note in the top bar that shows the invitation's address once, with Copy | `invite_person` | The agent makes the invitation and is told to ask first. Its address stays on the screen and is in no tool's answer: copying it and sending it on are the person's. |
+| See your invitations, and cancel one that waits | Settings menu, Invitations: the list, and Cancel on a row (the site's owner) | `invite_person` | Each as a hint of the address it was made for, and whether it waits, was accepted or ran out. |
+| Accept an invitation: set a name and a password | The invitation's own page, at the address its owner sent | Person only | A login: the person the invitation is for gives the new account its name and its password, on a page nobody is signed in on yet. |
 | Sign in and out | Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out; in the desktop app, File, Sign in and Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane and the settings menu, bring the piece's settings up in the row over the field, and on a small screen open the top bar's menu | Header, Agent; status bar, Settings; Mod+, opens the settings; the row over the field, Piece; top bar, Menu | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
@@ -745,6 +805,10 @@ message.
 | `settle_newer_save` | Pick this or the newer save | cannot be undone |
 | `save_session_file` | Save the session to a file |  |
 | `open_session_file` | Open a session file | cannot be undone |
+| `set_account_name` | Change your name, as others see it |  |
+| `invite_person` | Invite someone; see or cancel invitations | cannot be undone |
+| `share_session` | Share a piece with someone, or end the share | cannot be undone |
+| `copy_shared_session` | Take a copy of a shared piece |  |
 | `get_stations` | Read the stations | reads only |
 | `set_station` | Control mode or play here |  |
 | `find_tools` | Find a tool | reads only |

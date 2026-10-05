@@ -104,6 +104,12 @@ const SESSION = {
   settle_newer_save: refuse('session'),
   save_session_file: refuse('session'),
   open_session_file: refuse('session'),
+  // The account's name and the site's invitations are the account's, whichever station asks.
+  set_account_name: HERE,
+  invite_person: HERE,
+  // Who a saved session is shared with, and a copy of one, go with the rest of the saved sessions.
+  share_session: refuse('session'),
+  copy_shared_session: refuse('session'),
   find_tools: HERE,
 } satisfies Record<string, ToolRow>
 
@@ -342,7 +348,7 @@ export function mainStationNamed(main: string | null): string {
 
 const SENTENCES: Readonly<Record<RefusalReason, (main: string | null) => string>> = {
   session: (main) =>
-    `Sessions are opened, saved and started new on ${mainStationNamed(main)}. This station is in control mode and follows the piece there. Press Play here to work with sessions on this device.`,
+    `Sessions are opened, saved, shared and started new on ${mainStationNamed(main)}. This station is in control mode and follows the piece there. Press Play here to work with sessions on this device.`,
   export: (main) => `Audio is exported on ${mainStationNamed(main)}, where the piece sounds. Press Play here to export on this device.`,
   upload: (main) =>
     `A track is exported and uploaded on ${mainStationNamed(main)}, where the piece sounds. Press Play here to upload from this device.`,

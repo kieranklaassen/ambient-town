@@ -53,8 +53,10 @@ import type { Sketches } from '@/pages/live/sketches'
 import type { SampleRegion } from '@/pages/live/timeline-model'
 import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
-import type { SavedSummary, SessionLink } from '@/pages/live/saved-sessions'
+import type { PieceCopy, PieceShare, SavedSummary, SessionLink, SharedSummary } from '@/pages/live/saved-sessions'
 import type { RecentFile } from '@/pages/live/session-files'
+import type { AccountName } from '@/pages/live/use-account-name'
+import type { Invitations } from '@/pages/live/use-invitations'
 import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
 import type { DisplaySize } from '@/pages/live/display-size'
@@ -215,6 +217,8 @@ export interface AgentPageState {
     available: boolean
     /** The email signed in with, or null. */
     account: string | null
+    /** The name other people are shown the account under, in place of its address; null for an account that has given none, and while nobody is signed in. */
+    accountName: string | null
     /** Where the session on the field is saved, in the account, a file or both, and whether it has changed since; null for one never saved. */
     current: SessionLink | null
     /** Something on the field would be lost by opening another session or starting a new one. */
@@ -225,6 +229,12 @@ export interface AgentPageState {
     note: string | null
     /** The account's saved sessions as the page last read them, latest first. */
     saved: readonly SavedSummary[]
+    /** The pieces other people share with the account as the page last read them, latest first; null where the server shares none, while signed out and until it has listed them. */
+    shared: readonly SharedSummary[] | null
+    /** The name of the person whose piece is on the field, where it is someone else's; null for one of the account's own and for one saved nowhere. */
+    whose: string | null
+    /** The piece on the field was someone else's and is no longer shared with the account: whose it was and what it was called. Null once it is saved, or another piece has the field. */
+    ended: { by: string; name: string } | null
     /** A session can be saved to a file and opened from one; `keepsPaths` in the desktop app, where a session stays on its file. Null where it cannot. */
     files: { keepsPaths: boolean } | null
     /** The session files saved or opened lately in the desktop app, latest first. */
@@ -492,6 +502,14 @@ export interface AgentHost {
   readonly soundcloud: AgentSoundcloud
   /** The page's station among the account's; null where it has none (`AgentPageState.station`). */
   readonly station: AgentStation | null
+  /** Gives the account a name, as Your name in Settings does: resolves null once the server has kept it, or with why it did not. Null where there is no account to name. */
+  readonly accountName: Pick<AccountName, 'save'> | null
+  /**
+   * The site's invitations, as its owner has them under Invitations in
+   * Settings; null for every other account. The address of one that was made
+   * ends in the token that opens it and is the page's to show: it is not here.
+   */
+  readonly invitations: Pick<Invitations, 'look' | 'make' | 'cancel' | 'note'> | null
   /** Null until audio has started. */
   engine(): LiveEngine | null
   state(): AgentPageState
@@ -566,11 +584,11 @@ export interface AgentHost {
   saveNow(): void
   /** An empty session in place of the one on the field: what New does once the person has said yes. Throws when it cannot right now. */
   newSession(): void
-  /** Reads the account's saved sessions again; rejects when nobody is signed in or there is no server. */
+  /** Reads the account's saved sessions again, and with them the pieces that are shared with it (`session.shared`); answers its own. Rejects when nobody is signed in or there is no server. */
   listSessions(): Promise<readonly SavedSummary[]>
   /** Saves the session to the account: over the one on the field, or as a new one (no name yet, or `copy`). */
   saveSession(name?: string, copy?: boolean): Promise<SavedSummary>
-  /** Puts a saved session on the field in place of what is there. */
+  /** Puts a saved session on the field in place of what is there: one of the account's own, or one that is shared with it. */
   openSession(id: number): Promise<OpenedSession>
   deleteSession(id: number): Promise<void>
   /**
@@ -583,6 +601,16 @@ export interface AgentHost {
   syncSession(): Promise<'pulled' | 'pushed' | 'newer' | null>
   /** Answers `session.newer`: `theirs` opens the account's copy in place of this one, `mine` saves this one over it. */
   settleNewerSave(keep: 'theirs' | 'mine'): Promise<void>
+  /** Who a session of the account's own is shared with, the first share first. */
+  sessionShares(id: number): Promise<PieceShare[]>
+  /** Shares a session of the account's own with an address. Answers with what the server says of it, which is the same whoever has the address. */
+  shareSession(id: number, email: string): Promise<string>
+  /** Ends one share of a session of the account's own. */
+  endShare(id: number, share: number): Promise<void>
+  /** Takes a piece that is shared with the account off its list, which ends that share. Where it is the one on the field, the field stays as it is. */
+  leaveSharedSession(id: number): Promise<void>
+  /** Copies a piece that is shared with the account as a session of its own, as it was last saved. The field stays as it is. */
+  copySharedSession(id: number): Promise<PieceCopy>
   /** Opens a session from the file at `path` (one saved or opened here before) or from one the person picks; null when they cancel. */
   openSessionFile(path?: string): Promise<SessionFile | null>
 

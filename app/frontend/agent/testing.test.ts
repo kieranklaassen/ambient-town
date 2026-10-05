@@ -59,14 +59,16 @@ describe('the second person of the tests\' account', () => {
     const [share] = await robin.shares(piece.id)
     await robin.endShare(piece.id, share.id)
 
+    // The save comes first: the page lets go of the piece at the first refusal, and has none to save over after it.
     for (const ended of [
-      await refused(host.openSession(piece.id)),
       await refused(host.saveSession()),
+      await refused(host.openSession(piece.id)),
       await refused(host.account.as('me').copy(piece.id)),
     ]) {
       expect(ended).toBeInstanceOf(ShareEnded)
       expect(ended).toMatchObject({ id: piece.id, status: 403, message: 'This piece is no longer shared with you.' })
     }
+    expect(host.page.session).toMatchObject({ current: null, whose: null, ended: { by: 'Robin', name: 'Evening' } })
     expect((await host.account.as('me').list()).shared).toEqual([])
     // The piece on the field stays as it was, and was saved nowhere else meanwhile.
     expect(await host.listSessions()).toEqual([])
@@ -99,7 +101,11 @@ describe('the second person of the tests\' account', () => {
     const conflict = await refused(host.saveSession())
     expect(conflict).toBeInstanceOf(SessionConflict)
     expect((conflict as SessionConflict).theirs).toEqual({ ...theirs, savedBy: { name: 'Robin', you: false } })
-    expect(host.page.session.newer).toEqual({ theirs: (conflict as SessionConflict).theirs, mine: true })
+    expect(host.page.session.newer).toEqual({
+      theirs: (conflict as SessionConflict).theirs,
+      mine: true,
+      savedBy: { name: 'Robin' },
+    })
     expect(host.page.session.unsaved).toBe(true)
   })
 

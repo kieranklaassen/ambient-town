@@ -53,6 +53,7 @@ import {
   unpackSession,
   type Account,
   type SavedBy,
+  type SavedLists,
   type SavedSession,
   type SavedSummary,
   type SessionDraft,
@@ -65,6 +66,8 @@ import type { SoundcloudUpload } from '@/pages/live/soundcloud/server'
 import { pieceFacts, textFromFacts } from '@/pages/live/soundcloud/track-text'
 import { EXPORT_MIME, overFullScaleDb } from '@/pages/live/export-file'
 import { HOSTED_SITE, isRunning, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
+import type { Invitation, MadeInvitation } from '@/pages/live/use-invitations'
+import type { NewerSave } from '@/pages/live/use-saved-sessions'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
@@ -165,8 +168,11 @@ function createTestAccount(email: string) {
   const rows: Record<TestPerson, readonly SavedSummary[]> = { me: [], other: [] }
   const pieces = new Map<number, KeptPiece>()
   let shares: KeptShare[] = []
+  // The site's invitations, the newest first.
+  let invitations: Invitation[] = []
   let lastPiece = 0
   let lastShare = 0
+  let lastInvitation = 0
   let answering: TestPerson = 'me'
 
   const when = (second: number) => new Date(2026, 9, 2, 12, 0, second).toISOString()
@@ -197,6 +203,10 @@ function createTestAccount(email: string) {
     if (theirs.length > 0) throw new ShareEnded('This piece is no longer shared with you.', id)
     throw gone(who)
   }
+  /** Invitations are the site owner's: whoever else the page is answered as is refused. */
+  const ownerOnly = () => {
+    if (!people[answering].invites) throw new ServerError("Only the site's owner makes invitations.", 403)
+  }
   /** The same, for what only its owner does. */
   const owned = (id: number, who: TestPerson) => {
     const found = reach(id, who)
@@ -204,18 +214,23 @@ function createTestAccount(email: string) {
     return found
   }
 
+  /** What the account holds for one of the two: their own sessions, and the pieces that are shared with them. */
+  const listOf = (who: TestPerson): SavedLists & { shared: NonNullable<SavedLists['shared']> } => {
+    const owner: TestPerson = who === 'me' ? 'other' : 'me'
+    return {
+      own: rows[who].map((row) => ({ ...row, savedBy: savedBy(row.id, who), sharedWith: standing(row.id).length })),
+      shared: rows[owner].flatMap((row) => {
+        const share = standing(row.id).find((entry) => entry.email === people[who].email)
+        if (!share) return []
+        return [{ ...row, by: people[owner].name ?? '', savedBy: savedBy(row.id, who), opened: share.opened }]
+      }),
+      account: people[who].id,
+    }
+  }
+
   const as = (who: TestPerson): TestPieceServer => ({
     async list() {
-      const owner: TestPerson = who === 'me' ? 'other' : 'me'
-      return {
-        own: rows[who].map((row) => ({ ...row, savedBy: savedBy(row.id, who), sharedWith: standing(row.id).length })),
-        shared: rows[owner].flatMap((row) => {
-          const share = standing(row.id).find((entry) => entry.email === people[who].email)
-          if (!share) return []
-          return [{ ...row, by: people[owner].name ?? '', savedBy: savedBy(row.id, who), opened: share.opened }]
-        }),
-        account: people[who].id,
-      }
+      return listOf(who)
     },
     async open(id) {
       const { piece, row, share } = reach(id, who)
@@ -314,10 +329,51 @@ function createTestAccount(email: string) {
       const piece = pieces.get(id)
       return piece && piece.owner !== answering ? { by: people[piece.owner].name ?? '' } : null
     },
-    /** The own saved sessions of whoever the page is answered as: what the host shows as the account's. */
-    rows: () => rows[answering],
+    /** What the account holds for whoever the page is answered as: what the host shows as the account's. */
+    listed: () => listOf(answering),
     setRows: (listed: readonly SavedSummary[]) => {
-      rows[answering] = listed
+      // A row as the list has it says who saved it and how many it is shared with: the account keeps neither with the row.
+      rows[answering] = listed.map(({ id, name, updatedAt, revision }) => ({ id, name, updatedAt, revision }))
+    },
+    /**
+     * Gives whoever the page is answered as another name, by the server's
+     * rules for one (`user.rb`). Answers with the name it kept, or with the
+     * sentence it refuses in.
+     */
+    rename: (given: string): { name: string } | { refused: string } => {
+      const name = given.replace(/\p{Zs}+/gu, ' ').trim()
+      if (name.length < 1 || name.length > 40) return { refused: 'A name is 1 to 40 characters.' }
+      if (name.includes('@')) return { refused: 'A name has no @ in it.' }
+      if (/\p{Cc}/u.test(name)) return { refused: 'A name is one line of plain text.' }
+      people[answering] = { ...people[answering], name }
+      return { name }
+    },
+    /** The site's invitations as the Rails app answers them: its owner's alone, and no answer but the one to making one has an address. */
+    invitations: {
+      list: (): Invitation[] => {
+        ownerOnly()
+        return invitations
+      },
+      make: (address: string): MadeInvitation => {
+        ownerOnly()
+        const email = address.trim().toLowerCase()
+        if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw new ServerError('That does not look like an email address.', 422)
+        if (Object.values(people).some((person) => person.email === email)) {
+          throw new ServerError('That address has an account already, so it gets no invitation.', 422)
+        }
+        const made: Invitation = { id: ++lastInvitation, email, state: 'waiting', expiresAt: when(lastInvitation), name: null }
+        // It takes the place of one that waited for the same address.
+        invitations = [made, ...invitations.filter((entry) => entry.email !== email || entry.state !== 'waiting')]
+        // The token is made up, and opens nothing.
+        return { ...made, address: `https://ambient.test/join#made-up-token-${made.id}-that-opens-nothing` }
+      },
+      cancel: (id: number): void => {
+        ownerOnly()
+        if (!invitations.some((entry) => entry.id === id && entry.state !== 'accepted')) {
+          throw new ServerError('No invitation waits there any more.', 404)
+        }
+        invitations = invitations.filter((entry) => entry.id !== id)
+      },
     },
   }
 }
@@ -357,6 +413,14 @@ export interface TestHost extends AgentHost {
   station: AgentStation | null
   /** The account the host saves to, and the second person in it: what a test has them do, and which of the two answers the page. */
   account: TestAccount
+  /** The site's invitations as the page has them for its owner. A test sets it to null for the page of any other account. */
+  invitations: AgentHost['invitations']
+  /**
+   * The address of the invitation made last, which the page shows in a note
+   * of its own and hands to no tool; null while there is none, and once that
+   * invitation is cancelled.
+   */
+  invitationNote: string | null
   /**
    * What stands behind the host's SoundCloud, where the page has the export
    * render, Rails and SoundCloud itself. A test replaces either to say how
@@ -395,15 +459,18 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   // Who is signed in and the saved session on the field, and the arrangement's
   // edit mark when it last matched what was saved. What the account holds is
   // the account's to keep (`createTestAccount`).
-  let kept: Pick<AgentPageState['session'], 'account' | 'current' | 'recentFiles' | 'newer' | 'note'> = {
+  let kept: Pick<AgentPageState['session'], 'account' | 'current' | 'recentFiles' | 'newer' | 'note' | 'ended'> = {
     account: options.account ?? null,
     current: null,
     recentFiles: [],
     newer: null,
     note: null,
+    ended: null,
   }
   let savedMark = 0
   const accounts = createTestAccount(options.account ?? 'sam@example.com')
+  // The account's name as the page knows it: the one it was signed in with, until the server keeps another.
+  let named = accounts.people.me.name
 
   const sounds = (): SoundEntry[] => [
     ...[...FACTORY_SAMPLES, ...(options.packSounds ? packSamples() : [])].map(({ id, name, url, sound }) => ({
@@ -472,11 +539,16 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         // The Rails app has an account to sign in to, and so does a desktop app that is signed in.
         available: server || kept.account !== null,
         account: kept.account,
+        accountName: kept.account === null ? null : named,
         current,
         unsaved: current ? edited : (strokes.length > 0 || sounds.length > 0 || canUndo) && edited,
         newer: kept.newer,
         note: kept.note,
-        saved: accounts.rows(),
+        // The lists are the account's as they stand: the page's are as it last read them.
+        saved: accounts.listed().own,
+        shared: server && kept.account !== null ? accounts.listed().shared : null,
+        whose: current?.shared?.by ?? null,
+        ended: kept.ended,
         files: options.files ? { keepsPaths: options.files.keepsPaths } : null,
         recentFiles: kept.recentFiles,
       }
@@ -488,6 +560,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         recentFiles: next.recentFiles,
         newer: next.newer,
         note: next.note,
+        ended: next.ended,
       }
       // A test that sets the list says what the account holds: a session taken off it was deleted elsewhere.
       accounts.setRows(next.saved)
@@ -626,6 +699,79 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     if (!host.server) throw new ServerError('This build has no server to save on: the session is kept in this browser.', 0)
     if (page.session.account === null) throw new ServerError('Sign in to save sessions and open them again.', 401)
     return page.session.account
+  }
+  // As the page does once a piece that was someone else's is no longer shared with the account: where it
+  // is the one on the field, the field stays, saved nowhere there (on its file still, where it has one).
+  // `say` is set where it was not the person's own doing, for `session.ended` to tell them.
+  const unshared = (id: number | null, say: boolean) => {
+    const link = kept.current
+    if (id === null || !link?.shared || link.id !== id) return
+    kept = {
+      ...kept,
+      newer: null,
+      ended: say ? { by: link.shared.by, name: link.name } : null,
+      current:
+        link.file === null
+          ? null
+          : { ...link, id: null, revision: null, behind: false, edited: true, account: null, shared: null, mark: null },
+    }
+    savedMark = Number.NaN
+  }
+  /** A request the server refuses because a share ended is seen to as the page sees to it, whatever was asked. */
+  const asking = async <T,>(ask: () => Promise<T>): Promise<T> => {
+    try {
+      return await ask()
+    } catch (error) {
+      if (error instanceof ShareEnded) unshared(error.id, true)
+      throw error
+    }
+  }
+  // What a newer save in the account asks, as the page works it out (`newerSave` in use-saved-sessions.ts):
+  // a save by another person names them, and is never one that loses nothing to open.
+  const newerSave = (theirs: SavedSummary, mine: boolean, shared: boolean): NewerSave => {
+    const by = theirs.savedBy
+    if (by?.you === true || (!by && !shared)) return { theirs, mine }
+    return { theirs, mine: true, savedBy: { name: by?.name ?? null } }
+  }
+
+  // The site's invitations as the page's hook has them for the owner (`use-invitations.ts`): what the
+  // server refuses is resolved as its sentence and left in `note`, and the address of one that was made
+  // goes to the page's note alone.
+  let invited: number | null = null
+  const whyNot = (error: unknown) => (error instanceof Error ? error.message : String(error))
+  const invitations: NonNullable<AgentHost['invitations']> = {
+    note: null,
+    look: async () => {
+      invitations.note = null
+      try {
+        return accounts.invitations.list()
+      } catch (error) {
+        invitations.note = whyNot(error)
+        return null
+      }
+    },
+    make: async (email) => {
+      invitations.note = null
+      try {
+        const made = accounts.invitations.make(email)
+        invited = made.id
+        host.invitationNote = made.address
+        return null
+      } catch (error) {
+        return (invitations.note = whyNot(error))
+      }
+    },
+    cancel: async (id) => {
+      invitations.note = null
+      try {
+        accounts.invitations.cancel(id)
+        // The address on the screen opens nothing once its invitation is cancelled.
+        if (invited === id) host.invitationNote = null
+        return null
+      } catch (error) {
+        return (invitations.note = whyNot(error))
+      }
+    },
   }
 
   const noteRouter = new NoteRouter({
@@ -853,6 +999,20 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     soundcloud,
     soundcloudRun,
     station: null,
+    // As the page has it: there to be asked where there is a server and somebody is signed in.
+    get accountName() {
+      if (!server || kept.account === null) return null
+      return {
+        save: async (given: string) => {
+          const answer = accounts.rename(given)
+          if ('refused' in answer) return answer.refused
+          named = answer.name
+          return null
+        },
+      }
+    },
+    invitations: server && options.account !== undefined ? invitations : null,
+    invitationNote: null,
     engine: () => engine,
     state: () => ({ ...page, sounds: sounds() }),
     // As the page does when it is drawn again: the hand hears of the sounds there are now.
@@ -975,20 +1135,21 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       arrangement.replace(newPieceScore({ plugins: options.startPlugins ?? [] }))
       dropWaiting()
       page.selectedId = null
-      kept = { ...kept, current: null }
+      kept = { ...kept, current: null, ended: null }
       savedMark = arrangement.editMark
     },
     listSessions: async () => {
       account()
-      return (await accounts.page().server.list()).own
+      return (await asking(() => accounts.page().server.list())).own
     },
     saveSession: async (name, copy) => {
       account()
       const current = page.session.current
-      const wanted = sessionName(name ?? current?.name ?? '')
+      const over = copy || current?.id == null ? undefined : current.id
+      // Someone else's piece keeps the name its owner gave it.
+      const wanted = sessionName(over !== undefined && current?.shared ? current.name : (name ?? current?.name ?? ''))
       if (!wanted) throw new Error('Give the session a name to save it under.')
       const { server, id: asked } = accounts.page()
-      const over = copy || current?.id == null ? undefined : current.id
       const packed = packSession(arrangement.serialize(), made)
       let saved: SavedSummary
       try {
@@ -996,7 +1157,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         const from = over === undefined ? {} : { id: over, ...(current?.revision == null ? {} : { revision: current.revision }) }
         saved = await server.save({ ...from, name: wanted, ...packed })
       } catch (error) {
-        if (error instanceof SessionConflict) kept = { ...kept, newer: { theirs: error.theirs, mine: true } }
+        if (error instanceof SessionConflict) kept = { ...kept, newer: newerSave(error.theirs, true, current?.shared != null) }
+        if (error instanceof ShareEnded) unshared(error.id, true)
         // Deleted from the account meanwhile: it is saved afresh. Not someone else's piece, and not where
         // another account answered: the piece is no piece of theirs, and is not made one.
         const deleted = error instanceof ServerError && error.status === 404 && error.account === current?.account
@@ -1006,6 +1168,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       kept = {
         ...kept,
         newer: null,
+        ended: null,
         current: {
           id: saved.id,
           file: copy ? null : (current?.file ?? null),
@@ -1024,13 +1187,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     openSession: async (id) => {
       account()
       const { server, id: asked } = accounts.page()
-      const { score, made: recipes, takes: _takes, files: _files, ...saved } = await server.open(id)
+      const { score, made: recipes, takes: _takes, files: _files, ...saved } = await asking(() => server.open(id))
       arrangement.replace(unpackSession({ score, made: recipes }, made))
       dropWaiting()
       page.selectedId = null
       kept = {
         ...kept,
         newer: null,
+        ended: null,
         current: {
           id,
           file: null,
@@ -1059,10 +1223,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       kept = { ...kept, current: kept.current?.id === id ? null : kept.current }
     },
     // As the page does it, with the test's own files standing where the disk and its dialogs are.
-    // The account's copy is looked at where the page does it; a test sets `session.newer` to stand for what it found.
+    // The account's copy is looked at as the page looks at it, as far as what the account holds says: a
+    // newer save there is asked about, and a piece that is no longer shared with the account is let go
+    // of. A test sets `session.newer` to stand for a save the account here does not hold.
     syncSession: async () => {
       account()
-      return page.session.newer ? 'newer' : null
+      const link = kept.current
+      const { own, shared } = await accounts.page().server.list()
+      const theirs = link?.id == null ? undefined : (link.shared ? (shared ?? []) : own).find((row) => row.id === link.id)
+      if (link && !theirs && link.shared) unshared(link.id, true)
+      if (link && theirs && theirs.revision !== null && link.revision !== null && theirs.revision > link.revision) {
+        kept = { ...kept, newer: newerSave(theirs, page.session.current?.edited === true || link.behind, link.shared !== null) }
+      }
+      return kept.newer ? 'newer' : null
     },
     settleNewerSave: async (keep) => {
       account()
@@ -1074,6 +1247,33 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const theirs = [...own, ...(shared ?? [])].find((row) => row.id === asked.theirs.id)
       if (theirs && kept.current?.id === theirs.id) kept = { ...kept, current: { ...kept.current, revision: theirs.revision } }
       await host.saveSession()
+    },
+    sessionShares: async (id) => {
+      account()
+      return asking(() => accounts.page().server.shares(id))
+    },
+    shareSession: async (id, email) => {
+      account()
+      return asking(() => accounts.page().server.share(id, email))
+    },
+    endShare: async (id, share) => {
+      account()
+      await asking(() => accounts.page().server.endShare(id, share))
+    },
+    leaveSharedSession: async (id) => {
+      account()
+      try {
+        await accounts.page().server.leave(id)
+      } catch (error) {
+        // No longer shared with the account, or gone, is what was asked for.
+        if (!(error instanceof ShareEnded || (error instanceof ServerError && error.status === 404))) throw error
+      }
+      // The person's own doing: the field stays where it was that piece, and nothing is said of a share that ended.
+      unshared(id, false)
+    },
+    copySharedSession: async (id) => {
+      account()
+      return asking(() => accounts.page().server.copy(id))
     },
     saveSessionFile: async (as, toAccount) => {
       const files = options.files
@@ -1097,6 +1297,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
             shared: null,
             mark: null,
           },
+          ended: null,
           recentFiles: await files.recent(),
         }
         savedMark = arrangement.editMark
@@ -1135,6 +1336,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
                 shared: null,
                 mark: null,
               },
+        ended: null,
         recentFiles: await files.recent(),
       }
       savedMark = arrangement.editMark
