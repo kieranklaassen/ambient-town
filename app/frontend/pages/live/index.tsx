@@ -3600,10 +3600,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (taking) {
       // Pressed once more before the answer, it is no throw to take back twice.
       lastThrowRef.current = null
-      void taking.then((taken) => {
-        if (taken) throwHand(nth, true)
-      })
-      return { laid: [], again: false, throw: nth ?? throwsRef.current + 1 }
+      // An agent that asked waits for the throw that follows (`scatter_hand`); the bar's cell does not.
+      const later = taking.then((taken) => (taken ? throwHand(nth, true) : null))
+      return { laid: [], again: false, throw: nth ?? throwsRef.current + 1, later }
     }
     return throwHand(nth, toTakeBack !== null && arrangement.undoSince(toTakeBack.before))
   }

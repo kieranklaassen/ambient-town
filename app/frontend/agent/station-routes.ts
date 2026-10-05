@@ -191,8 +191,8 @@ const STROKES = {
   get_hand: HERE,
   deal_hand: HERE,
   set_hand: HERE,
-  // A throw is laid by the main station as one step of its own, from the hand this station sends with the call, so that Scatter again takes back that step and no other.
-  scatter_hand: MAIN,
+  // The hand thrown is this station's own, the one it shows. The throw is laid here as one edit, which is one step of the main station's history, and Scatter again asks that station to take that step back and no other.
+  scatter_hand: HERE,
 } satisfies Record<string, ToolRow>
 
 // The mixer and the chains. Both are switched off on a remote, and what they read (levels, meters, the devices as they stand) is the engine's.

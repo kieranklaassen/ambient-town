@@ -101,6 +101,7 @@ describe('the routes of a station in control mode', () => {
       'get_hand',
       'deal_hand',
       'set_hand',
+      'scatter_hand',
       // Reading the piece.
       'get_state',
       'list_strokes',
@@ -135,7 +136,6 @@ describe('the routes of a station in control mode', () => {
       'audition_sound',
       'audition_patch',
       'measure_patch',
-      'scatter_hand',
       'go_to_scene',
       'set_sound_in',
       'set_dial',
@@ -399,7 +399,7 @@ describe('a command of Find on a station in control mode', () => {
   it('routes the settings that are only in Find', () => {
     const commands: [string, StationRoute][] = [
       ['tempo.set', 'main'],
-      ['hand.scatter', 'main'],
+      ['hand.scatter', 'here'],
       ['scheme.dark', 'here'],
       ['vibe.tape', 'here'],
       ['age.0', 'here'],

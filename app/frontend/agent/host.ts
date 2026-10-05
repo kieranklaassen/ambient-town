@@ -437,6 +437,13 @@ export type AgentSoundcloud = Omit<
   'disconnect' | 'refresh' | 'scene' | 'another' | 'coverJpeg' | 'pickFile'
 >
 
+/** One throw of the hand: the strokes it laid, whether the throw before was taken back first, and which throw it was. */
+export interface HandThrow {
+  laid: readonly SampleRegion[]
+  again: boolean
+  throw: number
+}
+
 export interface AgentHost {
   /** True in the Rails app: there is a server behind the library and uploads. False in the static build. */
   readonly server: boolean
@@ -644,10 +651,13 @@ export interface AgentHost {
    * where that is still the last thing done; `throw` names the throw, for the
    * same one again. Answers with the strokes it laid.
    */
-  scatterHand(options?: { throw?: number; again?: boolean }): {
-    laid: readonly SampleRegion[]
-    again: boolean
-    throw: number
+  scatterHand(options?: { throw?: number; again?: boolean }): HandThrow & {
+    /**
+     * On a remote, where the throw before is the main station's to take back:
+     * the throw that follows once it has, or null when that station has done
+     * something since and the throw before stays. Nothing is laid until then.
+     */
+    later?: Promise<HandThrow | null>
   }
 
   // Devices -----------------------------------------------------------------------

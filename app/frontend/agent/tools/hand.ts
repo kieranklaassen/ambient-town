@@ -157,7 +157,12 @@ export const handTools: AgentTool[] = [
       if (host.hand.hand().every((sound) => sound === null)) {
         fail('The hand is empty: there are no factory or made sounds to throw yet. Try again in a moment.')
       }
-      const thrown = host.scatterHand({ again: args.again === true, ...(args.throw === undefined ? {} : { throw: args.throw }) })
+      const asked = host.scatterHand({ again: args.again === true, ...(args.throw === undefined ? {} : { throw: args.throw }) })
+      // On a remote the throw before is the main station's to take back, and the hand is thrown once it has.
+      const thrown = asked.later ? await asked.later : asked
+      if (!thrown) {
+        fail('The throw before this one was not taken back: the main station has done something since, so it stays on the field. Call scatter_hand without again to throw on top of it.')
+      }
       await host.settle()
       const describe = describeIn(host)
       const laid = new Set(thrown.laid.map((stroke) => stroke.id))
