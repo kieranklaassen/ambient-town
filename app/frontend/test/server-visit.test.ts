@@ -120,6 +120,42 @@ describe('visitInTurn', () => {
     )
   })
 
+  it('leaves a press of the Library tab made while one waits its turn to be taken: the one waiting is sent after it', async () => {
+    answerWith('taken')
+    // Two calls of an agent side by side: the first is on its way, the second waits.
+    const first = deleteSoundInTurn(7)
+    const second = deleteSoundInTurn(8)
+    // Until it is sent and no further: the server has not answered yet.
+    while (seen.length === 0) await Promise.resolve()
+    expect(seen).toEqual(['sent /samples/7'])
+    // The person's own delete in the Library tab, past the line: it takes the place of the one on its way.
+    const pressed = visitSettled((ends) =>
+      router.delete('/samples/9', {
+        preserveState: true,
+        preserveScroll: true,
+        ...ends,
+        onFinish: () => {
+          seen.push('ended /samples/9')
+          ends.onFinish()
+        },
+      }),
+    )
+    await expect(first).rejects.toThrow(NO_ANSWER)
+    await expect(pressed).resolves.toBeUndefined()
+    await expect(second).resolves.toBeUndefined()
+    expect(seen.indexOf('ended /samples/9')).toBeLessThan(seen.indexOf('sent /samples/8'))
+  })
+
+  it('waits for a press of the Library tab that is on its way, where it used to take its place', async () => {
+    answerWith('taken')
+    // The person's own delete is on its way when an agent asks for one of the page's.
+    const pressed = deleteSound()
+    const asked = deleteSoundInTurn(8)
+    await expect(pressed).resolves.toBeUndefined()
+    await expect(asked).resolves.toBeUndefined()
+    expect(seen.filter((entry) => entry.startsWith('sent'))).toEqual(['sent /samples/7', 'sent /samples/8'])
+  })
+
   it('is not held up by a visit that failed: each ends as it would alone, and the next has its turn', async () => {
     answerWith('refused', 'unreachable', 'page of its own', 'taken')
     const refused = deleteSoundInTurn(1)
