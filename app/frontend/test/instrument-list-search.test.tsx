@@ -70,8 +70,8 @@ const LISTED: readonly (InstrumentChoice & { presets: Record<string, { amount: n
   },
 ]
 
-/** The Instrument block with Pad playing, and what it asks to load. */
-function draw() {
+/** The Instrument block with Pad playing (or `playing`), and what it asks to load. */
+function draw(playing = 'pad') {
   const registry = new DeviceRegistry()
   for (const { id, name, presets } of LISTED) {
     registry.register({
@@ -88,10 +88,10 @@ function draw() {
   const onInstrumentChange = vi.fn()
   render(
     <InstrumentBlock
-      device={instrument('pad')}
+      device={instrument(playing)}
       registry={registry}
       choices={LISTED}
-      name="Pad"
+      name={LISTED.find((choice) => choice.id === playing)!.name}
       loadingId={null}
       onInstrumentChange={onInstrumentChange}
     />,
@@ -162,5 +162,81 @@ describe('The instrument picker’s search, on a name typed in full', () => {
     type('slow')
     expect(screen.getByTestId('preset-row-strings-slow-dark-bows').getAttribute('aria-selected')).toBe('true')
     expect(action()).toBe('Load Chamber Strings · Slow dark bows onto Keys')
+  })
+})
+
+describe('The instrument picker’s search, emptied again', () => {
+  const selected = (id: string) => screen.getByTestId(`instrument-${id}`).getAttribute('aria-selected')
+
+  it('is the list as it opened: the cursor on what plays, and Return loads nothing', async () => {
+    const { onInstrumentChange } = draw('harp')
+    const opened = action()
+    expect(selected('harp')).toBe('true')
+    // Pad is the first row and answers "pa"; with the letters taken out it is the first row still.
+    type('pa')
+    expect(selected('pad')).toBe('true')
+    type('')
+    expect(instruments()[0]).toBe('pad')
+    expect(selected('harp')).toBe('true')
+    expect(selected('pad')).toBe('false')
+    expect(action()).toBe(opened)
+    // The same after a word nothing has.
+    type('qqzz')
+    type('')
+    expect(selected('harp')).toBe('true')
+    await press('Enter')
+    expect(onInstrumentChange).not.toHaveBeenCalled()
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('is back among the presets when the picker opened on the preset', () => {
+    draw('strings')
+    // Out, and in again from the preset's own cell.
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    fireEvent.click(screen.getByTestId('instrument-preset'))
+    const opened = { action: action(), at: field().getAttribute('aria-activedescendant') }
+    type('nylon')
+    expect(screen.getByTestId('preset-row-harp-nylon').getAttribute('aria-selected')).toBe('true')
+    type('')
+    expect(selected('strings')).toBe('true')
+    expect(action()).toBe(opened.action)
+    expect(field().getAttribute('aria-activedescendant')).toBe(opened.at)
+  })
+
+  it('under a chip that leaves the search nothing, Return loads nothing the search had found before', async () => {
+    const { onInstrumentChange } = draw('harp')
+    // Dust is starred; its presets are not.
+    fireEvent.click(screen.getByTestId('instrument-star-dust'))
+    type('slow strings')
+    expect(action()).toBe('Load Dust · Slow strings onto Keys')
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    // Nothing starred answers the words: the cursor is not left on Dust for Return to load.
+    expect(selected('dust')).toBe('false')
+    await press('Enter')
+    expect(onInstrumentChange).not.toHaveBeenCalled()
+    // The chip put out, the search finds its preset again.
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    expect(action()).toBe('Load Dust · Slow strings onto Keys')
+  })
+
+  it('emptied under a chip and the chip then put out, the cursor is on what plays', () => {
+    draw('harp')
+    fireEvent.click(screen.getByTestId('instrument-star-dust'))
+    type('du')
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    type('')
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    expect(selected('harp')).toBe('true')
+    expect(selected('dust')).toBe('false')
+  })
+
+  it('keeps the cursor under a chip on a row that still answers the search', () => {
+    draw('harp')
+    fireEvent.click(screen.getByTestId('instrument-star-dust'))
+    type('du')
+    expect(selected('dust')).toBe('true')
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    expect(selected('dust')).toBe('true')
+    expect(action()).toBe('Load Dust onto Keys')
   })
 })

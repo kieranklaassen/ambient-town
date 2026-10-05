@@ -38,6 +38,7 @@ import { STRIP_TOOLS } from '@/audio/strip-tools'
 import type { PluginHostState } from '@/audio/plugin-host'
 import DeviceStrip, {
   DEVICE_CHANNELS,
+  bringIntoBar,
   knobRows,
   type ActiveSound,
   type DeviceChannel,
@@ -2968,3 +2969,37 @@ describe('The mix under a swipe', () => {
     expect(calls).toEqual([])
   })
 })
+
+describe('bringIntoBar, a control the keys put the focus on', () => {
+  const box = (left: number, right: number) => () =>
+    ({ left, right, top: 0, bottom: 20, width: right - left, height: 20, x: left, y: 0 }) as DOMRect
+  /** A bar from 364 to 1440 with one control in it, focused by the keys or by a press. */
+  function control(left: number, right: number, byKeys = true) {
+    const bar = document.createElement('div')
+    const knob = document.createElement('button')
+    bar.append(knob)
+    bar.getBoundingClientRect = box(364, 1440)
+    knob.getBoundingClientRect = box(left, right)
+    knob.matches = (selector: string) => selector === ':focus-visible' && byKeys
+    const scrolled = vi.fn()
+    knob.scrollIntoView = scrolled
+    bringIntoBar(bar, knob)
+    return scrolled
+  }
+
+  it('is scrolled into the bar when its edge cuts it, at either end, and by no more than that takes', () => {
+    // One of thirty px inside the bar's right edge, and five of thirty inside its left.
+    expect(control(1439, 1469)).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+    expect(control(339, 369)).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+    expect(control(2000, 2030)).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays where it is when it stands whole in the bar, when a press focused it, and when it is not drawn', () => {
+    expect(control(400, 430)).not.toHaveBeenCalled()
+    expect(control(364, 1440)).not.toHaveBeenCalled()
+    // Pressed with the pointer: the bar does not move under the pointer.
+    expect(control(1439, 1469, false)).not.toHaveBeenCalled()
+    expect(control(0, 0)).not.toHaveBeenCalled()
+  })
+})
+

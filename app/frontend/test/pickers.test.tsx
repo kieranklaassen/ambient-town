@@ -773,6 +773,36 @@ describe('The swap cell on an effect', () => {
     expect(live.synth.strip.inserts[0].getParam('amount')).toBe(0.9)
   })
 
+  it('leaves the keys on the swap cell of the effect that came in, not on the page', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const old = swapCell(0)
+    old.focus()
+    fireEvent.click(old)
+    type(search(), 'qwert')
+    await press(search(), 'Enter')
+    await waitFor(() => expect(keysChain(live)).toEqual(['qwert', 'fuzz']))
+    // The cell the list hung off went with the old effect.
+    await waitFor(() => expect(old.isConnected).toBe(false))
+    await waitFor(() => expect(document.activeElement).toBe(swapCell(0)))
+    expect(swapCell(0).closest('[data-lm-refocus]')).toBeNull()
+  })
+
+  it('takes Return held on a cell of the chain for one press, the kit’s own cells too', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const cells = [swapCell(1), ...screen.getByTestId('instrument-chain').querySelectorAll<HTMLElement>('button')]
+    expect(cells.length).toBeGreaterThan(3)
+    for (const cell of cells) {
+      // The first is the cell's own press; a repeat is kept from pressing it again.
+      expect(fireEvent.keyDown(cell, { key: 'Enter', repeat: true }), cell.getAttribute('aria-label') ?? cell.className).toBe(false)
+    }
+    expect(fireEvent.keyDown(swapCell(1), { key: 'Enter' }), 'first').toBe(true)
+    // Space is pressed when it comes up, so a held one is one press already.
+    expect(fireEvent.keyDown(swapCell(1), { key: ' ', repeat: true }), 'space').toBe(true)
+    expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
+  })
+
   it('says nothing of a swap that was undone before the engine had made the new effect', async () => {
     const { live } = await keysWith('repeat', 'fuzz')
     render(<Chain live={live} channel="instrument" />)
@@ -1438,6 +1468,31 @@ describe('The preset cell on an effect', () => {
     await waitFor(() => expect(amountOf(live)).toBeCloseTo(0.6))
     expect(screen.queryByTestId(`${CELL}-picker`)).toBeNull()
     expect(label()).toBe('Long trail')
+  })
+
+  it('is back on the preset that is on when a search is emptied again, and return loads nothing over it', async () => {
+    const { live } = await withEffectOnMic()
+    // On Dub, the second of the three.
+    await act(async () => fireEvent.click(screen.getByTestId(`${CELL}-next`)))
+    await act(async () => fireEvent.click(screen.getByTestId(`${CELL}-next`)))
+    await waitFor(() => expect(label()).toBe('Dub'))
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    const field = screen.getByTestId(`${CELL}-search`) as HTMLInputElement
+    expect(screen.getByTestId(`${CELL}-row-dub`).getAttribute('aria-selected')).toBe('true')
+    // A word nothing has leaves no row under the cursor; one that finds a preset puts it there.
+    type(field, 'x')
+    expect(screen.getByTestId(`${CELL}-row-dub`).getAttribute('aria-selected')).toBe('false')
+    type(field, 'trail')
+    expect(screen.getByTestId(`${CELL}-row-long-trail`).getAttribute('aria-selected')).toBe('true')
+    // Emptied, the list is as it opened: not on its first row, which return would load.
+    type(field, '')
+    expect(options()[0]).toBe('slap')
+    expect(screen.getByTestId(`${CELL}-row-slap`).getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByTestId(`${CELL}-row-dub`).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId(`${CELL}-action`).textContent).toBe('On Dub')
+    await press(field, 'Enter')
+    expect(label()).toBe('Dub')
+    expect(amountOf(live)).toBeCloseTo(0.8)
   })
 
   it('finds a preset as it is typed, with the rest dimmed under it, and loads on a double-click', async () => {
