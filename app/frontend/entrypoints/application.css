@@ -4169,6 +4169,8 @@
   flex: none;
   flex-direction: column;
   align-items: flex-end;
+  /* No wider than the bar: a note with presses in it (the stations' offer) gives up words, never a press, on a phone. */
+  max-inline-size: 100%;
   min-inline-size: 0;
   margin-inline-start: auto;
   pointer-events: auto;
