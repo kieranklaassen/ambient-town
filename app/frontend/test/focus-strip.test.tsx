@@ -351,6 +351,10 @@ describe('the hand bar', () => {
     // A held slot says so on itself.
     expect(slot('drone').querySelector('.al-hand__pin')).toBeTruthy()
     expect(slot('pad').querySelector('.al-hand__pin')).toBeNull()
+    // The four cells with a word are the ones the stylesheet keeps as wide as their word in a phone's narrowest bar.
+    for (const id of ['hand-deal', 'hand-scatter', 'hand-new', 'focus-leave']) {
+      expect(screen.getByTestId(id).classList.contains('al-hand__act'), id).toBe(true)
+    }
     expect(undescribedControls(container)).toEqual([])
   })
 })
