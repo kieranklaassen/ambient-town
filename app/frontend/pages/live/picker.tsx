@@ -299,6 +299,8 @@ export function PickerPanel({
       }
       case 'ArrowLeft':
       case 'ArrowRight':
+        // With a modifier the key is the search field's: Shift selects what was typed, Alt and Mod go by the word or to the end.
+        if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
         if (onSide?.(event.key === 'ArrowLeft' ? 'left' : 'right')) event.preventDefault()
         return
       case 'Enter':
