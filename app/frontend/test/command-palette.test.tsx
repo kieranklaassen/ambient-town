@@ -234,6 +234,25 @@ describe('CommandPalette', () => {
     expect(lit().map(titleOf)).toEqual(['Split Sea off Wind'])
   })
 
+  it('lights the agent’s row when it comes to lead a list made again under the same words, so Enter sends them', () => {
+    const send = vi.fn()
+    const ask = (held: string | null): PaletteAsk => ({ held, send })
+    const kinds = (list: HTMLElement[]) => list.map((row) => row.getAttribute('data-kind'))
+    const { rerender } = render(
+      <CommandPalette open onClose={() => {}} commands={commands()} places={PLACES} ask={ask('The agent is still at work on what you asked last.')} />,
+    )
+    // Words that find a place and no command; the agent is at work, so its row is last and the place is lit.
+    type('fade')
+    expect(kinds(rows())).toEqual(['place', 'ask'])
+    expect(kinds(lit())).toEqual(['place'])
+    // The agent is done: its row leads now, and is lit as the row that leads is. The light does not go with the place.
+    rerender(<CommandPalette open onClose={() => {}} commands={commands()} places={PLACES} ask={ask(null)} />)
+    expect(kinds(rows())).toEqual(['ask', 'place'])
+    expect(kinds(lit())).toEqual(['ask'])
+    press('Enter')
+    expect(send.mock.calls).toEqual([['fade']])
+  })
+
   it('does nothing on an Enter that is still held from the press that opened the list, and one command for one held on it', () => {
     const run = vi.fn()
     const { onClose } = open(commands(run))
