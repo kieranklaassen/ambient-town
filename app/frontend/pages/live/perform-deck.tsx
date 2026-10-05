@@ -682,7 +682,7 @@ export default function PerformDeck({
                           size={28}
                           hideValue
                           bipolar={dial.rest === 0.5}
-                          info={infoText(DIAL_INFO[dial.id], 'A scene can set it. A double click puts it back at rest.')}
+                          info={infoText(DIAL_INFO[dial.id], 'A scene can set it. A double click, or Delete with the keys on it, puts it back at rest.')}
                           onChange={(value) => rig.dial(dial.id, value / 100)}
                           data-testid={`perform-dial-${dial.id}`}
                         />
@@ -864,7 +864,7 @@ function DialPad({ rig, state }: { rig: PerformRig; state: PerformSnapshot }) {
       onKeyDown={step}
       {...infoProps(
         'Energy and Tone',
-        'Two dials under one finger. Across is Energy: to the left the sounds leave one by one, at the right all of them are in. Up and down is Tone: the middle is the mix as it is, down closes a filter over it, up takes the low end away. A double click puts both back at rest. The arrow keys move it.',
+        'Two dials under one finger. Across is Energy: to the left the sounds leave one by one, at the right all of them are in. Up and down is Tone: the middle is the mix as it is, down closes a filter over it, up takes the low end away. A double click, or Delete with the keys on it, puts both back at rest. The arrow keys move it.',
       )}
     >
       <i className="al-deck__xy-rest" aria-hidden="true" />

@@ -427,7 +427,7 @@ function DialSlider({ rig, dial, value, onName }: DialSliderProps) {
         }}
         {...infoProps(
           dial.name,
-          infoText(DIAL_WORDS[dial.id], 'Drag along it. Pressed twice quickly, it goes back to rest. A scene can set it.'),
+          infoText(DIAL_WORDS[dial.id], 'Drag along it, or move it with the arrow keys. Pressed twice quickly, or with Delete while the keys are on it, it goes back to rest. A scene can set it.'),
         )}
       >
         <i
