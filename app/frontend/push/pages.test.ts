@@ -707,6 +707,24 @@ describe('recording and keeping', () => {
     expect(said(made)).toBe('The microphone is not allowed on this page.')
   })
 
+  it('says why on the page itself, which makes its host anew at every render', async () => {
+    const made = await rig()
+    const { push, host, script } = made
+    // As `pages/live/index.tsx` hands it out: a host's `state()` is the render it was made in, and
+    // `settle` is over when the next render has made another.
+    let shown = host
+    const render = () => {
+      const state = host.state()
+      shown = { ...host, state: () => state, settle: async () => render() }
+    }
+    render()
+    Object.assign(script, { host: { page: () => shown, chords: () => null } })
+    push.tap('record')
+    await settle()
+    expect(host.page.recording.state).toBe('idle')
+    expect(said(made)).toBe('The live input could not be opened. The Input tab says why.')
+  })
+
   it('records under a foot with the second pedal', async () => {
     const made = await rig()
     const { device, host } = made
@@ -1213,6 +1231,18 @@ describe('the setup page', () => {
     push.turn('track7', 1000)
     script.render()
     expect(push.ledBrightness).toBe(127)
+  })
+
+  it('goes on dimming under a finger, turn after turn', async () => {
+    const { push, script } = await rig()
+    push.tap('setup')
+    push.touch('track7', true)
+    push.turn('track7', -28)
+    expect(script.settings.ledBrightness).toBe(0.9)
+    // The second turn of the same touch starts from where the first came to, not from where the finger came down.
+    push.turn('track7', -28)
+    push.touch('track7', false)
+    expect(script.settings.ledBrightness).toBe(0.8)
   })
 
   it('leads on to the sessions, the export and the piece, and back with the button that showed it', async () => {

@@ -106,7 +106,11 @@ function deviceParam(engine: LiveEngine, device: Device, key: string, name: stri
       const raw = denormalizeParam(spec, unit)
       const value = choice ? Math.round(raw) : raw
       if (id === undefined) device.setParam(name, value)
-      else engine.arbiter.apply({ type: 'device.setParam', device: id, param: name, value }, { gesture })
+      // An effect taken out with a finger still on its encoder (Delete, an undo) has nothing left to
+      // write to, and the arrangement refuses the edit by throwing.
+      else if (findDevice(engine.arbiter.score, id)) {
+        engine.arbiter.apply({ type: 'device.setParam', device: id, param: name, value }, { gesture })
+      }
     },
     ...(choice ? { steps: Math.round(spec.max - spec.min) + 1 } : {}),
     ...(target

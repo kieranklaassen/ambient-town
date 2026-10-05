@@ -128,6 +128,7 @@ export async function publishBuild({
    * it or the server stumbled: announcing a file twice makes one build, and a
    * slice the server already has is answered as if it had just been written.
    */
+  const stopped = () => new PublishError('Stopped. Run it again to carry on from what the server holds.', 0, { stopped: true })
   const ask = async (method, path, { type, body }) => {
     for (let tries = 1; ; tries += 1) {
       let response
@@ -140,14 +141,19 @@ export async function publishBuild({
           signal,
         })
       } catch {
-        if (signal?.aborted) {
-          throw new PublishError('Stopped. Run it again to carry on from what the server holds.', 0, { stopped: true })
-        }
+        if (signal?.aborted) throw stopped()
         if (tries >= TRIES) throw new PublishError(`${name} could not be reached.`)
         await wait(backoffMs * 2 ** (tries - 1))
         continue
       }
-      const answer = await response.json().catch(() => null)
+      let answer
+      try {
+        answer = await response.json()
+      } catch {
+        // Stopped while the answer was coming in: the server has not answered badly, it was not heard out.
+        if (signal?.aborted) throw stopped()
+        answer = null
+      }
       if (response.status >= 500 && tries < TRIES) {
         await wait(backoffMs * 2 ** (tries - 1))
         continue

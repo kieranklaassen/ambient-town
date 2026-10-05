@@ -367,6 +367,29 @@ describe('rendered on the server', () => {
     complaints.mockRestore()
   })
 
+  it('keeps an address typed before the script arrived, and sends that', async () => {
+    const container = document.createElement('div')
+    container.innerHTML = renderToString(<Welcome inside={false} piece={1} />)
+    document.body.append(container)
+    // The form is in the page as the server sent it, and is typed in before anything is taken over.
+    const field = container.querySelector('input[name="email_address"]') as HTMLInputElement
+    field.value = 'someone@example.com'
+
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    await act(async () => {
+      root = hydrateRoot(container, <Welcome inside={false} piece={1} />)
+    })
+    // Whatever draws the page again leaves the address in the field.
+    fireEvent.click(within(container).getByRole('button', { name: 'Paper' }))
+    expect(field.value).toBe('someone@example.com')
+
+    fireEvent.submit(field.form!)
+    expect(inertia.posted).toEqual([{ url: '/invites', data: { email_address: 'someone@example.com' } }])
+
+    await act(async () => root?.unmount())
+    container.remove()
+  })
+
   it('asks for the first picture at once and the rest only as they come near', () => {
     render(<Welcome inside={false} />)
 
