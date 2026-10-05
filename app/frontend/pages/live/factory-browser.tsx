@@ -293,7 +293,8 @@ export function PresetBrowser({
               aria-label="Pack"
               value={pack}
               onChange={(event) => choosePack(event.target.value)}
-              className="al-field min-w-0 flex-1"
+              // As the Samples' Pack field: a name and count wider than the field end in dots, so a count is never read short.
+              className="al-field min-w-0 flex-1 pr-1 text-ellipsis"
               data-testid="preset-pack"
               {...infoProps(
                 'Pack',

@@ -1470,6 +1470,14 @@ describe('the Vary fields', () => {
     expect(group.textContent).toBe('VaryChordsSpeedPatternTouch')
   })
 
+  it('are cells of the bar: each a cell high, and onto the next row one by one where the bar is narrower than the four', () => {
+    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    const group = screen.getByTestId('vary-field')
+    // The bar's rule for such a group gives each of its cells the bar's height and lets the group wrap; held whole, Touch lay past the edge of a phone 320 wide.
+    expect(group.classList.contains('al-wrapbar__group')).toBe(true)
+    expect(group.classList.contains('shrink-0')).toBe(false)
+  })
+
   it('say what each does in the info view, and that at 0 in all every stroke is the sound as listed', () => {
     toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
     expect(infoOf('vary-label')?.title).toBe('Vary')

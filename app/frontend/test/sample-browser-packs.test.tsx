@@ -198,6 +198,12 @@ describe('the Pack bar of the Factory tab', () => {
     online.mockRestore()
   })
 
+  it('ends a pack and its count in dots where the field is too narrow for them', () => {
+    show()
+    // Cut plainly at the field's edge, "· 100" read "· 10" in a phone's drawer.
+    expect(bar().classList.contains('text-ellipsis')).toBe(true)
+  })
+
   it('does not ask for the packs again once their sounds are listed', () => {
     const { props } = show()
     expect(props.onFetchSoundPacks).not.toHaveBeenCalled()

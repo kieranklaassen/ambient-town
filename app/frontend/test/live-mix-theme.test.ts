@@ -163,4 +163,12 @@ describe('kit themes behind the schemes', () => {
       /max-inline-size: min\(70%, 100% - 48px\);/,
     )
   })
+
+  it('sets the names of the browser head as they are, each in a cell of its own width, where the shell is as narrow as a phone of 320', () => {
+    // Spaced, the four names are as wide as the drawer there (180px) and lay over each other and its edge.
+    const narrow = /@container \(max-width: 279px\) \{\n {2}\.al-browser > \.al-bar:first-child > \[role='tab'\] \{([^}]*)\}/.exec(css)?.[1]
+    expect(narrow).toMatch(/flex-basis: auto;/)
+    expect(narrow).toMatch(/padding-inline: 0;/)
+    expect(narrow).toMatch(/letter-spacing: 0;/)
+  })
 })
