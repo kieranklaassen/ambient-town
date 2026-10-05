@@ -1582,13 +1582,31 @@ describe('a piece that is shared with the account', () => {
     await host.account.as('me').share(own.sessionId, 'robin@example.com')
     expect((await call(host, 'list_saved_sessions')).sessions).toEqual([{ ...row, sharedWithCount: 1 }])
     // The name other people see is in the state from then on.
-    expect((await call(host, 'get_state')).session).toMatchObject({ account: SAM, accountName: 'Sam' })
+    const state = await call(host, 'get_state')
+    expect(state.session).toMatchObject({ account: SAM, accountName: 'Sam' })
+    // And so is that the session on the field is shared, and with how many, as the mark beside its name says.
+    expect(state.session.saved).toEqual({ sessionId: own.sessionId, name: 'Rain study', changedSinceSaved: false, sharedWithCount: 1 })
+    expect(sharingHints(state)).toHaveLength(1)
+    expect(sharingHints(state)[0]).toMatch(/^The session on the field is shared with 1 person \(session\.saved\.sharedWithCount; share_session has who\)/)
+    expect(sharingHints(state)[0]).toMatch(/save_session replaces the copy they open/)
+    await host.account.as('me').share(own.sessionId, 'nobody@example.com')
+    const two = await call(host, 'get_state')
+    expect(two.session.saved.sharedWithCount).toBe(2)
+    expect(sharingHints(two)[0]).toMatch(/shared with 2 people/)
+    expect(JSON.stringify([state, two])).not.toMatch(/robin@|nobody@/)
+    expect(agentTool('save_session')!.description).toMatch(/a save of a session that is shared replaces the copy the others open/i)
 
     await robin.open(own.sessionId)
     await robin.save({ ...host.account.draft('Rain study'), id: own.sessionId, revision: 0 })
     expect((await call(host, 'list_saved_sessions')).sessions).toEqual([
-      { ...row, savedAt: expect.any(String), sharedWithCount: 1, savedBy: 'Robin' },
+      { ...row, savedAt: expect.any(String), sharedWithCount: 2, savedBy: 'Robin' },
     ])
+
+    // Off the field, the state says nothing of it: the list has the count.
+    await call(host, 'new_session')
+    const off = await call(host, 'get_state')
+    expect(off.session.saved).toBeNull()
+    expect(sharingHints(off)).toEqual([])
   })
 
   it('carries the hint about other people\'s words with a shared piece on the field, a save by someone else or a piece shared with the account, and none for an account with only its own', async () => {
@@ -1609,11 +1627,17 @@ describe('a piece that is shared with the account', () => {
     await alone.account.as('me').share(own.sessionId, 'robin@example.com')
     await robin.open(own.sessionId)
     await robin.save({ ...alone.account.draft('Rain study'), id: own.sessionId, revision: 0 })
-    expect(sharingHints(await call(alone, 'get_state'))).toEqual([])
+    // Shared from here on, which the hint says; nothing of a save by someone else until the account is looked at.
+    const sharedOnly = sharingHints(await call(alone, 'get_state'))
+    expect(sharedOnly).toHaveLength(1)
+    expect(sharedOnly[0]).toMatch(/shared with 1 person/)
+    expect(sharedOnly[0]).not.toMatch(/saved this session/)
     await call(alone, 'sync_session')
     const newer = await call(alone, 'get_state')
     expect(sharingHints(newer)).toHaveLength(1)
-    expect(sharingHints(newer)[0]).toMatch(/Robin saved/)
+    // Who saved it is said by the state's key, not in the hint's own sentence.
+    expect(sharingHints(newer)[0]).toMatch(/Someone else saved this session since it was opened here \(session\.newerInAccount\.savedBy\)/)
+    expect(sharingHints(newer)[0]).not.toMatch(/Robin/)
     expect(newer.session.newerInAccount).toMatchObject({ savedBy: 'Robin' })
 
     // A piece that is shared with the account, not opened yet.
@@ -1629,7 +1653,9 @@ describe('a piece that is shared with the account', () => {
     await call(host, 'open_session', { sessionId: piece })
     const onField = await call(host, 'get_state')
     expect(sharingHints(onField)).toHaveLength(1)
-    expect(sharingHints(onField)[0]).toMatch(/Robin's piece/)
+    expect(sharingHints(onField)[0]).toMatch(/someone else's piece, shared with this account \(session\.whose names them\)/)
+    expect(sharingHints(onField)[0]).not.toMatch(/Robin|Evening/)
+    expect(onField.session.whose).toBe('Robin')
     expect(sharingHints(onField)[0]).not.toMatch(/not opened yet/)
     // No address of the other person is in any of it.
     expect(JSON.stringify([newer, listed, onField])).not.toContain('robin@')
@@ -1744,7 +1770,10 @@ describe('a piece that is shared with the account', () => {
       unsavedChanges: true,
     })
     expect(sharingHints(state)).toHaveLength(1)
-    expect(sharingHints(state)[0]).toMatch(/Robin no longer shares "Evening"/)
+    // Whose it was and what it was called are said by the state's key, not in the hint's own sentence.
+    expect(sharingHints(state)[0]).toMatch(/^The share of the piece that was on the field has ended \(session\.ended says whose and which\)/)
+    expect(sharingHints(state)[0]).toMatch(/save_session with copy and a name keeps it/)
+    expect(sharingHints(state)[0]).not.toMatch(/Robin|Evening/)
     // Asked again with nothing but the save, the answer is the same and not that the session was never saved.
     expect(await refusal(host, 'save_session')).toBe(said)
 
@@ -1773,6 +1802,23 @@ describe('a piece that is shared with the account', () => {
     expect(looked.note).toMatch(/save_session with copy/)
     expect(host.arrangement.strokes).toHaveLength(1)
     expect((await call(host, 'get_state')).session.ended).toEqual({ by: 'Robin', name: 'Evening' })
+  })
+
+  it('says a piece its owner deleted is gone where it was never opened from this account, and that the share ended where it was', async () => {
+    // Never opened: the share went with the piece, and the account is told what it is told of any piece that is gone.
+    const host = createTestHost({ account: SAM })
+    const unopened = await sharedWithSam(host)
+    await host.account.as('other').remove(unopened)
+    expect(await refusal(host, 'open_session', { sessionId: unopened })).toBe('That saved session is gone.')
+    expect((await call(host, 'list_saved_sessions')).sharedWithYou).toEqual([])
+
+    // Opened, and on the field: the share is kept as one that ended, so the person is told so and keeps what they have.
+    const { host: other, piece } = await opened()
+    await other.account.as('other').remove(piece)
+    await paint(other, 8)
+    expect(await refusal(other, 'save_session')).toMatch(/^Robin no longer shares "Evening" with this account\./)
+    expect((await call(other, 'get_state')).session.ended).toEqual({ by: 'Robin', name: 'Evening' })
+    expect(other.arrangement.strokes).toHaveLength(2)
   })
 
   it('passes on a refusal that is not about the share as it was said, and says nothing of a share that ended', async () => {

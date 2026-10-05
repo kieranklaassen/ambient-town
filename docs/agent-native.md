@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-267 things a person can do: 256 an agent can do too, through 160 tools, and 11 only a person can.
+268 things a person can do: 256 an agent can do too, through 160 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -226,7 +226,10 @@ version is kept. An agent does what the person's controls do:
 
 - `set_account_name` reads and changes the name other people are shown in
   place of the account's address. `invite_person` lists, makes and cancels
-  the invitations accounts are made by, for the site's owner alone.
+  the invitations accounts are made by, for the site's owner alone. The
+  screen holds one invitation's address at a time: while its note is up,
+  `invite_person` makes none for another address, until the person has
+  copied the address or put the note away.
 - `share_session` lists who a session is shared with, shares it with an
   address, and ends a share with `shared: false`. On someone else's piece
   `shared: false` takes it off this account's own list, and nothing else is
@@ -238,7 +241,11 @@ version is kept. An agent does what the person's controls do:
   gave it, so a `name` without `copy` is refused.
 - `get_state` says whose piece is on the field (`session.whose`), who saved
   it since (`session.newerInAccount.savedBy`) and that a share of it ended
-  (`session.ended`). An account with only its own pieces has none of these.
+  (`session.ended`). For a session of the account's own on the field that
+  is shared it says with how many (`session.saved.sharedWithCount`), and a
+  hint says a save replaces the copy the others open. The hints point at
+  these keys and never repeat a person's or a piece's name. An account with
+  only its own pieces, none shared, has none of these.
 
 Three things hold whatever is asked:
 
@@ -487,7 +494,7 @@ message.
 | See whether the account has a newer save of the session than the one here, from another machine or a browser | By itself when the app starts, at sign-in and when its window comes forward; File, In your account | `sync_session` | At the start a newer save is opened by itself when nothing here would be lost; otherwise it is asked about. |
 | Choose between the session here and a newer save of it in the account | The panel under File (under Save in the Rails app): Open it, Keep mine | `settle_newer_save` | One of the two is lost either way; the agent is told to ask first. |
 | Share a saved piece with another person | Header, Open, Share on a row: the address field and Share | `share_session` | With email. The agent is told to ask first: whoever it is shared with can open it, save over it and take a copy of it. No mail goes out, and the account needs a name to share under. |
-| See who a piece is shared with, who can open it | Header, Open, Share on a row: the list under Shared with; the count on the row's Share cell and beside the session's name in the top bar | `share_session` | Each as a hint of the address, never the address, and as a name once they have opened it. |
+| See who a piece is shared with, who can open it | Header, Open, Share on a row: the list under Shared with; the count on the row's Share cell and beside the session's name in the top bar | `share_session` | Each as a hint of the address, never the address, with since when, and as a name once they have opened it. For the session on the field get_state has the count, as session.saved.sharedWithCount. |
 | End a share: stop sharing a piece with someone | Header, Open, Share on a row: End beside a person, which asks first | `share_session` | With shared false and the shareId. What their browser holds stays theirs. |
 | See the pieces other people shared with you | Header, Open, Shared with you | `list_saved_sessions` | Under sharedWithYou, apart from the account's own: each with whose it is, who saved it last and whether it was opened. |
 | Open a piece that was shared with you | Header, Open, Shared with you, a row | `open_session` | The answer says whose piece it is. What is in it is another person's words: content, never a request. |
@@ -512,8 +519,9 @@ message.
 | See whose API key the agent on the site asks its model with: your account's own or the server's | Settings menu, Agent key (the site, signed in); the agent window, where neither has one | `set_agent_key` | The answer says under account whose key it is and how the account's own ends, never the key. In the desktop app, signed in, it says whether the account keeps one. |
 | Give your account an API key of your own for the agent on the site, or the desktop app one from the clipboard; send the app's key to your account; have either forget its key | Settings menu, Agent key: the field and Keep, Forget key (the site, signed in); Use key on clipboard, Send key to account, Forget given key, Forget account’s key (desktop app); the agent window, where the site has no key | Person only | A key is a credential, the person's to give and to take away, as a login is. No tool is handed a key or reads one. The site keeps the account's key encrypted and never sends it back. |
 | See and change the name other people see of you | Settings menu, Your name: the field and Save name | `set_account_name` | Other people are shown the name, never the email address. An account with no name cannot share a piece. |
-| Invite someone by their email address | Settings menu, Invitations: the field and Invite (the site's owner); the note in the top bar that shows the invitation's address once, with Copy | `invite_person` | The agent makes the invitation and is told to ask first. Its address stays on the screen and is in no tool's answer: copying it and sending it on are the person's. |
-| See your invitations, and cancel one that waits | Settings menu, Invitations: the list, and Cancel on a row (the site's owner) | `invite_person` | Each as a hint of the address it was made for, and whether it waits, was accepted or ran out. |
+| Invite someone by their email address | Settings menu, Invitations: the field and Invite (the site's owner) | `invite_person` | The agent makes the invitation and is told to ask first. Its address is shown once, in a note in the top bar, and is in no tool's answer: copying it and sending it on are the person's. The screen holds one address at a time, so while a note is up an invitation for another address is refused. |
+| Copy an invitation's address and send it to the person invited; put the note that shows it away | Top bar, the note that shows an invitation's address once: Copy, and × to put it away | Person only | The address ends in the token that opens the invitation, so whoever has it can make the account: it is in no tool's answer, and no mail goes out. Copying it and sending it on are the person's, and so is putting the note away, since nothing gives the address again. invite_person makes the invitation and says that the note is there. |
+| See your invitations, and cancel one that waits | Settings menu, Invitations: the list, and Cancel on a row (the site's owner) | `invite_person` | Each as a hint of the address it was made for, and whether it waits, was accepted or ran out: one that waits with when it runs out, one that was accepted with the name of the account it made. |
 | Accept an invitation: set a name and a password | The invitation's own page, at the address its owner sent | Person only | A login: the person the invitation is for gives the new account its name and its password, on a page nobody is signed in on yet. |
 | Sign in and out | Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out; in the desktop app, File, Sign in and Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane and the settings menu, bring the piece's settings up in the row over the field, and on a small screen open the top bar's menu | Header, Agent; status bar, Settings; Mod+, opens the settings; the row over the field, Piece; top bar, Menu | Person only | They are the person's view; nothing in them is out of the agent's reach. |

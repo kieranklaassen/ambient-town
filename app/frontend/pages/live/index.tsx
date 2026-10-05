@@ -4094,11 +4094,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     station: stationAgent.station,
     accountName,
     // Not the invitation that was made: its address ends in the token that opens it, and is the note's alone to show.
+    // Of it the tools have only whom it was made for, which opens nothing: a note that is up is then not replaced unseen.
     invitations: invitations && {
       look: invitations.look,
       make: invitations.make,
       cancel: invitations.cancel,
       note: invitations.note,
+      shownFor: invitations.made?.email ?? null,
     },
     engine: () => engineRef.current,
     state: () => stationAgent.read(pageState),

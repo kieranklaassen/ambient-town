@@ -97,10 +97,17 @@ const NO_SERVER =
 const SIGNED_OUT =
   'Nobody is signed in, so there is no account to save to. Signing in is the person\'s: ask them to use Sign in at the top right, or under File in the desktop app. The session is kept in this browser meanwhile.'
 
-/** Stops a tool that needs the account where there is none, saying what there is instead. */
-export function requireAccount(host: AgentHost): void {
-  if (!host.state().session.available) fail(NO_SERVER)
-  if (host.state().session.account === null) fail(SIGNED_OUT)
+/**
+ * Stops a tool that needs the account where there is none, saying what there
+ * is instead. `said` is the two sentences for a tool that saves nothing, in
+ * words about what it would have done.
+ */
+export function requireAccount(
+  host: AgentHost,
+  said: { none: string; signedOut: string } = { none: NO_SERVER, signedOut: SIGNED_OUT },
+): void {
+  if (!host.state().session.available) fail(said.none)
+  if (host.state().session.account === null) fail(said.signedOut)
 }
 
 // Stations ------------------------------------------------------------------------

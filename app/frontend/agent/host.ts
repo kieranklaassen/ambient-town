@@ -509,7 +509,18 @@ export interface AgentHost {
    * Settings; null for every other account. The address of one that was made
    * ends in the token that opens it and is the page's to show: it is not here.
    */
-  readonly invitations: Pick<Invitations, 'look' | 'make' | 'cancel' | 'note'> | null
+  readonly invitations:
+    | (Pick<Invitations, 'look' | 'make' | 'cancel' | 'note'> & {
+        /**
+         * For whom a note with an invitation's address is on the screen: the
+         * email address that invitation was made for, which is not the
+         * invitation's own address and opens nothing. Null while no note is
+         * up. The screen holds one such note, and the next invitation made
+         * takes its place. It is never put in an answer except as a hint.
+         */
+        readonly shownFor: string | null
+      })
+    | null
   /** Null until audio has started. */
   engine(): LiveEngine | null
   state(): AgentPageState

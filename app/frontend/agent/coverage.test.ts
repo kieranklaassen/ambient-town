@@ -64,8 +64,10 @@ describe('the parity matrix', () => {
     // The tenth is a file picker again, the system's own: the folder the desktop app keeps watching
     // is picked in its folder panel, so that no agent points the app at a place on the person's disk.
     // The eleventh is a login once more: accepting an invitation sets the name and the password of
-    // a new account, on a page of its own that nobody is signed in on yet.
-    expect(personOnly).toBeLessThanOrEqual(11)
+    // a new account, on a page of its own that nobody is signed in on yet. The twelfth is what that
+    // login is opened with: an invitation's address ends in its token, so copying it, sending it on
+    // and putting its note away stay with the person, and no tool is handed the address.
+    expect(personOnly).toBeLessThanOrEqual(12)
   })
 
   // `UPDATE_DOCS=1 npx vitest run app/frontend/agent/coverage.test.ts` rewrites the document's tables.

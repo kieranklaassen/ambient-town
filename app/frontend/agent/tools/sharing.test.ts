@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import { switchedOffInfo } from '@/pages/live/station-words'
+import type { Invitation } from '@/pages/live/use-invitations'
 import { CLAIM_KEPT_MS, ROSTER_WAIT_MS } from '@/station/roster'
 
 import { COVERAGE } from '../coverage'
@@ -104,7 +105,7 @@ describe('invite_person', () => {
     expect(made.invited).toBe('p…@example.com')
     expect(made.note).toMatch(/on the screen/)
     expect(made.note).toMatch(/never in a tool's answer/)
-    expect(made.invitations).toEqual([{ invitationId: 1, hint: 'p…@example.com', state: 'waiting' }])
+    expect(made.invitations).toEqual([{ invitationId: 1, hint: 'p…@example.com', state: 'waiting', expiresAt: expect.any(String) }])
     expect(await asked('invite_person')).toEqual({ invitations: made.invitations })
     await asked('get_state')
 
@@ -121,12 +122,16 @@ describe('invite_person', () => {
   it('cancels an invitation that waits, and passes on what the server says of one that does not', async () => {
     const host = signedIn()
     await call(host, 'invite_person', { email: 'pat@example.com' })
+    // The person has sent Pat's address on, and put its note away.
+    host.dismissInvitationNote()
     await call(host, 'invite_person', { email: 'lee@example.com' })
     expect(await call(host, 'invite_person', { cancel: 1 })).toEqual({
       cancelled: 1,
-      invitations: [{ invitationId: 2, hint: 'l…@example.com', state: 'waiting' }],
+      invitations: [{ invitationId: 2, hint: 'l…@example.com', state: 'waiting', expiresAt: expect.any(String) }],
     })
     expect(await refusal(host, 'invite_person', { cancel: 1 })).toBe('No invitation waits there any more.')
+    // With Lee's note put away too, the next address goes to the server.
+    host.dismissInvitationNote()
     // What is no address, and an address that has an account, are refused in the server's words, with no address in them.
     expect(await refusal(host, 'invite_person', { email: 'kim' })).toBe('That does not look like an email address.')
     expect(await refusal(host, 'invite_person', { email: ROBIN })).toBe(
@@ -135,6 +140,110 @@ describe('invite_person', () => {
     // One thing a call: an address to invite, or an invitation to cancel.
     expect(await refusal(host, 'invite_person', { email: 'kim@example.com', cancel: 2 })).toMatch(/not both/)
     expect((await call(host, 'invite_person')).invitations).toHaveLength(1)
+  })
+
+  it('makes no invitation for another address while the note of one is up, and none of it holds an address', async () => {
+    const host = signedIn()
+    const said: unknown[] = []
+    const waiting = async () => {
+      const { invitations } = await call(host, 'invite_person')
+      said.push(invitations)
+      return invitations.map((row: { invitationId: number }) => row.invitationId)
+    }
+    said.push(await call(host, 'invite_person', { email: 'pat@example.com' }))
+    const pats = host.invitationNote
+
+    // Pat's address is still on the screen: Lee's would take its place before the person has sent it on.
+    const refused = await refusal(host, 'invite_person', { email: 'lee@example.com' })
+    said.push(refused)
+    expect(refused).toMatch(/invitation for p…@example\.com is still on the screen/)
+    expect(refused).toMatch(/shown once/)
+    expect(refused).toMatch(/take its place/)
+    expect(refused).toMatch(/is the person's/)
+    expect(refused).toMatch(/Nothing was made\.$/)
+    expect(host.invitationNote).toBe(pats)
+    expect(await waiting()).toEqual([1])
+
+    // The person puts the note away, as its × does: Lee is invited.
+    host.dismissInvitationNote()
+    const lees = await call(host, 'invite_person', { email: 'lee@example.com' })
+    said.push(lees)
+    expect(lees.invited).toBe('l…@example.com')
+    expect(await waiting()).toEqual([2, 1])
+
+    // The same address again goes through: the invitation and its note take the place of the ones before.
+    said.push(await call(host, 'invite_person', { email: ' Lee@Example.com ' }))
+    expect(await waiting()).toEqual([3, 1])
+    expect(host.invitationNote).toMatch(/\/join#/)
+    expect(host.invitationNote).not.toBe(pats)
+
+    // Once the invitation in the note is cancelled there is no note to keep.
+    said.push(await call(host, 'invite_person', { cancel: 3 }))
+    said.push(await call(host, 'invite_person', { email: 'kim@example.com' }))
+    expect(await waiting()).toEqual([4, 1])
+
+    said.push(await call(host, 'get_state'))
+    const everything = JSON.stringify(said).toLowerCase()
+    for (const held of ['pat@', 'lee@', 'kim@', '/join', 'made-up-token']) expect(everything, held).not.toContain(held)
+    expect(agentTool('invite_person')!.description).toMatch(/one invitation's address at a time/)
+  })
+
+  it('says until when an invitation waits and whose account one made, and no address', async () => {
+    const host = signedIn()
+    // As the server lists them: one that waits, two that made an account, the second with no name yet, and one that ran out.
+    const rows: Invitation[] = [
+      { id: 4, email: 'pat@example.com', state: 'waiting', expiresAt: '2026-10-12T09:00:00.000Z', name: null },
+      { id: 3, email: 'lee@example.com', state: 'accepted', expiresAt: '2026-10-09T09:00:00.000Z', name: 'Lee' },
+      { id: 2, email: 'kim@example.com', state: 'accepted', expiresAt: '2026-10-08T09:00:00.000Z', name: null },
+      { id: 1, email: 'ash@example.com', state: 'expired', expiresAt: '2026-09-01T09:00:00.000Z', name: null },
+    ]
+    host.invitations!.look = async () => rows
+    const listed = await call(host, 'invite_person')
+    expect(listed).toEqual({
+      invitations: [
+        { invitationId: 4, hint: 'p…@example.com', state: 'waiting', expiresAt: '2026-10-12T09:00:00.000Z' },
+        { invitationId: 3, hint: 'l…@example.com', state: 'accepted', name: 'Lee' },
+        { invitationId: 2, hint: 'k…@example.com', state: 'accepted' },
+        { invitationId: 1, hint: 'a…@example.com', state: 'expired' },
+      ],
+    })
+    expect(JSON.stringify(listed)).not.toMatch(/(pat|lee|kim|ash)@/)
+    const { description } = agentTool('invite_person')!
+    expect(description).toMatch(/expiresAt/)
+    expect(description).toMatch(/the name of the account it made/)
+  })
+
+  it('answers that an invitation was made or cancelled where the list cannot be read after it, and fails where only the list was asked for', async () => {
+    const host = signedIn()
+    const invitations = host.invitations!
+    const { look } = invitations
+    // The server is not reached for the list: the page resolves null and leaves why in its note.
+    const down = 'The server could not be reached. Nothing was changed.'
+    const unread = async () => {
+      invitations.note = down
+      return null
+    }
+
+    invitations.look = unread
+    const made = await call(host, 'invite_person', { email: 'pat@example.com' })
+    expect(made).toEqual({
+      invited: 'p…@example.com',
+      note: expect.stringMatching(/on the screen/),
+      notListed: expect.stringMatching(/^The change was made\./),
+    })
+    expect(made.notListed).toMatch(/could not be listed just now/)
+    expect(made.notListed).toMatch(/invite_person with no argument/)
+    // A call that only lists has nothing else to answer with.
+    expect(await refusal(host, 'invite_person')).toBe(down)
+    // Made once: the address is on the screen, and the list has the one invitation.
+    expect(host.invitationNote).toMatch(/\/join#/)
+    invitations.look = look
+    expect((await call(host, 'invite_person')).invitations).toMatchObject([{ invitationId: 1, state: 'waiting' }])
+
+    invitations.look = unread
+    expect(await call(host, 'invite_person', { cancel: 1 })).toEqual({ cancelled: 1, notListed: made.notListed })
+    invitations.look = look
+    expect(await call(host, 'invite_person')).toEqual({ invitations: [] })
   })
 
   it('is the site owner\'s alone: another account is told so, and nothing is listed for it', async () => {
@@ -172,8 +281,10 @@ describe('share_session', () => {
       sessionId: piece,
       name: 'Rain study',
       note: SHARED_SAID,
-      sharedWith: [{ shareId: 1, name: null, hint: 'r…@example.com', opened: false }],
+      sharedWith: [{ shareId: 1, name: null, hint: 'r…@example.com', since: expect.any(String), opened: false }],
     })
+    // When it was shared, as the server wrote it.
+    expect(new Date(shared.sharedWith[0].since).toISOString()).toBe(shared.sharedWith[0].since)
     expect(JSON.stringify(shared).toLowerCase()).not.toContain(ROBIN)
 
     // The same words for an address nobody has an account with.
@@ -187,10 +298,11 @@ describe('share_session', () => {
       sessionId: piece,
       name: 'Rain study',
       sharedWith: [
-        { shareId: 1, name: 'Robin', hint: 'r…@example.com', opened: true },
-        { shareId: 2, name: null, hint: 'n…@example.com', opened: false },
+        { shareId: 1, name: 'Robin', hint: 'r…@example.com', since: shared.sharedWith[0].since, opened: true },
+        { shareId: 2, name: null, hint: 'n…@example.com', since: expect.any(String), opened: false },
       ],
     })
+    expect(agentTool('share_session')!.description).toMatch(/since when \(since\)/)
     expect(JSON.stringify([unknown, who]).toLowerCase()).not.toMatch(/robin@|nobody@/)
   })
 
@@ -218,6 +330,38 @@ describe('share_session', () => {
     expect(await refusal(host, 'share_session', { sessionId: piece, shared: false, shareId: 1 })).toBe('That share has ended already.')
   })
 
+  it('answers that a session was shared or a share ended where the list cannot be read after it, and fails where only the list was asked for', async () => {
+    const host = signedIn()
+    const robin = host.account.as('other')
+    const piece = await saved(host)
+    const { sessionShares } = host
+    const down = 'The server could not be reached.'
+    host.sessionShares = () => Promise.reject(new Error(down))
+
+    const shared = await call(host, 'share_session', { sessionId: piece, email: ROBIN })
+    expect(shared).toEqual({
+      sessionId: piece,
+      name: 'Rain study',
+      note: SHARED_SAID,
+      notListed: expect.stringMatching(/^The change was made\./),
+    })
+    expect(shared.notListed).toMatch(/could not be listed just now/)
+    expect(shared.notListed).toMatch(/share_session with the sessionId alone/)
+    expect((await robin.list()).shared).toMatchObject([{ id: piece }])
+    // A call that only lists has nothing else to answer with.
+    expect(await refusal(host, 'share_session', { sessionId: piece })).toBe(down)
+
+    expect(await call(host, 'share_session', { sessionId: piece, shared: false, shareId: 1 })).toEqual({
+      sessionId: piece,
+      name: 'Rain study',
+      ended: 1,
+      notListed: shared.notListed,
+    })
+    expect((await robin.list()).shared).toEqual([])
+    host.sessionShares = sessionShares
+    expect(await call(host, 'share_session', { sessionId: piece })).toEqual({ sessionId: piece, name: 'Rain study', sharedWith: [] })
+  })
+
   it('takes a piece that is shared with the account off its list, and leaves sharing it to whose it is', async () => {
     const host = signedIn()
     const robin = host.account.as('other')
@@ -238,7 +382,7 @@ describe('share_session', () => {
     expect(left).toMatchObject({ sessionId: piece, left: true })
     expect(left.note).toMatch(/off this account's list/)
     expect(left.note).toMatch(/stays with Robin/)
-    expect(left.note).toMatch(/save_session/)
+    expect(left.note).toMatch(/save_session with copy and a name keeps it/)
     expect((await call(host, 'list_saved_sessions')).sharedWithYou).toEqual([])
     expect(await robin.shares(piece)).toEqual([])
     expect(host.arrangement.strokes).toHaveLength(1)
@@ -296,6 +440,18 @@ describe('copy_shared_session', () => {
     expect(await call(host, 'open_session', { sessionId: copy.sessionId })).toMatchObject({ name: 'Evening', strokes: 1 })
     // A second copy is under a name counted on.
     expect(await call(host, 'copy_shared_session', { sessionId: piece })).toMatchObject({ name: 'Evening 2', copiedFrom: piece })
+  })
+
+  it('cuts a name that is as long as a name may be to make room for the count', async () => {
+    const host = signedIn()
+    // Eighty characters, with a space where the cut for " 2" falls: the cut leaves no space behind it.
+    const long = `${'n'.repeat(77)} nn`
+    const piece = await sharedWithSam(host, long)
+    expect(await call(host, 'copy_shared_session', { sessionId: piece })).toMatchObject({ name: long })
+    const second = await call(host, 'copy_shared_session', { sessionId: piece })
+    expect(second.name).toBe(`${'n'.repeat(77)} 2`)
+    const names = (await call(host, 'list_saved_sessions')).sessions.map((row: { name: string }) => row.name)
+    expect(names).toEqual([second.name, long])
   })
 
   it('names the sounds a copy was made without', async () => {
@@ -424,6 +580,19 @@ describe('sharing in the parity matrix', () => {
     expect(toolsAt(/the note that says a piece was shared with you/)).toEqual(['list_saved_sessions'])
     expect(toolsAt(/Open it, Keep mine, Save a copy/)).toEqual(['sync_session', 'settle_newer_save', 'get_state'])
     expect(toolsAt(/The line under the top bar that says a share ended/)).toEqual(['get_state', 'save_session'])
+  })
+
+  it('leaves copying an invitation\'s address, sending it on and putting its note away to the person', () => {
+    const note = rows.filter((row) => /^Copy an invitation's address/.test(row.action))
+    expect(note).toHaveLength(1)
+    expect(note[0].tools).toEqual([])
+    expect(note[0].action).toMatch(/put the note that shows it away/)
+    expect(note[0].where).toMatch(/Copy, and ×/)
+    expect(note[0].note).toMatch(/token/)
+    // An agent that looks for it finds the tool that says so.
+    const found = (query: string) => searchTools(query, AGENT_TOOLS).map((tool) => tool.name)
+    expect(found('copy the invitation address')[0]).toBe('invite_person')
+    expect(found('send the address of an invitation on')[0]).toBe('invite_person')
   })
 
   it('leaves accepting an invitation to the person', () => {

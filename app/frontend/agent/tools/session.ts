@@ -49,7 +49,7 @@ import {
   remoteOf,
   requireAccount,
 } from './shared'
-import { asked, shareEnded, sharingHint, whoseSession } from './sharing'
+import { asked, shareEnded, sharedWithCount, sharingHint, whoseSession } from './sharing'
 import { describeSoundcloudBriefly, soundcloudHint } from './soundcloud'
 import { describeStation, onRemote, stationHints } from './stations'
 import { realignOf } from './transport'
@@ -329,6 +329,7 @@ export function describeState(host: AgentHost) {
   // On a remote the session is put aside, and the state says nothing of it.
   const sharing = remote ? null : sharingHint(state.session)
   if (sharing) hints.push(sharing)
+  const sharedWith = sharedWithCount(state.session)
   const whole = {
     audio: state.audio.status,
     // This page among the account's stations; left out where it has none.
@@ -385,6 +386,8 @@ export function describeState(host: AgentHost) {
             changedSinceSaved: state.session.current.edited,
             // Its file has a save the account could not be given yet.
             ...(state.session.current.behind ? { accountBehind: true } : {}),
+            // One of the account's own that is shared, and with how many: a save replaces the copy they open (share_session has who).
+            ...(sharedWith > 0 ? { sharedWithCount: sharedWith } : {}),
           }
         : null,
       // Whose piece that is, where it is someone else's, shared with this account: saving it replaces the one copy for everyone.
@@ -954,7 +957,7 @@ export const sessionTools: AgentTool[] = [
     name: 'save_session',
     title: 'Save the session',
     description:
-      'Saves the whole session to the person\'s account: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, the recipes of any made sounds it uses, the audio of any recorded takes it uses and the audio files of the Local and Library sounds it uses, each uploaded the first time. With a saved session on the field it saves over that one (name renames it); a session never saved needs a name. copy saves it as a new session under the name given and leaves the old one as it was. Where the one on the field is someone else\'s piece, shared with the account (session.whose in get_state), a save goes over the one copy for everyone and no earlier version is kept, so ask the person first; it keeps the name its owner gave it, a name without copy is refused, and copy with a name makes a session of the account\'s own and leaves theirs as it was. When the share has ended the save is refused in a sentence that says so, nothing on the field is lost, and copy with a name keeps it. The Save cell in the top bar and Mod+S in the Rails app, Save to account under File in the desktop app. The server refuses when the account\'s copy was saved from somewhere else since this one started from it: get_state then has session.newerInAccount, for settle_newer_save. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in.',
+      'Saves the whole session to the person\'s account: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, the recipes of any made sounds it uses, the audio of any recorded takes it uses and the audio files of the Local and Library sounds it uses, each uploaded the first time. With a saved session on the field it saves over that one (name renames it); a session never saved needs a name. copy saves it as a new session under the name given and leaves the old one as it was. A save of a session that is shared replaces the copy the others open (sharedWithCount under session.saved in get_state says with how many). Where the one on the field is someone else\'s piece, shared with the account (session.whose in get_state), a save goes over the one copy for everyone and no earlier version is kept, so ask the person first; it keeps the name its owner gave it, a name without copy is refused, and copy with a name makes a session of the account\'s own and leaves theirs as it was. When the share has ended the save is refused in a sentence that says so, nothing on the field is lost, and copy with a name keeps it. The Save cell in the top bar and Mod+S in the Rails app, Save to account under File in the desktop app. The server refuses when the account\'s copy was saved from somewhere else since this one started from it: get_state then has session.newerInAccount, for settle_newer_save. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in.',
     area: 'session',
     input: object({
       name: string('What to call it. Needed for a session that has never been saved, and with copy.', {

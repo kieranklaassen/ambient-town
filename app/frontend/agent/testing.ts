@@ -45,6 +45,7 @@ import { Proposals } from '@/pages/live/proposals'
 import { Sketches } from '@/pages/live/sketches'
 import type { SampleItem } from '@/pages/live/sample-library'
 import {
+  SESSION_NAME_LENGTH,
   ServerError,
   SessionConflict,
   ShareEnded,
@@ -155,7 +156,10 @@ interface KeptShare {
   piece: number
   email: string
   since: string
+  /** Opened or saved by the person since it was last made. */
   opened: boolean
+  /** An account opened it at some time: it stays with that account when it is ended and made again. */
+  stays: boolean
   ended: boolean
 }
 
@@ -184,10 +188,14 @@ function createTestAccount(email: string) {
     const piece = pieces.get(id)
     return piece ? { name: people[piece.saver].name, you: piece.saver === asking } : null
   }
-  /** One nobody opened goes altogether; one that was opened is kept, so that the person is told it ended. */
+  /** One no account ever opened goes altogether; one that stays with an account is kept, so that the person is told it ended. */
   const end = (share: KeptShare) => {
-    if (share.opened) share.ended = true
+    if (share.stays) share.ended = true
     else shares = shares.filter((entry) => entry !== share)
+  }
+  /** Its owner is shown the person's name from here on. */
+  const opening = (share: KeptShare | null | undefined) => {
+    if (share) Object.assign(share, { opened: true, stays: true })
   }
 
   /** The piece for its owner and for a person it is shared with (`share` is theirs); refused for everyone else. */
@@ -235,8 +243,7 @@ function createTestAccount(email: string) {
     },
     async open(id) {
       const { piece, row, share } = reach(id, who)
-      // Its owner is shown their name from here on.
-      if (share) share.opened = true
+      opening(share)
       return { ...row, ...copyOf(piece.body) }
     },
     async save({ id, revision, name, score, made, takes, files = [] }) {
@@ -254,6 +261,8 @@ function createTestAccount(email: string) {
       if (share && revision === undefined) {
         throw new ServerError('A save of a piece that is shared with you says which save it started from.', 422)
       }
+      // Whoever saves it has it open, whatever becomes of the save.
+      opening(share)
       if (revision !== undefined && revision !== row.revision) {
         throw new SessionConflict('This session was saved from somewhere else since it was opened here.', {
           ...row,
@@ -273,6 +282,8 @@ function createTestAccount(email: string) {
       owned(id, who)
       pieces.delete(id)
       rows[who] = rows[who].filter((row) => row.id !== id)
+      // Its shares end with it.
+      for (const share of standing(id)) end(share)
     },
     async shares(id) {
       owned(id, who)
@@ -288,9 +299,10 @@ function createTestAccount(email: string) {
       owned(id, who)
       const to = address.trim().toLowerCase()
       if (!standing(id).some((share) => share.email === to)) {
-        // One that ended is taken up again as one nobody has opened.
-        const others = shares.filter((share) => !(share.piece === id && share.email === to))
-        shares = [...others, { id: ++lastShare, piece: id, email: to, since: when(lastShare), opened: false, ended: false }]
+        // One that ended is taken up again as one not opened yet, which stays with the account that opened it before.
+        const before = shares.find((share) => share.piece === id && share.email === to)
+        const others = shares.filter((share) => share !== before)
+        shares = [...others, { id: ++lastShare, piece: id, email: to, since: when(lastShare), opened: false, stays: before?.stays ?? false, ended: false }]
       }
       return 'This piece is shared with that address. An account that has it finds the piece under Shared with you. No mail is sent, so tell them yourself.'
     },
@@ -308,8 +320,11 @@ function createTestAccount(email: string) {
     },
     async copy(id) {
       const { piece, row } = reach(id, who)
+      // Under its name, or with the first count after it that is free, cut to make room for the count (`name_free_for` in `arrangement.rb`).
       let name = row.name
-      for (let n = 2; rows[who].some((entry) => entry.name === name); n += 1) name = `${row.name} ${n}`
+      for (let n = 2; rows[who].some((entry) => entry.name === name); n += 1) {
+        name = `${row.name.slice(0, SESSION_NAME_LENGTH - ` ${n}`.length).trimEnd()} ${n}`
+      }
       const copied = { id: ++lastPiece, name, updatedAt: when(lastPiece), revision: 0 }
       pieces.set(copied.id, { owner: who, saver: who, body: copyOf(piece.body) })
       rows[who] = [copied, ...rows[who]]
@@ -418,10 +433,12 @@ export interface TestHost extends AgentHost {
   invitations: AgentHost['invitations']
   /**
    * The address of the invitation made last, which the page shows in a note
-   * of its own and hands to no tool; null while there is none, and once that
-   * invitation is cancelled.
+   * of its own and hands to no tool; null while there is none, once that
+   * invitation is cancelled, and once the note is put away.
    */
-  invitationNote: string | null
+  readonly invitationNote: string | null
+  /** Puts the note with the invitation's address away, as the person's × on it does. Nothing gives the address again. */
+  dismissInvitationNote(): void
   /**
    * What stands behind the host's SoundCloud, where the page has the export
    * render, Rails and SoundCloud itself. A test replaces either to say how
@@ -726,11 +743,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   }
   // The site's invitations as the page's hook has them for the owner (`use-invitations.ts`): what the
   // server refuses is resolved as its sentence and left in `note`, and the address of one that was made
-  // goes to the page's note alone.
-  let invited: number | null = null
+  // goes to the page's note alone. Of the invitation in that note the tools have whom it was made for.
+  let shown: MadeInvitation | null = null
   const whyNot = (error: unknown) => (error instanceof Error ? error.message : String(error))
   const invitations: NonNullable<AgentHost['invitations']> = {
     note: null,
+    get shownFor() {
+      return shown?.email ?? null
+    },
     look: async () => {
       invitations.note = null
       try {
@@ -743,9 +763,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     make: async (email) => {
       invitations.note = null
       try {
-        const made = accounts.invitations.make(email)
-        invited = made.id
-        host.invitationNote = made.address
+        shown = accounts.invitations.make(email)
         return null
       } catch (error) {
         return (invitations.note = whyNot(error))
@@ -756,7 +774,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       try {
         accounts.invitations.cancel(id)
         // The address on the screen opens nothing once its invitation is cancelled.
-        if (invited === id) host.invitationNote = null
+        if (shown?.id === id) shown = null
         return null
       } catch (error) {
         return (invitations.note = whyNot(error))
@@ -1002,7 +1020,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       }
     },
     invitations: server && options.account !== undefined ? invitations : null,
-    invitationNote: null,
+    get invitationNote() {
+      return shown?.address ?? null
+    },
+    dismissInvitationNote: () => {
+      shown = null
+    },
     engine: () => engine,
     state: () => ({ ...page, sounds: sounds() }),
     // As the page does when it is drawn again: the hand hears of the sounds there are now.
