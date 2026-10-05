@@ -707,6 +707,24 @@ describe('recording and keeping', () => {
     expect(said(made)).toBe('The microphone is not allowed on this page.')
   })
 
+  it('says why on the page itself, which makes its host anew at every render', async () => {
+    const made = await rig()
+    const { push, host, script } = made
+    // As `pages/live/index.tsx` hands it out: a host's `state()` is the render it was made in, and
+    // `settle` is over when the next render has made another.
+    let shown = host
+    const render = () => {
+      const state = host.state()
+      shown = { ...host, state: () => state, settle: async () => render() }
+    }
+    render()
+    Object.assign(script, { host: { page: () => shown, chords: () => null } })
+    push.tap('record')
+    await settle()
+    expect(host.page.recording.state).toBe('idle')
+    expect(said(made)).toBe('The live input could not be opened. The Input tab says why.')
+  })
+
   it('records under a foot with the second pedal', async () => {
     const made = await rig()
     const { device, host } = made

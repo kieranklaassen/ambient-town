@@ -620,7 +620,9 @@ export class PushScript {
         // A refusal is the page's own state: it reads back once the page has drawn again.
         .then(() => page.settle())
         .then(() => {
-          const { recording, input } = page.state()
+          // The page makes its host anew at every render: the one this press came with still reads
+          // the page as it stood then, before there was a refusal to read.
+          const { recording, input } = (this.host.page() ?? page).state()
           const why = recording.error ?? (recording.state === 'idle' ? input.error : null)
           if (why) this.say(why)
         })
