@@ -190,6 +190,17 @@ export function useLengthDrag(options: UseLengthDragOptions) {
         drag.clientX = event.clientX
         if (!drag.moved) {
           if (Math.abs(event.clientX - drag.originX) <= CLICK_SLOP_PX) return
+          // The scale and the end as they are now that the drag takes hold, not as they were at the press: a
+          // length that changed under a press held still (an arrow key, an undo, an agent) has moved both, and
+          // read against the old ones the first move would take that change back.
+          const { viewRef, bars, pxPerBeat } = latest.current
+          const pane = viewRef.current
+          if (pane && pxPerBeat > 0) {
+            const pressPx = drag.originX - pane.getBoundingClientRect().left + pane.scrollLeft
+            drag.grabPx = pressPx - bars * BEATS_PER_BAR * pxPerBeat
+            drag.pxPerBeat = pxPerBeat
+            drag.extentPx = pane.scrollWidth
+          }
           drag.moved = true
           latest.current.onHold()
           latest.current.onGestureStart()
