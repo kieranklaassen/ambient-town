@@ -5,6 +5,14 @@ class SessionsController < ApplicationController
   allow_unauthenticated_access only: %i[ new create ]
   rate_limit to: 10, within: 3.minutes, only: :create, with: -> { refuse TOO_MANY, :too_many_requests }
 
+  # The page's fetch is told in words it can show, as it is by everything else it asks
+  # (AccountEndpoint). The login page's form is left the error page.
+  rescue_from ActionController::InvalidAuthenticityToken do |error|
+    raise error unless request.format.json?
+
+    render json: { error: "This page is out of date. Reload it and try again." }, status: :unprocessable_entity
+  end
+
   def new
     return redirect_to root_url if auto_login?
 

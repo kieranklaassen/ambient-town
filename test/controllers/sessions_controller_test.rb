@@ -105,6 +105,28 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to new_session_path
   end
 
+  test "signing in or out from the page with a forgery token that no longer stands says to reload, in words" do
+    with_forgery_protection do
+      assert_no_difference -> { Session.count } do
+        post session_path, params: { email_address: @user.email_address, password: "password" }, as: :json
+      end
+      assert_response :unprocessable_entity
+      assert_equal "This page is out of date. Reload it and try again.", response.parsed_body["error"]
+
+      sign_in_as(@user)
+      assert_no_difference -> { Session.count } do
+        delete session_path, as: :json
+      end
+      assert_response :unprocessable_entity
+      assert_equal "This page is out of date. Reload it and try again.", response.parsed_body["error"]
+
+      # The login page's form is answered as it was.
+      post session_path, params: { email_address: @user.email_address, password: "password" }
+      assert_response :unprocessable_entity
+      assert_equal "text/html", response.media_type
+    end
+  end
+
   test "signing in at the login page leads back to a page that was asked for, never to something that was sent" do
     # The page's own sign-out, from a tab whose sign-in was ended in another.
     delete session_path, as: :json
@@ -194,4 +216,12 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
       assert_response :success
     end
   end
+
+  private
+    def with_forgery_protection
+      previous, ActionController::Base.allow_forgery_protection = ActionController::Base.allow_forgery_protection, true
+      yield
+    ensure
+      ActionController::Base.allow_forgery_protection = previous
+    end
 end
