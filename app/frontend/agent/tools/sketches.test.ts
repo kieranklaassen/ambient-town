@@ -96,6 +96,19 @@ describe('sketch_sound', () => {
     host.arrangement.setTempo(120)
   })
 
+  it('refuses a start off the grid with no room left for the shortest sound, as it refuses the end itself', async () => {
+    const host = createTestHost()
+    // The length a call may give is at least the shortest stroke; the cut at the end of the loop keeps to that too.
+    const { minimum } = (agentTool('sketch_sound')!.input.properties as Record<string, { minimum: number }>).durationSec
+    expect(await refusal(host, 'sketch_sound', { startSec: 31.99, durationSec: 4, snap: false })).toMatch(
+      /at the end of the loop/,
+    )
+    expect(openIds(host)).toEqual([])
+    const near = (await call(host, 'sketch_sound', { startSec: 31.9, durationSec: 4, snap: false })).sketched
+    expect(near.startSec).toBe(31.9)
+    expect(near.durationSec).toBeGreaterThanOrEqual(minimum)
+  })
+
   it('refuses a line it cannot draw, a place past the loop and a full field', async () => {
     const host = createTestHost()
     expect(await refusal(host, 'sketch_sound', { startSec: 0, durationSec: 4, levels: [[0.5, 1], [0.2, 0]] })).toMatch(

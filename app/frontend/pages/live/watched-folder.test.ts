@@ -1,0 +1,269 @@
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { isLocalFileUrl, isWatchedUrl, WATCHED_ROUTE } from '@/audio/local-file-url'
+
+import {
+  findDesktopWatchedFolder,
+  sameSamples,
+  watchedFolderInfo,
+  watchedFolderLine,
+  watchedIds,
+  watchedSamples,
+  watchedUrl,
+  type WatchedFile,
+  type WatchedFolderStatus,
+} from './watched-folder'
+
+const key = (letter: string) => letter.repeat(32)
+const file = (letter: string, name: string, modified: number, extra: Partial<WatchedFile> = {}): WatchedFile => ({
+  key: key(letter),
+  name,
+  former: [],
+  size: 4000,
+  modified,
+  ...extra,
+})
+
+const HUM = file('a', 'Kitchen hum.m4a', 1000)
+const RAIN = file('b', 'Rain on the roof.m4a', 2000)
+const BARE = file('c', '20261003 070455-9C31A6E0.m4a', 3000)
+const NONE = new Map<string, number>()
+
+const watching = (files: readonly WatchedFile[], extra: Partial<WatchedFolderStatus> = {}): WatchedFolderStatus => ({
+  folder: { name: 'Recordings', path: '/Users/someone/Recordings' },
+  files,
+  error: null,
+  more: 0,
+  ...extra,
+})
+
+describe('where a watched file is fetched from', () => {
+  it('is the shell’s route and the file’s key, and says nothing of where the file is', () => {
+    expect(watchedUrl(HUM)).toBe(`/watched-folder/${key('a')}?v=1000-4000`)
+    expect(watchedUrl(HUM).startsWith(WATCHED_ROUTE)).toBe(true)
+  })
+
+  it('is another address once the file is written again', () => {
+    expect(watchedUrl({ ...HUM, modified: 1001 })).not.toBe(watchedUrl(HUM))
+    expect(watchedUrl({ ...HUM, size: 4001 })).not.toBe(watchedUrl(HUM))
+  })
+
+  it('is a file of this computer, as a folder opened by hand is, and nothing else is', () => {
+    expect(isWatchedUrl(watchedUrl(HUM))).toBe(true)
+    expect(isLocalFileUrl(watchedUrl(HUM))).toBe(true)
+    expect(isLocalFileUrl('blob:app://ambient-live/1')).toBe(true)
+    for (const url of ['/rails/active_storage/blobs/1/rain.wav', 'https://example.com/watched-folder/1', 'packs/watched-folder/a.wav', '']) {
+      expect(isWatchedUrl(url), url).toBe(false)
+      expect(isLocalFileUrl(url), url).toBe(false)
+    }
+  })
+})
+
+describe('the sample id of a watched file', () => {
+  it('is below zero and its own, in a piece that knows none of them', () => {
+    const ids = watchedIds([HUM, RAIN, BARE], NONE, [], [])
+    expect([...ids.values()].sort((a, b) => b - a)).toEqual([-1, -2, -3])
+  })
+
+  it('stays the same while the folder changes around it', () => {
+    const first = watchedIds([HUM, RAIN], NONE, [], [])
+    const newer = file('d', 'New Recording.m4a', 4000)
+    const second = watchedIds([newer, RAIN, HUM], first, [], [])
+    expect(second.get(HUM.key)).toBe(first.get(HUM.key))
+    expect(second.get(RAIN.key)).toBe(first.get(RAIN.key))
+    expect(second.get(newer.key)).toBe(-3)
+  })
+
+  it('is never one a file of this folder had before, once that file has gone', () => {
+    const first = watchedIds([HUM, RAIN], NONE, [], [])
+    // Rain is deleted and another recording made: strokes painted with Rain do not start playing the new one.
+    const newer = file('d', 'New Recording.m4a', 4000)
+    const second = watchedIds([HUM, newer], first, [], [])
+    expect(second.get(newer.key)).not.toBe(first.get(RAIN.key))
+    expect(second.get(newer.key)).toBe(-3)
+  })
+
+  it('steps round the sounds of a folder opened by hand', () => {
+    const ids = watchedIds([HUM, RAIN], NONE, [{ id: -1 }, { id: -2 }], [])
+    expect([...ids.values()].sort((a, b) => b - a)).toEqual([-3, -4])
+  })
+
+  it('is the id of the piece’s sound of its name, so strokes painted on an earlier launch sound again', () => {
+    const ids = watchedIds([HUM, RAIN], NONE, [], [{ id: -7, name: 'Rain on the roof.m4a' }])
+    expect(ids.get(RAIN.key)).toBe(-7)
+    // The other is below every id in use, the piece's too.
+    expect(ids.get(HUM.key)).toBe(-8)
+  })
+
+  it('is the piece’s sound of a name it went by before it was renamed', () => {
+    const renamed = file('b', 'Storm.m4a', 2000, { former: ['Rain on the roof.m4a', '20261002 193012-0B7D44F1.m4a'] })
+    const byLatest = watchedIds([renamed], NONE, [], [{ id: -7, name: 'Rain on the roof.m4a' }])
+    expect(byLatest.get(renamed.key)).toBe(-7)
+    const byFirst = watchedIds([renamed], NONE, [], [{ id: -9, name: '20261002 193012-0B7D44F1.m4a' }])
+    expect(byFirst.get(renamed.key)).toBe(-9)
+    // Its name now comes before any it had.
+    const both = watchedIds([renamed], NONE, [], [{ id: -9, name: 'Rain on the roof.m4a' }, { id: -4, name: 'Storm.m4a' }])
+    expect(both.get(renamed.key)).toBe(-4)
+  })
+
+  it('takes the piece’s id when a piece that knows it is opened after it was listed', () => {
+    const held = watchedIds([HUM, RAIN], NONE, [], [])
+    const ids = watchedIds([HUM, RAIN], held, [], [{ id: -40, name: 'Kitchen hum.m4a' }])
+    expect(ids.get(HUM.key)).toBe(-40)
+    expect(ids.get(RAIN.key)).toBe(held.get(RAIN.key))
+  })
+
+  it('keeps its own when the piece already uses it, whatever name the piece knows it by', () => {
+    const held = new Map([[HUM.key, -5]])
+    const ids = watchedIds([HUM], held, [], [{ id: -5, name: 'Older name.m4a' }, { id: -6, name: 'Kitchen hum.m4a' }])
+    expect(ids.get(HUM.key)).toBe(-5)
+  })
+
+  it('stays the piece’s sound when another recording is given its title', () => {
+    // Rain is painted with. An earlier recording is then titled the same, so the shell
+    // tells the two apart by their file names, and Rain's name now has its file's beside it.
+    const held = new Map([[HUM.key, -1], [RAIN.key, -2]])
+    const twin = { ...HUM, name: 'Rain on the roof.m4a', former: ['Kitchen hum.m4a'] }
+    const rain = { ...RAIN, name: 'Rain on the roof (20261002 193012-0B7D44F1).m4a', former: ['Rain on the roof.m4a'] }
+    const ids = watchedIds([twin, rain], held, [], [{ id: -2, name: 'Rain on the roof.m4a' }])
+    expect(ids.get(RAIN.key)).toBe(-2)
+    expect(ids.get(HUM.key)).toBe(-1)
+  })
+
+  it('leaves a sound to the folder opened by hand when that already answers to the piece’s id', () => {
+    const ids = watchedIds([HUM], NONE, [{ id: -7 }], [{ id: -7, name: 'Kitchen hum.m4a' }])
+    expect(ids.get(HUM.key)).toBe(-8)
+  })
+
+  it('gives two files of one name ids of their own', () => {
+    const twin = file('e', 'Kitchen hum.m4a', 1500)
+    const ids = watchedIds([HUM, twin], NONE, [], [{ id: -7, name: 'Kitchen hum.m4a' }])
+    expect(new Set(ids.values()).size).toBe(2)
+    expect(ids.get(HUM.key)).toBe(-7)
+  })
+
+  it('never hands out the same id twice, whatever it is given', () => {
+    const files = Array.from({ length: 40 }, (_, index) => file(String.fromCharCode(65 + index), `Take ${index % 7}.m4a`, index))
+    const known = [{ id: -3, name: 'Take 1.m4a' }, { id: -3, name: 'Take 2.m4a' }, { id: -11, name: 'Take 5.m4a' }]
+    const held = new Map([[files[0].key, -11], [files[1].key, -11], [files[2].key, -2]])
+    const ids = watchedIds(files, held, [{ id: -2 }, { id: -5 }], known)
+    expect(ids.size).toBe(files.length)
+    expect(new Set(ids.values()).size).toBe(files.length)
+    for (const id of ids.values()) {
+      expect(id).toBeLessThan(0)
+      expect([-2, -5]).not.toContain(id)
+    }
+  })
+})
+
+describe('the watched files as Local sounds', () => {
+  const ids = new Map([[HUM.key, -1], [RAIN.key, -2], [BARE.key, -3]])
+
+  it('lists the newest first, each under its name and at its address', () => {
+    expect(watchedSamples([HUM, BARE, RAIN], ids)).toEqual([
+      { id: -3, name: BARE.name, url: watchedUrl(BARE) },
+      { id: -2, name: RAIN.name, url: watchedUrl(RAIN) },
+      { id: -1, name: HUM.name, url: watchedUrl(HUM) },
+    ])
+  })
+
+  it('orders files written in the same moment by name', () => {
+    const [first, second] = watchedSamples([file('b', 'B.m4a', 5), file('a', 'A.m4a', 5)], new Map([[key('a'), -1], [key('b'), -2]]))
+    expect([first.name, second.name]).toEqual(['A.m4a', 'B.m4a'])
+  })
+
+  it('leaves out what is not audio the app reads, and a file with no id', () => {
+    const notes = file('n', 'Notes.txt', 9000)
+    const layered = file('q', 'Layered.qta', 9001)
+    const stray = file('s', 'Stray.m4a', 9002)
+    const all = new Map([...ids, [notes.key, -4], [layered.key, -5]])
+    expect(watchedSamples([notes, layered, stray, HUM], all).map((sample) => sample.name)).toEqual(['Kitchen hum.m4a'])
+  })
+
+  it('does not reorder the list it was given', () => {
+    const given = [HUM, BARE, RAIN]
+    watchedSamples(given, ids)
+    expect(given).toEqual([HUM, BARE, RAIN])
+  })
+})
+
+describe('two lists of sounds', () => {
+  const a = watchedSamples([HUM, RAIN], new Map([[HUM.key, -1], [RAIN.key, -2]]))
+
+  it('are the same when every sound has the same id, name and address, in the same order', () => {
+    expect(sameSamples(a, a.map((sample) => ({ ...sample })))).toBe(true)
+    expect(sameSamples([], [])).toBe(true)
+  })
+
+  it('differ by a sound more or fewer, another order, name, id or address', () => {
+    expect(sameSamples(a, a.slice(1))).toBe(false)
+    expect(sameSamples(a, [...a].reverse())).toBe(false)
+    expect(sameSamples(a, [{ ...a[0], name: 'Storm.m4a' }, a[1]])).toBe(false)
+    expect(sameSamples(a, [{ ...a[0], id: -9 }, a[1]])).toBe(false)
+    expect(sameSamples(a, [{ ...a[0], url: watchedUrl({ ...RAIN, modified: 2001 }) }, a[1]])).toBe(false)
+  })
+})
+
+describe('the line that says where the watched folder stands', () => {
+  it('says the app is being asked, before it has answered', () => {
+    expect(watchedFolderLine(null)).toBe('Asking the app…')
+    expect(watchedFolderInfo(null)).toContain('being asked')
+  })
+
+  it('says nothing is watched, and what choosing one would do', () => {
+    const none = watching([], { folder: null })
+    expect(watchedFolderLine(none)).toBe('No folder is watched.')
+    expect(watchedFolderInfo(none)).toContain('Choose folder picks one')
+  })
+
+  it('names the folder and counts its audio files', () => {
+    expect(watchedFolderLine(watching([]))).toBe('Watching Recordings · no audio files yet')
+    expect(watchedFolderLine(watching([HUM]))).toBe('Watching Recordings · 1 audio file')
+    expect(watchedFolderLine(watching([HUM, RAIN]))).toBe('Watching Recordings · 2 audio files')
+    expect(watchedFolderLine(watching([HUM, RAIN], { more: 12 }))).toBe('Watching Recordings · 2 audio files, 12 more not listed')
+    expect(watchedFolderInfo(watching([HUM, RAIN], { more: 12 }))).toContain('It holds 12 more than are listed.')
+    expect(watchedFolderInfo(watching([HUM]))).not.toContain('more than are listed')
+  })
+
+  it('gives the reason in place of a count when the folder cannot be read', () => {
+    const shut = watching([], { error: 'The folder is not there now. Its recordings are listed again when it is back.' })
+    expect(watchedFolderLine(shut)).toBe('The folder is not there now. Its recordings are listed again when it is back.')
+    expect(watchedFolderInfo(shut)).toContain('The app keeps trying')
+  })
+
+  it('keeps what the info view says within its box', () => {
+    for (const status of [null, watching([], { folder: null }), watching([HUM]), watching([HUM], { more: 1988 })]) {
+      expect(watchedFolderInfo(status).length).toBeLessThanOrEqual(320)
+    }
+  })
+})
+
+describe('finding the shell’s watched folder', () => {
+  const scope = globalThis as { ambientLiveDesktop?: unknown }
+  afterEach(() => {
+    delete scope.ambientLiveDesktop
+  })
+
+  const whole = { status: async () => null, choose: async () => null, forget: async () => null, look: async () => null, onChange: () => () => {} }
+
+  it('finds none in a browser', () => {
+    expect(findDesktopWatchedFolder()).toBeNull()
+  })
+
+  it('finds none in a desktop app from before it watched a folder', () => {
+    scope.ambientLiveDesktop = { isDesktop: true }
+    expect(findDesktopWatchedFolder()).toBeNull()
+  })
+
+  it('finds the one the preload script exposes', () => {
+    scope.ambientLiveDesktop = { watchedFolder: whole }
+    expect(findDesktopWatchedFolder()).toBe(whole)
+  })
+
+  it('takes nothing that is short of a part', () => {
+    for (const part of Object.keys(whole)) {
+      scope.ambientLiveDesktop = { watchedFolder: { ...whole, [part]: undefined } }
+      expect(findDesktopWatchedFolder(), part).toBeNull()
+    }
+  })
+})

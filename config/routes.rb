@@ -1,7 +1,7 @@
 Rails.application.routes.draw do
   resource :early_access, only: %i[ new create ], path: "early-access"
   # The landing page, and the list of those who asked on it to be let in.
-  resource :welcome, only: :show
+  resource :welcome, only: :show, format: false
   resources :invite_requests, only: %i[ index create ], path: "invites"
   resource :session
   resource :device, only: %i[ show create destroy ]

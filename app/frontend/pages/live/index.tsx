@@ -88,19 +88,15 @@ import AgentWindow from './agent-window'
 import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId } from '@/audio/takes'
-import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
+import DeviceStrip, { type ActiveSound } from './device-strip'
 import {
-  exportDoneNote,
   renderedFile,
   saveBlob,
   saveCover,
   summarizeExport,
   type ExportFile,
-  type ExportNote,
   type ExportResult,
-  type RenderedFile,
 } from './export-file'
-import { runExport, type ExportProgress } from './export-job'
 import ExportPanel, { lengthLine } from './export-panel'
 import {
   exportShapeWords,
@@ -260,6 +256,8 @@ import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
 import { useLink } from './use-link'
+import { useExport } from './use-export'
+import { useShownChannel } from './use-shown-channel'
 import { useFactory } from './use-factory'
 import EffectBrowser from './effect-browser'
 import { pressSwapCell } from './effect-picker'
@@ -291,6 +289,8 @@ import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
 import { useFocusMode } from './use-focus-mode'
 import { useMixerKey } from './use-mixer-key'
+import { useWatchedFolder } from './use-watched-folder'
+import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { barIsNarrow, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
 
@@ -333,6 +333,8 @@ const AUDIO_STATUS_INFO: Record<AudioStatus, string> = {
 const BRUSH_COLOURS = 6
 /** No program in the Link session has a name: the one list every such state shares. */
 const NO_LINK_NAMES: readonly string[] = []
+/** What a browser, or the desktop app before it has answered, has of a watched folder. */
+const NO_WATCHED_FILES: readonly WatchedFile[] = []
 /** How long the bar under the field in focus mode says what a press did. */
 const HAND_SAY_MS = 4500
 /** How long the line that says what a tap of two or three fingers did stays. */
@@ -613,8 +615,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         watchPressure: watchBrowserPressure,
       }),
   )
-  const [localSamples, setLocalSamples] = useState<SampleItem[]>([])
+  // The Local sounds: the files of a folder opened by hand, and in the desktop app those of the
+  // folder it watches (watched-folder.ts), which are listed by themselves and come first.
+  const [openedSamples, setOpenedSamples] = useState<SampleItem[]>([])
   const [localFolderName, setLocalFolderName] = useState<string | null>(null)
+  const watchedFolder = useWatchedFolder()
+  const [watchedSounds, setWatchedSounds] = useState<SampleItem[]>([])
+  // The id each watched file has here, by its key, and which of them are long recordings.
+  const watchedIdsRef = useRef<ReadonlyMap<string, number>>(new Map())
+  const longRecordingsRef = useRef<ReadonlySet<number>>(new Set())
+  const localSamples = useMemo(() => [...watchedSounds, ...openedSamples], [watchedSounds, openedSamples])
   const [sampleInfo, setSampleInfo] = useState<ReadonlyMap<number, SampleInfo>>(new Map())
   // Why each sound that could not be read has no audio: its row in the browser says so.
   const [sampleFaults, setSampleFaults] = useState<SampleFaults>(NO_FAULTS)
@@ -736,7 +746,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const instrumentPicksRef = useRef<PickTurns | null>(null)
   instrumentPicksRef.current ??= createPickTurns()
   const instrumentPicks = instrumentPicksRef.current
-  const [exporting, setExporting] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   // How many passes of the loop an export holds.
   const [keptExportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
@@ -744,16 +753,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const exportPasses = clampExportPasses(keptExportPasses)
   // The kind of file an export writes, its shape and its fade; with the passes, what the panel is set to.
   const [exportChoices, setExportChoices] = useState(() => readStoredExportChoices(browserStorage()))
-  // How far the export that is running is, and when it began on `Date.now`'s clock.
-  const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null)
-  const [exportStartedAt, setExportStartedAt] = useState<number | null>(null)
-  // The last export's files, kept with their bytes until the next: to save again, play back or send on.
-  const [exportResult, setExportResult] = useState<ExportResult | null>(null)
-  const [exportNote, setExportNote] = useState<ExportNote | null>(null)
-  // The channel the device strip shows; the browser's chains load onto it.
-  const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
-  // How many times the page has asked the strip for a chain: see `showChain`.
-  const [chainAsked, setChainAsked] = useState(0)
   // The desktop app's plug-in host; null in a browser tab.
   const { host: pluginHost, state: pluginState } = usePluginHost(browserStorage())
   // The way to the Mac app, for a browser tab only: the app itself, known by its plug-in host or its bridge, offers none.
@@ -888,17 +887,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [brushSample, brushRows],
   )
 
-  /**
-   * Brings a channel up in the bottom bar as its chain, where its effects are:
-   * the bar opens if it was folded, and the mix or the plug-in list gives way.
-   * What the door of a mixer strip does, from anywhere else on the page.
-   */
-  function showChain(channel: DeviceChannel) {
-    setDeviceChannel(channel)
-    setStripView('chain')
-    setBarOpen(true)
-    setChainAsked((asked) => asked + 1)
-  }
+  // The channel the device strip shows; the browser's chains load onto it. `showChain` brings one
+  // up in the bottom bar from anywhere else on the page, and `showInput` the Input tab.
+  const {
+    channel: deviceChannel,
+    setChannel: setDeviceChannel,
+    asked: chainAsked,
+    showChain,
+    showInput,
+  } = useShownChannel({ setStripView, setBarOpen })
 
   // The sound the strip's Sound channel edits: the selected stroke's, else the brush's. A sound merged into
   // another's channel has that one's strip and chain, so there it is the sound the channel is named after.
@@ -993,6 +990,25 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         .map((sound) => ({ id: sound.sampleId, name: sound.name })),
     [sounds],
   )
+  // The ones a folder opened by hand may take the place of: not those a watched file already is.
+  const knownToOpen = useMemo(() => {
+    const watched = new Set(watchedSounds.map((sample) => sample.id))
+    return watched.size === 0 ? knownLocalSounds : knownLocalSounds.filter((sound) => !watched.has(sound.id))
+  }, [knownLocalSounds, watchedSounds])
+
+  // What the desktop app says is in the folder it watches becomes Local sounds: when the app has
+  // answered, when a recording arrives, goes or is written again, and when a piece that knows one
+  // of them by name is opened.
+  const watchedFiles = watchedFolder?.status?.files ?? NO_WATCHED_FILES
+  useEffect(() => {
+    const ids = watchedIds(watchedFiles, watchedIdsRef.current, openedSamples, knownLocalSounds)
+    watchedIdsRef.current = ids
+    longRecordingsRef.current = new Set(
+      watchedFiles.filter((file) => file.size >= LONG_RECORDING_BYTES).map((file) => ids.get(file.key) as number),
+    )
+    const next = watchedSamples(watchedFiles, ids)
+    if (!sameSamples(next, watchedSounds)) changeWatchedSounds(next)
+  }, [watchedFiles, openedSamples, knownLocalSounds])
 
   // Ableton Link, in the desktop app: the plug-in host is the peer, and the
   // field follows the session it is in. What Link asks of the page it asks
@@ -1323,6 +1339,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }, [])
 
   const exportSettings: ExportSettings = { ...exportChoices, passes: exportPasses }
+  // The export itself: one render at a time, how far it is, the files it left and the line about them.
+  const {
+    exporting,
+    running: exportRunning,
+    progress: exportProgress,
+    startedAt: exportStartedAt,
+    result: exportResult,
+    note: exportNote,
+    exportAudio,
+    renderForUpload,
+    forget: forgetExport,
+  } = useExport({
+    engineRef,
+    settings: exportSettings,
+    notes: () => ({ held: noteRouter.latchedNotes, chords: chords.playingPlan }),
+    faults: sampleFaults,
+  })
   // With Realign on, how many passes it takes the sounds to be back together: a loop of that length closes as the piece does.
   const exportComesRound = useMemo(
     () => passesToComeRound(sounds.filter((sound) => sound.strokes > 0).map((sound) => sound.laneSec)),
@@ -1600,70 +1633,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
   }
 
-  /**
-   * Renders the piece as `settings` say and keeps the files in the export
-   * panel, with what was measured of them. Export hands them to the browser
-   * as downloads and Upload sends one on: there is one way of rendering.
-   * Null when the sound is off or an export is already running.
-   */
-  async function produceExport(settings: ExportSettings): Promise<ExportResult | null> {
-    const engine = engineRef.current
-    if (!engine || exporting) return null
-    setExporting(true)
-    setExportStartedAt(Date.now())
-    setExportProgress({ phase: 'rendering', fraction: 0, renderedSec: 0, totalSec: 0 })
-    try {
-      const result = await runExport(
-        engine,
-        settings,
-        { held: noteRouter.latchedNotes, chords: chords.playingPlan },
-        setExportProgress,
-        undefined,
-        // A sound that could not be read is not on its way: the export leaves it silent and says so.
-        sampleFaults,
-      )
-      setExportResult(result)
-      return result
-    } finally {
-      setExporting(false)
-      setExportProgress(null)
-      setExportStartedAt(null)
-    }
-  }
-
-  /**
-   * Renders the piece as the export panel is set, or as `settings` say, and
-   * hands the files to the browser as downloads. They stay in the panel
-   * afterwards, with what was measured of them.
-   */
-  async function exportAudio(settings: ExportSettings = exportSettings) {
-    if (!engineRef.current || exporting) return
-    setExportNote(null)
-    try {
-      const result = await produceExport(settings)
-      if (!result) return
-      for (const file of result.files) saveBlob(file.blob, file.name)
-      setExportNote(exportDoneNote(result.files, result))
-    } catch (error) {
-      // The panel says of the last export only that it failed. A render for an
-      // upload that fails says so in the Upload panel, and what was exported stays.
-      setExportResult(null)
-      setExportNote({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
-    }
-  }
-
-  /**
-   * What Upload sends when no exported file was picked for it: an export as
-   * the panel is set, kept in the panel and not saved. Where the panel says
-   * both, the WAV goes up: SoundCloud makes its own smaller copies.
-   */
-  async function renderForUpload(): Promise<RenderedFile> {
-    if (!engineRef.current) throw new Error('The sound is off: start it to render the piece.')
-    const result = await produceExport({ ...exportSettings, format: uploadFormat(exportSettings.format) })
-    if (!result) throw new Error('An export is running. Upload when it is done.')
-    return renderedFile(result, result.files[0])
-  }
-
   // Every sound with a stroke on the field gets decoded once there is an
   // engine and somewhere to fetch it from: strokes restored from a save,
   // dropped before audio started, or whose local folder was just opened again.
@@ -1731,12 +1700,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   )
 
   // Recording the live input ---------------------------------------------------
-
-  /** The Input tab, in front of the mix: where the device is picked and a refusal is spelled out. */
-  const showInput = useCallback(() => {
-    setDeviceChannel('input')
-    setStripView('chain')
-  }, [setStripView])
 
   const recording = useLiveRecording({
     engineRef,
@@ -1985,6 +1948,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         // A pack's sound is made ready when the pointer or the arrow keys reach it, not for being on
         // screen: there are thousands, and every one made ready is rendered and kept.
         if (!sample || (urgency === 'idle' && factorySample(sample.id)?.sound.pack !== undefined)) return
+        // Nor is a long recording of the watched folder: decoded, a few minutes are hundreds of megabytes.
+        if (urgency === 'idle' && longRecordingsRef.current.has(sample.id)) return
         preloadSample(sample.id, sample.url, urgency)
       },
       preset: (key, urgency) => {
@@ -2013,7 +1978,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       device: (key) => warmDevice(key),
     },
     // Said again when there is something new to prepare with or for.
-    `${started} ${brushSample?.id ?? ''} ${localFolderName ?? ''} ${samples.length} ${madeSamples.length} ${scale.root} ${scale.scale}`,
+    `${started} ${brushSample?.id ?? ''} ${localFolderName ?? ''} ${watchedSounds.length} ${samples.length} ${madeSamples.length} ${scale.root} ${scale.scale}`,
   )
 
   // Every device's module is fetched and compiled once audio runs, while the page has nothing else to do: picking an instrument or adding an effect then only has to start it.
@@ -2150,42 +2115,67 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     proposals.dropSound(sampleId)
   }
 
-  /** The local folder's files changed: opened, opened again, or cleared. */
-  function changeLocalSamples(next: SampleItem[], folderName: string | null) {
-    const nextIds = new Set(next.map((sample) => sample.id))
-    const removedIds = new Set(
-      localSamples
-        .filter((sample) => !nextIds.has(sample.id))
-        .map((sample) => sample.id),
-    )
-    if (removedIds.size > 0) {
-      // The strokes of a sound that just went away stay in the
-      // arrangement and fall silent; opening a folder with a file of
-      // the same name brings them back.
-      if (playingSampleId != null && removedIds.has(playingSampleId)) {
-        stopSample()
-      }
-      for (const id of removedIds) {
-        engineRef.current?.forgetSample(id)
-      }
-      resetSchedule()
-      setSampleInfo((previous) => {
-        const next = new Map(previous)
-        for (const id of removedIds) next.delete(id)
-        return next
-      })
-      if (brushSample && removedIds.has(brushSample.id)) setBrushSample(null)
+  /**
+   * Local sounds whose audio is no longer theirs: `gone` went away, and the
+   * rest of `ids` are another file under the same name now. What was read of
+   * them is let go. The strokes of a sound that went away stay in the
+   * arrangement and fall silent; a file of the same name brings them back.
+   */
+  function letLocalSoundsGo(ids: ReadonlySet<number>, gone: ReadonlySet<number> = ids) {
+    if (ids.size === 0) return
+    if (playingSampleId != null && ids.has(playingSampleId)) {
+      stopSample()
     }
+    for (const id of ids) {
+      engineRef.current?.forgetSample(id)
+    }
+    resetSchedule()
+    setSampleInfo((previous) => {
+      const next = new Map(previous)
+      for (const id of ids) next.delete(id)
+      return next
+    })
+    if (brushSample && gone.has(brushSample.id)) setBrushSample(null)
+  }
+
+  /** The files of the folder opened by hand changed: opened, opened again, or cleared. */
+  function changeLocalSamples(next: SampleItem[], folderName: string | null) {
+    // The Local list holds the watched folder's files too, and those are not this folder's to change.
+    const watched = new Set(watchedSounds.map((sample) => sample.id))
+    const opened = next.filter((sample) => !watched.has(sample.id))
+    const nextIds = new Set(opened.map((sample) => sample.id))
+    letLocalSoundsGo(new Set(openedSamples.filter((sample) => !nextIds.has(sample.id)).map((sample) => sample.id)))
     // A file picked again may have changed; let it be fetched afresh, and say afresh whether it reads.
     failedLoadsRef.current.clear()
     retryPreloads()
-    setSampleFaults((faults) => withoutFaults(faults, [...localSamples, ...next].map((sample) => sample.id)))
-    setLocalSamples(next)
+    setSampleFaults((faults) => withoutFaults(faults, [...openedSamples, ...opened].map((sample) => sample.id)))
+    setOpenedSamples(opened)
     setLocalFolderName(folderName)
   }
 
+  /**
+   * The watched folder's files changed: the app answered, a recording
+   * arrived or went, or one was written again, which gives it another address
+   * under the id it had.
+   */
+  function changeWatchedSounds(next: SampleItem[]) {
+    const now = new Map(next.map((sample) => [sample.id, sample.url]))
+    const gone = new Set(watchedSounds.filter((sample) => !now.has(sample.id)).map((sample) => sample.id))
+    const rewritten = watchedSounds.filter((sample) => now.has(sample.id) && now.get(sample.id) !== sample.url)
+    const stale = new Set([...gone, ...rewritten.map((sample) => sample.id)])
+    letLocalSoundsGo(stale, gone)
+    if (stale.size > 0) {
+      // Only what changed is tried afresh: a recording that cannot be read still says so on its row.
+      failedLoadsRef.current.clear()
+      retryPreloads()
+      setSampleFaults((faults) => withoutFaults(faults, [...stale]))
+    }
+    setWatchedSounds(next)
+  }
+
+  /** Closes the folder opened by hand. The watched folder's files stay listed. */
   function clearLocalSamples() {
-    revokeLocalSampleUrls(localSamples)
+    revokeLocalSampleUrls(openedSamples)
     changeLocalSamples([], null)
   }
 
@@ -2512,8 +2502,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setPickedMarkerId(null)
     setRenamingMarkerId(null)
     setUnplayableNote(null)
-    setExportNote(null)
-    setExportResult(null)
+    forgetExport()
     // A file picked to go up was the session's that is leaving.
     soundcloud.pickFile(null)
     setSessionError(null)
@@ -3815,7 +3804,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     measureError: input.measureError,
     playingSampleId,
     previewingId: factory.preview.previewingId ?? factory.preview.renderingId,
-    exporting,
+    // Read as it is asked for: the rest is the page as last drawn, and an export begins between two
+    // draws. A second one asked for in the same tick is told that one is rendering.
+    get exporting() {
+      return exporting || exportRunning()
+    },
     exportNote,
     lastExport: exportSummary,
     exportPasses,
@@ -3827,6 +3820,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     exportFadeInSec: exportChoices.fadeInSec,
     sounds: soundEntries,
     localFolderName,
+    watchedFolder: watchedFolder ? (watchedFolder.status ?? 'asking') : null,
     sampleInfo,
     sampleFaults,
     brushColours,
@@ -3923,6 +3917,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     playSample,
     stopSample,
     clearLocalSamples,
+    lookAtWatchedFolder: async () => watchedFolder?.look(),
+    stopWatchingFolder: async () => watchedFolder?.forget(),
     uploadSample,
     deleteLibrarySample,
     pickBrush,
@@ -4361,6 +4357,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       outsideAgent={outsideAgent}
       agentKey={agentKey.key ?? undefined}
       accountKey={accountKey.key ?? undefined}
+      watchedFolder={watchedFolder ?? undefined}
       canClear={regions.length > 0}
       onClear={clearField}
       account={saved.account?.email ?? null}
@@ -4745,6 +4742,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           }
           localSamples={localSamples}
           localFolderName={localFolderName}
+          watchedFolder={watchedFolder ? watchedFolder.status : undefined}
           enabled={started}
           playingSampleId={playingSampleId}
           readingSampleId={readingSampleId}
@@ -4764,7 +4762,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           inPiece={samplesInPiece}
           sampleInfo={sampleInfo}
           sampleFaults={sampleFaults}
-          knownLocalSounds={knownLocalSounds}
+          knownLocalSounds={knownToOpen}
           onLocalSamplesChange={changeLocalSamples}
         >
           <PaneSplitter

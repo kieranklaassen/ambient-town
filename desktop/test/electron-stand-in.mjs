@@ -152,7 +152,15 @@ class Session extends EventEmitter {
   setDevicePermissionHandler = () => {}
 }
 
-export const Menu = { setApplicationMenu: () => {}, buildFromTemplate: (template) => template }
+/** The menu bar as the shell last set it: its template, whose items a test clicks. */
+let applicationMenu = null
+export const Menu = {
+  setApplicationMenu: (menu) => {
+    applicationMenu = menu
+  },
+  getApplicationMenu: () => applicationMenu,
+  buildFromTemplate: (template) => template,
+}
 export const clipboard = { readText: () => '' }
 export const dialog = { showErrorBox: () => {} }
 export const net = {}

@@ -114,4 +114,13 @@ class InviteRequestsControllerTest < ActionDispatch::IntegrationTest
     ensure
       ActionController::Base.allow_forgery_protection = previous
     end
+
+  test "an owner-only site takes no addresses" do
+    with_owner_only do
+      assert_no_difference -> { InviteRequest.count } do
+        post invite_requests_path, params: { email_address: "someone@example.com" }
+      end
+      assert_redirected_to new_session_path
+    end
+  end
 end

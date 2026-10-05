@@ -909,6 +909,18 @@ describe('set_instrument', () => {
     expect(engine.instrumentId).toBe('sine')
   })
 
+  it('says so when another pick took over, where it would name the instrument asked for beside the one that plays', async () => {
+    const { host, engine } = await audioHost()
+    // Two picks at once, as an agent outside the app can make them: the later one is the one that decides.
+    const [first, second] = await Promise.all([
+      runTool(host, 'set_instrument', { deviceId: 'string-machine' }, 'script'),
+      runTool(host, 'set_instrument', { deviceId: 'sine' }, 'script'),
+    ])
+    expect(engine.instrumentId).toBe('sine')
+    expect(second).toMatchObject({ ok: true, result: { instrument: { deviceId: 'sine', name: 'Sine' } } })
+    expect(first).toEqual({ ok: false, error: 'The instrument did not load: another pick took over.' })
+  })
+
   it('says why when the instrument did not load, and the one playing stays', async () => {
     const { host, engine } = await audioHost()
     engine.engine.devices.register(

@@ -173,8 +173,23 @@ const isAbort = (error: unknown): boolean => error instanceof DOMException && er
 const isBarred = (error: unknown): boolean =>
   error instanceof DOMException && (error.name === 'SecurityError' || error.name === 'NotAllowedError')
 
+const NO_PRESS =
+  'A browser shows its Open dialog only right after a press of the person\'s own, and there was none just now. Ask them to press Open under File in the top bar (a row of the Open panel where there is an account), or Mod+O. Nothing was changed.'
+
+/** Whether the browser says no press of the person's own is fresh enough for a dialog; false where it does not say. */
+function withoutPress(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation
+  return activation !== undefined && !activation.isActive
+}
+
 /** The file a person picks with a file input, for a browser without the Open dialog; null when they pick none. */
 function pickWithInput(): Promise<File | null> {
+  // Asked for at any other time than a moment after a press (by an agent, which presses nothing),
+  // a browser shows nothing for the input and sends neither a change nor a cancel: whoever waits
+  // for the file would wait for good, with the input left on the page. So where the browser says
+  // there was no press, it is said here instead.
+  if (withoutPress()) return Promise.reject(new Error(NO_PRESS))
   return new Promise((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'

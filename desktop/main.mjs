@@ -27,6 +27,10 @@
 // A session is saved to a file on disk and opened from one here
 // (`session-files.mjs`): the shell shows the system's dialogs, writes and
 // reads the file, and has a File menu for it.
+//
+// And a folder of recordings is watched from here (`watched-folder.mjs`): one
+// the person picks in the system's folder panel, whose audio files are then
+// among the page's Local sounds by themselves, read where they are.
 
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -58,6 +62,7 @@ import { TurnFailed, answerTurn } from './agent-turn.mjs'
 import { permits, restrictedPick } from './permissions.mjs'
 import { SESSION_EXTENSION, SESSION_KIND, SessionFiles, sessionFileAmong } from './session-files.mjs'
 import { UsageMeter } from './usage.mjs'
+import { WATCHED_ROUTE, WatchedFolder } from './watched-folder.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -91,6 +96,7 @@ const TYPES = {
   '.mp3': 'audio/mpeg',
   '.ogg': 'audio/ogg',
   '.flac': 'audio/flac',
+  '.m4a': 'audio/mp4',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
@@ -134,8 +140,20 @@ function siteFile(url) {
   return file === SITE || file.startsWith(SITE + sep) ? file : null
 }
 
+/**
+ * The key of a file of the watched folder, when that is what a request asks
+ * for; null for any other request. The page has the keys from the shell and
+ * never a path (`watched-folder.mjs`).
+ */
+function watchedKey(url) {
+  const { host, pathname } = new URL(url)
+  return host === 'ambient-live' && pathname.startsWith(WATCHED_ROUTE) ? pathname.slice(WATCHED_ROUTE.length) : null
+}
+
 async function serve(request) {
-  const file = siteFile(request.url)
+  const key = watchedKey(request.url)
+  // A recording is read where it is, when it is asked for; one that is not listed now is not there to ask for.
+  const file = key === null ? siteFile(request.url) : watchedFolder.file(key)
   if (!file) return new Response('Not found', { status: 404, headers: ISOLATION })
   try {
     const body = await readFile(file)
@@ -185,6 +203,7 @@ const desktop = {
   start: start(),
   bridge: null,
   account: false,
+  watchedFolder: true,
 }
 let pluginHost = null
 let bridge = null
@@ -338,6 +357,62 @@ const sessionFiles = new SessionFiles({
 })
 
 /**
+ * Where the Mac's Voice Memos keeps its recordings, under the home folder,
+ * the newer place first. The folder panel starts in the one that is there,
+ * so the folder need not be found by hand; the person still picks it, and
+ * nothing is read there until they have.
+ */
+const RECORDINGS_FOLDERS = [
+  join('Library', 'Group Containers', 'group.com.apple.VoiceMemos.shared', 'Recordings'),
+  join('Library', 'Application Support', 'com.apple.voicememos', 'Recordings'),
+]
+
+/** A window's page is told what the page is told, when it is the app's own. */
+function tellPages(channel, said) {
+  for (const window of BrowserWindow.getAllWindows()) {
+    const contents = window.webContents
+    if (!contents.isDestroyed() && fromApp(contents.getURL())) contents.send(channel, said)
+  }
+}
+
+/** The folder whose recordings are among the page's Local sounds by themselves, and the panel it is picked in. */
+const watchedFolder = new WatchedFolder({
+  dir: app.getPath('userData'),
+  home: () => app.getPath('home'),
+  suggestions: () =>
+    process.platform === 'darwin' ? RECORDINGS_FOLDERS.map((folder) => join(app.getPath('home'), folder)) : [],
+  dialogs: {
+    pick: async (defaultPath) => {
+      const options = {
+        title: 'Watch Folder',
+        message: 'Pick a folder of recordings. Its audio files are listed under Local, and new ones as they arrive.',
+        buttonLabel: 'Watch',
+        defaultPath,
+        // A recorder's folder is often in the Library, which the panel hides.
+        properties: ['openDirectory', 'showHiddenFiles'],
+      }
+      const window = frontWindow()
+      const { canceled, filePaths } = await (window
+        ? dialog.showOpenDialog(window, options)
+        : dialog.showOpenDialog(options))
+      return canceled || !filePaths[0] ? null : filePaths[0]
+    },
+  },
+  onChange: (status) => tellPages('ambient-live:watched-folder', status),
+})
+
+/** What the page asks of the watched folder: what it is, picking one, letting it go, reading it again. */
+function watchedFolderAnswer(action) {
+  const answers = {
+    status: () => watchedFolder.status(),
+    choose: () => watchedFolder.choose(),
+    forget: () => watchedFolder.forget(),
+    look: () => watchedFolder.look().then(() => watchedFolder.status()),
+  }
+  return Object.hasOwn(answers, action) ? answers[action]() : null
+}
+
+/**
  * The account: the Rails app that keeps saved sessions, signed in to from
  * here (`account.mjs`). `AMBIENT_LIVE_SERVER` names another server than
  * ambient.town, and empty says there is none to ask.
@@ -375,7 +450,10 @@ let pendingFile = null
  */
 let pageListens = false
 
-/** A file the system handed the app: the page opens it, asking first when something would be lost. */
+/**
+ * A file the system handed the app, or one picked under Open Recent: the page
+ * opens it, asking first when something would be lost.
+ */
 function handOver(path) {
   if (!sessionFiles.allow(path)) return
   const [window] = BrowserWindow.getAllWindows()
@@ -426,7 +504,8 @@ function setMenu() {
                 ? recent.map(({ path, name }) => ({
                     label: name,
                     toolTip: path,
-                    click: (_item, window) => askPage({ action: 'open-file', path }, window),
+                    // The menu bar is there before the page is: a pick waits for it, as a file handed over does.
+                    click: () => handOver(path),
                   }))
                 : [{ label: 'No Recent Sessions', enabled: false }],
           },
@@ -732,6 +811,10 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('ambient-live:account-request', (event, request) =>
     fromApp(event.senderFrame?.url) && account ? account.request(request) : null,
   )
+  // The watched folder: the page is told its files and asks for one by its key (`serve`); the place is the person's to pick.
+  ipcMain.handle('ambient-live:watched-folder', (event, action) =>
+    fromApp(event.senderFrame?.url) ? watchedFolderAnswer(action) : null,
+  )
   // The file the app was opened with, once: the page asks when it is there to open it.
   ipcMain.handle('ambient-live:session-pending', (event) => {
     if (!fromApp(event.senderFrame?.url)) return null
@@ -745,6 +828,7 @@ if (!app.requestSingleInstanceLock()) {
 
   let stopping = false
   app.on('will-quit', (event) => {
+    watchedFolder.close()
     if ((!pluginHost && !bridge) || stopping) return
     // Let the host close its plug-ins, and the bridge tell a waiting agent, before the app goes.
     stopping = true
@@ -771,6 +855,8 @@ if (!app.requestSingleInstanceLock()) {
     allowPermissions()
     // Asking a login shell takes a moment; the window does not wait for it.
     void agentKey.look()
+    // The folder picked on an earlier launch: reading it takes a moment the window does not wait for either.
+    void watchedFolder.start()
     // Started with a session file among its arguments, as Windows and Linux open one.
     const startedWith = sessionFileAmong(process.argv.slice(1))
     if (startedWith) handOver(startedWith)

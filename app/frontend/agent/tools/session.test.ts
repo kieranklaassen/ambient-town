@@ -685,6 +685,18 @@ describe('get_picks and set_starred', () => {
     expect(await refusal(host, 'set_starred', { key: 'sample:local:', on: true })).toMatch(/is not a key/)
   })
 
+  it('refuse a sample\'s number written another way than its row has it, where the star went on nothing', async () => {
+    const host = createTestHost({ library: [{ id: 7, name: 'Rain', url: '/rain.wav' }] })
+    // The row of sound 7 looks for its star under "sample:7" and no other spelling of the number.
+    for (const key of ['sample:007', 'sample:07', 'sample:00000000000000000007']) {
+      expect(await refusal(host, 'set_starred', { key, on: true }), key).toBe(
+        `"${key}" is not the key of a sample: sound 7 is "sample:7".`,
+      )
+    }
+    expect((await call(host, 'get_picks')).starred).toEqual([])
+    expect((await call(host, 'set_starred', { key: 'sample:7', on: true })).starred).toEqual(['sample:7'])
+  })
+
   it('report what a picker noted as picked, newest first', async () => {
     const host = createTestHost()
     host.picks.noteRecent('device:shimmer')
@@ -1314,6 +1326,66 @@ describe('saving to the account', () => {
     expect((await call(host, 'get_state')).session.newerInAccount).toBeUndefined()
   })
 
+  it('does not say a session is in step with an account that was not asked, or that lacks it', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    const saved = await call(host, 'save_session', { name: 'Rain study' })
+    expect(await call(host, 'sync_session')).toEqual({ inAccount: true, result: 'inStep' })
+
+    // The account cannot be reached. The page's own check, made when its window comes forward, has
+    // nobody to tell and says nothing then; asked for by an agent, that is not "in step".
+    const down = 'The server could not be reached. Nothing was lost: this browser still has the session.'
+    const list = host.listSessions
+    const sync = host.syncSession
+    host.listSessions = () => Promise.reject(new Error(down))
+    host.syncSession = async () => null
+    expect(await refusal(host, 'sync_session')).toBe(down)
+    host.listSessions = list
+    host.syncSession = sync
+
+    // The file has a save the account could not be given, and it could not be given it now either.
+    host.page.session = { ...host.page.session, current: { ...host.page.session.current!, behind: true } }
+    const behind = await call(host, 'sync_session')
+    expect(behind).toMatchObject({ inAccount: true, result: 'behind' })
+    expect(behind.note).toMatch(/save_session/)
+    host.page.session = { ...host.page.session, current: { ...host.page.session.current!, behind: false } }
+
+    // Deleted from the account on another machine: the session is on the field and the account has none of it.
+    host.page.session = { ...host.page.session, saved: [] }
+    const gone = await call(host, 'sync_session')
+    expect(gone.inAccount).toBe(false)
+    expect(gone.note).toMatch(/no longer has/)
+    expect(gone.note).toMatch(/save_session/)
+    expect(gone.result).toBeUndefined()
+    expect(saved.sessionId).toBe(host.page.session.current?.id)
+  })
+
+  it('does not answer that mine was kept when the account was saved from somewhere else again meanwhile', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    const saved = await call(host, 'save_session', { name: 'Rain study' })
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 8 }] })
+    const theirs = { id: saved.sessionId, name: 'Rain study', updatedAt: '2026-10-02T09:00:00.000Z', revision: 1 }
+    host.page.session = { ...host.page.session, newer: { theirs, mine: true } }
+
+    // As the page does for a session on a file when the other machine saves once more before the
+    // answer: the file is written, the account refuses the save, and the question is there again
+    // about the later save. Nothing is thrown (`settle` in use-saved-sessions.ts).
+    const later = { ...theirs, updatedAt: '2026-10-02T09:05:00.000Z', revision: 2 }
+    host.settleNewerSave = async () => {
+      host.page.session = { ...host.page.session, newer: { theirs: later, mine: true } }
+    }
+    const refused = await refusal(host, 'settle_newer_save', { keep: 'mine' })
+    expect(refused).toMatch(/saved from somewhere else again/)
+    expect(refused).toMatch(/settle_newer_save/)
+    expect((await call(host, 'get_state')).session.newerInAccount).toEqual({
+      savedAt: later.updatedAt,
+      changesHereWouldBeLost: true,
+    })
+  })
+
   it('says which sounds of the opened session are silent here, in the state and in what Open answers', async () => {
     const host = createTestHost({ account: 'kieran@example.com' })
     const [sound] = FACTORY_SAMPLES
@@ -1603,6 +1675,40 @@ describe('a session in a file', () => {
       saved: { sessionId: saved.sessionId, name: 'Rain study', changedSinceSaved: false },
       unsavedChanges: false,
     })
+  })
+
+  it('refuses in a browser what only the desktop app does with a file, and does something else for neither', async () => {
+    const { files, kept, state, pick } = disk({ keepsPaths: false })
+    // As a browser's Open is: it is given no path to read, and shows its dialog whatever it was asked with.
+    const browser: SessionFiles = { ...files, open: () => files.open() }
+    const host = createTestHost({ files: browser, account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    await call(host, 'save_session_file')
+    expect([...kept.keys()]).toEqual(['Untitled.ambient'])
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 8 }] })
+
+    // A path names no file here. The dialog is not shown in its place, for the person to pick some
+    // other file that would then be answered as the one asked for.
+    pick('Untitled.ambient')
+    const refused = await refusal(host, 'open_session_file', { path: PLACE })
+    expect(refused).toMatch(/desktop app/)
+    expect(refused).toMatch(/Nothing was changed/)
+    expect(state.dialogs).toBe(0)
+    expect((await call(host, 'get_state')).timeline.strokes).toBe(2)
+
+    // Without one the dialog shows, as before.
+    expect(await call(host, 'open_session_file')).toMatchObject({ name: 'Untitled', strokes: 1 })
+    expect(state.dialogs).toBe(1)
+
+    // A copy handed over is not a file the session stays on: there is nothing to keep in the account
+    // with it, and an answer without the account in it would pass for a yes.
+    kept.clear()
+    const account = await refusal(host, 'save_session_file', { account: true })
+    expect(account).toMatch(/desktop app/)
+    expect(account).toMatch(/save_session /)
+    expect([...kept.keys()]).toEqual([])
+    expect((await call(host, 'get_state')).session.saved).toBeNull()
   })
 
   it('keeps a session on a file in the account too when asked, and says how the account stands', async () => {
