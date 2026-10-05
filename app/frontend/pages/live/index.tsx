@@ -119,6 +119,7 @@ import {
   type ShortcutAction,
 } from './keymap'
 import { lanePlayheads } from './lane-playheads'
+import { InvitationNote } from './invitation-note'
 import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
@@ -180,7 +181,7 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { SavedEffectPresetsProvider, fittedEffectPreset, moveOffShippedNames, moveStar } from './saved-effect-presets'
 import { railsSessionServer, type Account } from './saved-sessions'
-import { findDesktopAccount, useDesktopAccount } from './session-account'
+import { desktopSend, findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, {
   SignInCell,
   SilentSoundsNote,
@@ -244,6 +245,8 @@ import {
 import Transport, { FollowCell, ZoomCells, type LinkMenu, type TransportState } from './transport'
 import { agentOut, useAgent, type AgentServer } from './use-agent'
 import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-account-key'
+import { railsAccountNameServer, useAccountName } from './use-account-name'
+import { railsInvitationServer, useInvitations } from './use-invitations'
 import { useAgentKey } from './use-agent-key'
 import { useArrangement } from './use-arrangement'
 import { useAudioOutput } from './use-audio-output'
@@ -576,6 +579,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [accountKeyServer] = useState(() => (agentServer !== undefined ? railsAccountKeyServer() : null))
   const accountKey = useAccountKey({ served: agentServer, server: accountKeyServer, signedIn })
   const servedAgent = accountKey.agent
+  // The account's name and, for the site's owner, the invitations: a page of the site asks the Rails app itself, the desktop app through its shell.
+  const [accountServers] = useState(() => {
+    if (hosted) return { name: railsAccountNameServer(), invitations: railsInvitationServer() }
+    if (!desktopAccountShell) return null
+    const send = desktopSend(desktopAccountShell)
+    return { name: railsAccountNameServer(send), invitations: railsInvitationServer(send) }
+  })
+  const accountName = useAccountName({
+    account: saved.account,
+    server: accountServers?.name ?? null,
+    // The page's props, or the shell, are told the name too.
+    onSaved: () => (hosted ? router.reload({ only: ['account'] }) : desktopAccount.look()),
+  })
+  const invitations = useInvitations({ account: saved.account, server: accountServers?.invitations ?? null })
   const agentAccess = useMemo<AgentServer | null>(
     () =>
       servedAgent
@@ -4256,6 +4273,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         }}
         onDismiss={linkOffers.dismiss}
       />
+      <InvitationNote invitations={invitations} />
       {/* The offer, and the one station note that holds: a line that passes, or the lasting one (`useStationNotes`). */}
       {!offerOnField && stationOffer}
       <StationNoteLine station={stationNotes} />
@@ -4579,6 +4597,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       outsideAgent={outsideAgent}
       agentKey={agentKey.key ?? undefined}
       accountKey={accountKey.key ?? undefined}
+      accountName={accountName ?? undefined}
+      invitations={invitations ?? undefined}
       watchedFolder={watchedFolder ?? undefined}
       canClear={regions.length > 0}
       onClear={clearField}
