@@ -179,6 +179,18 @@ describe('generate_sound', () => {
     expect(host.made.nextSampleId()).toBe(FIRST + 2)
   })
 
+  it('gives two sounds of one name made at the same time a name each', async () => {
+    const host = createTestHost()
+    // The same seed, kind and chord twice: one name, as two seeds on the same instrument and chord have too.
+    const [one, two] = await Promise.all([
+      ok(host, 'generate_sound', { kind: 'oneshot', seed: 9, chord: 5 }),
+      ok(host, 'generate_sound', { kind: 'oneshot', seed: 9, chord: 5 }),
+    ])
+    // As when they are made one after the other: the second is numbered, so the Made tab can tell them apart.
+    expect(two.name).toBe(`${one.name} 2`)
+    expect(host.made.snapshot.sounds.map((sound) => sound.name).sort()).toEqual([one.name, two.name])
+  })
+
   it('refuses to put one in the place of a sound that was not generated', async () => {
     const host = createTestHost()
     await ok(host, 'create_sound', {
