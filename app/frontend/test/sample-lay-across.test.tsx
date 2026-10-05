@@ -173,6 +173,20 @@ describe('Return in the Samples list', () => {
     expect(resolveInfo(search)!.text).toContain('Return or Down goes on into the list')
   })
 
+  it('stays in the search with a modifier held: Shift+Down there selects what was typed to its end', () => {
+    const { props } = show()
+    const search = screen.getByTestId('sample-filter')
+    fireEvent.change(search, { target: { value: 'air' } })
+    search.focus()
+    for (const held of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      // Not kept from the field, and the keys stay in it.
+      expect(fireEvent.keyDown(search, { key: 'ArrowDown', ...held }), JSON.stringify(held)).toBe(true)
+      expect(fireEvent.keyDown(search, { key: 'Enter', ...held }), JSON.stringify(held)).toBe(true)
+    }
+    expect(document.activeElement).toBe(search)
+    expect(props.onPickBrush).not.toHaveBeenCalled()
+  })
+
   it('does nothing where the page gives it nothing to do', () => {
     show({ onLayAcross: undefined })
     // Not taken: the key goes on to whoever is behind the list.

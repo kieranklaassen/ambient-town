@@ -140,7 +140,7 @@ const EMPTY_LIST_INFO: Record<Exclude<BrowserTab, 'made'>, string> = {
   factory: 'There are no factory sounds in this build. Sounds of your own go under Library or Local.',
   library: 'Your library is empty. Upload an audio file with the row above, or open a folder of files under Local.',
   local: 'No folder is open. Open one with the button above and its audio files are listed here, without being uploaded.',
-  takes: 'Nothing is recorded yet. Turn the live input on and press Record (R): what you play lands on the field as strokes, and each take is kept here.',
+  takes: 'Nothing is recorded yet. Turn the live input on and press Record (F9): what you play lands on the field as strokes, and each take is kept here.',
 }
 
 /** What the info view says of each kind of the Generate row. */

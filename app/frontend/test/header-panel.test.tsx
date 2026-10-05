@@ -81,4 +81,19 @@ describe('HeaderPanel', () => {
     fireEvent.keyDown(words, { key: 'Escape' })
     expect(screen.queryByTestId('cell-panel')).toBeNull()
   })
+
+  it('lets Return held down press no button in it: it is still the press that opened the panel, or that brought the next thing into it', () => {
+    windowWithBarAt(0)
+    render(<Bar />)
+    fireEvent.click(screen.getByTestId('cell'))
+    // The focus is on the panel's first button as it opens: where the answer to a question stands.
+    const inside = screen.getByText('In the panel')
+    expect(document.activeElement).toBe(inside)
+    // Kept from the browser, which presses a button once for each of them.
+    expect(fireEvent.keyDown(inside, { key: 'Enter', repeat: true })).toBe(false)
+    // Let go and pressed, Return is the button's own press.
+    expect(fireEvent.keyDown(inside, { key: 'Enter' })).toBe(true)
+    // A field of words keeps its Return, held or not.
+    expect(fireEvent.keyDown(screen.getByTestId('words'), { key: 'Enter', repeat: true })).toBe(true)
+  })
 })

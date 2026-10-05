@@ -161,6 +161,25 @@ describe('CommandPalette', () => {
     expect(lit()).toHaveLength(1)
   })
 
+  it('leaves the keys that walk the list to the field with a modifier held: Shift+Home selects what was typed', () => {
+    open()
+    type('loop')
+    const at = () => rows().indexOf(lit()[0])
+    press('ArrowDown')
+    const was = at()
+    for (const key of ['Home', 'End', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']) {
+      // Not kept from the field, and the lit row stays where it is.
+      expect(fireEvent.keyDown(field(), { key, shiftKey: true }), `Shift+${key}`).toBe(true)
+      expect(fireEvent.keyDown(field(), { key, altKey: true }), `Alt+${key}`).toBe(true)
+      expect(fireEvent.keyDown(field(), { key, ctrlKey: true }), `Ctrl+${key}`).toBe(true)
+      expect(fireEvent.keyDown(field(), { key, metaKey: true }), `Cmd+${key}`).toBe(true)
+    }
+    expect(at()).toBe(was)
+    // Bare, they are the list's as before.
+    expect(press('Home')).toBe(false)
+    expect(at()).toBe(0)
+  })
+
   it('keeps the lit row in view', () => {
     const scrolled: string[] = []
     const before = Element.prototype.scrollIntoView
@@ -182,6 +201,24 @@ describe('CommandPalette', () => {
     type('theme')
     press('Enter')
     expect(run.mock.calls).toEqual([['graphite']])
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('does nothing on an Enter that is still held from the press that opened the list, and one command for one held on it', () => {
+    const run = vi.fn()
+    const { onClose } = open(commands(run))
+    // Enter held on the Find cell: what comes to the field is that press still. Kept from the browser, and no command is done:
+    // the first row would be done, the list close, the cell under the key open it again, and the next one do the row again.
+    expect(fireEvent.keyDown(field(), { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(field(), { key: 'Enter', repeat: true })).toBe(false)
+    expect(run).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    // With the modifier it is the same: nothing goes to the agent for a key that is only still down.
+    expect(fireEvent.keyDown(field(), { key: 'Enter', ctrlKey: true, repeat: true })).toBe(false)
+    expect(onClose).not.toHaveBeenCalled()
+    press('Enter')
+    fireEvent.keyDown(field(), { key: 'Enter', repeat: true })
+    expect(run.mock.calls).toEqual([['play']])
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 

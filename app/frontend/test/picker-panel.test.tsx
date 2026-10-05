@@ -22,7 +22,7 @@ afterEach(() => {
   delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
 })
 
-function open() {
+function open(onSide?: (side: 'left' | 'right') => boolean) {
   const onType = vi.fn()
   const onEnter = vi.fn()
   const onPlay = vi.fn()
@@ -47,6 +47,7 @@ function open() {
           searchRef={searchRef}
           onType={onType}
           onMove={onMove}
+          onSide={onSide}
           onEnter={onEnter}
           testId="panel"
         >
@@ -84,6 +85,21 @@ describe('PickerPanel, a key pressed on a play cell', () => {
     expect(document.activeElement).toBe(screen.getByTestId('search'))
   })
 
+  it('takes Return once for a key held down, and not at all for one that was down as the panel opened', () => {
+    const { onEnter } = open()
+    const search = screen.getByTestId('search')
+    search.focus()
+    // Return held on the cell that opens the panel: what comes to the search is the same press still.
+    // Each is kept from the browser, and none picks a row: the panel would close, the cell under the key open it again, and the next one pick again.
+    expect(fireEvent.keyDown(search, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(search, { key: 'Enter', repeat: true })).toBe(false)
+    expect(onEnter).not.toHaveBeenCalled()
+    // Let go and pressed: one pick, however long it is held.
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false)
+    fireEvent.keyDown(search, { key: 'Enter', repeat: true })
+    expect(onEnter).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
   it('leaves Space and Return on a chip to the chip', () => {
     const { onType, onEnter } = open()
     const chip = screen.getByTestId('chip')
@@ -93,6 +109,37 @@ describe('PickerPanel, a key pressed on a play cell', () => {
     expect(onType).not.toHaveBeenCalled()
     expect(onEnter).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(chip)
+  })
+})
+
+describe('PickerPanel, Left and Right in a list of two columns', () => {
+  it('change column bare, and with a modifier stay the search field\'s: Shift selects what was typed, Alt and Mod go by the word or to the end', () => {
+    const onSide = vi.fn<(side: 'left' | 'right') => boolean>(() => true)
+    open(onSide)
+    const search = screen.getByTestId('search')
+    search.focus()
+    // Kept from the field: the cursor of the list changed column.
+    expect(fireEvent.keyDown(search, { key: 'ArrowRight' })).toBe(false)
+    expect(onSide).toHaveBeenCalledExactlyOnceWith('right')
+    for (const held of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      expect(fireEvent.keyDown(search, { key: 'ArrowRight', ...held }), JSON.stringify(held)).toBe(true)
+      expect(fireEvent.keyDown(search, { key: 'ArrowLeft', ...held }), JSON.stringify(held)).toBe(true)
+    }
+    expect(onSide).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves Up, Down and the page keys to the search field with a modifier too', () => {
+    const { onMove } = open()
+    const search = screen.getByTestId('search')
+    search.focus()
+    for (const key of ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']) {
+      for (const held of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+        expect(fireEvent.keyDown(search, { key, ...held }), `${key} ${JSON.stringify(held)}`).toBe(true)
+      }
+    }
+    expect(onMove).not.toHaveBeenCalled()
+    expect(fireEvent.keyDown(search, { key: 'ArrowDown' })).toBe(false)
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(1)
   })
 })
 

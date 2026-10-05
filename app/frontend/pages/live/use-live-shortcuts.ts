@@ -75,6 +75,46 @@ export function useNumberFieldReturn(): void {
   }, [])
 }
 
+/** The key of a press, by its place: what the key types can change while it is held, as Shift goes up or down. */
+function heldKey(event: KeyboardEvent): string {
+  return event.code || event.key
+}
+
+/**
+ * Keys that are held down to walk: through the rows of a list, the controls
+ * of a panel, the letters of a field. Whoever takes one of these takes each
+ * as it comes, and keeps it or leaves it by where the walk then stands.
+ */
+const WALKING_KEYS = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'])
+
+/**
+ * A key held down comes again and again, and a shortcut, a list or a picker
+ * acts on the first of them only: the ones after it are let through. Left to
+ * the browser they do what the first was kept from doing, or worse: Space
+ * held with a button in focus presses that button as the key comes up, Mod+R
+ * held a moment too long on a marker reloads the page from the field its
+ * first press opened, and the Q that opens a list of devices is typed into
+ * the list's search. So while a key is held, what its first press was kept
+ * from the browser its repeats are kept from too, whoever kept the first and
+ * wherever the keys have gone since. Nothing is acted on here, and a key the
+ * browser was given (a letter typed in a field) stays the browser's. So do
+ * Tab and the arrows, which are held to walk: a panel that brings Tab round
+ * from its last control keeps that one, and the next goes on by itself.
+ */
+export function useHeldKeys(): void {
+  useEffect(() => {
+    // The last press that was not a repeat. Whether it was kept is asked when a repeat comes: by then everything has heard it.
+    let pressed: KeyboardEvent | null = null
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.repeat) pressed = event
+      else if (!WALKING_KEYS.has(event.key) && pressed?.defaultPrevented && heldKey(pressed) === heldKey(event)) event.preventDefault()
+    }
+    // In the capture phase: a list or a picker that keeps its keys to itself would never let the repeat come up to here.
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+}
+
 /**
  * The live page's key listening: one listener for the shortcuts, and one
  * ahead of it for the keys a mapping has taken, which are then neither
@@ -92,6 +132,7 @@ export function useLiveShortcuts({
 }: LiveShortcutHandlers): void {
   useFrameKeyboard()
   useNumberFieldReturn()
+  useHeldKeys()
   const take = useEffectEvent((event: KeyboardEvent) => takeKey?.(event) ?? false)
   const copied = useEffectEvent(() => strokeCopied?.() ?? false)
 

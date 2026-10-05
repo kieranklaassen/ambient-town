@@ -11,6 +11,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { EMPTY_PEAKS, type Operation } from '@kieranklaassen/live-mix'
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
 
 import { brushTrackName } from '@/audio/arrangement-score'
 import type { LiveEngine } from '@/audio/live-engine'
@@ -25,6 +26,7 @@ import LiveInputControls, {
   type LiveInputSource,
   type LiveInputState,
 } from '@/pages/live/live-input-controls'
+import { shortcutLabel } from '@/pages/live/keymap'
 import { strokePlace } from '@/pages/live/paint-depth'
 import { regionToClip } from '@/pages/live/regions-to-clips'
 import SampleBrowser from '@/pages/live/sample-browser'
@@ -455,6 +457,17 @@ describe('the Takes list', () => {
     view.unmount()
     render(<SampleBrowser {...base} onPickBrush={() => {}} />)
     expect(screen.queryByTestId('browser-tab-takes')).toBeNull()
+  })
+
+  it('names the key that records in the empty list, on the line and in the info view alike', () => {
+    render(<SampleBrowser {...base} takes={[]} onPickBrush={() => {}} />)
+    fireEvent.click(screen.getByTestId('browser-tab-takes'))
+    const line = screen.getByText(/^Nothing recorded yet\./)
+    const key = shortcutLabel('transport.record', false)
+    expect(key).toBe('F9')
+    expect(line.textContent).toContain(`press Record (${key})`)
+    // R is another key: it plays the selected stroke backwards.
+    expect(resolveInfo(line)!.text).toContain(`press Record (${key})`)
   })
 })
 
