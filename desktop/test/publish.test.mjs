@@ -393,6 +393,23 @@ describe('when the network or the server lets go', () => {
     assert.equal((await publish(file)).status, 'published')
     assert.deepEqual(offsets(), [0, 1000, 2000])
   })
+
+  it('says it was stopped, and not that the server answered badly, when the stop comes while an answer is still coming in', async () => {
+    const { file } = image(2500)
+    const stop = new AbortController()
+    // The first slice is there and the head of its answer is back; its body has not been read yet.
+    const stoppedMidAnswer = async (input, init) => {
+      const response = await fetch(input, init)
+      if (init.method === 'PUT') stop.abort()
+      return response
+    }
+    await assert.rejects(publish(file, { fetch: stoppedMidAnswer, signal: stop.signal }), (error) => {
+      assert.match(error.message, /^Stopped\. Run it again/)
+      assert.equal(error.stopped, true)
+      return true
+    })
+    assert.deepEqual(offsets(), [0])
+  })
 })
 
 describe('when the server refuses', () => {
