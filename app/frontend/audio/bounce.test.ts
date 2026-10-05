@@ -1860,6 +1860,24 @@ describe('a bounce that comes in slowly', () => {
     expect(insertsOf(score, 'synth')).toEqual([])
   })
 
+  it('leaves a sound that is gone silent by layer too, under its own number and not a layer’s track', async () => {
+    const { live } = await build()
+    await live.loadSample(9, new ArrayBuffer(4))
+    // Sound 7 has no audio (a take this browser no longer keeps) and is painted at the top and at the bottom.
+    await paint(live, clip('a', 7, 0), clip('b', 7, 1.5), clip('c', 9, 2.5, { durationSec: 1.5 }))
+    render = steady
+    const gone = (sampleId: number) => sampleId === 7
+    expect((await bounce(live, { devices, createContext, gone })).silent).toEqual([7])
+
+    const result = await bounce(live, { devices, createContext, gone, fadeIn: 'layers', fadeInSec: 8, heights })
+    expect(result.fadeInLayers).toBe(3)
+    expect(result.silent).toEqual([7])
+    // Not known to be gone, it is still waited for.
+    await expect(
+      bounce(live, { devices, createContext, fadeIn: 'layers', fadeInSec: 8, heights }),
+    ).rejects.toThrow(/still loading/)
+  })
+
   it('is one layer without the strokes’ heights', async () => {
     const { live } = await build()
     await arrange(live)

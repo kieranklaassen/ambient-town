@@ -1203,8 +1203,9 @@ export async function renderBounce(
     )
   }
   // A sound that is gone will never load: its strokes are left silent, as
-  // they are live. Any other without audio is on its way.
-  const silent = undecodedSamples(mix)
+  // they are live. Any other without audio is on its way. Read before the
+  // layers are cut: a band's own track goes by a number that is no sound's.
+  const silent = undecodedSamples({ ...mix, brushes: laid })
   if (silent.some((sampleId) => !options.gone?.(sampleId))) {
     throw new Error('A sound is still loading. Try again in a moment.')
   }
