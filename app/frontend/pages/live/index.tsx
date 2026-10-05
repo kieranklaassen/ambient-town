@@ -5051,7 +5051,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             activeSampleId: selected?.sampleId ?? brushSample?.id ?? null,
             onSelect: (sampleId) => {
               const sample = library.get(sampleId)
-              if (sample) pickBrush(sample)
+              if (sample) {
+                pickBrush(sample)
+                return
+              }
+              // A strip can stand for a sound no list holds any more (deleted, and a stroke of it brought back
+              // by an undo; a file whose folder is not open). One of its strokes shows it then, as the agent's
+              // show_channel does: the chain that opens is this sound's, not the one of whatever is in the brush.
+              const stroke = arrangement.strokes.find((entry) => entry.sampleId === sampleId)
+              if (stroke) setSelectedId(stroke.id)
             },
             keys: {
               level: controls['synth.level'],
