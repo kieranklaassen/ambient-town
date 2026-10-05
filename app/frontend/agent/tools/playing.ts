@@ -387,6 +387,8 @@ export const playingTools: AgentTool[] = [
       if (args.playing) needEngine(host)
 
       for (const [setup, label] of steps) host.setChords(setup, label)
+      // The loop strikes its first chord as it starts, from the chords the page has drawn: it draws these first.
+      if (args.playing && steps.length > 0) await host.settle()
       if (args.playing !== undefined) host.setChordsPlaying(args.playing)
       if (args.hold !== undefined) {
         await host.settle()
