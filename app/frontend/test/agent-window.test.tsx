@@ -7,6 +7,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { findInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -556,6 +557,17 @@ describe('AgentWindow', () => {
     expect(undo(rows[1])!.title).toBe('Take this step back')
     expect(undo(rows[2])).toBeNull()
     expect(within(rows[2]).getByTestId('agent-undone').textContent).toBe('Undone')
+    expect(within(rows[2]).queryByTestId('agent-gone')).toBeNull()
+    // A step of a piece that made way for another was not undone, and its row does not say it was.
+    reach.set(3, 'gone')
+    view.rerender(<AgentWindow model={{ ...model }} storage={null} />)
+    expect(undo(rows[2])).toBeNull()
+    expect(within(rows[2]).queryByTestId('agent-undone')).toBeNull()
+    const earlier = within(rows[2]).getByTestId('agent-gone')
+    expect(earlier.textContent).toBe('Earlier piece')
+    expect(findInfo(earlier, document.body)?.entry.text).toMatch(/^This step was made in the piece that was here before/)
+    reach.set(3, 'undone')
+    view.rerender(<AgentWindow model={{ ...model }} storage={null} />)
     // A call that left nothing in the history has nothing to offer.
     expect(undo(rows[3])).toBeNull()
     expect(within(rows[3]).queryByTestId('agent-undone')).toBeNull()

@@ -138,10 +138,21 @@ describe('Length, above the ruler', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('takes figures, a point and a colon only, keeps a length inside one bar to 256, and leaves the piece alone when nothing changed', () => {
+  it('takes figures, a point or one comma for it, and a colon only, keeps a length inside one bar to 256, and leaves the piece alone when nothing changed', () => {
     const { input, onChange } = field()
     fireEvent.change(input, { target: { value: '9x9 seconds' } })
     expect(input.value).toBe('99')
+    // A comma is the decimal key of many keyboards: dropped, 45,5 was 455 seconds.
+    fireEvent.change(input, { target: { value: '45,5' } })
+    expect(input.value).toBe('45,5')
+    fireEvent.blur(input)
+    expect(onChange).toHaveBeenLastCalledWith(barsForSeconds(45.5, 120))
+    expect(barsForSeconds(45.5, 120)).not.toBe(barsForSeconds(455, 120))
+    // Beside a point, or more than one, a comma goes as any other sign does, as before.
+    fireEvent.change(input, { target: { value: '1,234.5' } })
+    expect(input.value).toBe('1234.5')
+    fireEvent.change(input, { target: { value: '1,2,3' } })
+    expect(input.value).toBe('123')
     fireEvent.change(input, { target: { value: '9999' } })
     fireEvent.blur(input)
     expect(onChange).toHaveBeenLastCalledWith(MAX_BARS)
@@ -237,6 +248,10 @@ describe('How a length reads', () => {
   it('reads a typed length as seconds or as a clock, and nothing else', () => {
     expect(typedSeconds('45')).toBe(45)
     expect(typedSeconds(' 48.9 ')).toBe(48.9)
+    expect(typedSeconds('45,5')).toBe(45.5)
+    expect(typedSeconds('1:30,5')).toBe(90.5)
+    expect(typedSeconds('1,234.5')).toBeNaN()
+    expect(typedSeconds('1,2,3')).toBeNaN()
     expect(typedSeconds('.5')).toBe(0.5)
     expect(typedSeconds('1:30')).toBe(90)
     expect(typedSeconds('0:02.5')).toBe(2.5)

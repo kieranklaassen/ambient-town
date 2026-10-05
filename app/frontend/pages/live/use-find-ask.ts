@@ -98,7 +98,7 @@ export function useFindAsk({ agent, editMark }: UseFindAskOptions): FindAsk {
   }, [phase, editMark])
 
   const reach = phase.state === 'ended' && phase.first ? undoFor(phase.first) : null
-  const changes = reach !== null && reach !== 'undone' ? reach.changes : null
+  const changes = reach !== null && reach !== 'undone' && reach !== 'gone' ? reach.changes : null
 
   const undo = useCallback(() => {
     if (phase.state !== 'ended' || !phase.first) return

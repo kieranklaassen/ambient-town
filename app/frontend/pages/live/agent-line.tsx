@@ -26,7 +26,7 @@ const SAYS: Record<FindAskLine['state'], string> = {
 
 /** Done, with nothing of it in the piece's history (a tempo, the instrument, a made sound): the line has no Undo to point at. */
 const DONE_NO_UNDO =
-  'What the agent did with the words Find handed it. None of it is a step in the piece’s history, so there is no Undo for it here.'
+  'What the agent did with the words Find handed it. None of it is a step in the piece’s history, so there is no Undo beside this.'
 
 /**
  * What the agent is doing with the words Find handed it, where the status

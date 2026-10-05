@@ -124,6 +124,11 @@ interface PaintToolbarProps {
   onVibeChange: (change: Partial<VibeSetting>) => void;
   /** How many strokes an agent has proposed and the person has not answered. */
   proposed: number;
+  /**
+   * How many of them start past the end of a piece made shorter since: they
+   * are not on the field and Keep all leaves them waiting.
+   */
+  proposedPastEnd?: number;
   onKeepProposed: () => void;
   onDropProposed: () => void;
   /**
@@ -172,6 +177,28 @@ const FADE_STEP_SEC = 0.5;
 /** What one step of a drag on a fade field adds, in seconds. */
 const FADE_DRAG_STEP_SEC = 0.1;
 
+/**
+ * What is being typed in a number field, kept until the field is left, so a
+ * figure on its way ("1.", "-") is not rewritten under the caret. It is let
+ * go sooner when the field's value changes to something the draft does not
+ * give: an undo, or an agent's change, made while the field has the focus
+ * is shown at once. `given` is the value a typed number comes to.
+ */
+function useTypedDraft(
+  value: number,
+  given: (typed: number) => number,
+): [string | null, (draft: string | null) => void] {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    const typed = draft === null || draft.trim() === "" ? NaN : Number(draft);
+    const own = Number.isFinite(typed) && Math.abs(given(typed) - value) < 1e-6;
+    if (draft !== null && !own) setDraft(null);
+  }
+  return [draft, setDraft];
+}
+
 interface FadeFieldProps {
   label: string;
   valueSec: number;
@@ -192,7 +219,9 @@ function FadeField({
   info,
 }: FadeFieldProps) {
   // What is being typed, so "1." is not rewritten to "1" under the caret.
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useTypedDraft(valueSec, (sec) =>
+    Math.min(Math.max(sec, 0), maxSec),
+  );
   return (
     <label
       className="flex shrink-0 items-center border-r border-al-border pl-1 text-al-muted"
@@ -247,7 +276,9 @@ interface LevelFieldProps {
 /** The selected stroke's own level in dB: what the line across it is dragged to. */
 function LevelField({ gainDb, onChange }: LevelFieldProps) {
   // What is being typed, so "-" on the way to "-6" is not rewritten under the caret.
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useTypedDraft(gainDb, (db) =>
+    Math.min(Math.max(db, STROKE_GAIN_MIN_DB), STROKE_GAIN_MAX_DB),
+  );
   return (
     <label
       className="flex shrink-0 items-center border-r border-al-border pl-1 text-al-muted"
@@ -337,7 +368,10 @@ interface DepthFieldProps {
 function DepthField({ depth, onChange }: DepthFieldProps) {
   // What is being typed, so neither clearing the field to type a new number nor a figure between two steps is
   // rewritten under the caret.
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useTypedDraft(
+    depth,
+    (percent) => Math.min(Math.max(percent, 0), 100) / 100,
+  );
   return (
     <label
       className="flex shrink-0 items-center border-l border-al-border pl-1 text-al-muted"
@@ -545,7 +579,10 @@ export function vibeInfo(vibe: Vibe): string {
 function VibeField({ vibe, onChange }: VibeFieldProps) {
   // What is being typed, so neither clearing the field to type a new number nor a figure between two steps is
   // rewritten under the caret.
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useTypedDraft(
+    vibe.amount,
+    (percent) => Math.min(Math.max(percent, 0), 100) / 100,
+  );
   const picked = vibeOf(vibe.id);
   const clean = picked.id === CLEAN_VIBE;
   return (
@@ -735,6 +772,7 @@ export default function PaintToolbar({
   vibe,
   onVibeChange,
   proposed,
+  proposedPastEnd = 0,
   onKeepProposed,
   onDropProposed,
   pencil,
@@ -930,30 +968,61 @@ export default function PaintToolbar({
     />
   );
 
-  // Only while an agent's proposals wait on the field as ghosts.
+  // Only while an agent's proposals wait as ghosts. One that starts past the
+  // end of a piece made shorter is not on the field and cannot be kept: the
+  // count says how many those are, and Keep all is held when they are all.
+  const proposedOnField = proposed - proposedPastEnd;
+  const pastEndInfo =
+    proposedPastEnd === 0
+      ? undefined
+      : `${proposedPastEnd === 1 ? "1 of them starts" : `${proposedPastEnd} of them start`} past the end of the piece as long as it is now, so ${proposedPastEnd === 1 ? "it is" : "they are"} not on the field. A longer piece has ${proposedPastEnd === 1 ? "it" : "them"} again; Drop all lets ${proposedPastEnd === 1 ? "it" : "them"} go.`;
+  const keepHeld =
+    proposedOnField > 0
+      ? undefined
+      : "Held: every proposed stroke starts past the end of the piece. Make the piece longer to keep them, or drop them.";
   const proposalCells = proposed > 0 && (
     <div className="flex shrink-0" data-testid="proposals-bar">
       <span
         className="flex items-center border-r border-al-border px-1.5 whitespace-nowrap text-al-accent"
-        title="Strokes an agent has proposed: the ghosts on the field. They do not sound and are not saved. Paint over one to keep it, erase it to drop it."
+        title={
+          proposedPastEnd > 0
+            ? `Strokes an agent has proposed. ${proposedPastEnd === 1 ? "1 starts" : `${proposedPastEnd} start`} past the end of the piece, and ${proposedPastEnd === 1 ? "is" : "are"} not on the field until the piece is longer.`
+            : "Strokes an agent has proposed: the ghosts on the field. They do not sound and are not saved. Paint over one to keep it, erase it to drop it."
+        }
         role="status"
         data-testid="proposals-count"
+        data-past-end={proposedPastEnd}
         {...infoProps(
           "Proposed strokes",
-          "How many strokes an agent has proposed and you have not answered: the ghosts on the field. They do not sound and are not saved. Paint over one to keep it, erase it to drop it.",
+          infoText(
+            "How many strokes an agent has proposed and you have not answered: the ghosts on the field. They do not sound and are not saved. Paint over one to keep it, erase it to drop it.",
+            pastEndInfo,
+          ),
         )}
       >
-        {proposedLabel(proposed)}
+        {proposedLabel(proposed, proposedPastEnd)}
       </span>
       <button
         type="button"
         onClick={onKeepProposed}
-        title="Keep every proposed stroke: they become strokes, in one undo step"
+        disabled={keepHeld !== undefined}
+        title={
+          keepHeld ??
+          (proposedPastEnd > 0
+            ? "Keep every proposed stroke on the field: they become strokes, in one undo step"
+            : "Keep every proposed stroke: they become strokes, in one undo step")
+        }
         className="al-cell w-[52px]"
         data-testid="proposals-keep"
         {...infoProps(
           "Keep all",
-          "Keeps every proposed stroke: each ghost becomes a stroke like any other, and from then on it sounds and is saved. All of them are one undo step.",
+          infoText(
+            "Keeps every proposed stroke: each ghost becomes a stroke like any other, and from then on it sounds and is saved. All of them are one undo step.",
+            keepHeld ??
+              (proposedPastEnd > 0
+                ? "One that starts past the end of the piece is not kept: it goes on waiting."
+                : undefined),
+          ),
         )}
       >
         Keep all

@@ -142,7 +142,8 @@ export default function MakeRow({ make }: { make: Make }) {
                 ? 'text-al-text'
                 : 'text-al-muted'
           }`}
-          role={phase.state === 'failed' ? 'alert' : 'status'}
+          // The line of an agent busy elsewhere is no failure, whatever the last Make came to.
+          role={phase.state === 'failed' && !make.agentBusy ? 'alert' : 'status'}
           data-testid="make-line"
           {...infoProps(
             make.agentBusy ? 'Agent at work' : making ? 'Making' : phase.state === 'made' ? 'Made' : 'Not made',
