@@ -521,7 +521,10 @@ function checkPickKey(host: AgentHost, key: string): void {
   } else if (kind === 'chain' && id) {
     if (findPatch(host, id).type !== 'chain') fail(`"${id}" is a preset, not a chain.`)
   } else if (kind === 'sample' && /^\d+$/.test(id)) {
-    findSound(host, Number(id))
+    const sound = findSound(host, Number(id))
+    // The sound's row looks for its star under its id as the app writes it. "sample:007" is sound 7
+    // to a reader and a key no row has: the star would be kept and show nowhere.
+    if (id !== String(sound.id)) fail(`"${key}" is not the key of a sample: sound ${sound.id} is "sample:${sound.id}".`)
   } else if (kind === 'sample' && id.startsWith('local:') && id.length > 'local:'.length) {
     // A local file is starred under its name; whether the folder is open now does not matter to the star.
   } else {

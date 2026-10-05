@@ -685,6 +685,18 @@ describe('get_picks and set_starred', () => {
     expect(await refusal(host, 'set_starred', { key: 'sample:local:', on: true })).toMatch(/is not a key/)
   })
 
+  it('refuse a sample\'s number written another way than its row has it, where the star went on nothing', async () => {
+    const host = createTestHost({ library: [{ id: 7, name: 'Rain', url: '/rain.wav' }] })
+    // The row of sound 7 looks for its star under "sample:7" and no other spelling of the number.
+    for (const key of ['sample:007', 'sample:07', 'sample:00000000000000000007']) {
+      expect(await refusal(host, 'set_starred', { key, on: true }), key).toBe(
+        `"${key}" is not the key of a sample: sound 7 is "sample:7".`,
+      )
+    }
+    expect((await call(host, 'get_picks')).starred).toEqual([])
+    expect((await call(host, 'set_starred', { key: 'sample:7', on: true })).starred).toEqual(['sample:7'])
+  })
+
   it('report what a picker noted as picked, newest first', async () => {
     const host = createTestHost()
     host.picks.noteRecent('device:shimmer')
