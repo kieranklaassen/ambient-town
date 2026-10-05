@@ -2351,8 +2351,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * of a factory sound has had its variant since it was proposed, and its
    * audio with it: it is laid as it is. One proposed while Vary was at 0 has
    * none, and takes its own now, as a painted stroke does. A piece made
-   * shorter since keeps only the ghosts that are on it, and cuts one that
-   * runs over its end: one past the end waits (`Proposals.keep`).
+   * shorter since keeps only the ghosts that start on it: one past the end
+   * waits (`Proposals.keep`).
    */
   const keepProposals = useCallback(
     (ids: readonly string[], by: ProposalAnswerer = 'person') => {

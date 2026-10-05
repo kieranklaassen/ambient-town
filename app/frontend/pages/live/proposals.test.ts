@@ -154,7 +154,7 @@ describe('Proposals', () => {
     expect(proposals.snapshot.answered).toMatchObject([{ id: gone.id, answer: 'dropped' }])
   })
 
-  it('keeps only the ghosts that are on the piece as long as it is now, and cuts one that runs over its end', () => {
+  it('keeps only the ghosts that start on the piece as long as it is now, each as it was proposed', () => {
     const proposals = new Proposals()
     const [inside, over, past] = proposals.propose(
       [
@@ -168,7 +168,8 @@ describe('Proposals', () => {
     const kept = proposals.keep([inside.id, over.id, past.id], 'person', 16)
     expect(kept.map((entry) => entry.id)).toEqual([inside.id, over.id])
     expect(kept[0].stroke).toBe(inside.stroke)
-    expect(kept[1].stroke).toMatchObject({ id: over.id, startSec: 12, durationSec: 4 })
+    // One that runs over the end is kept whole, as a stroke is that a faster tempo left ringing past it.
+    expect(kept[1].stroke).toBe(over.stroke)
     // The one past the end is not on the field: it waits, unanswered, for a longer piece or a drop.
     expect(proposals.snapshot.waiting.map((entry) => entry.id)).toEqual([past.id])
     expect(proposals.snapshot.answered.map((entry) => entry.id)).toEqual([inside.id, over.id])
@@ -231,13 +232,13 @@ describe('Proposals', () => {
 })
 
 describe('proposalOnField', () => {
-  it('is the ghost as it is, cut at the end of the piece, or nothing when it starts there or past it', () => {
+  it('is so for a ghost that starts before the end of the piece, though it runs over it', () => {
     const whole = proposal({ startSec: 4, durationSec: 8 })
-    expect(proposalOnField(whole, 16)).toBe(whole)
-    expect(proposalOnField(whole, 12)).toBe(whole)
-    expect(proposalOnField(whole, 8)).toMatchObject({ id: whole.id, stroke: { id: whole.id, startSec: 4, durationSec: 4 } })
-    expect(proposalOnField(whole, 4)).toBeNull()
-    expect(proposalOnField(whole, 2)).toBeNull()
+    expect(proposalOnField(whole, 16)).toBe(true)
+    expect(proposalOnField(whole, 12)).toBe(true)
+    expect(proposalOnField(whole, 8)).toBe(true)
+    expect(proposalOnField(whole, 4)).toBe(false)
+    expect(proposalOnField(whole, 2)).toBe(false)
   })
 })
 

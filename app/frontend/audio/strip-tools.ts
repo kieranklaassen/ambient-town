@@ -252,13 +252,21 @@ function laterTools(channel: EffectChannel, tool: StripTool): readonly string[] 
   return tools.slice(tools.indexOf(tool) + 1).map((next) => next.deviceId)
 }
 
+/** A strip tool that was written into the arrangement and whose device could not be made: said, with the undo that takes it out. */
+export class StripToolUnmade extends Error {
+  constructor(tool: string) {
+    super(`${tool} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
+    this.name = 'StripToolUnmade'
+  }
+}
+
 /**
  * Switches a strip's tools on or off, all of them or none. On adds a tool
  * when the channel has none yet, set up for the channel; off keeps it and its
  * settings, bypassed. The whole call is one edit of the arrangement (saved,
  * one undo step); a chain the arrangement does not hold is changed on the
- * graph, once every device it needs has been made. Throws when a tool is
- * written into the arrangement and its device could not be made.
+ * graph, once every device it needs has been made. Throws `StripToolUnmade`
+ * when a tool is written into the arrangement and its device could not be made.
  */
 export async function setStripTools(
   live: LiveEngine,
@@ -331,9 +339,7 @@ export async function setStripTools(
     const unmade = added.find(
       ({ id }) => allDevices(live.arbiter.score).some((location) => location.device.id === id) && !live.deviceInGraph(id),
     )
-    if (unmade) {
-      throw new Error(`${unmade.tool.name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
-    }
+    if (unmade) throw new StripToolUnmade(unmade.tool.name)
     return 'changed'
   }
 

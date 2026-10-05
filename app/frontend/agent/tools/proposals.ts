@@ -160,7 +160,7 @@ export const proposalTools: AgentTool[] = [
   {
     name: 'list_proposals',
     title: 'Read the proposals',
-    description: `The proposals waiting on the field as ghost strokes, and what became of the latest ones that were answered: kept (now a stroke under the same id) or dropped, and whether the person did it on the field or an agent did on their word. With waitSec it first waits, up to ${PROPOSAL_WAIT_MAX_SEC} seconds, until every proposal waiting now has an answer: call it after propose_strokes to hear what the person made of them, and again if it comes back with some still waiting.`,
+    description: `The proposals waiting on the field as ghost strokes, and what became of the latest ones that were answered: kept (now a stroke under the same id) or dropped, and whether the person did it on the field or an agent did on their word. A ghost marked pastEnd starts past the end of the piece as long as it is now: it is not on the field and cannot be kept until the piece is longer. With waitSec it first waits, up to ${PROPOSAL_WAIT_MAX_SEC} seconds, until every proposal waiting now has an answer: call it after propose_strokes to hear what the person made of them, and again if it comes back with some still waiting.`,
     area: 'strokes',
     input: object({
       waitSec: integer('Wait up to this many seconds for the person to answer what is waiting now.', {
@@ -185,7 +185,7 @@ export const proposalTools: AgentTool[] = [
     name: 'resolve_proposals',
     title: 'Keep or drop proposals',
     description:
-      'Answers proposals for the person: "keep" makes them strokes, in one undo step, as painting over the ghosts or Keep all does (in a piece made shorter since, one that runs over the end is cut there and one that starts past it is not kept: it waits, marked pastEnd, for a longer piece or a drop); "drop" takes the ghosts away, as the eraser or Drop all does. Name the proposals, or leave proposalIds out for every one that waits. The answer is the person\'s to give: keep only when they have said so in words, and never your own proposals unasked (paint with add_strokes when no answer is needed). Dropping your own is always fine: do it when a proposal is out of date.',
+      'Answers proposals for the person: "keep" makes them strokes, in one undo step, as painting over the ghosts or Keep all does (a ghost that starts past the end of the piece, after the piece was made shorter, is not kept: it waits, marked pastEnd in list_proposals, for a longer piece or a drop; named among proposalIds it refuses the whole call and nothing is kept); "drop" takes the ghosts away, as the eraser or Drop all does. Name the proposals, or leave proposalIds out for every one that waits. The answer is the person\'s to give: keep only when they have said so in words, and never your own proposals unasked (paint with add_strokes when no answer is needed). Dropping your own is always fine: do it when a proposal is out of date.',
     area: 'strokes',
     input: object(
       {

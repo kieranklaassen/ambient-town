@@ -7,7 +7,7 @@
 // that proposed can read what the person made of it.
 
 import { beatSecAt, roundBeat } from '@/audio/tempo'
-import { TOUCH_SLACK_SEC, applySourceDuration, clipEndSec, cropStrokes } from './timeline-clips'
+import { TOUCH_SLACK_SEC, applySourceDuration, clipEndSec } from './timeline-clips'
 import type { SampleRegion } from './timeline-model'
 
 export interface Proposal {
@@ -108,18 +108,20 @@ export class Proposals {
   }
 
   /**
-   * Keeps the ghosts among `ids` that are on a piece `loopSec` long and hands
-   * them back as the field takes them (`proposalOnField`). One that starts at
-   * the end or past it is not answered: it waits for a longer piece or a drop.
+   * Keeps the ghosts among `ids` that are on a piece `loopSec` long
+   * (`proposalOnField`), each as it was proposed. One that starts at the end
+   * or past it is not answered: it waits for a longer piece or a drop.
    */
   keep(ids: Iterable<string>, by: ProposalAnswerer, loopSec: number): Proposal[] {
     const named = new Set(ids)
-    const onField = new Map<string, Proposal>()
-    for (const proposal of this.current.waiting) {
-      const there = named.has(proposal.id) ? proposalOnField(proposal, loopSec) : null
-      if (there) onField.set(proposal.id, there)
-    }
-    return this.answer(onField.keys(), 'kept', by).map((proposal) => onField.get(proposal.id) ?? proposal)
+    const onField = this.current.waiting.filter(
+      (proposal) => named.has(proposal.id) && proposalOnField(proposal, loopSec),
+    )
+    return this.answer(
+      onField.map((proposal) => proposal.id),
+      'kept',
+      by,
+    )
   }
 
   /** A sound was decoded: its ghosts take its real length, as its strokes do. */
@@ -181,16 +183,16 @@ export class Proposals {
 }
 
 /**
- * A ghost as it stands on the field while the piece is `loopSec` long: cut at
- * the end of the piece, as a stroke there is when the piece is made shorter,
- * or null when it starts at the end or past it. As with a sketch, a shorter
- * piece loses nothing of a ghost: made longer again, the piece has it as it
- * was proposed.
+ * Whether a ghost is on the field while the piece is `loopSec` long: it is
+ * when it starts before the end. One that starts on the field and runs over
+ * the end is on it whole, as a stroke is that a faster tempo left ringing
+ * past the end (`Arrangement.setTempo`): kept, it is the stroke that was
+ * proposed, tail and fade out and all. As with a sketch, a shorter piece
+ * loses nothing of a ghost that starts past its end: made longer again, the
+ * piece has it as it was proposed.
  */
-export function proposalOnField(proposal: Proposal, loopSec: number): Proposal | null {
-  const fits = cropStrokes([proposal.stroke], loopSec)
-  if (fits.length === 0) return null
-  return fits[0] === proposal.stroke ? proposal : { ...proposal, stroke: fits[0] }
+export function proposalOnField(proposal: Proposal, loopSec: number): boolean {
+  return proposal.stroke.startSec < loopSec
 }
 
 /** The ghost under a point of the field: the one drawn on top when several are. */

@@ -384,11 +384,11 @@ describe('resolve_proposals', () => {
     )
     expect(waitingIds(host)).toEqual([inside.proposalId, over.proposalId, past.proposalId])
 
-    // With none named, what is on the field is kept, the one that runs over the end cut there.
+    // With none named, what is on the field is kept, the one that runs over the end whole, as it was proposed.
     const result = await call(host, 'resolve_proposals', { answer: 'keep' })
     expect(result.kept.map((stroke: Row) => [stroke.strokeId, stroke.startSec, stroke.endSec])).toEqual([
       [inside.proposalId, 2, 6],
-      [over.proposalId, 12, 16],
+      [over.proposalId, 12, 20],
     ])
     expect(result.waiting).toBe(1)
     expect(result.pastEnd).toMatch(/1 proposal starts past the end of the piece and still waits/)

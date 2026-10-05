@@ -86,8 +86,9 @@ export async function runExport(
   }
 
   tell('rendering', 0)
-  // The piece as it stands now, which is what the render takes: what is said of the files is said of
-  // this one, whatever is switched, renamed or opened while they are made.
+  // The piece as it stands now, which is what the render takes (but for the moment it waits on a
+  // hosted plug-in's state before it reads the graph): what is said of the files is said of this
+  // one, whatever is switched, renamed or opened while they are made.
   const score = live.document.score
   const fadeIn = fadeInFor(settings)
   const rendered = await (deps.render ?? renderBounce)(live, {
