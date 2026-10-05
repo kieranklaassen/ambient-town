@@ -17,7 +17,7 @@ import {
   type ChainPatch,
   type PresetPatch,
 } from '@/audio/factory'
-import { packPresets } from '@/audio/factory-packs'
+import { packChains, packPresets } from '@/audio/factory-packs'
 import { factorySample, isVariantSampleId } from '@/audio/factory-sounds'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
@@ -238,9 +238,9 @@ export async function resolveChannel(
 export type PatchType = 'preset' | 'chain'
 
 export type PatchEntry =
-  /** `pack` is the id of the pack a factory preset belongs to; the bank's own have none. */
+  /** `pack` is the id of the pack a factory preset or chain belongs to; the bank's own have none. */
   | { patch: PresetPatch; type: 'preset'; made: boolean; pack?: string }
-  | { patch: ChainPatch; type: 'chain'; made: boolean }
+  | { patch: ChainPatch; type: 'chain'; made: boolean; pack?: string }
 
 export function allPatches(host: AgentHost): PatchEntry[] {
   const { presets, chains } = host.made.snapshot
@@ -251,6 +251,8 @@ export function allPatches(host: AgentHost): PatchEntry[] {
     ...packPresets().map((patch): PatchEntry => ({ patch, type: 'preset', made: false, pack: patch.pack })),
     ...chains.map((patch): PatchEntry => ({ patch, type: 'chain', made: true })),
     ...CHAINS.map((patch): PatchEntry => ({ patch, type: 'chain', made: false })),
+    // And the packs' chains, which the runner waits for as well.
+    ...packChains().map((patch): PatchEntry => ({ patch, type: 'chain', made: false, pack: patch.pack })),
   ]
 }
 

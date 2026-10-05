@@ -48,7 +48,7 @@ import {
   strokeSounds,
 } from '@/audio/passes'
 import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
-import { loadPacks } from '@/audio/factory-packs'
+import { loadPackChains, loadPacks } from '@/audio/factory-packs'
 import {
   clampVaryAmounts,
   factorySample,
@@ -1935,12 +1935,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
   }, [started, pieceVariantIds])
 
-  // The packs' presets and their sounds are scripts of their own
+  // The packs' presets, their chains and their sounds are scripts of their own
   // (factory-packs.ts, factory-sounds.ts): fetched once the page is up, so the
-  // Presets list and the Factory tab have them before they are opened.
+  // Presets list, the Chains list and the Factory tab have them before they
+  // are opened.
   useEffect(() => {
     const fetch = () => {
       void loadPacks().catch(() => undefined)
+      void loadPackChains().catch(() => undefined)
       void loadSoundPacks().catch(() => undefined)
     }
     if (typeof requestIdleCallback === 'function') {

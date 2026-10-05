@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-248 things a person can do: 238 an agent can do too, through 156 tools, and 10 only a person can.
+249 things a person can do: 239 an agent can do too, through 156 tools, and 10 only a person can.
 
 <!-- summary:end -->
 
@@ -423,6 +423,7 @@ message.
 | Delete a made sound | Made row, × | `delete_sound` |  |
 | Browse presets and chains | Browser, Presets and Chains | `list_patches`, `get_patch` | A long list draws 150 rows at a time, and more as its end is scrolled to or pressed. The agent reads on with limit and offset. |
 | Narrow the presets to one pack, to the factory presets or to every pack, and read what a pack is | Browser, Presets: the Pack bar under the search | `list_packs`, `list_patches` | Which pack the bar is on is the person's view, kept in the browser. The agent reads the packs with list_packs and one pack's presets with list_patches and pack. The packs' presets are fetched after the page is up; any tool call waits for them, as the bar's "fetch them again" does after a failed fetch. |
+| Narrow the chains to one pack, to the factory chains or to every pack, and read what a pack is | Browser, Chains: the Pack bar under Onto | `list_packs`, `list_patches` | Which pack the bar is on is the person's view, kept in the browser apart from the Presets list's. The bar offers the packs that have chains; list_packs says how many each holds, and list_patches with pack and type "chain" reads one pack's chains. A pack's chain loads like a factory one, with load_chain. The packs' chains are fetched after the page is up; any tool call waits for them, as the bar's "fetch them again" does after a failed fetch. |
 | Search the presets and the chains, and narrow them to one kind | Browser, Presets and Chains: search field (Mod+F, Escape clears); kind cells under it | `list_patches` | The agent searches with query, type and category. What the field holds and which kind cell is lit are the person's view. |
 | Show the sounds of the loaded instrument, put the chains that suit a channel first, or show the ones loaded lately or starred | Browser, Presets and Chains: chips under the search | `list_patches`, `get_state`, `get_picks` | Which chip is lit is the person's view. get_state names the instrument on Keys; the groups that lead for a channel are CHAIN_GROUPS_FOR. |
 | Star a preset or a chain, and take the star off | Preset or chain row, the star at its end | `set_starred` | Keys are sound:<id> and chain:<id>. |

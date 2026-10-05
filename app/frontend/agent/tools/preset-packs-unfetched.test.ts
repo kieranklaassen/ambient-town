@@ -30,11 +30,16 @@ const [first] = PACKS
 describe('the packs’ presets when they could not be fetched', () => {
   it('list_patches says so where a pack’s presets were asked for, instead of answering that there are none', async () => {
     const host = createTestHost()
-    const pack = await call(host, 'list_patches', { pack: first.id })
+    const pack = await call(host, 'list_patches', { pack: first.id, type: 'preset' })
     expect(loadPacks).toHaveBeenCalled()
     expect(packPresets()).toHaveLength(0)
     expect(pack).toMatchObject({ total: 0, patches: [] })
-    expect(String(pack.note)).toContain('could not be fetched')
+    expect(String(pack.note)).toContain('presets of the packs could not be fetched')
+    // The pack's chains are a script of their own and did arrive: they are listed, under the same note.
+    const all = await call(host, 'list_patches', { pack: first.id })
+    expect(all.total).toBe(first.chains)
+    expect(all.patches.every((patch: Row) => patch.type === 'chain')).toBe(true)
+    expect(all.note).toBe(pack.note)
     // Every patch, and every preset: the factory presets are listed, and the note says what is missing.
     expect((await call(host, 'list_patches', { limit: 1 })).note).toBe(pack.note)
     const presets = await call(host, 'list_patches', { type: 'preset', made: false, limit: 1 })
