@@ -38,6 +38,11 @@ import { memoryTakeShelf, tone } from './take-shelf'
 afterEach(cleanup)
 
 const TAKE = takeSampleId(1)
+/** The uid the page gives a take of its own: a UUID. `MINE` is one, for a take recorded on the first person's page. */
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const MINE = '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'
+/** The uid of an audio file: what a take kept from one goes by, and what anyone who has the file can tell. */
+const FILE_UID = '9f86d081884c7d659a2feaa0c55ad015'
 /** What the server says where a share ended, and what it says where it has no such piece. */
 const NO_LONGER_SHARED = 'This piece is no longer shared with you.'
 const GONE = 'That saved session is gone.'
@@ -143,6 +148,32 @@ async function mineSharedWithRobin(account: ReturnType<typeof fakeServer>, stora
   return { robin, piece, page, storage }
 }
 
+/**
+ * The second person's piece "Evening" whose one sound travels as an audio file, shared with the first and open on
+ * a page of theirs: the sound is a take there, under the file's uid (`file`), on the shelf `mine`.
+ */
+async function carriedOnMyField(account: ReturnType<typeof fakeServer>, options: Pick<Setup, 'files'> = {}) {
+  const robin = account.as('other')
+  const wav = new Uint8Array(encodeWav(tone(0.25, -0.5, 0.125), { bitDepth: 32 }))
+  const file = await soundFileUid(wav)
+  await robin.uploadSoundFile(file, new Blob([wav]))
+  const piece = await robin.save({
+    ...draft('Evening', ['rain']),
+    files: [{ sampleId: 7, uid: file, name: 'Rain', type: 'audio/x-wav', file: `audio/files/${file}.wav` }],
+  })
+  await robin.share(piece.id, account.people.me.email)
+  const mine = memoryTakeShelf()
+  const page = setup({ account, takes: mine.shelf, ...options })
+  await settle()
+  await act(async () => void (await page.sessions.open(piece.id)))
+  return { robin, file, mine, page }
+}
+
+/** Another stroke of the first sound on the field: an edit that brings no new sound. */
+function paintAgain(page: ReturnType<typeof setup>, id: string) {
+  act(() => page.arrangement.commit([...page.arrangement.strokes, { ...page.arrangement.strokes[0], id }], 'Paint'))
+}
+
 /** One of the two leaves the page and the other comes to it. */
 async function signInAs(page: ReturnType<typeof setup>, who: Account) {
   await act(async () => {
@@ -195,14 +226,14 @@ describe('a piece someone else shares with the account', () => {
 
   it('is saved through the piece: a new take goes to its owner’s account, and the save says the revision it started from', async () => {
     const account = fakeServer({ shares: true })
-    const takes = memoryTakeShelf([{ number: 1, audio: tone(0.9) }], 'mine').shelf
+    const takes = memoryTakeShelf([{ number: 1, audio: tone(0.9), uid: MINE }]).shelf
     const { robin, page } = await onMyField(account, { takes })
     act(() => page.arrangement.commit([...page.arrangement.strokes, stroke('take', TAKE, takeUrl(TAKE))], 'Paint'))
     account.calls.length = 0
     await act(async () => void (await page.sessions.save()))
 
-    expect(account.calls).toEqual(['piece 1: takes', 'piece 1: upload mine-1', 'piece 1: files', 'update 1'])
-    expect([...account.held.other.audio.keys()]).toEqual(['mine-1'])
+    expect(account.calls).toEqual(['piece 1: takes', `piece 1: upload ${MINE}`, 'piece 1: files', 'update 1'])
+    expect([...account.held.other.audio.keys()]).toEqual([MINE])
     expect(account.held.me.audio.size).toBe(0)
     expect(account.kept.get(1)).toMatchObject({ name: 'Evening', revision: 1 })
     expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'take'])
@@ -233,11 +264,11 @@ describe('a piece someone else shares with the account', () => {
 
   it('stops a save when the share ends while a take is uploaded: nothing is saved, the field stays unsaved, and the share is said to have ended', async () => {
     const account = fakeServer({ shares: true })
-    const takes = memoryTakeShelf([{ number: 1, audio: tone(0.9) }], 'mine').shelf
+    const takes = memoryTakeShelf([{ number: 1, audio: tone(0.9), uid: MINE }]).shelf
     const { robin, page } = await onMyField(account, { takes })
     act(() => page.arrangement.commit([...page.arrangement.strokes, stroke('take', TAKE, takeUrl(TAKE))], 'Paint'))
     const [share] = await robin.shares(1)
-    account.before('piece 1: upload mine-1', () => void robin.endShare(1, share.id))
+    account.before(`piece 1: upload ${MINE}`, () => void robin.endShare(1, share.id))
 
     expect((await refusal(() => page.sessions.save())).message).toBe(NO_LONGER_SHARED)
     // Nothing was saved anywhere: not over the piece, and not as a piece of this account's own.
@@ -251,6 +282,193 @@ describe('a piece someone else shares with the account', () => {
     expect(page.sessions.current).toBeNull()
     expect(page.sessions.whose).toBeNull()
     expect(page.sessions.ended).toEqual({ by: 'Robin', name: 'Evening' })
+  })
+
+  it('sends a sound that came as an audio file to its owner’s account as a take under a uid of its own, once, and its owner then has the audio', async () => {
+    const account = fakeServer({ shares: true })
+    const { file, mine, page } = await carriedOnMyField(account)
+    expect([...mine.summaries.values()].map((kept) => kept.uid)).toEqual([file])
+
+    account.calls.length = 0
+    await act(async () => void (await page.sessions.save()))
+    // Anyone who has the file can tell its uid, so the take goes by one nobody can.
+    const [uid] = [...account.held.other.audio.keys()]
+    expect(uid).toMatch(UUID)
+    expect(account.calls).toEqual(['piece 1: takes', `piece 1: upload ${uid}`, 'update 1'])
+    expect(account.kept.get(1)).toMatchObject({ revision: 1, takes: [{ uid, name: 'Rain' }], files: [] })
+    expect([...mine.summaries.values()].map((kept) => kept.uid)).toEqual([uid])
+    expect(account.held.me.audio.size).toBe(0)
+
+    // The next save names the take and sends no audio.
+    paintAgain(page, 'again')
+    account.calls.length = 0
+    await act(async () => void (await page.sessions.save()))
+    expect(account.calls).toEqual(['piece 1: takes', 'update 1'])
+    expect(account.kept.get(1)).toMatchObject({ revision: 2, takes: [{ uid }] })
+
+    // Nor does one with every stroke of the sound deleted, or the one after the delete is undone: the piece keeps the sound.
+    act(() => page.arrangement.commit([], 'Delete'))
+    await act(async () => void (await page.sessions.save()))
+    act(() => void page.arrangement.undo())
+    await act(async () => void (await page.sessions.save()))
+    expect(account.calls).toEqual(['piece 1: takes', 'update 1', 'piece 1: takes', 'update 1', 'piece 1: takes', 'update 1'])
+    expect(account.kept.get(1)).toMatchObject({ revision: 4, takes: [{ uid }] })
+    expect([...account.held.other.audio.keys()]).toEqual([uid])
+
+    // Its owner opens the piece on a page of their own, and has the audio.
+    page.unmount()
+    account.answerAs('other')
+    const theirs = memoryTakeShelf()
+    const owner = setup({ account, as: account.people.other, takes: theirs.shelf })
+    await settle()
+    account.calls.length = 0
+    await act(async () => void (await owner.sessions.open(1)))
+    expect(account.calls).toEqual(['open 1', `fetch ${uid}`])
+    expect([...theirs.summaries.values()].map((kept) => kept.uid)).toEqual([uid])
+    expect([...theirs.audio.values()].map((audio) => [...audio.channels[0]])).toEqual([[0.25, -0.5, 0.125]])
+    expect(ids(owner.arrangement)).toEqual(['rain', 'again'])
+  })
+
+  it('is kept by each of the two in turn after a refused save, with the sound under the uid it first went up by', async () => {
+    const account = fakeServer({ shares: true })
+    const { robin, page } = await carriedOnMyField(account)
+    // Its owner saves it meanwhile, without the sound.
+    await robin.save({ ...draft('Evening', ['theirs']), id: 1, revision: 0 })
+    paintAgain(page, 'mine')
+
+    // The audio is with its owner before the save is refused.
+    expect(await refusal(() => page.sessions.save())).toBeInstanceOf(SessionConflict)
+    const [uid] = [...account.held.other.audio.keys()]
+    expect(uid).toMatch(UUID)
+    expect(account.kept.get(1)).toMatchObject({ revision: 1, takes: [] })
+
+    // Keep mine: no save names the take yet, so it is sent once more under the same uid, which changes nothing.
+    account.calls.length = 0
+    await act(async () => void (await page.sessions.settle('mine')))
+    expect(account.calls).toEqual(['piece 1: takes', `piece 1: upload ${uid}`, 'update 1'])
+    expect(account.kept.get(1)).toMatchObject({ revision: 2, takes: [{ uid }] })
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['rain', 'mine'])
+
+    // Its owner's page still holds the save before that: it is refused in turn, and keeps its own over this one.
+    const stale = { ...draft('Evening', ['theirs', 'more']), id: 1 }
+    await expect(robin.save({ ...stale, revision: 1 })).rejects.toBeInstanceOf(SessionConflict)
+    await robin.save({ ...stale, revision: 2 })
+
+    // And the first person keeps theirs once more.
+    paintAgain(page, 'last')
+    expect(await refusal(() => page.sessions.save())).toBeInstanceOf(SessionConflict)
+    await act(async () => void (await page.sessions.settle('mine')))
+    expect(account.kept.get(1)).toMatchObject({ revision: 4, takes: [{ uid }] })
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['rain', 'mine', 'last'])
+    expect([...account.held.other.audio.keys()]).toEqual([uid])
+    expect(page.sessions.current).toMatchObject({ id: 1, revision: 4, edited: false, shared: { by: 'Robin' } })
+  })
+
+  it('leaves a take its owner keeps under an audio file’s uid as it is, and sends it under a uid of its own once the piece names it no longer', async () => {
+    const account = fakeServer({ shares: true })
+    const robin = account.as('other')
+    // The owner's own page kept a carried file as a take, under the file's uid, and saved the piece with it.
+    await robin.uploadTake(FILE_UID, wavBlob(tone(0.25, -0.5), { bitDepth: 32 }))
+    const theirs = new Arrangement()
+    theirs.commit([stroke('a'), stroke('take', TAKE, takeUrl(TAKE))], 'Paint')
+    const take = { sampleId: TAKE, uid: FILE_UID, name: 'Rain', durationSec: 1, channelCount: 1, sampleRate: 48_000, createdAt: 1_001 }
+    const piece = await robin.save({ name: 'Evening', ...packSession(theirs.serialize(), new MadeLibrary(), [take]) })
+    await robin.share(piece.id, account.people.me.email)
+    const page = setup({ account })
+    await settle()
+    await act(async () => void (await page.sessions.open(piece.id)))
+
+    // Sent by this person under a file's uid, a take is refused the same whether or not the owner has one there.
+    const through = account.as('me').forPiece(piece.id)
+    for (const uid of [FILE_UID, `${FILE_UID}-2`]) {
+      await expect(through.uploadTake(uid, wavBlob(tone(0.9), { bitDepth: 32 }))).rejects.toMatchObject({
+        status: 422,
+        message: 'A take sent to a piece that is shared with you goes by an id of its own.',
+      })
+    }
+    expect([...account.held.other.audio.keys()]).toEqual([FILE_UID])
+
+    // The piece lists the take: nothing is sent for it, and it keeps the uid its owner gave it.
+    act(() => page.arrangement.commit([...page.arrangement.strokes, stroke('b')], 'Paint'))
+    account.calls.length = 0
+    await act(async () => void (await page.sessions.save()))
+    expect(account.calls).toEqual(['piece 1: takes', 'piece 1: files', 'update 1'])
+    expect(account.kept.get(1)).toMatchObject({ revision: 1, takes: [{ uid: FILE_UID }] })
+
+    // Its owner saves the piece without the sound, and this person keeps theirs over that.
+    await robin.save({ ...draft('Evening', ['theirs']), id: 1, revision: 1 })
+    act(() => page.arrangement.commit([...page.arrangement.strokes, stroke('c')], 'Paint'))
+    expect(await refusal(() => page.sessions.save())).toBeInstanceOf(SessionConflict)
+    await act(async () => void (await page.sessions.settle('mine')))
+
+    // The piece named the take no longer, so it was this person's to send, and went under a uid of its own.
+    const sent = [...account.held.other.audio.keys()].filter((kept) => kept !== FILE_UID)
+    expect(sent).toEqual([expect.stringMatching(UUID)])
+    expect(account.kept.get(1)).toMatchObject({ revision: 3, takes: [{ uid: sent[0], name: 'Rain' }] })
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'take', 'b', 'c'])
+    // What its owner has under the file's uid is as it was.
+    expect(new Float32Array(account.held.other.audio.get(FILE_UID)!.slice(-8))).toEqual(Float32Array.from([0.25, -0.5]))
+  })
+
+  it('sends a take that a piece of this person’s own also uses under a uid of its own, and their own piece then opens with its audio as before', async () => {
+    const account = fakeServer({ shares: true })
+    // Kept here from an audio file, and saved with a piece of this person's own under that file's uid.
+    const mine = memoryTakeShelf([{ number: 1, audio: tone(0.9), uid: FILE_UID }])
+    const page = setup({ account, takes: mine.shelf })
+    await settle()
+    act(() => page.arrangement.commit([stroke('take', TAKE, takeUrl(TAKE))], 'Paint'))
+    await act(async () => void (await page.sessions.save('Mine')))
+    expect([...account.held.me.audio.keys()]).toEqual([FILE_UID])
+
+    // The same take, painted into the other person's piece and saved with it.
+    const { piece } = await sharedWithMe(account)
+    await act(async () => void (await page.sessions.open(piece.id)))
+    act(() => page.arrangement.commit([...page.arrangement.strokes, stroke('take', TAKE, takeUrl(TAKE))], 'Paint'))
+    await act(async () => void (await page.sessions.save()))
+    const [uid] = [...account.held.other.audio.keys()]
+    expect(uid).toMatch(UUID)
+    expect(account.kept.get(piece.id)).toMatchObject({ revision: 1, takes: [{ uid }] })
+    expect([...account.held.me.audio.keys()]).toEqual([FILE_UID])
+
+    // Their own piece names it by the file's uid, which this browser knows it by no longer: its audio comes
+    // from their account, and is a second take here.
+    account.calls.length = 0
+    await act(async () => void (await page.sessions.open(1)))
+    expect(account.calls).toEqual(['open 1', `fetch ${FILE_UID}`])
+    expect([...mine.summaries.values()].map((kept) => kept.uid)).toEqual([uid, FILE_UID])
+    const [, again] = [...mine.summaries.keys()]
+    expect(page.arrangement.strokes.map((each) => each.sampleId)).toEqual([again])
+    expect([...mine.audio.get(again)!.channels[0]]).toEqual([...tone(0.9).channels[0]])
+
+    // Saved again, it is named as it was and nothing is sent.
+    paintAgain(page, 'again')
+    account.calls.length = 0
+    await act(async () => void (await page.sessions.save()))
+    expect(account.calls).toEqual(['takes', 'update 1'])
+    expect(account.kept.get(1)).toMatchObject({ revision: 1, takes: [{ uid: FILE_UID }] })
+  })
+
+  it('opens its file again in the desktop app after the take was given a uid of its own: the file’s audio is a second take here', async () => {
+    const account = fakeServer({ shares: true })
+    const files = disk()
+    const { file, mine, page } = await carriedOnMyField(account, { files })
+    // The file is written before the piece is saved, so it has the take under the uid it had until then.
+    await act(async () => void (await page.sessions.saveFile({ as: true })))
+    const [uid] = [...account.held.other.audio.keys()]
+    expect(uid).toMatch(UUID)
+    expect(account.kept.get(1)).toMatchObject({ revision: 1, takes: [{ uid }] })
+    expect((await readSessionFile((await files.open())!.bytes)).takes).toMatchObject([{ uid: file }])
+
+    await act(async () => void (await page.sessions.openFile(PLACE)))
+    expect([...mine.summaries.values()].map((kept) => kept.uid)).toEqual([uid, file])
+    const [, again] = [...mine.summaries.keys()]
+    expect(page.arrangement.strokes.map((each) => each.sampleId)).toEqual([again])
+    expect([...mine.audio.get(again)!.channels[0]]).toEqual([0.25, -0.5, 0.125])
+    // The file alone is what the field is linked to, and its next save is written there.
+    expect(page.sessions.current).toMatchObject({ id: null, file: PLACE, shared: null })
+    paintAgain(page, 'again')
+    await act(async () => void (await page.sessions.saveFile()))
+    expect((await readSessionFile((await files.open())!.bytes)).takes).toMatchObject([{ uid: file }])
   })
 
   it('shows a refusal that is not about the share as it is, and keeps the link', async () => {

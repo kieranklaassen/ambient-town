@@ -740,6 +740,11 @@ export function takesNamedBy(saved: Pick<SavedSession, 'score' | 'made'>): numbe
 export interface TakeShelf {
   /** A take with the uid it keeps, given now if it had none; null for one this browser does not have. */
   identify(sampleId: number): Promise<(TakeSummary & { uid: string }) | null>
+  /**
+   * A take with a uid given now in place of the one it had, a UUID, which it
+   * keeps from here on; null for one this browser does not have.
+   */
+  identifyAnew(sampleId: number): Promise<(TakeSummary & { uid: string }) | null>
   audio(sampleId: number): Promise<PlanarAudio | null>
   /** The take here that has this uid, or null. */
   withUid(uid: string): Promise<number | null>
@@ -750,26 +755,47 @@ export interface TakeShelf {
 }
 
 /**
+ * A uid of a take's own, as `newTakeUid` gives one. A take kept from an
+ * audio file a session carried goes by that file's uid instead.
+ */
+const OWN_UID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
+/**
  * Sees to it that the account has the audio of these takes, uploading the
  * ones it lacks, and answers with what the saved session says of each. A
  * take this browser no longer has the audio of is left out: its strokes are
  * silent wherever the session is opened, as they are here. One the account
  * will not store stops it, in a sentence that names the take.
+ *
+ * `theirs` says the account is someone else's, reached through a piece of
+ * theirs. What an account has under an audio file's uid, its owner's pages
+ * take for that file's audio in every piece that carries the file, so it
+ * keeps a take from anyone else only under a uid of the take's own. A take
+ * that goes by a file's uid is given one before it is sent, and the saved
+ * session names it by that. Where the piece lists the file's uid, its owner
+ * put the take there, and it stays as it is.
  */
 export async function keepTakes(
   server: Pick<SessionServer, 'takes' | 'uploadTake'>,
   shelf: TakeShelf,
   sampleIds: readonly number[],
+  { theirs = false }: { theirs?: boolean } = {},
 ): Promise<SavedTake[]> {
   const kept: SavedTake[] = []
   let inAccount: Set<string> | null = null
   for (const sampleId of sampleIds) {
-    const take = await shelf.identify(sampleId)
+    let take = await shelf.identify(sampleId)
     if (!take) continue
     inAccount ??= new Set(await server.takes())
     if (!inAccount.has(take.uid)) {
       const audio = await shelf.audio(sampleId)
       if (!audio) continue
+      if (theirs && !OWN_UID.test(take.uid)) {
+        const own = await shelf.identifyAnew(sampleId)
+        // Deleted here since it was read: left out, as a take this browser no longer has.
+        if (!own) continue
+        take = own
+      }
       try {
         // As it was recorded: 32-bit float, at the rate it was captured at.
         await server.uploadTake(take.uid, wavBlob(audio, { bitDepth: 32 }))

@@ -594,8 +594,11 @@ export function useSavedSessions({
       const target = serverFor(plain, over)
       let saved: SavedSummary
       try {
-        // The audio of its takes goes first: the session is saved once the account has it.
-        const kept = await keepTakes(target, takesRef.current, takesIn(parseScore(serialized), made))
+        // The audio of its takes goes first: the session is saved once the account has it. Someone
+        // else's account keeps a take from here only under a uid of the take's own.
+        const kept = await keepTakes(target, takesRef.current, takesIn(parseScore(serialized), made), {
+          theirs: theirs !== null,
+        })
         // So do the audio files of its Local and Library sounds, as they are. One that cannot be read
         // here now keeps the file the account's copy names for it.
         const { sounds, read } = carried ?? (await readCarried(serialized))

@@ -46,6 +46,21 @@ describe('a shelf in memory', () => {
     expect(await shelf.adopt(brought('uid-b'), tone(0.5))).toBe(takeSampleId(2))
   })
 
+  it('gives a take a new uid in place of the one it was brought under, and knows it by that from then on', async () => {
+    const shelf = memoryShelf()
+    const audio = tone(0.25)
+    const id = await shelf.adopt(brought('uid-a'), audio)
+
+    const anew = await shelf.identifyAnew(id)
+    expect(anew).toEqual({ ...brought('uid-a'), id, uid: expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/) })
+    expect(await shelf.identify(id)).toEqual(anew)
+    expect(await shelf.withUid(anew!.uid)).toBe(id)
+    expect(await shelf.withUid('uid-a')).toBeNull()
+    expect(await shelf.audio(id)).toBe(audio)
+    // Nothing is given to a take that is not here.
+    expect(await shelf.identifyAnew(takeSampleId(9))).toBeNull()
+  })
+
   it('hands out a number no take here has had, each time another', async () => {
     const shelf = memoryShelf()
     const reserved = [await shelf.reserve(), await shelf.reserve()]

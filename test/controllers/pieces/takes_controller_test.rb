@@ -8,6 +8,7 @@ class Pieces::TakesControllerTest < ActionDispatch::IntegrationTest
   FILE_UID = "9f86d081884c7d659a2feaa0c55ad015".freeze
   OTHER_FILE_UID = "2c26b46b68ffc68ff99b453c1d304134".freeze
   NOT_WITH_THE_PIECE = "The audio of that take is not with this piece."
+  NO_ID_OF_ITS_OWN = "A take sent to a piece that is shared with you goes by an id of its own."
   ENDED = { "error" => "This piece is no longer shared with you.", "share" => "ended" }.freeze
 
   setup do
@@ -108,30 +109,53 @@ class Pieces::TakesControllerTest < ActionDispatch::IntegrationTest
     assert_equal other_bytes, @owner.takes.find_by!(uid: OTHER_UID).audio.download
   end
 
-  # What a take's audio was made from cannot be checked, and a sound that came in as an audio
-  # file is a take under that file's id from the first time its piece is opened. So a person
-  # the piece is shared with sends one under either form, whatever the saved piece carries:
-  # theirs to send again after an undo, or before a save that the other person's save refuses.
-  test "a take from a person the piece is shared with is kept under the id of an audio file as under one of its own" do
-    [ FILE_UID, "#{FILE_UID}-2", UID ].each do |uid|
-      post arrangement_takes_path(@piece), params: { uid: uid, audio: wav }
-      assert_response :ok, "expected #{uid} to be kept"
-    end
+  # What a take's audio was made from cannot be checked, and the page takes whatever an
+  # account has under an audio file's id for that file's audio, in every piece that carries
+  # the file. Anyone who has the file can tell that id. So a person the piece is shared with
+  # sends a take under a UUID and under nothing else, and is told the same whatever the
+  # owner has.
+  test "a take from a person the piece is shared with is refused under the id of an audio file, whether or not the owner has one there, and kept under a UUID" do
+    held = keep(FILE_UID)
 
-    assert_equal [ FILE_UID, "#{FILE_UID}-2", UID ].sort, @owner.takes.pluck(:uid).sort
+    # The last is no take's id of any form, and is told the same.
+    [ FILE_UID, "#{FILE_UID}-2", OTHER_FILE_UID, "crc-0a1b2c3d-4f00", "../etc" ].each do |uid|
+      assert_no_difference [ -> { Take.count }, -> { ActiveStorage::Blob.count } ] do
+        # Refused before anything of the owner's is looked for.
+        assert_no_queries_match(/"takes"/) do
+          post arrangement_takes_path(@piece), params: { uid: uid, audio: other_wav }
+        end
+      end
+      assert_response :unprocessable_entity, "expected #{uid} to be refused"
+      assert_equal({ "error" => NO_ID_OF_ITS_OWN }, response.parsed_body)
+    end
+    assert_equal file_fixture("tone.wav").binread, held.reload.audio.download
+
+    # Under a UUID it is kept, as it always was.
+    post arrangement_takes_path(@piece), params: { uid: UID, audio: other_wav }
+    assert_response :ok
+    assert_equal [ FILE_UID, UID ].sort, @owner.takes.pluck(:uid).sort
+    assert_equal other_bytes, @owner.takes.find_by!(uid: UID).audio.download
   end
 
   test "the owner's own uploads go by every form of id, through the piece and on the path they always had" do
     sign_in_as @owner
 
-    post arrangement_takes_path(@piece), params: { uid: OTHER_FILE_UID, audio: wav }
-    assert_response :ok
+    [ OTHER_FILE_UID, "#{FILE_UID}-2", "crc-0a1b2c3d-4f01", OTHER_UID ].each do |uid|
+      post arrangement_takes_path(@piece), params: { uid: uid, audio: wav }
+      assert_response :ok, "expected #{uid} to be kept"
+    end
 
     [ "#{OTHER_FILE_UID}-2", "crc-0a1b2c3d-4f00", UID ].each do |uid|
       post takes_path, params: { uid: uid, audio: wav }
       assert_response :created, "expected #{uid} to be kept"
     end
-    assert_equal [ OTHER_FILE_UID, "#{OTHER_FILE_UID}-2", "crc-0a1b2c3d-4f00", UID ].sort, @owner.takes.pluck(:uid).sort
+    assert_equal [ OTHER_FILE_UID, "#{FILE_UID}-2", "crc-0a1b2c3d-4f01", OTHER_UID, "#{OTHER_FILE_UID}-2", "crc-0a1b2c3d-4f00", UID ].sort,
+      @owner.takes.pluck(:uid).sort
+
+    # What is no take's id is refused as the model refuses it.
+    post arrangement_takes_path(@piece), params: { uid: "../etc", audio: wav }
+    assert_response :unprocessable_entity
+    assert_equal "Uid is not a take's id", response.parsed_body["error"]
   end
 
   test "what is not a take is refused through the piece as it is on the owner's own path" do
@@ -146,10 +170,6 @@ class Pieces::TakesControllerTest < ActionDispatch::IntegrationTest
       post arrangement_takes_path(@piece), params: { uid: UID, audio: fixture_file_upload("not_audio.txt", "text/plain") }
       assert_response :unprocessable_entity
       assert_equal "Audio must be a WAV file", response.parsed_body["error"]
-
-      post arrangement_takes_path(@piece), params: { uid: "../etc", audio: wav }
-      assert_response :unprocessable_entity
-      assert_equal "Uid is not a take's id", response.parsed_body["error"]
 
       post arrangement_takes_path(@piece), params: { audio: wav }
       assert_response :unprocessable_entity

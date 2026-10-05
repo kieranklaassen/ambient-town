@@ -46,6 +46,8 @@ import { SESSION_LINK_KEY, readSessionLink, storeSessionLink } from './session-l
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 const MADE = MADE_SAMPLE_ID_BASE
+/** The uid of an audio file: what a take kept from one goes by. */
+const FILE_UID = '9f86d081884c7d659a2feaa0c55ad015'
 /** The opaque id the server gives the account that asks. */
 const SAM = '5a3c9e1b7d2f4a60'
 
@@ -1169,6 +1171,15 @@ describe('saving a session that uses takes', () => {
     })
   })
 
+  it('sends a take kept from an audio file to the account’s own under that file’s uid, as it is', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25), uid: FILE_UID }])
+    const account = takeAccount()
+
+    expect(await keepTakes(account, shelf, [takeSampleId(1)])).toEqual([savedTake(1, FILE_UID)])
+    expect(account.calls).toEqual(['takes', `upload ${FILE_UID}`])
+    expect(await shelf.withUid(FILE_UID)).toBe(takeSampleId(1))
+  })
+
   it('passes on a share that ended, and a server that could not be reached, as they were said', async () => {
     const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25) }])
     const account = takeAccount()
@@ -1183,6 +1194,66 @@ describe('saving a session that uses takes', () => {
       throw unreachable
     }
     await expect(keepTakes(account, shelf, [takeSampleId(1)])).rejects.toBe(unreachable)
+  })
+})
+
+describe('saving someone else’s piece that uses takes', () => {
+  const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+  const RECORDED = '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'
+
+  it('gives a take kept from an audio file a uid of its own before it goes up, and names it by that', async () => {
+    const { shelf } = memoryTakeShelf([
+      { number: 1, audio: tone(0.25, -0.5), uid: FILE_UID },
+      { number: 2, audio: tone(0.5), uid: `${FILE_UID}-2` },
+    ])
+    // The audio the piece names, in its owner's account.
+    const account = takeAccount()
+
+    const kept = await keepTakes(account, shelf, [takeSampleId(1), takeSampleId(2)], { theirs: true })
+    const [first, second] = kept.map((take) => take.uid)
+    expect(first).toMatch(UUID)
+    expect(second).toMatch(UUID)
+    expect(second).not.toBe(first)
+    expect(kept).toEqual([savedTake(1, first), savedTake(2, second)])
+    expect(account.calls).toEqual(['takes', `upload ${first}`, `upload ${second}`])
+    expect([...account.kept.keys()]).toEqual([first, second])
+    expect(decodeWav(account.kept.get(first)!).channels[0]).toEqual(Float32Array.from([0.25, -0.5]))
+
+    // The shelf has each under that uid from here on: saved again, it is only named.
+    expect(await shelf.withUid(first)).toBe(takeSampleId(1))
+    expect(await shelf.withUid(second)).toBe(takeSampleId(2))
+    expect(await shelf.withUid(FILE_UID)).toBeNull()
+    expect(await shelf.withUid(`${FILE_UID}-2`)).toBeNull()
+    account.calls.length = 0
+    expect(await keepTakes(account, shelf, [takeSampleId(1), takeSampleId(2)], { theirs: true })).toEqual(kept)
+    expect(account.calls).toEqual(['takes'])
+  })
+
+  it('leaves a take the piece lists under the uid it has, and sends nothing for it', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25), uid: FILE_UID }])
+    // Its owner put it there under the file's uid.
+    const account = takeAccount({ [FILE_UID]: encodeWav(tone(0.25), { bitDepth: 32 }) })
+
+    expect(await keepTakes(account, shelf, [takeSampleId(1)], { theirs: true })).toEqual([savedTake(1, FILE_UID)])
+    expect(account.calls).toEqual(['takes'])
+    expect(await shelf.withUid(FILE_UID)).toBe(takeSampleId(1))
+  })
+
+  it('sends a recorded take under the uid it has', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25), uid: RECORDED }])
+    const account = takeAccount()
+
+    expect(await keepTakes(account, shelf, [takeSampleId(1)], { theirs: true })).toEqual([savedTake(1, RECORDED)])
+    expect(account.calls).toEqual(['takes', `upload ${RECORDED}`])
+  })
+
+  it('leaves a take with no audio here out, under the uid it had', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: null, uid: FILE_UID }])
+    const account = takeAccount()
+
+    expect(await keepTakes(account, shelf, [takeSampleId(1)], { theirs: true })).toEqual([])
+    expect(account.calls).toEqual(['takes'])
+    expect(await shelf.withUid(FILE_UID)).toBe(takeSampleId(1))
   })
 })
 

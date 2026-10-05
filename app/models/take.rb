@@ -3,10 +3,12 @@
 # it with a uid of its own making and keeps everything else about it (its
 # name, its length) with the session; the server keeps the file.
 class Take < ApplicationRecord
-  # One recorded here has a UUID. One that came in as an audio file a session
-  # carried has that file's uid (SoundFile::UID), with a count after it for a
-  # second sound of the same audio.
-  UID = /\A(?:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?:[0-9a-f]{32}|crc-[0-9a-f]{8}-[0-9a-f]{1,12})(?:-[0-9]{1,4})?)\z/
+  # One recorded here has a UUID, which nobody can tell before it is sent, and so has every
+  # take sent by a person a piece is shared with (Pieces::TakesController). One that came
+  # in as an audio file a session carried has that file's uid (SoundFile::UID), with a
+  # count after it for a second sound of the same audio.
+  UUID = /\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
+  UID = Regexp.union(UUID, /\A(?:[0-9a-f]{32}|crc-[0-9a-f]{8}-[0-9a-f]{1,12})(?:-[0-9]{1,4})?\z/)
   AUDIO_CONTENT_TYPES = %w[ audio/wav audio/x-wav audio/wave audio/vnd.wave ].freeze
   # 32-bit float, as it was recorded: a minute of stereo at 48 kHz is 23 MB.
   MAX_FILE_SIZE = 96.megabytes

@@ -52,6 +52,9 @@ interface HeldAudio {
 }
 
 const OWNERS_ALONE = 'Only the person whose piece this is can do that.'
+const NO_ID_OF_ITS_OWN = 'A take sent to a piece that is shared with you goes by an id of its own.'
+/** A UUID: the one form of uid a take is kept under from anyone but the piece's owner. */
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 /**
  * The account as the Rails app keeps it: sessions by id, a name used once, a
@@ -321,6 +324,10 @@ export function fakeServer({ signedIn = true, shares = false }: { signedIn?: boo
         async uploadTake(uid, wav) {
           enter(said(`upload ${uid}`))
           const { store } = audio('takes')
+          // Refused whether or not the owner has a take there, as the Rails app does.
+          if (through !== null && ownerOf(through) !== person() && !UUID.test(uid)) {
+            throw new ServerError(NO_ID_OF_ITS_OWN, 422)
+          }
           if (!store.audio.has(uid)) store.audio.set(uid, await wav.arrayBuffer())
         },
         async takeAudio(uid) {

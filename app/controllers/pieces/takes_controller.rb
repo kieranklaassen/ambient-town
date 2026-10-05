@@ -7,6 +7,8 @@ class Pieces::TakesController < ApplicationController
   include AccountEndpoint
   include PieceAccess
 
+  NO_ID_OF_ITS_OWN = "A take sent to a piece that is shared with you goes by an id of its own."
+
   rescue_from(ActiveRecord::RecordNotFound) { render_error "The audio of that take is not with this piece.", :not_found }
 
   def index
@@ -22,10 +24,22 @@ class Pieces::TakesController < ApplicationController
   # recorded. The answer is the same either way, and never that a take was made, so that it
   # does not say which takes the owner has.
   def create
+    return render_error(NO_ID_OF_ITS_OWN, :unprocessable_entity) if member? && !named_by_a_uuid?
+
     keep_audio @arrangement.user.takes.find_or_initialize_by(uid: params[:uid].to_s)
   end
 
   private
+    # The page takes whatever is under an audio file's uid for that file's audio, in every
+    # piece that carries the file, and anyone who has the file can tell its uid. What a take
+    # was made from cannot be checked, so from anyone but the owner a take is kept only under
+    # a UUID, which says nothing of its audio and which nobody can tell beforehand. That is
+    # asked of the uid alone, before the owner's takes are looked at, so that the refusal
+    # does not say which of them the owner has.
+    def named_by_a_uuid?
+      Take::UUID.match?(params[:uid].to_s)
+    end
+
     # The owner's takes that the saved piece names: no other audio of theirs is reached through it.
     def named
       @arrangement.user.takes.where(uid: @arrangement.take_uids)
