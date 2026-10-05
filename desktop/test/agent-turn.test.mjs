@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { after, before, beforeEach, describe, it } from 'node:test'
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test'
 
 import {
   DEFAULT_MODEL,
@@ -121,6 +121,59 @@ describe('asking the model', () => {
     ])
     assert.deepEqual(body.tools, TOOLS)
     assert.deepEqual(body.messages, [{ role: 'user', content: 'What is on the timeline?' }])
+  })
+
+  describe('started where other programs are pointed at a gateway', () => {
+    // What a person sets for Claude Code and the like, and an app started from that terminal inherits.
+    const theirs = {
+      ANTHROPIC_BASE_URL: 'https://gateway.example',
+      ANTHROPIC_AUTH_TOKEN: 'made-up-login-for-a-gateway',
+      ANTHROPIC_CUSTOM_HEADERS: 'X-Gateway: made-up-word-for-a-gateway',
+    }
+    let before
+
+    beforeEach(() => {
+      before = Object.fromEntries(Object.keys(theirs).map((name) => [name, process.env[name]]))
+      Object.assign(process.env, theirs)
+    })
+    afterEach(() => {
+      for (const [name, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    })
+
+    it('asks Anthropic itself, not the host the environment names', async () => {
+      const asked = []
+      // No network: the request is caught here and answered as the stand-in would.
+      const caught = async (url) => {
+        asked.push(new URL(String(url)).origin)
+        return new Response(JSON.stringify(text('Done.')[1]), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      const reply = await answerTurn({ messages: [{ role: 'user', content: 'Hello' }] }, { apiKey: KEY, fetch: caught })
+      assert.equal(reply.message.content, 'Done.')
+      assert.deepEqual(asked, ['https://api.anthropic.com'])
+    })
+
+    it('sends the key alone, without the login or the headers the environment holds', async () => {
+      replies.push(text('Done.'))
+      await turn([{ role: 'user', content: 'Hello' }])
+      const [{ headers }] = requests
+      assert.equal(headers['x-api-key'], KEY)
+      assert.equal(headers.authorization, undefined)
+      assert.equal(headers['x-gateway'], undefined)
+    })
+
+    it('sends its own key when the environment’s headers name another', async () => {
+      process.env.ANTHROPIC_CUSTOM_HEADERS = 'X-Api-Key: made-up-key-for-a-gateway\nAuthorization: Bearer made-up-login-for-a-gateway'
+      replies.push(text('Done.'))
+      await turn([{ role: 'user', content: 'Hello' }])
+      const [{ headers }] = requests
+      assert.equal(headers['x-api-key'], KEY)
+      assert.equal(headers.authorization, undefined)
+      // Theirs still, for whatever else is started from here.
+      assert.match(process.env.ANTHROPIC_CUSTOM_HEADERS, /^X-Api-Key: made-up-key-for-a-gateway/)
+    })
   })
 
   it('writes the request the current models take: their own thinking, and a declined request tried elsewhere', async () => {
