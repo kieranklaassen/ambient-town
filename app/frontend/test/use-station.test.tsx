@@ -332,8 +332,9 @@ describe('the saved sessions while the station is a remote', () => {
       await first
       said = await second
     })
-    // The copy was asked of this station's own piece: the main station's is not saved under its name.
-    expect(said).toMatchObject({ message: 'The session was not saved: another took its place on the field first.' })
+    // The copy was asked of this station's own piece: the main station's is not saved under its name,
+    // and the line says where sessions are saved now.
+    expect(said).toMatchObject({ message: 'Sessions are opened and saved on the main station, Mac app. Or press Play here.' })
     expect(page.account.calls).not.toContain('create')
     expect([...page.account.kept.values()].map((saved) => saved.name)).toEqual(['Evening'])
     // The save that was out had this station's own piece in hand, and the account has it.

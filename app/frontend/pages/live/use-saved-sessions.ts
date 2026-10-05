@@ -460,6 +460,9 @@ export function useSavedSessions({
       // Asked for again while a save is out (the key, pressed twice): it starts from what that
       // save leaves, or the account would take the first for a save from somewhere else.
       while (savingRef.current) await savingRef.current.catch(() => {})
+      // The station became a remote while this one waited its turn: the piece on the field is a
+      // main station's, and the line says where sessions are saved.
+      requireOwnPiece()
       // Another session took the field while this one waited its turn: the name, or the copy,
       // was asked of the one that left, and is not given to the one that came.
       if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
@@ -676,6 +679,8 @@ export function useSavedSessions({
       // Asked for again while a save is out (an agent's, beside the person's): it starts from what
       // that save leaves, or the account would take the first for a save from somewhere else.
       while (savingRef.current) await savingRef.current.catch(() => {})
+      // The station became a remote while this one waited its turn: the piece on the field is a main station's.
+      requireOwnPiece()
       // Another session took the field while this one waited its turn: it is not the one whose file this is.
       if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
       const current = linkRef.current
