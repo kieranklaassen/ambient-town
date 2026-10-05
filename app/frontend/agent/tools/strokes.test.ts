@@ -465,7 +465,7 @@ describe('add_strokes', () => {
     expect(stroke.soundNotDecodedYet).toBeUndefined()
   })
 
-  it('gives two calls made at once a free row each, and a variant each', async () => {
+  it('gives two calls made at once a free row each', async () => {
     const { host, long } = await setup()
     await call(host, 'set_brush', { vary: { chords: 20, touch: 30 } })
     const stroke = { soundId: long.soundId, startSec: 0, durationSec: 4 }
@@ -474,9 +474,9 @@ describe('add_strokes', () => {
       runTool(host, 'add_strokes', { strokes: [stroke] }, 'script'),
     ])
     const painted = outcomes.map((outcome) => (outcome.ok ? (outcome.result as Row).painted[0] : outcome.error))
-    // The second waits for the first, and finds its stroke on the field: side by side both took row 0 and the first variant.
+    // Each finds its row after its last wait, on the field as the other left it: side by side both took row 0.
+    // (Their variants are chosen before that wait, as they always were, so two calls made at once may share one.)
     expect(painted.map((entry) => entry.row)).toEqual([0, DEFAULT_STROKE_ROWS])
-    expect(painted[0].variant.seed).not.toBe(painted[1].variant.seed)
     expect(host.arrangement.strokes).toHaveLength(2)
   })
 

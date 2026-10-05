@@ -196,32 +196,6 @@ export async function variantsRendered(host: AgentHost, strokes: readonly Pick<S
   )
 }
 
-/** The call that is laying strokes or ghosts on a field now, by the field's arrangement (add_strokes, propose_strokes). */
-const laying = new WeakMap<object, Promise<unknown>>()
-
-/**
- * Runs a call that lays strokes or ghosts once the ones before it have ended:
- * each finds its free rows and its variants on the field as the one before
- * leaves it. Side by side, both looked before either had laid anything, and
- * two strokes left without a row took the same one. `lay` is handed a check
- * to make after its last wait: it refuses, with `left` as what was not done,
- * when another piece has taken the field since the call was made.
- */
-export async function layInTurn<T>(host: AgentHost, left: string, lay: (samePieceStill: () => void) => Promise<T>): Promise<T> {
-  const { arrangement } = host
-  const piece = arrangement.piece
-  for (let before = laying.get(arrangement); before; before = laying.get(arrangement)) {
-    await before.catch(() => {})
-  }
-  const laid = lay(() => samePiece(host, piece, left))
-  laying.set(arrangement, laid)
-  try {
-    return await laid
-  } finally {
-    if (laying.get(arrangement) === laid) laying.delete(arrangement)
-  }
-}
-
 /**
  * What a stroke left to chance does: on the pass that is playing, and on the
  * first passes of the piece. `pass` is the pass its sound is on, which for a
@@ -398,11 +372,12 @@ export const strokeTools: AgentTool[] = [
       },
       ['strokes'],
     ),
-    // Asked again while another call lays strokes or ghosts: this one starts from the field that one leaves.
-    run: (
+    run: async (
       args: { strokes: (StrokeFields & { soundId: number; startSec: number })[]; snap?: boolean; select?: boolean },
       host,
-    ) => layInTurn(host, 'nothing was painted', async (samePieceStill) => {
+    ) => {
+      // The piece this call is made on: what it reads below is read for that one.
+      const piece = host.arrangement.piece
       const snap = args.snap !== false
       /** The strokes of this call, each still without its row. */
       const rowless: SampleRegion[] = []
@@ -429,10 +404,11 @@ export const strokeTools: AgentTool[] = [
       // That is a wait too, so it comes before the look at whether each sound is still there.
       await variantsRendered(host, rowless)
       // The variants and the lengths were read for the piece that was there: they are not laid on another.
-      samePieceStill()
+      samePiece(host, piece, 'nothing was painted')
       for (const sound of sounds.values()) stillThere(host, sound, 'nothing was painted')
       // The rows come last, after every wait: a row that was free before one may hold a stroke the person
-      // painted meanwhile, and a stroke left without a row goes beside that one, not onto it.
+      // painted meanwhile, or one another call laid (calls run side by side), and a stroke left without a
+      // row goes beside that one, not onto it.
       const painted: SampleRegion[] = []
       rowless.forEach((stroke, index) => {
         const row =
@@ -459,7 +435,7 @@ export const strokeTools: AgentTool[] = [
         total: host.arrangement.strokes.length,
         ...(host.engine() ? {} : { note: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
       }
-    }),
+    },
   },
   {
     name: 'update_strokes',
