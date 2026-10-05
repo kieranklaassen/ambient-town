@@ -18,6 +18,7 @@ import { AGENT_AUTHOR, type Patch, type PlanarAudio } from '@kieranklaassen/live
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { FACTORY_CHAIN_CATEGORIES, FACTORY_PRESET_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
 
+import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { CHAINS, PRESETS, SINE_PRESETS, chainById, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
 import { CHAIN_PACKS, PACKS, PACK_CHAIN_COUNT, PACK_PRESET_COUNT, loadPackChains, loadPacks, packChains, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
@@ -2804,6 +2805,30 @@ describe('useFactory', () => {
     // Taken off a channel that is not shown, the mark goes from there alone.
     act(() => engine.setEffects('instrument', []))
     expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
+  })
+
+  it('marks a chain on the Master, where the limiter of the piece stays after it', async () => {
+    const { engine, hook } = setup()
+    const own = chain.effects.map((effect) => effect.deviceId)
+    expect(own).not.toContain(MASTER_LIMITER)
+    // As the engine loads a chain there (`chainOps`): the chain, then the limiter the piece has.
+    engine.loadChain.mockImplementationOnce(async (channel: string, loaded: Patch) => {
+      engine.setEffects(channel, [...loaded.effects.map((effect) => effect.deviceId), MASTER_LIMITER])
+      return true
+    })
+    await act(() => hook.result.current.loadChain(chain))
+    expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
+    expect(hook.result.current.chainId).toBe(chain.id)
+
+    // An effect put in front of the limiter by hand: the chain is no longer what comes before it.
+    act(() => engine.setEffects('master', [...own, 'chorus', MASTER_LIMITER]))
+    expect(hook.result.current.chainsOn).toEqual({})
+
+    // On any other channel a limiter after the chain is an effect that was added to it.
+    await act(() => hook.result.current.loadChain(chain, { channel: 'instrument', sound: null }))
+    expect(hook.result.current.chainsOn).toEqual({ instrument: chain.id })
+    act(() => engine.setEffects('instrument', [...own, MASTER_LIMITER]))
+    expect(hook.result.current.chainsOn).toEqual({})
   })
 
   it('says the effects on a channel one id each, a plug-in whose id has its two-word name in it too', () => {

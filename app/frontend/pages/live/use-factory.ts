@@ -3,6 +3,7 @@ import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } f
 import type { Author, PatchDevice, PlanarAudio } from '@kieranklaassen/live-mix'
 import { CHAIN_PREVIEW_INPUT_SECONDS, SAMPLE_DEVICE_IDS } from '@kieranklaassen/live-mix/dsp'
 
+import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { patchStamp, planarFromSample, type ChainPatch, type PresetPatch } from '@/audio/factory'
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
 import { renderJobKey, runRenderJob, type JobAudio, type RenderJob } from '@/audio/render-jobs'
@@ -129,6 +130,18 @@ function idsOf(effects: string): readonly string[] {
 
 function effectIdsOf(patch: { effects: readonly { deviceId: string }[] }): string {
   return patch.effects.map((effect) => effect.deviceId).join(BETWEEN_IDS)
+}
+
+/**
+ * Whether a channel's effects are the ones a chain put there. On the Master
+ * the piece's limiter stays, last, after a chain that brings none of its own
+ * (`chainOps`): there the chain is what comes before it.
+ */
+function chainIsOn(channel: DeviceChannel, chain: Loaded, effects: string): boolean {
+  if (chain.effects === effects) return true
+  if (channel !== 'master') return false
+  const own = idsOf(chain.effects)
+  return !own.includes(MASTER_LIMITER) && effects === [...own, MASTER_LIMITER].join(BETWEEN_IDS)
 }
 
 /**
@@ -334,7 +347,7 @@ export function useFactory({
   const chainsOn: Partial<Record<DeviceChannel, string>> = {}
   for (const id of Object.keys(effectsOn) as DeviceChannel[]) {
     const chain = chains.get(chainTargetKey(id, sound))
-    if (chain && chain.effects === effectsOn[id]) chainsOn[id] = chain.id
+    if (chain && chainIsOn(id, chain, effectsOn[id])) chainsOn[id] = chain.id
   }
 
   return {
