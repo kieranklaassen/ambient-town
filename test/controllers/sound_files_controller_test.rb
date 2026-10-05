@@ -162,6 +162,16 @@ class SoundFilesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [], response.parsed_body["sound_files"]
   end
 
+  test "a file that is gone from the disk is answered as one the account has not got, not with an error page" do
+    sign_in_as(@user)
+    post sound_files_path, params: { uid: UID, audio: audio }
+    File.delete ActiveStorage::Blob.service.path_for(@user.sound_files.sole.audio.key)
+
+    get sound_file_path(UID)
+    assert_response :not_found
+    assert_equal "That sound's file is not in your account.", response.parsed_body["error"]
+  end
+
   test "a device's token reaches them as the cookie does" do
     post device_path, params: { email_address: @user.email_address, password: "password" }, as: :json
     headers = { "Authorization" => "Bearer #{response.parsed_body["token"]}" }

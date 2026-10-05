@@ -1,7 +1,7 @@
 require "net/http"
 
 # Speaks to SoundCloud over HTTP: the sign-in's address and its token calls, then what is done as
-# the signed-in account. However a call goes wrong, it is raised as one of Soundcloud's three errors.
+# the signed-in account. However a call goes wrong, it is raised as one of Soundcloud's errors.
 class Soundcloud::Client
   ACCEPT = "application/json; charset=utf-8"
 
@@ -106,6 +106,10 @@ class Soundcloud::Client
 
       Tokens.new(access_token: granted.fetch("access_token"), refresh_token: granted.fetch("refresh_token"),
         expires_at: granted["expires_in"].to_i.seconds.from_now)
+    rescue JSON::ParserError, KeyError, TypeError, NoMethodError
+      # A yes with no pair of tokens in it to read: there is nothing to sign in with, and no
+      # track was asked for. It ends as a call to SoundCloud that went wrong, like any other.
+      raise Soundcloud::Error, "SoundCloud's answer to the sign-in could not be read."
     end
 
     def api_request(verb, path)

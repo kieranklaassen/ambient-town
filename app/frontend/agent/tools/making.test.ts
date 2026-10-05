@@ -536,6 +536,11 @@ describe('create_sound before audio has started', () => {
       { name: 'S', durationSec: 1, effects: [{ deviceId: 'tape-echo' }], sourceSoundId: FIRST },
       'A sound cannot be its own source.',
     ],
+    [
+      'a name of spaces alone',
+      { name: '   ', durationSec: 2, instrument: SINE, notes: NOTES },
+      'A name of spaces alone would leave its row blank: give it a name.',
+    ],
   ])('refuses %s', async (_what, args, message) => {
     const host = createTestHost()
     expect(await refused(host, 'create_sound', args)).toBe(message)
@@ -860,6 +865,15 @@ describe('update_sound', () => {
     expect(outcome.ok ? 'kept' : outcome.error).toBe(
       '"A fifth" was deleted while it rendered, so nothing was kept.',
     )
+  })
+
+  it('refuses a new name of spaces alone, and the sound keeps the one it has', async () => {
+    const host = createTestHost()
+    const made = await ok(host, 'create_sound', TWO_SINES)
+    expect(await refused(host, 'update_sound', { soundId: made.soundId, name: '  ' })).toBe(
+      'A name of spaces alone would leave its row blank: give it a name.',
+    )
+    expect(host.made.sound(made.soundId)?.name).toBe('Two sines')
   })
 
   it('refuses a sound that has no recipe: a factory sound, an upload, one there is not', async () => {

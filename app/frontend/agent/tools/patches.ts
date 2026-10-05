@@ -57,6 +57,7 @@ import {
   findPatch,
   findSound,
   needEngine,
+  needName,
   resolveChannel,
   type PatchEntry,
 } from './shared'
@@ -522,6 +523,7 @@ export const patchTools: AgentTool[] = [
       },
       host,
     ) => {
+      needName(args.name)
       let instrument = args.instrument
       let effects = args.effects
       if (!instrument) {
@@ -583,6 +585,7 @@ export const patchTools: AgentTool[] = [
       },
       host,
     ) => {
+      needName(args.name)
       let effects = args.effects
       if (!effects) {
         if (!args.channel) fail('Give effects, or a channel to capture the effects from.')

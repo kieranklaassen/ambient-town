@@ -489,3 +489,32 @@ export function createLiveControlSurface(
   })
   return surface
 }
+
+/** What tells of a write to storage from another tab: the window. */
+interface StorageEvents {
+  addEventListener(type: 'storage', listener: (event: { key: string | null }) => void): void
+  removeEventListener(type: 'storage', listener: (event: { key: string | null }) => void): void
+}
+
+/**
+ * Keeps a surface's table in step with the other tabs of the app: each
+ * writes the whole of its table, so a tab that did not hear of what another
+ * mapped would write over it with its next mapping. A storage event comes
+ * only from another tab, with the key that was written, or none when
+ * everything was cleared. `storage` and `key` are the ones the surface was
+ * made with. Returns what stops it.
+ */
+export function followMapOfOtherTabs(
+  surface: ControlSurface,
+  events: StorageEvents,
+  { storage = null, key = MIDI_MAP_STORAGE_KEY }: Pick<LiveControlSurfaceOptions, 'storage' | 'key'> = {},
+): () => void {
+  const heard = (event: { key: string | null }) => {
+    // A table that is kept nowhere has no other tab to follow.
+    if (!storage || (event.key !== key && event.key !== null)) return
+    const loaded = loadMappingTable(storage, { key, migrations: [liveMidiMapMigration] })
+    surface.replace(withLiveControlSemantics(loaded))
+  }
+  events.addEventListener('storage', heard)
+  return () => events.removeEventListener('storage', heard)
+}

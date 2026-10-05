@@ -25,6 +25,14 @@ class SampleTest < ActiveSupport::TestCase
     assert_includes sample.errors[:audio_file], "must be attached"
   end
 
+  test "invalid with a file of no bytes, whatever it is called" do
+    sample = @user.samples.new(name: "Nothing")
+    sample.audio_file.attach(io: StringIO.new(""), filename: "nothing.wav", content_type: "audio/wav")
+
+    assert_not sample.valid?
+    assert_equal [ "must not be empty" ], sample.errors[:audio_file]
+  end
+
   test "invalid with a non-audio content type" do
     sample = build_sample(name: "Nope", filename: "not_audio.txt", content_type: "text/plain")
     assert_not sample.valid?

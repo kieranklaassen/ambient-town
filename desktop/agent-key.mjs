@@ -163,7 +163,9 @@ export function readShellEnvironment(
   // `set -u` answers instead of stopping; fish, where a name never is unset,
   // has no such form and needs none.
   const read = (name) => (shellName === 'fish' ? `"$${name}"` : `"\${${name}-}"`)
-  const script = `printf '%s\\n' ${[mark, ...names.map(read), mark].join(' ')}`
+  // An empty line first: the shell's own files may have printed something and not ended the line
+  // (the terminal's title, a greeting), and the mark is only found on a line of its own.
+  const script = `printf '%s\\n' ${["''", mark, ...names.map(read), mark].join(' ')}`
   // zsh, bash and fish read the person's own files only when interactive.
   const flags = /^(zsh|bash|fish)$/.test(shellName) ? '-ilc' : '-lc'
   return new Promise((resolve) => {
