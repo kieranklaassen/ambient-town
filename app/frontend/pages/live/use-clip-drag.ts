@@ -569,12 +569,16 @@ export function useClipDrag({
       if (deltaSec !== 0 || deltaRows !== 0 || (session.target === 'gain' && deltaYPx !== 0)) {
         draggedRef.current = true
       }
-      const next = applyClipDrag(inHand(session, session.origin), session.target, deltaSec, loopLengthSec, {
+      const held = inHand(session, session.origin)
+      const next = applyClipDrag(held, session.target, deltaSec, loopLengthSec, {
         deltaRows,
         deltaYPx,
         // The key that lets go of the grid, for the length of the press.
         snapStepSec: clipDragSnapSec(session.target, event),
       })
+      // A stroke off the grid goes onto it though the pointer went nowhere along the loop: that is the drag's
+      // doing too, and a drag called off puts it back.
+      if (next !== held) draggedRef.current = true
       place(session, next, carriesCopy(session.target, session.origin, next, event))
     },
     [inHand, laneRef, loopLengthSec, place],
