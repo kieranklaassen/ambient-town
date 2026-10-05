@@ -179,6 +179,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
   const askedRef = useRef<{ deviceId: string | null } | 'off' | null>(null)
   // `enable`, for the device that was asked for meanwhile.
   const reopenRef = useRef<(deviceId: string | null) => void>(() => {})
+  // Record, waiting to hear what comes of a device the browser was already opening when it asked.
+  const openedRef = useRef<((attached: boolean) => void)[]>([])
   const [hardware, setDevices] = useState<InputDevice[]>([])
   const sync = link?.sync ?? null
   const hosted = link?.hosted ?? false
@@ -439,6 +441,7 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
       }
       busyRef.current = true
       setCapture((previous) => ({ ...previous, kind: 'device', busy: true, error: null }))
+      let attached = false
       try {
         let stream: MediaStream
         try {
@@ -457,7 +460,15 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
           return false
         }
         current.setRecordWet(settingsRef.current.recordWet)
-        current.enableLiveInput(stream, settingsRef.current.mode)
+        try {
+          current.enableLiveInput(stream, settingsRef.current.mode)
+        } catch (error) {
+          // The engine could not take it (a browser that plays no device running at another rate than its own):
+          // the device is let go of, so that none stays open with nothing listening to it.
+          current.disableLiveInput()
+          for (const track of stream.getTracks()) track.stop()
+          throw error
+        }
         const [track] = stream.getAudioTracks()
         track?.addEventListener('ended', () => {
           // The device went away (unplugged, revoked): mirror that in the UI,
@@ -483,6 +494,7 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
         setLatency(current.latency())
         // Device names are readable now that the microphone is allowed.
         void refreshDevices()
+        attached = true
         return true
       } catch (error) {
         refusalRef.current = microphoneRefusal(error)
@@ -497,6 +509,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
         askedRef.current = null
         // Another device was picked meanwhile: it is the one wanted.
         if (asked && asked !== 'off' && asked.deviceId !== deviceId) reopenRef.current(asked.deviceId)
+        // Whoever waited to hear what came of it is told, unless that other device is being opened now.
+        if (!busyRef.current) for (const answer of openedRef.current.splice(0)) answer(attached)
       }
     },
     [engineRef, change, refreshDevices, enableLink, leaveLink],
@@ -508,12 +522,21 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
    * A Link channel that is on and waited for is left listening, since asking
    * for it again would only start the wait over, and what it waits for is
    * thrown in the notice's words. Anything else is opened as `enable` opens it.
+   * A device the browser is already opening (its question about the microphone
+   * may still be open) is waited for: nothing has been refused yet.
    */
   const ensure = useCallback(async (): Promise<boolean> => {
     if (captureRef.current.enabled) return true
     const standing = () => (linkWantedRef.current ? linkStandingRef.current.status : null)
     const before = standing()
-    if ((before === null || before === 'opening') && (await enable())) return true
+    if (before === null || before === 'opening') {
+      const opening = busyRef.current
+        ? new Promise<boolean>((answer) => openedRef.current.push(answer))
+        : null
+      if (await enable()) return true
+      // `enable` only noted the asking, since one device is opened at a time: what comes of that one is the answer.
+      if (opening && linkWantedRef.current === null && (await opening)) return true
+    }
     if (standing() === 'playing') return true
     const wanted = linkWantedRef.current
     const notice = wanted ? linkInputNotice(wanted, linkStandingRef.current) : null

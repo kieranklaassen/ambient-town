@@ -459,6 +459,27 @@ describe('scenes', () => {
     expect(line()).toBe('Night · Dawn in 4 beats')
   })
 
+  it('says of the scene in play that waits to be set again that a press calls that off', () => {
+    const { props, rig } = deck({ set: { scenes: [DAWN, NIGHT] }, playing: true })
+    const sound = soundOn(rig)
+    sound.play()
+    press('scene-2')
+    // Past the bar it came in on, and 1.3 s short of the next.
+    sound.advance(2.7)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null })
+    expect(info('scene-2').text).toContain('The music is in this scene. A press sets it again')
+    // Set again, it waits for its line as any scene does, and the next press is the one that calls it off.
+    press('scene-2')
+    expect(props.onGo).toHaveBeenCalledTimes(2)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: 'night' })
+    expect(info('scene-2').text).toContain('Waiting for its line. A press calls it off.')
+    expect(info('scene-2').text).not.toContain('A press sets it again')
+    press('scene-2')
+    expect(props.onGo).toHaveBeenCalledTimes(2)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null })
+    expect(info('scene-2').text).toContain('The music is in this scene. A press sets it again')
+  })
+
   it('names the line a scene waits for while the page does not say the piece plays', () => {
     const { rig } = deck({ set: { scenes: [DAWN, NIGHT] } })
     const sound = soundOn(rig)
@@ -752,6 +773,20 @@ describe('cues', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
+  it('says of the cue + the line the piece has its cues land on', () => {
+    deck()
+    expect(info('cue-add').text).toBe(
+      'Makes Bowl, the sample in hand, a cue: a pad that plays it once on the next beat. One undo step.',
+    )
+    cleanup()
+    // The agent can have the cues land on another line: the block's head says so, and the cue it would make is on it.
+    deck({ set: { cueQuantize: 'bar' } })
+    expect(screen.getByText('Cues').textContent).toBe('Cueson the next bar')
+    expect(info('cue-add').text).toBe(
+      'Makes Bowl, the sample in hand, a cue: a pad that plays it once on the next bar. One undo step.',
+    )
+  })
+
   it('has no cue to add with no sample in hand, and says to pick one', () => {
     const { props } = deck({ brush: null })
     expect(disabled('cue-add')).toBe(true)
@@ -831,6 +866,33 @@ describe('cues', () => {
     press('edit')
     press('cue-remove-1')
     expect(kept().cues).toEqual([BELL])
+  })
+})
+
+describe('a key held down', () => {
+  it('presses a cell once for a Return that is held: the repeats are kept from the browser', () => {
+    deck({ set: { scenes: [DAWN], cues: [{ id: 'bowl', name: 'Bowl', sample: '21' }] } })
+    // The browser presses the button in focus for every repeat of the key: a voice of the cue each, all on one beat.
+    for (const id of ['cue-1', 'cue-add', 'capture', 'scene-add', 'scene-1', 'sound-12', 'go-beat', 'leave']) {
+      expect(fireEvent.keyDown(cell(id), { key: 'Enter', repeat: true }), id).toBe(false)
+    }
+    // Let go and pressed again, Return is the cell's own press. Space held is the browser's, which presses once as it comes up.
+    expect(fireEvent.keyDown(cell('cue-1'), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(cell('cue-1'), { key: ' ', repeat: true })).toBe(true)
+    // The cells of a scene's settings are the deck's as well; the field of its name keeps its keys.
+    press('edit')
+    for (const id of ['scene-duplicate', 'scene-later', 'scene-never', 'cue-remove-1']) {
+      expect(fireEvent.keyDown(cell(id), { key: 'Enter', repeat: true }), id).toBe(false)
+    }
+    expect(fireEvent.keyDown(field('scene-name'), { key: 'Enter', repeat: true })).toBe(true)
+  })
+
+  it('goes on walking the pad of the two dials with an arrow that is held', () => {
+    const { rig } = deck()
+    fireEvent.keyDown(cell('pad'), { key: 'ArrowLeft' })
+    fireEvent.keyDown(cell('pad'), { key: 'ArrowLeft', repeat: true })
+    fireEvent.keyDown(cell('pad'), { key: 'ArrowLeft', repeat: true })
+    expect(rig.snapshot.dials.energy).toBeCloseTo(0.94)
   })
 })
 
@@ -1339,6 +1401,27 @@ describe('Edit', () => {
     ])
     expect(info('scene-never').text).toContain('This scene hands over by its rule.')
     expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('shows Stay where a rule names a scene that is gone, as the pad says and the music does', () => {
+    const toNight: PerformFollow = { ...RULE, a: { scene: 'night' }, b: { scene: 'night' } }
+    const { kept } = deck({ set: { scenes: [{ ...DAWN, follow: toNight }, NOON, NIGHT] } })
+    press('edit')
+    expect(['scene-goto', 'scene-else'].map((id) => field(id).value)).toEqual(['scene:night', 'scene:night'])
+    press('scene-3')
+    press('scene-delete')
+    // The rule still names it, and the music stays where it is when the time comes.
+    expect(field('scene-name').value).toBe('Dawn')
+    expect(kept().scenes[0].follow).toEqual(toNight)
+    expect(cell('scene-1').textContent).toBe('1Dawnstay, after 4 bars')
+    // A list with no line for the scene would show its first one, Next, which is not what happens.
+    expect(['scene-goto', 'scene-else'].map((id) => field(id).value)).toEqual(['stay', 'stay'])
+  })
+
+  it('shows Stay where a rule names the scene itself, which the list has no line for', () => {
+    deck({ set: { scenes: [{ ...DAWN, follow: { ...RULE, a: { scene: 'dawn' } } }, NOON] } })
+    press('edit')
+    expect(['scene-goto', 'scene-else'].map((id) => field(id).value)).toEqual(['stay', 'other'])
   })
 })
 

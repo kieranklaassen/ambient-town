@@ -374,6 +374,14 @@ export default function PerformDeck({
       data-fill-block-end={fillsFoot ? '' : undefined}
       data-narrow={narrow ? '' : undefined}
       aria-label="Perform"
+      // Return held down comes again and again, and the browser presses the cell in focus for each one. A cue pad
+      // then played a voice for every repeat, all of them on the one beat; Capture kept a scene for each; and a
+      // scene pad went and was called off in turn. A press is one press: its repeats are kept from the browser.
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.repeat && (event.target as Element).closest('button') !== null) {
+          event.preventDefault()
+        }
+      }}
       {...infoProps(
         'Perform',
         'The bottom bar while the piece is performed. Scenes to go to, the sounds that are in, three dials and the cues. What is played here rides on top of the piece and is not written to it: Reset gives it back as it was composed, and an export is the piece as composed.',
@@ -547,12 +555,13 @@ export default function PerformDeck({
                     {...infoProps(
                       `Scene ${index + 1}: ${scene.name}`,
                       infoText(
+                        // The scene in play waits as well once it is set again: the press is then the one that calls that off.
                         editing
                           ? 'A press picks this scene for the blocks at the right.'
-                          : here
-                            ? 'The music is in this scene. A press sets it again, which undoes what was moved by hand since.'
-                            : next
-                              ? 'Waiting for its line. A press calls it off.'
+                          : next
+                            ? 'Waiting for its line. A press calls it off.'
+                            : here
+                              ? 'The music is in this scene. A press sets it again, which undoes what was moved by hand since.'
                               : `Goes to this scene ${lands}, ${morphWords(morphOf(scene, set))}.`,
                         'The dots are the sounds: filled for one the scene brings in, hollow for one it takes out, faint for one it leaves as it is.',
                         then && `Then: ${then}.`,
@@ -742,7 +751,7 @@ export default function PerformDeck({
                 {...infoProps(
                   'Add a cue',
                   brush
-                    ? `Makes ${brush.name}, the sample in hand, a cue: a pad that plays it once on the next beat. One undo step.`
+                    ? `Makes ${brush.name}, the sample in hand, a cue: a pad that plays it once ${lineWords(set.cueQuantize)}. One undo step.`
                     : 'Makes the sample in hand a cue. Pick one as the brush first.',
                 )}
               >
@@ -1292,9 +1301,13 @@ interface FollowTargetProps {
 }
 
 function FollowTarget({ value, disabled, set, scene, testId, info, onChange }: FollowTargetProps) {
+  const others = set.scenes.filter((other) => other.id !== scene.id)
+  // A rule can name a scene that has since been deleted, or the scene itself: the music stays then, and the pad says
+  // so. The list has no line for either and would show its first one, Next, so it shows Stay as well.
+  const named = typeof value === 'string' || others.some((other) => other.id === value.scene)
   return (
     <select
-      value={followTargetKey(value)}
+      value={named ? followTargetKey(value) : 'stay'}
       disabled={disabled}
       onChange={(event) => onChange(followTargetOf(event.target.value))}
       className="al-field al-deck__select"
@@ -1306,13 +1319,11 @@ function FollowTarget({ value, disabled, set, scene, testId, info, onChange }: F
           {target.label}
         </option>
       ))}
-      {set.scenes
-        .filter((other) => other.id !== scene.id)
-        .map((other) => (
-          <option key={other.id} value={`scene:${other.id}`}>
-            {other.name}
-          </option>
-        ))}
+      {others.map((other) => (
+        <option key={other.id} value={`scene:${other.id}`}>
+          {other.name}
+        </option>
+      ))}
     </select>
   )
 }

@@ -233,6 +233,17 @@ describe('PerformanceMeter', () => {
     expect(screen.queryByTestId('performance-panel')).toBeNull()
   })
 
+  it('is pressed once by a Return that is held: the panel does not open and shut for every repeat', () => {
+    for (const bare of [false, true]) {
+      const { meter, view } = setup(MEASURED, false, bare)
+      expect(fireEvent.keyDown(meter, { key: 'Enter', repeat: true }), bare ? 'bare' : 'wide').toBe(false)
+      // Let go and pressed again, Return is the cell's own press. Space held is the browser's, which presses once as it comes up.
+      expect(fireEvent.keyDown(meter, { key: 'Enter' })).toBe(true)
+      expect(fireEvent.keyDown(meter, { key: ' ', repeat: true })).toBe(true)
+      view.unmount()
+    }
+  })
+
   it('says what is missing on a page that cannot measure', () => {
     const { show } = setup({ ...UNMEASURED, pressure: 'fair' }, true)
     expect(rowText('performance-load')).toBe('Load—')

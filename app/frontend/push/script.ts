@@ -464,7 +464,7 @@ export class PushScript {
         pads === 'field'
           ? 'A pad of the field: selects the stroke under it, paints the brush where it is empty, keeps what waits there. With Shift, the playhead goes there'
           : pads === 'perform'
-            ? this.pages.perform.padHelp(row)
+            ? this.pages.perform.padHelp(page, row)
             : pads === 'chords' && row >= 4
               ? 'A pad of the chord grid: puts that chord in that place of the loop. The eighth pad of a row picks the place'
               : 'A pad plays its note on the instrument, in the key of the piece. How hard it is hit is how loud',

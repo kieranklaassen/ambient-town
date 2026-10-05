@@ -59,15 +59,24 @@ function fakeEngine() {
 
 /** A browser whose devices open when the test says so, each with a stream that names it. */
 function browserWithSlowDevices() {
-  const asked: { deviceId: string; open: () => Promise<void>; refuse: (error: Error) => Promise<void> }[] = []
+  const asked: {
+    deviceId: string
+    open: () => Promise<void>
+    refuse: (error: Error) => Promise<void>
+    /** The device goes away while it is open: its track ends. */
+    unplug: () => void
+  }[] = []
   const stopped: string[] = []
   const getUserMedia = vi.fn((constraints: MediaStreamConstraints) => {
     const wanted = (constraints.audio as MediaTrackConstraints).deviceId as ConstrainDOMStringParameters | undefined
     const deviceId = String(wanted?.exact ?? 'first')
+    const ended: (() => void)[] = []
     const track = {
       label: `Device ${deviceId}`,
       stop: () => void stopped.push(deviceId),
-      addEventListener: vi.fn(),
+      addEventListener: vi.fn((type: string, listener: () => void) => {
+        if (type === 'ended') ended.push(listener)
+      }),
       getSettings: () => ({ deviceId, channelCount: 2 }),
     }
     const stream = { id: deviceId, getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream
@@ -76,6 +85,7 @@ function browserWithSlowDevices() {
         deviceId,
         open: () => act(async () => resolve(stream)),
         refuse: (error) => act(async () => reject(error)),
+        unplug: () => act(() => ended.forEach((listener) => listener())),
       })
     })
   })
@@ -258,6 +268,73 @@ describe('the input, switched off while the browser is opening it', () => {
     expect(asked.map((ask) => ask.deviceId)).toEqual(['a'])
     expect(playing()).toBe('a')
     expect(input().capture).toMatchObject({ enabled: true, busy: false, deviceId: 'a' })
+  })
+})
+
+describe('Record, pressed while the browser is still opening the input', () => {
+  /** The input switched on for device `a`, with the browser's question still open, and Record asking for it. */
+  function recordWhileAsking() {
+    const browser = browserWithSlowDevices()
+    const opened = openHook()
+    act(() => opened.input().setDevice('a'))
+    act(() => void opened.input().enable())
+    let answer: boolean | 'waiting' = 'waiting'
+    act(() => {
+      void opened.input().ensure().then((on) => {
+        answer = on
+      })
+    })
+    return { ...browser, ...opened, answer: () => answer }
+  }
+
+  it('waits for the answer, and has the input once the microphone is allowed', async () => {
+    const { asked, answer, playing } = recordWhileAsking()
+    await act(async () => {})
+    // Nothing has been refused: the question is still open.
+    expect(answer()).toBe('waiting')
+    await asked[0]!.open()
+    expect(answer()).toBe(true)
+    // The one asking was enough.
+    expect(asked.map((ask) => ask.deviceId)).toEqual(['a'])
+    expect(playing()).toBe('a')
+  })
+
+  it('says why when the microphone is then refused', async () => {
+    const { asked, answer, input } = recordWhileAsking()
+    await asked[0]!.refuse(Object.assign(new Error('denied'), { name: 'NotAllowedError' }))
+    expect(answer()).toBe(false)
+    expect(input().refusal()).toBe('The microphone is not allowed on this page.')
+  })
+
+  it('has the device that was picked meanwhile, once that one is open', async () => {
+    const { asked, answer, input, playing } = recordWhileAsking()
+    act(() => input().setDevice('b'))
+    await asked[0]!.open()
+    expect(answer()).toBe('waiting')
+    await asked[1]!.open()
+    expect(answer()).toBe(true)
+    expect(playing()).toBe('b')
+  })
+})
+
+describe('a device the browser opened and the engine cannot take', () => {
+  it('is let go of: no microphone stays open behind a panel that says the input is off', async () => {
+    const { asked, stopped } = browserWithSlowDevices()
+    const { engine, input, playing } = openHook()
+    // What a browser says that cannot play a device running at another rate than its own.
+    engine.enableLiveInput.mockImplementation(() => {
+      throw new DOMException('Connecting nodes of another sample rate is not supported', 'NotSupportedError')
+    })
+    act(() => input().setDevice('a'))
+    let on: Promise<boolean> = Promise.resolve(true)
+    act(() => {
+      on = input().enable()
+    })
+    await asked[0]!.open()
+    expect(await on).toBe(false)
+    expect(playing()).toBeNull()
+    expect(input().capture).toMatchObject({ enabled: false, busy: false, error: 'The microphone could not be opened.' })
+    expect(stopped).toEqual(['a'])
   })
 })
 

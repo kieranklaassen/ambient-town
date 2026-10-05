@@ -128,7 +128,12 @@ export function useAudioOutput({
     (deviceId: string | null): Promise<boolean> => {
       const moved = movingRef.current.then(async () => {
         const engine = engineRef.current
-        if (!engine || activeRef.current === deviceId) return engine !== null
+        if (!engine) return false
+        if (activeRef.current === deviceId) {
+          // The sound is where it is asked to be: an output that would not open before is no longer the choice.
+          if (mountedRef.current) setError(null)
+          return true
+        }
         try {
           await engine.setOutputDevice(deviceId)
         } catch (failure) {
