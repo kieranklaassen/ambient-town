@@ -29,9 +29,9 @@
 
 import { isOperation, type LogEntry } from '@kieranklaassen/live-mix'
 
-import type { Arrangement, BeatsDelta, StationEditResult } from '@/pages/live/arrangement'
+import { stationAuthorId, type Arrangement, type BeatsDelta, type StationEditResult } from '@/pages/live/arrangement'
 import { pieceDigest, pieceForLine } from './digest'
-import { pack, type Arrival, type Back, type Entry, type Need, type Op, type Unnumbered, type Wire } from './wire'
+import { pack, type Arrival, type Back, type Entry, type Need, type NoWhy, type Op, type Unnumbered, type Wire } from './wire'
 
 /** A remote this many entries behind, or more, is sent the piece whole. */
 const CATCH_UP_LIMIT = 500
@@ -155,7 +155,7 @@ export class Publisher {
    */
   retract(station: string, run: string, n: number): boolean {
     const top = this.arrangement.document.history.peekUndo()
-    if (this.closed || !top || top.author.id !== `station:${station}`) return false
+    if (this.closed || !top || top.author.id !== stationAuthorId(station)) return false
     // A step holds every edit of its gesture: the one named is any of them.
     let named = false
     for (let seq = top.seq; seq <= top.lastSeq && !named; seq += 1) {
@@ -295,7 +295,7 @@ export class Publisher {
     this.refuse(from, need.run, dealt?.run === need.run ? dealt.last : 0, 'settled')
   }
 
-  private refuse(to: string, run: string, n: number, why: string): void {
+  private refuse(to: string, run: string, n: number, why: NoWhy): void {
     this.wire.send({ kind: 'no', run, n, epoch: this.current, seq: this.published, why }, to)
   }
 
@@ -318,7 +318,7 @@ export class Publisher {
   private take(from: string, op: Op): void {
     // The wire hands over each number of a run once, in order: this is the last one dealt with.
     this.dealt.set(from, { run: op.run, last: op.n })
-    let why: string | null = null
+    let why: NoWhy | null = null
     let result: StationEditResult | null = null
     if (op.epoch !== this.current) {
       why = 'epoch'

@@ -119,7 +119,6 @@ interface Batch {
 
 /** An operation sent and not answered yet. */
 interface Unanswered {
-  n: number
   op: Operation
   message: Sent<Unnumbered<Op>>
   /** When it was last sent. */
@@ -178,6 +177,8 @@ export class Follower {
   private confirmed: Score | null = null
   private epoch: string | null = null
   private seq = 0
+  /** The digest of a piece confirmed here and the piece it is of, so that a beat hashes the piece only when it has moved. */
+  private hashed: { score: Score; digest: string } | null = null
   /** The edits sent and not answered, oldest first, and the ones made since the last was sent. */
   private pending: Unanswered[] = []
   private unsent: Batch[] = []
@@ -349,7 +350,7 @@ export class Follower {
     )
     this.sentAt = Date.now()
     if (batch.history) this.stepSent = message.n
-    this.pending.push({ n: message.n, op, message, at: this.sentAt })
+    this.pending.push({ op, message, at: this.sentAt })
     this.sendSoon()
     this.arm()
   }
@@ -421,7 +422,7 @@ export class Follower {
     this.seq = entry.seq
     const answered =
       echo && echo.station === this.station && echo.run === this.run
-        ? this.pending.findIndex((sent) => sent.n === echo.n)
+        ? this.pending.findIndex((sent) => sent.message.n === echo.n)
         : -1
     if (answered >= 0) {
       // The main station takes a remote's edits in order: the ones sent before this one did not land.
@@ -521,10 +522,10 @@ export class Follower {
     const dealt = this.dealt
     if (!dealt || (dealt.epoch === this.epoch && dealt.seq > this.seq)) return
     this.dealt = null
-    const kept = this.pending.filter((sent) => sent.n > dealt.n)
+    const kept = this.pending.filter((sent) => sent.message.n > dealt.n)
     const dropped = this.pending.length - kept.length
     // One the main station had nothing left to do for is not lost: the piece is as that edit would have it.
-    this.refused += this.pending.filter((sent) => sent.n <= dealt.n && !this.done.has(sent.n)).length
+    this.refused += this.pending.filter((sent) => sent.message.n <= dealt.n && !this.done.has(sent.message.n)).length
     for (const n of this.done) if (n <= dealt.n) this.done.delete(n)
     this.pending = kept
     if (dropped > 0 && this.confirmed) this.show()
@@ -549,7 +550,8 @@ export class Follower {
       return
     }
     if (!this.comparing || back.seq !== this.seq || typeof back.digest !== 'string') return
-    if (pieceDigest(this.confirmed) === back.digest) {
+    if (this.hashed?.score !== this.confirmed) this.hashed = { score: this.confirmed, digest: pieceDigest(this.confirmed) }
+    if (this.hashed.digest === back.digest) {
       this.repair = 'none'
       return
     }
@@ -648,9 +650,15 @@ export class Follower {
 
   // Status ----------------------------------------------------------------------
 
+  private state(): FollowerState {
+    if (this.stopped) return 'stopped'
+    if (!this.confirmed) return 'waiting'
+    return this.comparing ? 'following' : 'differs'
+  }
+
   private changed(): void {
     const next: FollowerStatus = {
-      state: this.stopped ? 'stopped' : !this.confirmed ? 'waiting' : this.comparing ? 'following' : 'differs',
+      state: this.state(),
       pending: this.pending.length + this.unsent.length,
       refused: this.refused,
       mismatches: this.mismatches,

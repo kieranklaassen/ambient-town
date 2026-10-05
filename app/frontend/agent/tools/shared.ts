@@ -18,7 +18,7 @@ import {
   type PresetPatch,
 } from '@/audio/factory'
 import { packPresets } from '@/audio/factory-packs'
-import { factorySample, isVariantSampleId } from '@/audio/factory-sounds'
+import { factorySample, isVariantSampleId, type VaryAmounts } from '@/audio/factory-sounds'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
 import { describeStart, keyName, sizeWord, startSpace, type PieceStart } from '@/audio/piece-start'
@@ -27,9 +27,12 @@ import { LOOP_LENGTH_SEC, TEMPO_BPM, bpmLabel } from '@/audio/tempo'
 import { vibeOf, vibeStrength, type VibeSetting } from '@/audio/vibes'
 import { DEVICE_CHANNELS, type ActiveSound } from '@/pages/live/device-strip'
 import type { RemoteRefusal } from '@/pages/live/remote-sounds'
+import { variantToLay } from '@/pages/live/stroke-variants'
+import type { SampleRegion } from '@/pages/live/timeline-model'
 import type { StationRemote } from '@/station/station'
 
 import type { AgentHost, SoundEntry } from '../host'
+import { mainStationNamed } from '../station-routes'
 import { boolean, choice, fail, integer, object, round, string } from '../tool'
 
 /**
@@ -121,9 +124,20 @@ export function remoteOf(host: AgentHost): Remote | null {
   return { ...snapshot.remote, main: snapshot.main?.name ?? null, waiting: snapshot.role !== 'remote' }
 }
 
-/** The main station as a sentence names it; without a name while there is none to name. */
-export function mainStationNamed(main: string | null): string {
-  return main === null ? 'the main station' : `the main station, ${main}`
+/**
+ * The variant a stroke laid on this station plays (`variantToLay`), counted
+ * among the strokes `among` gives. Undefined on a remote: the stroke takes
+ * the sound as it is listed, and which variant comes next is the main
+ * station's to say.
+ */
+export function variantToLayHere(
+  host: AgentHost,
+  among: () => readonly SampleRegion[],
+  soundId: number,
+  seed: number,
+  vary: VaryAmounts,
+): number | undefined {
+  return remoteOf(host) ? undefined : variantToLay(among(), soundId, seed, vary)
 }
 
 /**

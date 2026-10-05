@@ -34,6 +34,7 @@ import {
   type StripDestination,
 } from '@kieranklaassen/live-mix'
 
+import type { RoutedTool } from '@/agent/station-routes'
 import { SYNTH_TRACK, brushSampleId, brushTrackName } from '@/audio/arrangement-score'
 import { BEATS_PER_BAR } from '@/audio/tempo'
 
@@ -224,7 +225,7 @@ export interface RigMain {
    * makes it on itself. `latest` names a run of calls of which only the last
    * has to arrive: a dial being turned.
    */
-  send: (tool: string, args: Record<string, unknown>, latest?: string) => boolean
+  send: (tool: RoutedTool, args: Record<string, unknown>, latest?: string) => boolean
 }
 
 const NO_CLOCK: PerformClock = { queuedInBeats: null, followInBeats: null }

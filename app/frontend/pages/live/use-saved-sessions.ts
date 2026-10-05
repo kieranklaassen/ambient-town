@@ -344,7 +344,7 @@ export function useSavedSessions({
   const mainRef = useRef(station?.main)
   mainRef.current = station?.main
   /** Throws the line every session control is refused with while the station is a remote. */
-  const mine = useCallback(() => {
+  const requireOwnPiece = useCallback(() => {
     if (follows?.get()) throw new Error(switchedOffLine('session', mainRef.current?.() ?? null))
   }, [follows])
   // Whether this station's own piece was as it was saved when it was put aside.
@@ -583,7 +583,7 @@ export function useSavedSessions({
 
   const save = useCallback(
     async (name?: string, options: { copy?: boolean } = {}) => {
-      mine()
+      requireOwnPiece()
       const target = requireServer()
       // Asked for again while a save is out (the key, pressed twice): it starts from what that
       // save leaves, or the account would take the first for a save from somewhere else.
@@ -627,13 +627,13 @@ export function useSavedSessions({
         if (savingRef.current === saving) savingRef.current = null
       }
     },
-    [arrangement, asking, carriedForFile, markSaved, mine, push, relink, requireServer],
+    [arrangement, asking, carriedForFile, markSaved, push, relink, requireOwnPiece, requireServer],
   )
 
   const open = useCallback(
     // `lost` is asked just before the field is taken, by an open nobody pressed for: true leaves the field alone.
     async (id: number, lost?: () => boolean) => {
-      mine()
+      requireOwnPiece()
       const target = requireServer()
       const field = fieldRef.current
       return asking('opening', async () => {
@@ -685,12 +685,12 @@ export function useSavedSessions({
         }
       })
     },
-    [arrangement, asking, made, markSaved, mine, relink, requireServer, swapIn],
+    [arrangement, asking, made, markSaved, relink, requireOwnPiece, requireServer, swapIn],
   )
 
   const remove = useCallback(
     async (id: number) => {
-      mine()
+      requireOwnPiece()
       const target = requireServer()
       await asking('deleting', async () => {
         try {
@@ -711,7 +711,7 @@ export function useSavedSessions({
       savedMarkRef.current = Number.NaN
       setLoose(loose())
     },
-    [asking, loose, mine, relink, requireServer],
+    [asking, loose, relink, requireOwnPiece, requireServer],
   )
 
   // The files saved or opened lately, as the shell last listed them.
@@ -795,7 +795,7 @@ export function useSavedSessions({
 
   const saveFile = useCallback(
     async ({ as = false, account: toAccount = false }: { as?: boolean; account?: boolean } = {}): Promise<SessionFile | null> => {
-      mine()
+      requireOwnPiece()
       const target = requireFiles()
       // Asked for again while a save is out (an agent's, beside the person's): it starts from what
       // that save leaves, or the account would take the first for a save from somewhere else.
@@ -843,12 +843,12 @@ export function useSavedSessions({
         if (savingRef.current === saving) savingRef.current = null
       }
     },
-    [arrangement, asking, carriedForFile, fileBytes, markSaved, mine, pushAfterFile, readRecent, relink, requireFiles],
+    [arrangement, asking, carriedForFile, fileBytes, markSaved, pushAfterFile, readRecent, relink, requireFiles, requireOwnPiece],
   )
 
   const openFile = useCallback(
     async (path?: string): Promise<SessionFile | null> => {
-      mine()
+      requireOwnPiece()
       // The dialog is the person's for as long as they like: nothing is held until there is a file to read.
       const picked = await requireFiles().open(path)
       if (!picked) return null
@@ -883,7 +883,7 @@ export function useSavedSessions({
         return { name: picked.name, path: picked.path, bytes: picked.bytes.length, ...(unread ? { note: unread } : {}) }
       })
     },
-    [arrangement, asking, made, markSaved, mine, readRecent, relink, requireFiles, swapIn],
+    [arrangement, asking, made, markSaved, readRecent, relink, requireFiles, requireOwnPiece, swapIn],
   )
 
 
@@ -897,10 +897,10 @@ export function useSavedSessions({
   }, [arrangement, markSaved, relink])
 
   const startNew = useCallback(() => {
-    mine()
+    requireOwnPiece()
     swapIn(null)
     letGo()
-  }, [letGo, mine, swapIn])
+  }, [letGo, requireOwnPiece, swapIn])
 
   // Another piece was loaded onto the field, and not from here: the engine could not play the one that was
   // there and put an empty arrangement in its place as it was built (`makePlayable` in `audio/live-engine.ts`).
@@ -1022,7 +1022,7 @@ export function useSavedSessions({
 
   const settle = useCallback(
     async (keep: 'theirs' | 'mine') => {
-      mine()
+      requireOwnPiece()
       const asked = newer
       const link = linkRef.current
       // The account's session of this name becomes this one's, whichever of the two stays.
@@ -1039,7 +1039,7 @@ export function useSavedSessions({
         await save()
       }
     },
-    [files, mine, newer, pull, relink, save, saveFile],
+    [files, newer, pull, relink, requireOwnPiece, save, saveFile],
   )
 
   // Signed in, at the start or just now: the list, and a look at whether the

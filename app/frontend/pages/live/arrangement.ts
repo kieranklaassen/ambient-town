@@ -170,6 +170,7 @@ import {
   sameVibe,
   type VibeSetting,
 } from '@/audio/vibes'
+import type { PressedBy } from '@/station/wire'
 import { MARKER_SAME_SEC, markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
@@ -777,7 +778,7 @@ export interface StationEdit {
   /** What it did to the beats, or null when it left them alone. */
   beats: BeatsDelta | null
   /** Whether a person or an agent made it: who the edit was applied as where it was made. */
-  by: 'person' | 'agent'
+  by: PressedBy
 }
 
 /** How the main station is to take an edit in: as it was made, and against which piece. */
@@ -792,6 +793,11 @@ export interface StationEditResult {
   entry: LogEntry | null
   /** The entries written after it to bring the derived parts back in line, in order: none unless the edit was behind. */
   settled: readonly LogEntry[]
+}
+
+/** Who a remote's edits are written as in the main station's history (`applyFrom`): what tells that station's steps from every other's. */
+export function stationAuthorId(station: string): string {
+  return `station:${station}`
 }
 
 /**
@@ -1930,7 +1936,7 @@ export class Arrangement {
     const before = this.strokes
     const markers = this.markersEntry.of(score)
     const last = this.document.log.lastSeq
-    const author: Author = { id: `station:${station}`, kind: how.by === 'agent' ? 'agent' : 'human' }
+    const author: Author = { id: stationAuthorId(station), kind: how.by === 'agent' ? 'agent' : 'human' }
     const label = how.label ?? undefined
     let entry: LogEntry | null = null
     // The step the edit is, by the name the history knows it by; null for an edit that is none.

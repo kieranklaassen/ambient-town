@@ -42,7 +42,7 @@ export function readStoredArrangement(storage: StorageLike | null): Score | null
  * plug-in's state is as large as the plug-in makes it (a sampler's can run to
  * megabytes), and the browser's storage is small.
  */
-function withoutPluginStates(value: unknown): unknown {
+export function withoutPluginStates(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutPluginStates)
   if (typeof value !== 'object' || value === null) return value
   const entries = Object.entries(value)

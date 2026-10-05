@@ -16,7 +16,6 @@ import {
 } from '@/pages/live/paint-depth'
 import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, passesLeft } from '@/pages/live/stroke-age'
-import { variantToLay } from '@/pages/live/stroke-variants'
 import {
   MIN_CLIP_SEC,
   clipEndSec,
@@ -61,7 +60,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { NOTHING_SOUNDS, SOUND_ID, describeVibe, isHeard, paintSound, remoteOf, stillThere, withinLoop } from './shared'
+import { NOTHING_SOUNDS, SOUND_ID, describeVibe, isHeard, paintSound, stillThere, variantToLayHere, withinLoop } from './shared'
 
 const STROKE_ID = string('A stroke id from list_strokes or add_strokes.')
 
@@ -401,8 +400,8 @@ export const strokeTools: AgentTool[] = [
             rowLimit(stroke.rows),
           )
         stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
-        // Each stroke plays a variant of its sound, as one laid by hand does (stroke-variants.ts). On a remote it takes the sound as it is listed: which variant comes next is the main station's to say.
-        const variant = remoteOf(host) ? undefined : variantToLay([...laidAndOffered(host), ...painted], sound.id, seed, vary)
+        // Each stroke plays a variant of its sound, as one laid by hand does (stroke-variants.ts). On a remote it takes the sound as it is listed.
+        const variant = variantToLayHere(host, () => [...laidAndOffered(host), ...painted], sound.id, seed, vary)
         sounds.set(sound.id, sound)
         painted.push(variant === undefined ? stroke : { ...stroke, variant })
       }

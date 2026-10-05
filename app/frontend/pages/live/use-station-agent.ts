@@ -10,8 +10,9 @@
 //
 // What a remote may paint is worked out from the piece, from what the main
 // station says it can play and from this page's own factory sounds and
-// Library list (`remote-sounds.ts`), each time it is asked: the piece is
-// another one after every edit.
+// Library list (`remote-sounds.ts`), when it is asked and one of those is
+// another than the last time: the piece is another one after every edit, and
+// a tool that lists the sounds asks about each of them in one go.
 //
 // Two more of the host's are a remote's in their own way. Its state says the
 // sound, the transport, the chord loop and the unsaved mark as the main
@@ -26,7 +27,7 @@ import type { AgentPageState, AgentStation, AgentStationState } from '@/agent/ho
 import type { Follower } from '@/station/follower'
 import type { Station, StationSnapshot } from '@/station/station'
 import type { Arrangement } from './arrangement'
-import { remoteMayPaint, remoteOffer, type RemoteOfferInput } from './remote-sounds'
+import { remoteMayPaint, remoteOffer, type RemoteOffer, type RemoteOfferInput } from './remote-sounds'
 import type { PageStation } from './use-station'
 
 /** This page's own factory sounds and its Library list: what a remote's offer is worked out from beside the piece and the main station. */
@@ -49,12 +50,28 @@ export function stationState(snapshot: StationSnapshot): AgentStationState {
 
 /** The station as the host has it (`AgentHost.station`). */
 export function agentStation(station: Station, arrangement: Arrangement, own: () => OwnSounds): AgentStation {
+  // The offer last worked out, and what it was worked out from: it stands while each of the four is the one it was.
+  let last: { from: RemoteOfferInput; offer: RemoteOffer } | null = null
+  const offer = (): RemoteOffer => {
+    const { factory, library } = own()
+    const from: RemoteOfferInput = { sources: arrangement.score.sources, main: station.snapshot.main, factory, library }
+    if (
+      last &&
+      last.from.sources === from.sources &&
+      last.from.main === from.main &&
+      last.from.factory === from.factory &&
+      last.from.library === from.library
+    ) {
+      return last.offer
+    }
+    last = { from, offer: remoteOffer(from) }
+    return last.offer
+  }
   return {
     snapshot: () => station.snapshot,
     // As the switch in the station cell: the browser keeps the answer.
     choose: (choice) => station.choose(choice, { remember: true }),
-    mayPaint: (soundId) =>
-      remoteMayPaint(remoteOffer({ sources: arrangement.score.sources, main: station.snapshot.main, ...own() }), soundId),
+    mayPaint: (soundId) => remoteMayPaint(offer(), soundId),
   }
 }
 

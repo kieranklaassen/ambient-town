@@ -595,6 +595,21 @@ describe('a remote', () => {
     expect(readOwnPiece(a.session)?.piece).toContain('theirs')
     expect(readOwnPiece(b.session)?.piece).toContain('mine')
   })
+
+  it('is not shown anew for an edit of its own that the main station takes as it was sent', async () => {
+    const { a, b } = await pair()
+    const before = b.station.snapshot
+    const shown = b.shown.length
+    b.paint('on-remote', 6)
+    // Sent, and not answered yet: the follower counts it, and the station's picture is the one it was.
+    expect(b.station.snapshot.remote?.follower.status.pending).toBe(1)
+    expect(b.station.snapshot).toBe(before)
+    await settle()
+    expect(a.strokes()).toEqual(['theirs', 'on-remote'])
+    expect(b.station.snapshot.remote?.follower.status).toMatchObject({ state: 'following', pending: 0, refused: 0 })
+    expect(b.station.snapshot).toBe(before)
+    expect(b.shown).toHaveLength(shown)
+  })
 })
 
 describe('a deploy, which drops every station\'s line at once', () => {
@@ -614,7 +629,7 @@ describe('a deploy, which drops every station\'s line at once', () => {
     expect(role(a)).toBe('main')
     expect(role(b)).toBe('remote')
     expect(b.station.snapshot).toMatchObject({ follows: true, engine: false, line: 'on' })
-    expect(b.station.snapshot.piece).toMatchObject({ state: 'following', pending: 0 })
+    expect(b.station.snapshot.remote?.follower.status).toMatchObject({ state: 'following', pending: 0 })
     expect(pieceText(b.arrangement)).toBe(pieceText(a.arrangement))
     expect(a.strokes()).toEqual(['theirs', 'on-main', 'on-remote'])
     // It caught up from where it was: the piece was not sent whole again, and the page kept what it had selected.

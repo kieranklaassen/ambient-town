@@ -24,10 +24,11 @@
 
 import type { AgentHost } from '@/agent/host'
 import type { Arrangement, MainStation } from '@/pages/live/arrangement'
-import type { PerformClock, PerformSnapshot } from '@/pages/live/perform'
+import type { MainPerformance } from '@/pages/live/perform'
 import type { TransportState } from '@/pages/live/transport'
 import type { AudioStatus } from '@/pages/live/use-audio-start'
 import { createValueStore, type ReadableValue, type ValueStore } from '@/pages/live/value-store'
+import { record } from './cable'
 import type { RemoteCommands } from './commands'
 import type { Arrival, Wire } from './wire'
 
@@ -73,9 +74,7 @@ export interface AudioPart {
 }
 
 /** Where the performance stands on the main station, and the beats until what waits lands. The set itself is in the piece. */
-export interface PerformPart extends Omit<PerformSnapshot, 'set'> {
-  clock: PerformClock
-}
+export type PerformPart = MainPerformance
 
 /** The chord loop as it sounds: whether it plays, which of the four sounds (-1 for none), and the one it stays on. */
 export interface ChordsPart {
@@ -100,7 +99,7 @@ export interface StatusParts {
 }
 
 /** The parts there are, in the order they are said. */
-export const STATUS_PARTS = ['transport', 'undo', 'audio', 'perform', 'chords', 'session'] as const satisfies readonly (keyof StatusParts)[]
+const STATUS_PARTS = ['transport', 'undo', 'audio', 'perform', 'chords', 'session'] as const satisfies readonly (keyof StatusParts)[]
 
 type PartName = keyof StatusParts
 
@@ -147,6 +146,8 @@ export class MainStatus {
   private readonly now: () => number
   /** Each part as it was when it was last looked at for all: what every remote that follows has been told. */
   private readonly said = new Map<PartName, unknown>()
+  /** The text each of those is compared by, so that a look at a part writes out only what the page has now. The timeline is compared by more than its text and has none. */
+  private readonly saidText = new Map<PartName, string>()
   /** The count on what was said last. */
   private rev = 0
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -177,7 +178,7 @@ export class MainStatus {
     const changed: Partial<StatusParts> = {}
     for (const name of STATUS_PARTS) {
       if (this.stands(name, parts)) continue
-      this.said.set(name, parts[name])
+      this.keep(name, parts)
       Object.assign(changed, { [name]: parts[name] })
     }
     this.again(parts)
@@ -233,7 +234,7 @@ export class MainStatus {
   /** Whether a part says what it said when it was last looked at. */
   private stands(name: PartName, parts: StatusParts): boolean {
     if (!this.said.has(name)) return false
-    if (name !== 'transport') return same(this.said.get(name), parts[name])
+    if (name !== 'transport') return this.saidText.get(name) === JSON.stringify(parts[name])
     const { at: saidAt, elapsedSec: saidSec, ...was } = this.said.get(name) as TransportPart
     const { at, elapsedSec, ...is } = parts.transport
     if (!same(was, is)) return false
@@ -260,7 +261,7 @@ export class MainStatus {
       this.told(parts)
       this.send(parts, to)
     } else if (this.heard()) {
-      for (const name of STATUS_PARTS) this.said.set(name, parts[name])
+      for (const name of STATUS_PARTS) this.keep(name, parts)
       this.send(parts)
     }
     this.again(parts)
@@ -272,7 +273,13 @@ export class MainStatus {
    * later is one against this.
    */
   private told(parts: StatusParts): void {
-    for (const name of STATUS_PARTS) if (!this.said.has(name)) this.said.set(name, parts[name])
+    for (const name of STATUS_PARTS) if (!this.said.has(name)) this.keep(name, parts)
+  }
+
+  /** A part is from here on what was said of it. */
+  private keep(name: PartName, parts: StatusParts): void {
+    this.said.set(name, parts[name])
+    if (name !== 'transport') this.saidText.set(name, JSON.stringify(parts[name]))
   }
 
   /** While the timeline plays and somebody follows, its part is said again in a while. */
@@ -298,10 +305,6 @@ export class MainStatus {
 }
 
 // A remote's side -------------------------------------------------------------------
-
-function record(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null
-}
 
 function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)

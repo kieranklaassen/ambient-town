@@ -252,7 +252,7 @@ describe('the station cell', () => {
       const apart = station({ build: 'engine-9c0', pairs: false, older: 'this' })
       const row = stationRow(apart, { role: 'alone-unclaimed', self, main: apart })
       expect(row.build).toBe('build engine-9c0')
-      expect(row.older).toBe(olderBuildNote({ older: 'this', self, other: apart }).text)
+      expect(row.older?.text).toBe(olderBuildNote({ older: 'this', self, other: apart }).text)
     })
   })
 

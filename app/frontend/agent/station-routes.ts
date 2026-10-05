@@ -71,7 +71,8 @@ function hereUnless(main: (args: unknown) => boolean): ToolRow {
   return { route: 'here', main }
 }
 
-function field(args: unknown, name: string): unknown {
+/** One of a call's arguments by name; undefined for a call whose arguments are no object. */
+export function field(args: unknown, name: string): unknown {
   return typeof args === 'object' && args !== null ? (args as Record<string, unknown>)[name] : undefined
 }
 
@@ -305,7 +306,7 @@ const ROWS = {
 }
 
 /** A tool that has a row: what a key or a command of Find may stand for. */
-type RoutedTool = keyof typeof ROWS
+export type RoutedTool = keyof typeof ROWS
 
 /** Every tool's row, by the tool's name. */
 export const TOOL_ROUTES: Readonly<Record<string, ToolRow>> = ROWS
@@ -333,33 +334,33 @@ export function toolRoute(tool: string, args?: unknown): Routed | null {
 // Refusals --------------------------------------------------------------------------
 
 /** The main station as a sentence names it; without a name while there is none to name. */
-function named(main: string | null): string {
+export function mainStationNamed(main: string | null): string {
   return main === null ? 'the main station' : `the main station, ${main}`
 }
 
 const SENTENCES: Readonly<Record<RefusalReason, (main: string | null) => string>> = {
   session: (main) =>
-    `Sessions are opened, saved and started new on ${named(main)}. This station is in control mode and follows the piece there. Press Play here to work with sessions on this device.`,
-  export: (main) => `Audio is exported on ${named(main)}, where the piece sounds. Press Play here to export on this device.`,
+    `Sessions are opened, saved and started new on ${mainStationNamed(main)}. This station is in control mode and follows the piece there. Press Play here to work with sessions on this device.`,
+  export: (main) => `Audio is exported on ${mainStationNamed(main)}, where the piece sounds. Press Play here to export on this device.`,
   upload: (main) =>
-    `A track is exported and uploaded on ${named(main)}, where the piece sounds. Press Play here to upload from this device.`,
-  recording: (main) => `Recording is made on ${named(main)}, and its takes are kept there. Press Play here to record on this device.`,
-  keep: (main) => `What was played is kept on ${named(main)}, where it sounded. Press Play here to use Keep on this device.`,
+    `A track is exported and uploaded on ${mainStationNamed(main)}, where the piece sounds. Press Play here to upload from this device.`,
+  recording: (main) => `Recording is made on ${mainStationNamed(main)}, and its takes are kept there. Press Play here to record on this device.`,
+  keep: (main) => `What was played is kept on ${mainStationNamed(main)}, where it sounded. Press Play here to use Keep on this device.`,
   'live-input': (main) =>
-    `Live input is taken on ${named(main)}. This station is in control mode and hears nothing of its own. Press Play here to use the input of this device.`,
+    `Live input is taken on ${mainStationNamed(main)}. This station is in control mode and hears nothing of its own. Press Play here to use the input of this device.`,
   mixer: (main) =>
-    `The mix is set on ${named(main)}. The mixer is switched off on a station in control mode. Press Play here to mix on this device.`,
+    `The mix is set on ${mainStationNamed(main)}. The mixer is switched off on a station in control mode. Press Play here to mix on this device.`,
   chain: (main) =>
-    `Instruments, effects, presets and chains are loaded and changed on ${named(main)}. They are switched off on a station in control mode. Press Play here to work on them on this device.`,
+    `Instruments, effects, presets and chains are loaded and changed on ${mainStationNamed(main)}. They are switched off on a station in control mode. Press Play here to work on them on this device.`,
   sounds: (main) =>
-    `Sounds are made, uploaded and deleted on ${named(main)}. A station in control mode paints the sounds the main station can play. Press Play here to work on the sounds of this device.`,
+    `Sounds are made, uploaded and deleted on ${mainStationNamed(main)}. A station in control mode paints the sounds the main station can play. Press Play here to work on the sounds of this device.`,
   audio: (main) =>
-    `The audio output and the plug-ins are set at ${named(main)}. This station is in control mode and has no audio of its own. Press Play here to set them for this device.`,
+    `The audio output and the plug-ins are set at ${mainStationNamed(main)}. This station is in control mode and has no audio of its own. Press Play here to set them for this device.`,
 }
 
 /**
- * The sentence a remote refuses with, for a person and an agent alike: where
- * the thing is done, by the main station's name, and what to do instead.
+ * The sentence a remote refuses an agent's call with: where the thing is
+ * done, by the main station's name, and what to do instead.
  * `main` is null while this station has no main station to name.
  */
 export function refusalSentence(reason: RefusalReason, main: string | null): string {

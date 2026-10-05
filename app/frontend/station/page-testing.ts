@@ -15,7 +15,7 @@ import { createTestLine, type TestLine, type TestLineOptions } from './testing'
 import type { Message, Wire } from './wire'
 
 /** Enough of an engine for the tools that only ask that audio has started; the test host keeps the playhead. */
-const STARTED = { context: { sampleRate: 48_000 } } as unknown as LiveEngine
+export const STARTED = { context: { sampleRate: 48_000 } } as unknown as LiveEngine
 
 /** A station that plays: its page, and what it publishes, runs and says of itself. */
 export interface TestMainPage {

@@ -3,6 +3,7 @@ import { useMemo, useRef } from 'react'
 import { REALIGN_CHOICES, REALIGN_LABELS, type Realign } from '@/audio/realign'
 import { MAX_BPM, MIN_BPM, bpmLabel, clampBpm } from '@/audio/tempo'
 import { VIBES } from '@/audio/vibes'
+import type { StationChoice } from '@/station/station-storage'
 
 import type { ShortcutAction } from './keymap'
 import { shortcutCommands, type PaletteCommand, type TypedAnswer } from './palette'
@@ -45,7 +46,7 @@ export interface PaletteActions {
    * switch of the station list. Left out where the page has no station, and
    * the two are then not listed.
    */
-  onStation?: (choice: 'control' | 'play') => void
+  onStation?: (choice: StationChoice) => void
   /**
    * Asked before one of Find's own commands runs, with the command's id:
    * true when the page has said why it does nothing instead, as it does on a
@@ -248,7 +249,7 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
     ]
     // No key for either: Live has none for this.
     const station: PaletteCommand[] = stations
-      ? (['control', 'play'] as const).map((choice) => ({
+      ? (['control', 'play'] satisfies StationChoice[]).map((choice) => ({
           id: `station.${choice}`,
           title: STATION_COMMANDS[choice].title,
           group: STATION_COMMANDS.group,

@@ -47,7 +47,7 @@ import type { AgentHost } from '@/agent/host'
 import { mainStationCheck } from '@/agent/station-routes'
 import type { SoundLook } from '@/audio/sound-look'
 import type { Arrangement, MainStation } from '@/pages/live/arrangement'
-import { SESSION_LINK_KEY, readSessionLink, type SessionLink } from '@/pages/live/saved-sessions'
+import { sessionLinkOf, type SessionLink } from '@/pages/live/saved-sessions'
 import type { ReadableValue } from '@/pages/live/value-store'
 import { StationCable, type Line } from './cable'
 import { MainCommands, RemoteCommands, type MainCommandsOptions } from './commands'
@@ -56,6 +56,7 @@ import { MainLooks, RemoteLooks } from './looks'
 import { Publisher } from './publisher'
 import {
   Roster,
+  inControlMode,
   type ChooseResult,
   type RosterMove,
   type RosterOptions,
@@ -93,8 +94,7 @@ export function readOwnPiece(session: StorageLike | null): OwnPiece | null {
     // Not a piece this build can open: as good as none.
     parseScore(kept.piece)
     // Read as the link itself is read where the page keeps it.
-    const link = readSessionLink({ getItem: (key) => (key === SESSION_LINK_KEY ? JSON.stringify(kept.link ?? null) : null), setItem() {}, removeItem() {} })
-    return { piece: kept.piece, link, saved: kept.saved === true }
+    return { piece: kept.piece, link: sessionLinkOf(kept.link), saved: kept.saved === true }
   } catch {
     return null
   }
@@ -206,6 +206,13 @@ export interface StationRemote {
   follower: Follower
 }
 
+/**
+ * How the follower stands, as the station's picture has it: without the
+ * count of edits not answered yet (`FollowerStatus.pending`), which moves
+ * with every edit and its answer and is read off the follower itself.
+ */
+export type PieceStatus = Omit<FollowerStatus, 'pending'>
+
 /** One page's view of the stations and of itself among them. A new object only when something in it changed. */
 export interface StationSnapshot extends RosterSnapshot {
   /**
@@ -217,7 +224,7 @@ export interface StationSnapshot extends RosterSnapshot {
   /** The page is to have an audio engine. False on a remote, and on a browser remembered as one until it has decided what it is. */
   engine: boolean
   /** How the follower stands, from the moment the main station is asked for its piece; null on a station that plays. */
-  piece: FollowerStatus | null
+  piece: PieceStatus | null
   /** What a remote works with. Null until the main station's piece is on the field. */
   remote: StationRemote | null
 }
@@ -267,6 +274,8 @@ export class Station {
   /** The piece as it was before the first edit made here while the main station was gone, until it is put back. */
   private before: Score | null = null
   private current: StationSnapshot
+  /** The piece status last shown and the follower it is of: another object only for another follower, or when something it says has changed. */
+  private pieceShown: { follower: Follower; status: PieceStatus } | null = null
   /** The roster's snapshot the one shown was made from. */
   private shown: RosterSnapshot | null = null
   private closed = false
@@ -290,10 +299,10 @@ export class Station {
       session: options.session,
       holds: () => this.controlling?.remote.follower.holds() ?? null,
       answers: () => this.playing?.publisher.stands() ?? null,
-      ...(options.now ? { now: options.now } : {}),
+      now: options.now,
       ...(options.run ? { run: options.run } : {}),
-      ...(options.compat === undefined ? {} : { compat: options.compat }),
-      ...(options.wakes ? { wakes: options.wakes } : {}),
+      compat: options.compat,
+      wakes: options.wakes,
     })
     // A browser remembered as a remote builds no engine before it knows what it is.
     this.engine = this.roster.snapshot.choice !== 'control'
@@ -311,16 +320,6 @@ export class Station {
       },
     }
     this.current = this.picture()
-  }
-
-  /** This page load's id. */
-  get run(): string {
-    return this.roster.run
-  }
-
-  /** This station's id. A duplicated tab's changes once, before its first decision. */
-  get id(): string {
-    return this.roster.station
   }
 
   /** The wire this station talks on, for what else a page says to the other stations. Null before `start`. */
@@ -398,16 +397,6 @@ export class Station {
     this.playing?.status.changed()
   }
 
-  /** How far the main station's clock is ahead of this station's, in milliseconds; null while it is not known, and on a station that is no remote. */
-  clockOffset(): number | null {
-    return this.roster.clockOffset()
-  }
-
-  /** The main station's clock now, as near as this station knows it. */
-  mainNow(): number | null {
-    return this.roster.mainNow()
-  }
-
   // What the station is --------------------------------------------------------------
 
   /** Brings the parts, the piece and the switches in line with what the roster now says. */
@@ -421,7 +410,7 @@ export class Station {
       this.endControlling()
       this.on = wire
     }
-    if (role === 'remote' || role === 'waiting') {
+    if (inControlMode(role)) {
       this.endPlaying()
       this.control()
     } else {
@@ -449,7 +438,7 @@ export class Station {
       host: options.host,
       followed,
       ...(options.transport ? { transport: options.transport } : {}),
-      ...(options.now ? { now: options.now } : {}),
+      now: options.now,
     })
     const publisher = new Publisher({ wire, arrangement, station, run: roster.run, status: () => status.all() })
     const commands = new MainCommands({
@@ -464,7 +453,7 @@ export class Station {
       onRemoteLost: (listener) => roster.onRemoteLost(listener),
       retract: (from, run, n) => publisher.retract(from, run, n),
       check: options.check ?? mainStationCheck,
-      ...(options.now ? { now: options.now } : {}),
+      now: options.now,
     })
     const looks = new MainLooks({
       wire,
@@ -517,7 +506,7 @@ export class Station {
       const { role, main } = this.roster.snapshot
       const wire = this.roster.wire
       // It plays again, or its main station is gone for good, by now: the next change of the roster asks again.
-      if ((role !== 'remote' && role !== 'waiting') || !main || !wire || this.controlling) return
+      if (!inControlMode(role) || !main || !wire || this.controlling) return
       this.begin(wire, main.id)
       this.publish()
     }
@@ -529,7 +518,7 @@ export class Station {
     /** The main station this remote is with, there or gone. */
     const mine = () => {
       const { role, main } = roster.snapshot
-      return (role === 'remote' || role === 'waiting') && main ? main : null
+      return inControlMode(role) && main ? main : null
     }
     const commands = new RemoteCommands({
       wire,
@@ -541,50 +530,59 @@ export class Station {
       },
       watch: (listener) => roster.onChange(listener),
       clockOffset: () => roster.clockOffset(),
-      ...(options.now ? { now: options.now } : {}),
+      now: options.now,
     })
     const status = new RemoteStatus({
       wire,
       main: () => mine()?.id ?? null,
       clockOffset: () => roster.clockOffset(),
       arrangement,
-      ...(options.now ? { now: options.now } : {}),
+      now: options.now,
     })
+    // The ids of the piece's sources, listed again only when the piece has other sources: every look is asked about on every change.
+    let listed: { sources: Score['sources']; ids: ReadonlySet<string> } | null = null
+    const has = (sampleId: number): boolean => {
+      const { sources } = arrangement.score
+      if (listed?.sources !== sources) listed = { sources, ids: new Set(sources.map((source) => source.id)) }
+      return listed.ids.has(String(sampleId))
+    }
     // No later than the follower: the looks are sent in answer to the follower's first word.
     const looks = new RemoteLooks({
       wire,
       main: () => mine()?.id ?? null,
-      has: (sampleId) => arrangement.score.sources.some((source) => source.id === String(sampleId)),
+      has,
       epoch: () => this.controlling?.remote.follower.holds().epoch ?? null,
       watch: (listener) => arrangement.onChange(listener),
     })
-    const controlling: Controlling = {
+    const follower = this.newFollower(wire, main, status, commands)
+    this.controlling = {
       wire,
       looks,
-      // Set by `attach`, with the follower.
-      remote: { commands, status, looks: looks.looks, follower: null as unknown as Follower },
+      remote: { commands, status, looks: looks.looks, follower },
       main,
-      stop: () => {},
+      stop: follower.onChange(() => this.publish()),
     }
-    this.controlling = controlling
-    this.attach(controlling, main)
   }
 
-  /** Follows the main station named: with a follower of its own, in place of the one there was. */
-  private attach(controlling: Controlling, main: string): void {
+  /** A follower of the main station named, on what this remote already has of the line. */
+  private newFollower(wire: Wire, main: string, status: RemoteStatus, commands: RemoteCommands): Follower {
     const { roster } = this
-    const { commands, status } = controlling.remote
-    const before = controlling.remote.follower as Follower | null
-    controlling.stop()
-    before?.close()
-    const follower = new Follower({
-      wire: controlling.wire,
+    return new Follower({
+      wire,
       arrangement: this.piece,
       station: roster.station,
       run: roster.run,
       main,
       history: remoteHistory(status, commands),
     })
+  }
+
+  /** Follows the main station named: with a follower of its own, in place of the one there was. */
+  private attach(controlling: Controlling, main: string): void {
+    const { commands, status } = controlling.remote
+    controlling.stop()
+    controlling.remote.follower.close()
+    const follower = this.newFollower(controlling.wire, main, status, commands)
     controlling.main = main
     // Another object for another follower: whoever reads the snapshot is told.
     controlling.remote = { ...controlling.remote, follower }
@@ -595,6 +593,7 @@ export class Station {
     const controlling = this.controlling
     if (!controlling) return
     this.controlling = null
+    this.pieceShown = null
     controlling.stop()
     controlling.remote.commands.close()
     controlling.remote.status.close()
@@ -717,9 +716,19 @@ export class Station {
       ...this.roster.snapshot,
       follows: this.follows,
       engine: this.engine,
-      piece: controlling ? controlling.remote.follower.status : null,
+      piece: controlling ? this.pieceStatus(controlling.remote.follower) : null,
       remote: controlling && this.follows ? controlling.remote : null,
     }
+  }
+
+  private pieceStatus(follower: Follower): PieceStatus {
+    const { state, refused, mismatches } = follower.status
+    const was = this.pieceShown
+    if (was?.follower === follower && was.status.state === state && was.status.refused === refused && was.status.mismatches === mismatches) {
+      return was.status
+    }
+    this.pieceShown = { follower, status: { state, refused, mismatches } }
+    return this.pieceShown.status
   }
 
   private publish(): void {

@@ -7,12 +7,11 @@
 import { clipEndSec } from '@/pages/live/timeline-clips'
 import type { AnsweredProposal, Proposal } from '@/pages/live/proposals'
 import { MAX_WAITING } from '@/pages/live/proposals'
-import { variantToLay } from '@/pages/live/stroke-variants'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import type { AgentHost, SoundEntry } from '../host'
 import { agentName, boolean, choice, fail, integer, list, object, string, type AgentTool } from '../tool'
-import { NOTHING_SOUNDS, SOUND_ID, isHeard, paintSound, remoteOf, stillThere } from './shared'
+import { NOTHING_SOUNDS, SOUND_ID, isHeard, paintSound, stillThere, variantToLayHere } from './shared'
 import {
   STROKE_FIELDS,
   describeIn,
@@ -130,8 +129,8 @@ export const proposalTools: AgentTool[] = [
         stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
         // A ghost is the stroke as it would be painted, so it has its variant already (stroke-variants.ts):
         // kept, it plays that one. The other ghosts count, so two of one sound are not offered the same.
-        // On a remote it is the sound as it is listed: which variant comes next is the main station's to say.
-        const variant = remoteOf(host) ? undefined : variantToLay(taken, sound.id, seed, vary)
+        // On a remote it is the sound as it is listed.
+        const variant = variantToLayHere(host, () => taken, sound.id, seed, vary)
         proposed.push({ stroke: variant === undefined ? stroke : { ...stroke, variant }, note: (note ?? args.note)?.trim() || null })
       }
       // Rendered before the ghosts are there: one painted over at once is heard on the next pass.

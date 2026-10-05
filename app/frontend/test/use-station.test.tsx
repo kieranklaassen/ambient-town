@@ -36,7 +36,7 @@ import {
   type SessionServer,
 } from '@/pages/live/saved-sessions'
 import type { SoundFileHost } from '@/pages/live/session-audio-files'
-import { SIGNED_OUT_NOTE, followerNote } from '@/pages/live/station-words'
+import { SIGNED_OUT_NOTE } from '@/pages/live/station-words'
 import { useArrangement } from '@/pages/live/use-arrangement'
 import { useAudioStart, type AudioStatus } from '@/pages/live/use-audio-start'
 import { useSavedSessions } from '@/pages/live/use-saved-sessions'
@@ -809,7 +809,7 @@ describe('a page with a station', () => {
     expect(b.now.playing).toBe(false)
   })
 
-  it('says the piece is being taken, and keeps its own piece and its autosave, until the main station\'s is whole in hand', async () => {
+  it('keeps its own piece and its autosave until the main station\'s is whole in hand', async () => {
     const { b } = await beside()
     // The piece is a while on its way.
     line.set({ delayMs: 400 })
@@ -817,7 +817,6 @@ describe('a page with a station', () => {
     await settle(300)
     expect(role(b)).toBe('remote')
     expect(b.now.station.snapshot).toMatchObject({ follows: false, engine: true })
-    expect(b.now.station.note).toEqual(followerNote('waiting', MAIN))
     expect(b.now.status).toBe('live')
     // A stroke painted meanwhile is this station's own, and is saved as one.
     act(() => paint(b.now.arrangement, 'late', 6))

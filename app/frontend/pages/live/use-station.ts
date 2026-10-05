@@ -28,6 +28,7 @@ import type { AgentHost } from '@/agent/host'
 import { LIVE_MIX_REF } from '@/audio/render-stamp'
 import type { SoundLook } from '@/audio/sound-look'
 import { describeStation, stationSurroundings } from '@/station/names'
+import { otherMain } from '@/station/roster'
 import {
   Station,
   cableLine,
@@ -41,7 +42,7 @@ import {
 import { readStationPage, readStoredChoice } from '@/station/station-storage'
 import type { Arrangement } from './arrangement'
 import type { DesktopAccount } from './session-account'
-import { SIGNED_OUT_NOTE, followerNote, type StationNote } from './station-words'
+import { SIGNED_OUT_NOTE, type StationNote } from './station-words'
 import type { ArrangementStation } from './use-arrangement'
 import { usePackSamples } from './use-pack-sounds'
 import type { SessionsForStation, SessionsStation } from './use-saved-sessions'
@@ -171,11 +172,7 @@ export interface PageStation {
   /** The station; null where the page has none, and until its line has been asked for. */
   station: Station | null
   snapshot: StationSnapshot | null
-  /**
-   * What the top bar says of entering and leaving: the main station's piece
-   * is being taken, or the station was signed out and left control mode.
-   * Null otherwise.
-   */
+  /** What the top bar says of a station that was signed out and left control mode. Null otherwise. */
   note: StationNote | null
   /**
    * Runs a sign-out with the station closed first, so a remote has left
@@ -222,7 +219,7 @@ export function useStation(switches: StationSwitches, options: UseStationOptions
     const show = () => {
       if (!station) return
       const snapshot = station.snapshot
-      set.main.set(snapshot.main && !snapshot.main.self ? snapshot.main.name : null)
+      set.main.set(otherMain(snapshot)?.name ?? null)
       set.follows.set(snapshot.follows)
       // Off, the engine is gone before this returns: the piece that comes next is not one it may touch.
       if (!snapshot.engine && set.engine.get()) flushSync(() => set.engine.set(false))
@@ -332,13 +329,7 @@ export function useStation(switches: StationSwitches, options: UseStationOptions
     }
   }, [])
 
-  const main = snapshot?.main && !snapshot.main.self ? snapshot.main.name : null
-  const note =
-    snapshot && snapshot.role === 'remote' && !snapshot.follows
-      ? followerNote('waiting', main)
-      : signedOut || snapshot?.role === 'signed-out'
-        ? SIGNED_OUT_NOTE
-        : null
+  const note = signedOut || snapshot?.role === 'signed-out' ? SIGNED_OUT_NOTE : null
 
   return { station, snapshot, note, signOut }
 }

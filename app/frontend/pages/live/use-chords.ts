@@ -17,7 +17,7 @@ import {
 import type { ScaleLock } from '@/audio/play-tools'
 import type { ChordsPart } from '@/station/status'
 import type { ChordTools } from './chords-panel'
-import { createValueStore, useValue, type ReadableValue } from './value-store'
+import { NO_VALUE, useValue, type ReadableValue } from './value-store'
 
 export interface UseChordsOptions {
   /** The chord loop and its key, as the arrangement holds them. */
@@ -54,8 +54,6 @@ export interface ChordsMain {
   send: (change: { playing?: boolean; hold?: number | null }) => boolean
 }
 
-/** What a station that plays reads in place of a main station's chords. */
-const NO_MAIN = createValueStore<ChordsPart | null>(null)
 /** Before the main station has said anything of its chords. */
 const SILENT: ChordsPart = { playing: false, step: -1, hold: null }
 
@@ -99,7 +97,7 @@ export function useChords(options: UseChordsOptions): Chords {
   const [picked, setPicked] = useState<number | null>(null)
   // On a remote the player is the main station's: Play, the chord that sounds and Hold are shown as it says them.
   const main = options.main ?? null
-  const mainPart = useValue(main?.part ?? NO_MAIN)
+  const mainPart = useValue(main?.part ?? NO_VALUE)
   const said = main ? (mainPart ?? SILENT) : null
   const hold = said ? said.hold : ownHold
   const drifting = setup.drift === true

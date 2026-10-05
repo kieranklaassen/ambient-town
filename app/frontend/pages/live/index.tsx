@@ -90,7 +90,6 @@ import AgentWindow from './agent-window'
 import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId } from '@/audio/takes'
-import type { AudioPart } from '@/station/status'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
 import {
   exportDoneNote,
@@ -299,7 +298,7 @@ import { useSavedSessions } from './use-saved-sessions'
 import { desktopLine, pageLine, useStation, useStationSwitches, type LineOpener } from './use-station'
 import { useStationAgent } from './use-station-agent'
 import { SwitchedOffContext, useStationNotes, useSwitchedOff } from './use-station-notes'
-import { createValueStore, useValue } from './value-store'
+import { useValue } from './value-store'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
@@ -347,9 +346,6 @@ const AUDIO_STATUS_INFO: Record<Exclude<AudioStatus, 'remote'>, string> = {
   live: 'The square before the name is lit: the audio engine runs and the page can sound.',
   failed: 'The audio engine did not start, so nothing can sound. The reason is further along this bar, with Retry to start it again.',
 }
-
-/** The main station's audio as a remote has it before the main station has said it. */
-const NO_MAIN_AUDIO = createValueStore<AudioPart | null>(null)
 
 /** How many brush colours the kit's themes carry; a seventh sample starts over at the first. */
 const BRUSH_COLOURS = 6
@@ -1891,15 +1887,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // What the page shows of its station: the note that holds, the cell, and what is switched off on a remote.
   const stationNotes = useStationNotes({ station: pageStation, passing: stationSay })
-  // The main station this one is with, by name, while it is another's remote; and how that station's audio stands.
-  const mainStation = pageStation.snapshot?.main
-  const mainStationName = mainStation && !mainStation.self ? mainStation.name : null
-  const mainStationAudio = useValue(pageStation.snapshot?.remote?.status.audio ?? NO_MAIN_AUDIO)
   /** What the status square says: of this page's engine, or on a station with none, where what is pressed is heard. */
   const audioDot =
     audioStatus === 'remote'
       ? // A browser remembered as a remote has no audio while it still looks for a main station.
-        remoteDot(mainStationName, mainStationAudio?.status ?? null, (pageStation.snapshot?.role ?? 'looking') === 'looking')
+        remoteDot(stationNotes.main, stationNotes.audio?.status ?? null, (pageStation.snapshot?.role ?? 'looking') === 'looking')
       : { label: AUDIO_STATUS_TITLES[audioStatus], info: AUDIO_STATUS_INFO[audioStatus] }
 
   // Keep: what the keys just played, cut out of a buffer that is always

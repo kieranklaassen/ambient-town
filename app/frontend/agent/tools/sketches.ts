@@ -17,7 +17,6 @@ import {
   sketchStroke,
   type Sketch,
 } from '@/pages/live/sketches'
-import { variantToLay } from '@/pages/live/stroke-variants'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
   LOOP_LENGTH_SEC,
@@ -30,7 +29,7 @@ import {
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, agentName, boolean, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
-import { NOTHING_SOUNDS, SOUND_ID, isHeard, paintSound, remoteOf, stillThere, withinLoop } from './shared'
+import { NOTHING_SOUNDS, SOUND_ID, isHeard, paintSound, stillThere, variantToLayHere, withinLoop } from './shared'
 import { describeIn, freeRow, laidAndOffered, rowLimit, sourceDuration, variantsRendered } from './strokes'
 
 const SKETCH_ID = string('A sketch id from list_sketches or sketch_sound.')
@@ -91,10 +90,8 @@ export async function fillSketchWith(host: AgentHost, sketchId: string, soundId:
   const durationSec = await sourceDuration(host, sound)
   // A stroke of a factory sound plays a variant of it, as one painted does (stroke-variants.ts). Its audio is
   // waited for, as the sound's was: in focus mode the hand's next one was made ready ahead. On a remote it is the
-  // sound as it is listed: which variant comes next is the main station's to say.
-  const variant = remoteOf(host)
-    ? undefined
-    : variantToLay(laidAndOffered(host), sound.id, host.arrangement.snapshot.seed, host.state().vary)
+  // sound as it is listed.
+  const variant = variantToLayHere(host, () => laidAndOffered(host), sound.id, host.arrangement.snapshot.seed, host.state().vary)
   await variantsRendered(host, [{ variant, url: sound.url }])
   // Called off while the sound was measured (Stop on the sketch's question): nothing is put on the field.
   if (stopped?.()) return null

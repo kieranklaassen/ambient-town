@@ -21,10 +21,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { SoundEntry } from '@/agent/host'
+import type { RoutedTool } from '@/agent/station-routes'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import type { SoundLook } from '@/audio/sound-look'
 import { PRESS_LIFE_MS } from '@/station/commands'
-import type { RosterStation } from '@/station/roster'
+import { otherMain, type RosterStation } from '@/station/roster'
 import type { Station, StationRemote, StationSnapshot } from '@/station/station'
 
 import type { Arrangement } from './arrangement'
@@ -112,7 +113,7 @@ export interface RemotePresses {
    */
   here: () => () => void
   /** Sends a press to the main station as the call of a tool. False where this station plays: the caller does it here. */
-  send: (tool: string, args: Record<string, unknown>, options?: PressOptions) => boolean
+  send: (tool: RoutedTool, args: Record<string, unknown>, options?: PressOptions) => boolean
   /** A key goes down, for the note router's sink. `gain` null is the instrument's own key level. False where this station plays. */
   noteOn: (note: number, gain: number | null) => boolean
   /** The key comes up. True for a key that went to the main station, whatever this station is by now. */
@@ -132,12 +133,8 @@ export interface RemotePresses {
   takeBack: (before: readonly number[], options?: TakeBackOptions) => Promise<boolean> | null
 }
 
-function mainNameOf(snapshot: StationSnapshot | null): string | null {
-  return snapshot?.main && !snapshot.main.self ? snapshot.main.name : null
-}
-
 interface Press {
-  tool: string
+  tool: RoutedTool
   args: Record<string, unknown>
   options: PressOptions
 }
@@ -166,7 +163,7 @@ class Presses {
     }
   }
 
-  readonly send = (tool: string, args: Record<string, unknown>, options: PressOptions = {}): boolean => {
+  readonly send = (tool: RoutedTool, args: Record<string, unknown>, options: PressOptions = {}): boolean => {
     if (!this.remotely()) return false
     const { latest } = options
     if (latest === undefined) {
@@ -223,7 +220,7 @@ class Presses {
     const why = this.standing(snapshot)
     return remote.commands.retract(sent).then((outcome) => {
       if (outcome.ok) return gone ? this.arrived(gone) : true
-      if (tell) this.say(why ?? takeBackRefusedLine(mainNameOf(snapshot)))
+      if (tell) this.say(why ?? takeBackRefusedLine(otherMain(snapshot)?.name ?? null))
       return false
     })
   }
@@ -234,7 +231,7 @@ class Presses {
 
   /** Why nothing sent now can arrive, as a line: the main station is gone, or this station's line is down. Null when it can. */
   private standing(snapshot: StationSnapshot): string | null {
-    const name = mainNameOf(snapshot)
+    const name = otherMain(snapshot)?.name ?? null
     if (snapshot.role !== 'remote' || !snapshot.main) return mainGoneNote(name).text
     return snapshot.line === 'on' ? null : lineDownPressLine(name)
   }
@@ -245,10 +242,10 @@ class Presses {
    * refused in is written for an agent and names the tool. Resolves whether
    * the main station did it.
    */
-  private fire(tool: string, args: Record<string, unknown>, options: PressOptions): Promise<boolean> {
+  private fire(tool: RoutedTool, args: Record<string, unknown>, options: PressOptions): Promise<boolean> {
     const snapshot = this.station?.snapshot ?? null
     const remote = snapshot?.remote ?? null
-    const name = mainNameOf(snapshot)
+    const name = otherMain(snapshot)?.name ?? null
     if (!snapshot || !remote) {
       // The field holds the main station's piece and there is nothing to send with: the station is on its way in, or out.
       if (!options.letGo) this.say(pressRefusedLine(name))
@@ -323,7 +320,7 @@ export function useRemotePresses(options: RemotePressesOptions): RemotePresses {
   )
 
   const remote = shown?.follows ? shown.remote : null
-  const other = shown?.main && !shown.main.self ? shown.main : null
+  const other = otherMain(shown)
   // The same object for as long as the main station says the same of itself: the lists made from it are not made again.
   const packs = other ? other.packs.join('\n') : null
   const library = other?.library ?? false
@@ -547,15 +544,10 @@ export function useRemoteHand(own: Hand, sounds: RemoteSounds | null): Hand {
     const dealtFrom = sounds.hand
     const first = dealtAgain(own.snapshot, slotsToDealAgain(own.snapshot.ids, sounds.offer, 'own'), dealtFrom)
     // A place to keep it that is no storage: read once as the hand is made, and written for nobody.
-    let kept: string | null = JSON.stringify(first)
     const hand = new Hand({
-      getItem: (key) => (key === HAND_STORAGE_KEY ? kept : null),
-      setItem: (key, value) => {
-        if (key === HAND_STORAGE_KEY) kept = value
-      },
-      removeItem: (key) => {
-        if (key === HAND_STORAGE_KEY) kept = null
-      },
+      getItem: (key) => (key === HAND_STORAGE_KEY ? JSON.stringify(first) : null),
+      setItem() {},
+      removeItem() {},
     })
     hand.setSounds(dealtFrom)
     held.current = hand

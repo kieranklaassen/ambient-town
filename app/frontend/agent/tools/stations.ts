@@ -7,6 +7,8 @@
 // What every other tool does on a remote is not here: `station-routes.ts`
 // says where each one runs, and `run.ts` sends it there.
 
+import { inControlMode, otherMain } from '@/station/roster'
+
 import type { AgentHost, AgentStation } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, object, type AgentTool } from '../tool'
 import { describeStation } from './session'
@@ -99,7 +101,7 @@ export const stationTools: AgentTool[] = [
           note: 'This station plays here, on its own piece. Coming out of control mode its audio starts again by itself: get_state says when it is live.',
         }
       }
-      if (role === 'remote' || role === 'waiting') {
+      if (inControlMode(role)) {
         return { ...(await describeStations(host)), note: 'This station is in control mode already.' }
       }
       const remotes = stations.filter((each) => each.remote && each.here).map((each) => each.name)
@@ -112,9 +114,9 @@ export const stationTools: AgentTool[] = [
       const chosen = station.choose('control')
       if (!chosen.ok) {
         if (chosen.why === 'no-main') fail(NO_OTHER_PLAYS)
-        const other = station.snapshot().main
+        const other = otherMain(station.snapshot())
         fail(
-          `The station that plays${other && !other.self ? `, ${other.name},` : ''} runs another build of Ambient Town than this one, and the two do not work together until the older is reloaded or updated. Nothing was changed.`,
+          `The station that plays${other ? `, ${other.name},` : ''} runs another build of Ambient Town than this one, and the two do not work together until the older is reloaded or updated. Nothing was changed.`,
         )
       }
       const inside = await entered(station)

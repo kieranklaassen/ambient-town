@@ -15,6 +15,8 @@
 
 import { normaliseScore, type Clip, type Score } from '@kieranklaassen/live-mix'
 
+import { withoutPluginStates } from '@/pages/live/arrangement-storage'
+
 /** By the code units of the two texts, whatever the language of the device. */
 function byCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
@@ -28,18 +30,6 @@ function inOrder(clips: readonly Clip[]): Clip[] {
 /** A device as a score declares it: the one thing with a `deviceId`. */
 function isDevice(value: Record<string, unknown>): boolean {
   return typeof value.deviceId === 'string'
-}
-
-/** The value without what its hosted plug-ins hold besides their knobs. */
-function withoutPluginStates(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutPluginStates)
-  if (typeof value !== 'object' || value === null) return value
-  const device = isDevice(value as Record<string, unknown>)
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([key]) => !(device && key === 'state'))
-      .map(([key, inner]) => [key, withoutPluginStates(inner)]),
-  )
 }
 
 /**

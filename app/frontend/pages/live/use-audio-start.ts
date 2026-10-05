@@ -30,7 +30,7 @@ export const WAKE_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'ke
  * How long the next start waits for the context of the engine that was switched off to close. It closes in
  * well under a tenth of a second; one that never says so must not keep the sound from coming back.
  */
-export const CLOSE_WAIT_MS = 2000
+const CLOSE_WAIT_MS = 2000
 
 /** Closes an engine and its context; resolves when that is done, or after `CLOSE_WAIT_MS`, and never rejects. */
 function closed(engine: LiveEngine): Promise<void> {

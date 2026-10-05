@@ -18,13 +18,12 @@
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { Routed } from '@/agent/station-routes'
-import type { ChooseResult, RosterStation, StationRole } from '@/station/roster'
+import { inControlMode, otherMain, type ChooseResult, type RosterStation, type StationRole } from '@/station/roster'
 import type { StationSnapshot } from '@/station/station'
 import type { StationChoice } from '@/station/station-storage'
 import type { AudioPart, SessionPart } from '@/station/status'
 import type { SketchBlank } from './sketch-stroke'
 import {
-  NO_MAIN_NOTE,
   PASSING_NOTE,
   PLAYING_LINE_DOWN_NOTE,
   SIGNED_OUT_NOTE,
@@ -32,10 +31,10 @@ import {
   editRefusedLine,
   followerNote,
   mainAudioNote,
-  mainGoneNote,
   movedLine,
   olderBuildNote,
   remoteLineDownNote,
+  roleNote,
   switchedOffLine,
   switchedOffNote,
   type OlderBuild,
@@ -44,7 +43,7 @@ import {
 } from './station-words'
 import type { PassingLine } from './use-passing-line'
 import type { PageStation } from './use-station'
-import { createValueStore, useValue } from './value-store'
+import { NO_VALUE, useValue } from './value-store'
 
 /**
  * How long this station's line is down before a note says so. The line opens
@@ -103,9 +102,6 @@ export function useSwitchedOff(what: SwitchedOff): StationNote | null {
 
 // The notes ---------------------------------------------------------------------------
 
-const NO_AUDIO = createValueStore<AudioPart | null>(null)
-const NO_SESSION = createValueStore<SessionPart | null>(null)
-
 /** The note that holds: a line that passes, or one that stays while its condition does. */
 export type ShownNote = StationNote & { passing: boolean }
 
@@ -121,6 +117,8 @@ export interface StationNotes {
   role: StationRole | null
   /** The main station's name, where that is another station than this one. */
   main: string | null
+  /** On a remote: the main station's audio as its status says it. Null until it has said, and on a station that plays. */
+  audio: AudioPart | null
   /** Whether the station cell, and in focus mode the mark on the field's corner, is there: more than one station is open, or this one does not play. */
   cell: boolean
   /** For `SwitchedOffContext`: set on a remote, null on a station that plays. */
@@ -157,8 +155,7 @@ export interface StationNotes {
 
 /** The station Control mode would make this one a remote of: the main station where that is another, or else another one that plays. */
 export function controlTarget(snapshot: Pick<StationSnapshot, 'main' | 'stations'>): RosterStation | null {
-  if (snapshot.main && !snapshot.main.self) return snapshot.main
-  return snapshot.stations.find((station) => !station.self && station.plays) ?? null
+  return otherMain(snapshot) ?? snapshot.stations.find((station) => !station.self && station.plays) ?? null
 }
 
 /** The two that do not pair, where the roster lists the other: this station and the one it would control. */
@@ -177,12 +174,12 @@ export function useStationNotes({ station: page, passing }: StationNotesOptions)
   const { station, snapshot } = page
   const { say } = passing
   const role = snapshot?.role ?? null
-  const main = snapshot?.main && !snapshot.main.self ? snapshot.main.name : null
+  const main = otherMain(snapshot)?.name ?? null
   const follows = snapshot?.follows === true
-  const inControl = role === 'remote' || role === 'waiting'
+  const inControl = role !== null && inControlMode(role)
 
-  const audio = useValue(snapshot?.remote?.status.audio ?? NO_AUDIO)
-  const session = useValue(snapshot?.remote?.status.session ?? NO_SESSION)
+  const audio = useValue(snapshot?.remote?.status.audio ?? NO_VALUE)
+  const session = useValue(snapshot?.remote?.status.session ?? NO_VALUE)
 
   // `none` is a server that keeps no line and `refused` a station that was signed out: neither is a line that dropped.
   const lineDown = useLasted(snapshot?.line === 'connecting' || snapshot?.line === 'off', LINE_DOWN_WAIT_MS)
@@ -204,10 +201,12 @@ export function useStationNotes({ station: page, passing }: StationNotesOptions)
     if (!snapshot) return page.note
     if (role === 'signed-out') return SIGNED_OUT_NOTE
     if (lineDown) return inControl ? remoteLineDownNote(main) : PLAYING_LINE_DOWN_NOTE
-    const other = snapshot.main && !snapshot.main.self ? snapshot.main : null
+    const other = otherMain(snapshot)
     if (other && !other.pairs && other.older) return olderBuildNote({ older: other.older, self: snapshot.self, other })
-    if (role === 'waiting') return mainGone ? mainGoneNote(main) : null
-    if (role === 'alone-unclaimed') return NO_MAIN_NOTE
+    // A main station that has only just gone is not said yet: see `MAIN_GONE_WAIT_MS`.
+    if (role === 'waiting' && !mainGone) return null
+    const ofRole = role ? roleNote(role, main) : null
+    if (ofRole) return ofRole
     if (role === 'remote') {
       if (!follows) return followerNote('waiting', main)
       const state = snapshot.piece?.state
@@ -269,6 +268,7 @@ export function useStationNotes({ station: page, passing }: StationNotesOptions)
     // A blip is not shown: neither as the note nor as the cell's word.
     role: role === 'waiting' && !mainGone ? 'remote' : role,
     main,
+    audio,
     cell: snapshot !== null && (snapshot.stations.length > 1 || inControl || role === 'alone-unclaimed'),
     off,
     session: sessionCell,

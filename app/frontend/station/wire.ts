@@ -28,9 +28,10 @@ import type { Line, Stamped } from './cable'
 export const WIRE_GAP_MS = 400
 
 /**
- * Every kind of message, in the order the plan lists them. What two builds
- * can say to each other is part of what `compat.ts` fingerprints: a kind
- * added, renamed or taken away here is a reason to raise that number.
+ * Every kind of message: the roster's, then the piece's, the commands', the
+ * status and the looks. What two builds can say to each other is part of
+ * what `compat.ts` fingerprints: a kind added, renamed or taken away here is
+ * a reason to raise that number.
  */
 export const MESSAGE_KINDS = [
   'hello',
@@ -53,8 +54,6 @@ export const MESSAGE_KINDS = [
   'status',
   'look',
 ] as const
-
-export type MessageKind = (typeof MESSAGE_KINDS)[number]
 
 /** The kinds a wire numbers and delivers in order. */
 export const ORDERED_KINDS = ['snap', 'entry', 'op', 'call', 'held', 'retract', 'status'] as const
@@ -83,6 +82,9 @@ export interface Packed {
   as: 'gzip' | 'json'
   data: string
 }
+
+/** Who did something on a remote: the person at it, or an agent there. */
+export type PressedBy = 'person' | 'agent'
 
 /** What a station says of itself, in `hello` and in the `here` that answers one. */
 export interface StationFacts {
@@ -237,8 +239,16 @@ export interface Op extends Numbered {
    */
   beats: { set: Record<string, unknown>; removed: string[] } | null
   /** Whether a person or an agent made it, as in `call`. */
-  by: 'person' | 'agent'
+  by: PressedBy
 }
+
+/**
+ * Why the main station says `no`. `settled` ends the answer to a `need` and
+ * refuses nothing. `epoch`: the edit was made on another piece. `shape`: it is
+ * no operation. `gone`: nothing of it was left to apply. `fit`: the piece
+ * could not take it.
+ */
+export type NoWhy = 'settled' | 'epoch' | 'shape' | 'gone' | 'fit'
 
 /**
  * The main station to one remote: an operation it did not apply. It deals
@@ -256,7 +266,8 @@ export interface No {
   /** The epoch and the sequence the piece was at when this was said. */
   epoch: string
   seq: number
-  why: string
+  /** One of `NoWhy` from this build. Another build may say another word: whoever reads it takes it as any text. */
+  why: NoWhy | (string & {})
 }
 
 /** Something pressed on a remote, for the main station to do. */
@@ -272,7 +283,7 @@ export interface Call extends Numbered {
    * old the press is, and does not judge it.
    */
   pressedAt: number | null
-  by: 'person' | 'agent'
+  by: PressedBy
 }
 
 /** The main station to one remote: it has taken the call, or heard the `held`, with this id. */
@@ -398,15 +409,16 @@ export interface WireOptions {
 const KINDS: ReadonlySet<string> = new Set(MESSAGE_KINDS)
 const ORDERED: ReadonlySet<string> = new Set(ORDERED_KINDS)
 
-/** `btoa` takes text with one character per byte. */
-function toBase64(bytes: Uint8Array): string {
+/** Bytes as base64. `btoa` takes text with one character per byte. */
+export function toBase64(bytes: Uint8Array): string {
   let binary = ''
-  // In pieces: a whole piece is more arguments than one call takes.
+  // In pieces: a whole piece, or a long waveform, is more arguments than one call takes.
   for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
   return btoa(binary)
 }
 
-function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+/** The bytes `toBase64` was given. Throws for what is not base64. */
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   const binary = atob(text)
   const bytes = new Uint8Array(binary.length)
   for (let at = 0; at < binary.length; at += 1) bytes[at] = binary.charCodeAt(at)

@@ -13,18 +13,15 @@
 import { parseScore, type StorageLike } from '@kieranklaassen/live-mix'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
-import type { LiveEngine } from '@/audio/live-engine'
 import { agentStation, settleOnRemote, stateOnRemote, stationState } from '@/pages/live/use-station-agent'
 import { createValueStore } from '@/pages/live/value-store'
 import type { SoundLook } from '@/audio/sound-look'
+import { STARTED } from '@/station/page-testing'
 import { Station } from '@/station/station'
 import { STATION_CHOICE_KEY, STATION_PAGE_KEY, type StationChoice } from '@/station/station-storage'
 import { createTestLine, type TestLine } from '@/station/testing'
 
 import { createTestHost, memoryStorage, type TestHost } from './testing'
-
-/** Enough of an engine for the tools that only ask that audio has started; the test host keeps the playhead. */
-const STARTED = { context: { sampleRate: 48_000 } } as unknown as LiveEngine
 
 /** The account every test station is signed in to. */
 export const TEST_ACCOUNT = 'person@example.com'

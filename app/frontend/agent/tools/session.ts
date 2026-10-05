@@ -17,12 +17,14 @@ import type { SessionFile } from '@/pages/live/use-saved-sessions'
 import { SCHEMES } from '@/pages/live/scheme-switch'
 import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 import { STRIP_VIEWS, type StripView } from '@/pages/live/workstation-layout'
+import { inControlMode } from '@/station/roster'
 
 import { agentGuide } from '../guide'
 import { describeMarkers } from './markers'
 import { describePerformBriefly } from './perform'
 import type { KeySource, ModelFrom } from '../desktop'
 import type { AgentHost, AgentStationState } from '../host'
+import { mainStationNamed } from '../station-routes'
 import {
   NO_ARGUMENTS,
   boolean,
@@ -45,7 +47,6 @@ import {
   findPatch,
   findSound,
   listDevices,
-  mainStationNamed,
   remoteOf,
   requireAccount,
   type Remote,
@@ -266,7 +267,7 @@ function absoluteUrl(url: string): string {
 export function describeStation(station: AgentStationState) {
   return {
     // What set_station sets: control mode, or playing here.
-    mode: station.role === 'remote' || station.role === 'waiting' ? 'control' : 'alone',
+    mode: inControlMode(station.role) ? 'control' : 'alone',
     role: station.role,
     name: station.name,
     mainStation: station.main,

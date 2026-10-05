@@ -17,13 +17,14 @@ import { validateSchema } from '@kieranklaassen/live-mix'
 
 import { loadPacks } from '@/audio/factory-packs'
 import { loadSoundPacks, soundPacksArrived } from '@/audio/factory-sounds'
+import type { PressedBy } from '@/station/wire'
 
 import type { AgentHost } from './host'
-import { refusalSentence, toolRoute } from './station-routes'
+import { mainStationNamed, refusalSentence, toolRoute } from './station-routes'
 import { ToolError, type AgentTool, type ToolCaller, type ToolContext, type ToolOutcome } from './tool'
 import { AGENT_TOOLS, agentTool } from './tools'
 import { searchTools } from './tools/finding'
-import { AUDIO_OFF, FOR_ANOTHER_STATION, mainStationNamed, remoteOf, type Remote } from './tools/shared'
+import { AUDIO_OFF, FOR_ANOTHER_STATION, remoteOf, type Remote } from './tools/shared'
 
 export type { ToolCaller } from './tool'
 
@@ -309,7 +310,7 @@ export interface StationCaller {
   /** The station's name, as the stations list it ("iPhone"). */
   name: string
   /** Whether a person pressed something there or an agent there asked for it. */
-  by: 'person' | 'agent'
+  by: PressedBy
 }
 
 /** What a call from a station came to here, and the undo steps it left in the arrangement's history. */

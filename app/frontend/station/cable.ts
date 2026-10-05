@@ -15,6 +15,8 @@
 // socket was down is gone, and the stations make up for it themselves
 // (`wire.ts` and what is built on it).
 
+import { newStationId } from './station-storage'
+
 /** The subprotocols Action Cable answers to. */
 export const CABLE_PROTOCOLS = ['actioncable-v1-json', 'actioncable-unsupported']
 
@@ -34,7 +36,7 @@ export const CABLE_CONFIRM_MS = 5000
  */
 export const CABLE_REOPEN_MS = 500
 
-export const CABLE_REOPEN_MAX_MS = 8000
+const CABLE_REOPEN_MAX_MS = 8000
 
 /**
  * `connecting` is open and not yet confirmed, also between two sockets. `none`
@@ -86,13 +88,8 @@ export interface CableOptions {
   openSocket?: (url: string) => CableSocket
 }
 
-/** An id for one socket, in the letters the channel takes. */
-function newSockId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
-}
-
-function record(value: unknown): Record<string, unknown> | null {
+/** What is an object and no list, as a record; null for anything else. */
+export function record(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null
 }
 
@@ -187,7 +184,8 @@ export class StationCable implements Line {
   }
 
   private connect(): void {
-    const sock = newSockId()
+    // An id for this one socket, in the letters the channel takes.
+    const sock = newStationId()
     const identifier = JSON.stringify({ channel: STATION_CHANNEL, station: this.station, sock })
     let socket: CableSocket
     try {

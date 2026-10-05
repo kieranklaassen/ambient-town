@@ -196,8 +196,8 @@ export interface StationRowWords {
   says: string
   /** Its build, where that is another than this station's: "build 1a2b3c4". */
   build: string | null
-  /** Where the two do not pair: which of them is older, and what to do about it. */
-  older: string | null
+  /** Where the two do not pair: which of them is older, and what to do about it, with the info view's text for it. */
+  older: StationNote | null
 }
 
 const SELF_DOES: Readonly<Record<StationRole, string>> = {
@@ -211,25 +211,27 @@ const SELF_DOES: Readonly<Record<StationRole, string>> = {
   'signed-out': 'signed out',
 }
 
+/** What a station does, in the words of its row: this station by its role, another by whether it plays and is the main station. */
+function doesOf(station: ListedStation, roster: Pick<RosterSnapshot, 'role' | 'main'>): string {
+  if (station.self) return SELF_DOES[roster.role]
+  if (!station.plays) return 'control mode'
+  if (station.id === roster.main?.id) return 'main station'
+  return 'plays'
+}
+
 /**
  * The words of one station's row. `roster` is the snapshot the row is drawn
  * from: this station's role and facts, and the main station as it has it.
  */
 export function stationRow(station: ListedStation, roster: Pick<RosterSnapshot, 'role' | 'self' | 'main'>): StationRowWords {
-  const does = station.self
-    ? SELF_DOES[roster.role]
-    : !station.plays
-      ? 'control mode'
-      : station.id === roster.main?.id
-        ? 'main station'
-        : 'plays'
+  const does = doesOf(station, roster)
   const mark = station.self ? 'this one' : station.here ? null : 'gone'
   const other = !station.self
   return {
     name: nameOf(station.name) ?? 'A station',
     says: mark ? `${does}, ${mark}` : does,
     build: other && station.build && station.build !== roster.self.build ? `build ${station.build}` : null,
-    older: other && !station.pairs && station.older ? olderBuildNote({ older: station.older, self: roster.self, other: station }).text : null,
+    older: other && !station.pairs && station.older ? olderBuildNote({ older: station.older, self: roster.self, other: station }) : null,
   }
 }
 
@@ -509,6 +511,18 @@ export function emptyRemoteLibrary(main: string | null): StationNote {
     heading: 'Empty list',
     info: `The library is the account's, and it has no samples. None is uploaded from a remote: that is done on ${mainInFull(main)}. ${WAY_BACK} brings this station's own upload row back.`,
   }
+}
+
+/**
+ * What an empty tab of the sound browser says on a remote, where it says
+ * anything of its own: the piece's tabs, and the Library, which says the
+ * main station cannot play it where that is so.
+ */
+export function emptyRemoteList(tab: BrowserTab, remote: { main: string | null; library: boolean }): StationNote | null {
+  if (tab === 'made' || tab === 'local' || tab === 'takes') return emptyRemoteTab(tab, remote.main)
+  if (tab !== 'library') return null
+  if (remote.library) return emptyRemoteLibrary(remote.main)
+  return { text: soundRefusedLine('library', remote.main), heading: 'Empty list', info: switchedOffInfo('sounds', remote.main) }
 }
 
 // The audio of the main station -------------------------------------------------------

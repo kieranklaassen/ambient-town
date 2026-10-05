@@ -40,10 +40,10 @@
 
 import type { SoundKind, WaveformPeaks } from '@kieranklaassen/live-mix'
 
-import { sampleSourceId } from '@/audio/arrangement-score'
+import { sampleIdOf, sampleSourceId } from '@/audio/arrangement-score'
 import type { SoundLook } from '@/audio/sound-look'
 import { createValueStore, type ReadableValue } from '@/pages/live/value-store'
-import type { Arrival, Look, Wire } from './wire'
+import { fromBase64, toBase64, type Arrival, type Look, type Wire } from './wire'
 
 // A waveform on the line ---------------------------------------------------------
 
@@ -52,21 +52,6 @@ import type { Arrival, Look, Wire } from './wire'
  * Silence is a step itself, and so is full scale each way.
  */
 const BUCKET_STEPS = 127
-
-/** `btoa` takes text with one character per byte. */
-function toBase64(bytes: Uint8Array): string {
-  let binary = ''
-  // In pieces: a long waveform is more arguments than one call takes.
-  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
-  return btoa(binary)
-}
-
-function fromBase64(text: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(text)
-  const bytes = new Uint8Array(binary.length)
-  for (let at = 0; at < binary.length; at += 1) bytes[at] = binary.charCodeAt(at)
-  return bytes
-}
 
 /** The step nearest a sample. One past full scale is drawn at full scale. */
 function stepOf(value: number): number {
@@ -338,8 +323,8 @@ export class RemoteLooks {
   private read({ from, body }: Arrival): void {
     if (this.closed || body.kind !== 'look' || from !== this.options.main()) return
     const { epoch, id, seconds } = body
-    const sampleId = Number(id)
-    if (typeof epoch !== 'string' || typeof id !== 'string' || !Number.isSafeInteger(sampleId) || sampleSourceId(sampleId) !== id) return
+    const sampleId = typeof id === 'string' ? sampleIdOf(id) : null
+    if (typeof epoch !== 'string' || sampleId === null) return
     if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return
     const soundKind = typeof body.soundKind === 'string' ? body.soundKind : ''
     const buckets = typeof body.buckets === 'string' ? body.buckets : ''

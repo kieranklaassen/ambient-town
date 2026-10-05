@@ -64,13 +64,13 @@ export const CLAIM_KEPT_MS = 30_000
 export const BEAT_MS = 4000
 
 /** How many beats in a row may go unanswered before the main station is taken as gone. */
-export const BEATS_UNANSWERED = 3
+const BEATS_UNANSWERED = 3
 
 /** How long a remote may be silent before its main station drops it. */
 export const REMOTE_SILENT_MS = 15_000
 
 /** How many round trips the clock offset is taken from. */
-export const CLOCK_SAMPLES = 8
+const CLOCK_SAMPLES = 8
 
 /**
  * What a station is. `main` and `alone` play and hold a claim, and which of
@@ -81,6 +81,11 @@ export const CLOCK_SAMPLES = 8
  * turned away. `looking` is before the first decision.
  */
 export type StationRole = 'looking' | 'main' | 'offered' | 'remote' | 'waiting' | 'alone' | 'alone-unclaimed' | 'signed-out'
+
+/** Whether a station of this role is in control mode: a remote, with its main station there or gone. */
+export function inControlMode(role: StationRole): boolean {
+  return role === 'remote' || role === 'waiting'
+}
 
 /** What a page says of itself that the roster cannot know: the rest of `hello`. */
 export interface StationAbout {
@@ -134,6 +139,11 @@ export interface RosterSnapshot {
   line: LineStatus
   /** The answer in force on this page: its own, or else the one the browser remembers. */
   choice: StationChoice | null
+}
+
+/** The main station where that is another station than this one; null where this station is it, and where there is none. */
+export function otherMain(snapshot: Pick<RosterSnapshot, 'main'> | null | undefined): RosterStation | null {
+  return snapshot?.main && !snapshot.main.self ? snapshot.main : null
 }
 
 /** How `choose` came out. `no-main`: no other station plays. `older-build`: the one that does carries another compatibility number. */
@@ -412,7 +422,7 @@ export class Roster {
    */
   choose(choice: StationChoice, how: { remember?: boolean } = {}): ChooseResult {
     const remember = how.remember === true
-    const mine = this.mode === 'remote' && this.attachedTo !== null ? (this.known.get(this.attachedTo) ?? null) : null
+    const mine = this.attached()
     if (choice === 'control') {
       if (this.mode === 'remote') {
         this.keep(choice, remember && !this.beside(mine))
@@ -464,6 +474,31 @@ export class Roster {
   mainNow(): number | null {
     const offset = this.clockOffset()
     return offset === null ? null : this.now() + offset
+  }
+
+  /** The answer in force on this page: its own, or else the one the browser remembers. */
+  private get choice(): StationChoice | null {
+    return this.page.choice ?? this.remembered
+  }
+
+  /** The time of the claim this station holds; null while it holds none, and while the server's stamp has not come back. */
+  private get claimedAt(): number | null {
+    return typeof this.claim === 'number' ? this.claim : null
+  }
+
+  /** The wire while the line is on; null while there is nothing to say anything on. */
+  private get onLine(): Wire | null {
+    return this.lineStatus === 'on' ? this.live : null
+  }
+
+  /** The station this remote is attached to, as it is known here; null on a station that is no remote, and for one that waits for any. */
+  private attached(): Known | null {
+    return this.mode === 'remote' && this.attachedTo !== null ? (this.known.get(this.attachedTo) ?? null) : null
+  }
+
+  /** Whether a station holds a claim, stamped or not yet. */
+  private plays(other: Known): boolean {
+    return other.claimedAt !== null || other.claimPending
   }
 
   /** Whether a station is another page of this browser: an answer about it holds for this page only. */
@@ -549,10 +584,11 @@ export class Roster {
 
   /** Says `hello` to all, and waits for who answers. */
   private announce(): void {
-    if (!this.live || this.lineStatus !== 'on') return
+    const wire = this.onLine
+    if (!wire) return
     this.rev += 1
     if (this.claim === 'pending') this.stampRev = this.rev
-    this.live.send({ kind: 'hello', ...this.facts() })
+    wire.send({ kind: 'hello', ...this.facts() })
     this.helloAt = this.now()
     if (this.waitTimer !== null) clearTimeout(this.waitTimer)
     this.waitTimer = setTimeout(() => {
@@ -572,7 +608,7 @@ export class Roster {
       build: this.about.build,
       rev: this.rev,
       plays: this.claim !== null,
-      claimedAt: typeof this.claim === 'number' ? this.claim : null,
+      claimedAt: this.claimedAt,
       engineReady: this.about.engineReady,
       packs: [...this.about.packs],
       library: this.about.library,
@@ -592,7 +628,7 @@ export class Roster {
   private decide(): void {
     this.undecided = false
     const main = this.otherMain()
-    const choice = this.page.choice ?? this.remembered
+    const choice = this.choice
     if (main && this.pairs(main)) {
       if (choice === 'play') this.play(false)
       else if (choice === 'control' && !this.wasPressed) this.attach(main)
@@ -695,7 +731,7 @@ export class Roster {
       case 'beat':
         // Only a station's remote beats it, and only a station that plays has remotes: a beat that
         // finds either of the two playing or in control mode by now is from before.
-        if (this.mode !== 'playing' || this.claim === null || other.claimedAt !== null || other.claimPending) return false
+        if (this.mode !== 'playing' || this.claim === null || this.plays(other)) return false
         other.remote = true
         // Answered from here and not on a timer: a main station in a background tab still answers.
         if (this.live && this.lineStatus === 'on') {
@@ -771,14 +807,15 @@ export class Roster {
       other.claimedAt = said.claimedAt
       other.claimPending = false
     }
-    if (other.claimedAt !== null || other.claimPending) this.lose(other)
+    if (this.plays(other)) this.lose(other)
   }
 
   /** `here`, to the station that said `hello`. */
   private answer(to: string): void {
-    if (!this.live || this.lineStatus !== 'on') return
+    const wire = this.onLine
+    if (!wire) return
     if (this.claim === 'pending') this.owed = true
-    this.live.send({ kind: 'here', ...this.facts() }, to)
+    wire.send({ kind: 'here', ...this.facts() }, to)
   }
 
   /** A station is not on the line any more. What it claimed is kept for thirty seconds. */
@@ -825,11 +862,12 @@ export class Roster {
     this.byDefault = byDefault
     this.attachedTo = null
     if (this.claim !== null) return
-    if (!this.live || this.lineStatus !== 'on') return
+    const wire = this.onLine
+    if (!wire) return
     this.claim = 'pending'
     this.rev += 1
     this.stampRev = this.rev
-    this.live.send({ kind: 'claim', run: this.run, rev: this.rev, claimedAt: null })
+    wire.send({ kind: 'claim', run: this.run, rev: this.rev, claimedAt: null })
   }
 
   /** Gives the claim up, when one is held. */
@@ -840,9 +878,10 @@ export class Roster {
     // Its remotes follow another station from here on.
     for (const other of this.known.values()) other.remote = false
     this.persist()
-    if (!this.live || this.lineStatus !== 'on') return
+    const wire = this.onLine
+    if (!wire) return
     this.rev += 1
-    this.live.send({ kind: 'yield', run: this.run, rev: this.rev })
+    wire.send({ kind: 'yield', run: this.run, rev: this.rev })
   }
 
   private attach(main: Known): void {
@@ -856,9 +895,10 @@ export class Roster {
 
   /** Asks the main station whether it is there, and says what this station holds of the piece. */
   private beat(): void {
-    if (this.mode !== 'remote' || this.attachedTo === null || !this.live || this.lineStatus !== 'on') return
+    const wire = this.onLine
+    if (this.mode !== 'remote' || this.attachedTo === null || !wire) return
     const holds = this.options.holds?.() ?? NO_PIECE_HELD
-    this.live.send({ kind: 'beat', clock: this.now(), epoch: holds.epoch, seq: holds.seq }, this.attachedTo)
+    wire.send({ kind: 'beat', clock: this.now(), epoch: holds.epoch, seq: holds.seq }, this.attachedTo)
     this.unanswered += 1
   }
 
@@ -874,7 +914,7 @@ export class Roster {
     const paired = main && this.pairs(main) ? main : null
     if (this.mode === 'offered' && !paired) {
       // The main station went before the answer. A browser remembered as a remote goes on without one, and any other plays.
-      if ((this.page.choice ?? this.remembered) === 'control') this.mode = 'unclaimed'
+      if (this.choice === 'control') this.mode = 'unclaimed'
       else this.play(true)
     } else if (this.mode === 'unclaimed' && paired) {
       // It was told to be a remote, and takes the main station's piece unasked only if nothing was done on its own.
@@ -886,8 +926,8 @@ export class Roster {
       this.giveUp()
       this.mode = 'offered'
     } else if (this.mode === 'remote') {
-      const mine = this.attachedTo === null ? null : (this.known.get(this.attachedTo) ?? null)
-      if (!mine || (mine.claimedAt === null && !mine.claimPending)) {
+      const mine = this.attached()
+      if (!mine || !this.plays(mine)) {
         // Its main station entered control mode, or has been gone too long: the next one, when there is one.
         const from = mine ? this.entry(mine) : null
         this.attachedTo = null
@@ -957,7 +997,7 @@ export class Roster {
     if (this.lineStatus === 'on') {
       this.lastOnAt = this.now()
       this.persist()
-      const mine = this.mode === 'remote' && this.attachedTo !== null ? this.known.get(this.attachedTo) : null
+      const mine = this.attached()
       if (mine && this.unanswered >= BEATS_UNANSWERED) this.went(mine)
       this.beat()
     }
@@ -1003,7 +1043,7 @@ export class Roster {
   private persist(): void {
     // Until the line is confirmed the page still holds what the page before it kept.
     if (this.subscribed) {
-      this.page.claimedAt = typeof this.claim === 'number' ? this.claim : null
+      this.page.claimedAt = this.claimedAt
       this.page.seenAt = this.lastOnAt
     }
     storeStationPage(this.options.session, this.page)
@@ -1027,7 +1067,7 @@ export class Roster {
       }
       case 'remote': {
         if (this.lineStatus === 'refused') return 'signed-out'
-        const mine = this.attachedTo === null ? null : this.known.get(this.attachedTo)
+        const mine = this.attached()
         return mine && mine.here && this.pairs(mine) ? 'remote' : 'waiting'
       }
     }
@@ -1043,7 +1083,7 @@ export class Roster {
       kind: facts?.stationKind ?? '',
       build: facts?.build ?? '',
       compat: facts?.compat ?? 0,
-      plays: other.claimedAt !== null || other.claimPending,
+      plays: this.plays(other),
       claimedAt: other.claimedAt,
       here: other.here,
       remote: other.remote,
@@ -1064,7 +1104,7 @@ export class Roster {
       build: this.about.build,
       compat: this.compat,
       plays: this.claim !== null,
-      claimedAt: typeof this.claim === 'number' ? this.claim : null,
+      claimedAt: this.claimedAt,
       here: this.lineStatus === 'on',
       remote: false,
       engineReady: this.about.engineReady,
@@ -1089,7 +1129,7 @@ export class Roster {
       stations,
       main: stations.find((entry) => entry.id === mainId) ?? null,
       line: this.lineStatus,
-      choice: this.page.choice ?? this.remembered,
+      choice: this.choice,
     }
   }
 

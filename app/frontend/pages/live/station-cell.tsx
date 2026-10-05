@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
+import { inControlMode } from '@/station/roster'
 import type { StationSnapshot } from '@/station/station'
 import HeaderPanel from './header-panel'
 import {
@@ -11,7 +12,6 @@ import {
   STATION_SWITCH,
   controlModeInfo,
   lineState,
-  olderBuildNote,
   playHereInfo,
   stationCell,
   stationRow,
@@ -35,7 +35,7 @@ function listed(snapshot: StationSnapshot) {
 function StationList({ station }: { station: StationNotes }) {
   const { snapshot, role, main } = station
   if (!snapshot || !role) return null
-  const inControl = snapshot.role === 'remote' || snapshot.role === 'waiting'
+  const inControl = inControlMode(snapshot.role)
   // The station Control mode would make this one a remote of. One that does not pair has no button: its row says why.
   const target = controlTarget(snapshot)
   const line = lineState(snapshot.line)
@@ -51,8 +51,6 @@ function StationList({ station }: { station: StationNotes }) {
       <ul data-testid="station-list">
         {listed(snapshot).map((entry) => {
           const words = stationRow(entry, snapshot)
-          const older =
-            words.older && entry.older ? olderBuildNote({ older: entry.older, self: snapshot.self, other: entry }) : null
           return (
             <li
               key={entry.id}
@@ -71,13 +69,13 @@ function StationList({ station }: { station: StationNotes }) {
                   </span>
                 )}
               </p>
-              {older && (
+              {words.older && (
                 <p
                   className="pb-1 text-[10px] leading-4 text-al-muted"
                   data-testid="station-older"
-                  {...infoProps(older.heading, older.info)}
+                  {...infoProps(words.older.heading, words.older.info)}
                 >
-                  {older.text}
+                  {words.older.text}
                 </p>
               )}
             </li>
@@ -174,7 +172,7 @@ export function StationMark({ station }: { station: StationNotes }) {
   const [open, setOpen] = useState(false)
   if (!station.cell || !station.role) return null
   const cell = stationCell(station.role, station.main)
-  const inControl = station.role === 'remote' || station.role === 'waiting'
+  const inControl = inControlMode(station.role)
   return (
     // The ground is the corner's own: the cell on it still lights while its list is open.
     <div className="absolute top-0 right-0 z-20 flex bg-al-panel">

@@ -181,6 +181,12 @@ export function sampleSourceId(sampleId: number): string {
   return String(sampleId)
 }
 
+/** The sample id a source's id is of (`sampleSourceId`), or null for one that is no sound's. */
+export function sampleIdOf(sourceId: string): number | null {
+  const sampleId = Number(sourceId)
+  return Number.isSafeInteger(sampleId) && sampleSourceId(sampleId) === sourceId ? sampleId : null
+}
+
 export function brushTrackName(sampleId: number): string {
   return `${BRUSH_PREFIX}${sampleId}`
 }

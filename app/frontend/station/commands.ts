@@ -30,6 +30,7 @@
 
 import type { AgentHost } from '@/agent/host'
 import { runStationTool } from '@/agent/run'
+import { field } from '@/agent/station-routes'
 import type { ToolOutcome } from '@/agent/tool'
 import type { Answer, Arrival, Call, Held, Retract, Wire } from './wire'
 
@@ -66,10 +67,6 @@ interface Holding {
 
 function nothingHeld(): Holding {
   return { notes: new Set(), audition: false, rides: new Set() }
-}
-
-function field(args: unknown, name: string): unknown {
-  return typeof args === 'object' && args !== null ? (args as Record<string, unknown>)[name] : undefined
 }
 
 /** The notes a call names; null when it names none. */

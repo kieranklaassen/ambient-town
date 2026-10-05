@@ -27,7 +27,7 @@
 import type { ScoreSource, SoundKind } from '@kieranklaassen/live-mix'
 
 import type { SoundEntry } from '@/agent/host'
-import { soundMeta } from '@/audio/arrangement-score'
+import { sampleIdOf, soundMeta } from '@/audio/arrangement-score'
 import { FACTORY_SAMPLE_ID_BASE, VARIANT_SAMPLE_ID_BASE } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, isMadeSampleId } from '@/audio/made-sounds'
 import type { SoundLook } from '@/audio/sound-look'
@@ -99,17 +99,11 @@ function originOf(sampleId: number): Origin | null {
   return sampleId >= VARIANT_SAMPLE_ID_BASE ? 'variant' : null
 }
 
-/** The sample id a source is of, or null for one that is no sound's. */
-function sampleIdOf(source: ScoreSource): number | null {
-  const sampleId = Number(source.id)
-  return Number.isSafeInteger(sampleId) && String(sampleId) === source.id ? sampleId : null
-}
-
 /** The offer of a remote, from the piece, the main station and this page's own factory and Library lists. */
 export function remoteOffer({ sources, main, factory, library }: RemoteOfferInput): RemoteOffer {
   const piece = new Map<number, ScoreSource>()
   for (const source of sources) {
-    const sampleId = sampleIdOf(source)
+    const sampleId = sampleIdOf(source.id)
     if (sampleId !== null) piece.set(sampleId, source)
   }
   return {
@@ -216,11 +210,13 @@ export function remoteLists(offer: RemoteOffer, looks: ReadonlyMap<number, Sound
   const listedHere = new Set(offer.listed.map((sample) => sample.id))
   for (const [sampleId, source] of offer.piece) {
     const origin = originOf(sampleId)
-    if (origin === 'made') lists.made.push(pieceSound(sampleId, source, looks.get(sampleId)))
-    else if (origin === 'take') lists.takes.push(pieceSound(sampleId, source, looks.get(sampleId)))
-    else if (origin === 'local') lists.local.push(pieceSound(sampleId, source, looks.get(sampleId)))
+    let list: SampleItem[] | null = null
+    if (origin === 'made') list = lists.made
+    else if (origin === 'take') list = lists.takes
+    else if (origin === 'local') list = lists.local
     // A sample of the account that this page does not list: the Mac app lists none.
-    else if (origin === 'library' && !listedHere.has(sampleId)) lists.library.push(pieceSound(sampleId, source, looks.get(sampleId)))
+    else if (origin === 'library' && !listedHere.has(sampleId)) list = lists.library
+    list?.push(pieceSound(sampleId, source, looks.get(sampleId)))
   }
   return lists
 }
