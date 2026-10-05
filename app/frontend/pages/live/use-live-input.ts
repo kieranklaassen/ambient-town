@@ -457,7 +457,15 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
           return false
         }
         current.setRecordWet(settingsRef.current.recordWet)
-        current.enableLiveInput(stream, settingsRef.current.mode)
+        try {
+          current.enableLiveInput(stream, settingsRef.current.mode)
+        } catch (error) {
+          // The engine could not take it (a browser that plays no device running at another rate than its own):
+          // the device is let go of, so that none stays open with nothing listening to it.
+          current.disableLiveInput()
+          for (const track of stream.getTracks()) track.stop()
+          throw error
+        }
         const [track] = stream.getAudioTracks()
         track?.addEventListener('ended', () => {
           // The device went away (unplugged, revoked): mirror that in the UI,
