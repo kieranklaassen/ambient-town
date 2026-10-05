@@ -761,6 +761,15 @@ export const SECTIONS: Section[] = [
   },
 ]
 
+/** The marks some row of the page carries, in the order they are explained. A mark no row carries is not explained. */
+export const MARKS_IN_USE: Mark[] = MARK_ORDER.filter((mark) =>
+  SECTIONS.some(
+    (section) =>
+      section.highlights.some((highlight) => highlight.marks?.includes(mark)) ||
+      section.groups.some((group) => group.features.some((feature) => feature.marks?.includes(mark))),
+  ),
+)
+
 export const EARLY = {
   title: 'Early, on purpose',
   paragraphs: [
