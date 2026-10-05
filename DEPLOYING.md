@@ -201,6 +201,14 @@ User.owner.update!(password: "the new password")
 A new password signs every browser and every desktop app out: each signs in
 again with it. That is also how to end the sign-in on a computer that is lost.
 
+Every request from that computer is refused from then on. A page or app that
+was left open on it still has its line to the stations (`docs/stations.md`)
+for up to half a minute after the new password, and until then hears them and
+can work them. The server looks every thirty seconds whether the sign-in
+behind each open line still stands, closes the line of one that does not, and
+the page shows its person signed out. Nothing more needs doing: no deploy and
+no restart.
+
 ## What is on the server
 
 The volume `ambient_live_storage` (mounted at `/rails/storage`) holds the
@@ -255,9 +263,15 @@ kept, empty, for that.
 
 Every deploy closes every open socket when the proxy switches to the new
 container. Each page opens another within a second and asks for what it
-missed, and says nothing unless its line stays down for three. A session
-ended from a console (`bin/kamal console`) keeps its socket until the next
-deploy; signing out in the app, and a new password, hang it up at once.
+missed, and says nothing unless its line stays down for three.
+
+Signing out in the app hangs up the socket of that sign-in at once. A session
+ended from a console (`bin/kamal console`), as every session is by a new
+password, keeps its socket for up to half a minute: the console is another
+process, which Puma does not hear, so the server looks every thirty seconds
+whether the session behind each open socket is still there and closes the
+socket of one that is not. That page does not open another. No deploy is
+needed for it.
 
 ## Answers that take a while
 

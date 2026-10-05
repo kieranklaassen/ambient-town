@@ -6,7 +6,10 @@ class Session < ApplicationRecord
 
   # A socket is let in once, when it opens (ApplicationCable::Connection), so a
   # sign-in that ends has to hang up the ones it opened. They reconnect, and
-  # are refused.
+  # are refused. Only the process the sign-in ends in hears this: the web
+  # process, when someone signs out in the app. A new password is given from a
+  # console, which is another, and there it is each station's line that finds
+  # its sign-in gone, within half a minute (StationChannel).
   after_destroy_commit :hang_up
 
   # The session a device's token names, or nil: for a token that was not made
@@ -24,8 +27,9 @@ class Session < ApplicationRecord
 
   private
     # Signing out, or a new password, must not fail because the cable could not
-    # be reached: the session is gone either way, and the socket goes with the
-    # next deploy at the latest.
+    # be reached: the session is gone either way, and a socket this did not
+    # reach is closed by the line it is on the next time that looks, half a
+    # minute later at most (StationChannel).
     def hang_up
       ActionCable.server.remote_connections.where(current_user: user, current_session: self).disconnect
     rescue StandardError => error

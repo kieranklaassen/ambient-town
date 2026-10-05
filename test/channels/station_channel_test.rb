@@ -5,9 +5,25 @@ class StationChannelTest < ActionCable::Channel::TestCase
   NOW = Time.utc(2026, 10, 4, 18, 15, 0, 250_000)
   AT = 1_791_137_700_250
 
+  # A channel test's stand-in for the connection keeps what is sent down the
+  # socket and has no way to close it. This is the way the real one has
+  # (ActionCable::Connection::Base#close): a last frame that says why and
+  # whether to come back, and then the socket is shut.
+  module Closing
+    def close(reason: nil, reconnect: true)
+      transmit type: ActionCable::INTERNAL[:message_types][:disconnect], reason: reason, reconnect: reconnect
+      @closed = true
+    end
+
+    def closed?
+      @closed.present?
+    end
+  end
+
   setup do
     @user = users(:owner)
-    stub_connection current_user: @user
+    @session = @user.sessions.create!
+    stub_connection(current_user: @user, current_session: @session).extend(Closing)
     travel_to NOW, with_usec: true
   end
 
@@ -106,4 +122,36 @@ class StationChannelTest < ActionCable::Channel::TestCase
     assert_no_broadcasts @user
     assert_equal 2, subscription.streams.size
   end
+
+  test "a station whose sign-in still stands is left on the line when the server looks" do
+    subscribe station: "st-one", sock: "sock-1"
+
+    look
+
+    assert_not connection.closed?
+    assert_equal [ "confirm_subscription" ], connection.transmissions.pluck(:type)
+  end
+
+  test "a station whose sign-in has ended is taken off the line when the server looks, and told not to come back" do
+    subscribe station: "st-one", sock: "sock-1"
+    @session.destroy!
+
+    look
+
+    assert connection.closed?
+    assert_equal({ "type" => "disconnect", "reason" => "unauthorized", "reconnect" => false }, connection.transmissions.last)
+  end
+
+  test "the server looks every thirty seconds" do
+    assert_equal [ 30.seconds ], StationChannel.periodic_timers.map { |_task, timer| timer[:every] }
+  end
+
+  private
+    # What the channel's one timer does each time it comes round. No timer runs
+    # in a channel test, so this runs its task as Action Cable does: on the
+    # subscription.
+    def look
+      task, _timer = StationChannel.periodic_timers.sole
+      subscription.instance_exec(&task)
+    end
 end

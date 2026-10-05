@@ -13,6 +13,15 @@ class StationChannel < ApplicationCable::Channel
   # Room for a whole compressed piece in one message.
   LIMIT = 4.megabytes
 
+  # A socket is let in once, when it opens, and a sign-in can end where this
+  # process is not told: a new password is given from a console, and
+  # production's cable passes nothing between processes (Session#hang_up,
+  # config/cable.yml). So every half minute each station on the line has its
+  # sign-in looked up again, and half a minute is the longest a station stays
+  # on the line once its sign-in has ended. One lookup by primary key per open
+  # station each time, with nothing remembered from the time before.
+  periodically :hang_up_when_signed_out, every: 30.seconds
+
   # What a station asks to be passed on, to the station it names or, naming
   # none, to every station of the account, itself included.
   def relay(data)
@@ -42,6 +51,15 @@ class StationChannel < ApplicationCable::Channel
     # that apart from the socket it is on.
     def unsubscribed
       broadcast_to line, stamped({ kind: "gone" }) unless subscription_rejected?
+    end
+
+    # Closed in the words a socket that was never signed in is turned away
+    # with, so the page opens no other and shows its person signed out. The
+    # account's other stations are told it is gone as for any socket that closes.
+    def hang_up_when_signed_out
+      unless Session.exists?(current_session.id)
+        connection.close reason: ActionCable::INTERNAL[:disconnect_reasons][:unauthorized], reconnect: false
+      end
     end
 
     def id?(given)
