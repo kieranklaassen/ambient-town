@@ -112,6 +112,30 @@ export function hostsPlugin(score: Score, ...sampleIds: number[]): boolean {
   )
 }
 
+/**
+ * A merge or a split of these sounds' channels (`edit`), as the page makes it. A chain that changes strip
+ * is made again from what the arrangement holds of it, so what a hosted plug-in in it holds besides its
+ * knobs is read in first. That is a wait, and the edit was asked of the piece that was there: it is not
+ * made in another that took the field meanwhile, where the same sounds may stand apart or merged
+ * (`Arrangement.piece`; the agent's merge_channels and split_channel refuse the same).
+ */
+export function afterPluginState(
+  arrangement: { readonly score: Score; readonly piece: number },
+  engine: { capturePluginState(): Promise<unknown> } | null,
+  sampleIds: readonly number[],
+  edit: () => void,
+): void {
+  if (!engine || !hostsPlugin(arrangement.score, ...sampleIds)) {
+    edit()
+    return
+  }
+  const { piece } = arrangement
+  const read = () => {
+    if (arrangement.piece === piece) edit()
+  }
+  void engine.capturePluginState().then(read, read)
+}
+
 function soundName(score: Score, sampleId: number): string {
   const source = score.sources.find((candidate) => candidate.id === sampleSourceId(sampleId))
   return soundMeta(source).name ?? audioTrack(score, sampleId)?.name ?? `Sample ${sampleId}`

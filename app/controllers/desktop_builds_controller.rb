@@ -49,7 +49,9 @@ class DesktopBuildsController < ApplicationController
     if @build.receive(request.body, offset: offset, length: length)
       @build.destroyed? ? render_error(NOT_THE_FILE, :unprocessable_entity) : render(json: summary(@build))
     elsif @build.holds?(offset + length)
-      render json: summary(@build)
+      # The last slice, sent again, may find the file whole and never checked: the server
+      # stopped in between, and the sender has nothing left to send that would do it.
+      @build.settled ? render(json: summary(@build)) : render_error(NOT_THE_FILE, :unprocessable_entity)
     elsif offset + length > @build.byte_size
       render_error "That is more than the file that was announced.", :unprocessable_entity
     else

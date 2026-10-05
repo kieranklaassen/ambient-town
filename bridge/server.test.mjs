@@ -517,6 +517,36 @@ describe('more than one page, and pages that go', () => {
       })
     }
   })
+
+  it('answers the rest of a batch when it closes under its first call, and writes to no stream it has ended', async () => {
+    const closed = { content: [{ type: 'text', text: 'Ambient Town was closed before it answered.' }], isError: true }
+    const thrown = []
+    const caught = (error) => thrown.push(String(error))
+    process.on('uncaughtException', caught)
+    try {
+      // The second message is the one that used to be written to the page's stream after its end:
+      // a call as a request, an initialize as the list of agents.
+      for (const second of [call('set_tempo', { bpm: 90 }, 8), initialize('Late')]) {
+        const bridge = await test.bridge()
+        const page = await test.page(bridge)
+        await page.sayHello(TOOLS)
+        const waiting = rpc(bridge, [call('get_arrangement', {}, 7), second]).catch((error) => error)
+        await page.next('request')
+        await bridge.close()
+        const outcome = await waiting
+        expect(outcome).not.toBeInstanceOf(Error)
+        expect(outcome.body.map((answer) => answer.id)).toEqual([7, second.id])
+        expect(outcome.body[0].result).toEqual(closed)
+        if (second.method === 'tools/call') expect(outcome.body[1].result).toEqual(closed)
+        else expect(outcome.body[1].result.serverInfo.name).toBe('ambient-live')
+      }
+      // A write after the end is thrown a tick later, with nobody to catch it.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(thrown).toEqual([])
+    } finally {
+      process.off('uncaughtException', caught)
+    }
+  })
 })
 
 describe('a page on another origin', () => {

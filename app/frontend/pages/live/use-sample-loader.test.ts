@@ -38,6 +38,27 @@ describe('fetching a sound’s bytes', () => {
     await expect(fetchBytes(watched)).rejects.toThrow('moved or deleted')
   })
 
+  it('calls a file of a folder unreadable when it goes while its bytes are read, and says nothing of one over the network', async () => {
+    // The answer began well and its body broke off: the file was moved or deleted under the read.
+    const cut = async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array([1, 2]))
+            controller.error(new TypeError('network error'))
+          },
+        }),
+      )
+    answering(cut)
+    const gone = fetchBytes('blob:pad.aif')
+    await expect(gone).rejects.toBeInstanceOf(UnreadableAudio)
+    await expect(gone).rejects.toThrow('moved or deleted')
+    answering(cut)
+    const dropped = fetchBytes('/rails/active_storage/blobs/ferry.mp3')
+    await expect(dropped).rejects.toThrow('network error')
+    await expect(dropped).rejects.not.toBeInstanceOf(UnreadableAudio)
+  })
+
   it('says nothing of the file when the network or the server fails: it may be back in a moment', async () => {
     const library = '/rails/active_storage/blobs/ferry.mp3'
     answering(offline)
