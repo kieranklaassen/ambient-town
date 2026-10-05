@@ -263,6 +263,15 @@ describe('capture_scene', () => {
     expect(second.scene.name).toBe('Scene 2')
   })
 
+  it('gives a scene left unnamed a name that goes to it, whatever capitals the others are typed in', async () => {
+    const host = createTestHost()
+    await paint(host)
+    await call(host, 'capture_scene', { name: 'scene 2' })
+    const { captured } = await call(host, 'capture_scene')
+    expect(captured).toMatchObject({ number: 2, name: 'Scene 3' })
+    expect((await call(host, 'go_to_scene', { scene: captured.name })).scene.number).toBe(2)
+  })
+
   it('refuses a name another scene has, since a scene is gone to by its name', async () => {
     const host = createTestHost()
     await call(host, 'capture_scene', { name: 'Night' })
