@@ -410,11 +410,11 @@ export const makingTools: AgentTool[] = [
       const name = args.name ?? current.name
       const repatched =
         args.presetId !== undefined || args.instrument !== undefined || args.effects !== undefined
-      // Effects alone keep the instrument that is there.
+      // Effects alone keep the instrument that is there; one named by an id it had is kept under the id of today, as patchFrom keeps it.
       const patch = !repatched
         ? { ...current.patch, name }
         : args.presetId === undefined && args.instrument === undefined
-          ? { ...current.patch, name, effects: args.effects ?? [] }
+          ? withCurrentPatchIds({ ...current.patch, name, effects: args.effects ?? [] })
           : patchFrom(host, args.presetId !== undefined ? args : { ...args, effects: args.effects ?? current.patch.effects }, name)
       const durationSec = args.durationSec ?? current.durationSec
       const recipe: MadeSound = {
