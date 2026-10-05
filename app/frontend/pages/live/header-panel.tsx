@@ -164,6 +164,11 @@ export default function HeaderPanel({
         ref={buttonRef}
         type="button"
         onClick={() => (onCellPress ? onCellPress() : onOpenChange(!open))}
+        // The other end of the held Return below: on a line that does its work and shuts the panel (Save), the
+        // keys come back to the cell while the key is still down, and the next of them would open the panel again.
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && event.repeat) event.preventDefault()
+        }}
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}

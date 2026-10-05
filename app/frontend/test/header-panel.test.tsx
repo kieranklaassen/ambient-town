@@ -96,4 +96,20 @@ describe('HeaderPanel', () => {
     // A field of words keeps its Return, held or not.
     expect(fireEvent.keyDown(screen.getByTestId('words'), { key: 'Enter', repeat: true })).toBe(true)
   })
+
+  it('lets Return held down not press the cell either: held on a line that shuts the panel, it is the cell the keys come back to', () => {
+    windowWithBarAt(0)
+    render(<Bar />)
+    const cell = screen.getByTestId('cell')
+    fireEvent.click(cell)
+    // A line of the panel did its work and shut it: the focus is back on the cell, and the key is still down.
+    fireEvent.keyDown(screen.getByText('In the panel'), { key: 'Escape' })
+    expect(screen.queryByTestId('cell-panel')).toBeNull()
+    expect(document.activeElement).toBe(cell)
+    // Kept from the browser, which would press the cell and have the panel open again.
+    expect(fireEvent.keyDown(cell, { key: 'Enter', repeat: true })).toBe(false)
+    // Let go and pressed, Return opens it; Space held is the browser's, which presses once as it comes up.
+    expect(fireEvent.keyDown(cell, { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(cell, { key: ' ', repeat: true })).toBe(true)
+  })
 })
