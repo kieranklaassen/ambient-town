@@ -335,6 +335,27 @@ describe('setStripTool on the master', () => {
     expect(findStripTool(engine.effectHost('master')!, stripTool('limit'))).toBe(limiter)
   })
 
+  it('stands for the limiter the mix leaves through when a second is put in front of it', async () => {
+    const { engine } = await audio({ limited: true })
+    const own = findStripTool(engine.effectHost('master')!, stripTool('limit'))!
+    engine.arbiter.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'ambient-limiter-2', deviceId: 'ambient-limiter', params: {}, bypass: true },
+      index: 0,
+    })
+    await engine.whenRendered()
+    expect(engine.effectIds('master')).toEqual(['ambient-limiter', 'ambient-limiter'])
+    // The one in front is switched off; the cell says what the last one is, and switches that one.
+    expect(findStripTool(engine.effectHost('master')!, stripTool('limit'))).toBe(own)
+    expect(stripToolStates(engine, 'master').limit).toBe('on')
+    expect(await setStripTool(engine, { channel: 'master', tool: 'limit', on: false })).toBe('changed')
+    expect(own.bypass).toBe(true)
+    expect(engine.arbiter.score.master.inserts.map((device) => device.bypass)).toEqual([true, true])
+    expect(await setStripTool(engine, { channel: 'master', tool: 'limit', on: true })).toBe('changed')
+    expect(engine.arbiter.score.master.inserts.map((device) => device.bypass)).toEqual([true, false])
+  })
+
   it('keeps the limiter last and the plate first', async () => {
     const { engine } = await audio()
     const plate = engine.engine.master.inserts[0]

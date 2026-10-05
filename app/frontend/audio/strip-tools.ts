@@ -142,9 +142,29 @@ export function stripToolPreset(
 /** A tool on a strip: not there, on, or there and switched off (its settings kept). */
 export type StripToolState = 'none' | 'on' | 'off'
 
+/**
+ * Which of a chain's devices a tool's cell stands for: the first of its kind,
+ * and for the limiter the last, the one the mix leaves through. That is the
+ * limiter the piece's Auto gain and an export go by (`masterLimiterOf`).
+ */
+function toolAmong<Item>(devices: readonly Item[], tool: StripTool, kindOf: (device: Item) => string): Item | null {
+  const ofKind = devices.filter((device) => kindOf(device) === tool.deviceId)
+  return (tool.id === 'limit' ? ofKind[ofKind.length - 1] : ofKind[0]) ?? null
+}
+
+/** A tool's device among a channel's own effects as the graph has them, if it is there. */
+export function stripToolDevice(devices: readonly Device[], tool: StripTool): Device | null {
+  return toolAmong(devices, tool, (device) => device.id)
+}
+
 /** A tool's device among a channel's effects in the graph, if it is there. */
 export function findStripTool(target: EffectHost, tool: StripTool): Device | null {
-  return target.host.inserts.slice(target.pinned).find((device) => device.id === tool.deviceId) ?? null
+  return stripToolDevice(target.host.inserts.slice(target.pinned), tool)
+}
+
+/** A tool's device among a chain's effects in the arrangement, if it is there. */
+function scoreStripTool(inserts: readonly ScoreDevice[], tool: StripTool): ScoreDevice | null {
+  return toolAmong(inserts, tool, (device) => device.deviceId)
 }
 
 /** The id the arrangement's document knows a channel's chain by, or null when the chain is not in it. */
@@ -185,7 +205,7 @@ export function stripToolStates(
     stripToolsFor(channel).map((tool) => [
       tool.id,
       inserts
-        ? stateOf(inserts.find((device) => device.deviceId === tool.deviceId))
+        ? stateOf(scoreStripTool(inserts, tool))
         : stateOf(target && findStripTool(target, tool)),
     ]),
   )
@@ -263,7 +283,7 @@ export async function setStripTools(
     const labels: string[] = []
     for (const tool of asked) {
       const on = wanted[tool.id]!
-      const there = inserts.find((device) => device.deviceId === tool.deviceId)
+      const there = scoreStripTool(inserts, tool)
       if (there ? there.bypass === !on : !on) continue
       labels.push(`${tool.name} ${on ? 'on' : 'off'}`)
       if (there) {
