@@ -773,6 +773,20 @@ describe('cues', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
+  it('says of the cue + the line the piece has its cues land on', () => {
+    deck()
+    expect(info('cue-add').text).toBe(
+      'Makes Bowl, the sample in hand, a cue: a pad that plays it once on the next beat. One undo step.',
+    )
+    cleanup()
+    // The agent can have the cues land on another line: the block's head says so, and the cue it would make is on it.
+    deck({ set: { cueQuantize: 'bar' } })
+    expect(screen.getByText('Cues').textContent).toBe('Cueson the next bar')
+    expect(info('cue-add').text).toBe(
+      'Makes Bowl, the sample in hand, a cue: a pad that plays it once on the next bar. One undo step.',
+    )
+  })
+
   it('has no cue to add with no sample in hand, and says to pick one', () => {
     const { props } = deck({ brush: null })
     expect(disabled('cue-add')).toBe(true)

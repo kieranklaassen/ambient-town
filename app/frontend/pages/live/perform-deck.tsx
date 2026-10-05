@@ -751,7 +751,7 @@ export default function PerformDeck({
                 {...infoProps(
                   'Add a cue',
                   brush
-                    ? `Makes ${brush.name}, the sample in hand, a cue: a pad that plays it once on the next beat. One undo step.`
+                    ? `Makes ${brush.name}, the sample in hand, a cue: a pad that plays it once ${lineWords(set.cueQuantize)}. One undo step.`
                     : 'Makes the sample in hand a cue. Pick one as the brush first.',
                 )}
               >
