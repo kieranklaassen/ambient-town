@@ -12,13 +12,14 @@ import {
   type BounceOptions,
   type Rendered,
 } from '@/audio/bounce'
-import type { BounceNotes } from '@/audio/bounce-notes'
+import { hasNotes, type BounceNotes } from '@/audio/bounce-notes'
 import type { LiveEngine } from '@/audio/live-engine'
 import { LOSSY_PEAK_CEILING_DB, measureLoudness, type Loudness } from '@/audio/loudness'
 import { encodeMp3 } from '@/audio/mp3'
 import { soundsOf, strokesOf } from './arrangement'
 import { EXPORT_MIME, exportFileName, type ExportFile, type ExportResult } from './export-file'
 import { fadeInFor, formatFiles, type ExportSettings } from './export-settings'
+import { listenNote } from './listen-note'
 import { strokeCentreRow } from './paint-depth'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { unreadSoundsNote } from './session-audio-files'
@@ -164,5 +165,6 @@ export async function runExport(
     tookMs: now() - started,
     at,
     silentNote: unreadSoundsNote(silent),
+    listenNote: listenNote(live.document.score, { keysInFile: hasNotes(notes) }),
   }
 }

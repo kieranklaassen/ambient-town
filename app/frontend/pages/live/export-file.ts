@@ -44,6 +44,11 @@ export interface ExportResult {
    * no audio here, and why, in one line; null when none is.
    */
   silentNote: string | null
+  /**
+   * Where the files hold only what an effect takes away, because its Listen
+   * switch was on, in one line (`listen-note.ts`); null when it was nowhere.
+   */
+  listenNote: string | null
 }
 
 export const EXPORT_MIME = { wav: 'audio/wav', mp3: 'audio/mpeg' } as const
@@ -150,12 +155,13 @@ export function levelWarning(
 
 /**
  * What is not as it should be in a written file, if anything, in one line:
- * its level (`levelWarning`), and the sounds that are silent in it.
+ * its level (`levelWarning`), the sounds that are silent in it, and where it
+ * holds only what an effect takes away.
  */
 export function exportWarning(
-  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files' | 'silentNote'>,
+  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files' | 'silentNote' | 'listenNote'>,
 ): string | null {
-  const said = [levelWarning(result), result.silentNote].filter((line) => line !== null)
+  const said = [levelWarning(result), result.silentNote, result.listenNote].filter((line) => line !== null)
   return said.length > 0 ? said.join(' ') : null
 }
 
@@ -169,7 +175,10 @@ export interface ExportSummary {
   truePeakDb: number | null
   /** How far the Master limiter's Auto gain turned the whole file up, dB; left out when it is off. */
   autoGainDb?: number
-  /** What is wrong with the level, and which sounds are silent in the file, if anything; see `exportWarning`. */
+  /**
+   * What is wrong with the level, which sounds are silent in the file, and where it holds only
+   * what an effect with Listen on takes away, if anything; see `exportWarning`.
+   */
   warning: string | null
   tookSec: number
   /**
