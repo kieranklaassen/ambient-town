@@ -236,10 +236,14 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
     [storage],
   )
 
+  // Counts the asks for the list: the browser may answer an earlier one after a later one.
+  const listAsksRef = useRef(0)
   const refreshDevices = useCallback(async () => {
+    const ask = ++listAsksRef.current
     try {
       const listed = await navigator.mediaDevices?.enumerateDevices?.()
-      if (listed) setDevices(inputDevices(listed))
+      // Only the last ask's answer is the list as it stands: an older one names what has been unplugged since.
+      if (listed && ask === listAsksRef.current) setDevices(inputDevices(listed))
     } catch {
       // No list: the picker shows the device in use and nothing else.
     }
