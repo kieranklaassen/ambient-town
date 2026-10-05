@@ -505,6 +505,37 @@ describe('add_strokes', () => {
     // The next call is not held up by the one that was refused.
     expect(await paint(host, [{ soundId: long.soundId, startSec: 0 }])).toHaveLength(1)
   })
+
+  it('takes the first row that is free when it lays its strokes, not one that was free before it waited', async () => {
+    const { host, long } = await setup()
+    await call(host, 'set_brush', { vary: { chords: 20, touch: 30 } })
+    const [far] = await paint(host, [{ soundId: long.soundId, startSec: 16, durationSec: 4 }])
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    // The variant the new stroke plays is being rendered, and stays so until the test lets it go.
+    let rendered = () => {}
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve
+    })
+    host.loadSample = async (id) => {
+      if (id !== long.soundId) await rendering
+      return null
+    }
+    const stroke = { soundId: long.soundId, startSec: 0, durationSec: 4 }
+    const painting = runTool(host, 'add_strokes', { strokes: [stroke, { ...stroke, row: 0 }] }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Meanwhile the person paints one of their own in the same bars, on the top row.
+    const own = { ...stored(host, far.strokeId), id: 'the-persons-own', startSec: 0 }
+    host.arrangement.commit([...host.arrangement.strokes, own], 'Paint stroke')
+    rendered()
+    const outcome = await painting
+    if (!outcome.ok) throw new Error(outcome.error)
+    const [free, given] = (outcome.result as Row).painted
+    // The row was free when the call began and is the person's now: the stroke goes under theirs, not onto it.
+    expect(free.row).toBe(DEFAULT_STROKE_ROWS)
+    // A row the call names is the row it gets, as ever.
+    expect(given.row).toBe(0)
+    expect(stored(host, 'the-persons-own').row).toBe(0)
+  })
 })
 
 describe('list_strokes', () => {

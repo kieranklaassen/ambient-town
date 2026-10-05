@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { LiveEngine } from '@/audio/live-engine'
 import { MAX_WAITING } from '@/pages/live/proposals'
-import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
+import { DEFAULT_STROKE_ROWS, createSampleRegion } from '@/pages/live/timeline-model'
 
 import { runTool, type ToolCaller } from '../run'
 import { createTestHost, type TestHost } from '../testing'
@@ -226,6 +226,40 @@ describe('propose_strokes', () => {
     read()
     expect(await proposing).toEqual({ ok: false, error: 'Another piece took the field while this was read, so nothing was proposed.' })
     expect(waitingIds(host)).toEqual([])
+  })
+
+  it('offers a ghost on the first row that is free when it is offered, not one that was free before it waited', async () => {
+    const { host, long, short } = await setup()
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    // The second sound's length is being read, and stays so until the test lets it go.
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+    host.loadSample = async (id) => {
+      if (id === short.soundId) await reading
+      return null
+    }
+    const proposing = runTool(
+      host,
+      'propose_strokes',
+      {
+        strokes: [
+          { soundId: long.soundId, startSec: 0, durationSec: 4 },
+          { soundId: short.soundId, startSec: 16 },
+        ],
+      },
+      'script',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Meanwhile the person paints a stroke of their own in the first ghost's bars, on the top row.
+    const own = createSampleRegion({ sampleId: long.soundId, name: long.name, url: long.url, startSec: 0, durationSec: 4, id: 'the-persons-own' })
+    host.arrangement.commit([...host.arrangement.strokes, own], 'Paint stroke')
+    read()
+    const outcome = await proposing
+    if (!outcome.ok) throw new Error(outcome.error)
+    // Clear of what is painted: the row was free when the call began and is the person's now.
+    expect((outcome.result as Row).proposed.map((ghost: Row) => ghost.row)).toEqual([DEFAULT_STROKE_ROWS, 0])
   })
 
   it('shows in get_state as a count and a hint', async () => {
