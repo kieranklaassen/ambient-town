@@ -470,6 +470,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let lastThrow: { step: number; before: readonly number[] } | null = null
   let throws = 0
   let engine = options.engine ?? null
+  // A chain is being loaded: the page loads one at a time (use-factory.ts).
+  let chainBusy = false
   const library = options.library ?? []
   const takes = options.takes ?? []
   // The chord a click on the panel chose for edits, as `useChords` keeps it.
@@ -1403,6 +1405,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       // The playhead and where it was put stay on their beats.
       page.playheadSec = (page.playheadSec * before) / next
       page.startSec = (page.startSec * before) / next
+      // As on the page: the ghosts and the sketches stay on theirs too.
+      proposals.tempoChanged(before, next)
+      sketches.tempoChanged(before, next)
       return next
     },
     // A session of one, as the desktop app's host gives it: the switches take, and nobody else is there.
@@ -1472,7 +1477,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       arrangement.ensureSound({ sampleId, name, url, colour: 1, durationSec: null }),
     // As on the page: kept together, they are one commit and so one undo step.
     keepProposals: (ids, by) => {
-      const kept = proposals.answer(ids, 'kept', by)
+      const kept = proposals.keep(ids, by, LOOP_LENGTH_SEC)
       if (kept.length === 0) return
       for (const { stroke } of kept) host.ensureSound(stroke.sampleId, stroke.name, stroke.url)
       arrangement.commit(
@@ -1553,12 +1558,18 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (engine) page.instrumentId = engine.instrumentId
     },
     loadChain: async (chain, channel, sound) => {
+      // As the page does (use-factory.ts): one chain at a time, and one asked for meanwhile does not start.
+      if (chainBusy) return false
+      chainBusy = true
       page.patchError = null
       try {
         await engine?.loadChain(channel, chain, sound?.sampleId ?? null, AGENT_AUTHOR)
       } catch (error) {
         page.patchError = error instanceof Error ? error.message : String(error)
+      } finally {
+        chainBusy = false
       }
+      return true
     },
     previewPreset: (preset) => {
       page.previewingId = preset.id

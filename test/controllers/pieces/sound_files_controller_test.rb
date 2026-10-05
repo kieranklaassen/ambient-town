@@ -144,6 +144,20 @@ class Pieces::SoundFilesControllerTest < ActionDispatch::IntegrationTest
     assert_empty response.body
   end
 
+  test "a file the piece names that is gone from the disk is answered as one that is not with the piece, not with an error page" do
+    keep UID
+    @piece.update!(files: [ named(UID) ])
+    File.delete ActiveStorage::Blob.service.path_for(@owner.sound_files.find_by!(uid: UID).audio.key)
+
+    get arrangement_sound_file_path(@piece, UID)
+    assert_response :not_found
+    assert_equal({ "error" => NOT_WITH_THE_PIECE }, response.parsed_body)
+
+    get arrangement_sound_file_path(@piece, UID), headers: { "X-Sendfile-Type" => "X-Sendfile" }
+    assert_response :not_found
+    assert_nil response.headers["X-Sendfile"]
+  end
+
   test "what has no file, and a uid that is not one, are refused to the owner through the piece as on their own path" do
     sign_in_as @owner
 

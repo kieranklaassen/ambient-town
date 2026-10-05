@@ -19,7 +19,7 @@ import { madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 
 import type { AgentHost } from '../host'
 import { boolean, choice, fail, integer, object, type AgentTool } from '../tool'
-import { renderAndKeep, renderRecipe } from './making'
+import { inTurn, renderAndKeep, renderRecipe } from './making'
 import { SOUND_ID, findSound } from './shared'
 import { describeSound } from './sounds'
 
@@ -41,7 +41,16 @@ export interface GenerateArguments {
  * Made tab; with `soundId`, in the place of that generated sound, whose kind
  * and chord it keeps unless others are given.
  */
-export async function generateAndKeep(host: AgentHost, args: GenerateArguments) {
+export function generateAndKeep(host: AgentHost, args: GenerateArguments) {
+  // In the place of a sound it waits its turn with update_sound: asked while a change of that sound
+  // renders, it would read the sound as it was and land on top of what the change was answered it kept.
+  return args.soundId === undefined ? generate(host, args) : inTurn(args.soundId, () => generate(host, args))
+}
+
+/** The generated sounds that are rendering now, by the library they will be kept in: each has its name already. */
+const rendering = new WeakMap<object, Set<MadeSound>>()
+
+async function generate(host: AgentHost, args: GenerateArguments) {
   const current = args.soundId === undefined ? undefined : host.made.sound(args.soundId)
   if (args.soundId !== undefined && !current?.generated) {
     fail(
@@ -69,8 +78,18 @@ export async function generateAndKeep(host: AgentHost, args: GenerateArguments) 
     kept !== undefined && generated.generated
       ? { ...generated, generated: { ...generated.generated, degree: kept } }
       : generated
-  const named = { ...recipe, name: freeName(recipe.name, sampleId, host.made.snapshot.sounds) }
-  const made = await renderAndKeep(host, named, current !== undefined)
+  // A sound that is still rendering is not in the Made tab yet and has its name all the same: two made at
+  // once are numbered as two made one after the other are.
+  const ahead = rendering.get(host.made) ?? new Set<MadeSound>()
+  rendering.set(host.made, ahead)
+  const named = { ...recipe, name: freeName(recipe.name, sampleId, [...host.made.snapshot.sounds, ...ahead]) }
+  ahead.add(named)
+  let made: Awaited<ReturnType<typeof renderAndKeep>>
+  try {
+    made = await renderAndKeep(host, named, current !== undefined)
+  } finally {
+    ahead.delete(named)
+  }
   // The key moved on while it rendered, after the sounds that were there had followed it: this one follows now.
   if (!sameKey(pieceKey(host.arrangement.snapshot.key), key)) await followKey(host)
   const entry = findSound(host, sampleId)

@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useEffect, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { AGENT_AUTHOR, type DeviceDescriptor } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, findStripHost, type DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
 import { STOCK_WASM_DEVICES, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
@@ -32,25 +32,38 @@ import { voiceChords } from '@/audio/lilt/music'
 import { standIn, standInFor } from '@/agent/testing-engine'
 import { MASTER_LIMITER, soundOps } from '@/audio/arrangement-score'
 import { STRIP_LEVEL_MAX, createLiveControlSurface } from '@/audio/live-controls'
-import { BUILT_IN_INSTRUMENT, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { BRUSH_PINNED_INSERTS, BUILT_IN_INSTRUMENT, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
 import type { PluginHostState } from '@/audio/plugin-host'
 import DeviceStrip, {
   DEVICE_CHANNELS,
+  bringIntoBar,
   knobRows,
   type ActiveSound,
   type DeviceChannel,
   type LiveInputPanelProps,
   type PluginsProps,
 } from '@/pages/live/device-strip'
+import { CARRY_HOLD_MS } from '@/pages/live/channel-carry'
+import { mergeOps } from '@/pages/live/channel-merge'
+import { chainText } from '@/pages/live/channel-panels'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
+import { mapTargetFor } from '@/pages/live/map-targets'
 import type { MidiMapLink } from '@/pages/live/midi-map-cell'
 import { resetPickPrefs } from '@/pages/live/pick-prefs'
-import { effectsText, levelText, strokesText, type MixChannel, type MixProps } from '@/pages/live/mixer'
+import {
+  effectsText,
+  levelText,
+  strokesText,
+  type MixChannel,
+  type MixMerging,
+  type MixProps,
+} from '@/pages/live/mixer'
 import { DEFAULT_REVERB_SETTINGS } from '@/pages/live/reverb-controls'
 import { TOOL_BAR_DB } from '@/pages/live/strip-tool-cells'
 import { useChords } from '@/pages/live/use-chords'
+import { SwitchedOffContext } from '@/pages/live/use-station-notes'
 import {
   DEFAULT_DEVICE_ROWS,
   DEFAULT_MIX_ROWS,
@@ -736,6 +749,44 @@ describe('Plug-ins in the desktop app', () => {
     expect(screen.getByTestId('plugin-host-status').textContent).toBe(
       'Ready · 0 effects, 0 instruments',
     )
+  })
+
+  // The host says a plug-in's name where it can tell, and a name is not a
+  // path: one with a slash in it was cut down to what came after the slash.
+  it('names the plug-in a scan is on whole, though its name has a slash in it', () => {
+    const { rerender } = render(
+      <Strip plugins={hostProps({ status: 'scanning', scanning: 'Left/Right Swap', plugins: [] }).plugins} />,
+    )
+    openChain('plugins')
+    expect(screen.getByTestId('plugin-host-status').textContent).toBe('Scanning Left/Right Swap')
+    // A file is still named by the last part of its path, on either kind of machine.
+    rerender(
+      <Strip
+        plugins={hostProps({ status: 'scanning', scanning: 'C:\\Plug-ins\\VST3\\Fake Verb.vst3', plugins: [] }).plugins}
+      />,
+    )
+    expect(screen.getByTestId('plugin-host-status').textContent).toBe('Scanning Fake Verb.vst3')
+    // An Audio Unit whose name the host could not tell is still named by its code.
+    rerender(
+      <Strip
+        plugins={hostProps({ status: 'scanning', scanning: 'AudioUnit:Effects/aufx,Fake,Verb', plugins: [] }).plugins}
+      />,
+    )
+    expect(screen.getByTestId('plugin-host-status').textContent).toBe('Scanning aufx,Fake,Verb')
+  })
+
+  // No folder was looked in when the host never started, or stopped: the
+  // list said none was found in them all the same.
+  it('does not say the folders had no plug-ins when the host is not running', () => {
+    const problem = 'The plug-in host did not start: it was not built.'
+    const { rerender } = render(
+      <Strip plugins={hostProps({ status: 'failed', info: null, plugins: [], error: problem }).plugins} />,
+    )
+    openChain('plugins')
+    expect(screen.getByTestId('plugin-list').textContent).not.toContain('No plug-ins found')
+    expect(screen.getByTestId('plugin-list').textContent).toContain('the plug-in host is not running')
+    rerender(<Strip plugins={hostProps({ status: 'lost', plugins: [] }).plugins} />)
+    expect(screen.getByTestId('plugin-list').textContent).not.toContain('No plug-ins found')
   })
 
   it('offers a plug-in instrument in the list and a plug-in effect in every picker, once there is audio', async () => {
@@ -1909,6 +1960,16 @@ describe('Chords in front of the instrument', () => {
     expect(edits).toHaveLength(4)
   })
 
+  it('says of Drift what the piece keeps: the switch and the chords it starts from, not where they have got to', () => {
+    render(<Strip enabled seed={7} />)
+    const drift = screen.getByTestId('chords-drift')
+    const said = () => findInfo(drift, document.body)?.entry.text ?? ''
+    expect(said()).not.toContain('is saved with the arrangement')
+    fireEvent.click(drift)
+    expect(said()).not.toContain('is saved with the arrangement')
+    expect(said()).toContain('worked out from the seed of the piece each time and not saved')
+  })
+
   it('drifts the same way every time for one seed, and another way for another', () => {
     const first = drifted(7, 6)
     expect(drifted(7, 6)).toEqual(first)
@@ -2105,7 +2166,8 @@ describe('Mix first', () => {
       colour: index + 2,
       kind: null,
       strokes: 1,
-      track: live.brushTrack(sound.sampleId)!.track,
+      strip: live.brushTrack(sound.sampleId)!.track.strip,
+      pinned: BRUSH_PINNED_INSERTS,
     }))
     const picked: number[] = []
     function Page() {
@@ -2187,7 +2249,8 @@ describe('The mix', () => {
       colour: index + 2,
       kind: index === 0 ? 'texture' : null,
       strokes: index === 0 ? 2 : 1,
-      track: live.brushTrack(sound.sampleId)!.track,
+      strip: live.brushTrack(sound.sampleId)!.track.strip,
+      pinned: BRUSH_PINNED_INSERTS,
     }))
     return { live, ctx, channels }
   }
@@ -2316,6 +2379,566 @@ describe('The mix', () => {
       expect(Number(part(id, 'meter').getAttribute('aria-valuenow'))).toBe(-60)
     }
     expect((part('keys', 'mute') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  describe('merging two channels', () => {
+    const MOUSE = { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1 }
+    const FINGER = { pointerType: 'touch', pointerId: 7, button: 0, buttons: 1 }
+
+    /** What the page hands the mix to merge with, each call kept. */
+    const mergingOf = (ask: MixMerging['ask'] = null) => ({
+      ask,
+      onRequest: vi.fn<MixMerging['onRequest']>(),
+      onKeep: vi.fn<MixMerging['onKeep']>(),
+      onCancel: vi.fn<MixMerging['onCancel']>(),
+      onSplit: vi.fn<MixMerging['onSplit']>(),
+    })
+
+    let stood: { mockRestore: () => void } | null = null
+    afterEach(() => {
+      stood?.mockRestore()
+      stood = null
+    })
+
+    /** Stands each sound's strip 80 wide, in order from the left, in strips 400 wide and 300 high: jsdom lays nothing out. */
+    function standStrips(...sampleIds: number[]) {
+      stood = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        const at = sampleIds.indexOf(Number(this.dataset.channel))
+        return at >= 0 ? new DOMRect(at * 80, 0, 80, 300) : new DOMRect(0, 0, 400, 300)
+      })
+    }
+
+    const at = (x: number, y = 50) => ({ clientX: x, clientY: y })
+
+    it('carries a sound’s name onto another strip, marks both on the way, and asks the page to merge them', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      const merging = mergingOf()
+      const onSelect = vi.fn()
+      const { container } = render(
+        <Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels, merging, onSelect }} />,
+      )
+      standStrips(7, 9)
+      expect(strip(7).getAttribute('data-channel')).toBe('7')
+      expect(findInfo(part(7, 'name'), document.body)?.entry.text).toContain('Dragged onto the name of another sound it merges the two channels')
+
+      // A press that has hardly moved is still the click that picks the sound.
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(22) })
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      expect(screen.queryByTestId('mixer-carried')).toBeNull()
+
+      // Past that the name is in hand: it rides with the pointer and its strip is dimmed where it stands.
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(40) })
+      expect(strip(7).getAttribute('data-carried')).toBe('true')
+      expect(screen.getByTestId('mixer-strips').classList.contains('al-mix__strips--carrying')).toBe(true)
+      expect(screen.getByTestId('mixer-carried').textContent).toBe('Rain on tin')
+      expect(strip(9).hasAttribute('data-drop')).toBe(false)
+
+      // Over another sound's strip, that strip is lit and the name says where it would go.
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      expect(strip(9).getAttribute('data-drop')).toBe('true')
+      expect(screen.getByTestId('mixer-carried').textContent).toBe('Rain on tininto Choir pad')
+      expect(screen.getByTestId('mixer-carried').style.transform).toBe('translate(130px, 40px)')
+      // The name in hand is the mix's own picture of the carry, with nothing to press.
+      expect(undescribedControls(container)).toEqual([])
+
+      // Past the sounds' strips (the keys, the mic) there is nothing to go into.
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(200) })
+      expect(strip(9).hasAttribute('data-drop')).toBe(false)
+      expect(screen.getByTestId('mixer-carried').textContent).toBe('Rain on tin')
+
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(120) })
+      expect(merging.onRequest).toHaveBeenCalledExactlyOnceWith(7, 9)
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      expect(strip(9).hasAttribute('data-drop')).toBe(false)
+      expect(screen.queryByTestId('mixer-carried')).toBeNull()
+      // The click the button sends as it goes up is the carry's: no sound is picked by it, and where the
+      // press was the second of two quick ones, no chain is opened by the double-click that follows.
+      fireEvent.click(part(9, 'name'))
+      fireEvent.doubleClick(part(9, 'name'))
+      expect(onSelect).not.toHaveBeenCalled()
+      // The one after is a click again.
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 0))
+      })
+      fireEvent.click(part(9, 'name'))
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(9)
+    })
+
+    it('merges nothing when the name is let go off the strips, on its own strip, or after Escape', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      const merging = mergingOf()
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels, merging }} />)
+      standStrips(7, 9)
+
+      // Let go between the strips and the Master.
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(300) })
+      expect(strip(7).getAttribute('data-carried')).toBe('true')
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(300) })
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+
+      // Let go on the strip it came from.
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(60) })
+      expect(strip(7).hasAttribute('data-drop')).toBe(false)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(60) })
+
+      // Far above the strips the pointer is over none of them.
+      fireEvent.pointerDown(part(9, 'name'), { ...MOUSE, ...at(100, 290) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(20, 290) })
+      expect(strip(7).getAttribute('data-drop')).toBe('true')
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(20, 400) })
+      expect(strip(7).hasAttribute('data-drop')).toBe(false)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(20, 400) })
+
+      // Escape with the name over a strip puts it back, and the key goes no further.
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      expect(strip(9).getAttribute('data-drop')).toBe('true')
+      const behind = vi.fn()
+      document.body.addEventListener('keydown', behind)
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      document.body.removeEventListener('keydown', behind)
+      expect(behind).not.toHaveBeenCalled()
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      expect(strip(9).hasAttribute('data-drop')).toBe(false)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(120) })
+
+      // A pointer the system took away (a call, a gesture) merges nothing either.
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      fireEvent.pointerCancel(window, { ...MOUSE, ...at(120) })
+      expect(strip(9).hasAttribute('data-drop')).toBe(false)
+
+      // A press whose button went up unseen (over a menu the press opened) is over: the pointer passing
+      // by later takes no name, and the click after it merges nothing.
+      const hover = { ...MOUSE, buttons: 0 }
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...hover, ...at(120) })
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(130) })
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(130) })
+      // The menu itself ends it too, and a name already in hand is put back.
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      expect(strip(9).getAttribute('data-drop')).toBe('true')
+      fireEvent.contextMenu(part(7, 'name'))
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(120) })
+
+      expect(merging.onRequest).not.toHaveBeenCalled()
+    })
+
+    it('scrolls the strips at an end only once the pointer has been clear of it, and reads the strip again as they scroll', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      const merging = mergingOf()
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels, merging }} />)
+      standStrips(7, 9)
+      const scroller = screen.getByTestId('mixer-strips')
+      const frames = () =>
+        act(async () => {
+          await new Promise((done) => setTimeout(done, 80))
+        })
+
+      // Taken beside the left end of strips that are scrolled, the name stays under the pointer.
+      scroller.scrollLeft = 100
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(8) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(14) })
+      expect(strip(7).getAttribute('data-carried')).toBe('true')
+      await frames()
+      expect(scroller.scrollLeft).toBe(100)
+      // Carried clear of the end and back to it, the strips scroll that way.
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(200) })
+      await frames()
+      expect(scroller.scrollLeft).toBe(100)
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(8) })
+      await frames()
+      expect(scroller.scrollLeft).toBeLessThan(100)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(200, 500) })
+
+      // A wheel scrolls the strips under a pointer that is still: the strip it is over is the one now under it.
+      scroller.scrollLeft = 0
+      fireEvent.pointerDown(part(9, 'name'), { ...MOUSE, ...at(100) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(200) })
+      expect(strip(7).hasAttribute('data-drop')).toBe(false)
+      scroller.scrollLeft = -160
+      fireEvent.scroll(scroller)
+      expect(strip(7).getAttribute('data-drop')).toBe('true')
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(200) })
+      expect(merging.onRequest).toHaveBeenCalledExactlyOnceWith(9, 7)
+      scroller.scrollLeft = 0
+    })
+
+    it('takes a name under a finger only once it has been held, so a swipe still scrolls the strips', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      const merging = mergingOf()
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels, merging }} />)
+      standStrips(7, 9)
+      const held = () =>
+        act(async () => {
+          await new Promise((done) => setTimeout(done, CARRY_HOLD_MS + 40))
+        })
+
+      // A finger that moves first is scrolling: nothing is taken, then or later.
+      fireEvent.pointerDown(part(7, 'name'), { ...FINGER, ...at(20) })
+      fireEvent.pointerMove(window, { ...FINGER, ...at(60) })
+      await held()
+      fireEvent.pointerMove(window, { ...FINGER, ...at(120) })
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      fireEvent.pointerUp(window, { ...FINGER, ...at(120) })
+      expect(merging.onRequest).not.toHaveBeenCalled()
+
+      // Held a moment, the name comes up under the finger, and from then a move carries it.
+      fireEvent.pointerDown(part(7, 'name'), { ...FINGER, ...at(20) })
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      await held()
+      expect(strip(7).getAttribute('data-carried')).toBe('true')
+      // The page under a carrying finger does not scroll.
+      const scroll = new Event('touchmove', { bubbles: true, cancelable: true })
+      window.dispatchEvent(scroll)
+      expect(scroll.defaultPrevented).toBe(true)
+      fireEvent.pointerMove(window, { ...FINGER, ...at(120) })
+      expect(strip(9).getAttribute('data-drop')).toBe('true')
+      // The name hangs clear above the finger.
+      expect(screen.getByTestId('mixer-carried').style.transform).toBe('translate(130px, 14px)')
+      fireEvent.pointerUp(window, { ...FINGER, ...at(120) })
+      expect(merging.onRequest).toHaveBeenCalledExactlyOnceWith(7, 9)
+    })
+
+    it('carries nothing where the page merges nothing, or with one sound alone in the mix', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      const { unmount } = render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} />)
+      standStrips(7, 9)
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      expect(findInfo(part(7, 'name'), document.body)?.entry.text).not.toContain('merges the two channels')
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(120) })
+      unmount()
+
+      const merging = mergingOf()
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: channels.slice(0, 1), merging }} />)
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(120) })
+      expect(merging.onRequest).not.toHaveBeenCalled()
+    })
+
+    it('carries nothing on a remote, where the mix is worked on the main station, and puts an open question away', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      const merging = mergingOf({ from: 7, into: 9 })
+      render(
+        <SwitchedOffContext value={{ main: 'Mac app' }}>
+          <Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels, merging }} />
+        </SwitchedOffContext>,
+      )
+      standStrips(7, 9)
+      await waitFor(() => expect(merging.onCancel).toHaveBeenCalled())
+      expect(screen.queryByTestId('merge-ask')).toBeNull()
+      expect(findInfo(part(7, 'name'), document.body)?.entry.text).not.toContain('merges the two channels')
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      expect(strip(7).hasAttribute('data-carried')).toBe(false)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(120) })
+      expect(merging.onRequest).not.toHaveBeenCalled()
+      expect(undescribedControls(document.body)).toEqual([])
+    })
+
+    it('names a long chain by its first two effects and counts the rest', () => {
+      expect(chainText(['Chorus'])).toBe('Chorus')
+      expect(chainText(['Chorus', 'Tape echo'])).toBe('Chorus, Tape echo')
+      expect(chainText(['Chorus', 'Tape echo', 'Hall'])).toBe('Chorus, Tape echo +1')
+      expect(chainText(['Chorus', 'Tape echo', 'Hall', 'EQ'])).toBe('Chorus, Tape echo +2')
+    })
+
+    it('asks which chain to keep when both have effects, with the channel that stays as the row in hand', async () => {
+      const { live, ctx, channels } = await mixOf(RAIN, CHOIR)
+      registerFake(live, ctx, 'tape-echo', 'Tape echo', 'delay')
+      registerFake(live, ctx, 'ambient-chorus', 'Chorus', 'modulation')
+      await act(async () => {
+        channels[0].strip.addInsert(await live.engine.devices.create('tape-echo', live.context))
+        channels[1].strip.addInsert(await live.engine.devices.create('ambient-chorus', live.context))
+        channels[1].strip.addInsert(await live.engine.devices.create('tape-echo', live.context))
+      })
+      const merging = mergingOf({ from: 7, into: 9 })
+      const { rerender } = render(
+        <Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels, merging }} />,
+      )
+      const panel = await screen.findByTestId('merge-ask')
+      expect(panel.getAttribute('role')).toBe('dialog')
+      expect(panel.getAttribute('aria-label')).toBe('Merge Rain on tin into Choir pad')
+      expect(screen.getByTestId('merge-ask-head').textContent).toBe('Merge Rain on tin into Choir padesc')
+      expect(panel.textContent).toContain('Both have effects. Keep which chain?')
+      // The channel that stays comes first and has the keys; each row names the effects of its chain, in signal order.
+      const rows = [...panel.querySelectorAll('button[data-row]')]
+      expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual(['merge-keep-into', 'merge-keep-from'])
+      expect(rows.map((row) => row.textContent)).toEqual(['Choir padChorus, Tape echo', 'Rain on tinTape echo'])
+      expect(screen.getByTestId('merge-keep-into-chain').textContent).toBe('Chorus, Tape echo')
+      expect(screen.getByTestId('merge-keep-from-chain').textContent).toBe('Tape echo')
+      expect(rows.map((row) => row.getAttribute('title'))).toEqual([
+        'Keep the effects of Choir pad: Chorus, Tape echo',
+        'Keep the effects of Rain on tin: Tape echo',
+      ])
+      expect(document.activeElement).toBe(rows[0])
+      expect(undescribedControls(document.body)).toEqual([])
+      expect(findInfo(rows[1], document.body)?.entry.text).toContain('moved onto Choir pad')
+
+      // Up and Down go between the two and stop at the ends, Tab goes round; a key in the panel is not the page's.
+      const page = vi.fn()
+      window.addEventListener('keydown', page)
+      fireEvent.keyDown(rows[0], { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(rows[1])
+      fireEvent.keyDown(rows[1], { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(rows[1])
+      fireEvent.keyDown(rows[1], { key: 'ArrowUp' })
+      expect(document.activeElement).toBe(rows[0])
+      fireEvent.keyDown(rows[0], { key: 'Tab', shiftKey: true })
+      expect(document.activeElement).toBe(rows[1])
+      fireEvent.keyDown(rows[1], { key: 'Tab' })
+      expect(document.activeElement).toBe(rows[0])
+      fireEvent.keyDown(rows[0], { key: ' ' })
+      window.removeEventListener('keydown', page)
+      expect(page).not.toHaveBeenCalled()
+
+      fireEvent.click(rows[1])
+      expect(merging.onKeep).toHaveBeenCalledExactlyOnceWith(7, 9, 'from')
+      fireEvent.click(rows[0])
+      expect(merging.onKeep).toHaveBeenLastCalledWith(7, 9, 'into')
+
+      // Escape and a press outside leave the channels as they are.
+      fireEvent.keyDown(rows[0], { key: 'Escape' })
+      expect(merging.onCancel).toHaveBeenCalledTimes(1)
+      fireEvent.pointerDown(strip('keys'), MOUSE)
+      expect(merging.onCancel).toHaveBeenCalledTimes(2)
+      fireEvent.pointerDown(rows[0], MOUSE)
+      expect(merging.onCancel).toHaveBeenCalledTimes(2)
+
+      // Answered, the panel goes and the keys are the strip's name again.
+      rerender(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels, merging: mergingOf() }} />)
+      expect(screen.queryByTestId('merge-ask')).toBeNull()
+      expect(document.activeElement).toBe(part(9, 'name'))
+    })
+
+    it('drops a question about a channel that has left the mix', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      const merging = mergingOf({ from: 7, into: 9 })
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: channels.slice(1), merging }} />)
+      await waitFor(() => expect(merging.onCancel).toHaveBeenCalled())
+      expect(screen.queryByTestId('merge-ask')).toBeNull()
+    })
+
+    it('draws a merged channel on the bus its sounds share: the fader, mute, solo and effects are the bus’s', async () => {
+      const KEYS_PAD = { sampleId: 11, name: 'Felt keys' }
+      const { live, ctx, channels } = await mixOf(RAIN, CHOIR, KEYS_PAD)
+      registerFake(live, ctx, 'tape-echo', 'Tape echo', 'delay')
+      // The choir goes into the rain, as the page merges them.
+      await act(async () => {
+        live.document.apply({ type: 'batch', ops: mergeOps(live.document.score, 9, 7, 'into'), label: 'Merge' })
+        await live.whenRendered()
+      })
+      const channel = live.channelStrip(7)!
+      expect([channel.owner, channel.pinned, channel.shared]).toEqual(['channel-7', 0, true])
+      expect(live.channelStrip(9)!.strip).toBe(channel.strip)
+      expect(live.channelStrip(11)).toMatchObject({ owner: 'brush-11', pinned: BRUSH_PINNED_INSERTS, shared: false })
+      const bus = channel.strip
+      const rain = live.brushTrack(7)!.track.strip
+      const choir = live.brushTrack(9)!.track.strip
+      const one: MixChannel[] = [
+        { ...channels[0], strip: bus, pinned: 0, strokes: 3, merged: [{ ...CHOIR, colour: 3, strokes: 1 }] },
+        channels[2],
+      ]
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: one, merging: mergingOf() }} />)
+      expect(stripIds()).toEqual([
+        'mixer-strip-7',
+        'mixer-strip-11',
+        'mixer-strip-keys',
+        'mixer-strip-mic',
+        'mixer-strip-master',
+      ])
+      expect(text(7, 'note')).toBe('2 sounds')
+
+      // The fader is the bus's: both sounds follow it, and their own tracks stay where they were.
+      fireEvent.keyDown(fader(7), { key: 'ArrowDown' })
+      await waitFor(() => expect(bus.level).toBeCloseTo(10 ** (-0.1 / 20), 4))
+      expect(findStripHost(live.document.score, 'channel-7')?.strip.level).toBeCloseTo(10 ** (-0.1 / 20), 4)
+      expect([rain.level, choir.level]).toEqual([1, 1])
+
+      fireEvent.click(part(7, 'mute'))
+      await waitFor(() => expect(bus.mute).toBe(true))
+      expect(strip(7).getAttribute('data-quiet')).toBe('true')
+      expect([rain.mute, choir.mute]).toEqual([false, false])
+      fireEvent.click(part(7, 'mute'))
+      await waitFor(() => expect(bus.mute).toBe(false))
+
+      // A solo on the channel keeps its sounds open and silences the strips that are not in it.
+      fireEvent.click(part(7, 'solo'))
+      await waitFor(() => expect(bus.solo).toBe(true))
+      await waitFor(() => expect(strip(11).getAttribute('data-quiet')).toBe('true'))
+      expect(live.brushTrack(11)!.track.strip.implicitlyMuted).toBe(true)
+      expect([rain.implicitlyMuted, choir.implicitlyMuted, bus.implicitlyMuted]).toEqual([false, false, false])
+      expect(strip(7).getAttribute('data-quiet')).toBeNull()
+      expect(screen.getByTestId('mix-soloed').textContent).toBe('1')
+
+      // An effect given to either sound goes on the bus, where nothing is pinned in front of it.
+      const row = (id: string | number) => screen.getByTestId(`mix-open-chain-${id}`)
+      expect(row(7).textContent).toBe('Chain')
+      await act(async () => {
+        await live.addEffect('sound', { deviceId: 'tape-echo', params: {} }, 9)
+      })
+      await waitFor(() => expect(row(7).textContent).toBe('Chain1'))
+      expect(bus.inserts.map((device) => device.id)).toEqual(['tape-echo'])
+      expect(live.effectIds('sound', 7)).toEqual(['tape-echo'])
+      expect(rain.inserts.map((device) => device.id)).toEqual(['utility'])
+
+      // Map mode finds a knob of that effect on the bus, by the id the arrangement has for it.
+      const chain = document.createElement('div')
+      chain.setAttribute('data-lm-strip', 'channel-7')
+      chain.innerHTML =
+        '<div data-lm-insert="0"><div data-lm-device aria-label="Tape echo"><div data-lm-param="time"><span role="slider" aria-label="Time"></span></div></div></div>'
+      const [echo] = findStripHost(live.document.score, 'channel-7')!.strip.inserts
+      expect(mapTargetFor(chain.querySelector('[data-lm-param]')!, live)).toEqual({
+        target: { kind: 'device', device: echo.id, param: 'time' },
+        label: 'Tape echo Time',
+      })
+    })
+
+    it('counts and clears the solo of a merged channel whose strokes are gone, which has no strip to show it', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      // The choir went into the rain, the channel was soloed, and then the last stroke of both was removed.
+      await act(async () => {
+        live.document.apply({ type: 'batch', ops: mergeOps(live.document.score, 9, 7, 'into'), label: 'Merge' })
+        live.arbiter.apply({ type: 'strip.solo', owner: 'channel-7', solo: true })
+        await live.whenRendered()
+      })
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: [], merging: mergingOf() }} />)
+      expect(channels.length).toBe(2)
+      expect(screen.queryByTestId('mixer-strip-7')).toBeNull()
+      expect(strip('keys').getAttribute('data-quiet')).toBe('true')
+      expect(screen.getByTestId('mix-soloed').textContent).toBe('1')
+      fireEvent.click(screen.getByTestId('mix-clear-solo'))
+      await waitFor(() => expect(live.channelBus(7)!.strip.solo).toBe(false))
+      expect(findStripHost(live.document.score, 'channel-7')?.strip.solo).toBe(false)
+      await waitFor(() => expect(strip('keys').getAttribute('data-quiet')).toBeNull())
+      expect(screen.getByTestId('mix-soloed').textContent).toBe('none')
+    })
+
+    it('holds the chain out of reach until the engine has built the strip a merge gave the channel', async () => {
+      const { live } = await mixOf(RAIN, CHOIR)
+      const sound = { ...RAIN, colour: 2 }
+      const { rerender } = render(<Strip live={live} sound={sound} />)
+      openChain('sound')
+      const zone = () => screen.getByTestId('sound-chain-zone')
+      await waitFor(() => expect(zone().hasAttribute('inert')).toBe(false))
+      // The arrangement has the merge at once; the chain drawn is the rain's own track's until the engine has the bus.
+      act(() => {
+        live.document.apply({ type: 'batch', ops: mergeOps(live.document.score, 9, 7, 'into'), label: 'Merge' })
+      })
+      rerender(<Strip live={live} sound={{ ...sound }} />)
+      expect(live.channelBus(7)).toBeNull()
+      expect(zone().hasAttribute('inert')).toBe(true)
+      await act(async () => {
+        await live.whenRendered()
+      })
+      await waitFor(() => expect(zone().hasAttribute('inert')).toBe(false))
+      expect(live.channelBus(7)).not.toBeNull()
+    })
+
+    it('holds a strip out of reach while the engine has not built the channel a merge gave it', async () => {
+      const { live, channels } = await mixOf(RAIN, CHOIR)
+      const { rerender } = render(
+        <Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels, merging: mergingOf() }} />,
+      )
+      expect(strip(7).hasAttribute('inert')).toBe(false)
+      // The arrangement has the merge, the engine not yet: the strip drawn is still the rain's own track's.
+      const behind: MixChannel[] = [{ ...channels[0], behind: true }]
+      rerender(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: behind, merging: mergingOf() }} />)
+      expect(strip(7).hasAttribute('inert')).toBe(true)
+      expect(strip('keys').hasAttribute('inert')).toBe(false)
+    })
+
+    it('counts the sounds of a merged channel, lists them from that line, and splits one off or all', async () => {
+      const KEYS_PAD = { sampleId: 11, name: 'Felt keys' }
+      const { live, channels } = await mixOf(RAIN, CHOIR, KEYS_PAD)
+      // The choir and the felt keys were merged into the rain: one strip is left.
+      const merged = [
+        { ...CHOIR, colour: 3, strokes: 1 },
+        { ...KEYS_PAD, colour: 4, strokes: 3 },
+      ]
+      const one: MixChannel[] = [{ ...channels[0], strokes: 6, merged }]
+      const merging = mergingOf()
+      const { rerender } = render(
+        <Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: one, merging }} />,
+      )
+      expect(stripIds()).toEqual(['mixer-strip-7', 'mixer-strip-keys', 'mixer-strip-mic', 'mixer-strip-master'])
+      expect(text(7, 'note')).toBe('3 sounds')
+      const note = part(7, 'note')
+      expect(note.tagName).toBe('BUTTON')
+      expect(note.getAttribute('aria-haspopup')).toBe('dialog')
+      expect(findInfo(note, document.body)?.entry.title).toBe('Merged sounds')
+      expect(findInfo(note, document.body)?.entry.text).toContain('Rain on tin, Choir pad and Felt keys, 6 strokes in all')
+      // Alone in the mix its name has nothing to be carried onto.
+      expect(findInfo(part(7, 'name'), document.body)?.entry.text).not.toContain('merges the two channels')
+      expect(screen.queryByTestId('merged-sounds')).toBeNull()
+
+      fireEvent.click(note)
+      const panel = await screen.findByTestId('merged-sounds')
+      expect(panel.getAttribute('aria-label')).toBe('Sounds merged into Rain on tin')
+      expect(screen.getByTestId('merged-sounds-head').textContent).toBe('Rain on tin also plays 2 soundsesc')
+      const rows = [...panel.querySelectorAll('button[data-row]')]
+      expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual(['split-9', 'split-11', 'split-all'])
+      expect(rows.map((row) => row.textContent)).toEqual(['Choir pad1 strokeSplit', 'Felt keys3 strokesSplit', 'Split all'])
+      expect(document.activeElement).toBe(rows[0])
+      expect(undescribedControls(document.body)).toEqual([])
+
+      // Return held on the line that opened the list comes again on the first row: it splits nothing.
+      expect(fireEvent.keyDown(rows[0], { key: 'Enter', repeat: true })).toBe(false)
+      expect(fireEvent.keyDown(rows[0], { key: 'Enter' })).toBe(true)
+
+      // A row splits its sound off, and the list closes on it. The keys go to the strip's name: the line
+      // that opened the list is no list's once the last sound is split off.
+      fireEvent.click(rows[1])
+      expect(merging.onSplit).toHaveBeenCalledExactlyOnceWith(11)
+      expect(screen.queryByTestId('merged-sounds')).toBeNull()
+      expect(document.activeElement).toBe(part(7, 'name'))
+
+      // Split all names the channel itself: every sound merged into it.
+      fireEvent.click(part(7, 'note'))
+      fireEvent.click(await screen.findByTestId('split-all'))
+      expect(merging.onSplit).toHaveBeenLastCalledWith(7)
+      expect(screen.queryByTestId('merged-sounds')).toBeNull()
+
+      // Escape closes the list and changes nothing.
+      fireEvent.click(part(7, 'note'))
+      fireEvent.keyDown(await screen.findByTestId('split-9'), { key: 'Escape' })
+      expect(screen.queryByTestId('merged-sounds')).toBeNull()
+      expect(merging.onSplit).toHaveBeenCalledTimes(2)
+      expect(document.activeElement).toBe(part(7, 'note'))
+
+      // With one sound merged there is no Split all, and the line is a count of two.
+      rerender(
+        <Strip
+          live={live}
+          view="mix"
+          rows={DEFAULT_MIX_ROWS}
+          mix={{ channels: [{ ...one[0], merged: merged.slice(0, 1) }, channels[2]], merging }}
+        />,
+      )
+      expect(text(7, 'note')).toBe('2 sounds')
+      expect(text(11, 'note')).toBe('1 stroke')
+      expect(part(11, 'note').tagName).toBe('P')
+      fireEvent.click(part(7, 'note'))
+      await screen.findByTestId('split-9')
+      expect(screen.queryByTestId('split-all')).toBeNull()
+
+      // A list whose channel is split from elsewhere (an undo, the agent) goes with it.
+      rerender(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels, merging }} />)
+      expect(screen.queryByTestId('merged-sounds')).toBeNull()
+      expect(text(7, 'note')).toBe('2 strokes')
+    })
   })
 
   describe('the strips’ own tools', () => {
@@ -2886,6 +3509,17 @@ describe('The mix', () => {
     expect(screen.queryByTestId('mix-hints')).toBeNull()
     expect(screen.getByTestId('mix-sounds').textContent).toBe('2')
   })
+
+  it('counts the sounds and not the strips: two sounds merged into one channel are two sounds', async () => {
+    const { live, channels } = await mixOf(RAIN, CHOIR)
+    const merged = [{ ...channels[0], strokes: 2, merged: [{ ...CHOIR, colour: 3, strokes: 1 }] }]
+    render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: merged }} />)
+    expect(screen.getAllByTestId(/^mixer-strip-\d+$/)).toHaveLength(1)
+    expect(screen.getByTestId('mix-sounds').textContent).toBe('2')
+    expect(findInfo(screen.getByTestId('mix-sounds'), document.body)?.entry.text).toContain(
+      'Sounds merged into one channel share a strip',
+    )
+  })
 })
 
 describe('A strip of the Mix as a channel of a console', () => {
@@ -2988,3 +3622,37 @@ describe('The mix under a swipe', () => {
     expect(calls).toEqual([])
   })
 })
+
+describe('bringIntoBar, a control the keys put the focus on', () => {
+  const box = (left: number, right: number) => () =>
+    ({ left, right, top: 0, bottom: 20, width: right - left, height: 20, x: left, y: 0 }) as DOMRect
+  /** A bar from 364 to 1440 with one control in it, focused by the keys or by a press. */
+  function control(left: number, right: number, byKeys = true) {
+    const bar = document.createElement('div')
+    const knob = document.createElement('button')
+    bar.append(knob)
+    bar.getBoundingClientRect = box(364, 1440)
+    knob.getBoundingClientRect = box(left, right)
+    knob.matches = (selector: string) => selector === ':focus-visible' && byKeys
+    const scrolled = vi.fn()
+    knob.scrollIntoView = scrolled
+    bringIntoBar(bar, knob)
+    return scrolled
+  }
+
+  it('is scrolled into the bar when its edge cuts it, at either end, and by no more than that takes', () => {
+    // One of thirty px inside the bar's right edge, and five of thirty inside its left.
+    expect(control(1439, 1469)).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+    expect(control(339, 369)).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+    expect(control(2000, 2030)).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays where it is when it stands whole in the bar, when a press focused it, and when it is not drawn', () => {
+    expect(control(400, 430)).not.toHaveBeenCalled()
+    expect(control(364, 1440)).not.toHaveBeenCalled()
+    // Pressed with the pointer: the bar does not move under the pointer.
+    expect(control(1439, 1469, false)).not.toHaveBeenCalled()
+    expect(control(0, 0)).not.toHaveBeenCalled()
+  })
+})
+

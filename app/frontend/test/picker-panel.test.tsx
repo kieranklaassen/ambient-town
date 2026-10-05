@@ -13,7 +13,7 @@ import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PlayCell } from '@/pages/live/browser-list'
-import { ActionCell, Chip, PickGroup, PickerPanel, PickerSearch, StarCell, useRowInView } from '@/pages/live/picker'
+import { ActionCell, Chip, PickGroup, PickerPanel, PickerSearch, StarCell, focusCell, useRowInView } from '@/pages/live/picker'
 
 afterEach(() => {
   cleanup()
@@ -140,6 +140,29 @@ describe('PickerPanel, Left and Right in a list of two columns', () => {
     expect(onMove).not.toHaveBeenCalled()
     expect(fireEvent.keyDown(search, { key: 'ArrowDown' })).toBe(false)
     expect(onMove).toHaveBeenCalledExactlyOnceWith(1)
+  })
+})
+
+describe('PickerPanel, a key held down', () => {
+  it('is one Return on a row, with Shift too, and one press of a chip', () => {
+    const { onEnter } = open()
+    const search = screen.getByTestId('search')
+    search.focus()
+    expect(fireEvent.keyDown(search, { key: 'Enter', code: 'Enter', shiftKey: true })).toBe(false)
+    // The repeats are taken and do nothing: a row is added once, not once more for each.
+    for (let repeat = 0; repeat < 12; repeat += 1)
+      expect(fireEvent.keyDown(search, { key: 'Enter', code: 'Enter', shiftKey: true, repeat: true })).toBe(false)
+    expect(onEnter).toHaveBeenCalledTimes(1)
+    // Let go and pressed again, it is a Return again.
+    fireEvent.keyUp(search, { key: 'Enter', code: 'Enter' })
+    fireEvent.keyDown(search, { key: 'Enter', code: 'Enter' })
+    expect(onEnter).toHaveBeenCalledTimes(2)
+    // On a chip the first is the chip's own press; a repeat is kept from pressing it again.
+    const chip = screen.getByTestId('chip')
+    chip.focus()
+    expect(fireEvent.keyDown(chip, { key: 'Enter', code: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(chip, { key: 'Enter', code: 'Enter', repeat: true })).toBe(false)
+    expect(onEnter).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -459,5 +482,139 @@ describe('PickerPanel, its place', () => {
     bar.getBoundingClientRect = rect(420)
     act(() => laidOut())
     expect(top()).toBe('220px')
+  })
+})
+
+describe('PickerPanel, its cell moved or taken away while it is open', () => {
+  const at = (left: number, top = 600) => () =>
+    ({ top, bottom: top + 20, left, right: left + 80, width: 80, height: 20, x: left, y: top }) as DOMRect
+  const drawn = (is: boolean) => () => (is ? [at(0)()] : []) as unknown as DOMRectList
+
+  it('follows its cell when the chain is put in another order, with no scroll and no change of size', async () => {
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1440)
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(900)
+    render(<Picker />)
+    const cell = screen.getByTestId('cell')
+    cell.getBoundingClientRect = at(400)
+    fireEvent.click(cell)
+    const left = () => screen.getByTestId('panel').style.left
+    expect(left()).toBe('400px')
+    // Another author moves the plate: its cell stands elsewhere, and the bar's children are in another order.
+    cell.getBoundingClientRect = at(900)
+    const bar = screen.getByTestId('bar')
+    act(() => {
+      bar.insertBefore(cell, bar.firstChild)
+    })
+    await waitFor(() => expect(left()).toBe('900px'))
+  })
+
+  it('closes when its cell is no longer drawn, and is not put at the window’s edge', async () => {
+    let laidOut: () => void = () => {}
+    const watched: Element[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          laidOut = callback
+        }
+        observe(element: Element) {
+          watched.push(element)
+        }
+        disconnect() {}
+      },
+    )
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1440)
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(900)
+    render(<Picker />)
+    const cell = screen.getByTestId('cell')
+    cell.getBoundingClientRect = at(400)
+    cell.getClientRects = drawn(true)
+    fireEvent.click(cell)
+    expect(screen.getByTestId('panel').style.left).toBe('400px')
+    // The cell is watched for itself: the bar folded away changes no pane's size but its own.
+    expect(watched).toContain(cell)
+    // Folded away with its bar by another author: no box at all.
+    cell.getBoundingClientRect = at(0, 0)
+    cell.getClientRects = drawn(false)
+    act(() => laidOut())
+    // It stays where it is for a moment, not at the window's edge, and then closes.
+    expect(screen.getByTestId('panel').style.left).toBe('400px')
+    await waitFor(() => expect(screen.queryByTestId('panel')).toBeNull())
+  })
+
+  it('stays when its cell is back within the moment, and in a window as narrow as a phone’s', async () => {
+    let laidOut: () => void = () => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          laidOut = callback
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const width = vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1440)
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(900)
+    render(<Picker />)
+    const cell = screen.getByTestId('cell')
+    cell.getBoundingClientRect = at(400)
+    cell.getClientRects = drawn(true)
+    fireEvent.click(cell)
+    // A window made wide again lays its bar out a moment later: the cell is gone and back.
+    cell.getClientRects = drawn(false)
+    act(() => laidOut())
+    cell.getBoundingClientRect = at(500)
+    cell.getClientRects = drawn(true)
+    act(() => laidOut())
+    await new Promise((done) => setTimeout(done, 400))
+    expect(screen.getByTestId('panel').style.left).toBe('500px')
+    // On a phone the bar folds by itself under a panel that fills the window.
+    width.mockReturnValue(420)
+    cell.getClientRects = drawn(false)
+    act(() => laidOut())
+    await new Promise((done) => setTimeout(done, 400))
+    expect(screen.getByTestId('panel').style.width).toBe('420px')
+  })
+
+  it('stays open over a cell that was never laid out, as under a test that draws nothing', () => {
+    let laidOut: () => void = () => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          laidOut = callback
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    openPicker()
+    act(() => laidOut())
+    expect(screen.getByTestId('panel')).toBeTruthy()
+  })
+})
+
+describe('focusCell, the focus given to a cell among a plate’s tools', () => {
+  it('has the plate show its tools for as long as it takes, since what is not drawn takes no focus', () => {
+    render(
+      <div className="lm-plate" data-testid="plate">
+        <button type="button" data-testid="save" />
+      </div>,
+    )
+    const plate = screen.getByTestId('plate')
+    const save = screen.getByTestId('save')
+    let shownFor: boolean | null = null
+    const focus = save.focus.bind(save)
+    save.focus = () => {
+      shownFor = plate.hasAttribute('data-lm-refocus')
+      focus()
+    }
+    focusCell(save)
+    expect(shownFor).toBe(true)
+    expect(document.activeElement).toBe(save)
+    expect(plate.hasAttribute('data-lm-refocus')).toBe(false)
+    // Nothing to do for no cell.
+    focusCell(null)
   })
 })

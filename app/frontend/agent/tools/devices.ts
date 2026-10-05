@@ -22,6 +22,7 @@ import {
   type Operation,
   type PatchDevice,
 } from '@kieranklaassen/live-mix'
+import { isMissingNativeDevice } from '@kieranklaassen/live-mix/native'
 
 import { addedEffectIndex } from '@/audio/arrangement-score'
 import { currentDeviceId } from '@/audio/device-ids'
@@ -58,7 +59,7 @@ import {
   resolveChannel,
   type ChannelTarget,
 } from './shared'
-import { ownKey } from '@/audio/own-key'
+import { inheritedKey, ownKey } from '@/audio/own-key'
 
 const EFFECT_INDEX = integer('Which effect: its place in the chain, 0 first (see get_channel).', {
   minimum: 0,
@@ -134,7 +135,8 @@ function goneWhileMade(deviceId: string): string {
 /** One edit of the document, in the agent's name, as its own undo step. */
 function applyScored(arbiter: Arbiter, op: Operation, label: string): void {
   const { outcome, ticket } = arbiter.apply(op, { author: AGENT_AUTHOR, label })
-  arbiter.endGesture()
+  // Only an edit that was made ends a step: refused, it would cut the drag it was refused for in two.
+  if (outcome === 'applied') arbiter.endGesture()
   if (outcome !== 'applied') {
     // A deferred write would land when the person lets go, after the caller was told it was not made.
     if (ticket !== undefined) arbiter.cancel(ticket)
@@ -168,7 +170,7 @@ function checkEffect(host: AgentHost, device: PatchDevice): void {
  * name, as it does when the person picks the preset. A name the effect ships
  * is left to the effect.
  */
-function withSavedPreset(host: AgentHost, effect: PatchDevice): PatchDevice {
+function withSavedPreset(host: AgentHost, effect: PatchDevice, loaded?: Device): PatchDevice {
   if (effect.preset === undefined) return effect
   const descriptor = describeDevice(host)(effect.deviceId)
   if (!descriptor || hasPreset(descriptor, effect.preset)) return effect
@@ -176,14 +178,42 @@ function withSavedPreset(host: AgentHost, effect: PatchDevice): PatchDevice {
   if (!own) return effect
   const { preset: _name, ...rest } = effect
   // A value from when the knob reached further stops where its range does today, as the knob does when the
-  // preset is clicked: it is not a value the caller gave, to be refused for.
-  const params = Object.fromEntries(
-    Object.entries(descriptor.params).map(([name, spec]) => [
-      name,
-      own.params[name] === undefined ? spec.default : clampParam(spec, own.params[name]),
-    ]),
-  )
+  // preset is clicked: it is not a value the caller gave, to be refused for. A hosted plug-in's knobs are
+  // its own to say and its descriptor names none: the one on the channel says them, and one not made yet
+  // takes the preset as it was saved, as a click puts it.
+  const knobs = descriptor.dynamicParams ? loaded?.params : descriptor.params
+  const params = knobs
+    ? Object.fromEntries(
+        Object.entries(knobs).map(([name, spec]) => [
+          name,
+          own.params[name] === undefined ? spec.default : clampParam(spec, own.params[name]),
+        ]),
+      )
+    : Object.fromEntries(Object.entries(own.params).filter(([name]) => !inheritedKey(name)))
   return { ...rest, params: { ...params, ...(effect.params ?? {}) } }
+}
+
+/**
+ * A hosted plug-in says its knobs once it is loaded, so what is set on one that is on a channel is held to
+ * the plug-in itself, by name and by range: the engine throws at a name the plug-in lacks, and nothing
+ * written after that reaches the graph. One that did not load is a stand-in with no knob to hold a name
+ * to: it keeps the settings it came with, and a name written beside them is one the plug-in may lack
+ * when it is here again. The app's own devices are held to their descriptors (`checkPatch`).
+ */
+function checkLoaded(host: AgentHost, device: Device, asked: { preset?: string; params?: Record<string, number> }): void {
+  if (!describeDevice(host)(device.id)?.dynamicParams) return
+  const given = Object.entries(asked.params ?? {})
+  if (isMissingNativeDevice(device)) {
+    if (asked.preset === undefined && given.length === 0) return
+    fail(`"${device.id}" is not loaded here, so its parameters cannot be set. ${device.notice}`)
+  }
+  const problems = given.flatMap(([name, value]) => {
+    const spec = ownKey(device.params, name) ? device.params[name] : undefined
+    if (!spec) return [`params.${name} "${device.id}" has no parameter "${name}"; it has ${Object.keys(device.params).join(', ')}`]
+    if (Number.isFinite(value) && value >= spec.min && value <= spec.max) return []
+    return [`params.${name} ${value} is outside ${spec.min}..${spec.max}${spec.unit ? ` ${spec.unit}` : ''}`]
+  })
+  if (problems.length > 0) fail(`${problems.join('; ')}. See get_channel.`)
 }
 
 /** The presets the person saved for an effect, by name, for an answer that lists an effect's presets. */
@@ -293,7 +323,10 @@ export const deviceTools: AgentTool[] = [
     run: async (args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number }, host) => {
       if (args.channel === 'sound' && args.soundId != null) {
         const sound = findSound(host, args.soundId)
-        if (host.state().activeSound?.sampleId !== sound.id) {
+        // A sound merged into another's channel is shown as that channel: the strip names the sound it is named after.
+        const channel =
+          host.arrangement.snapshot.sounds.find((entry) => entry.sampleId === sound.id)?.channel ?? sound.id
+        if (host.state().activeSound?.sampleId !== channel) {
           const stroke = host.arrangement.strokes.find((entry) => entry.sampleId === sound.id)
           if (stroke) host.select(stroke.id)
           else host.pickBrush(sound)
@@ -351,6 +384,7 @@ export const deviceTools: AgentTool[] = [
       const engine = needEngine(host)
       const device = engine.synth.device
       const settings: PatchDevice = { deviceId: engine.instrumentId, preset: args.preset, params: args.params }
+      checkLoaded(host, device, args)
       checkInstrument(host, settings)
       const descriptor = findDeviceDescriptor(host, engine.instrumentId)
       // A preset names every value it sets; without one only what was given changes.
@@ -504,8 +538,10 @@ export const deviceTools: AgentTool[] = [
       }
       const after = await describeChannel(host, resolved)
       if (written !== null && !findDevice(engine.arbiter.score, written.id)) fail(goneWhileMade(effect.deviceId))
-      // The engine only logs a device it could not make; a chain that did not grow says so.
-      if (after.effects.length <= count) {
+      // The engine only logs a device it could not make. One written in the arrangement is asked for by its
+      // id, since another effect may have come or gone while it was made; a chain of the graph's own that
+      // did not grow says so.
+      if (written !== null ? !engine.deviceInGraph(written.id) : after.effects.length <= count) {
         fail(
           owner !== null
             ? `"${effect.deviceId}" could not be loaded here, so it makes no sound. It is written in the arrangement all the same: undo takes it out.`
@@ -546,7 +582,8 @@ export const deviceTools: AgentTool[] = [
       const engine = needEngine(host)
       const resolved = await resolveChannel(host, args)
       const device = effectAt(resolved.target, args.index)
-      const settings = withSavedPreset(host, { deviceId: device.id, preset: args.preset, params: args.params })
+      checkLoaded(host, device, args)
+      const settings = withSavedPreset(host, { deviceId: device.id, preset: args.preset, params: args.params }, device)
       checkEffect(host, settings)
       const values =
         settings.preset !== undefined
@@ -685,8 +722,10 @@ export const deviceTools: AgentTool[] = [
       }
       const after = await describeChannel(host, resolved)
       if (written !== null && !findDevice(engine.arbiter.score, written.id)) fail(goneWhileMade(effect.deviceId))
-      // The engine only logs a device it could not make; a place that does not hold it says so.
-      if (after.effects[args.index]?.deviceId !== effect.deviceId) {
+      // The engine only logs a device it could not make. One written in the arrangement is asked for by its
+      // id, since its place is another once an effect in front of it has come or gone; on a chain of the
+      // graph's own, a place that does not hold it says so.
+      if (written !== null ? !engine.deviceInGraph(written.id) : after.effects[args.index]?.deviceId !== effect.deviceId) {
         fail(
           id !== undefined
             ? `"${effect.deviceId}" could not be loaded here, so it makes no sound. It is written in the arrangement all the same: undo brings "${old.id}" back.`

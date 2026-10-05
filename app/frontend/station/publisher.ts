@@ -27,9 +27,10 @@
 // With no remote following, nothing is sent at all: a station on its own
 // would otherwise put every move of a fader on the relay for nobody.
 
-import { isOperation, type LogEntry } from '@kieranklaassen/live-mix'
+import { isOperation, type LogEntry, type Operation } from '@kieranklaassen/live-mix'
 
 import { stationAuthorId, type Arrangement, type BeatsDelta, type StationEditResult } from '@/pages/live/arrangement'
+import { withoutPluginStates } from '@/pages/live/arrangement-storage'
 import { pieceDigest, pieceForLine } from './digest'
 import { pack, type Arrival, type Back, type Entry, type Need, type NoWhy, type Op, type Unnumbered, type Wire } from './wire'
 
@@ -200,7 +201,9 @@ export class Publisher {
       epoch: this.current,
       seq: entry.seq,
       after,
-      op: entry.op,
+      // A chain made again on another strip (a merge, a split) declares its devices with what their plug-ins
+      // hold: megabytes at times, which the line drops and no remote uses. The piece that goes whole leaves it out too.
+      op: withoutPluginStates(entry.op) as Operation,
       entryKind: entry.kind,
       label: entry.label ?? null,
       echo: this.echoes.get(entry.seq) ?? null,

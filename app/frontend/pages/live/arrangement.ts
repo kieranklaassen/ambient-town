@@ -112,7 +112,9 @@ import {
   brushLaneId,
   brushTrackName,
   brushTracksOf,
+  channelOf,
   createArrangementScore,
+  mergedInto,
   mixUpgradeOps,
   sampleSourceId,
   soundMeta,
@@ -173,6 +175,7 @@ import {
 import type { PressedBy } from '@/station/wire'
 import { MARKER_SAME_SEC, markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
+import { channelChoice, mergeOps, splitOps, type KeptChain } from './channel-merge'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { withVariantsHeld, withVariantsSaved } from './saved-variants'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
@@ -391,6 +394,17 @@ export interface ArrangementSound {
   local: boolean
   durationSec: number | null
   strokes: number
+  /**
+   * The sound whose channel of the mix this one plays through: itself,
+   * unless its channel was merged into another sound's (`channel-merge.ts`).
+   */
+  channel: number
+  /**
+   * How many strokes play through the strip this sound's channel has in the
+   * mix: its own and those of the sounds merged into it. None for a sound
+   * merged into another's channel, which has no strip of its own.
+   */
+  carries: number
   /** How long the sound's lane is: the field's loop, or a length of its own under a realign. */
   laneSec: number
 }
@@ -398,9 +412,19 @@ export interface ArrangementSound {
 /** Every sound that has a track, in the order they were first used. */
 export function soundsOf(score: Score): ArrangementSound[] {
   const fieldSec = fieldSecOf(score)
-  return brushTracksOf(score).map(({ sampleId, track }) => {
+  const tracks = brushTracksOf(score)
+  const strokes = new Map<number, number>()
+  const carried = new Map<number, number>()
+  for (const { sampleId, track } of tracks) {
+    const own = track.clips.filter((clip) => !isGone(clip)).length
+    const channel = channelOf(score, sampleId)
+    strokes.set(sampleId, own)
+    carried.set(channel, (carried.get(channel) ?? 0) + own)
+  }
+  return tracks.map(({ sampleId, track }) => {
     const source = sourceOf(score, sampleId)
     const meta = soundMeta(source)
+    const channel = channelOf(score, sampleId)
     return {
       sampleId,
       name: meta.name ?? track.name,
@@ -408,7 +432,9 @@ export function soundsOf(score: Score): ArrangementSound[] {
       colour: meta.colour ?? null,
       local: meta.local === true,
       durationSec: source?.durationSec ?? null,
-      strokes: track.clips.filter((clip) => !isGone(clip)).length,
+      strokes: strokes.get(sampleId) ?? 0,
+      channel,
+      carries: channel === sampleId ? (carried.get(sampleId) ?? 0) : 0,
       laneSec: track.loopLengthSec ?? fieldSec,
     }
   })
@@ -977,6 +1003,8 @@ function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound
         sound.local === other.local &&
         sound.durationSec === other.durationSec &&
         sound.strokes === other.strokes &&
+        sound.channel === other.channel &&
+        sound.carries === other.carries &&
         sound.laneSec === other.laneSec
       )
     })
@@ -1078,6 +1106,12 @@ export class Arrangement {
    * number handed out, so one is never given twice while the page is up.
    */
   private stepsBefore = 0
+  /** How many numbers this piece has used up so far: what the next piece counts on from. */
+  private stepsOfThis = 0
+  /** How many pieces were on the field before this one; see `piece`. */
+  private piecesBefore = 0
+  /** The load under way is of the piece that is on the field, as the main station has it: no other piece (`adopt`). */
+  private madeAgain = false
   // Tempo changes since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
   /**
@@ -1085,10 +1119,15 @@ export class Arrangement {
    * length the gesture tries is cut from this, so a handle dragged in and back
    * out again loses nothing. An edit of the strokes or the markers made under
    * the gesture by anything else ends it: the next length is cut from the
-   * piece as that edit left it, or it would take the edit back.
+   * piece as that edit left it, or it would take the edit back. `bars` is how
+   * long that piece was.
    */
-  private lengthBase: { bpm: number; strokes: readonly SampleRegion[]; markers: readonly Marker[] } | null =
-    null
+  private lengthBase: {
+    bpm: number
+    bars: number
+    strokes: readonly SampleRegion[]
+    markers: readonly Marker[]
+  } | null = null
   // The turn of a reverb knob that is going on: its moves are one undo step.
   private controlTurn: { id: LiveControlId; gesture: string; atMs: number } | null = null
   private controlTurns = 0
@@ -1124,6 +1163,13 @@ export class Arrangement {
       // Read once and put down: what a later listener does in answer to this change is an edit made here.
       const arrived = this.arriving
       this.arriving = false
+      if (change.kind === 'load') {
+        // The document's count starts over with every load, the engine's past `replace` as well:
+        // the numbers go on from the piece before, ahead of whoever reads them on hearing of it.
+        this.stepsBefore += this.stepsOfThis
+        if (!this.madeAgain) this.piecesBefore += 1
+      }
+      this.stepsOfThis = this.document.log.lastSeq
       // A change of tempo made here has set the field already (`setTempo`).
       // One another station made comes with its operation, and whoever else
       // hears of this change reads the field at the new tempo too.
@@ -1241,6 +1287,78 @@ export class Arrangement {
   }
 
   /**
+   * Merges the channel `from` plays through into the one `into` plays
+   * through (`channel-merge.ts`): both play through one strip from then on,
+   * the second channel's, with its level, pan, mute and solo. Of the two
+   * chains of effects one is kept, `keep`: left out, the chain of the
+   * channel that has one, and the second channel's when both have. The
+   * strokes stay as they are. One undo step. False, with nothing changed,
+   * when the two are one channel already or either sound has no track.
+   */
+  mergeChannel(from: number, into: number, keep?: KeptChain): boolean {
+    return this.ownStep((score) => {
+      const choice = channelChoice(score, from, into)
+      if (!choice) return null
+      return {
+        // Which chain is kept is only a question where both channels have one.
+        ops: mergeOps(score, choice.from.sampleId, choice.into.sampleId, choice.ask ? (keep ?? choice.keep) : choice.keep),
+        label: `Merge ${choice.from.name} into ${choice.into.name}`,
+      }
+    })
+  }
+
+  /**
+   * Splits a sound off the channel it was merged into: it has a strip of its
+   * own again, at the channel's level, pan, mute and solo, and the channel
+   * keeps its effects. Given the sound a channel is named after, every sound
+   * merged into it is split off. One undo step. Returns the sounds that were
+   * split off; none, with nothing changed, when there was nothing to split.
+   */
+  splitChannel(sampleId: number): readonly number[] {
+    let sounds: readonly number[] = []
+    const done = this.ownStep((score) => {
+      const split = splitOps(score, sampleId)
+      if (!split) return null
+      sounds = split.sounds
+      const name = (id: number) => soundMeta(sourceOf(score, id)).name ?? `Sample ${id}`
+      return {
+        ops: split.ops,
+        label:
+          split.sounds.length === 1
+            ? `Split ${name(split.sounds[0])} from ${name(split.channel)}`
+            : `Split the sounds of ${name(split.channel)}`,
+      }
+    })
+    return done ? sounds : []
+  }
+
+  /** The other sounds of the channel a sound plays through, in the order they were first used. */
+  mergedInto(sampleId: number): readonly number[] {
+    return mergedInto(this.document.score, sampleId)
+  }
+
+  /**
+   * An edit as one undo step of its own, whatever was being done: what was in
+   * hand goes on after it. The edit is worked out once what was in hand has
+   * landed, from the document as that leaves it. False when there is nothing
+   * to do, and then what was in hand is left as it is: a drag is not cut in two
+   * by a merge of two sounds that are one channel already.
+   */
+  private ownStep(edit: (score: Score) => { ops: Operation[]; label: string } | null): boolean {
+    const some = (made: { ops: Operation[] } | null): boolean => made !== null && made.ops.length > 0
+    if (!some(edit(this.document.score))) return false
+    // Ended first: a pass that came round while the pointer was down ages the strokes as the gesture closes.
+    const held = this.suspendGesture()
+    this.controlTurn = null
+    this.lengthBase = null
+    const made = edit(this.document.score)
+    const done = some(made)
+    if (made && done) this.step({ type: 'batch', ops: made.ops, label: made.label }, made.label)
+    this.resumeGesture(held)
+    return done
+  }
+
+  /**
    * Makes the document hold exactly `next`. Outside a gesture this is one
    * undo step; inside one, every commit until `endGesture` is the same step.
    */
@@ -1322,6 +1440,18 @@ export class Arrangement {
         [{ type: 'source.update', id: source.id, patch: { durationSec } }],
         'Sound decoded',
       )
+    }
+    // The piece a length drag cuts from learns it too, over the field as the
+    // drag found it: the next length would write its strokes back as they
+    // were before the sound arrived.
+    if (this.lengthBase) {
+      const fieldSec = loopLengthAt(this.lengthBase.bpm, this.lengthBase.bars)
+      this.lengthBase = {
+        ...this.lengthBase,
+        strokes: this.lengthBase.strokes.map((stroke) =>
+          stroke.sampleId === sampleId ? applySourceDuration(stroke, durationSec, fieldSec) : stroke,
+        ),
+      }
     }
     this.settle()
   }
@@ -1469,6 +1599,7 @@ export class Arrangement {
       const beats = (sec: number) => roundBeat(sec / beatSecAt(this.lengthBase!.bpm)) * beat
       this.lengthBase = {
         bpm: next,
+        bars: this.lengthBase.bars,
         strokes: this.lengthBase.strokes.map((stroke) => ({ ...stroke, startSec: beats(stroke.startSec) })),
         markers: this.lengthBase.markers.map((marker) => ({ ...marker, sec: beats(marker.sec) })),
       }
@@ -1503,7 +1634,7 @@ export class Arrangement {
     // (The base goes with a tempo that changes under an open gesture, as a Link session's can: see `setTempo`.)
     if (!this.gesture || this.lengthBase?.bpm !== bpm) {
       this.lengthBase = this.gesture
-        ? { bpm, strokes: settledStrokes(score), markers: this.markersEntry.of(score) }
+        ? { bpm, bars: from, strokes: settledStrokes(score), markers: this.markersEntry.of(score) }
         : null
     }
     const base = this.lengthBase ?? {
@@ -1753,13 +1884,39 @@ export class Arrangement {
     const held = this.suspendGesture()
     this.controlTurn = null
     const before = this.strokes
-    const undone = this.document.undo() !== null
-    if (undone) this.settle()
-    // What an undo puts back was just handled: it sits the next pass of age out.
-    if (undone) this.touch(before, this.strokes)
-    // The pointer is still down: what it goes on to do is one step again, not one for each move.
-    this.resumeGesture(held)
-    return undone
+    try {
+      const undone = this.replay('undo')
+      if (undone) this.settle()
+      // What an undo puts back was just handled: it sits the next pass of age out.
+      if (undone) this.touch(before, this.strokes)
+      return undone
+    } finally {
+      // The pointer is still down: what it goes on to do is one step again, not one for each move.
+      this.resumeGesture(held)
+    }
+  }
+
+  /**
+   * The document's own undo or redo. It takes the step off its stack before
+   * it replays it, so a step whose replay it refuses would lie on the other
+   * stack with nothing done: redo would offer what was never undone, and the
+   * next undo would take back the step before it. Such a step is put back
+   * where it was, and the refusal goes on to the caller.
+   */
+  private replay(kind: 'undo' | 'redo'): boolean {
+    const { history } = this.document
+    const step = kind === 'undo' ? history.peekUndo() : history.peekRedo()
+    const score = this.document.score
+    try {
+      return (kind === 'undo' ? this.document.undo() : this.document.redo()) !== null
+    } catch (error) {
+      // Only when nothing was done, and only that step: a document that puts it back itself is left alone.
+      if (step && this.document.score === score) {
+        if (kind === 'undo' && history.peekRedo() === step) history.takeRedo()
+        if (kind === 'redo' && history.peekUndo() === step) history.takeUndo()
+      }
+      throw error
+    }
   }
 
   /** Whether there is a step to redo: one taken back for good is not one. On a remote, whether the main station has one. */
@@ -1780,11 +1937,14 @@ export class Arrangement {
     const held = this.suspendGesture()
     this.controlTurn = null
     const before = this.strokes
-    const redone = this.document.redo() !== null
-    if (redone) this.settle()
-    if (redone) this.touch(before, this.strokes)
-    this.resumeGesture(held)
-    return redone
+    try {
+      const redone = this.replay('redo')
+      if (redone) this.settle()
+      if (redone) this.touch(before, this.strokes)
+      return redone
+    } finally {
+      this.resumeGesture(held)
+    }
   }
 
   /**
@@ -1801,9 +1961,14 @@ export class Arrangement {
     // Set before the undo, so the snapshot the undo makes already says there is nothing to redo.
     const earlier = this.takenBack
     this.takenBack = since[0]
-    if (this.undo()) return true
-    this.takenBack = earlier
-    return false
+    let undone = false
+    try {
+      undone = this.undo()
+    } finally {
+      // Also when the undo was refused: a step that is still there was not taken back for good.
+      if (!undone) this.takenBack = earlier
+    }
+    return undone
   }
 
   /**
@@ -1844,8 +2009,6 @@ export class Arrangement {
     setFieldBars(barsOf(next))
     const bpm = tempoOf(next)
     setFieldTempo(bpm)
-    // Before the load: the document's count starts over with it.
-    this.stepsBefore += this.document.log.lastSeq
     this.document.load(next)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
     // A piece from before the document kept the mix gets its strips now, before anything is turned.
@@ -1870,14 +2033,20 @@ export class Arrangement {
    * brought up to date, tidied or settled, because the station it came from
    * has done that and every change to it comes from there. History starts
    * over and the field takes the piece's tempo and length, as with `replace`.
+   * `again` says it is the piece already followed, sent whole once more (the
+   * line was down, or the two had come apart): whoever waited on something
+   * for that piece still writes to it (`piece`).
    */
-  adopt(score: Score): void {
+  adopt(score: Score, again = false): void {
     this.forget()
     setFieldBars(barsOf(score))
     setFieldTempo(tempoOf(score))
-    // As in `replace`: a step this station made before it followed keeps a number that is never given again.
-    this.stepsBefore += this.document.log.lastSeq
-    this.document.load(score)
+    this.madeAgain = again
+    try {
+      this.document.load(score)
+    } finally {
+      this.madeAgain = false
+    }
   }
 
   /**
@@ -1978,6 +2147,17 @@ export class Arrangement {
     // An edit under a held end of the piece: the next length is cut from the piece as this leaves it.
     if (strokes !== before || this.markersEntry.of(this.document.score) !== markers) this.lengthBase = null
     return { entry, settled: this.document.log.since(entry?.seq ?? last) }
+  }
+
+  /**
+   * Which piece is on the field, counted from the first: it goes up each time
+   * another takes its place (`replace`, or the engine's empty piece over one
+   * it cannot play). Whoever waits on something and then writes to the piece
+   * reads it before and after: two readings that differ mean what was worked
+   * out belongs to a piece that has left.
+   */
+  get piece(): number {
+    return this.piecesBefore
   }
 
   /**

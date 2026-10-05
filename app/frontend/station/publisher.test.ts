@@ -222,6 +222,33 @@ describe('what is done to the piece where it plays', () => {
     expect(main.publisher.stands().seq).toBe(last.seq)
   })
 
+  it('goes out without what a plug-in holds where it declares a device, as a chain made again on another strip does', async () => {
+    const main = stations.main()
+    const remote = bareRemote(stations, 'r1')
+    await attach(remote, main)
+    const held = 'A'.repeat(4096)
+    main.arrangement.document.apply(
+      {
+        type: 'device.add',
+        owner: 'master',
+        device: { id: 'hosted-1', deviceId: 'hosted', params: { gain: 0 }, bypass: false, state: held },
+      },
+      { history: false },
+    )
+    await settle()
+    const entries = remote.of('entry')
+    const last = entries[entries.length - 1]
+    expect(last.op).toEqual({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'hosted-1', deviceId: 'hosted', params: { gain: 0 }, bypass: false },
+    })
+    expect(JSON.stringify(last)).not.toContain(held)
+    // The main station keeps it, and the two still agree on where the piece stands.
+    expect(main.arrangement.score.master.inserts.find((device) => device.id === 'hosted-1')?.state).toBe(held)
+    expect(main.publisher.stands().seq).toBe(last.seq)
+  })
+
   it('starts a new epoch when another piece is put in its place, and sends that whole to all', async () => {
     const main = stations.main()
     main.arrangement.commit([testStroke('a', 3)], 'Paint')

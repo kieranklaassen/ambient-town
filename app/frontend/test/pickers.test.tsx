@@ -492,6 +492,26 @@ describe('The Add effect picker', () => {
     expect(screen.queryByTestId('input-chain-add-error')).toBeNull()
   })
 
+  it('does not say an effect could not be made because another left the chain as it was added', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="input" />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    type(search(), 'qwert')
+    await press(search(), 'Enter')
+    await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['qwert']))
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    type(search(), 'repeat')
+    // Qwert is taken back and the graph has not caught up when Repeat is added (it may be seconds
+    // behind, making a plug-in on another channel): the chain is no longer after than it was, and has the effect.
+    await act(async () => {
+      live.document.undo()
+      fireEvent.keyDown(search(), { key: 'Enter' })
+      await live.whenRendered()
+    })
+    expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['repeat'])
+    expect(screen.queryByTestId('input-chain-add-error')).toBeNull()
+  })
+
   it('closes on escape with the focus back on the cell, and on a press outside', async () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="instrument" />)
@@ -773,6 +793,74 @@ describe('The swap cell on an effect', () => {
     expect(live.synth.strip.inserts[0].getParam('amount')).toBe(0.9)
   })
 
+  it('leaves the keys on the swap cell of the effect that came in, not on the page', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const old = swapCell(0)
+    old.focus()
+    fireEvent.click(old)
+    type(search(), 'qwert')
+    await press(search(), 'Enter')
+    await waitFor(() => expect(keysChain(live)).toEqual(['qwert', 'fuzz']))
+    // The cell the list hung off went with the old effect.
+    await waitFor(() => expect(old.isConnected).toBe(false))
+    await waitFor(() => expect(document.activeElement).toBe(swapCell(0)))
+    expect(swapCell(0).closest('[data-lm-refocus]')).toBeNull()
+  })
+
+  it('leaves the keys in the chain when the cross is pressed by keys: on the next cross, at last on the cell that adds', async () => {
+    const { live } = await keysWith('repeat', 'fuzz', 'qwert')
+    render(<Chain live={live} channel="instrument" />)
+    const crosses = () => [...screen.getByTestId('instrument-chain').querySelectorAll<HTMLElement>('.lm-device__remove')]
+    const names = () => crosses().map((cross) => cross.getAttribute('aria-label'))
+    const before = names()
+    expect(before).toHaveLength(3)
+    // The middle one, by keys: a click no pointer made.
+    const middle = crosses()[1]
+    middle.focus()
+    await act(async () => fireEvent.click(middle))
+    await waitFor(() => expect(keysChain(live)).toEqual(['repeat', 'qwert']))
+    await waitFor(() => expect(middle.isConnected).toBe(false))
+    // The effect that moved into its place.
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe(before[2]))
+    expect(document.activeElement?.closest('[data-lm-refocus]')).toBeNull()
+    // The last of the chain: the one before it.
+    await act(async () => fireEvent.click(document.activeElement as HTMLElement))
+    await waitFor(() => expect(keysChain(live)).toEqual(['repeat']))
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe(before[0]))
+    // The only one: the cell that adds.
+    await act(async () => fireEvent.click(document.activeElement as HTMLElement))
+    await waitFor(() => expect(keysChain(live)).toEqual([]))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('instrument-chain-add')))
+  })
+
+  it('leaves the focus alone when the cross is pressed by the pointer', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const cross = screen.getByTestId('instrument-chain').querySelector<HTMLElement>('.lm-device__remove')!
+    cross.focus()
+    await act(async () => fireEvent.click(cross, { detail: 1 }))
+    await waitFor(() => expect(keysChain(live)).toEqual(['fuzz']))
+    await waitFor(() => expect(cross.isConnected).toBe(false))
+    await act(async () => new Promise((done) => setTimeout(done, 80)))
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('takes Return held on a cell of the chain for one press, the kit’s own cells too', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    const cells = [swapCell(1), ...screen.getByTestId('instrument-chain').querySelectorAll<HTMLElement>('button')]
+    expect(cells.length).toBeGreaterThan(3)
+    for (const cell of cells) {
+      // The first is the cell's own press; a repeat is kept from pressing it again.
+      expect(fireEvent.keyDown(cell, { key: 'Enter', repeat: true }), cell.getAttribute('aria-label') ?? cell.className).toBe(false)
+    }
+    expect(fireEvent.keyDown(swapCell(1), { key: 'Enter' }), 'first').toBe(true)
+    // Space is pressed when it comes up, so a held one is one press already.
+    expect(fireEvent.keyDown(swapCell(1), { key: ' ', repeat: true }), 'space').toBe(true)
+    expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
+  })
+
   it('says nothing of a swap that was undone before the engine had made the new effect', async () => {
     const { live } = await keysWith('repeat', 'fuzz')
     render(<Chain live={live} channel="instrument" />)
@@ -785,6 +873,24 @@ describe('The swap cell on an effect', () => {
     })
     // Repeat is back where it was, and nothing failed to load.
     expect(keysChain(live)).toEqual(['repeat', 'fuzz'])
+    expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
+  })
+
+  it('does not say a swapped-in effect could not be made because another left the chain in front of it', async () => {
+    const { live } = await keysWith('repeat', 'fuzz')
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(swapCell(1))
+    type(search(), 'qwert')
+    // Repeat is taken off and the graph has not caught up when Fuzz is swapped: Qwert ends one place up.
+    await act(async () => {
+      live.document.apply({
+        type: 'device.remove',
+        id: live.arbiter.deviceIdFor(live.synth.strip.inserts[0])!,
+      })
+      fireEvent.keyDown(search(), { key: 'Enter' })
+      await live.whenRendered()
+    })
+    expect(keysChain(live)).toEqual(['qwert'])
     expect(screen.queryByTestId('instrument-chain-add-error')).toBeNull()
   })
 
@@ -1440,6 +1546,31 @@ describe('The preset cell on an effect', () => {
     expect(label()).toBe('Long trail')
   })
 
+  it('is back on the preset that is on when a search is emptied again, and return loads nothing over it', async () => {
+    const { live } = await withEffectOnMic()
+    // On Dub, the second of the three.
+    await act(async () => fireEvent.click(screen.getByTestId(`${CELL}-next`)))
+    await act(async () => fireEvent.click(screen.getByTestId(`${CELL}-next`)))
+    await waitFor(() => expect(label()).toBe('Dub'))
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    const field = screen.getByTestId(`${CELL}-search`) as HTMLInputElement
+    expect(screen.getByTestId(`${CELL}-row-dub`).getAttribute('aria-selected')).toBe('true')
+    // A word nothing has leaves no row under the cursor; one that finds a preset puts it there.
+    type(field, 'x')
+    expect(screen.getByTestId(`${CELL}-row-dub`).getAttribute('aria-selected')).toBe('false')
+    type(field, 'trail')
+    expect(screen.getByTestId(`${CELL}-row-long-trail`).getAttribute('aria-selected')).toBe('true')
+    // Emptied, the list is as it opened: not on its first row, which return would load.
+    type(field, '')
+    expect(options()[0]).toBe('slap')
+    expect(screen.getByTestId(`${CELL}-row-slap`).getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByTestId(`${CELL}-row-dub`).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId(`${CELL}-action`).textContent).toBe('On Dub')
+    await press(field, 'Enter')
+    expect(label()).toBe('Dub')
+    expect(amountOf(live)).toBeCloseTo(0.8)
+  })
+
   it('finds a preset as it is typed, with the rest dimmed under it, and loads on a double-click', async () => {
     const { live } = await withEffectOnMic()
     fireEvent.click(screen.getByTestId(`${CELL}-name`))
@@ -2079,6 +2210,87 @@ describe('The instrument and preset picker', () => {
     // Loaded as it is: no preset was put on it.
     expect(amount(live)).toBeCloseTo(0.5)
     expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(['device:bell'])
+  })
+
+  it('hands the keys back to the cell when the instrument picked has loaded, the cell being held as the panel shut', async () => {
+    const { live } = await withInstruments()
+    render(<Keys live={live} />)
+    const cell = screen.getByTestId('instrument-name')
+    cell.focus()
+    fireEvent.click(cell)
+    expect(document.activeElement).toBe(soundSearch())
+    type(soundSearch(), 'bell')
+    await press(soundSearch(), 'Enter')
+    expect(screen.queryByTestId('sound-picker')).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('instrument-name').textContent).toBe('Bell'))
+    expect((screen.getByTestId('instrument-name') as HTMLButtonElement).disabled).toBe(false)
+    // The names are held from the pick until the instrument is ready, and a held cell takes no focus.
+    expect(document.activeElement).toBe(screen.getByTestId('instrument-name'))
+
+    // The same for a preset of another instrument, from the preset's own cell.
+    const preset = screen.getByTestId('instrument-preset')
+    preset.focus()
+    fireEvent.click(preset)
+    type(soundSearch(), 'loud')
+    await press(soundSearch(), 'Enter')
+    await waitFor(() => expect(screen.getByTestId('instrument-name').textContent).toBe('Pad'))
+    expect(document.activeElement).toBe(screen.getByTestId('instrument-preset'))
+  })
+
+  it('leaves the focus where a press put it while the instrument picked was loading', async () => {
+    const { live } = await withInstruments()
+    render(
+      <>
+        <Keys live={live} />
+        <button type="button" data-testid="elsewhere" />
+      </>,
+    )
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    type(soundSearch(), 'bell')
+    await press(soundSearch(), 'Enter')
+    screen.getByTestId('elsewhere').focus()
+    await waitFor(() => expect(screen.getByTestId('instrument-name').textContent).toBe('Bell'))
+    expect(document.activeElement).toBe(screen.getByTestId('elsewhere'))
+  })
+
+  it('leaves the keys on the page when the field was pressed, or a key struck, while the instrument picked was loading', async () => {
+    const { live } = await withInstruments()
+    // The swap waits until the test lets it land, so the press falls while the cell is held.
+    const swap = live.setInstrument.bind(live)
+    let land = () => {}
+    vi.spyOn(live, 'setInstrument').mockImplementation(async (...args) => {
+      await new Promise<void>((resolve) => (land = resolve))
+      return swap(...args)
+    })
+    render(
+      <>
+        <Keys live={live} />
+        <div data-testid="field" />
+      </>,
+    )
+    const cell = () => screen.getByTestId('instrument-name') as HTMLButtonElement
+    const pickDuring = async (name: string, meanwhile: () => void) => {
+      fireEvent.click(cell())
+      type(soundSearch(), name)
+      await press(soundSearch(), 'Enter')
+      expect(cell().disabled).toBe(true)
+      meanwhile()
+      await act(async () => land())
+      await waitFor(() => expect(cell().disabled).toBe(false))
+    }
+    // Left alone, the cell takes the keys when the instrument is ready.
+    await pickDuring('bell', () => {})
+    expect(cell().textContent).toBe('Bell')
+    expect(document.activeElement).toBe(cell())
+    cell().blur()
+    // A press on the field puts the focus nowhere, which is where it already was: the cell is owed nothing.
+    await pickDuring('pad', () => fireEvent.pointerDown(screen.getByTestId('field')))
+    expect(cell().textContent).toBe('Pad')
+    expect(document.activeElement).toBe(document.body)
+    // A key struck on the page says the same.
+    await pickDuring('bell', () => fireEvent.keyDown(document.body, { key: 'ArrowRight' }))
+    expect(cell().textContent).toBe('Bell')
+    expect(document.activeElement).toBe(document.body)
   })
 
   it('leaves the cursor on what plays when a search finds nothing, so return loads nothing', async () => {

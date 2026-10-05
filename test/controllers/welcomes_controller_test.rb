@@ -15,6 +15,19 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "each visit is drawn one of the pieces the page has" do
+    made = JSON.parse(Rails.root.join("app/frontend/pages/welcome/pieces/pieces.json").read)
+    assert_equal made["pieces"].size, WelcomesController::PIECES
+
+    drawn = 30.times.map do
+      get welcome_path
+      inertia_props["props"]["piece"]
+    end
+
+    assert drawn.all? { |piece| (0...WelcomesController::PIECES).cover?(piece) }, drawn.inspect
+    assert_operator drawn.uniq.size, :>, 1
+  end
+
   test "every other page still leads a stranger to the password, but for the one an account signs in on" do
     with_early_access do
       [ download_path, invite_requests_path ].each do |path|
@@ -199,6 +212,18 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     end
 
     assert_equal [ "/welcome" ], asked.map { |page| page["url"] }
+  end
+
+  test "reading the page starts no session, so a reader that keeps no cookies is sent none" do
+    get welcome_path
+    assert_response :success
+    assert_nil response.headers["Set-Cookie"]
+
+    with_early_access do
+      get "/"
+      assert_response :success
+      assert_nil response.headers["Set-Cookie"]
+    end
   end
 
   test "an owner-only site has no landing page at its own address either" do

@@ -107,6 +107,23 @@ export class Proposals {
     return taken
   }
 
+  /**
+   * Keeps the ghosts among `ids` that are on a piece `loopSec` long
+   * (`proposalOnField`), each as it was proposed. One that starts at the end
+   * or past it is not answered: it waits for a longer piece or a drop.
+   */
+  keep(ids: Iterable<string>, by: ProposalAnswerer, loopSec: number): Proposal[] {
+    const named = new Set(ids)
+    const onField = this.current.waiting.filter(
+      (proposal) => named.has(proposal.id) && proposalOnField(proposal, loopSec),
+    )
+    return this.answer(
+      onField.map((proposal) => proposal.id),
+      'kept',
+      by,
+    )
+  }
+
   /** A sound was decoded: its ghosts take its real length, as its strokes do. */
   sourceLoaded(sampleId: number, durationSec: number): void {
     let changed = false
@@ -163,6 +180,19 @@ export class Proposals {
     this.current = next
     for (const listener of [...this.listeners]) listener()
   }
+}
+
+/**
+ * Whether a ghost is on the field while the piece is `loopSec` long: it is
+ * when it starts before the end. One that starts on the field and runs over
+ * the end is on it whole, as a stroke is that a faster tempo left ringing
+ * past the end (`Arrangement.setTempo`): kept, it is the stroke that was
+ * proposed, tail and fade out and all. As with a sketch, a shorter piece
+ * loses nothing of a ghost that starts past its end: made longer again, the
+ * piece has it as it was proposed.
+ */
+export function proposalOnField(proposal: Proposal, loopSec: number): boolean {
+  return proposal.stroke.startSec < loopSec
 }
 
 /** The ghost under a point of the field: the one drawn on top when several are. */

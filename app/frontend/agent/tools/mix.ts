@@ -13,12 +13,21 @@ import {
   type Operation,
 } from '@kieranklaassen/live-mix'
 
-import { INPUT_TRACK, SYNTH_TRACK } from '@/audio/arrangement-score'
+import {
+  INPUT_TRACK,
+  LIMITER_AUTO_GAIN,
+  SYNTH_TRACK,
+  mergedInto,
+  soundStrip,
+  soundStripOwner,
+} from '@/audio/arrangement-score'
 import { LIVE_CONTROLS, liveControl, type LiveControlId } from '@/audio/live-controls'
 import { HELD_NOTICE, brushTrackName, type EffectChannel, type LiveEngine } from '@/audio/live-engine'
 import {
+  LIMITER_LIFT_METER,
   STRIP_TOOLS,
   STRIP_TOOL_METER,
+  StripToolUnmade,
   findStripTool,
   setStripTools,
   stripToolPreset,
@@ -26,6 +35,7 @@ import {
   stripToolsFor,
   type StripToolId,
 } from '@/audio/strip-tools'
+import { channelChoice, hostsPlugin, splitOps, type KeptChain, type MergeSide } from '@/pages/live/channel-merge'
 
 import type { AgentHost } from '../host'
 import {
@@ -33,12 +43,13 @@ import {
   boolean,
   choice,
   fail,
+  integer,
   number,
   object,
   round,
   type AgentTool,
 } from '../tool'
-import { CHANNEL_ARGUMENTS, SOUND_ID, findSound, needEngine, resolveChannel } from './shared'
+import { CHANNEL_ARGUMENTS, SOUND_ID, findSound, needEngine, resolveChannel, samePiece } from './shared'
 
 const [LEVEL_MIN, LEVEL_MAX] = STRIP_PARAM_RANGES.level
 
@@ -57,11 +68,22 @@ function describeControls(host: AgentHost) {
 function describeMixRow(host: AgentHost, sampleId: number) {
   const engine = needEngine(host)
   const sound = host.arrangement.snapshot.sounds.find((entry) => entry.sampleId === sampleId)
-  const strip = findStripHost(engine.arbiter.score, brushTrackName(sampleId))?.strip
+  const { score } = engine.arbiter
+  const { channel, owner } = soundStrip(score, sampleId)
+  const strip = findStripHost(score, owner)?.strip
+  const merged = mergedInto(score, sampleId)
+  const named = (id: number) =>
+    host.arrangement.snapshot.sounds.find((entry) => entry.sampleId === id)?.name ?? `Sample ${id}`
   return {
     soundId: sampleId,
     name: sound?.name ?? `Sample ${sampleId}`,
     strokes: sound?.strokes ?? 0,
+    // Merged into another sound's channel: the strip and the effects below are that channel's.
+    ...(channel !== sampleId ? { playsThrough: { soundId: channel, name: named(channel) } } : {}),
+    // The sounds merged into this one's channel: their strokes play through this strip too.
+    ...(channel === sampleId && merged.length > 0
+      ? { carries: merged.map((id) => ({ soundId: id, name: named(id) })) }
+      : {}),
     level: round(strip?.level ?? 1, 4),
     pan: round(strip?.pan ?? 0, 4),
     mute: strip?.mute ?? false,
@@ -105,11 +127,26 @@ function applyStripOps(engine: LiveEngine, ops: Operation[], label: string): voi
     author: AGENT_AUTHOR,
     label,
   })
-  engine.arbiter.endGesture()
+  // Only an edit that was made ends a step: refused, it would cut the drag it was refused for in two.
+  if (outcome === 'applied') engine.arbiter.endGesture()
   if (outcome !== 'applied') {
     // A deferred write would land when the person lets go, after the caller was told it was not made.
     if (ticket !== undefined) engine.arbiter.cancel(ticket)
     fail(HELD_NOTICE)
+  }
+}
+
+/**
+ * Refuses while the person has the fader or the pan of one of these sounds'
+ * channels in hand: a merge or a split sets both afresh, under their finger.
+ */
+function leaveInHand(engine: LiveEngine, ...sampleIds: number[]): void {
+  for (const sampleId of sampleIds) {
+    const owner = soundStripOwner(engine.arbiter.score, sampleId)
+    for (const param of ['level', 'pan'] as const) {
+      const { holder } = engine.arbiter.stateOf({ kind: 'strip', owner, param })
+      if (holder && holder.kind !== AGENT_AUTHOR.kind) fail(HELD_NOTICE)
+    }
   }
 }
 
@@ -134,16 +171,23 @@ function describeFixedStrips(host: AgentHost) {
 /** How long a tool is listened to for its reading: a few of the reports it sends 30 times a second. */
 const READING_MS = 120
 
+/** What a strip's tools report: what each takes off, and on the master what the limiter's Auto gain adds. */
+interface ToolReadings {
+  reductionDb?: Partial<Record<StripToolId, number>>
+  autoGainDb?: number
+}
+
 /**
  * What a channel's tools that are on are taking off right now, in dB (0 or
- * below), by tool. A tool that reports nothing (it is off, or it is a
+ * below), by tool, and what the limiter's Auto gain is adding (0 or above)
+ * while that is on. A tool that reports nothing (it is off, or it is a
  * stand-in for a device this machine cannot run) is left out.
  */
-async function toolReductions(
+async function toolReadings(
   engine: LiveEngine,
   channel: EffectChannel,
   sampleId: number | null = null,
-): Promise<Partial<Record<StripToolId, number>>> {
+): Promise<ToolReadings> {
   const target = engine.effectHost(channel, sampleId)
   if (!target) return {}
   const watched = stripToolsFor(channel).flatMap((tool) => {
@@ -154,13 +198,19 @@ async function toolReductions(
   })
   if (watched.length === 0) return {}
   await new Promise((resolve) => setTimeout(resolve, READING_MS))
-  return Object.fromEntries(
-    watched.map(({ tool, device, stop }) => {
-      const reading = round(device.meter(STRIP_TOOL_METER), 1)
-      stop()
-      return [tool.id, reading]
-    }),
-  )
+  const reductionDb: Partial<Record<StripToolId, number>> = {}
+  const readings: ToolReadings = { reductionDb }
+  for (const { tool, device, stop } of watched) {
+    reductionDb[tool.id] = round(device.meter(STRIP_TOOL_METER), 1)
+    const lifts =
+      tool.id === 'limit' &&
+      LIMITER_LIFT_METER in device.meters &&
+      LIMITER_AUTO_GAIN in device.params &&
+      device.getParam(LIMITER_AUTO_GAIN) > 0
+    if (lifts) readings.autoGainDb = round(device.meter(LIMITER_LIFT_METER), 1)
+    stop()
+  }
+  return readings
 }
 
 /** A strip's tools as get_mix shows them, with what each is taking off when any reports it. */
@@ -169,9 +219,8 @@ async function withReductions<Row extends object>(
   row: Row,
   channel: EffectChannel,
   sampleId: number | null = null,
-): Promise<Row & { reductionDb?: Partial<Record<StripToolId, number>> }> {
-  const reductionDb = await toolReductions(engine, channel, sampleId)
-  return Object.keys(reductionDb).length > 0 ? { ...row, reductionDb } : row
+): Promise<Row & ToolReadings> {
+  return { ...row, ...(await toolReadings(engine, channel, sampleId)) }
 }
 
 const TOOL_LIST = STRIP_TOOLS.map(
@@ -183,7 +232,7 @@ export const mixTools: AgentTool[] = [
     name: 'get_mix',
     title: 'Read the mix',
     description:
-      'The mixer as the person sees it in the bottom bar\'s Mix view: a strip for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects; mute and solo of the Keys ("instrument") and Mic ("input") strips; on every strip and on the master, its tools (eq, comp, and limit on the master: "none", "on", or "off" for one that is there but bypassed) and, for a tool that is on, reductionDb: how many dB it is taking off right now; the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips).',
+      'The mixer as the person sees it in the bottom bar\'s Mix view: a strip for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects (a sound merged into another\'s channel says playsThrough and reads that channel\'s strip, and the channel says which sounds it carries); mute and solo of the Keys ("instrument") and Mic ("input") strips; on every strip and on the master, its tools (eq, comp, and limit on the master: "none", "on", or "off" for one that is there but bypassed) and, for a tool that is on, reductionDb: how many dB it is taking off right now; on the master, while the limiter\'s Auto gain is on, autoGainDb: how many dB it is turning the mix up by right now (it finds that from the sound and then holds it, so read it after the piece has played; it starts finding again when another piece is opened, and after an audition that moved it while the piece stood still); the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips).',
     area: 'mix',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -212,7 +261,7 @@ export const mixTools: AgentTool[] = [
     name: 'set_sound_mix',
     title: 'Mix a sound',
     description:
-      'Sets the mixer strip of one painted sound: level, pan, mute, solo. It acts on every stroke of that sound. Saved with the arrangement and undoable. A sound has a strip once it has a stroke or an effect.',
+      'Sets the mixer strip of one painted sound: level, pan, mute, solo. It acts on every stroke of that sound. Saved with the arrangement and undoable. A sound has a strip once it has a stroke or an effect. A sound merged into another\'s channel (merge_channels) has that channel\'s strip: setting it sets the strip for every sound in the channel.',
     area: 'mix',
     input: object(
       {
@@ -235,15 +284,104 @@ export const mixTools: AgentTool[] = [
       if (args.level === undefined && args.pan === undefined && args.mute === undefined && args.solo === undefined) {
         fail('Give level, pan, mute or solo.')
       }
-      const owner = brushTrackName(sound.id)
-      if (!findStripHost(engine.arbiter.score, owner)) {
+      if (!findStripHost(engine.arbiter.score, brushTrackName(sound.id))) {
         host.ensureSound(sound.id, sound.name, sound.url)
         await engine.whenRendered()
       }
+      // The strip of the channel the sound plays through: its own, unless it was merged into another.
+      const owner = soundStripOwner(engine.arbiter.score, sound.id)
       applyStripOps(engine, stripOps(engine, owner, args), `Mix ${sound.name}`)
       await engine.whenRendered()
       await host.settle()
       return describeMixRow(host, sound.id)
+    },
+  },
+  {
+    name: 'merge_channels',
+    title: 'Merge two channels of the mix',
+    description:
+      'Merges the mixer channel of one painted sound into the channel of another, as dragging the name of its strip onto the other\'s does. Every stroke of soundId then plays through the strip of intoSoundId, strokes painted with it later too, and soundId has no strip of its own in the mix (its get_mix row says playsThrough). Level, pan, mute and solo are those of the channel that stays. One chain of effects is kept, and every sound of the channel plays through it: when only one of the two has effects, that chain, whichever channel it was on; when both have, keep says which: "into" (the chain of the channel that stays) or "from" (the chain of the one that goes, moved over with its settings), and the other chain is taken off. With effects on both and no keep the call is refused and names both chains: ask the person which to keep if they have not said. The strokes are not changed: each sound keeps its own timing and its strokes their own level curves. A sound that already carries merged sounds takes them along. One undo step, which also brings back a chain that was taken off; split_channel takes a merge apart again. Saved with the arrangement.',
+    area: 'mix',
+    input: object(
+      {
+        soundId: integer('The sound whose channel goes: its strokes move to the other strip.'),
+        intoSoundId: integer('The sound whose channel stays.'),
+        keep: choice('With effects on both channels, the chain that is kept.', ['into', 'from']),
+      },
+      ['soundId', 'intoSoundId'],
+    ),
+    needsAudio: true,
+    run: async (args: { soundId: number; intoSoundId: number; keep?: KeptChain }, host) => {
+      const engine = needEngine(host)
+      const piece = host.arrangement.piece
+      /** What the merge comes to on the arrangement as it stands, or the refusal. */
+      const choose = () => {
+        const sound = findSound(host, args.soundId)
+        const into = findSound(host, args.intoSoundId)
+        const { score } = engine.arbiter
+        for (const entry of [sound, into]) {
+          if (!findStripHost(score, brushTrackName(entry.id))) {
+            fail(`"${entry.name}" has no channel yet: a sound has one once it has a stroke or an effect.`)
+          }
+        }
+        const choice =
+          channelChoice(score, sound.id, into.id) ??
+          fail(`"${sound.name}" and "${into.name}" play through one channel already.`)
+        if (choice.ask && args.keep === undefined) {
+          const chain = (side: MergeSide) => side.effects.map((device) => device.deviceId).join(', ')
+          fail(
+            `Both channels have effects: "${choice.into.name}" (${chain(choice.into)}) and "${choice.from.name}" (${chain(choice.from)}). Say which chain to keep: keep "into" for those of "${choice.into.name}", "from" for those of "${choice.from.name}".`,
+          )
+        }
+        leaveInHand(engine, choice.from.sampleId, choice.into.sampleId)
+        return { choice, kept: choice.ask ? args.keep! : choice.keep }
+      }
+      let chosen = choose()
+      // A chain that changes strip is made again from the arrangement: what a hosted plug-in holds is read in first.
+      if (hostsPlugin(engine.arbiter.score, chosen.choice.from.sampleId, chosen.choice.into.sampleId)) {
+        await engine.capturePluginState()
+        // That was a wait. What was chosen was chosen on the piece that was there, with its channels and its
+        // faders as they then were: it is not merged into another, and the rest is looked at again.
+        samePiece(host, piece, 'nothing was merged')
+        chosen = choose()
+      }
+      const { choice, kept } = chosen
+      host.arrangement.mergeChannel(choice.from.sampleId, choice.into.sampleId, kept)
+      await engine.whenRendered()
+      await host.settle()
+      return {
+        merged: { soundId: choice.from.sampleId, name: choice.from.name },
+        keptEffectsOf: kept === 'into' ? choice.into.name : choice.from.name,
+        into: describeMixRow(host, choice.into.sampleId),
+      }
+    },
+  },
+  {
+    name: 'split_channel',
+    title: 'Split a merged sound off its channel',
+    description:
+      'Takes a merge_channels apart: gives a sound that was merged into another\'s channel a strip of its own again. Its strip starts at the level, pan, mute and solo of the channel it leaves, so it sounds as loud as it did, without its effects: those stay with the channel. Given the sound a channel is named after, every sound merged into it is split off. One undo step. get_mix says which sounds are merged: a row with playsThrough is merged into that sound, a row with carries has those sounds merged into it.',
+    area: 'mix',
+    input: object({ soundId: SOUND_ID }, ['soundId']),
+    needsAudio: true,
+    run: async (args: { soundId: number }, host) => {
+      const engine = needEngine(host)
+      const piece = host.arrangement.piece
+      const sound = findSound(host, args.soundId)
+      const unmerged = `"${sound.name}" is not merged with any other sound.`
+      if (!splitOps(engine.arbiter.score, sound.id)) fail(unmerged)
+      leaveInHand(engine, sound.id)
+      if (hostsPlugin(engine.arbiter.score, sound.id)) {
+        await engine.capturePluginState()
+        // That was a wait: the split was asked for on the piece that was there, with its faders as they then were held.
+        samePiece(host, piece, 'nothing was split')
+        leaveInHand(engine, sound.id)
+      }
+      const split = host.arrangement.splitChannel(sound.id)
+      if (split.length === 0) fail(unmerged)
+      await engine.whenRendered()
+      await host.settle()
+      return { split: split.map((sampleId) => describeMixRow(host, sampleId)) }
     },
   },
   {
@@ -277,7 +415,7 @@ export const mixTools: AgentTool[] = [
     name: 'set_strip_tools',
     title: 'Switch a strip\'s EQ, compressor or limiter',
     description:
-      `The EQ, Comp and Limit cells of a mixer strip: tools made for ambient sound, which is long, layered and sustained where ordinary mix tools expect transients. ${TOOL_LIST}. true switches a tool on, adding it after the channel's other effects when it is not there yet, with settings that fit the channel (a sound's EQ goes by its kind: a drone keeps its weight, a texture loses its rumble); false bypasses it and keeps its settings. The master's limiter is the one tool a piece starts with: on, last in the master's chain and very soft (nothing pushed into it, a ceiling at -1 dB), so the mix is limited unless it is switched off here. Give only the tools to change. A tool is an effect like any other from then on: get_channel finds it, update_effect turns its knobs and picks its presets, remove_effect takes it away. The tools named in one call are switched together or not at all: one edit of the arrangement, saved and one undo step. Returns the strip's tools as they stand.`,
+      `The EQ, Comp and Limit cells of a mixer strip: tools made for ambient sound, which is long, layered and sustained where ordinary mix tools expect transients. ${TOOL_LIST}. true switches a tool on, adding it after the channel's other effects when it is not there yet, with settings that fit the channel (a sound's EQ goes by its kind: a drone keeps its weight, a texture loses its rumble); false bypasses it and keeps its settings. A tool switched on whose device cannot be made here is refused by name: it is written into the piece and makes no sound, and undo takes it out. The master's limiter is the one tool a piece starts with: on, last in the master's chain, with a true-peak ceiling at -0.3 dB and Auto gain at 12 dB, so a quiet mix is turned up by as much as that until its loudest part sits at the ceiling, and held there (a quiet passage stays quiet; the Master fader, which comes before it, is made up for). update_effect sets how far it may go (autoGain, 0 is off), the ceiling, and gain, which pushes the levelled mix into the ceiling. A piece saved before Auto gain keeps the limiter it had (a ceiling at -1 dB, nothing turned up) until its autoGain is turned up or its preset "Full level" is picked. The mix is limited unless the limiter is switched off here. Give only the tools to change. A tool is an effect like any other from then on: get_channel finds it, update_effect turns its knobs and picks its presets, remove_effect takes it away. The tools named in one call are switched together or not at all: one edit of the arrangement, saved and one undo step. Returns the strip's tools as they stand.`,
     area: 'mix',
     input: object(
       {
@@ -312,6 +450,11 @@ export const mixTools: AgentTool[] = [
         tools: Object.fromEntries(wanted.map((tool) => [tool.id, args[tool.id]!])),
         kind,
         author: AGENT_AUTHOR,
+        // A tool that is written and could not be made: said as it is, with the undo that takes it out.
+        // Any other fault is the tool's own to fail with.
+      }).catch((error: unknown) => {
+        if (error instanceof StripToolUnmade) fail(error.message)
+        throw error
       })
       if (outcome === 'held') fail(HELD_NOTICE)
       if (outcome === 'unavailable') fail('That channel cannot take those tools, so nothing was changed.')

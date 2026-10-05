@@ -387,6 +387,31 @@ describe('the device page', () => {
     expect(script.render()?.bottom[7]).toMatchObject({ label: 'Off', on: false })
   })
 
+  it('writes nothing to an effect taken out while a finger is still on its encoder', async () => {
+    const { push, host, engine, context, script } = await rig()
+    standIn(engine, context, 'tape-echo')
+    const added = await runTool(host, 'add_effect', { channel: 'master', deviceId: 'tape-echo' }, 'script')
+    expect(added.ok).toBe(true)
+    push.tap('master')
+    push.tap('upper3')
+    expect(script.render()?.title).toMatch(/^Master · Tape Echo/)
+    push.touch('track1', true)
+    push.turn('track1', 30)
+    // The other hand takes the echo out: Delete held, and its button over the display.
+    push.press('delete')
+    push.tap('upper3')
+    push.release('delete')
+    await engine.whenRendered()
+    expect(script.render()?.top.map((button) => button?.label ?? null)).not.toContain('Tape Echo')
+    // The encoder is still the echo's while the finger stays. A turn now is no edit, and nothing is thrown at the device.
+    expect(() => push.turn('track1', 30)).not.toThrow()
+    push.touch('track1', false)
+    // Undo is still the taking out, and puts the echo back as it was turned.
+    host.arrangement.undo()
+    await engine.whenRendered()
+    expect(script.render()?.top[2]?.label).toBe('Tape Echo')
+  })
+
   it('steps a parameter with named values one at a time', async () => {
     const { push, host, script } = await rig()
     push.tap('lower3')
@@ -472,6 +497,26 @@ describe('the mix page', () => {
     expect(strip()?.mute).toBe(false)
   })
 
+  it('shows a sound no list holds any more by one of its strokes, as the mixer row does', async () => {
+    const made = await rig()
+    const { push, host, engine, script } = made
+    // A file of a folder that is not open: the piece has its strokes, and no list has the sound.
+    const gone = { id: 4242, name: 'Away', url: '' }
+    host.ensureSound(RAIN.id, RAIN.name, RAIN.url)
+    host.ensureSound(gone.id, gone.name, gone.url)
+    const lost = stroke(gone, 4)
+    host.arrangement.commit([stroke(RAIN), lost], 'Paint stroke')
+    await engine.whenRendered()
+    push.tap('mix')
+    expect(script.render()?.bottom.slice(0, 2).map((button) => button?.label)).toEqual(['Rain', 'Away'])
+    push.tap('lower1')
+    expect(host.page.brush?.id).toBe(RAIN.id)
+    push.tap('lower2')
+    // Not the brush, which is still the sound picked before: its stroke is selected, so Mute and Solo act on it.
+    expect(host.page.brush?.id).toBe(RAIN.id)
+    expect(host.page.selectedId).toBe(lost.id)
+  })
+
   it('says so when nothing is painted', async () => {
     const { push, script } = await rig()
     push.tap('mix')
@@ -552,6 +597,18 @@ describe('the chords', () => {
     push.tap('stopClip')
     expect(host.page.chordsPlaying).toBe(false)
   })
+
+  it('steps the rhythm on twice in one touch of its encoder', async () => {
+    const { push, host, script } = await rig()
+    push.tap('note')
+    push.touch('track2', true)
+    push.turn('track2', PUSH_STEPS_PER_CHOICE)
+    expect(host.arrangement.snapshot.chords.rhythm).toBe(1)
+    push.turn('track2', PUSH_STEPS_PER_CHOICE)
+    push.touch('track2', false)
+    expect(host.arrangement.snapshot.chords.rhythm).toBe(2)
+    expect(script.render()?.cells[1]?.value).toBe('Quarters')
+  })
 })
 
 describe('the scale page', () => {
@@ -598,6 +655,24 @@ describe('the scale page', () => {
     // Scale again goes back to the page before it.
     push.tap('scale')
     expect(script.settings.page).toBe('device')
+  })
+
+  it('goes on from value to value under a finger: a Push says the touch before every turn', async () => {
+    const { push, host, script } = await rig()
+    push.tap('scale')
+    push.touch('track1', true)
+    push.turn('track1', PUSH_STEPS_PER_CHOICE)
+    expect(host.arrangement.snapshot.key.scale).toBe('minor')
+    // The second sixteen clicks of the same touch are one more, not the same one again.
+    push.turn('track1', PUSH_STEPS_PER_CHOICE)
+    expect(host.arrangement.snapshot.key.scale).toBe('dorian')
+    push.touch('track1', false)
+    // The pads' octave is the device's own setting, and goes on the same way.
+    push.touch('track8', true)
+    push.turn('track8', PUSH_STEPS_PER_CHOICE)
+    push.turn('track8', PUSH_STEPS_PER_CHOICE)
+    push.touch('track8', false)
+    expect(script.settings.octave).toBe(4)
   })
 })
 

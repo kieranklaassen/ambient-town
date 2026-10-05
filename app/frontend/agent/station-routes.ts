@@ -209,6 +209,9 @@ const MIX = {
   get_mix: MAIN,
   set_sound_mix: refuse('mixer'),
   set_channel_mix: refuse('mixer'),
+  // Which sounds share a strip is the mix as much as a strip's level is.
+  merge_channels: refuse('mixer'),
+  split_channel: refuse('mixer'),
   set_strip_tools: refuse('mixer'),
   set_control: refuse('mixer'),
   get_channel: MAIN,
@@ -496,6 +499,8 @@ const KEYS: Readonly<Record<KeyAction, PressRow>> = {
   'keyboard.octaveUp': 'here',
   'overlay.palette': 'here',
   'overlay.dismiss': 'here',
+  // The control that has the focus puts itself back: it goes where a drag of that control does.
+  'control.reset': 'here',
 }
 
 const KEY_OF: ReadonlyMap<string, PressRow> = new Map(Object.entries(KEYS))
@@ -545,8 +550,14 @@ function keyRow(action: string): PressRow | null {
   return KEY_OF.get(action) ?? null
 }
 
+// A row for each pair of channels and for each merged sound, "mix.merge.3.5": one row a family.
+const MIX_MERGE: PressRow = stands('merge_channels')
+const MIX_SPLIT: PressRow = stands('split_channel')
+
 /** The row of one of Find's own commands; null for an id that is none of them. */
 function findRow(id: string): PressRow | null {
+  if (id === 'mix.merge' || id.startsWith('mix.merge.')) return MIX_MERGE
+  if (id.startsWith('mix.split.')) return MIX_SPLIT
   const dot = id.indexOf('.')
   const choice = dot > 0 && dot < id.length - 1 ? FIND_CHOICES.get(id.slice(0, dot)) : undefined
   return FIND_OF.get(id) ?? choice ?? null

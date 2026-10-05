@@ -9,7 +9,9 @@ class Pieces::TakesController < ApplicationController
 
   NO_ID_OF_ITS_OWN = "A take sent to a piece that is shared with you goes by an id of its own."
 
-  rescue_from(ActiveRecord::RecordNotFound) { render_error "The audio of that take is not with this piece.", :not_found }
+  # A take whose file is gone from the disk is as far out of reach as one the piece never named
+  # (as on the owner's own path, TakesController): the page then opens the piece with that take silent.
+  rescue_from(ActiveRecord::RecordNotFound, ActionController::MissingFile) { render_error "The audio of that take is not with this piece.", :not_found }
 
   def index
     render json: { takes: named.pluck(:uid) }

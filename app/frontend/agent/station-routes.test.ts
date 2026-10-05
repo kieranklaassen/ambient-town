@@ -384,6 +384,12 @@ describe('a command of Find on a station in control mode', () => {
       loopEnabled: true,
       strokeSelected: false,
       agentBusy: false,
+      // A mix with a channel that carries a sound: Find has a row to merge and one to split.
+      channels: [
+        { sampleId: 7, name: 'Rain', merged: [{ sampleId: 8, name: 'Tin' }] },
+        { sampleId: 9, name: 'Choir', merged: [] },
+      ],
+      activeChannel: 7,
     }
   }
 
@@ -391,6 +397,7 @@ describe('a command of Find on a station in control mode', () => {
     const { result } = renderHook(() => usePaletteCommands(page()))
     const commands = result.current.map((command) => command.id)
     expect(commands.length).toBeGreaterThan(80)
+    expect(commands).toEqual(expect.arrayContaining(['mix.merge.7.9', 'mix.split.8']))
     const unrouted = commands.filter((id) => findRoute(id) === null)
     expect(
       unrouted,
@@ -427,11 +434,17 @@ describe('a command of Find on a station in control mode', () => {
       ['hand.new', 'refuse'],
       ['panel.export', 'refuse'],
       ['panel.upload', 'refuse'],
+      // The mix is worked on the main station: its rows, one for each pair of channels and each merged sound.
+      ['mix.merge', 'refuse'],
+      ['mix.merge.7.9', 'refuse'],
+      ['mix.split.9', 'refuse'],
     ]
     expect(commands.filter(([id, route]) => where(findRoute(id)) !== route).map(([id]) => id)).toEqual([])
     expect(reason(findRoute('hand.new'))).toBe('sounds')
     expect(reason(findRoute('panel.export'))).toBe('export')
     expect(reason(findRoute('panel.upload'))).toBe('upload')
+    expect(reason(findRoute('mix.merge.7.9'))).toBe('mixer')
+    expect(reason(findRoute('mix.split.9'))).toBe('mixer')
   })
 
   it('has no route for what is no command', () => {

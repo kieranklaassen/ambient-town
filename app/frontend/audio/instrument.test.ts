@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 
-import { AUDITION_MAX_FRAMES, loadSampleIntoInstrument, type InstrumentDevice } from './instrument'
+import { AUDITION_MAX_FRAMES, auditionSeconds, loadSampleIntoInstrument, type InstrumentDevice } from './instrument'
 import type { InstrumentMessage } from './messages'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -59,6 +59,13 @@ describe('loadSampleIntoInstrument', () => {
     expect(long.message.pcm[0]).toBe(1)
     const mono = sent(decoded(AUDITION_MAX_FRAMES + 1000, 1))
     expect(mono.message.pcm).toHaveLength(AUDITION_MAX_FRAMES)
+  })
+
+  it('is heard for the length of the sound, or for as much of it as the voice holds', () => {
+    const timed = (frames: number) => ({ length: frames, sampleRate: 48000, duration: frames / 48000 }) as unknown as AudioBuffer
+    expect(auditionSeconds(timed(96000))).toBe(2)
+    // A sound longer than the voice holds falls silent where the voice runs out of it.
+    expect(auditionSeconds(timed(AUDITION_MAX_FRAMES + 480000))).toBe(AUDITION_MAX_FRAMES / 48000)
   })
 
   it('holds as many frames as the core says its voice does', async () => {

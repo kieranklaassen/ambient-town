@@ -101,9 +101,15 @@ export async function fillSketchWith(host: AgentHost, sketchId: string, soundId:
   const kind = host.state().sampleInfo.get(sound.id)?.analysis?.kind ?? sound.kind
   const ends = made ? made.loopCrossfadeSec === 0 : kind === 'oneshot'
   // The sketch may have been let go while the sound was measured, or the tempo or the length of the piece
-  // changed: it is read again, as it stands now.
+  // changed: it is read again, as it stands now. Gone because another call filled it first, it is a stroke
+  // under its id, and the answer says that and not that it was let go.
   const drawn =
-    host.sketches.find(sketchId) ?? fail(`Sketch "${sketchId}" was let go meanwhile: nothing was put on the field.`)
+    host.sketches.find(sketchId) ??
+    fail(
+      host.arrangement.strokes.some((entry) => entry.id === sketchId)
+        ? `Sketch "${sketchId}" was filled meanwhile and is a stroke under the same id: nothing more was put on the field.`
+        : `Sketch "${sketchId}" was let go meanwhile: nothing was put on the field.`,
+    )
   const sketch =
     sketchOnField(drawn, LOOP_LENGTH_SEC) ??
     fail(

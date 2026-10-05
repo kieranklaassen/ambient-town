@@ -43,6 +43,8 @@ class Take < ApplicationRecord
       end
 
       errors.add(:audio, "must be a WAV file") unless AUDIO_CONTENT_TYPES.include?(audio.content_type)
+      # An empty file is taken for whatever it is said to be.
+      errors.add(:audio, "must not be empty") if audio.byte_size.zero?
       errors.add(:audio, "must be smaller than #{MAX_FILE_SIZE / 1.megabyte}MB") if audio.byte_size > MAX_FILE_SIZE
     end
 end

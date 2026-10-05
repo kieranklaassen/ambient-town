@@ -241,6 +241,31 @@ describe('Key Map mode', () => {
     expect(storage.getItem(MAP_LABELS_STORAGE_KEY)).toContain('Bridge')
   })
 
+  it('names a control as another tab of the app named it, once that tab has written the name', () => {
+    const storage = memoryStorage()
+    const tab = () => {
+      const keys = createLiveControlSurface(() => null, { storage, key: KEY_MAP_STORAGE_KEY })
+      const midi = createLiveControlSurface(() => null, { storage })
+      return renderHook(() => useMapping({ keys, midi, storage, blocked: false }))
+    }
+    const here = tab()
+    const there = tab()
+    act(() => there.result.current.map('key', { kind: 'key', code: 'Digit2' }, MARKER_2))
+    // The browser tells every other tab of a write to storage.
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: MAP_LABELS_STORAGE_KEY })))
+    expect(here.result.current.labelFor(MARKER_2.target)).toBe('Bridge')
+    // And a name given here is written with that one, not over it.
+    act(() => here.result.current.map('key', { kind: 'key', code: 'Digit3' }, LOOP))
+    expect(readMapLabels(storage)).toEqual({ 'action:marker.jump.2': 'Bridge', 'action:ui:transport-loop': 'Loop' })
+    // A write of anything else is not read as names.
+    storage.removeItem(MAP_LABELS_STORAGE_KEY)
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: 'ambient-live.made' })))
+    expect(here.result.current.labelFor(MARKER_2.target)).toBe('Bridge')
+    // Everything cleared: the names went with it.
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: null })))
+    expect(here.result.current.labelFor(MARKER_2.target)).toBe('Marker 2')
+  })
+
   it('takes the keys from a field that had them when a control is picked, so the key is the control\'s and is not typed', () => {
     const { model, keys } = setup()
     const field = document.createElement('input')
@@ -430,6 +455,32 @@ describe('MIDI Map mode', () => {
     act(() => void model().takeKey(press('Backspace')))
     expect(midi.table).toEqual([])
     expect(model().waiting).toBe(true)
+  })
+
+  it('goes on waiting too when the picked control’s controller is taken off in the list, by its × or by Clear all', () => {
+    const { model, midi } = setup()
+    act(() => model().toggle('midi'))
+    act(() => model().select(LOOP))
+    act(() => void midi.handle(pad(40)))
+    expect(model().waiting).toBe(false)
+    // The × of its row: the control is still the picked one, with nothing, so it waits as after Delete.
+    act(() => model().unmap('midi', LOOP.target))
+    expect(midi.table).toEqual([])
+    expect(model().waiting).toBe(true)
+    act(() => void midi.handle(pad(41)))
+    expect(midi.table).toMatchObject([{ source: { kind: 'note', note: 41 }, target: LOOP.target }])
+    expect(model().waiting).toBe(false)
+    act(() => model().clear('midi'))
+    expect(model().waiting).toBe(true)
+    // Another control's mapping taken off leaves the picked one as it is: mapped, and not waiting.
+    act(() => void midi.handle(pad(42)))
+    act(() => model().map('midi', { kind: 'cc', channel: 1, controller: 21 }, MARKER_2))
+    act(() => model().unmap('midi', MARKER_2.target))
+    expect(model().waiting).toBe(false)
+    // And out of the mode nothing waits.
+    act(() => model().leave())
+    act(() => model().clear('midi'))
+    expect(model().waiting).toBe(false)
   })
 
   it('stops waiting when the mode is left, or the other mode is entered', () => {

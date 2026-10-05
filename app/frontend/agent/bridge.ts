@@ -179,17 +179,21 @@ export class BridgeLink {
     }
     this.source = source
     const mine = () => this.source === source
+    // Who the bridge last said is there. It may say so again while the hello below is on its way,
+    // and that is the newer word: an agent that came just then is named once the page is connected.
+    let agents: string[] = []
     source.addEventListener('hello', (event) => {
       const hello = parse(event.data)
       if (!mine() || !hello || typeof hello.page !== 'string') return
       this.page = hello.page
       const page = hello.page
+      agents = agentNames(hello.agents)
       void this.post(`${this.url}/page/hello`, { page, tools: bridgeTools(), instructions: BRIDGE_INSTRUCTIONS }).then(
         () => {
           if (!mine() || this.page !== page) return
           this.set({
             status: 'connected',
-            agents: agentNames(hello.agents),
+            agents,
             commands: agentCommands(hello.commands),
           })
         },
@@ -199,8 +203,9 @@ export class BridgeLink {
     })
     source.addEventListener('agents', (event) => {
       const said = parse(event.data)
-      if (!mine() || !said || this.current.status !== 'connected') return
-      this.set({ ...this.current, agents: agentNames(said.agents) })
+      if (!mine() || !said) return
+      agents = agentNames(said.agents)
+      if (this.current.status === 'connected') this.set({ ...this.current, agents })
     })
     source.addEventListener('request', (event) => {
       const request = parse(event.data)

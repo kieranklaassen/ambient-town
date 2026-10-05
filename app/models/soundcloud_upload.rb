@@ -36,8 +36,10 @@ class SoundcloudUpload < ApplicationRecord
   belongs_to :user
   has_one_attached :cover
 
-  # A piece may go up with no description, and SoundCloud is still sent the field.
-  normalizes :description, with: ->(description) { description.to_s }, apply_to_nil: true
+  # A piece may go up with no description, and SoundCloud is still sent the field. A form
+  # writes each line break as two characters, where the panel that holds the text to the
+  # limit counted one: a break is kept as the one it was.
+  normalizes :description, with: ->(description) { description.to_s.gsub("\r\n", "\n") }, apply_to_nil: true
 
   validates :uid, format: { with: UID, message: "is not an upload's id" }, uniqueness: { scope: :user_id }
   validates :title, presence: true, length: { maximum: Soundcloud::TITLE_LIMIT }

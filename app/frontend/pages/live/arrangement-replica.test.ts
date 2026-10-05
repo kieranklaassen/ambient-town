@@ -148,6 +148,31 @@ describe('a piece taken from the main station', () => {
     expect(follower.undoSteps).toEqual([])
     expect(follower.strokes).toEqual([])
   })
+
+  it('counts as another piece on the field, but not when it is the followed piece sent whole once more', () => {
+    const piece = agedAwayPiece()
+    const follower = new Arrangement()
+    const first = follower.piece
+    follower.adopt(piece)
+    expect(follower.piece).toBe(first + 1)
+    // The line was down, or the two had come apart: whoever waited on something for this piece still writes to it.
+    follower.adopt(parseScore(serializeScore(piece)), true)
+    expect(follower.piece).toBe(first + 1)
+    // Another piece of the main station's.
+    follower.adopt(piece)
+    expect(follower.piece).toBe(first + 2)
+  })
+
+  it('never gives a step the number of one made before the piece came, however often it comes', () => {
+    const follower = new Arrangement()
+    follower.commit([stroke()], 'Paint')
+    const [made] = follower.undoSteps
+    follower.adopt(agedAwayPiece())
+    follower.adopt(agedAwayPiece(), true)
+    follower.commit([stroke()], 'Paint')
+    expect(follower.undoSteps).toHaveLength(1)
+    expect(follower.undoSteps[0]).toBeGreaterThan(made)
+  })
 })
 
 describe('an arrangement that follows the main station', () => {

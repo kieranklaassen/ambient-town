@@ -83,6 +83,39 @@ describe('the sample id of a watched file', () => {
     expect(second.get(newer.key)).toBe(-3)
   })
 
+  it('is never one a file had before it went, also when the next recording comes in a later listing', () => {
+    const first = watchedIds([HUM, RAIN], NONE, [], [])
+    // Rain is deleted, and the page hears of that by itself; the recording made after it is another listing.
+    const second = watchedIds([HUM], first, [], [])
+    const newer = file('d', 'New Recording.m4a', 4000)
+    const third = watchedIds([HUM, newer], second, [], [])
+    expect(third.get(newer.key)).not.toBe(first.get(RAIN.key))
+    expect(third.get(newer.key)).toBe(-3)
+  })
+
+  it('is the one it had when a file is back: one written again leaves the list while it settles', () => {
+    const first = watchedIds([HUM, RAIN], NONE, [], [])
+    const without = watchedIds([RAIN], first, [], [])
+    const back = watchedIds([{ ...HUM, modified: 5000 }, RAIN], without, [], [])
+    expect(back.get(HUM.key)).toBe(first.get(HUM.key))
+    expect(back.get(RAIN.key)).toBe(first.get(RAIN.key))
+  })
+
+  it('is not kept for a file that went once another file is the piece’s sound under it', () => {
+    // Rain was painted with, and is moved out of the folder; a file of its name takes its place and its strokes.
+    const known = [{ id: -2, name: 'Rain on the roof.m4a' }]
+    const first = watchedIds([HUM, RAIN], NONE, [], [])
+    expect(first.get(RAIN.key)).toBe(-2)
+    const other = file('d', 'Rain on the roof.m4a', 4000)
+    const second = watchedIds([HUM, other], watchedIds([HUM], first, [], known), [], known)
+    expect(second.get(other.key)).toBe(-2)
+    // The first comes back beside it: the strokes stay with the file that has them now.
+    const third = watchedIds([HUM, RAIN, other], second, [], known)
+    expect(third.get(other.key)).toBe(-2)
+    expect(third.get(RAIN.key)).toBe(-3)
+    expect(new Set(third.values()).size).toBe(third.size)
+  })
+
   it('steps round the sounds of a folder opened by hand', () => {
     const ids = watchedIds([HUM, RAIN], NONE, [{ id: -1 }, { id: -2 }], [])
     expect([...ids.values()].sort((a, b) => b - a)).toEqual([-3, -4])

@@ -189,6 +189,17 @@ describe('BridgeLink', () => {
     expect(link.state.agents).toEqual([])
   })
 
+  it('names an agent that came while its own hello was on its way', async () => {
+    const { link, sources } = setup()
+    link.open()
+    sources[0].send('hello', { page: 'p1', commands: COMMANDS, agents: [] })
+    // The bridge tells every open stream who is there, this one too, before the page has heard that its hello arrived.
+    sources[0].send('agents', { agents: [{ name: 'Claude Code' }] })
+    expect(link.state.status).toBe('looking')
+    await settled(() => link.state.status === 'connected')
+    expect(link.state.agents).toEqual(['Claude Code'])
+  })
+
   it('runs a call as the bridge’s, under the agent’s name, and posts the result back', async () => {
     const { sources, replies, host } = await connected()
     const seen: ToolActivity[] = []

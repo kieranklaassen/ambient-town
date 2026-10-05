@@ -106,12 +106,11 @@ describe('the piece as it goes on the line', () => {
     const arrangement = piece()
     arrangement.document.apply({ type: 'device.setState', device: 'ambient-limiter-1', state: 'AAAA' }, { history: false })
     const sent = JSON.parse(JSON.stringify(pieceForLine(arrangement.score))) as Score
-    expect(sent.master.inserts[0]).toEqual({
-      id: 'ambient-limiter-1',
-      deviceId: 'ambient-limiter',
-      params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 },
-      bypass: false,
-    })
+    // The limiter as the piece has it, whatever a new piece's is set to, less what the plug-in holds.
+    const { state: held, ...limiter } = arrangement.score.master.inserts[0]
+    expect(held).toBe('AAAA')
+    expect(limiter).toMatchObject({ id: 'ambient-limiter-1', deviceId: 'ambient-limiter', bypass: false })
+    expect(sent.master.inserts[0]).toEqual(JSON.parse(JSON.stringify(limiter)))
     const opened = parseScore(sent)
     expect(pieceDigest(opened)).toBe(pieceDigest(arrangement.score))
     expect(brushTrack(opened).clips.map((clip) => clip.id).sort()).toEqual(['B', 'a', 'c'])

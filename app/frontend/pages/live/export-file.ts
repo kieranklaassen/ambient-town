@@ -31,6 +31,11 @@ export interface ExportResult {
   truePeak: number
   /** Loudness of the whole file, LUFS; -Infinity when too quiet to measure. */
   integratedLufs: number
+  /**
+   * How far the Master limiter's Auto gain turned the whole file up, in dB;
+   * null when it is off (or the limiter is off, or not last on the master).
+   */
+  autoGainDb: number | null
   /** How long the export took, from the press to the files. */
   tookMs: number
   at: Date
@@ -39,6 +44,11 @@ export interface ExportResult {
    * no audio here, and why, in one line; null when none is.
    */
   silentNote: string | null
+  /**
+   * Where the files hold only what an effect takes away, because its Listen
+   * switch was on, in one line (`listen-note.ts`); null when it was nowhere.
+   */
+  listenNote: string | null
 }
 
 export const EXPORT_MIME = { wav: 'audio/wav', mp3: 'audio/mpeg' } as const
@@ -127,7 +137,9 @@ export function overFullScaleDb(peak: number): number {
  * A file over full scale clips in any format. An MP3 is also told when its
  * peaks are within a decibel of full scale: encoding moves them, and what
  * goes over is clipped by whatever plays the file. A piece held at that
- * decibel by the master's limiter is not told.
+ * decibel by the master's limiter is not told, and where the limiter's Auto
+ * gain sets the file's level the export holds an MP3 there itself
+ * (`ceilingDb` in export-job.ts).
  */
 export function levelWarning(
   result: Pick<ExportResult, 'peak' | 'truePeak' | 'files'>,
@@ -143,12 +155,13 @@ export function levelWarning(
 
 /**
  * What is not as it should be in a written file, if anything, in one line:
- * its level (`levelWarning`), and the sounds that are silent in it.
+ * its level (`levelWarning`), the sounds that are silent in it, and where it
+ * holds only what an effect takes away.
  */
 export function exportWarning(
-  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files' | 'silentNote'>,
+  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files' | 'silentNote' | 'listenNote'>,
 ): string | null {
-  const said = [levelWarning(result), result.silentNote].filter((line) => line !== null)
+  const said = [levelWarning(result), result.silentNote, result.listenNote].filter((line) => line !== null)
   return said.length > 0 ? said.join(' ') : null
 }
 
@@ -160,7 +173,12 @@ export interface ExportSummary {
   loudnessLufs: number | null
   /** The highest the wave goes between samples, dB below full scale; null for silence. */
   truePeakDb: number | null
-  /** What is wrong with the level, and which sounds are silent in the file, if anything; see `exportWarning`. */
+  /** How far the Master limiter's Auto gain turned the whole file up, dB; left out when it is off. */
+  autoGainDb?: number
+  /**
+   * What is wrong with the level, which sounds are silent in the file, and where it holds only
+   * what an effect with Listen on takes away, if anything; see `exportWarning`.
+   */
   warning: string | null
   tookSec: number
   /**
@@ -182,6 +200,7 @@ export function summarizeExport(result: ExportResult): ExportSummary {
     lengthSec: tenth(result.durationSec),
     loudnessLufs: Number.isFinite(result.integratedLufs) ? tenth(result.integratedLufs) : null,
     truePeakDb: Number.isFinite(peakDb) ? tenth(peakDb) : null,
+    ...(typeof result.autoGainDb === 'number' ? { autoGainDb: tenth(result.autoGainDb) } : {}),
     warning: exportWarning(result),
     tookSec: tenth(result.tookMs / 1000),
     ...(how === 'whole' || how === 'layers'

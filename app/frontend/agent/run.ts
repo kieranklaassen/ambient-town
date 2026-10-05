@@ -22,7 +22,7 @@
 
 import { validateSchema } from '@kieranklaassen/live-mix'
 
-import { loadPacks } from '@/audio/factory-packs'
+import { loadPackChains, loadPacks, packChainsArrived } from '@/audio/factory-packs'
 import { loadSoundPacks, soundPacksArrived } from '@/audio/factory-sounds'
 import type { PressedBy } from '@/station/wire'
 
@@ -188,14 +188,16 @@ async function attempt(
   if (remote && routed?.route === 'main') return sendToMain(host, remote, name, input)
   // No tool that needs audio runs on a remote: the table sends each one to the main station.
   if (tool.needsAudio && !host.engine()) return refused(AUDIO_OFF)
-  // A call may name a preset or a sound of a pack, and those are fetched after the page is up: they are here before a tool runs. Offline they are not, and the tools go by the factory presets and the factory bank alone.
-  // Once the sounds are here only the presets are asked after, as before there were sounds in packs: nothing more is waited for.
+  // A call may name a preset, a chain or a sound of a pack, and those are fetched after the page is up: they are here before a tool runs. Offline they are not, and the tools go by the factory presets, the factory chains and the factory bank alone.
+  // Once the sounds and the chains are here only the presets are asked after, as before there were sounds or chains in packs: nothing more is waited for.
   if (!isKey(name, context)) {
     if (!soundPacksArrived()) {
       await loadSoundPacks().catch(() => undefined)
       // The presets are read from their own script, but the sounds reach the tools through the page's lists: it has to render them first.
       if (soundPacksArrived()) await host.settle()
     }
+    // The chains are read from their own script, as the presets are: nothing of the page has to be drawn for them.
+    if (!packChainsArrived()) await loadPackChains().catch(() => undefined)
     await loadPacks().catch(() => undefined)
   }
   if (remote) return runOnRemote(host, remote, tool, input, context)

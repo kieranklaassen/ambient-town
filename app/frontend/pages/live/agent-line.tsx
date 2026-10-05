@@ -24,6 +24,10 @@ const SAYS: Record<FindAskLine['state'], string> = {
   undone: 'What the agent did with the words Find handed it has been taken back. Redo brings it again.',
 }
 
+/** Done, with nothing of it in the piece's history (a tempo, the instrument, a made sound): the line has no Undo to point at. */
+const DONE_NO_UNDO =
+  'What the agent did with the words Find handed it. None of it is a step in the piece’s history, so there is no Undo for it here.'
+
 /**
  * What the agent is doing with the words Find handed it, where the status
  * bar has its hint (among the top bar's notes where there is no status bar):
@@ -37,6 +41,7 @@ export default function AgentLine({ line, onStop, onUndo, onDismiss, onOpenAgent
   const words = line.words.length > 60 ? `${line.words.slice(0, 59)}…` : line.words
   const asked = `You asked: “${words}”.`
   const press = agentOpen ? 'The agent pane has every step.' : 'A press opens the agent pane, which has every step.'
+  const says = line.state === 'done' && line.undo === null ? DONE_NO_UNDO : SAYS[line.state]
   return (
     <div
       className={`al-agent-line ${className}`}
@@ -51,7 +56,7 @@ export default function AgentLine({ line, onStop, onUndo, onDismiss, onOpenAgent
         title={`${line.text}\nYou asked: “${line.words}”.`}
         className="al-cell al-agent-line__say"
         data-testid="agent-line-text"
-        {...infoProps('Agent', infoText(SAYS[line.state], asked, press))}
+        {...infoProps('Agent', infoText(says, asked, press))}
       >
         <span aria-hidden="true" className="al-agent-line__dot" />
         <span className="al-agent-line__who">Agent</span>

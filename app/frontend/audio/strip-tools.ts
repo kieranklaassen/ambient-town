@@ -7,7 +7,8 @@
 //   Comp   a slow hand on the fader. It rides swells over seconds, is not
 //          driven by sub rumble, and leaves a dying tail to die away.
 //   Limit  a true-peak ceiling that turns a sustained swell down smoothly
-//          first, so a drone leaning on it stays clean.
+//          first, so a drone leaning on it stays clean, and with Auto gain
+//          turns a quiet mix up to that ceiling and holds it there.
 //
 // A tool is an ordinary device of the channel's chain, found there by its
 // device id: its knobs are in the Chain view, it can be moved or removed like
@@ -15,9 +16,10 @@
 // with the arrangement. The strip only adds it, in the place and with the
 // settings that fit the channel, and switches it on and off.
 //
-// The master's limiter is the one tool a piece starts with, on and set very
-// soft (`arrangement-score.ts`): its cell is lit from the first sound, and a
-// click there switches it off like any other.
+// The master's limiter is the one tool a piece starts with, on, with its Auto
+// gain bringing the mix up to a ceiling at -0.3 dB (`arrangement-score.ts`):
+// its cell is lit from the first sound, and a click there switches it off
+// like any other. A piece saved before Auto gain keeps the limiter it has.
 
 import {
   MASTER_OWNER,
@@ -33,8 +35,8 @@ import {
   type SoundKind,
 } from '@kieranklaassen/live-mix'
 
-import { INPUT_TRACK, MASTER_LIMITER, SYNTH_TRACK } from './arrangement-score'
-import { brushTrackName, type EffectChannel, type EffectHost, type LiveEngine } from './live-engine'
+import { INPUT_TRACK, MASTER_LIMITER, SYNTH_TRACK, soundStripOwner } from './arrangement-score'
+import type { EffectChannel, EffectHost, LiveEngine } from './live-engine'
 
 export type StripToolId = 'eq' | 'comp' | 'limit'
 
@@ -80,7 +82,7 @@ export const STRIP_TOOLS: readonly StripTool[] = [
     deviceId: MASTER_LIMITER,
     label: 'Limit',
     name: 'Ambient Limiter',
-    does: 'A true-peak ceiling that turns a sustained swell down smoothly, so drones stay clean',
+    does: 'A true-peak ceiling that turns a sustained swell down smoothly, and with Auto gain turns a quiet mix up to it',
     reading: 'Turning down',
     channels: ['master'],
   },
@@ -88,6 +90,8 @@ export const STRIP_TOOLS: readonly StripTool[] = [
 
 /** The name of the meter each tool's device reports: dB taken off, 0 or below. */
 export const STRIP_TOOL_METER = 'reduction'
+/** The meter the limiter reports beside it: what its Auto gain adds now, dB, 0 or above. */
+export const LIMITER_LIFT_METER = 'lift'
 
 export function stripTool(id: StripToolId): StripTool {
   return STRIP_TOOLS.find((tool) => tool.id === id)!
@@ -130,16 +134,37 @@ export function stripToolPreset(
       if (channel === 'master') return 'Glue'
       return 'Level'
     case 'limit':
-      return 'Master'
+      // Auto gain on, a ceiling at -0.3 dB: what a new piece starts with.
+      return 'Full level'
   }
 }
 
 /** A tool on a strip: not there, on, or there and switched off (its settings kept). */
 export type StripToolState = 'none' | 'on' | 'off'
 
+/**
+ * Which of a chain's devices a tool's cell stands for: the first of its kind,
+ * and for the limiter the last, the one the mix leaves through. That is the
+ * limiter the piece's Auto gain and an export go by (`masterLimiterOf`).
+ */
+function toolAmong<Item>(devices: readonly Item[], tool: StripTool, kindOf: (device: Item) => string): Item | null {
+  const ofKind = devices.filter((device) => kindOf(device) === tool.deviceId)
+  return (tool.id === 'limit' ? ofKind[ofKind.length - 1] : ofKind[0]) ?? null
+}
+
+/** A tool's device among a channel's own effects as the graph has them, if it is there. */
+export function stripToolDevice(devices: readonly Device[], tool: StripTool): Device | null {
+  return toolAmong(devices, tool, (device) => device.id)
+}
+
 /** A tool's device among a channel's effects in the graph, if it is there. */
 export function findStripTool(target: EffectHost, tool: StripTool): Device | null {
-  return target.host.inserts.slice(target.pinned).find((device) => device.id === tool.deviceId) ?? null
+  return stripToolDevice(target.host.inserts.slice(target.pinned), tool)
+}
+
+/** A tool's device among a chain's effects in the arrangement, if it is there. */
+function scoreStripTool(inserts: readonly ScoreDevice[], tool: StripTool): ScoreDevice | null {
+  return toolAmong(inserts, tool, (device) => device.deviceId)
 }
 
 /** The id the arrangement's document knows a channel's chain by, or null when the chain is not in it. */
@@ -147,7 +172,11 @@ function scoreOwner(live: LiveEngine, channel: EffectChannel, sampleId: number |
   if (channel === 'master') return MASTER_OWNER
   if (channel === 'sound' && sampleId === null) return null
   const owner =
-    channel === 'instrument' ? SYNTH_TRACK : channel === 'input' ? INPUT_TRACK : brushTrackName(sampleId!)
+    channel === 'instrument'
+      ? SYNTH_TRACK
+      : channel === 'input'
+        ? INPUT_TRACK
+        : soundStripOwner(live.arbiter.score, sampleId!)
   return findStripHost(live.arbiter.score, owner) ? owner : null
 }
 
@@ -176,7 +205,7 @@ export function stripToolStates(
     stripToolsFor(channel).map((tool) => [
       tool.id,
       inserts
-        ? stateOf(inserts.find((device) => device.deviceId === tool.deviceId))
+        ? stateOf(scoreStripTool(inserts, tool))
         : stateOf(target && findStripTool(target, tool)),
     ]),
   )
@@ -223,12 +252,21 @@ function laterTools(channel: EffectChannel, tool: StripTool): readonly string[] 
   return tools.slice(tools.indexOf(tool) + 1).map((next) => next.deviceId)
 }
 
+/** A strip tool that was written into the arrangement and whose device could not be made: said, with the undo that takes it out. */
+export class StripToolUnmade extends Error {
+  constructor(tool: string) {
+    super(`${tool} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
+    this.name = 'StripToolUnmade'
+  }
+}
+
 /**
  * Switches a strip's tools on or off, all of them or none. On adds a tool
  * when the channel has none yet, set up for the channel; off keeps it and its
  * settings, bypassed. The whole call is one edit of the arrangement (saved,
  * one undo step); a chain the arrangement does not hold is changed on the
- * graph, once every device it needs has been made.
+ * graph, once every device it needs has been made. Throws `StripToolUnmade`
+ * when a tool is written into the arrangement and its device could not be made.
  */
 export async function setStripTools(
   live: LiveEngine,
@@ -252,9 +290,11 @@ export async function setStripTools(
     const chain = inserts.map((device) => device.deviceId)
     const ops: Operation[] = []
     const labels: string[] = []
+    // The tools this call adds, each under the id the arrangement will know it by.
+    const added: { id: string; tool: StripTool }[] = []
     for (const tool of asked) {
       const on = wanted[tool.id]!
-      const there = inserts.find((device) => device.deviceId === tool.deviceId)
+      const there = scoreStripTool(inserts, tool)
       if (there ? there.bypass === !on : !on) continue
       labels.push(`${tool.name} ${on ? 'on' : 'off'}`)
       if (there) {
@@ -264,12 +304,14 @@ export async function setStripTools(
       const later = laterTools(channel, tool)
       const before = chain.findIndex((deviceId) => later.includes(deviceId))
       chain.splice(before >= 0 ? before : chain.length, 0, tool.deviceId)
+      const id = freshDeviceId(live.arbiter.score, tool.deviceId)
+      added.push({ id, tool })
       ops.push({
         type: 'device.add',
         owner,
         // The settings are written out, so a saved arrangement keeps them whatever the preset becomes.
         device: {
-          id: freshDeviceId(live.arbiter.score, tool.deviceId),
+          id,
           deviceId: tool.deviceId,
           params: params(tool),
           bypass: false,
@@ -283,14 +325,21 @@ export async function setStripTools(
       ops.length === 1 ? ops[0] : { type: 'batch', ops, label },
       { ...(author !== undefined ? { author } : {}), label },
     )
-    // The next edit is its own undo step.
-    live.arbiter.endGesture()
+    // The next edit is its own undo step; with nothing written, the drag that kept it out goes on as one.
+    if (outcome === 'applied') live.arbiter.endGesture()
     if (outcome !== 'applied') {
       // A deferred write would land when the person lets go, after the caller was told it was not made.
       if (ticket !== undefined) live.arbiter.cancel(ticket)
       return 'held'
     }
     await live.whenRendered()
+    // The engine only logs a device it could not make. One written here that is still in the
+    // arrangement and not in the graph is said, as `addEffect` says it: the piece holds a tool
+    // that makes no sound, and a second press would find it there and change nothing.
+    const unmade = added.find(
+      ({ id }) => allDevices(live.arbiter.score).some((location) => location.device.id === id) && !live.deviceInGraph(id),
+    )
+    if (unmade) throw new StripToolUnmade(unmade.tool.name)
     return 'changed'
   }
 

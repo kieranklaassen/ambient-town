@@ -108,17 +108,30 @@ export function serveStdio({ input, output, stateDir, fetch: request = globalThi
     alone = false
     sessionId = response.headers.get('mcp-session-id') ?? sessionId
     if (response.status === 202) return
-    const text = await response.text()
+    /** Every request of the line is answered that it failed, and why: an agent waits for each. */
+    const fail = (why) => {
+      const failed = messages
+        .filter((message) => isObject(message) && message.id !== undefined && typeof message.method === 'string')
+        .map((message) => rpcError(message.id, -32603, why))
+      if (failed.length > 0) write(batch ? failed : failed[0])
+    }
+    let text
+    try {
+      text = await response.text()
+    } catch {
+      // The bridge stopped with its answer begun: a call that waits is answered with a status
+      // and a space now and then, and the rest never came.
+      log('the bridge went away before it answered')
+      fail('The Ambient Town bridge went away before it answered.')
+      return
+    }
     try {
       // Parsed and written again: whatever its spacing, it leaves as one line.
       write(JSON.parse(text))
     } catch {
       // Not the bridge's voice (its token was replaced, or something else has the port).
       log(`the bridge answered ${response.status}`)
-      const failed = messages
-        .filter((message) => isObject(message) && message.id !== undefined && typeof message.method === 'string')
-        .map((message) => rpcError(message.id, -32603, `The Ambient Town bridge answered ${response.status}.`))
-      if (failed.length > 0) write(batch ? failed : failed[0])
+      fail(`The Ambient Town bridge answered ${response.status}.`)
     }
   }
 

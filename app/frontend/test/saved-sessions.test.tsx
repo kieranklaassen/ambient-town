@@ -3403,6 +3403,46 @@ describe('Save to the file, asked for again before the first save has landed', (
   })
 })
 
+describe('Save to the file, asked for while the account is given a save it was owed', () => {
+  const PLACE = '/music/Rain study.ambient'
+
+  it('gives the account that save over the owed one, and asks nothing about a newer save', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true })
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile({ account: true })))
+    // A save the file has and the account could not be given.
+    account.state.down = true
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    await act(async () => void (await page.sessions.saveFile()))
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, revision: 0, edited: false, behind: true })
+    account.state.down = false
+
+    let second: Promise<unknown> = Promise.resolve()
+    const save = account.server.save.bind(account.server)
+    vi.spyOn(account.server, 'save').mockImplementationOnce(async (draft) => {
+      // An agent's save_session_file while a look at the account is giving it the save it was owed.
+      second = page.sessions.saveFile()
+      // What the server answers with after that save has had its turn.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return save(draft)
+    })
+    let did: unknown
+    await act(async () => {
+      did = await page.sessions.sync()
+      await second
+    })
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(did).toBe('pushed')
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'b'])
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, revision: 2, behind: false })
+  })
+})
+
 describe('a session the account has under one name and a file under another', () => {
   it('keeps its name in the account when its file is saved before the list of sessions was read', async () => {
     const account = fakeServer()

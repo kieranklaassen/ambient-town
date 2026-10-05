@@ -161,6 +161,13 @@ make a preview of it. Every other page still answers a browser too old for the
 instrument with `406` (Safari before 17.2, Chrome before 120, Firefox before
 121), the code page among them.
 
+A visitor can hear the piece in the picture, and one phrase through eight of
+the effects. Those are sound files the instrument rendered beforehand
+(`app/frontend/pages/welcome/pieces` and `effects`, about 500 KB a piece and
+100 KB an effect), built into the image with the pictures and sent by
+Thruster like any other asset: one is fetched only when a visitor presses
+Play, and nothing of the instrument's engine runs on the landing page.
+
 The addresses are kept in the `invite_requests` table and nothing is sent to
 them. Signed in as the owner, `/invites` lists them as plain text, oldest
 first. The form takes five addresses a minute from one address on the network.
@@ -176,9 +183,11 @@ is capped at 64 MB (`NODE_OPTIONS` in the Dockerfile); measured on a local
 production build it holds about 72 MB beside Puma's 160 MB. The image carries
 the `node` binary for it, about 118 MB, copied from the build stage.
 
-Only the landing page asks it. A rendering is kept in the Rails cache, so the
-process is asked once for each address after a deploy and the page is then
-served from the cache in a few milliseconds. When the process is not there, or
+Only the landing page asks it. The page shows one of twenty pieces on the
+field of its first picture, drawn by lot for each visit, and a rendering of
+each is kept in the Rails cache: so the process is asked at most twenty times
+for each address after a deploy, and the page is then served from the cache
+in a few milliseconds. When the process is not there, or
 says nothing for two seconds, a kept rendering is still served, and where none
 is kept the page goes out as every other page does and the browser renders it:
 the front door answers 200 either way. `bin/kamal logs` shows it under

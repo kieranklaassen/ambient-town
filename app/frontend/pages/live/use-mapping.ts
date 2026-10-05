@@ -15,6 +15,7 @@ import { useControlSurface } from '@kieranklaassen/live-mix/react'
 
 import { isTypingTarget } from './keymap'
 import {
+  MAP_LABELS_STORAGE_KEY,
   fallbackTargetLabel,
   mappableKeyCode,
   markerJumpAction,
@@ -90,6 +91,15 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
   const [mode, setMode] = useState<MapKind | null>(null)
   const [selected, setSelected] = useState<MapSelection | null>(null)
   const [labels, setLabels] = useState(() => readMapLabels(storage))
+  // Another tab of the app keeps the same names, and each writes all it knows: one that did not hear of
+  // a name given there would not show it, and would write over it with the next one given here.
+  useEffect(() => {
+    const heard = (event: StorageEvent) => {
+      if (event.key === MAP_LABELS_STORAGE_KEY || event.key === null) setLabels(readMapLabels(storage))
+    }
+    window.addEventListener('storage', heard)
+    return () => window.removeEventListener('storage', heard)
+  }, [storage])
 
   // The key handler is one listener for the page's life: it reads these as they stand.
   const modeRef = useRef(mode)
@@ -175,6 +185,16 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
   )
 
   const clear = useCallback((kind: MapKind) => surface(kind).clear(), [surface])
+
+  // In MIDI Map the picked control waits for the controller whenever it has none: its controller taken off
+  // (the × of its row, Clear all, a tool, another tab of the app) leaves it armed, as Delete does. Left idle
+  // it would still be marked as waiting in its row, and be called mapped in the line over the list. Whoever
+  // takes the controller off, the table says so, and that is what is gone by.
+  useEffect(() => {
+    const picked = selectedRef.current
+    if (mode !== 'midi' || !picked || learning !== null || mappingFor(midiTable, picked.key)) return
+    midi.beginLearn(picked.target, { inferMode: true })
+  }, [mode, midiTable, learning, midi])
 
   const mapDigitsToMarkers = useCallback(() => {
     for (let number = 1; number <= 9; number += 1) {

@@ -9,7 +9,8 @@ class Pieces::SoundFilesController < ApplicationController
 
   NOT_ITS_BYTES = "An audio file sent to a piece that is shared with you goes by the hash of its own bytes."
 
-  rescue_from(ActiveRecord::RecordNotFound) { render_error "That sound's file is not with this piece.", :not_found }
+  # A file that is gone from the disk is as far out of reach as one the piece never named.
+  rescue_from(ActiveRecord::RecordNotFound, ActionController::MissingFile) { render_error "That sound's file is not with this piece.", :not_found }
 
   def index
     render json: { sound_files: named.pluck(:uid) }

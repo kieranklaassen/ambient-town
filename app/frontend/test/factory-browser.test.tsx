@@ -18,14 +18,16 @@ import { AGENT_AUTHOR, type Patch, type PlanarAudio } from '@kieranklaassen/live
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { FACTORY_CHAIN_CATEGORIES, FACTORY_PRESET_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
 
-import { CHAINS, PRESETS, SINE_PRESETS, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
-import { PACKS, PACK_PRESET_COUNT, loadPacks, packPresets } from '@/audio/factory-packs'
+import { MASTER_LIMITER } from '@/audio/arrangement-score'
+import { CHAINS, PRESETS, SINE_PRESETS, chainById, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
+import { CHAIN_PACKS, PACKS, PACK_CHAIN_COUNT, PACK_PRESET_COUNT, loadPackChains, loadPacks, packChains, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
 import {
   ALL_PACKS,
   CHAIN_GROUPS_FOR,
+  CHAIN_PACK_STORAGE_KEY,
   ChainBrowser,
   FACTORY_ONLY,
   FACTORY_SAMPLE_ITEMS,
@@ -50,14 +52,16 @@ vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 /** Rows a list of `count` shows before it is scrolled: it draws its first rows and the rest as they are reached. */
 const drawnAtFirst = (count: number) => Math.min(count, ROWS_AT_A_TIME)
 
-// The packs' presets are a script of their own, fetched once: here before any list is drawn.
+// The packs' presets and their chains are scripts of their own, each fetched once: here before any list is drawn.
 beforeAll(async () => {
   await loadPacks()
+  await loadPackChains()
 })
 
-// A list starts on the factory presets alone unless a test chooses otherwise: what most of these are about.
+// A list starts on the factory presets or the factory chains alone unless a test chooses otherwise: what most of these are about.
 beforeEach(() => {
   window.localStorage.setItem(PACK_CHOICE_STORAGE_KEY, FACTORY_ONLY)
+  window.localStorage.setItem(CHAIN_PACK_STORAGE_KEY, FACTORY_ONLY)
 })
 
 afterEach(() => {
@@ -627,6 +631,34 @@ describe('PatchBrowser', () => {
     fireEvent.keyDown(list, { key: 'ArrowDown' })
     expect(screen.getAllByTestId('preset-row').find((item) => item.dataset.picked)?.dataset.patchId).toBe(left[0])
     expect(onPreview).not.toHaveBeenCalled()
+  })
+
+  it('hears the picked row on Shift+Return, Live’s key for it, as Space does, and loads nothing', () => {
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    try {
+      const { onPreview, onLoad, row } = setup({ previewMode: false })
+      const list = screen.getByTestId('preset-list')
+      fireEvent.click(within(row('glass')).getByTestId('preset-pick'))
+      fireEvent.keyDown(list, { key: 'Enter', shiftKey: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'glass' }))
+      // Held down, it is one press; and the page hears neither.
+      fireEvent.keyDown(list, { key: 'Enter', shiftKey: true, repeat: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(onLoad).not.toHaveBeenCalled()
+      expect(page).not.toHaveBeenCalled()
+      // Every other shifted key is someone else's: Shift+Space is the transport's, and goes on to the page.
+      fireEvent.keyDown(list, { key: ' ', code: 'Space', shiftKey: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(page).toHaveBeenCalledTimes(1)
+      // On a cell reached with Tab the shifted Return is the cell's own, as its Space is.
+      fireEvent.keyDown(within(row('glass')).getByTestId('preset-star'), { key: 'Enter', shiftKey: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(onLoad).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', page)
+    }
   })
 
   it('plays and stops the picked row with Space in the list, loads it with Return, and keeps both from the page', () => {
@@ -1337,6 +1369,158 @@ describe('the packs in the Presets list', () => {
     choose(PACKS[0].id)
     expect(undescribedControls(view.container)).toEqual([])
     expect(screen.getByTestId('preset-pack-note').getAttribute('data-lm-info-title')).toBe(PACKS[0].name)
+  }, 30_000)
+})
+
+describe('the packs in the Chains list', () => {
+  const browser = (channel: DeviceChannel = 'instrument', onLoad: (chain: ChainPatch) => void = () => {}) => (
+    <ChainBrowser
+      enabled
+      channel={channel}
+      onChannelChange={() => {}}
+      sound={null}
+      loadedOn={{}}
+      loadingId={null}
+      preview={IDLE_PREVIEW}
+      error={null}
+      onLoad={onLoad}
+      onPreview={() => {}}
+    />
+  )
+  const chosen = () => screen.getByTestId('chain-pack') as HTMLSelectElement
+  const choose = (pack: string) => fireEvent.change(chosen(), { target: { value: pack } })
+  const drawnRows = () => screen.queryAllByTestId('chain-row')
+  const searchBox = () => screen.getByTestId('patch-filter') as HTMLInputElement
+  // The first pack that has chains: which packs have them, and how many, is the library's to change.
+  const pack = CHAIN_PACKS[0]
+  const ofPack = () => packChains().filter((chain) => chain.pack === pack.id)
+
+  it('fetched the chains of every pack that has them, apart from the factory chains, each found by its id', () => {
+    expect(CHAIN_PACKS.length).toBeGreaterThan(0)
+    expect(CHAIN_PACKS).toEqual(PACKS.filter((one) => one.chains > 0))
+    expect(packChains()).toHaveLength(PACK_CHAIN_COUNT)
+    for (const one of PACKS) expect(packChains().filter((chain) => chain.pack === one.id)).toHaveLength(one.chains)
+    const bank = new Set(CHAINS.map((chain) => chain.id))
+    expect(packChains().some((chain) => bank.has(chain.id))).toBe(false)
+    for (const chain of packChains()) expect(chainById(chain.id)).toBe(chain)
+    expect(chainById(CHAINS[0].id)).toBe(CHAINS[0])
+  })
+
+  it('starts on every pack, offers the packs that have chains, counts them all, and draws only the first rows until more are asked for', () => {
+    window.localStorage.removeItem(CHAIN_PACK_STORAGE_KEY)
+    render(browser())
+    const everything = CHAINS.length + PACK_CHAIN_COUNT
+    expect(chosen().value).toBe(ALL_PACKS)
+    // A pack with no chains is not offered.
+    expect([...chosen().options].map((option) => [option.value, option.textContent])).toEqual([
+      [ALL_PACKS, `All packs · ${everything}`],
+      [FACTORY_ONLY, `Factory · ${CHAINS.length}`],
+      ...CHAIN_PACKS.map((one) => [one.id, `${one.name} · ${one.chains}`]),
+    ])
+    expect(searchBox().placeholder).toBe(`Search ${everything} chains`)
+    // The cells count every chain of a kind, drawn or not.
+    const { id, label } = FACTORY_CHAIN_CATEGORIES[0]
+    const ofKind = [...CHAINS, ...packChains()].filter((chain) => chain.category === id).length
+    expect(screen.getByTestId(`chain-jump-bank-${id}`).textContent).toBe(`${label}${ofKind}`)
+
+    expect(drawnRows()).toHaveLength(drawnAtFirst(everything))
+    const rest = screen.getByTestId('chain-rest')
+    expect(rest.textContent).toContain(`${everything - ROWS_AT_A_TIME} more below`)
+    fireEvent.click(rest)
+    expect(drawnRows()).toHaveLength(Math.min(everything, ROWS_AT_A_TIME * 2))
+    // No note while no one pack is chosen.
+    expect(screen.queryByTestId('chain-pack-note')).toBeNull()
+    expect(screen.queryByTestId('chain-packs-waiting')).toBeNull()
+    // The Presets list's choice is its own.
+    expect(screen.getByTestId('chain-packs').dataset.pack).toBe(ALL_PACKS)
+    // jsdom takes a second or two for each few hundred rows it draws.
+  }, 30_000)
+
+  it('narrows to one pack, says what the pack is, and keeps the choice for the next visit under its own key', () => {
+    window.localStorage.removeItem(CHAIN_PACK_STORAGE_KEY)
+    const view = render(browser())
+    const own = ofPack()
+    expect(own).toHaveLength(pack.chains)
+    choose(pack.id)
+    expect(drawnRows()).toHaveLength(drawnAtFirst(own.length))
+    const listed = new Set(own.map((chain) => chain.id))
+    for (const row of drawnRows()) expect(listed.has(row.dataset.patchId!)).toBe(true)
+    expect(screen.getByTestId('chain-pack-note').textContent).toBe(pack.description)
+    expect(searchBox().placeholder).toBe(`Search ${own.length} chains`)
+    expect(screen.getByTestId('chain-packs').dataset.pack).toBe(pack.id)
+    expect(window.localStorage.getItem(CHAIN_PACK_STORAGE_KEY)).toBe(pack.id)
+    // The Presets list keeps the pack it was on.
+    expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(FACTORY_ONLY)
+
+    view.unmount()
+    render(browser())
+    expect(chosen().value).toBe(pack.id)
+    expect(drawnRows()).toHaveLength(drawnAtFirst(own.length))
+
+    choose(FACTORY_ONLY)
+    expect(drawnRows()).toHaveLength(drawnAtFirst(CHAINS.length))
+    expect(searchBox().placeholder).toBe(`Search ${CHAINS.length} chains`)
+    expect(screen.queryByTestId('chain-pack-note')).toBeNull()
+    expect(window.localStorage.getItem(CHAIN_PACK_STORAGE_KEY)).toBe(FACTORY_ONLY)
+  })
+
+  it('goes back to every pack when the stored choice is no pack of the library, or one with no chains', () => {
+    window.localStorage.setItem(CHAIN_PACK_STORAGE_KEY, 'a-pack-that-was')
+    const view = render(browser())
+    expect(chosen().value).toBe(ALL_PACKS)
+    view.unmount()
+    // A pack that has presets and no chains, where the library has one, is no choice here either.
+    const without = PACKS.find((one) => one.chains === 0)
+    if (!without) return
+    window.localStorage.setItem(CHAIN_PACK_STORAGE_KEY, without.id)
+    render(browser())
+    expect(chosen().value).toBe(ALL_PACKS)
+    expect([...chosen().options].some((option) => option.value === without.id)).toBe(false)
+  })
+
+  it('finds a chain of any pack by its name, by its pack’s name, and says in the footer which pack it is of', () => {
+    window.localStorage.removeItem(CHAIN_PACK_STORAGE_KEY)
+    const onLoad = vi.fn()
+    render(browser('instrument', onLoad))
+    const chain = ofPack()[ofPack().length - 1]
+
+    fireEvent.change(searchBox(), { target: { value: chain.name } })
+    const found = drawnRows().find((row) => row.dataset.patchId === chain.id)!
+    expect(found).toBeDefined()
+    fireEvent.click(within(found).getByTestId('chain-pick'))
+    expect(screen.getByTestId('chain-source').textContent).toBe(`Pack${pack.name}`)
+    // Its effects are spelt out at the foot like those of a factory chain.
+    expect(within(screen.getByTestId('chain-steps')).getAllByText(/./).map((step) => step.textContent)).toEqual(chainSteps(chain))
+    fireEvent.click(screen.getByTestId('chain-load'))
+    expect(onLoad).toHaveBeenCalledWith(chain)
+
+    // A pack's name finds its chains.
+    fireEvent.change(searchBox(), { target: { value: pack.name } })
+    const named = new Set(drawnRows().map((row) => row.dataset.patchId))
+    for (const one of ofPack().slice(0, ROWS_AT_A_TIME)) expect(named.has(one.id)).toBe(true)
+
+    // Inside the one pack every row is of it, and the footer does not repeat it.
+    fireEvent.change(searchBox(), { target: { value: '' } })
+    choose(pack.id)
+    fireEvent.click(within(drawnRows()[0]).getByTestId('chain-pick'))
+    expect(screen.queryByTestId('chain-source')).toBeNull()
+  }, 30_000)
+
+  it('counts the chains that suit the channel across the packs, and says something about every control of the Pack bar', () => {
+    window.localStorage.removeItem(CHAIN_PACK_STORAGE_KEY)
+    const view = render(browser('master'))
+    const everything = CHAINS.length + PACK_CHAIN_COUNT
+    const suits = [...CHAINS, ...packChains()].filter((chain) => CHAIN_GROUPS_FOR.master.includes(chain.category))
+    expect(screen.getByTestId('chain-scope-context').textContent).toBe(`For Master${suits.length}`)
+    expect(chosen().getAttribute('data-lm-info')).toContain(`${everything} in all`)
+    expect(undescribedControls(view.container)).toEqual([])
+    choose(pack.id)
+    expect(chosen().getAttribute('data-lm-info')).toContain(`the ${pack.chains} chains of ${pack.name}`)
+    expect(screen.getByTestId('chain-pack-note').getAttribute('data-lm-info-title')).toBe(pack.name)
+    expect(undescribedControls(view.container)).toEqual([])
+    choose(FACTORY_ONLY)
+    expect(chosen().getAttribute('data-lm-info')).toContain(`the ${CHAINS.length} factory chains alone`)
+    expect(undescribedControls(view.container)).toEqual([])
   }, 30_000)
 })
 
@@ -2501,6 +2685,15 @@ describe('useFactory', () => {
     const listeners = new Set<() => void>()
     const renders = new Set<() => void>()
     const effects = new Map<string, string[]>()
+    // Each device as the piece names it: its kind and the first number no device on any channel has.
+    // One put on a channel is a new one; an id is given again once its device is gone.
+    const devices = new Map<string, string[]>()
+    const fresh = (kind: string, taken: Set<string>) => {
+      let n = 1
+      while (taken.has(`${kind}-${n}`)) n += 1
+      taken.add(`${kind}-${n}`)
+      return `${kind}-${n}`
+    }
     const key = (channel: string, sampleId: number | null = null) =>
       channel === 'sound' ? `sound:${sampleId}` : channel
     const engine = {
@@ -2528,9 +2721,23 @@ describe('useFactory', () => {
       }),
       effectIds: (channel: string, sampleId: number | null = null) =>
         effects.get(key(channel, sampleId)) ?? [],
-      /** What the device strip, a load or an undo does to a channel. */
+      effectDeviceIds: (channel: string, sampleId: number | null = null) =>
+        devices.get(key(channel, sampleId)) ?? [],
+      /** What the device strip or a load does to a channel. */
       setEffects(channel: string, ids: string[], sampleId: number | null = null) {
+        const taken = new Set([...devices.values()].flat())
         effects.set(key(channel, sampleId), ids)
+        devices.set(key(channel, sampleId), ids.map((id) => fresh(id, taken)))
+        for (const listener of [...listeners]) listener()
+      },
+      /** What a channel holds, for `putBack`. */
+      held(channel: string, sampleId: number | null = null) {
+        return { ids: effects.get(key(channel, sampleId)) ?? [], devices: devices.get(key(channel, sampleId)) ?? [] }
+      },
+      /** What an undo or a redo does to a channel: the devices it held come back, the same ones. */
+      putBack(channel: string, was: { ids: string[]; devices: string[] }, sampleId: number | null = null) {
+        effects.set(key(channel, sampleId), was.ids)
+        devices.set(key(channel, sampleId), was.devices)
         for (const listener of [...listeners]) listener()
       },
       loadChain: vi.fn(async (channel: string, loaded: Patch, sampleId: number | null = null) => {
@@ -2623,6 +2830,80 @@ describe('useFactory', () => {
     expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
   })
 
+  it('marks a chain on the Master, where the limiter of the piece stays after it', async () => {
+    const { engine, hook } = setup()
+    const own = chain.effects.map((effect) => effect.deviceId)
+    expect(own).not.toContain(MASTER_LIMITER)
+    // As the engine loads a chain there (`chainOps`): the chain, then the limiter the piece has.
+    engine.loadChain.mockImplementationOnce(async (channel: string, loaded: Patch) => {
+      engine.setEffects(channel, [...loaded.effects.map((effect) => effect.deviceId), MASTER_LIMITER])
+      return true
+    })
+    await act(() => hook.result.current.loadChain(chain))
+    expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
+    expect(hook.result.current.chainId).toBe(chain.id)
+
+    // An effect put in front of the limiter by hand: the chain is no longer what comes before it.
+    act(() => engine.setEffects('master', [...own, 'chorus', MASTER_LIMITER]))
+    expect(hook.result.current.chainsOn).toEqual({})
+
+    // On any other channel a limiter after the chain is an effect that was added to it.
+    await act(() => hook.result.current.loadChain(chain, { channel: 'instrument', sound: null }))
+    expect(hook.result.current.chainsOn).toEqual({ instrument: chain.id })
+    act(() => engine.setEffects('instrument', [...own, MASTER_LIMITER]))
+    expect(hook.result.current.chainsOn).toEqual({})
+  })
+
+  it('unmarks a chain whose load was undone, though the chain that comes back is made of the same effects', async () => {
+    // Two chains of the same effects in the same order: among the packs' chains most have such a twin.
+    const kinds = (patch: Patch) => patch.effects.map((effect) => effect.deviceId)
+    const first = CHAINS.find((one) => CHAINS.some((other) => other !== one && kinds(other).join() === kinds(one).join()))!
+    const second = CHAINS.find((other) => other !== first && kinds(other).join() === kinds(first).join())!
+    const { engine, hook } = setup({ channel: 'input' })
+    await act(() => hook.result.current.loadChain(first))
+    const before = engine.held('input')
+    await act(() => hook.result.current.loadChain(second))
+    const after = engine.held('input')
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+
+    // Undo: the first chain's devices are on the channel again, and the second is not loaded anywhere.
+    act(() => engine.putBack('input', before))
+    expect(hook.result.current.chainsOn).toEqual({})
+    // Redo: the second chain's own devices are back.
+    act(() => engine.putBack('input', after))
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+
+    // A load undone while the graph was still catching up with it marks nothing new.
+    engine.loadChain.mockImplementationOnce(async (channel: string, loaded: Patch) => {
+      const was = engine.held(channel)
+      engine.setEffects(channel, kinds(loaded))
+      engine.putBack(channel, was)
+      return true
+    })
+    await act(() => hook.result.current.loadChain(first))
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+  })
+
+  it('unmarks a preset whose load was undone, though the preset that comes back is of the same instrument and effects', async () => {
+    const kinds = (patch: Patch) => [patch.instrument!.deviceId, ...patch.effects.map((effect) => effect.deviceId)].join()
+    const first = PRESETS.find(
+      (one) => one.effects.length > 0 && PRESETS.some((other) => other !== one && kinds(other) === kinds(one)),
+    )!
+    const second = PRESETS.find((other) => other !== first && kinds(other) === kinds(first))!
+    const { engine, hook } = setup({ channel: 'instrument' })
+    await act(() => hook.result.current.loadPreset(first))
+    const before = engine.held('instrument')
+    await act(() => hook.result.current.loadPreset(second))
+    const after = engine.held('instrument')
+    expect(hook.result.current.presetId).toBe(second.id)
+
+    // Undo: the first preset's effects are on Keys again, under the same instrument.
+    act(() => engine.putBack('instrument', before))
+    expect(hook.result.current.presetId).toBeNull()
+    act(() => engine.putBack('instrument', after))
+    expect(hook.result.current.presetId).toBe(second.id)
+  })
+
   it('says the effects on a channel one id each, a plug-in whose id has its two-word name in it too', () => {
     const { engine, hook } = setup()
     act(() => engine.setEffects('master', ['native:VST3-Far Room-0a0b-0c0d', 'tape-echo']))
@@ -2643,6 +2924,35 @@ describe('useFactory', () => {
     )
     expect(engine.loadChain).toHaveBeenCalledWith('sound', otherChain, 7, undefined)
     expect(hook.result.current.chainId).toBe(otherChain.id)
+  })
+
+  it('loads one chain at a time, and says whether a load started', async () => {
+    const { engine, hook } = setup()
+    let land = (_loaded: boolean) => {}
+    engine.loadChain.mockImplementationOnce(() => new Promise<boolean>((resolve) => (land = resolve)))
+    let first: Promise<boolean> | undefined
+    act(() => {
+      first = hook.result.current.loadChain(chain)
+    })
+    // Asked for while the first is still loading: it does not start, and its caller is told so.
+    let second: boolean | undefined
+    await act(async () => {
+      second = await hook.result.current.loadChain(otherChain, { channel: 'instrument', sound: null })
+    })
+    expect(second).toBe(false)
+    expect(engine.loadChain).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      land(true)
+      expect(await first).toBe(true)
+    })
+
+    // A chain the engine refuses did start: what went wrong is in `error`.
+    engine.loadChain.mockRejectedValueOnce(new Error('"Wash" cannot be loaded'))
+    let failed: boolean | undefined
+    await act(async () => {
+      failed = await hook.result.current.loadChain(chain)
+    })
+    expect(failed).toBe(true)
   })
 
   it('reports a chain that would not load and marks nothing', async () => {

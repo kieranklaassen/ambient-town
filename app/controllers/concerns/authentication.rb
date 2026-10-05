@@ -88,8 +88,11 @@ module Authentication
       start_new_session_for(User.owner) if auto_login?
     end
 
+    # Only a page that was asked for is somewhere to come back to. What was sent (the page's
+    # sign-out from a tab whose sign-in had ended, the form Connect posts) has no page at its
+    # address: led back there, someone who has just signed in is told the page does not exist.
     def request_authentication
-      session[:return_to_after_authenticating] = request.url
+      session[:return_to_after_authenticating] = request.url if request.get? || request.head?
       redirect_to new_session_path
     end
 

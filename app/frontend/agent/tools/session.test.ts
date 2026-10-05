@@ -1187,6 +1187,10 @@ describe('set_start', () => {
     const [reverb] = host.arrangement.score.master.inserts
     expect(reverb.deviceId).toBe(`native:${VALHALLA.id}`)
     expect(reverb.params).toEqual({ p48: 0.36 })
+    // Asked for at another size, the one hosted reverb there is stays: the piece is not put on one of the app's own.
+    const smaller = await call(host, 'set_start', { space: 'plugin', size: 0 })
+    expect(smaller.start).toMatchObject({ space: 'plugin', name: 'ValhallaVintageVerb', sizeWord: 'small' })
+    expect(host.arrangement.score.master.inserts[0].params).toEqual({ p48: 0.2 })
   })
 
   it('refuses plain together with a draw, and a space or a size it does not know', async () => {

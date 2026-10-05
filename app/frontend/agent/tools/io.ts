@@ -20,6 +20,7 @@ import { BOUNCE_FADE_MAX_SEC, BOUNCE_FADE_MIN_SEC, BOUNCE_FADE_SEC } from '@/aud
 import { FADE_IN_MAX_SEC, FADE_IN_MIN_SEC, FADE_IN_SEC } from '@/audio/fade-in'
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { parseLinkInputId } from '@/audio/link-receive'
+import { LOSSY_PEAK_CEILING_DB } from '@/audio/loudness'
 import { MP3_BITRATE_KBPS } from '@/audio/mp3'
 import { MAX_EXPORT_PASSES, MAX_EXPORT_SEC, maxExportPasses } from '@/audio/passes'
 import { LIVE_CONTROLS, liveControl, liveControlFor, type LiveControlId } from '@/audio/live-controls'
@@ -133,7 +134,11 @@ function bufferChoice(name: string): BufferChoice {
 function describeOutput(host: AgentHost) {
   const { output, latency } = host.state()
   const ms = (seconds: number) => round(seconds * 1000, 1)
-  const trouble = outputTrouble({ label: output.activeLabel, sampleRate: latency?.sampleRate ?? null })
+  // By the rate the output runs at now: the app's own, unless the sound is converted on its way to a device at another.
+  const trouble = outputTrouble({
+    label: output.activeLabel,
+    sampleRate: output.resampledFromHz ?? latency?.sampleRate ?? null,
+  })
   const given = otherBufferGiven(output.runningBuffer, latency)
   const notes = [
     !output.supported && 'This browser plays to the system output and cannot choose another.',
@@ -395,7 +400,7 @@ export const ioTools: AgentTool[] = [
     name: 'set_keep_source',
     title: 'Choose what Keep listens to',
     description:
-      'Chooses what Keep listens to: the picker beside the Keep button. played (the default) is everything played by hand, the keys and the live input together, each in a buffer of its own; keys is only what the keys, a MIDI keyboard, the chords and your own notes play, after the instrument\'s effects and level; input is only the live input, as takes are recorded; strokes is all painted sound with every stroke\'s effects and room, so the last pass can be folded into one new brush (solo sounds first to fold only those); mix is everything as it leaves the master. Changing it lets go of what was held of a channel it no longer listens to. Without from it only reports: the channel, how many seconds keep_played would keep right now (heldSec, 0 when nothing has sounded in the last pass), the sections drawn on the timeline (where each would land, how long it is, how many notes are in it; a section that runs past the end of the loop is two entries), and what a kept section becomes.',
+      'Chooses what Keep listens to: the picker beside the Keep button. played (the default) is everything played by hand, the keys and the live input together, each in a buffer of its own; keys is only what the keys, a MIDI keyboard, the chords and your own notes play, after the instrument\'s effects and level; input is only the live input, as takes are recorded; strokes is all painted sound with every stroke\'s effects and room, so the last pass can be folded into one new brush (solo sounds first to fold only those); mix is everything as it leaves the master (taken before the Master limiter\'s Auto gain where that is on, so the take is not turned up a second time when it is played). Changing it lets go of what was held of a channel it no longer listens to. Without from it only reports: the channel, how many seconds keep_played would keep right now (heldSec, 0 when nothing has sounded in the last pass), the sections drawn on the timeline (where each would land, how long it is, how many notes are in it; a section that runs past the end of the loop is two entries), and what a kept section becomes.',
     area: 'input',
     input: object({ from: choice('What Keep listens to.', KEEP_SOURCES) }),
     run: async (args: { from?: KeepSource }, host) => {
@@ -528,7 +533,7 @@ export const ioTools: AgentTool[] = [
     name: 'export_audio',
     title: 'Export to a file',
     description:
-      `Renders the timeline, through the same mixer and effects, and hands the file to the person's browser as a download: the export panel in the header, whose choices this sets; what is left out is as the panel has it. format is wav (24-bit, the render as it is), mp3 (${MP3_BITRATE_KBPS} kbps, a small file to pass on) or both, from one render. shape is one-shot (starts on the first pass, the tail rings out after the last), loop (the piece is played through once first so what rings on lies under the start, and the file ends on the loop's edge: it repeats without a gap, and exactly so as a wav) or fade-out (starts on the first pass; after the last the piece plays on into the next while the file is turned down to silence over fadeSec seconds, ${BOUNCE_FADE_MIN_SEC} to ${BOUNCE_FADE_MAX_SEC}, ${BOUNCE_FADE_SEC} unless set, and ends there: a file with an ending, its passes and the fade long). fadeIn is how a one shot or a fade-out comes in: off (as the piece is), whole (the file comes up from silence on one fade) or layers (the piece builds up: what is painted is cut in three by height, and the back of the field comes in first, then the front, then the middle, each on a slow fade of its own, held notes and chords with the first), over fadeInSec seconds, ${FADE_IN_MIN_SEC} to ${FADE_IN_MAX_SEC}, ${FADE_IN_SEC} unless set and never longer than the passes; it adds no length, and a loop has none. passes is how many times round the loop the file holds, 1 to ${MAX_EXPORT_PASSES} (one loop of the field each, at its tempo and its length; a long piece has room for fewer, ${MAX_EXPORT_SEC / 60} minutes in all, and get_state().export.maxPasses says how many), always from the piece's first pass. With Realign on (set_realign) the sounds slide apart, and a loop repeats as the piece does only when its passes are a multiple of get_state().export.meetsAfterPasses; at another length it still repeats without a gap, and the piece starts over at its edge. Over several passes the strokes left to chance come and go and drifting chords move on exactly as they do live, the same in every export for one seed (set_seed). Held (latched) notes and playing chords are in the file. Returns the file names, the length, the loudness (LUFS) and true peak of what was written, and a warning when it clips or when a sound that could not be read (a take the browser no longer keeps, a file that is gone) is silent in it: such a sound does not stop an export.`,
+      `Renders the timeline, through the same mixer and effects, and hands the file to the person's browser as a download: the export panel in the header, whose choices this sets; what is left out is as the panel has it. format is wav (24-bit, the render as it is), mp3 (${MP3_BITRATE_KBPS} kbps, a small file to pass on) or both, from one render. shape is one-shot (starts on the first pass, the tail rings out after the last), loop (the piece is played through once first so what rings on lies under the start, and the file ends on the loop's edge: it repeats without a gap, and exactly so as a wav) or fade-out (starts on the first pass; after the last the piece plays on into the next while the file is turned down to silence over fadeSec seconds, ${BOUNCE_FADE_MIN_SEC} to ${BOUNCE_FADE_MAX_SEC}, ${BOUNCE_FADE_SEC} unless set, and ends there: a file with an ending, its passes and the fade long). fadeIn is how a one shot or a fade-out comes in: off (as the piece is), whole (the file comes up from silence on one fade) or layers (the piece builds up: what is painted is cut in three by height, and the back of the field comes in first, then the front, then the middle, each on a slow fade of its own, held notes and chords with the first), over fadeInSec seconds, ${FADE_IN_MIN_SEC} to ${FADE_IN_MAX_SEC}, ${FADE_IN_SEC} unless set and never longer than the passes; it adds no length, and a loop has none. passes is how many times round the loop the file holds, 1 to ${MAX_EXPORT_PASSES} (one loop of the field each, at its tempo and its length; a long piece has room for fewer, ${MAX_EXPORT_SEC / 60} minutes in all, and get_state().export.maxPasses says how many), always from the piece's first pass. With Realign on (set_realign) the sounds slide apart, and a loop repeats as the piece does only when its passes are a multiple of get_state().export.meetsAfterPasses; at another length it still repeats without a gap, and the piece starts over at its edge. Over several passes the strokes left to chance come and go and drifting chords move on exactly as they do live, the same in every export for one seed (set_seed). Held (latched) notes and playing chords are in the file. With the Master limiter's Auto gain on (a new piece has it on), the file is turned up by one gain from its first sample to its last, the lowest the limiter comes to in one listen of the whole render, so it does not start loud and come down as a first listen would; autoGainDb says how far. A short passage far louder than the rest, after the first seconds, is turned down by the limiter in the file as it is live; a lower Auto gain leaves it alone. A render that writes an mp3 is then held at ${LOSSY_PEAK_CEILING_DB} dB where the limiter's ceiling is higher, since encoding lifts peaks. Returns the file names, the length, the loudness (LUFS) and true peak of what was written, and a warning when it clips or when a sound that could not be read (a take the browser no longer keeps, a file that is gone) is silent in it: such a sound does not stop an export. The warning also says where an effect's Listen is on (the Tamer's): Listen is kept with the piece, and the file then holds only what that effect takes away there; set listen to 0 with update_effect and export again for the sound itself.`,
     area: 'input',
     input: object({
       format: choice('The files to write.', EXPORT_FORMATS.map((format) => format.value)),
@@ -551,6 +556,8 @@ export const ioTools: AgentTool[] = [
       if (args.passes !== undefined && args.passes > most) {
         fail(`passes ${args.passes} is more than an export of this piece has room for: ${most} at its length and tempo.`)
       }
+      // The seed the file is made on: by the time it is written the person may have drawn another, or opened another piece.
+      const seed = host.arrangement.snapshot.seed
       await host.exportAudio(args)
       await host.settle()
       const state = host.state()
@@ -567,7 +574,7 @@ export const ioTools: AgentTool[] = [
         ...(state.exportShape === 'loop' && state.exportFadeIn !== 'off'
           ? { note: 'A loop has no fade in: the file starts where its end leaves off.' }
           : {}),
-        seed: host.arrangement.snapshot.seed,
+        seed,
         ...(state.lastExport ?? {}),
         where: "The person's downloads",
       }

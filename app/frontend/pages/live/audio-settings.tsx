@@ -120,11 +120,14 @@ export function audioNotes(audio: AudioSettings): { key: string; text: string; i
       info: 'The output chosen here is not plugged in or not switched on. The sound goes to whatever the system plays to, and moves back by itself when the device returns.',
     })
   }
-  const trouble = outputTrouble({ label: output.activeLabel, sampleRate: audio.latency?.sampleRate ?? null })
-  if (trouble === 'call-mode' && audio.latency) {
+  // The rate the output runs at now: the app's own, unless the sound is converted on its way to a device at another.
+  // A headset drops to call mode when its microphone is opened, which is mostly after the app has started.
+  const outputRate = output.resampledFromHz ?? audio.latency?.sampleRate ?? null
+  const trouble = outputTrouble({ label: output.activeLabel, sampleRate: outputRate })
+  if (trouble === 'call-mode' && outputRate !== null) {
     notes.push({
       key: 'call-mode',
-      text: `The output runs at ${formatRate(audio.latency.sampleRate)}: a headset in call mode. Pick another input or output.`,
+      text: `The output runs at ${formatRate(outputRate)}: a headset in call mode. Pick another input or output.`,
       info: 'A Bluetooth headset drops to call quality, mono at 8 or 16 kHz, while its own microphone is in use. Take the input from another device, or play to another output, and start the app again for the full rate.',
     })
   } else if (trouble === 'bluetooth') {

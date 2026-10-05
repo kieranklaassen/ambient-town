@@ -11,7 +11,7 @@ import { createTestHost, type TestHost } from '@/agent/testing'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { SoundLook } from '@/audio/sound-look'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
-import type { Arrangement } from '@/pages/live/arrangement'
+import { Arrangement } from '@/pages/live/arrangement'
 import type { SessionLink } from '@/pages/live/saved-sessions'
 import { createValueStore, type ValueStore } from '@/pages/live/value-store'
 import { earlierSessionLinkOf } from '@/test/earlier-build'
@@ -511,6 +511,25 @@ describe('a remote', () => {
     expect(b.strokes()).toEqual(['reloaded'])
     expect([b.selected, b.proposal]).toEqual([null, null])
     expect(b.station.snapshot).toMatchObject({ follows: true, engine: false })
+  })
+
+  it('is on the same piece to whoever waited on it when the main station\'s piece is put in place again, and on another when that station has another', async () => {
+    const { a, b } = await pair()
+    const piece = b.arrangement.piece
+    const adopt = vi.spyOn(b.arrangement, 'adopt')
+    // Both paint in the same moment: the remote's page is made again around the main station's stroke,
+    // and holds that station's piece itself once nothing of its own is on its way.
+    a.paint('on-main', 4)
+    b.paint('on-remote', 6)
+    await settle(2000)
+    expect(pieceText(b.arrangement)).toBe(pieceText(a.arrangement))
+    expect(adopt).toHaveBeenCalled()
+    expect(b.arrangement.piece).toBe(piece)
+    // Another piece of the main station's is another piece here.
+    a.arrangement.replace(parseScore(pieceText(new Arrangement())))
+    await settle(2000)
+    expect(pieceText(b.arrangement)).toBe(pieceText(a.arrangement))
+    expect(b.arrangement.piece).toBeGreaterThan(piece)
   })
 
   it('sends what is pressed to the main station, and knows its status and the looks of its sounds', async () => {

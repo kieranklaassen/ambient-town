@@ -147,8 +147,12 @@ export class BrowserWindow extends EventEmitter {
 }
 
 class Session extends EventEmitter {
+  /** What the shell answers a page's ask with, once it has said: a test asks as Electron would. */
+  permissionRequest = null
   setPermissionCheckHandler = () => {}
-  setPermissionRequestHandler = () => {}
+  setPermissionRequestHandler = (handler) => {
+    this.permissionRequest = handler
+  }
   setDevicePermissionHandler = () => {}
   /** The requests the shell asked to see before they leave, and what it does with one: Electron keeps one such listener. */
   watched = null

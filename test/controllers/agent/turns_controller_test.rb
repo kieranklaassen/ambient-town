@@ -284,6 +284,21 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "create says so when the model declines to answer, where the window would have shown nothing" do
+    with_fake_anthropic do |fake|
+      fake.reply_with FakeAnthropic.message([], stop_reason: "refusal"),
+        FakeAnthropic.message([ { type: "text", text: "I can" } ], stop_reason: "refusal")
+
+      2.times do
+        post_turn messages: [ { role: "user", content: "hi" } ]
+
+        assert_response :bad_gateway
+        assert_equal "The model declined to answer this. Say it another way, or start a new conversation.", response.parsed_body["error"]
+        assert_nil response.parsed_body["message"]
+      end
+    end
+  end
+
   test "create says so when the provider cannot be reached" do
     with_fake_anthropic do |fake|
       fake.reply_with FakeAnthropic.hang_up

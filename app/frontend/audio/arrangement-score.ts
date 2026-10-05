@@ -5,6 +5,10 @@
 // audio side builds from it:
 //
 //   group  clips                 every painted sound sums here
+//   group  channel-<sampleId>    a merged channel of the mix: the bus the track of
+//                                that sound and of every sound merged into it feed,
+//                                with the channel's level, pan, mute, solo and
+//                                effects; it feeds clips
 //   track  synth                 what the keys play: the instrument as the
 //                                track's own device, with its settings and,
 //                                for a hosted plug-in, its state; its effects
@@ -33,6 +37,13 @@
 // With a realign set, each sound's track has a loop length of its own
 // (`loopLengthSec`), worked out from that one choice (`audio/realign.ts`).
 //
+// Two channels of the mix can be merged into one (`pages/live/channel-merge.ts`).
+// Each sound keeps its track, with its strokes, its trim, its level lane and
+// its loop length, so nothing about when or how loud a stroke plays changes;
+// the tracks feed one bus, and that bus is the channel: its strip is the one
+// the mix shows and its inserts are the channel's effects. A channel of one
+// sound has no bus: its track's own strip is the channel, as it always was.
+//
 // A sound's source, track and lane are made together the first time the sound
 // is used and stay for good, so a mixer setting or an effect survives taking
 // the last stroke off and painting again. What a stroke looks like on the
@@ -50,8 +61,10 @@
 // library's level of 1 in its document where the app played it at
 // `DEFAULT_MASTER_GAIN`; `upgradeOps` writes that in, once (`meta.mix`).
 //
-// So is a limiter on the master, set very soft: the mix cannot leave the page
-// over full scale, and under that it is left alone. It is an effect of the
+// So is a limiter on the master: the mix cannot leave the page over full
+// scale, and its Auto gain turns a quiet mix up to that ceiling and holds it
+// there (a piece from before Auto gain keeps the soft limiter it had, which
+// leaves the mix alone under the ceiling). It is an effect of the
 // master's chain like any other, so it can be switched off, turned or taken
 // away, and that is kept: a piece is given its limiter once (`upgradeOps` for
 // one saved before there was one) and `meta.masterLimiter` says it has been.
@@ -70,10 +83,13 @@ import {
   type DeviceRegistry,
   type JsonObject,
   type Operation,
+  type ParamTarget,
   type Patch,
+  type PatchDevice,
   type Score,
   type ScoreAudioTrack,
   type ScoreDevice,
+  type ScoreGroup,
   type ScoreInstrumentTrack,
   type ScoreLiveTrack,
   type ScoreSource,
@@ -163,20 +179,41 @@ export const BUILT_IN_INSTRUMENT = 'sine'
 /** The registry device that limits the master: the Limit cell of the Master strip. */
 export const MASTER_LIMITER = 'ambient-limiter'
 /**
- * What it is set to in a piece that starts with it, very soft: nothing is
- * pushed into it, so it does nothing until the mix comes within 1.5 dB of
- * full scale, and then it rides a sustained over down slowly ahead of a
- * true-peak ceiling at -1 dB. These are the device's own "Master" settings,
- * written out so a saved piece keeps them whatever that preset becomes.
+ * What it is set to in a piece that starts with it: a true-peak ceiling at
+ * -0.3 dB, and Auto gain, which turns a quiet mix up by as much as 12 dB until
+ * its loudest part sits at that ceiling and then holds the setting, so a
+ * quiet passage stays quiet and a tail dies away as it would. Nothing is
+ * pushed into it by hand (Gain at 0). These are the device's own "Full level"
+ * settings, written out so a saved piece keeps them whatever that preset
+ * becomes.
  */
 export const MASTER_LIMITER_PARAMS: Readonly<Record<string, number>> = {
+  ceiling: -0.3,
+  gain: 0,
+  release: 1.5,
+  ride: 1,
+  autoGain: 12,
+}
+/**
+ * What a piece saved before the Master had a limiter is given: the limiter as
+ * it was then, very soft, with a ceiling at -1 dB and no auto gain (the
+ * device's "Master" settings). It does nothing until the mix comes within
+ * 1.5 dB of full scale, so the piece sounds as it did. A piece saved with a
+ * limiter keeps its own, whatever it is set to.
+ */
+export const EARLIER_MASTER_LIMITER_PARAMS: Readonly<Record<string, number>> = {
   ceiling: -1,
   gain: 0,
   release: 1.5,
   ride: 1,
 }
+/** The limiter's parameter that turns a quiet mix up by itself, in dB; 0 is off. */
+export const LIMITER_AUTO_GAIN = 'autoGain'
 
 const BRUSH_PREFIX = 'brush-'
+const CHANNEL_PREFIX = 'channel-'
+/** A brush track's first insert is its level-automation trim; device chains start after it. */
+export const BRUSH_PINNED_INSERTS = 1
 
 export function sampleSourceId(sampleId: number): string {
   return String(sampleId)
@@ -198,6 +235,18 @@ export function brushTrimId(sampleId: number): string {
 
 export function brushLaneId(sampleId: number): string {
   return `${brushTrackName(sampleId)}-level`
+}
+
+/** The bus of a merged channel, named after the sound the channel was merged into. */
+export function channelGroupName(sampleId: number): string {
+  return `${CHANNEL_PREFIX}${sampleId}`
+}
+
+/** The sound a merged channel's bus is named after, or null for any other group. */
+export function channelSampleId(groupId: string): number | null {
+  if (!groupId.startsWith(CHANNEL_PREFIX)) return null
+  const sampleId = Number(groupId.slice(CHANNEL_PREFIX.length))
+  return Number.isInteger(sampleId) && channelGroupName(sampleId) === groupId ? sampleId : null
 }
 
 /** The sample a brush track plays, or null for any other track. */
@@ -241,11 +290,14 @@ function inputTrack(): ScoreLiveTrack {
   }
 }
 
-function masterLimiter(score: Score): ScoreDevice {
+function masterLimiter(
+  score: Score,
+  params: Readonly<Record<string, number>> = MASTER_LIMITER_PARAMS,
+): ScoreDevice {
   return {
     id: freshDeviceId(score, MASTER_LIMITER),
     deviceId: MASTER_LIMITER,
-    params: { ...MASTER_LIMITER_PARAMS },
+    params: { ...params },
     bypass: false,
   }
 }
@@ -338,17 +390,35 @@ export function instrumentOf(score: Score): ScoreDevice | null {
  * The edits that put a chain on `owner` in place of the effects it has, after
  * its first `pinned` inserts. On the master the limiter stays, on or off as
  * it was, and ends up last: a chain is what comes before the ceiling. A chain
- * that brings a limiter of its own puts that one in its place.
+ * that brings a limiter of its own puts that one in its place, and the Auto
+ * gain of the one that was on goes over to it unless the chain says what its
+ * own is: how far the mix is turned up is the piece's, and a chain made
+ * without a word on it would drop the piece by all that had been added.
+ * `named` is the settings a device of a chain names, its preset's among them;
+ * left out, only the ones written on the device itself count.
  */
 export function chainOps(
   score: Score,
   owner: string,
   chain: Pick<Patch, 'effects'>,
   pinned = 0,
+  named: (device: PatchDevice) => Readonly<Record<string, number>> = (device) => device.params ?? {},
 ): Operation[] {
   const ops = patchEffectOps(score, owner, chain, { pinned })
   const limiter = owner === MASTER_OWNER ? masterLimiterOf(score) : null
-  if (!limiter || chain.effects.some((effect) => effect.deviceId === MASTER_LIMITER)) return ops
+  if (!limiter) return ops
+  const own = chain.effects.map((effect) => effect.deviceId).lastIndexOf(MASTER_LIMITER)
+  if (own >= 0) {
+    const autoGain = limiter.bypass ? 0 : (named(limiter)[LIMITER_AUTO_GAIN] ?? 0)
+    if (autoGain <= 0 || LIMITER_AUTO_GAIN in named(chain.effects[own])) return ops
+    // The chain's devices are added in its order, after what comes off.
+    let added = 0
+    return ops.map((op): Operation =>
+      op.type === 'device.add' && added++ === own
+        ? { ...op, device: { ...op.device, params: { ...op.device.params, [LIMITER_AUTO_GAIN]: autoGain } } }
+        : op,
+    )
+  }
   // Everything but the limiter comes off, and the chain goes in front of it in order.
   let added = 0
   return ops.flatMap((op): Operation[] => {
@@ -384,10 +454,12 @@ export function mixUpgradeOps(score: Score, index?: number): Operation[] {
 /**
  * What it takes to bring a document written by an earlier build up to this
  * one: the synth track, the live input's track and the seed, when it has
- * none, the master's limiter for a piece that was never given one, and the
- * level the Master fader stood at while the document did not keep it. A piece
- * saved with a limiter on its master keeps that one as it is, on or off.
- * Nothing for a current document.
+ * none, the master's limiter for a piece that was never given one (the soft
+ * one of `EARLIER_MASTER_LIMITER_PARAMS`, without auto gain), and the level
+ * the Master fader stood at while the document did not keep it. A piece saved
+ * with a limiter on its master keeps that one as it is, on or off. A merged
+ * channel an earlier build left under a number no sound has is mended
+ * (`strayBusOps`). Nothing for a current document.
  */
 export function upgradeOps(score: Score): Operation[] {
   const ops: Operation[] = []
@@ -402,9 +474,57 @@ export function upgradeOps(score: Score): Operation[] {
   }
   if (score.meta?.[MASTER_LIMITER_META] === undefined) {
     if (!masterLimiterOf(score)) {
-      ops.push({ type: 'device.add', owner: MASTER_OWNER, device: masterLimiter(score) })
+      // As the limiter was when older pieces were first given one: the piece sounds as it did.
+      ops.push({
+        type: 'device.add',
+        owner: MASTER_OWNER,
+        device: masterLimiter(score, EARLIER_MASTER_LIMITER_PARAMS),
+      })
     }
     ops.push({ type: 'score.setMeta', patch: { [MASTER_LIMITER_META]: { given: true } } })
+  }
+  ops.push(...strayBusOps(score))
+  return ops
+}
+
+/**
+ * What it takes to mend the bus of a merged channel that the sound it is
+ * named after does not feed. A build from before merged channels gives the
+ * sounds of a piece it takes in new numbers without renaming the bus, and
+ * the piece comes back with the bus under a number no sound has: its level,
+ * mute and effects still on everything that feeds it, and no strip in the
+ * mix to reach them by. The bus is named after the first sound that feeds
+ * it, as the channel it was; one that nothing feeds is taken away.
+ */
+function strayBusOps(score: Score): Operation[] {
+  const ops: Operation[] = []
+  const named = new Set(score.groups.map((group) => group.id))
+  for (const group of score.groups) {
+    const sampleId = channelSampleId(group.id)
+    if (sampleId === null || fedChannel(score, sampleId) === sampleId) continue
+    const fed = brushTracksOf(score).filter(
+      ({ track }) => track.destination.kind === 'group' && track.destination.id === group.id,
+    )
+    const id = fed.length > 0 ? channelGroupName(fed[0].sampleId) : null
+    // Taking a bus away sends what fed it where the bus went, and takes the automation of its effects with it.
+    ops.push({ type: 'group.remove', id: group.id })
+    if (id === null || named.has(id)) continue
+    named.add(id)
+    ops.push({ type: 'group.add', group: { ...group, id } })
+    for (const { track } of fed) ops.push({ type: 'strip.route', id: track.id, destination: groupDestination(id) })
+    const devices = new Set(group.strip.inserts.map((device) => device.id))
+    const renamed = (target: ParamTarget): ParamTarget | null => {
+      if (target.kind === 'strip') return target.owner === group.id ? { ...target, owner: id } : null
+      return devices.has(target.device) ? target : null
+    }
+    for (const lane of score.lanes) {
+      const target = renamed(lane.target)
+      if (target) ops.push({ type: 'lane.add', lane: { ...lane, target } })
+    }
+    for (const route of score.routes) {
+      const target = renamed(route.target)
+      if (target) ops.push({ type: 'route.add', route: { ...route, target } })
+    }
   }
   return ops
 }
@@ -412,6 +532,75 @@ export function upgradeOps(score: Score): Operation[] {
 /** True for a document this app wrote: anything else is not loaded over the arrangement. */
 export function isArrangementScore(score: Score): boolean {
   return score.groups.some((group) => group.id === CLIPS_GROUP)
+}
+
+/** The bus a sound's track feeds when it is a merged channel's, named after `channel`; null otherwise. */
+function fedChannel(score: Score, sampleId: number): number | null {
+  const track = findTrack(score, brushTrackName(sampleId))
+  if (track?.kind !== 'audio' || track.destination.kind !== 'group') return null
+  return channelSampleId(track.destination.id)
+}
+
+/**
+ * The sound whose channel of the mix a sound plays through: its own, unless
+ * its track feeds the bus of a merged channel. That bus is a channel only
+ * while the sound it is named after feeds it too: a bus whose own sound has
+ * gone elsewhere names no strip, and each sound left on it counts as its own.
+ */
+export function channelOf(score: Score, sampleId: number): number {
+  const channel = fedChannel(score, sampleId)
+  if (channel === null || channel === sampleId) return sampleId
+  return fedChannel(score, channel) === channel ? channel : sampleId
+}
+
+/** The bus of the merged channel a sound plays through; null for a sound on a channel of its own. */
+export function channelGroupOf(score: Score, sampleId: number): ScoreGroup | null {
+  const channel = channelOf(score, sampleId)
+  if (fedChannel(score, channel) !== channel) return null
+  return score.groups.find((group) => group.id === channelGroupName(channel)) ?? null
+}
+
+/** Where a sound's strip is in the document, and how many inserts the app pins at the head of it. */
+export interface SoundStrip {
+  /** The sound the channel is named after. */
+  channel: number
+  /** The owner of the strip: the sound's own track, or the bus of the merged channel it plays through. */
+  owner: string
+  /** A track starts with its level trim, which is no effect; a bus has effects only. */
+  pinned: number
+}
+
+/**
+ * The strip a sound plays through: what is done to its level, pan, mute,
+ * solo or effects is done there.
+ */
+export function soundStrip(score: Score, sampleId: number): SoundStrip {
+  const group = channelGroupOf(score, sampleId)
+  const channel = channelOf(score, sampleId)
+  return group
+    ? { channel, owner: group.id, pinned: 0 }
+    : { channel, owner: brushTrackName(sampleId), pinned: BRUSH_PINNED_INSERTS }
+}
+
+/**
+ * Whether a sound has a strip of its own in the mix: strokes play through its
+ * channel, and it was not merged into another's.
+ */
+export function inTheMix(sound: { carries: number }): boolean {
+  return sound.carries > 0
+}
+
+/** The owner of the strip a sound plays through (`soundStrip`). */
+export function soundStripOwner(score: Score, sampleId: number): string {
+  return soundStrip(score, sampleId).owner
+}
+
+/** The other sounds of the channel a sound plays through, in the order they were first used; none for a channel of one sound. */
+export function mergedInto(score: Score, sampleId: number): number[] {
+  const channel = channelOf(score, sampleId)
+  return brushTracksOf(score)
+    .map((brush) => brush.sampleId)
+    .filter((sound) => sound !== channel && channelOf(score, sound) === channel)
 }
 
 /** Every brush track in the document, in the order the sounds were first used. */

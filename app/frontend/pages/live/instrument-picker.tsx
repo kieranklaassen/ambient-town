@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 
 import { presetParams, resolvePreset, type Device, type DeviceRegistry } from '@kieranklaassen/live-mix'
 import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
@@ -31,6 +31,7 @@ import {
   PickerSearch,
   StarCell,
   cursorStep,
+  focusCell,
   useRowInView,
 } from './picker'
 import { usePickPrefs } from './use-pick-prefs'
@@ -528,6 +529,8 @@ function LoadedBlock({
   const [pane, setPane] = useState<Pane>('left')
   const [shownId, setShownId] = useState<string | null>(null)
   const [presetCursor, setPresetCursor] = useState<string | null>(null)
+  // The column the picker opened on: the cursor is back there when a search is emptied.
+  const openedOn = useRef<Pane>('left')
 
   const instruments = useMemo(
     () => (open ? pickInstruments(choices, registry) : []),
@@ -571,34 +574,86 @@ function LoadedBlock({
     setOpen(false)
   }
 
+  // A pick of another instrument holds the names from the moment it is made, and a held cell takes no
+  // focus: the panel that shuts on the pick cannot hand the keys back to its cell, and they would stay
+  // on nothing. The cell is owed them, and takes them when the instrument is ready, unless a press put
+  // them somewhere meanwhile.
+  const owedFocus = useRef(false)
+  useEffect(() => {
+    if (loading || !owedFocus.current) return
+    owedFocus.current = false
+    const active = document.activeElement
+    if (!active || active === document.body) focusCell(anchorRef.current)
+  }, [loading, open])
+  // A press or a key while it loads is the person going elsewhere, and a press on the field leaves the
+  // keys on the page on purpose: the cell is owed nothing then. The pick's own press or key comes before
+  // the debt is made (this listens on the way down, the pick is made on the way up), so it lets nothing go.
+  useEffect(() => {
+    const letGo = () => {
+      owedFocus.current = false
+    }
+    document.addEventListener('pointerdown', letGo, true)
+    document.addEventListener('keydown', letGo, true)
+    return () => {
+      document.removeEventListener('pointerdown', letGo, true)
+      document.removeEventListener('keydown', letGo, true)
+    }
+  }, [])
+
   function openFrom(event: ReactMouseEvent<HTMLButtonElement>, from: Pane) {
     if (open) {
       close()
       return
     }
     anchorRef.current = event.currentTarget
-    // Each opening starts on what is loaded: the instrument, or its preset.
     setQuery('')
     setOnKeys(true)
     setFilter(null)
+    openedOn.current = from === 'right' && d.presets.length > 0 ? 'right' : 'left'
+    startOver(null)
+    setOpen(true)
+  }
+
+  /** Each opening starts on what is loaded: the instrument, or its preset. So does a search that is emptied again. */
+  function startOver(under: SoundFilter) {
     setShownId(device.id)
     setPresetCursor(on ? `${device.id}\u0000${on.name}` : null)
-    setPane(from === 'right' && d.presets.length > 0 ? 'right' : 'left')
-    setOpen(true)
+    // A chip can leave what is loaded out of the presets. The cursor keeps to the left then: among the
+    // presets it would land on another row, which Return would load over what plays.
+    setPane(openedOn.current === 'right' && loadedListed(under) ? 'right' : 'left')
+  }
+
+  /** Whether what is loaded is among the presets a chip leaves listed: the preset that is on, or any of the instrument's where none is. */
+  function loadedListed(under: SoundFilter): boolean {
+    // With no chip lit every instrument and every preset is listed, and the picker opens with none lit.
+    if (under === null) return true
+    const back = soundResults({ instruments, query: '', filter: under, shownId: device.id, loadedId: device.id, starred, recent })
+    return back.shown?.id === device.id && (on ? back.own.some((row) => row.preset === on.name) : back.own.length > 0)
   }
 
   function search(value: string) {
     setQuery(value)
+    aim(value, filter)
+  }
+
+  /** Puts the cursor where a search starts under a filter. */
+  function aim(value: string, under: SoundFilter) {
+    // An emptied field is the list as it opened. Every row answers no word at all, and the first of
+    // them is not what was asked for: Return there would load it over what plays.
+    if (value.trim() === '') {
+      startOver(under)
+      return
+    }
     // A new search starts at its best answer: an instrument found by name, else a preset found, and of
     // either the one named as typed before the first that only has the words.
-    const next = soundResults({ instruments, query: value, filter, shownId: null, loadedId: device.id, starred, recent })
+    const next = soundResults({ instruments, query: value, filter: under, shownId: null, loadedId: device.id, starred, recent })
     // One that finds nothing has no answer to start at: the cursor goes back
     // to what plays, as when the picker opens, and Return there loads nothing.
     const found = next.left[0]?.match ?? false
     setShownId(found ? (next.shown?.id ?? null) : device.id)
     setPresetCursor(null)
     setPane(
-      found && value.trim() !== '' && !next.left[0]?.byName && next.own.length + next.others.length > 0
+      found && !next.left[0]?.byName && next.own.length + next.others.length > 0
         ? 'right'
         : 'left',
     )
@@ -610,7 +665,10 @@ function LoadedBlock({
     preview?.stop()
     prefs.noteRecent(deviceKey(instrument.id))
     onInstrumentChange(instrument.id)
-    if (!keepOpen) close()
+    if (!keepOpen) {
+      owedFocus.current = true
+      close()
+    }
   }
 
   function loadPreset(row: PresetRow, keepOpen: boolean) {
@@ -627,6 +685,7 @@ function LoadedBlock({
       setLast({ deviceId: row.instrument.id, preset: row.preset })
       prefs.noteRecent(presetKey(row.instrument.id, row.preset))
       onInstrumentChange(row.instrument.id, params)
+      if (!keepOpen) owedFocus.current = true
     }
     if (!keepOpen) close()
   }
@@ -646,13 +705,12 @@ function LoadedBlock({
         const next = filter === id ? null : id
         setFilter(next)
         setPresetCursor(null)
-        // A chip can leave the search with nothing where it had found a preset. The cursor then goes back to
-        // what plays, as it does for a search typed that finds nothing: not to the first preset of the row it was on.
-        const under = soundResults({ instruments, query, filter: next, shownId: null, loadedId: device.id, starred, recent })
-        if (searching && !under.left[0]?.match) {
-          setShownId(device.id)
-          setPane('left')
-        }
+        if (!searching) return
+        // With a word typed the chip changes what the search finds. The cursor stays on a row that still
+        // answers it. A row the search put it on that no longer does is not left for Return to load: the
+        // cursor goes where the search puts it under the chip, and back to what plays when it finds nothing.
+        const under = soundResults({ instruments, query, filter: next, shownId, loadedId: device.id, starred, recent })
+        if (!under.left.find((row) => row.instrument.id === shownId)?.match) aim(query, next)
       }}
       title={title}
       testId={`sound-filter-${id}`}

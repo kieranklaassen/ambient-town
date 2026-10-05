@@ -17,7 +17,7 @@ import {
   type ChainPatch,
   type PresetPatch,
 } from '@/audio/factory'
-import { packPresets } from '@/audio/factory-packs'
+import { packChains, packPresets } from '@/audio/factory-packs'
 import { factorySample, isVariantSampleId, type VaryAmounts } from '@/audio/factory-sounds'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
@@ -271,6 +271,18 @@ export function isOffered(host: AgentHost, soundId: number): boolean {
   return !remoteOf(host) || (host.station?.mayPaint(soundId).ok ?? true)
 }
 
+/**
+ * Refuses when another piece has taken the field while a tool waited: New, a
+ * session opened, or the engine's empty piece over one it cannot play. What
+ * the tool worked out (a free row, a variant, a length) was for the piece
+ * that left, and written now it would land in one that never asked for it.
+ * `piece` is `host.arrangement.piece` as it was when the call was made;
+ * `left` is what was not done, as the refusal says it.
+ */
+export function samePiece(host: AgentHost, piece: number, left: string): void {
+  if (host.arrangement.piece !== piece) fail(`Another piece took the field while this was read, so ${left}.`)
+}
+
 /** The sound as the device strip's Sound channel names it. */
 export function activeSoundOf(host: AgentHost, sound: SoundEntry): ActiveSound {
   return {
@@ -386,9 +398,9 @@ export async function resolveChannel(
 export type PatchType = 'preset' | 'chain'
 
 export type PatchEntry =
-  /** `pack` is the id of the pack a factory preset belongs to; the bank's own have none. */
+  /** `pack` is the id of the pack a factory preset or chain belongs to; the bank's own have none. */
   | { patch: PresetPatch; type: 'preset'; made: boolean; pack?: string }
-  | { patch: ChainPatch; type: 'chain'; made: boolean }
+  | { patch: ChainPatch; type: 'chain'; made: boolean; pack?: string }
 
 export function allPatches(host: AgentHost): PatchEntry[] {
   const { presets, chains } = host.made.snapshot
@@ -399,6 +411,8 @@ export function allPatches(host: AgentHost): PatchEntry[] {
     ...packPresets().map((patch): PatchEntry => ({ patch, type: 'preset', made: false, pack: patch.pack })),
     ...chains.map((patch): PatchEntry => ({ patch, type: 'chain', made: true })),
     ...CHAINS.map((patch): PatchEntry => ({ patch, type: 'chain', made: false })),
+    // And the packs' chains, which the runner waits for as well.
+    ...packChains().map((patch): PatchEntry => ({ patch, type: 'chain', made: false, pack: patch.pack })),
   ]
 }
 
@@ -407,6 +421,11 @@ export function findPatch(host: AgentHost, patchId: string): PatchEntry {
     allPatches(host).find((entry) => entry.patch.id === patchId) ??
     fail(`There is no preset or chain "${patchId}". Call list_patches for the ids there are.`)
   )
+}
+
+/** Refuses a name that is only space: the row a list gives it would have nothing on it. */
+export function needName(name: string): void {
+  if (name.trim() === '') fail('A name of spaces alone would leave its row blank: give it a name.')
 }
 
 export const PRESET_CATEGORY_IDS = FACTORY_PRESET_CATEGORIES.map((category) => category.id)

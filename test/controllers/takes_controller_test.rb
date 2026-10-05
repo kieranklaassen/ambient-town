@@ -145,6 +145,20 @@ class TakesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [], response.parsed_body["takes"]
   end
 
+  test "a take whose file is gone from the disk is answered as one the account has not got, not with an error page" do
+    sign_in_as(@user)
+    post takes_path, params: { uid: UID, audio: wav }
+    File.delete ActiveStorage::Blob.service.path_for(@user.takes.sole.audio.key)
+
+    get take_path(UID)
+    assert_response :not_found
+    assert_equal "The audio of that take is not in your account.", response.parsed_body["error"]
+
+    get take_path(UID), headers: { "X-Sendfile-Type" => "X-Sendfile" }
+    assert_response :not_found
+    assert_nil response.headers["X-Sendfile"]
+  end
+
   private
     def wav
       fixture_file_upload("tone.wav", "audio/wav")

@@ -29,7 +29,7 @@ import {
 
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { currentDeviceId } from './device-ids'
-import { packPresetById } from './factory-packs'
+import { packChainById, packPresetById } from './factory-packs'
 import { SINE_DESCRIPTOR } from './instrument'
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
 
@@ -126,6 +126,7 @@ export const SINE_PRESETS: readonly FactoryPreset[] = [
 
 /** The instrument presets that come with the page: the sine's, then the library's bank. The packs' follow them (factory-packs.ts). */
 export const PRESETS: readonly FactoryPreset[] = [...SINE_PRESETS, ...FACTORY_PRESETS]
+/** The effect chains that come with the page: the library's bank. The packs' follow them (factory-packs.ts). */
 export const CHAINS: readonly FactoryChain[] = FACTORY_CHAINS
 
 const presetsById = new Map(PRESETS.map((preset) => [preset.id, preset]))
@@ -136,8 +137,9 @@ export function presetById(id: string): FactoryPreset | undefined {
   return presetsById.get(id) ?? packPresetById(id)
 }
 
+/** A chain of the bank, or of a pack once the packs' chains have arrived (factory-packs.ts). */
 export function chainById(id: string): FactoryChain | undefined {
-  return chainsById.get(id)
+  return chainsById.get(id) ?? packChainById(id)
 }
 
 // Rendering -------------------------------------------------------------------

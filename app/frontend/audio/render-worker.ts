@@ -48,14 +48,20 @@ scope.onmessage = (event) => {
   // One job at a time and nobody else on this thread: it renders in one go.
   runRenderJob(job, { sampleRate, sliceMs: 0 }).then(
     (rendered) => {
-      const audio = compactAudio(rendered)
-      const channels = [...audio.channels]
-      // A sound that will be drawn is read for its look here, where reading it holds nobody up.
-      const look = isDrawn(job) ? describeAudio(audio) : undefined
-      scope.postMessage({ id, ok: true, sampleRate: audio.sampleRate, channels, look }, [
-        ...audioTransfers(audio),
-        ...(look ? lookTransfers(look) : []),
-      ])
+      try {
+        const audio = compactAudio(rendered)
+        const channels = [...audio.channels]
+        // A sound that will be drawn is read for its look here, where reading it holds nobody up.
+        const look = isDrawn(job) ? describeAudio(audio) : undefined
+        scope.postMessage({ id, ok: true, sampleRate: audio.sampleRate, channels, look }, [
+          ...audioTransfers(audio),
+          ...(look ? lookTransfers(look) : []),
+        ])
+      } catch (failure) {
+        // Rendered, and it could not be read or handed back: said as a render that failed. Thrown from
+        // here it would be nobody's to catch, and the pool (render-pool.ts) would wait on this job for ever.
+        failed(id, failure)
+      }
     },
     (failure: unknown) => failed(id, failure),
   )

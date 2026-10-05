@@ -34,7 +34,13 @@ import {
   type Score,
 } from '@kieranklaassen/live-mix'
 
-import { brushLaneId, brushTrackName, brushTrimId, sampleSourceId } from '@/audio/arrangement-score'
+import {
+  brushLaneId,
+  brushTrackName,
+  brushTrimId,
+  channelGroupName,
+  sampleSourceId,
+} from '@/audio/arrangement-score'
 import { audioExtension, audioExtensionOf, audioTypeOf, decodeAudioFile } from '@/audio/audio-file'
 import { FACTORY_SAMPLE_ID_BASE } from '@/audio/factory-sounds'
 import { nextTakeSampleId, takeUrl } from '@/audio/takes'
@@ -465,6 +471,8 @@ function soundsAsTakes(score: unknown, takes: ReadonlyMap<number, number>): unkn
     names.set(brushTrackName(from), brushTrackName(to))
     names.set(brushTrimId(from), brushTrimId(to))
     names.set(brushLaneId(from), brushLaneId(to))
+    // The bus of a merged channel is named after the sound whose channel it is (`channel-merge.ts`).
+    names.set(channelGroupName(from), channelGroupName(to))
   }
   const renamed = (value: unknown, key?: string): unknown => {
     if (typeof value === 'string') {
