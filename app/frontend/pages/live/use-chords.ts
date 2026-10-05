@@ -6,6 +6,7 @@ import {
   chordDrift,
   chordParameters,
   chordShare,
+  chordsKey,
   generateChords,
   nudgeChord,
   sameChords,
@@ -69,7 +70,9 @@ export interface Chords {
  * four chords that is playing (`chordDrift`): nothing is written as it
  * drifts, and the same round plays the same chords every time. An edit by
  * hand is made to the chords as they sound, and the drift counts on from
- * there until the piece is gone back in.
+ * there until the piece is gone back in. That count belongs to the chords
+ * the edit left: an undo of it, or another piece, has chords it was not made
+ * to, and they drift as the piece has them.
  */
 export function useChords(options: UseChordsOptions): Chords {
   const { setup, scale, seed } = options
@@ -81,24 +84,30 @@ export function useChords(options: UseChordsOptions): Chords {
   const drifting = setup.drift === true
   const drift = useMemo(() => chordDrift(setup, scale, seed), [setup, scale, seed])
 
+  // The chords as the piece keeps them, in a line: what an edit's round is kept under.
+  const kept = useMemo(() => chordsKey(setup), [setup])
+
   // The player's callbacks outlive a render; they read what is current here.
-  // `origin` is the round an edit by hand was made in: the drift counts on
-  // from it. `frozen` is the round Hold was pressed in: a held loop stays put.
+  // `origins` has the round an edit by hand was made in, under the chords
+  // that edit left: the drift counts on from it while the piece holds those
+  // chords. `frozen` is the round Hold was pressed in: a held loop stays put.
   const latest = useRef({
     options,
     soundingAt: (_round: number): ChordSetup => setup,
     hold,
-    origin: 0,
+    kept,
+    origins: new Map<string, number>(),
     frozen: 0,
   })
   const soundingAt = (at: number): ChordSetup => {
     if (!drifting) return setup
-    const { origin, frozen } = latest.current
+    const { origins, frozen } = latest.current
+    const origin = origins.get(kept) ?? 0
     const now = hold !== null ? frozen : Math.max(0, at)
     // Gone back to before the edit: the drift is the piece's own again.
     return drift(now >= origin ? now - origin : now)
   }
-  latest.current = { ...latest.current, options, soundingAt, hold }
+  latest.current = { ...latest.current, options, soundingAt, hold, kept }
 
   const [player] = useState(
     () =>
@@ -114,7 +123,13 @@ export function useChords(options: UseChordsOptions): Chords {
           return chordParameters(state.soundingAt(at), state.options.scale, state.hold)
         },
         onRound: (at) => {
-          if (at >= 0 && at < latest.current.origin) latest.current.origin = 0
+          const state = latest.current
+          const origin = state.origins.get(state.kept) ?? 0
+          if (at >= 0 && at < origin) {
+            state.origins.delete(state.kept)
+            // A held loop stays on the chords it has: its round is one of the piece's own count from here.
+            if (state.frozen >= origin) state.frozen -= origin
+          }
           setRound(at)
         },
         timer: options.timer,
@@ -142,7 +157,7 @@ export function useChords(options: UseChordsOptions): Chords {
       // goes on from, starting with the round that is playing (as the new
       // chords count it: longer chords have come round fewer times).
       const at = playing ? player.roundWith(chordParameters(next, scale, hold)) : 0
-      latest.current.origin = at
+      latest.current.origins.set(chordsKey(next), at)
       latest.current.frozen = at
       if (playing) setRound(at)
     }
