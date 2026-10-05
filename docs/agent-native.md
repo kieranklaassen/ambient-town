@@ -371,7 +371,8 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Play, pause, stop | Header transport; Space, Shift+Space; in focus mode, Play on the bar under the field | `set_transport` | Play starts inside whatever stroke the playhead is in. Space plays from where the playhead was last put, and Stop returns to it. |
-| Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; Home; left and right arrows with no stroke selected | `seek` |  |
+| Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; left and right arrows with no stroke selected | `seek` |  |
+| Jump back to the start of the piece | 0, on the top row or the number pad; Home; Stop pressed again while stopped | `seek` | positionSec 0. Playing, the piece carries on from the start; stopped, it stays stopped. |
 | Push and pull the tape: play a little faster or slower, by hand | Header transport: hold Play and drag right or left | `set_tape_speed` | A hand lets go and the tape comes back up to speed; the agent holds a speed until it sets 1 again. Not while a take is recorded. |
 | Have the timeline follow the playhead, or stay put | The row over the field, Follow at its end; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | The row over the field, zoom at its end; + and -; W for the whole loop; Mod+wheel; wheel or trackpad; on a touch screen two fingers on the field, pinched or moved together, and one finger dragged across the open field | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
