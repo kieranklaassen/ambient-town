@@ -7,7 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { standIn } from '@/agent/testing-engine'
 import { CHAINS, PRESETS } from '@/audio/factory'
-import { CHAIN_PACKS, loadPackChains, packChains } from '@/audio/factory-packs'
+import { CHAIN_PACKS, loadPackChains, loadPacks, packChains, packPresets } from '@/audio/factory-packs'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { groupByKind } from '@/pages/live/sample-browser'
 import { createSampleRegion } from '@/pages/live/timeline-model'
@@ -975,6 +975,52 @@ describe('the browser', () => {
       push.tap(`lower${column + 1}` as Parameters<typeof push.tap>[0])
       expect(said(made)).toBe(`${chain.name} put on Keys, in place of its effects`)
       await vi.waitFor(() => expect(channelDevices(host, 'instrument')).toHaveLength(chain.effects.length + 2))
+    })
+
+    it('keeps the cursor on the pack\u2019s chain it was on when a chain is made or deleted: the made ones are listed before the packs\u2019', async () => {
+      const made = await rig({ model: 3 })
+      const { push, host, script } = made
+      const picked = () => script.render()?.cells.find((cell) => cell?.picked)?.value
+      const [chain, next] = packChains()
+      push.tap('add')
+      push.tap('upper3')
+      const kinds = CHAINS.filter((entry, at) => at === 0 || entry.category !== CHAINS[at - 1].category).length
+      push.press('shift')
+      for (let step = 0; step < kinds; step += 1) push.tap('pageRight')
+      push.release('shift')
+      push.tap('right')
+      expect(picked()).toBe(next.name)
+      // A chain kept meanwhile, by the person or by an agent: it is listed among the made ones, above every pack.
+      const own = { id: 'made-own-wash', name: 'Own wash', category: 'space', description: '', effects: CHAINS[0].effects }
+      host.made.savePatch(own)
+      expect(picked()).toBe(next.name)
+      expect(script.render()?.title).toBe(`Chains for Keys \u00b7 ${CHAINS.length + 3}/${CHAINS.length + 1 + packChains().length}`)
+      // A step back from there is the pack's first chain, and one more the chain that was made.
+      push.tap('left')
+      expect(picked()).toBe(chain.name)
+      push.tap('left')
+      expect(picked()).toBe(own.name)
+      // Deleted under the cursor: the cursor is on the row that took its place.
+      host.made.removePatch(own.id)
+      expect(picked()).toBe(chain.name)
+    })
+
+    it('and on the pack\u2019s preset it was on when a preset is made', async () => {
+      await loadPacks()
+      const made = await rig({ model: 3 })
+      const { push, host, script } = made
+      const picked = () => script.render()?.cells.find((cell) => cell?.picked)?.value
+      const [, next] = packPresets()
+      push.tap('mix')
+      push.press('shift')
+      push.tap('add')
+      const kinds = PRESETS.filter((entry, at) => at === 0 || entry.category !== PRESETS[at - 1].category).length
+      for (let step = 0; step < kinds; step += 1) push.tap('pageRight')
+      push.release('shift')
+      push.tap('right')
+      expect(picked()).toBe(next.name)
+      host.made.savePatch({ id: 'made-own-pad', name: 'Own pad', category: 'pad', description: '', instrument: PRESETS[0].instrument, effects: [] })
+      expect(picked()).toBe(next.name)
     })
   })
 
