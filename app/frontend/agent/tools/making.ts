@@ -168,21 +168,30 @@ function checkRecipe(recipe: MadeSound): void {
   }
 }
 
+/**
+ * True while what a recipe names as its source is made from the recipe's own
+ * sound. A made source has a source of its own, and so on down: none of them
+ * may be this sound, or loading either one would wait on the other for ever.
+ */
+function sourceMadeFromIt(host: AgentHost, recipe: MadeSound): boolean {
+  if (recipe.source === null) return false
+  const seen = new Set<number>()
+  let above = host.made.sound(recipe.source)
+  while (above && above.source !== null && !seen.has(above.sampleId)) {
+    if (above.source === recipe.sampleId) return true
+    seen.add(above.sampleId)
+    above = host.made.sound(above.source)
+  }
+  return false
+}
+
 /** The audio a recipe's source is: decoded by the engine, at its rate. */
 async function sourceAudio(host: AgentHost, recipe: MadeSound): Promise<PlanarAudio | undefined> {
   if (recipe.source === null) return undefined
   if (recipe.source === recipe.sampleId) fail('A sound cannot be its own source.')
   const source = findSound(host, recipe.source)
-  // A made source has a source of its own, and so on down: none of them may be
-  // this sound, or loading either one would wait on the other for ever.
-  const seen = new Set<number>()
-  let above = host.made.sound(recipe.source)
-  while (above && above.source !== null && !seen.has(above.sampleId)) {
-    if (above.source === recipe.sampleId) {
-      fail(`"${source.name}" is made from "${recipe.name}", so it cannot be its source.`)
-    }
-    seen.add(above.sampleId)
-    above = host.made.sound(above.source)
+  if (sourceMadeFromIt(host, recipe)) {
+    fail(`"${source.name}" is made from "${recipe.name}", so it cannot be its source.`)
   }
   if (!host.engine()) fail(`Using "${source.name}" as a source needs it decoded. ${AUDIO_OFF}`)
   const loaded =
@@ -243,6 +252,13 @@ async function renderToKeep(host: AgentHost, recipe: MadeSound, replacing: boole
   // Or what it is made from went meanwhile, which nothing held yet: kept, the sound could never be rendered again.
   if (recipe.source !== null && !soundThere(host, recipe.source)) {
     fail(`What "${recipe.name}" is made from was deleted or closed while it rendered, so nothing was kept.`)
+  }
+  // Or its source was made from this very sound meanwhile, by a change of that one which rendered beside this
+  // (each waits its turn behind changes of its own sound only): kept, each would be the other's source.
+  if (sourceMadeFromIt(host, recipe)) {
+    fail(
+      `"${findSound(host, recipe.source!).name}" was made from "${recipe.name}" while it rendered, so it cannot be its source: nothing was kept.`,
+    )
   }
   host.made.saveSound(kept)
   // Strokes painted with the sound it takes the place of go by its name from here on.

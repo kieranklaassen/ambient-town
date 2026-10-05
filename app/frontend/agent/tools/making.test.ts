@@ -938,6 +938,35 @@ describe('update_sound', () => {
     expect(host.made.sound(third.soundId)?.source).toBe(first.soundId)
   })
 
+  it('keeps no two sounds each made from the other, when both changes render at the same time', async () => {
+    const { host } = await audioHost()
+    const first = await ok(host, 'create_sound', TWO_SINES)
+    const second = await ok(host, 'create_sound', { ...TWO_SINES, name: 'Two more sines' })
+    // Both renders are held until each change has looked at what its new source is made from: nothing, so far.
+    let rendering = 0
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    host.renderMade = () => {
+      rendering += 1
+      return held.then(() => tone(2, 220))
+    }
+    const changes = [
+      runTool(host, 'update_sound', { soundId: first.soundId, sourceSoundId: second.soundId }, 'script'),
+      runTool(host, 'update_sound', { soundId: second.soundId, sourceSoundId: first.soundId }, 'script'),
+    ]
+    await vi.waitFor(() => expect(rendering).toBe(2))
+    release()
+    const outcomes = await Promise.all(changes)
+
+    // The one that ends first is kept. The other would close the ring, and neither could be loaded again.
+    expect(outcomes.map((outcome) => (outcome.ok ? 'kept' : outcome.error))).toEqual([
+      'kept',
+      '"Two sines" was made from "Two more sines" while it rendered, so it cannot be its source: nothing was kept.',
+    ])
+    expect(host.made.sound(first.soundId)?.source).toBe(second.soundId)
+    expect(host.made.sound(second.soundId)?.source).toBeNull()
+  })
+
   it('keeps no sound whose source was deleted while it rendered', async () => {
     const { host, engine } = await audioHost()
     const first = await ok(host, 'create_sound', TWO_SINES)
