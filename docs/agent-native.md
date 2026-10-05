@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-247 things a person can do: 237 an agent can do too, through 156 tools, and 10 only a person can.
+248 things a person can do: 238 an agent can do too, through 156 tools, and 10 only a person can.
 
 <!-- summary:end -->
 
@@ -402,7 +402,7 @@ message.
 | Search the samples, and narrow them to one kind | Browser, Samples: search field (Mod+F, Escape clears); kind cells under it | `list_sounds` | The agent searches with query, source and kind. What the field holds and which kind cell is lit are the person's view. |
 | Show only the samples in the piece, the ones picked lately, or the starred | Browser, Samples: chips under the search (In this piece, All, Recent, Starred) | `list_sounds`, `get_picks` | Which chip is lit is the person's view. list_sounds gives each sound's strokes, so the ones in the piece are those with any. |
 | Star a sample, and take the star off | Sample row, the star at its end | `set_starred` | The key is sample:<id>, or sample:local:<file name> for a local file. |
-| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | Browser, Samples, with the list focused: Up, Down, Space | `set_brush`, `audition_sound`, `stop_audition` | The keys are the person's way through the list; the agent names the sound it means. |
+| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | Browser, Samples, with the list focused: Up, Down, Space or Shift+Return | `set_brush`, `audition_sound`, `stop_audition` | The keys are the person's way through the list; the agent names the sound it means. |
 | Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. Rails app only. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. |
@@ -426,7 +426,7 @@ message.
 | Search the presets and the chains, and narrow them to one kind | Browser, Presets and Chains: search field (Mod+F, Escape clears); kind cells under it | `list_patches` | The agent searches with query, type and category. What the field holds and which kind cell is lit are the person's view. |
 | Show the sounds of the loaded instrument, put the chains that suit a channel first, or show the ones loaded lately or starred | Browser, Presets and Chains: chips under the search | `list_patches`, `get_state`, `get_picks` | Which chip is lit is the person's view. get_state names the instrument on Keys; the groups that lead for a channel are CHAIN_GROUPS_FOR. |
 | Star a preset or a chain, and take the star off | Preset or chain row, the star at its end | `set_starred` | Keys are sound:<id> and chain:<id>. |
-| Walk the list with the keys: pick the row above or below, play or stop it, load it | Browser, Presets and Chains, with the list focused: Up, Down, Space, Return | `audition_patch`, `stop_audition`, `load_preset`, `load_chain` | The keys are the person's way through the list; the agent names the preset or chain it means. |
+| Walk the list with the keys: pick the row above or below, play or stop it, load it | Browser, Presets and Chains, with the list focused: Up, Down, Space or Shift+Return, Return | `audition_patch`, `stop_audition`, `load_preset`, `load_chain` | The keys are the person's way through the list; the agent names the preset or chain it means. |
 | Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition`, `measure_patch` | The agent cannot hear; measure_patch reads level, attack, ring, brightness and width instead, of one in the lists or of one not saved yet. |
 | Load a preset onto the instrument | Presets footer, Load onto Keys, for the picked row; or a double-click on a row | `load_preset` |  |
 | Load a chain onto a channel | Chains footer, Load onto the channel lit in Onto, for the picked row; or a double-click on a row | `load_chain` |  |
@@ -512,6 +512,7 @@ message.
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
 | Turn an effect's knobs, bypass it | Effect panel | `update_effect` |  |
+| Put a knob, a fader or a dial back to its default | A double-click on it; Delete or Backspace with the keys on it, after a click or a drag on it, or Tab | `update_effect`, `set_instrument_params`, `set_channel_mix`, `set_control`, `set_dial` | The agent sets the value itself: get_device has every knob's default, a strip's fader rests at 0 dB and its pan in the middle, and set_dial takes rest. One step of undo, as a turn is. |
 | Drag a point on an effect's display: an EQ band, a filter's cutoff, a compressor's threshold | Effect panel, the display on the plate; the wheel over a band sets its width, a double click puts the point back | `update_effect` | A point sets the same parameters as the knobs, and one drag is one undo step. The agent sets them by name. What the display draws while the sound plays is for the eye; of that the agent has, from get_mix, how many dB a strip's EQ, compressor or limiter is taking off. |
 | Pick one of an effect's own presets; step to the next one and the one before | Effect panel, the preset's name and ‹ ›; a row of the list the name opens | `update_effect` | The agent names the preset; get_device lists them in the order the cells step through. |
 | Hear an effect's preset before loading it or adding the effect | An effect's preset list, a row's play cell; Add effect picker, the play cell beside Presets | `audition_effect_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |

@@ -71,6 +71,7 @@ export type ShortcutAction =
   | 'nudge.left'
   | 'nudge.right'
   | 'mixer.solo'
+  | 'control.reset'
   | 'device.swap'
   | 'history.undo'
   | 'history.redo'
@@ -183,6 +184,8 @@ export interface KeyEventDescriptor {
   computerKeys: boolean
   /** True when the target moves with the arrow keys itself: a slider, a list, a menu. */
   arrowsTaken: boolean
+  /** True when the target is a knob, a fader or a dial: Delete is about it, as in Live, and not about what is selected on the field. */
+  onSlider?: boolean
   /** A marker is selected in its lane: Rename is about it. */
   markerSelected?: boolean
   /** A stroke is selected: Copy and Cut are about it. Without one those keys stay the browser's. */
@@ -261,6 +264,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'nudge.left': '←',
   'nudge.right': '→',
   'mixer.solo': 'S',
+  'control.reset': 'Delete',
   'device.swap': 'Q',
   'history.undo': 'Mod+Z',
   'history.redo': 'Mod+Shift+Z',
@@ -431,7 +435,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Shift+P',
         description:
-          'Perform in the bottom bar: scenes, the sounds that are in, dials and cues. Again for the mix. In focus mode: the perform bar, or the hand again',
+          'Perform in the bottom bar: scenes, the sounds that are in, dials and cues. Again, and the bar shows what it showed before: the mix or a chain. In focus mode: the perform bar, or the hand again',
         own: true,
       },
       { keys: 'Mod+Alt+B', description: 'Show the browser, or put it away' },
@@ -443,6 +447,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
           'In a browser list: the row above or below, heard while Preview is on. There Space plays or stops it, and Enter loads a preset or a chain and lays a sample across the whole piece',
         own: true,
       },
+      { keys: 'Shift+Enter', description: 'In a browser list: hear the picked row, or stop it, whether Preview is on or off' },
       {
         keys: 'Page Up / Page Down / Home / End',
         description:
@@ -470,6 +475,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     entries: [
       { keys: 'F1 … F8', description: 'Mute or unmute strip 1 to 8 of the mixer' },
       { keys: 'S', description: 'Solo the selected sound', keysOff: true },
+      {
+        keys: 'Delete, on a knob or fader',
+        description:
+          'With the keys on a knob, a fader or a dial (after a click or a drag on it, or Tab): back to its default, as a double-click does. The selected stroke stays',
+      },
       {
         keys: 'Q',
         description:
@@ -639,6 +649,12 @@ export function takesArrowKeys(target: EventTarget | null): boolean {
   return target.closest(ARROW_CONTROLS) !== null
 }
 
+/** The knob, fader or dial a key press is on, when it is on one. */
+export function sliderOf(target: EventTarget | null): HTMLElement | null {
+  if (typeof Element === 'undefined' || !(target instanceof Element)) return null
+  return target.closest<HTMLElement>('[role="slider"]')
+}
+
 function hasMod(event: KeyEventDescriptor): boolean {
   return event.metaKey || event.ctrlKey
 }
@@ -780,7 +796,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         return 'tool.sketch'
       case 'Delete':
       case 'Backspace':
-        return 'stroke.delete'
+        // Live's Delete is about what has the keys: on a knob it is the knob's way back to its default.
+        return event.onSlider ? 'control.reset' : 'stroke.delete'
     }
   }
 
@@ -992,6 +1009,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'stroke.mute':
     case 'stroke.reverse':
     case 'mixer.solo':
+    case 'control.reset':
     case 'marker.set':
     case 'marker.previous':
     case 'marker.next':

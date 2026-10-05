@@ -282,7 +282,7 @@ import { decodeSoundFile } from './session-audio-files'
 import { useOpeningStart } from './use-opening-start'
 import { useStartPlugins } from './use-start-plugins'
 import { useSavedSessions } from './use-saved-sessions'
-import { useLiveShortcuts } from './use-live-shortcuts'
+import { resetFocusedControl, useLiveShortcuts } from './use-live-shortcuts'
 import { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
 import { useOutsideAgent } from './use-outside-agent'
@@ -3059,6 +3059,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return
       case 'mixer.solo':
         toggleActiveSolo()
+        return
+      case 'control.reset':
+        resetFocusedControl()
         return
       case 'device.swap':
         // With no chain in sight the key brings the chain up first, and then is about its last effect.

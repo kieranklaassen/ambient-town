@@ -629,6 +629,34 @@ describe('PatchBrowser', () => {
     expect(onPreview).not.toHaveBeenCalled()
   })
 
+  it('hears the picked row on Shift+Return, Live’s key for it, as Space does, and loads nothing', () => {
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    try {
+      const { onPreview, onLoad, row } = setup({ previewMode: false })
+      const list = screen.getByTestId('preset-list')
+      fireEvent.click(within(row('glass')).getByTestId('preset-pick'))
+      fireEvent.keyDown(list, { key: 'Enter', shiftKey: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'glass' }))
+      // Held down, it is one press; and the page hears neither.
+      fireEvent.keyDown(list, { key: 'Enter', shiftKey: true, repeat: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(onLoad).not.toHaveBeenCalled()
+      expect(page).not.toHaveBeenCalled()
+      // Every other shifted key is someone else's: Shift+Space is the transport's, and goes on to the page.
+      fireEvent.keyDown(list, { key: ' ', code: 'Space', shiftKey: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(page).toHaveBeenCalledTimes(1)
+      // On a cell reached with Tab the shifted Return is the cell's own, as its Space is.
+      fireEvent.keyDown(within(row('glass')).getByTestId('preset-star'), { key: 'Enter', shiftKey: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(onLoad).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', page)
+    }
+  })
+
   it('plays and stops the picked row with Space in the list, loads it with Return, and keeps both from the page', () => {
     const page = vi.fn()
     window.addEventListener('keydown', page)

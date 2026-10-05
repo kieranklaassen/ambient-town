@@ -11,7 +11,12 @@ import { cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ShortcutAction } from '@/pages/live/keymap'
-import { useFrameKeyboard, useLiveShortcuts, type LiveShortcutHandlers } from '@/pages/live/use-live-shortcuts'
+import {
+  resetFocusedControl,
+  useFrameKeyboard,
+  useLiveShortcuts,
+  type LiveShortcutHandlers,
+} from '@/pages/live/use-live-shortcuts'
 
 const realParent = Object.getOwnPropertyDescriptor(window, 'parent')!
 
@@ -282,6 +287,47 @@ describe('a key held down', () => {
     expect(press(document.body, SPACE)).toBe(true)
     expect(press(document.body, held(SPACE))).toBe(true)
     expect(actions).toEqual(['history.undo', 'history.undo', 'transport.spaceStop'])
+  })
+})
+
+describe('Delete with the keys on a knob', () => {
+  const slider = (set?: (element: HTMLButtonElement) => void) =>
+    add('button', (element) => {
+      element.setAttribute('role', 'slider')
+      set?.(element)
+    })
+
+  it('is the knob’s, not the selected stroke’s: on the knob and on anything inside it', () => {
+    const actions = listen({ strokeSelected: true })
+    const knob = slider()
+    const cap = document.createElement('span')
+    knob.append(cap)
+    press(knob, { key: 'Delete', code: 'Delete' })
+    press(cap, { key: 'Backspace', code: 'Backspace' })
+    press(document.body, { key: 'Delete', code: 'Delete' })
+    press(add('button'), { key: 'Delete', code: 'Delete' })
+    expect(actions).toEqual(['control.reset', 'control.reset', 'stroke.delete', 'stroke.delete'])
+  })
+
+  it('hands the knob that has the keys the double-click it goes back to its default on', () => {
+    const heard: string[] = []
+    const knob = slider((element) => element.addEventListener('dblclick', () => heard.push('knob')))
+    slider((element) => element.addEventListener('dblclick', () => heard.push('other')))
+    // The page hears it on its way up, as React does at its root.
+    document.body.addEventListener('dblclick', () => heard.push('page'), { once: true })
+    knob.focus()
+    expect(resetFocusedControl()).toBe(true)
+    expect(heard).toEqual(['knob', 'page'])
+  })
+
+  it('does nothing with the keys anywhere else', () => {
+    const heard = vi.fn()
+    slider((element) => element.addEventListener('dblclick', heard))
+    add('button').focus()
+    expect(resetFocusedControl()).toBe(false)
+    ;(document.activeElement as HTMLElement).blur()
+    expect(resetFocusedControl()).toBe(false)
+    expect(heard).not.toHaveBeenCalled()
   })
 })
 

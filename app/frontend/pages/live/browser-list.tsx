@@ -654,8 +654,9 @@ const ROWS_A_PAGE = 10
  * A list's own keys while it has the focus: up and down walk the rows, each
  * picked as it is landed on (so with Preview on it is heard), Page Up and
  * Page Down do the same a page of rows at a time, Home and End go to the
- * first row and the last, Space starts and stops the picked row's preview,
- * Return puts the picked row to use. A click anywhere in the list gives it
+ * first row and the last, Space starts and stops the picked row's preview
+ * (and so does Shift+Return, Live's key for hearing a row), Return puts the
+ * picked row to use. A click anywhere in the list gives it
  * the focus, and `focus` gives it from outside (the search field, a cell of
  * the footer). The keys it takes stop here: Space elsewhere is the
  * transport's, the arrows nudge a stroke, and Home is the playhead's.
@@ -681,7 +682,10 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onEnd,
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     // With a modifier the key is someone else's: Shift+Space is still the transport's.
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+    if (event.metaKey || event.ctrlKey || event.altKey) return
+    // Bar Shift+Return, Live's key to hear the picked row: it does what Space does here.
+    const hear = event.shiftKey && event.key === 'Enter'
+    if (event.shiftKey && !hear) return
     // A cell reached with Tab keeps its own Space and Return; the row's own
     // name is not such a cell: on it the two mean what they mean on the list.
     // A play cell keeps its Space, and its Return is the row's: Space hears, Return uses.
@@ -729,7 +733,10 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onEnd,
     } else if (event.key === ' ' && onControl) {
       // The cell's own Space, and only that: it does not go on to start the transport.
       event.stopPropagation()
-    } else if (event.key === ' ') {
+    } else if (hear && onControl) {
+      // A cell keeps its own Return, shifted too.
+      return
+    } else if (event.key === ' ' || hear) {
       take()
       if (!event.repeat) onToggle(rows[Math.max(at, 0)])
     } else if (event.key === 'Enter' && (!onControl || onPlay) && onEnter) {
