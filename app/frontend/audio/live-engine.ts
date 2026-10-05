@@ -1276,15 +1276,19 @@ export class LiveEngine {
     if (applied && !findDevice(this.document.score, device.id)) return false
     // The engine only logs a device it could not make: one the graph does not have says so. The
     // chain is not counted for it, as another effect may have come or gone while this one was made.
-    if (applied && !this.inGraph(device.id)) {
+    if (applied && !this.deviceInGraph(device.id)) {
       const name = this.engine.devices.get(effect.deviceId)?.name ?? effect.deviceId
       throw new Error(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
     }
     return applied
   }
 
-  /** Whether the graph has the device the document calls `id`. */
-  private inGraph(id: string): boolean {
+  /**
+   * Whether the graph has the device the document calls `id` (its instance id
+   * there). One the engine could not make is written in the document and is
+   * not in the graph: ask once the graph has caught up (`whenRendered`).
+   */
+  deviceInGraph(id: string): boolean {
     try {
       this.renderer.device(id)
       return true
