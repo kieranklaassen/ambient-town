@@ -1046,25 +1046,6 @@ describe('audition_effect_preset', () => {
   })
 })
 
-/**
- * A hosted plug-in as the registry holds one: its descriptor names no knobs,
- * which are only known once it is loaded, and the device it makes has them.
- */
-function registerPlugin(engine: LiveEngine, context: Parameters<typeof registerStandIn>[1]) {
-  const made = registerStandIn(engine, context, {
-    id: 'native:test-verb',
-    name: 'Test Verb',
-    kind: 'native',
-    category: 'plugin',
-    description: 'A plug-in the host found.',
-    version: 1,
-    params: { mix: { id: 0, min: 0, max: 1, default: 0.5 }, size: { id: 1, min: 0, max: 1, default: 0.5 } },
-  })
-  const loaded = engine.engine.devices.get('native:test-verb')!
-  engine.engine.devices.register({ ...loaded, params: {}, dynamicParams: true }, { replace: true })
-  return made
-}
-
 describe('the presets a person saves from an effect', () => {
   const AT = { channel: 'instrument' as const, index: 0 }
   const SLOW = { ...TAPE_ECHO_DEFAULTS, time: 500, mix: 0.6 }
@@ -1231,17 +1212,6 @@ describe('the presets a person saves from an effect', () => {
     // And it loads: the piece takes the knobs the effect has.
     const on = await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo', preset: 'Old hall' })
     expect(on.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, mix: 0.6 })
-  })
-
-  it('a preset saved for a hosted plug-in loads with the values it was saved with', async () => {
-    const { host, engine, context } = await audioHost()
-    registerPlugin(engine, context)
-    host.made.saveEffectPreset({ name: 'Far', deviceId: 'native:test-verb', deviceVersion: 1, params: { mix: 0.25, size: 0.8 } })
-    const on = await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'native:test-verb', preset: 'Far' })
-    expect(on.effects[0].params).toEqual({ mix: 0.25, size: 0.8 })
-    // What is given beside the preset still goes on top.
-    const turned = await ok(host, 'update_effect', { ...AT, preset: 'Far', params: { mix: 0.5 } })
-    expect(turned.effects[0].params).toEqual({ mix: 0.5, size: 0.8 })
   })
 
   it('a preset saved when a knob reached further than it does today loads with the knob at the end of its range', async () => {
@@ -1427,23 +1397,6 @@ describe('open_device_window', () => {
       window: 'closed',
     })
     expect(calls).toEqual(['open', 'open', 'close'])
-  })
-})
-
-describe('the knobs of a hosted plug-in', () => {
-  it('are turned as the tools say: by add_effect, update_effect and replace_effect', async () => {
-    const { host, engine, context } = await audioHost()
-    registerPlugin(engine, context)
-    const on = await ok(host, 'add_effect', { channel: 'input', deviceId: 'native:test-verb', params: { mix: 0.25 } })
-    expect(on.effects[0].params).toEqual({ mix: 0.25, size: 0.5 })
-    const turned = await ok(host, 'update_effect', { channel: 'input', index: 0, params: { size: 0.8 } })
-    expect(turned.effects[0].params).toEqual({ mix: 0.25, size: 0.8 })
-    const swapped = await ok(host, 'replace_effect', { channel: 'input', index: 0, deviceId: 'native:test-verb', params: { size: 0.1 } })
-    expect(swapped.effects[0].params).toEqual({ mix: 0.5, size: 0.1 })
-    // One of the app's own effects is still held to the knobs it has.
-    expect(await refused(host, 'add_effect', { channel: 'input', deviceId: 'tape-echo', params: { size: 0.8 } })).toMatch(
-      /^params.size "tape-echo" has no parameter "size"/,
-    )
   })
 })
 

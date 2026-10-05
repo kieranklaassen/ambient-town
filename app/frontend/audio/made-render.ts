@@ -56,11 +56,7 @@ function checkDevice(
   for (const [name, value] of Object.entries(device.params ?? {})) {
     // Its own parameters only: `constructor` is on every object.
     const spec = ownKey(descriptor.params, name) ? descriptor.params[name] : undefined
-    if (!spec && descriptor.dynamicParams) {
-      // A hosted plug-in's parameters are only known once it is loaded: there is no name or range
-      // to hold one to here, only that it is a number.
-      if (!Number.isFinite(value)) problems.push({ path: `${path}.params.${name}`, message: `${value} is not a number` })
-    } else if (!spec) {
+    if (!spec) {
       problems.push({
         path: `${path}.params.${name}`,
         message: `"${device.deviceId}" has no parameter "${name}"; it has ${Object.keys(descriptor.params).join(', ')}`,
