@@ -2001,6 +2001,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       await ensureSampleLoaded(sample.id, sample.url)
       // Walking the list with the arrows asks for row after row: only the last one sounds.
       if (ask !== auditionAskRef.current) return
+      // A sound whose audio is not here (a pack's sound while the packs cannot be fetched) plays nothing,
+      // and has no length to end the mark on: its row is not marked as playing.
+      if (!engine.sample(sample.id)) return
       engine.playSample(sample.id)
       markSamplePlaying(sample.id)
     } catch {
