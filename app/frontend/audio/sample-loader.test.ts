@@ -638,7 +638,13 @@ describe('SampleLoader', () => {
       expect(loader.isLoading(madeId)).toBe(false)
       expect(engine.sample(madeId)).toBeUndefined()
     }
+    expect(host.unreadable).toHaveBeenCalledWith(2_000_000_003, 'This sound is made from itself, so there is nothing to make it from.')
     expect(host.unreadable).toHaveBeenCalledWith(2_000_000_004, 'This sound is made from itself, so there is nothing to make it from.')
+    // The one made from a sound of the ring is not made from itself, and is not told so.
+    expect(host.unreadable).toHaveBeenCalledWith(
+      2_000_000_006,
+      'This sound is made from a sound that is made from itself, so there is nothing to make it from.',
+    )
     expect(run).not.toHaveBeenCalled()
     // A sound made from another that is whole loads as ever.
     recipe(2_000_000_007, pad.id)

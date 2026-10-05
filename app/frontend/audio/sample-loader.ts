@@ -245,19 +245,20 @@ export class SampleLoader {
   }
 
   /**
-   * True for a made sound with a ring somewhere down the sounds it is made
-   * from: one that is its own source, straight or by way of others. No tool
+   * Whether there is a ring somewhere down the sounds a made sound is made
+   * from: `'itself'` for one that is its own source, straight or by way of
+   * others; `'below'` for one made from a sound of such a ring. No tool
    * keeps such a recipe; a damaged or hand-made file can bring one.
    */
-  private madeInARing(sampleId: number): boolean {
+  private madeInARing(sampleId: number): 'itself' | 'below' | null {
     const seen = new Set<number>([sampleId])
     let recipe = this.host.made(sampleId)
     while (recipe && recipe.source !== null) {
-      if (seen.has(recipe.source)) return true
+      if (seen.has(recipe.source)) return recipe.source === sampleId ? 'itself' : 'below'
       seen.add(recipe.source)
       recipe = this.host.made(recipe.source)
     }
-    return false
+    return null
   }
 
   /** The render behind a sound that is rendered from a recipe alone: a factory sound, or a made sound that is not made from another. */
@@ -384,8 +385,13 @@ export class SampleLoader {
     let source: JobAudio | undefined
     // One made from itself would ask for its source, which asks for it, and be handed its own load
     // to wait on: it would load for ever, and an export would wait on it for ever. It fails instead.
-    if (madeId !== null && this.madeInARing(madeId)) {
-      throw new UnreadableAudio('This sound is made from itself, so there is nothing to make it from.')
+    const ring = madeId === null ? null : this.madeInARing(madeId)
+    if (ring !== null) {
+      throw new UnreadableAudio(
+        ring === 'itself'
+          ? 'This sound is made from itself, so there is nothing to make it from.'
+          : 'This sound is made from a sound that is made from itself, so there is nothing to make it from.',
+      )
     }
     if (recipe && recipe.source !== null) {
       // The recipe names its source by id alone, and a pack's sound has no address until the packs
