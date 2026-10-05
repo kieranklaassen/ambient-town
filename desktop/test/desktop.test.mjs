@@ -13,9 +13,10 @@
 // build in standalone/dist. Skipped when the host or its test plug-ins have
 // not been built, unless AMBIENT_LIVE_REQUIRE_DESKTOP is set. The outside
 // agent's test and the agent window's at the end need the standalone build
-// only, and so do the tests of a session in a file and in the account. No key
-// or password in this file is real, and the model and the account's server
-// they ask are stand-ins on this machine.
+// only, and so do the tests of a session in a file and in the account. The
+// test of the line to the account's stations needs neither: it gives the shell
+// a page of its own. No key or password in this file is real, and the model
+// and the account's server they ask are stand-ins on this machine.
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -39,6 +40,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { build as bundle } from 'esbuild'
 import { _electron as electron } from 'playwright-core'
 
 import {
@@ -2048,17 +2050,53 @@ describe(
   },
 )
 
+/** One frame of text as a server writes it on a socket. None here is too long for a length of two bytes. */
+function socketFrame(text) {
+  const body = Buffer.from(text)
+  const head =
+    body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 0xff])
+  return Buffer.concat([head, body])
+}
+
+/** The frames of text in what a page wrote on a socket, masked as a browser sends them, and the bytes of one not whole yet. */
+function socketTexts(bytes) {
+  const texts = []
+  let at = 0
+  while (bytes.length - at >= 2) {
+    let length = bytes[at + 1] & 0x7f
+    let head = 2
+    if (length === 126) {
+      if (bytes.length - at < 4) break
+      length = bytes.readUInt16BE(at + 2)
+      head = 4
+    }
+    if (bytes.length - at < head + 4 + length) break
+    const mask = bytes.subarray(at + head, at + head + 4)
+    const body = Buffer.from(bytes.subarray(at + head + 4, at + head + 4 + length))
+    for (let each = 0; each < body.length; each += 1) body[each] ^= mask[each % 4]
+    if ((bytes[at] & 0x0f) === 1) texts.push(body.toString())
+    at += head + 4 + length
+  }
+  return { texts, rest: bytes.subarray(at) }
+}
+
 /**
  * The account's server, as much of it as the app asks: one owner who signs in
  * at `/device` for a token, and saved sessions that count their saves and
  * refuse one that started from an older count. `saveElsewhere` is another
  * machine saving a session of the account. And the one API key the account
- * keeps for the agent, of which it says how it ends and never the key.
+ * keeps for the agent, of which it says how it ends and never the key. And its
+ * cable, as much as a station's socket asks of it: a socket at `/cable` is let
+ * in by the token its handshake carries, welcomed, and its subscription
+ * confirmed; any other is told it is not signed in. `handshakes` is every one
+ * as it arrived: its address, its Origin and its Authorization.
  */
 async function standInAccount({ email, password }) {
   const tokens = new Set()
   const sessions = new Map()
   const asked = []
+  const handshakes = []
+  const sockets = new Set()
   /** Every API key the app sent, oldest first, and the one the account keeps now. */
   const keys = []
   let agentKey = null
@@ -2133,6 +2171,44 @@ async function standInAccount({ email, password }) {
       return answer(404, { error: 'Not here.' })
     })
   })
+  server.on('upgrade', (request, socket) => {
+    const { origin, authorization } = request.headers
+    handshakes.push({ url: request.url, origin, authorization })
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+    socket.on('error', () => {})
+    const accept = createHash('sha1')
+      .update(`${request.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64')
+    const [protocol] = (request.headers['sec-websocket-protocol'] ?? '').split(',')
+    socket.write(
+      [
+        'HTTP/1.1 101 Switching Protocols',
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Accept: ${accept}`,
+        ...(protocol ? [`Sec-WebSocket-Protocol: ${protocol.trim()}`] : []),
+        '',
+        '',
+      ].join('\r\n'),
+    )
+    const say = (frame) => socket.write(socketFrame(JSON.stringify(frame)))
+    if (request.url !== '/cable' || !tokens.has(/^Bearer (.+)$/.exec(authorization ?? '')?.[1])) {
+      say({ type: 'disconnect', reason: 'unauthorized', reconnect: false })
+      socket.end(Buffer.from([0x88, 0]))
+      return
+    }
+    say({ type: 'welcome' })
+    let unread = Buffer.alloc(0)
+    socket.on('data', (chunk) => {
+      const { texts, rest } = socketTexts(Buffer.concat([unread, chunk]))
+      unread = rest
+      for (const text of texts) {
+        const { command, identifier } = JSON.parse(text)
+        if (command === 'subscribe') say({ identifier, type: 'confirm_subscription' })
+      }
+    })
+  })
   await new Promise((done) => server.listen(0, '127.0.0.1', done))
   return {
     url: `http://127.0.0.1:${server.address().port}`,
@@ -2141,9 +2217,11 @@ async function standInAccount({ email, password }) {
     tokens,
     sessions,
     keys,
+    handshakes,
     agentKey: () => agentKey,
     saveElsewhere: (id, score) => keep(id, { ...sessions.get(id), score }, sessions.get(id).revision + 1),
     close() {
+      for (const socket of sockets) socket.destroy()
       server.closeAllConnections()
       server.close()
     },
@@ -2561,6 +2639,161 @@ describe(
       // The account still keeps it: signing out is not forgetting.
       assert.equal(account.agentKey(), GIVEN)
       await closeSettings()
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and the line to its account’s stations',
+  // The shell is given a page of the test's own, and a packaged app loads only the one it carries.
+  { skip: packaged ? 'a packaged app loads the page it carries' : false },
+  () => {
+    const OWNER = { email: 'owner@example.com', password: 'the test’s own password' }
+    let home
+    let account
+    let surroundings
+    let app
+    let page
+    let problems
+    let token
+    let address
+
+    /** Where the shell says the account's cable is. */
+    const cable = () => page.evaluate(() => globalThis.ambientLiveDesktop.account.cable())
+    /** Opens a line in the page at `url` as a station does (`station/cable.ts`), kept under `name`. */
+    const openLine = (name, url) =>
+      page.evaluate(
+        ([kept, to]) => {
+          globalThis[kept] = new globalThis.stationLine.StationCable({ url: to, station: 'st-desktop' })
+          globalThis[kept].open()
+        },
+        [name, url],
+      )
+    const lineIs = (name, status) =>
+      page.waitForFunction(([kept, wanted]) => globalThis[kept].status === wanted, [name, status], { timeout: 15000 })
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      // The page: nothing of the app but its real line to the stations, as `stationLine`.
+      const folder = join(home, 'site')
+      mkdirSync(folder)
+      await bundle({
+        entryPoints: [join(desktop, '..', 'app', 'frontend', 'station', 'cable.ts')],
+        bundle: true,
+        format: 'iife',
+        globalName: 'stationLine',
+        outfile: join(folder, 'line.js'),
+        logLevel: 'silent',
+      })
+      writeFileSync(
+        join(folder, 'index.html'),
+        '<!doctype html><meta charset="utf-8"><title>Ambient Town</title><script src="./line.js"></script>',
+      )
+      account = await standInAccount(OWNER)
+      surroundings = { AMBIENT_LIVE_SITE: folder, AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }
+      ;({ app, page, problems } = await launch(home, { ...surroundings, AMBIENT_LIVE_SERVER: account.url }))
+    })
+
+    after(async () => {
+      await app?.close()
+      account?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('tells the page of no line to open while nobody is signed in', async () => {
+      assert.equal(await cable(), null)
+    })
+
+    it('says where the cable is once someone is signed in: at the account’s server, as a socket’s address', async () => {
+      const answer = await page.evaluate(
+        ([email, password]) => globalThis.ambientLiveDesktop.account.signIn(email, password),
+        [OWNER.email, OWNER.password],
+      )
+      assert.deepEqual(answer, { account: { email: OWNER.email } })
+      ;[token] = account.tokens
+      address = await cable()
+      assert.equal(address, `ws://${account.host}/cable`)
+    })
+
+    it('holds the line the page opens itself: the handshake names the app’s origin and carries the sign-in', async () => {
+      await openLine('line', address)
+      await lineIs('line', 'on')
+      assert.deepEqual(account.handshakes, [
+        { url: '/cable', origin: 'app://ambient-live', authorization: `Bearer ${token}` },
+      ])
+    })
+
+    it('hands the page nothing of the token: not in what the shell answers, what the page keeps or a socket it opened', async () => {
+      const held = await page.evaluate(async () => {
+        const shell = globalThis.ambientLiveDesktop
+        // A socket of the page's own to the cable, and the first thing the server says on it.
+        const socket = new WebSocket(await shell.account.cable(), ['actioncable-v1-json'])
+        const said = await new Promise((done) => socket.addEventListener('message', (event) => done(event.data)))
+        socket.close()
+        return JSON.stringify([
+          shell,
+          await shell.account.status(),
+          await shell.account.look(),
+          await shell.account.cable(),
+          { ...localStorage },
+          { ...sessionStorage },
+          document.cookie,
+          document.documentElement.outerHTML,
+          performance.getEntries().map((entry) => entry.name),
+          [socket.url, socket.protocol, socket.extensions, said],
+        ])
+      })
+      // Let in by the sign-in, and told where: that much the page does hold.
+      assert.match(held, /welcome/)
+      assert.match(held, /"server":"127\.0\.0\.1:\d+"/)
+      assert.equal(held.includes(token), false)
+    })
+
+    it('adds the sign-in for no other address, and for no page but the app’s own', async () => {
+      account.handshakes.length = 0
+      // A socket to `to`, until the server has said its first word on it or closed it: for a page to run.
+      const ask = (to) =>
+        `new Promise((done) => {
+          const socket = new WebSocket(${JSON.stringify(to)})
+          for (const said of ['message', 'close']) socket.addEventListener(said, () => done(socket.close()))
+        })`
+      // The app's own page, asking the same server at other addresses.
+      for (const other of [`${address}?x=1`, `${address}/`, `ws://${account.host}/elsewhere`]) {
+        await page.evaluate(ask(other))
+      }
+      // Another window, on a page of the account's own site, asking the cable's very address.
+      await app.evaluate(
+        async ({ BrowserWindow }, [at, asking]) => {
+          const other = new BrowserWindow({ show: false })
+          await other.loadURL(at)
+          await other.webContents.executeJavaScript(asking)
+          other.destroy()
+        },
+        [`${account.url}/up`, ask(address)],
+      )
+      assert.deepEqual(account.handshakes, [
+        { url: '/cable?x=1', origin: 'app://ambient-live', authorization: undefined },
+        { url: '/cable/', origin: 'app://ambient-live', authorization: undefined },
+        { url: '/elsewhere', origin: 'app://ambient-live', authorization: undefined },
+        { url: '/cable', origin: account.url, authorization: undefined },
+      ])
+    })
+
+    it('adds nothing once signed out: the page is told of no line, and a socket it opens all the same is turned away', async () => {
+      await page.evaluate(() => globalThis.ambientLiveDesktop.account.signOut())
+      assert.equal(await cable(), null)
+      account.handshakes.length = 0
+      await openLine('later', address)
+      await lineIs('later', 'refused')
+      assert.deepEqual(account.handshakes, [{ url: '/cable', origin: 'app://ambient-live', authorization: undefined }])
+    })
+
+    it('has no account, and so no line, where there is no server to ask', async () => {
+      assert.deepEqual(problems, [])
+      await app.close()
+      ;({ app, page, problems } = await launch(home, { ...surroundings, AMBIENT_LIVE_SERVER: '' }))
+      assert.equal(await page.evaluate(() => 'account' in globalThis.ambientLiveDesktop), false)
       assert.deepEqual(problems, [])
     })
   },

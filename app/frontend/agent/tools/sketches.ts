@@ -17,7 +17,6 @@ import {
   sketchStroke,
   type Sketch,
 } from '@/pages/live/sketches'
-import { variantToLay } from '@/pages/live/stroke-variants'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
   LOOP_LENGTH_SEC,
@@ -30,7 +29,7 @@ import {
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, agentName, boolean, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
-import { SOUND_ID, findSound, stillThere, withinLoop } from './shared'
+import { NOTHING_SOUNDS, SOUND_ID, isHeard, paintSound, stillThere, variantToLayHere, withinLoop } from './shared'
 import { describeIn, freeRow, laidAndOffered, rowLimit, sourceDuration, variantsRendered } from './strokes'
 
 const SKETCH_ID = string('A sketch id from list_sketches or sketch_sound.')
@@ -87,11 +86,12 @@ function findSketch(host: AgentHost, id: string): Sketch {
  */
 export async function fillSketchWith(host: AgentHost, sketchId: string, soundId: number, stopped?: () => boolean) {
   findSketch(host, sketchId)
-  const sound = findSound(host, soundId)
+  const sound = paintSound(host, soundId)
   const durationSec = await sourceDuration(host, sound)
   // A stroke of a factory sound plays a variant of it, as one painted does (stroke-variants.ts). Its audio is
-  // waited for, as the sound's was: in focus mode the hand's next one was made ready ahead.
-  const variant = variantToLay(laidAndOffered(host), sound.id, host.arrangement.snapshot.seed, host.state().vary)
+  // waited for, as the sound's was: in focus mode the hand's next one was made ready ahead. On a remote it is the
+  // sound as it is listed.
+  const variant = variantToLayHere(host, () => laidAndOffered(host), sound.id, host.arrangement.snapshot.seed, host.state().vary)
   await variantsRendered(host, [{ variant, url: sound.url }])
   // Called off while the sound was measured (Stop on the sketch's question): nothing is put on the field.
   if (stopped?.()) return null
@@ -131,7 +131,7 @@ export async function fillSketchWith(host: AgentHost, sketchId: string, soundId:
       : {}),
     sketches: host.sketches.snapshot.open.length,
     total: host.arrangement.strokes.length,
-    ...(host.engine() ? {} : { audio: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
+    ...(isHeard(host) ? {} : { audio: NOTHING_SOUNDS }),
   }
 }
 

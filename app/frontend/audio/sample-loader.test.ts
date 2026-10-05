@@ -899,6 +899,56 @@ describe('SampleLoader', () => {
     expect(host.loaded).not.toHaveBeenCalled()
   })
 
+  it('loads a sound into the engine that asks, not into the answer of a load under way for an engine that has gone', async () => {
+    const { loader, engine, state, run } = setup()
+    // The render the first engine's load waits for is held up until the engine has been replaced.
+    let release: (audio: PlanarAudio) => void = () => {}
+    run.mockImplementationOnce(() => new Promise<PlanarAudio>((resolve) => (release = resolve)))
+    const first = loader.load(pad.id, pad.url)
+    await settle()
+    // The page was switched off and on: another engine, with nothing in it.
+    const samples = new Map<number, LoadedSample>()
+    const next: SampleEngine = {
+      context: { sampleRate: 48000 },
+      sample: (sampleId) => samples.get(sampleId),
+      adoptSample: async (sampleId, audio) => {
+        const loaded = loadedFrom(sampleId, audio)
+        samples.set(sampleId, loaded)
+        return loaded
+      },
+      loadSample: async () => {
+        throw new Error('not a file')
+      },
+      forgetSample: (sampleId) => void samples.delete(sampleId),
+    }
+    state.engine = next
+    const second = loader.load(pad.id, pad.url)
+    release({ sampleRate: 48000, channels: [new Float32Array(FRAMES).fill(0.5)] })
+    // The first load's engine is gone: it answers with nothing and takes nothing in.
+    expect(await first).toBeNull()
+    expect(engine.adoptSample).not.toHaveBeenCalled()
+    // The new engine's ask is its own: the sound is in it.
+    expect(await second).not.toBeNull()
+    expect(samples.has(pad.id)).toBe(true)
+  })
+
+  it('forgets what failed and what it held on prediction when the engine goes and the page stays', async () => {
+    const { loader, host, state } = setup()
+    host.fetch.mockRejectedValueOnce(new Error('offline'))
+    loader.preload(-1, 'blob:one')
+    loader.preload(pad.id, pad.url)
+    await settle()
+    expect(loader.predictedIds).toEqual([pad.id])
+    state.engine = null
+    loader.engineGone()
+    expect(loader.predictedIds).toEqual([])
+    // Tried again for the next engine, with no word that the file may be back.
+    state.engine = { ...(host.engine() ?? {}), context: { sampleRate: 48000 }, sample: () => undefined } as unknown as SampleEngine
+    loader.preload(-1, 'blob:one')
+    await settle()
+    expect(host.fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('takes in a sound the piece uses even with no room left for predictions: its strokes are silent without it', async () => {
     const { loader, samples, inUse, run } = setup({ budgetBytes: BYTES })
     loader.preload(pad.id, pad.url, 'idle')

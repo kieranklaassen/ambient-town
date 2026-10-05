@@ -9,7 +9,9 @@ import { formatShortcutKeys, isMacPlatform } from './keymap'
 import { SESSION_NAME_LENGTH, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
 import { silentSoundsLabel, type SilentSound } from './session-audio-files'
 import { SESSION_FILE_EXTENSION, sessionNameOfFile } from './session-file'
+import { remoteSessionCell, switchedOffInfo, switchedOffLine } from './station-words'
 import type { SavedSessions } from './use-saved-sessions'
+import type { StationNotes } from './use-station-notes'
 
 /** Which of the session panels is open; the page holds it so a shortcut can open one. */
 export type SessionPanel = 'file' | 'new' | 'open' | 'save' | 'sign-in' | 'account' | 'newer' | 'silent'
@@ -775,6 +777,62 @@ interface SessionControlsProps extends PanelState {
   serverName?: string | null
   /** Save to account, under File: the session goes to the account too, from this save on. */
   onSaveToAccount?: () => void
+  /**
+   * On a remote: the main station's name and its session as it says it. The
+   * cells are then switched off, and the name is that session's.
+   */
+  remote?: StationNotes['session']
+}
+
+/**
+ * The session's cells on a remote, each where it stands on a station that
+ * plays: switched off, since sessions are opened and saved where the piece
+ * is, and with the name of the main station's session and its unsaved dot in
+ * the name's cell.
+ */
+function RemoteSessionCells({ remote, compact }: { remote: NonNullable<StationNotes['session']>; compact: boolean }) {
+  const { main, session } = remote
+  const line = switchedOffLine('session', main)
+  const name = remoteSessionCell(main, session)
+  const cell = (label: string, className: string, testId: string) => (
+    <button
+      type="button"
+      disabled
+      title={line}
+      className={`al-cell ${className}`}
+      data-testid={testId}
+      {...infoProps(label, switchedOffInfo('session', main))}
+    >
+      {label}
+    </button>
+  )
+  return (
+    <div className="flex items-stretch" role="group" aria-label="Session">
+      {compact ? (
+        cell('File', 'al-gap w-10', 'session-menu')
+      ) : (
+        <>
+          {cell('New', 'al-gap w-10', 'session-new')}
+          {cell('Open', 'w-10', 'session-open')}
+          {cell('Save', 'w-10', 'session-save')}
+        </>
+      )}
+      <button
+        type="button"
+        disabled
+        title={`${name.label}. ${line}`}
+        // The name is read, not pressed: it keeps its ink.
+        className={`al-cell gap-1 px-1.5 text-[10px] disabled:opacity-100 ${compact ? 'w-[60px]' : 'max-w-[140px] min-w-[60px]'}`}
+        data-testid="save-state"
+        data-session-name={session?.name ?? undefined}
+        data-session-edited={session?.unsaved}
+        {...infoProps(name.heading, name.info)}
+      >
+        <span className="truncate">{name.label}</span>
+        {session?.unsaved && <span className="size-1 shrink-0 rounded-full bg-al-accent" aria-label="edited" />}
+      </button>
+    </div>
+  )
 }
 
 const SIGN_IN_LEAD = 'Sign in to save sessions and open them again.'
@@ -811,7 +869,9 @@ export default function SessionControls({
   menu,
   serverName = null,
   onSaveToAccount,
+  remote = null,
 }: SessionControlsProps) {
+  if (remote) return <RemoteSessionCells remote={remote} compact={menu ?? !sessions.available} />
   const mac = isMacPlatform()
   const { account, current, available, files } = sessions
   // A save, or another session, leaves no sound silent a paint before the

@@ -14,6 +14,7 @@ import HeaderPanel, { PanelNote } from '../header-panel'
 import { csrfToken } from '../saved-sessions'
 import { SignInForm, messageOf } from '../session-controls'
 import type { SavedSessions } from '../use-saved-sessions'
+import { useSwitchedOff } from '../use-station-notes'
 import { paintCover, type CoverScene } from './cover-art'
 import { CONNECTION_PATH, type Sharing, type SoundcloudConnection } from './server'
 import {
@@ -492,7 +493,9 @@ function UploadControls({
 }) {
   const { stage, sharing, latest, file } = soundcloud
   const isPublic = sharing === 'public'
-  const held = heldBack(soundcloud, soundOn)
+  // On a remote nothing is uploaded from here: the line under Upload says where a track is.
+  const off = useSwitchedOff('upload')
+  const held = off ? { note: off.text, info: off.info } : heldBack(soundcloud, soundOn)
   const what = file ? `Puts ${file.name}` : 'Renders the piece as Export is set and puts it'
   const elsewhere = stage.kind === 'sending' && stage.elsewhere === true
   const after = `It is never offered for download there.${elsewhere ? ' The transfer shown below makes way for it.' : ''}`

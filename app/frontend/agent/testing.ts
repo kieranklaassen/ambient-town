@@ -56,7 +56,14 @@ import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
 import { PushConnection } from '@/push/connection'
 
-import { ABSENT_LINK, type AgentHost, type AgentPageState, type AgentSoundcloud, type SoundEntry } from './host'
+import {
+  ABSENT_LINK,
+  type AgentHost,
+  type AgentPageState,
+  type AgentSoundcloud,
+  type AgentStation,
+  type SoundEntry,
+} from './host'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const libraryWasm = join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm')
@@ -112,6 +119,8 @@ export interface TestHost extends AgentHost {
   log: string[]
   /** Audio starts: from here the host has an engine. */
   attach(engine: LiveEngine): void
+  /** The page's station; none, as in the static build, unless a test gives it one (`station-testing.ts`). */
+  station: AgentStation | null
   /**
    * What stands behind the host's SoundCloud, where the page has the export
    * render, Rails and SoundCloud itself. A test replaces either to say how
@@ -360,6 +369,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     accountKey: null,
     // A site with no Mac app to download, as the static build is.
     desktopApp: null,
+    // No station, as in the static build.
+    station: null,
   }
   // As on the page: in a piece cut shorter than where the playhead stands, the
   // playhead is folded into what is left and the start marker goes to the start.
@@ -608,6 +619,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     push: new PushConnection({ host: { page: () => host, chords: () => null }, storage: null, usb: null }),
     soundcloud,
     soundcloudRun,
+    station: null,
     engine: () => engine,
     state: () => ({ ...page, sounds: sounds() }),
     // As the page does when it is drawn again: the hand hears of the sounds there are now.

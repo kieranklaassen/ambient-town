@@ -20,7 +20,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, findSound, needEngine } from './shared'
+import { SOUND_ID, findSound, isOffered, needEngine, remoteOf } from './shared'
 
 const SOUND_KINDS = ['texture', 'pad', 'drone', 'oneshot', 'melodic', 'beat'] as const
 /** In place of a pack's id: the factory sounds that belong to no pack, as list_patches has it for presets. */
@@ -32,6 +32,10 @@ const PACKS_NOT_FETCHED =
 /** What a tool says of the watched folder where there is none to watch. */
 const NOT_WATCHING_HERE =
   'Only the desktop app watches a folder. In a browser the person opens one under Local, with Open folder, each visit.'
+
+/** What the answer adds on a remote, where the sounds listed are not this app's own. */
+const WATCHED_ON_REMOTE =
+  'This station is in control mode: the local sounds it lists are the main station\'s, and this folder\'s files are not among them. They are again once this station plays here (set_station with mode "alone").'
 
 /** The folder the desktop app watches, as a tool's answer has it. */
 export function describeWatchedFolder(host: AgentHost) {
@@ -52,6 +56,7 @@ export function describeWatchedFolder(host: AgentHost) {
     files: watched.files.length,
     ...(watched.more > 0 ? { more: watched.more } : {}),
     ...(watched.error ? { error: watched.error } : {}),
+    ...(remoteOf(host) ? { note: WATCHED_ON_REMOTE } : {}),
   }
 }
 
@@ -126,6 +131,8 @@ export const soundTools: AgentTool[] = [
       }
       const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
       const rows = everySound(host)
+        // On a remote, the sounds its main station can play: what this browser alone has is not painted with there.
+        .filter((sound) => isOffered(host, sound.id))
         .filter(inPack)
         .map((sound) => describeSound(host, sound))
         .filter((row) => !args.source || row.source === args.source)

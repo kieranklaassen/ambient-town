@@ -311,21 +311,25 @@ export interface SessionLink {
   behind: boolean
 }
 
+/** The link in what was kept of one, as it was parsed; null for what is none. */
+export function sessionLinkOf(saved: unknown): SessionLink | null {
+  if (!isRecord(saved) || typeof saved.name !== 'string') return null
+  const id = typeof saved.id === 'number' ? saved.id : null
+  const file = typeof saved.file === 'string' && saved.file !== '' ? saved.file : null
+  if (id === null && file === null) return null
+  return {
+    id,
+    file,
+    name: saved.name,
+    edited: saved.edited === true,
+    revision: id !== null && typeof saved.revision === 'number' ? saved.revision : null,
+    behind: id !== null && saved.behind === true,
+  }
+}
+
 export function readSessionLink(storage: StorageLike | null): SessionLink | null {
   try {
-    const saved = JSON.parse(storage?.getItem(SESSION_LINK_KEY) ?? 'null') as unknown
-    if (!isRecord(saved) || typeof saved.name !== 'string') return null
-    const id = typeof saved.id === 'number' ? saved.id : null
-    const file = typeof saved.file === 'string' && saved.file !== '' ? saved.file : null
-    if (id === null && file === null) return null
-    return {
-      id,
-      file,
-      name: saved.name,
-      edited: saved.edited === true,
-      revision: id !== null && typeof saved.revision === 'number' ? saved.revision : null,
-      behind: id !== null && saved.behind === true,
-    }
+    return sessionLinkOf(JSON.parse(storage?.getItem(SESSION_LINK_KEY) ?? 'null'))
   } catch {
     return null
   }

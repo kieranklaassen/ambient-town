@@ -22,6 +22,13 @@
 // list. The key goes in that one request and is kept nowhere here, and the
 // server never hands it back: it says whether it keeps one and how it ends.
 //
+// And one request to that server is the page's own: the socket of the line
+// between the account's stations (`app/frontend/station/cable.ts`), which the
+// page opens as a browser's page does. The page is told where the cable is
+// (`cable`), and the shell adds the token to that socket's handshake as it
+// leaves, for that address and no other (`cableSignIn`). So the token is in
+// the request and still never in the page.
+//
 // Nothing here knows Electron: `fetch` is handed in, so the same class runs
 // in a test against a server of the test's own.
 
@@ -77,6 +84,13 @@ export function serverOrigin(server) {
   }
 }
 
+/** Where a server takes a station's socket: `wss://ambient.town/cable` for `https://ambient.town`. */
+function cableAddress(server) {
+  const url = new URL('/cable', server)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  return url.href
+}
+
 /** A form with one file in it, as a browser would send it: built here so that any `fetch` can carry it. */
 export function multipart(fields, file) {
   const boundary = `----ambient-town-${randomBytes(12).toString('hex')}`
@@ -98,6 +112,7 @@ export function multipart(fields, file) {
 export class Account {
   #dir
   #server
+  #cable
   #fetch
   #device
   #onChange
@@ -114,6 +129,7 @@ export class Account {
   constructor({ dir, server = DEFAULT_SERVER, fetch = globalThis.fetch, device = 'Ambient Town desktop', onChange }) {
     this.#dir = dir
     this.#server = serverOrigin(server) ?? DEFAULT_SERVER
+    this.#cable = cableAddress(this.#server)
     this.#fetch = fetch
     this.#device = device
     this.#onChange = onChange
@@ -180,6 +196,33 @@ export class Account {
 
   #bearer() {
     return { Authorization: `Bearer ${this.#kept.token}` }
+  }
+
+  /**
+   * Where the server's cable is, as a socket's address (`wss://…/cable`): the
+   * one address the shell adds the sign-in for. The same whoever is signed in.
+   */
+  get cableAddress() {
+    return this.#cable
+  }
+
+  /**
+   * What the page is told of the line to the account's other stations: the
+   * address to open its socket at, or null while nobody is signed in and
+   * there is no line to hold. Never the token.
+   */
+  cable() {
+    return this.#kept.token ? this.#cable : null
+  }
+
+  /**
+   * The sign-in for the handshake of a socket to `url`, as the headers to add
+   * to it: for the cable's own address, to the letter, while someone is signed
+   * in. Null for every other address, so the token leaves in no request the
+   * page thinks up.
+   */
+  cableSignIn(url) {
+    return this.#kept.token && url === this.#cable ? this.#bearer() : null
   }
 
   /**

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { DeviceFrame, Fader, Knob, infoText, type ControlUnit } from '@kieranklaassen/live-mix/react'
 
 import { liveControl, type LiveControlId, type LiveControlValues } from '@/audio/live-controls'
+import { useSwitchedOff } from './use-station-notes'
 
 export interface ReverbSettings {
   mix: number
@@ -94,6 +95,8 @@ interface DeviceControlsProps {
 }
 
 export default function ReverbControls({ enabled, settings, onChange }: DeviceControlsProps) {
+  // What a control says while there is no audio: on a remote, where the chain is worked.
+  const waits = useSwitchedOff('chain')?.info ?? 'Works once audio has started.'
   const [powered, setPowered] = useState(true)
   // Bypass drives the existing wet-mix param to 0; the pre-bypass mix is
   // restored on power-on. Knobs are locked while bypassed so the remembered
@@ -125,7 +128,7 @@ export default function ReverbControls({ enabled, settings, onChange }: DeviceCo
       info="The plate reverb on the Master: every channel runs into it, so it is the room the whole mix sits in. It comes after the master fader and before the other effects on the Master."
       powerInfo={infoText(
         'Takes the reverb out of the mix and puts it back. Off, the mix passes dry and the knobs are locked; switched on again, Mix returns to where it was.',
-        !enabled && 'Works once audio has started.',
+        !enabled && waits,
       )}
       data-testid="device-reverb"
     >
@@ -144,7 +147,7 @@ export default function ReverbControls({ enabled, settings, onChange }: DeviceCo
             disabled={!enabled || !powered}
             info={infoText(
               info,
-              !enabled ? 'Works once audio has started.' : !powered && 'Locked while the reverb is switched off.',
+              !enabled ? waits : !powered && 'Locked while the reverb is switched off.',
             )}
             onChange={(value) => onChange(field, value)}
             data-testid={`reverb-${field}`}
@@ -156,6 +159,7 @@ export default function ReverbControls({ enabled, settings, onChange }: DeviceCo
 }
 
 export function MasterControls({ enabled, settings, onChange }: DeviceControlsProps) {
+  const waits = useSwitchedOff('mixer')?.info ?? 'Works once audio has started.'
   return (
     <DeviceFrame
       title="Master"
@@ -174,7 +178,7 @@ export function MasterControls({ enabled, settings, onChange }: DeviceControlsPr
         disabled={!enabled}
         info={infoText(
           'How loud everything is once the channels are added up: the fader of the Master strip in the mix. The master reverb and the other effects on the Master come after it, so it also sets how hard they are driven.',
-          !enabled && 'Works once audio has started.',
+          !enabled && waits,
         )}
         onChange={(value) => onChange('masterGain', value)}
         data-testid="master-gain"

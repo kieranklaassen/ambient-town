@@ -31,6 +31,7 @@ import { keysLine } from './info-keys'
 import { queryWords, searchRows, type Searchable } from './pick-search'
 import { usePickPrefs } from './use-pick-prefs'
 import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
+import { useSwitchedOff } from './use-station-notes'
 import { warmTarget } from './warm-intent'
 
 /** What one row needs beyond the patch itself. */
@@ -206,6 +207,11 @@ interface Entry<T extends Patch> extends Searchable {
 /** What a control that plays says in the info view before audio has started. */
 const SOUND_OFF_INFO = 'Nothing plays or loads while sound is off. Sound turns on with your first click on the page.'
 
+/** The same on a remote, which has no sound of its own to turn on: where presets and chains are loaded. */
+function useSoundOffInfo(): string {
+  return useSwitchedOff('chain')?.info ?? SOUND_OFF_INFO
+}
+
 /** A chain's effects in order, each a small chip with the chain's arrow between two. */
 function StepChips({ steps }: { steps: readonly string[] }) {
   return (
@@ -297,6 +303,7 @@ function ListRow<T extends Patch>({
   deleteNoun,
   acts,
 }: ListRowProps<T>) {
+  const soundOff = useSoundOffInfo()
   // A chain of two effects or more names them under its name, on a line of their own that runs on to another where the list is too narrow for them all.
   const tall = steps !== undefined && steps.length > 1
   // A chain of one effect names it beside its own name, and under it where the list is too narrow for both.
@@ -328,7 +335,7 @@ function ListRow<T extends Patch>({
         testId={`${noun}-play`}
         info={
           !enabled
-            ? SOUND_OFF_INFO
+            ? soundOff
             : rendering
               ? 'Calls the preview off while it is still being rendered.'
               : playing
@@ -510,6 +517,7 @@ export default function PatchBrowser<T extends Patch>({
   children,
   head,
 }: PatchBrowserProps<T>) {
+  const soundOff = useSoundOffInfo()
   const plural = things ?? `${thing}s`
   // "a chain", "an effect".
   const aNoun = `${/^[aeiou]/.test(noun) ? 'an' : 'a'} ${noun}`
@@ -642,7 +650,7 @@ export default function PatchBrowser<T extends Patch>({
   /** What a play cell or Audition does now, for the info view; `idle` is what it says while nothing of the row sounds. */
   const auditionText = (id: string, idle: string) =>
     !enabled
-      ? SOUND_OFF_INFO
+      ? soundOff
       : renderingId === id
         ? 'Calls the preview off while it is still being rendered.'
         : previewingId === id
@@ -1056,7 +1064,7 @@ export default function PatchBrowser<T extends Patch>({
                   loadingId === picked.patch.id
                     ? `Loading this ${noun} now.`
                     : !enabled
-                      ? SOUND_OFF_INFO
+                      ? soundOff
                       : !canLoad
                         ? (holdInfo ?? `Held for now: the picked ${noun} has nowhere to load.`)
                         : loadingId !== null

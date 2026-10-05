@@ -8,12 +8,11 @@ import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clipEndSec } from '@/pages/live/timeline-clips'
 import type { AnsweredProposal, Proposal } from '@/pages/live/proposals'
 import { MAX_WAITING, proposalOnField } from '@/pages/live/proposals'
-import { variantToLay } from '@/pages/live/stroke-variants'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import type { AgentHost, SoundEntry } from '../host'
 import { agentName, boolean, choice, fail, integer, list, object, round, string, type AgentTool } from '../tool'
-import { SOUND_ID, findSound, samePiece, stillThere } from './shared'
+import { NOTHING_SOUNDS, SOUND_ID, isHeard, paintSound, samePiece, stillThere, variantToLayHere } from './shared'
 import {
   STROKE_FIELDS,
   describeIn,
@@ -125,7 +124,7 @@ export const proposalTools: AgentTool[] = [
       const { seed } = host.arrangement.snapshot
       const sounds = new Map<number, SoundEntry>()
       for (const { note, ...fields } of args.strokes) {
-        const sound: SoundEntry = findSound(host, fields.soundId)
+        const sound: SoundEntry = paintSound(host, fields.soundId)
         sounds.set(sound.id, sound)
         const base = createSampleRegion({
           sampleId: sound.id,
@@ -138,8 +137,9 @@ export const proposalTools: AgentTool[] = [
         const stroke = withFields(base, { ...fields, row: undefined }, snap)
         // A ghost is the stroke as it would be painted, so it has its variant already (stroke-variants.ts):
         // kept, it plays that one. The other ghosts count, so two of one sound are not offered the same.
+        // On a remote it is the sound as it is listed.
         const taken = [...laidAndOffered(host), ...rowless.map((entry) => entry.stroke)]
-        const variant = variantToLay(taken, sound.id, seed, vary)
+        const variant = variantToLayHere(host, () => taken, sound.id, seed, vary)
         rowless.push({ stroke: variant === undefined ? stroke : { ...stroke, variant }, note: (note ?? args.note)?.trim() || null })
       }
       // Rendered before the ghosts are there: one painted over at once is heard on the next pass.
@@ -240,7 +240,7 @@ export const proposalTools: AgentTool[] = [
               pastEnd: `${pastEnd.length} ${pastEnd.length === 1 ? 'proposal starts' : 'proposals start'} past the end of the piece and still ${pastEnd.length === 1 ? 'waits' : 'wait'}: a longer piece (set_length) has ${pastEnd.length === 1 ? 'it' : 'them'} again, drop lets ${pastEnd.length === 1 ? 'it' : 'them'} go.`,
             }
           : {}),
-        ...(host.engine() ? {} : { note: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
+        ...(isHeard(host) ? {} : { note: NOTHING_SOUNDS }),
       }
     },
   },

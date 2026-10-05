@@ -511,6 +511,7 @@ describe('useLiveRecording', () => {
       depth?: number
       loopStarting?: () => boolean
       refusal?: string
+      remote?: () => boolean
     } = {},
   ) {
     const order: string[] = []
@@ -571,6 +572,7 @@ describe('useLiveRecording', () => {
         transportRef,
         changeTransport,
         loopStarting: options.loopStarting,
+        remote: options.remote,
         takeIds,
         takesReady: async () => {},
         colourSample: () => 1,
@@ -1055,5 +1057,39 @@ describe('useLiveRecording', () => {
     expect(hook.result.current.error).toBe('Out of memory')
     act(() => hook.result.current.clearError())
     expect(hook.result.current.error).toBeNull()
+  })
+
+  it('keeps a layer that lands once the station is a remote as a take here, and lays nothing in the main station\'s piece', async () => {
+    // Control mode was chosen while the layer was on its way: the piece on the field is the main station's now.
+    const station = { follows: false }
+    const { hook, arrangement, ensureSound, onTake, takeIds, layer, land } = setup({ remote: () => station.follows })
+    await act(() => hook.result.current.start())
+    station.follows = true
+    const stop = vi.fn()
+    await land(layer(0, 4, 28, 0.5, { stop } as unknown as TakeBridge))
+    // The take is this browser's, on its Takes list under its number.
+    expect(onTake).toHaveBeenCalledTimes(1)
+    expect([...takeIds.current]).toEqual([takeSampleId(1)])
+    // It is no sound and no stroke of a piece the main station plays, which could not play it.
+    expect(ensureSound).not.toHaveBeenCalled()
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.strokes).toEqual([])
+    expect(hook.result.current.error).toBeNull()
+  })
+
+  it('lays nothing either when the station became a remote while the layer was handed to its stand-in', async () => {
+    const station = { follows: false }
+    const { hook, arrangement, engine, layer, land } = setup({ remote: () => station.follows })
+    await act(() => hook.result.current.start())
+    engine.standInFor.mockImplementationOnce(async () => {
+      station.follows = true
+    })
+    const stop = vi.fn()
+    await land(layer(0, 4, 28, 0.5, { stop } as unknown as TakeBridge))
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(engine.takeLaid).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.strokes).toEqual([])
   })
 })

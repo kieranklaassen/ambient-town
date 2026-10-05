@@ -46,13 +46,20 @@ export interface AgentTool {
   run: (args: any, host: AgentHost, context: ToolContext) => unknown
 }
 
-/** Who asked for a tool call. */
-export type ToolCaller = 'window' | 'webmcp' | 'script' | 'bridge'
+/**
+ * Who asked for a tool call. `station` is another station of the account, in
+ * control mode: what was pressed there, or what an agent there asked for, run
+ * here because this station is the one that plays.
+ */
+export type ToolCaller = 'window' | 'webmcp' | 'script' | 'bridge' | 'station'
 
 /** What a tool is told about the call it is running. */
 export interface ToolContext {
   caller: ToolCaller
-  /** The agent as the person knows it ("Claude Code"), when it said who it is: over the bridge. */
+  /**
+   * The agent as the person knows it ("Claude Code"), when it said who it is:
+   * over the bridge. For a call from a station, that station's name.
+   */
   agent: string | null
 }
 

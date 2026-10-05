@@ -18,7 +18,7 @@ import {
   type PresetPatch,
 } from '@/audio/factory'
 import { packChains, packPresets } from '@/audio/factory-packs'
-import { factorySample, isVariantSampleId } from '@/audio/factory-sounds'
+import { factorySample, isVariantSampleId, type VaryAmounts } from '@/audio/factory-sounds'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
 import { describeStart, keyName, sizeWord, startSpace, type PieceStart } from '@/audio/piece-start'
@@ -26,8 +26,13 @@ import { isTakeSampleId } from '@/audio/takes'
 import { LOOP_LENGTH_SEC, TEMPO_BPM, bpmLabel } from '@/audio/tempo'
 import { vibeOf, vibeStrength, type VibeSetting } from '@/audio/vibes'
 import { DEVICE_CHANNELS, type ActiveSound } from '@/pages/live/device-strip'
+import type { RemoteRefusal } from '@/pages/live/remote-sounds'
+import { variantToLay } from '@/pages/live/stroke-variants'
+import type { SampleRegion } from '@/pages/live/timeline-model'
+import type { StationRemote } from '@/station/station'
 
 import type { AgentHost, SoundEntry } from '../host'
+import { mainStationNamed } from '../station-routes'
 import { boolean, choice, fail, integer, object, round, string } from '../tool'
 
 /**
@@ -50,6 +55,130 @@ export const AUDIO_HELD =
 
 export function needEngine(host: AgentHost): LiveEngine {
   return host.engine() ?? fail(AUDIO_OFF)
+}
+
+/** What a tool that laid something adds while there is no engine to sound it. */
+export const NOTHING_SOUNDS = 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.'
+
+/** What perform says of its moves and cues while there is no engine. */
+export const MOVES_UNHEARD =
+  'The sound is off, so a move stands at once and nothing is heard, and a cue cannot be played: start_audio waits for the sound.'
+
+/** The same of the main station's sound, as a station in control mode is told it. */
+export const MOVES_UNHEARD_THERE =
+  'The sound of the main station is off, so a move stands at once and nothing is heard, and a cue cannot be played until it is on: get_state says when it is live.'
+
+/** How a cue that was not played for want of an engine ends. */
+export const CUE_WAITS_FOR_AUDIO = 'a cue needs the audio engine. start_audio waits for it; then call this again.'
+
+/**
+ * The sentences above as a station in control mode is to read them, when the
+ * main station it asked has no audio yet: the audio is the main station's,
+ * and a remote has none to start (`run.ts` says them this way to a station).
+ */
+export const FOR_ANOTHER_STATION: readonly (readonly [string, string])[] = [
+  [
+    AUDIO_OFF,
+    'The audio of the main station is not there yet: it starts by itself when its page opens, and nothing is to be started from a station in control mode. get_state says when it is live.',
+  ],
+  [
+    AUDIO_HELD,
+    'The browser of the main station is holding sound back until someone clicks or presses a key in Ambient Town there. Everything works meanwhile, but nothing is heard: ask the person to click once on the main station.',
+  ],
+  [NOTHING_SOUNDS, 'The audio of the main station is not there yet, so nothing sounds until it is: get_state says when it is live.'],
+  [MOVES_UNHEARD, MOVES_UNHEARD_THERE],
+  [CUE_WAITS_FOR_AUDIO, 'a cue needs the audio of the main station, which is not there yet. get_state says when it is live; then call this again.'],
+]
+
+// The account ---------------------------------------------------------------------
+
+const NO_SERVER =
+  'There is no account to save to here: the static build has none, and the desktop app has one only once its server has answered. The session is kept in this browser by itself, save_session_file writes it to a file, and new_session still works.'
+const SIGNED_OUT =
+  'Nobody is signed in, so there is no account to save to. Signing in is the person\'s: ask them to use Sign in at the top right, or under File in the desktop app. The session is kept in this browser meanwhile.'
+
+/** Stops a tool that needs the account where there is none, saying what there is instead. */
+export function requireAccount(host: AgentHost): void {
+  if (!host.state().session.available) fail(NO_SERVER)
+  if (host.state().session.account === null) fail(SIGNED_OUT)
+}
+
+// Stations ------------------------------------------------------------------------
+
+/** A station in control mode, a remote, as a tool finds it. */
+export interface Remote extends StationRemote {
+  /** The main station's name, for a sentence; null while there is none to name. */
+  main: string | null
+  /** The main station is gone: the piece stays as it was, and nothing done here is kept. */
+  waiting: boolean
+}
+
+/**
+ * What this station has of its main station while it is a remote: the calls
+ * it sends there and the status it is told. Null on a station that plays,
+ * and where the page has no station.
+ */
+export function remoteOf(host: AgentHost): Remote | null {
+  const snapshot = host.station?.snapshot()
+  if (!snapshot?.follows || !snapshot.remote) return null
+  return { ...snapshot.remote, main: snapshot.main?.name ?? null, waiting: snapshot.role !== 'remote' }
+}
+
+/**
+ * The variant a stroke laid on this station plays (`variantToLay`), counted
+ * among the strokes `among` gives. Undefined on a remote: the stroke takes
+ * the sound as it is listed, and which variant comes next is the main
+ * station's to say.
+ */
+export function variantToLayHere(
+  host: AgentHost,
+  among: () => readonly SampleRegion[],
+  soundId: number,
+  seed: number,
+  vary: VaryAmounts,
+): number | undefined {
+  return remoteOf(host) ? undefined : variantToLay(among(), soundId, seed, vary)
+}
+
+/** What an agent that sets Vary on a remote is told, as the toolbar tells the person in the place of Vary. */
+export const VARY_OFF_ON_REMOTE =
+  'Vary is off on a station in control mode: a stroke laid here takes its sound as it is listed, whatever these amounts are. They are kept in this browser, and vary the strokes laid once this station plays here again.'
+
+/**
+ * Whether what a tool just laid is heard without more being done: this
+ * station has an engine, or it is a remote and its main station sounds it.
+ */
+export function isHeard(host: AgentHost): boolean {
+  return host.engine() !== null || remoteOf(host) !== null
+}
+
+/** Why a remote does not paint with a sound, said to an agent: what the sound is, and what to paint with instead. */
+const NOT_PAINTED: Readonly<Record<RemoteRefusal, (name: string, main: string) => string>> = {
+  made: (name, main) =>
+    `"${name}" was made on this station and is kept in its browser, and the piece on the field is that of ${main}, which does not have it.`,
+  take: (name, main) =>
+    `"${name}" is a take recorded on this station and is kept in its browser, and the piece on the field is that of ${main}, which does not have it.`,
+  local: (name, main) =>
+    `"${name}" is a file of this station's local folder, and the piece on the field is that of ${main}, which cannot read it.`,
+  variant: (name, main) => `"${name}" is a variant no stroke of the piece plays: which variant a new stroke takes is for ${main} to say.`,
+  pack: (name, main) => `"${name}" is from a pack that ${main} has not said it can play.`,
+  library: (name, main) => `"${name}" is in the account's Library, which ${main} cannot play.`,
+  unknown: (name, main) => `"${name}" is not a sound this station knows ${main} can play.`,
+}
+
+/**
+ * Refuses a sound a remote may not paint with. Its strokes are played by the
+ * main station, so it paints what the piece has and what the main station
+ * can play, and nothing of this browser's own. Says nothing on a station
+ * that plays.
+ */
+function mayPaint(host: AgentHost, sound: SoundEntry): void {
+  const remote = remoteOf(host)
+  const asked = remote && host.station?.mayPaint(sound.id)
+  if (!remote || !asked || asked.ok) return
+  fail(
+    `${NOT_PAINTED[asked.why](sound.name, mainStationNamed(remote.main))} This station is in control mode and paints the sounds the main station can play: list_sounds lists them. set_station with mode "alone" plays here again, with this station's own sounds. Nothing was changed.`,
+  )
 }
 
 // The vibe ------------------------------------------------------------------------
@@ -121,6 +250,18 @@ export function stillThere(host: AgentHost, sound: SoundEntry, left: string): vo
     Boolean(factorySample(sound.id)) ||
     host.arrangement.snapshot.sounds.some((known) => known.sampleId === sound.id)
   if (!there) fail(`"${sound.name}" was deleted or closed while it was read, so ${left}.`)
+}
+
+/** A sound to put into the piece, as a stroke, in the hand or as a cue: found as `findSound` finds it, and on a remote refused when the main station cannot play it. */
+export function paintSound(host: AgentHost, soundId: number): SoundEntry {
+  const sound = findSound(host, soundId)
+  mayPaint(host, sound)
+  return sound
+}
+
+/** Whether a sound is one this station paints with: every sound on a station that plays, and on a remote the ones its main station can play. */
+export function isOffered(host: AgentHost, soundId: number): boolean {
+  return !remoteOf(host) || (host.station?.mayPaint(soundId).ok ?? true)
 }
 
 /**

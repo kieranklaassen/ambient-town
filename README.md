@@ -222,6 +222,12 @@ npm run desktop:package   # the app to hand on, with the page and the host insid
 
 A browser tab cannot load a plug-in, so hosting lives in a desktop build: an Electron window on the standalone page, with live-mix's plug-in host (a JUCE program) running beside it. There the Mix in the bottom bar has a **Plug-ins** row that opens the list of what the host found (in a chain it is the last entry of the channel list), scanned plug-ins are in the Add effect picker and the instrument picker, each with a chip that shows them alone, each has an **Edit** button for its own window, and Export renders through them. A plug-in on the instrument, a sound or the master is saved with the arrangement, with its parameters and its own internal state (the sample it loaded, the program it is on); opened where the plug-in is missing, the arrangement keeps its place and settings, passes the sound through, and as an instrument plays nothing. [desktop/README.md](desktop/README.md) has the steps, the limits and what has and has not been checked on a Mac.
 
+### Stations: a phone or a tablet as a remote
+
+Open the app signed in on a computer and then on a phone, a tablet or another computer: the first one open is the **main station** and plays, and each one that joins is offered **Control mode**. A station in control mode plays no sound, shows the main station's piece, and everything pressed on it (Play, the hand, a stroke, a key, a scene, Undo) is done on the main station, where it is heard. Any number can join, each with its own view: focus mode on a phone, the whole app on a tablet. **Play here** gives a remote its own piece and its sound back. The station cell in the top bar, and in focus mode the mark on the field's corner, lists the stations and has the switch; Find has **Control mode** and **Play here**, and an agent has `get_stations` and `set_station`.
+
+The pages talk through the Rails server over a WebSocket (`/cable`), which only passes their messages on: nothing is stored, in the piece or on the server. The main station orders every change, so there is nothing to merge. The mixer, chains, recording, export, the session's cells and the making of sounds stay on the main station, and each says so on a remote. The static site has no account and no stations. How it works, the messages, where the code is and what was and was not checked: [`docs/stations.md`](docs/stations.md).
+
 ### Hosting
 
 Nothing is deployed yet; both ways are ready and each waits on its owner's switch.

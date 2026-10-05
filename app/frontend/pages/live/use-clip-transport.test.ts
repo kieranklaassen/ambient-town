@@ -7,7 +7,9 @@ import { Transport } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
+import { elapsedAt, type AudioPart, type TransportPart } from '@/station/status'
 import { useClipTransport } from './use-clip-transport'
+import { createValueStore } from './value-store'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
@@ -583,5 +585,154 @@ describe('useClipTransport', () => {
     act(() => hook.result.current.changeTransport('paused'))
     expect(link.halted).toHaveBeenCalledTimes(2)
     expect(hook.result.current.transport).toBe('paused')
+  })
+})
+
+// A remote makes no sound: its timeline is the main station's, read off that station's status.
+describe('useClipTransport on a remote', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+  })
+
+  const LIVE: AudioPart = { started: true, status: 'live', error: null }
+  const part = (said: Partial<TransportPart>): TransportPart => ({ state: 'stopped', elapsedSec: 0, pass: 0, rate: 1, loop: true, at: 0, ...said })
+
+  /** The main station's timeline as a remote has it: its transport part, its audio, and its clock, which a test moves. */
+  function mainTimeline(first: TransportPart | null) {
+    const transport = createValueStore<TransportPart | null>(first)
+    const audio = createValueStore<AudioPart | null>(LIVE)
+    const main = {
+      transport,
+      audio,
+      nowMs: first?.at ?? 0,
+      elapsedSec: () => {
+        const said = transport.get()
+        return said && elapsedAt(said, audio.get()?.status === 'live' ? main.nowMs : null)
+      },
+    }
+    return main
+  }
+
+  function remoteHook(first: TransportPart | null) {
+    const main = mainTimeline(first)
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(({ remote }: { remote: typeof main | null }) => useClipTransport({ engineRef, started: false, loopEnabled: true, remote }), {
+      initialProps: { remote: main as typeof main | null },
+    })
+    /** Both clocks move on by a frame. */
+    const frames = (count: number) => {
+      for (let i = 0; i < count; i += 1) {
+        main.nowMs += 16
+        act(() => vi.advanceTimersToNextFrame())
+      }
+    }
+    return { main, hook, frames }
+  }
+
+  it('shows the main station\'s timeline where it stands, and draws no frame while that stands still', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const asked = vi.spyOn(globalThis, 'requestAnimationFrame')
+    const { hook, main } = remoteHook(part({ state: 'paused', elapsedSec: LOOP_LENGTH_SEC + 12.5, pass: 1 }))
+    expect(hook.result.current.transport).toBe('paused')
+    expect(hook.result.current.transportRef.current).toBe('paused')
+    expect(hook.result.current.playhead.get()).toBe(12.5)
+    expect(hook.result.current.playhead.elapsed()).toBe(LOOP_LENGTH_SEC + 12.5)
+    expect(hook.result.current.pass).toBe(1)
+    // Stop on the main station: the part says so, and the playhead is where it put it.
+    act(() => main.transport.set(part({ state: 'stopped', elapsedSec: 4, at: 500 })))
+    expect(hook.result.current.transport).toBe('stopped')
+    expect(hook.result.current.playhead.get()).toBe(4)
+    expect(asked).not.toHaveBeenCalled()
+  })
+
+  it('runs the playhead on from where the part put it, by the main station\'s clock, round the loop with the pass counted on', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const { hook, frames } = remoteHook(part({ state: 'playing', elapsedSec: LOOP_LENGTH_SEC - 1, at: 1000 }))
+    expect(hook.result.current.transport).toBe('playing')
+    frames(31)
+    // Half a second on, by the main station's clock.
+    expect(hook.result.current.playhead.get()).toBeCloseTo(LOOP_LENGTH_SEC - 1 + 0.496, 3)
+    expect(hook.result.current.pass).toBe(0)
+    frames(94)
+    // Two seconds on: the loop came round a second ago, and that is the second pass.
+    expect(hook.result.current.playhead.get()).toBeCloseTo(1, 3)
+    expect(hook.result.current.playhead.passStart()).toBeCloseTo(LOOP_LENGTH_SEC, 3)
+    expect(hook.result.current.pass).toBe(1)
+  })
+
+  it('stands still while the main station\'s audio waits, whatever its transport says', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const { hook, main, frames } = remoteHook(part({ state: 'playing', elapsedSec: 3, at: 0 }))
+    act(() => main.audio.set({ started: true, status: 'held', error: null }))
+    frames(60)
+    expect(hook.result.current.playhead.get()).toBe(3)
+    // The click came: it runs on from where the main station then says it is.
+    act(() => {
+      main.audio.set(LIVE)
+      main.transport.set(part({ state: 'playing', elapsedSec: 3, at: main.nowMs }))
+    })
+    frames(50)
+    expect(hook.result.current.playhead.get()).toBeCloseTo(3.8, 3)
+  })
+
+  it('keeps its own clock stopped: Play, a click and the pass pressed here move nothing', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const { hook, frames } = remoteHook(part({ state: 'stopped', elapsedSec: 0 }))
+    act(() => hook.result.current.changeTransport('playing'))
+    act(() => hook.result.current.locate(9))
+    act(() => hook.result.current.setPass(4))
+    act(() => hook.result.current.playFromStart())
+    frames(30)
+    expect(hook.result.current.transport).toBe('stopped')
+    expect(hook.result.current.playhead.get()).toBe(0)
+    expect(hook.result.current.pass).toBe(0)
+    expect(hook.result.current.startSec).toBe(0)
+  })
+
+  it('moves the playhead with the beats when the tempo changes, until the main station says where it is', () => {
+    const { hook, main } = remoteHook(part({ state: 'paused', elapsedSec: 10 }))
+    // Twice the tempo arrived as an edit of the piece: every second of the timeline is half as long.
+    act(() => {
+      setFieldTempo(DEFAULT_BPM * 2)
+      hook.result.current.retimeSaid(0.5)
+    })
+    expect(hook.result.current.playhead.get()).toBe(5)
+    // The main station's own word, in seconds at the new tempo, is taken as it is.
+    act(() => main.transport.set(part({ state: 'paused', elapsedSec: 5, at: 20 })))
+    expect(hook.result.current.playhead.get()).toBe(5)
+  })
+
+  it('reads what the main station said as it is when another piece takes the field at another tempo', () => {
+    const { hook } = remoteHook(part({ state: 'paused', elapsedSec: 10 }))
+    // The main station's piece came in place of this station's own, which was half as fast:
+    // the part was said of the piece that is there now.
+    act(() => {
+      setFieldTempo(DEFAULT_BPM * 2)
+      hook.result.current.retime(0.5)
+    })
+    expect(hook.result.current.playhead.get()).toBe(10)
+  })
+
+  it('shows its own timeline again, stopped, when the station plays again', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const { hook, frames } = remoteHook(part({ state: 'playing', elapsedSec: 7, pass: 2, at: 0 }))
+    frames(10)
+    hook.rerender({ remote: null })
+    expect(hook.result.current.transport).toBe('stopped')
+    expect(hook.result.current.playhead.get()).toBe(0)
+    expect(hook.result.current.pass).toBe(0)
+    // And it is this page's own to play.
+    act(() => hook.result.current.changeTransport('playing'))
+    expect(hook.result.current.transport).toBe('playing')
+  })
+
+  it('shows nothing of the main station before its first part has come', () => {
+    const { hook, main } = remoteHook(null)
+    expect(hook.result.current.transport).toBe('stopped')
+    act(() => main.transport.set(part({ state: 'paused', elapsedSec: 2 })))
+    expect(hook.result.current.transport).toBe('paused')
+    expect(hook.result.current.playhead.get()).toBe(2)
   })
 })

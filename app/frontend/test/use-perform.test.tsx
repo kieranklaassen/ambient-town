@@ -24,10 +24,11 @@ import { createAudioTestHost } from '@/agent/testing-engine'
 import type { LiveEngine } from '@/audio/live-engine'
 import { Arrangement } from '@/pages/live/arrangement'
 import { performDialMacro } from '@/pages/live/map-targets'
-import { DialMacro, KEYS_TRACK, PERFORM_DIALS, soundTrack, standardDials } from '@/pages/live/perform'
+import { DialMacro, KEYS_TRACK, PERFORM_DIALS, soundTrack, standardDials, type MainPerformance, type RigMain } from '@/pages/live/perform'
 import { KEYS_SOUND } from '@/pages/live/perform-view'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 import { usePerform } from '@/pages/live/use-perform'
+import { createValueStore } from '@/pages/live/value-store'
 
 const engines: LiveEngine[] = []
 
@@ -369,5 +370,68 @@ describe('usePerform and the control surfaces', () => {
     rig.dial('energy', 0)
     expect(told).not.toHaveBeenCalled()
     expect(heard).not.toHaveBeenCalled()
+  })
+})
+
+// On a remote the performance is the main station's (`RigMain` in `perform.ts`).
+describe('usePerform on a remote', () => {
+  const STANDS: MainPerformance = {
+    scene: 'night',
+    queued: null,
+    rides: { [BED]: 0.5, [BELL]: 1 },
+    queuedRides: {},
+    dials: { ...REST, energy: 0.4 },
+    following: false,
+    performing: true,
+    live: true,
+    clock: { queuedInBeats: null, followInBeats: null },
+  }
+
+  function remote(arrangement: Arrangement) {
+    const sent: { tool: string; args: Record<string, unknown> }[] = []
+    const main: RigMain = {
+      part: createValueStore<MainPerformance | null>(STANDS),
+      send: (tool, args) => {
+        sent.push({ tool, args })
+        return true
+      },
+    }
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(
+      ({ main }: { main: RigMain | null }) =>
+        usePerform({ arrangement, engineRef, started: false, sounds: arrangement.snapshot.sounds, colours: COLOURS, kindOf, surfaces: NO_SURFACES, main }),
+      { initialProps: { main: main as RigMain | null } },
+    )
+    return { hook, sent, main }
+  }
+
+  it('shows the main station\'s performance from the rig it always had, and its own again when the station plays', () => {
+    const arrangement = piece()
+    const { hook } = remote(arrangement)
+    const { rig } = hook.result.current
+    expect(rig.snapshot).toMatchObject({ scene: 'night', performing: true })
+    expect(hook.result.current.performing).toBe(true)
+    // Half of the bed is heard, so nothing is silent.
+    expect(hook.result.current.silent).toBe('')
+    hook.rerender({ main: null })
+    expect(hook.result.current.rig).toBe(rig)
+    expect(rig.snapshot).toMatchObject({ scene: null, performing: false })
+    expect(hook.result.current.performing).toBe(false)
+  })
+
+  it('has Capture kept on the main station, under the name and id it will give it, and writes nothing here', () => {
+    const arrangement = piece()
+    const { hook, sent } = remote(arrangement)
+    const before = arrangement.snapshot.perform
+    let captured: PerformScene | null = null
+    act(() => {
+      captured = hook.result.current.capture()
+    })
+    expect(sent).toEqual([{ tool: 'capture_scene', args: {} }])
+    // What the deck picks to edit: the scene as the main station will name it, with what sounds there.
+    expect(captured).toMatchObject({ id: 'scene-3', name: 'Scene 3', rides: { [BED]: 0.5, [BELL]: 1 }, dials: { energy: 0.4 } })
+    // The piece is the main station's to write: the scene is in it when its edit arrives.
+    expect(arrangement.snapshot.perform).toBe(before)
+    expect(arrangement.undoSteps).toHaveLength(2)
   })
 })

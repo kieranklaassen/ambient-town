@@ -16,7 +16,6 @@ import {
 } from '@/pages/live/paint-depth'
 import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, passesLeft } from '@/pages/live/stroke-age'
-import { variantToLay } from '@/pages/live/stroke-variants'
 import {
   MIN_CLIP_SEC,
   clipEndSec,
@@ -61,7 +60,19 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, describeVibe, findSound, samePiece, stillThere, withinLoop } from './shared'
+import {
+  NOTHING_SOUNDS,
+  SOUND_ID,
+  VARY_OFF_ON_REMOTE,
+  describeVibe,
+  isHeard,
+  paintSound,
+  remoteOf,
+  samePiece,
+  stillThere,
+  variantToLayHere,
+  withinLoop,
+} from './shared'
 
 const STROKE_ID = string('A stroke id from list_strokes or add_strokes.')
 
@@ -358,7 +369,7 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'add_strokes',
     title: 'Paint strokes',
-    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of bars (sixteen unless set_length changed it), loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke. A stroke of a factory sound plays a variant of it, as far from the sound in each kind as Vary says (set_brush, vary; all at 0 lays the sound itself): the result names the variant by its seed and amounts and says what it plays (plays: chordSteps along the scale, speed against the sound's, rests), and it stays with the stroke.`,
+    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of bars (sixteen unless set_length changed it), loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke. A stroke of a factory sound plays a variant of it, as far from the sound in each kind as Vary says (set_brush, vary; all at 0 lays the sound itself): the result names the variant by its seed and amounts and says what it plays (plays: chordSteps along the scale, speed against the sound's, rests), and it stays with the stroke. On a station in control mode Vary is off, and a stroke takes the sound as it is listed.`,
     area: 'strokes',
     input: object(
       {
@@ -385,7 +396,7 @@ export const strokeTools: AgentTool[] = [
       const { vary } = host.state()
       const { seed } = host.arrangement.snapshot
       for (const fields of args.strokes) {
-        const sound = findSound(host, fields.soundId)
+        const sound = paintSound(host, fields.soundId)
         const base = createSampleRegion({
           sampleId: sound.id,
           name: sound.name,
@@ -395,8 +406,8 @@ export const strokeTools: AgentTool[] = [
           rows: fields.rows,
         })
         const stroke = withFields(base, { ...fields, row: undefined }, snap)
-        // Each stroke plays a variant of its sound, as one laid by hand does (stroke-variants.ts).
-        const variant = variantToLay([...laidAndOffered(host), ...rowless], sound.id, seed, vary)
+        // Each stroke plays a variant of its sound, as one laid by hand does (stroke-variants.ts). On a remote it takes the sound as it is listed.
+        const variant = variantToLayHere(host, () => [...laidAndOffered(host), ...rowless], sound.id, seed, vary)
         sounds.set(sound.id, sound)
         rowless.push(variant === undefined ? stroke : { ...stroke, variant })
       }
@@ -433,7 +444,7 @@ export const strokeTools: AgentTool[] = [
       return {
         painted: painted.map((stroke) => describe(held.get(stroke.id) ?? stroke)),
         total: host.arrangement.strokes.length,
-        ...(host.engine() ? {} : { note: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
+        ...(isHeard(host) ? {} : { note: NOTHING_SOUNDS }),
       }
     },
   },
@@ -685,7 +696,7 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'set_brush',
     title: 'Pick the brush',
-    description: `Makes a sound the brush, as a click on its row in the browser does: the person's next stroke paints it, the paint tool is picked, and a sample instrument (granular synth, sampler) plays it. rows sets the brush size, 1 to ${MAX_STROKE_ROWS}. vary sets how far each new stroke of a factory sound is from the sound as listed (the toolbar's Vary), kind by kind in per cent: chords (how often it is played on another chord of the piece's key, a third away first, and notes an octave away), speed (a phrase up to twice or half as fast; one that comes round at double or half time), pattern (rests spread evenly through a phrase, neighbours changing places, a chord without one upper note) and touch (each note a little harder or softer, early or late, a few cents off). Kinds left out stay as they are. Every such stroke, the person's or add_strokes', plays the sound once more that much differently and keeps it, so the piece plays back the same; with all four at 0 a stroke is the sound itself. Strokes already there do not change.`,
+    description: `Makes a sound the brush, as a click on its row in the browser does: the person's next stroke paints it, the paint tool is picked, and a sample instrument (granular synth, sampler) plays it. rows sets the brush size, 1 to ${MAX_STROKE_ROWS}. vary sets how far each new stroke of a factory sound is from the sound as listed (the toolbar's Vary), kind by kind in per cent: chords (how often it is played on another chord of the piece's key, a third away first, and notes an octave away), speed (a phrase up to twice or half as fast; one that comes round at double or half time), pattern (rests spread evenly through a phrase, neighbours changing places, a chord without one upper note) and touch (each note a little harder or softer, early or late, a few cents off). Kinds left out stay as they are. Every such stroke, the person's or add_strokes', plays the sound once more that much differently and keeps it, so the piece plays back the same; with all four at 0 a stroke is the sound itself. Strokes already there do not change. On a station in control mode Vary is off: a stroke laid there takes the sound as it is listed, and the answer says so.`,
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,
@@ -700,7 +711,7 @@ export const strokeTools: AgentTool[] = [
       if (args.soundId === undefined && args.rows === undefined && (args.vary === undefined || Object.keys(args.vary).length === 0)) {
         fail('Give a soundId, rows, vary, or any of them together.')
       }
-      if (args.soundId !== undefined) host.pickBrush(findSound(host, args.soundId))
+      if (args.soundId !== undefined) host.pickBrush(paintSound(host, args.soundId))
       if (args.rows !== undefined) host.setBrushRows(args.rows)
       if (args.vary !== undefined) host.setVary(args.vary)
       await host.settle()
@@ -710,6 +721,8 @@ export const strokeTools: AgentTool[] = [
         brushRows: state.brushRows,
         vary: state.vary,
         tool: state.tool,
+        // What the toolbar says to the person in the place of Vary.
+        ...(args.vary !== undefined && remoteOf(host) ? { note: VARY_OFF_ON_REMOTE } : {}),
       }
     },
   },

@@ -9,7 +9,7 @@ import {
   INVITE,
   MAKER,
   MARKS,
-  MARK_ORDER,
+  MARKS_IN_USE,
   NEXT,
   SECTIONS,
   SMALL_PRINT,
@@ -120,7 +120,7 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
             <div className="early-marks">
               <h3 className="label">The marks</h3>
               <dl>
-                {MARK_ORDER.map((mark) => (
+                {MARKS_IN_USE.map((mark) => (
                   <div key={mark}>
                     <dt>
                       <span className={`mark mark-${mark}`}>{MARKS[mark].label}</span>

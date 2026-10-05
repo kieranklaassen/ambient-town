@@ -46,10 +46,12 @@ import {
   standardDials,
   storableSet,
   trackSound,
+  type MainPerformance,
   type PerformedPiece,
   type RigEngine,
 } from './perform'
 import { createSampleRegion } from './timeline-model'
+import { createValueStore } from './value-store'
 
 const START = 100
 const BAR = 2
@@ -1488,5 +1490,122 @@ describe('DialMacro', () => {
       ['space', 0.75],
       ['tone', 0.25],
     ])
+  })
+})
+
+// On a remote the performance is the main station's: the rig shows what that station says of it and sends its moves there.
+describe('the rig of a remote', () => {
+  const STANDS: MainPerformance = {
+    scene: null,
+    queued: null,
+    rides: {},
+    queuedRides: {},
+    dials: { ...REST },
+    following: false,
+    performing: false,
+    live: true,
+    clock: { queuedInBeats: null, followInBeats: null },
+  }
+
+  /** A rig with a main station: what that station says of its performance, and every move the rig sent it. */
+  function remoteRig() {
+    const rig = rigOf()
+    const part = createValueStore<MainPerformance | null>(null)
+    const sent: { tool: string; args: Record<string, unknown>; latest?: string }[] = []
+    const main = {
+      part,
+      taken: true,
+      send: (tool: string, args: Record<string, unknown>, latest?: string) => {
+        if (main.taken) sent.push(latest === undefined ? { tool, args } : { tool, args, latest })
+        return main.taken
+      },
+    }
+    rig.setMain(main)
+    return { rig, part, sent, main }
+  }
+
+  it('shows the scene as waiting and then in play, with the beats until it lands, as the main station says them', () => {
+    const { rig, part } = remoteRig()
+    const told = vi.fn()
+    rig.subscribe(told)
+    // Before the main station has said anything: the piece as composed.
+    expect(rig.snapshot).toMatchObject({ scene: null, queued: null, performing: false, live: false, dials: REST })
+
+    part.set({ ...STANDS, queued: 'night', clock: { queuedInBeats: 3, followInBeats: null } })
+    expect(rig.snapshot).toMatchObject({ scene: null, queued: 'night', live: true })
+    expect(rig.snapshot.set.scenes.map((each) => each.id)).toEqual(['dawn', 'night'])
+    expect(rig.clock.get()).toEqual({ queuedInBeats: 3, followInBeats: null })
+    expect(told).toHaveBeenCalledTimes(1)
+
+    part.set({ ...STANDS, scene: 'night', rides: { [BED]: 0.5, [BELL]: 1 }, performing: true })
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null, performing: true, rides: { [BED]: 0.5, [BELL]: 1 } })
+    expect(rig.clock.get()).toEqual({ queuedInBeats: null, followInBeats: null })
+    expect(rig.rideOf(BED)).toBe(0.5)
+  })
+
+  it('sends each move as the call of its tool and changes nothing itself', () => {
+    const { rig, part, sent } = remoteRig()
+    part.set(STANDS)
+    const before = rig.snapshot
+
+    expect(rig.go('night')).toBe(true)
+    expect(rig.go('night', { quantize: 'none', morphBars: 0 })).toBe(true)
+    rig.cancel()
+    rig.ride(BELL, 0)
+    rig.ride(KEYS_TRACK, 1.5, { quantize: 'none' })
+    expect(rig.toggle(BED)).toBe(0)
+    expect(rig.dial(ENERGY_DIAL, 0.25)).toBe(true)
+    expect(rig.cue('hit')).toBeNull()
+    expect(rig.fire(8)).toBeNull()
+    rig.reset()
+
+    expect(sent).toEqual([
+      { tool: 'go_to_scene', args: { scene: 'night' } },
+      { tool: 'go_to_scene', args: { scene: 'night', now: true, morphBars: 0 } },
+      { tool: 'go_to_scene', args: { cancel: true } },
+      { tool: 'set_sound_in', args: { soundId: 8, level: 0 } },
+      { tool: 'set_sound_in', args: { keys: true, level: 150, now: true } },
+      { tool: 'set_sound_in', args: { soundId: 7, level: 0 } },
+      // A dial is turned many times a second: only the last place it was put has to arrive.
+      { tool: 'set_dial', args: { dial: ENERGY_DIAL, value: 25 }, latest: `dial ${ENERGY_DIAL}` },
+      { tool: 'play_cue', args: { cue: 'hit' } },
+      { tool: 'play_cue', args: { soundId: 8 } },
+      { tool: 'reset_performance', args: {} },
+    ])
+    // Nothing here moved: what shows is still what the main station said.
+    expect(rig.snapshot).toBe(before)
+    // A scene the set does not have is not asked for.
+    expect(rig.go('noon')).toBe(false)
+    expect(sent).toHaveLength(10)
+  })
+
+  it('captures what sounds on the main station, as that station says it', () => {
+    const { rig, part, sent } = remoteRig()
+    part.set({ ...STANDS, rides: { [BELL]: 0 }, dials: { ...REST, energy: 0.4 }, performing: true })
+    expect(rig.capture({ id: 'dusk', name: 'Dusk' })).toEqual({
+      id: 'dusk',
+      name: 'Dusk',
+      rides: { [BED]: 1, [BELL]: 0, [WIND]: 1 },
+      dials: { ...REST, energy: 0.4 },
+    })
+    expect(sent).toEqual([])
+  })
+
+  it('acts on its own where a move is not the main station\'s to make, and when it has none any more', () => {
+    const { rig, part, sent, main } = remoteRig()
+    part.set({ ...STANDS, scene: 'night', performing: true })
+    // The page changes its own field: what it stops, it stops here.
+    main.taken = false
+    rig.reset(0)
+    expect(sent).toEqual([])
+    expect(rig.snapshot.scene).toBe('night')
+
+    // The station plays again: the rig is its own, as composed.
+    rig.setMain(null)
+    expect(rig.snapshot).toMatchObject({ scene: null, performing: false, live: false })
+    expect(rig.go('dawn')).toBe(true)
+    expect(rig.snapshot.scene).toBe('dawn')
+    part.set({ ...STANDS, scene: 'night' })
+    expect(rig.snapshot.scene).toBe('dawn')
   })
 })

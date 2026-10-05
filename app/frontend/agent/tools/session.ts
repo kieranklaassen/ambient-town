@@ -23,6 +23,7 @@ import { describeMarkers } from './markers'
 import { describePerformBriefly } from './perform'
 import type { KeySource, ModelFrom } from '../desktop'
 import type { AgentHost } from '../host'
+import { mainStationNamed } from '../station-routes'
 import {
   NO_ARGUMENTS,
   boolean,
@@ -45,8 +46,11 @@ import {
   findPatch,
   findSound,
   listDevices,
+  remoteOf,
+  requireAccount,
 } from './shared'
 import { describeSoundcloudBriefly, soundcloudHint } from './soundcloud'
+import { describeStation, onRemote, stationHints } from './stations'
 import { realignOf } from './transport'
 
 const MEGABYTE = 1024 * 1024
@@ -203,17 +207,6 @@ export function describeAgentModel(host: AgentHost) {
   return { desktop: true, model: key.model, modelFrom: key.modelFrom, from: MODEL_FROM[key.modelFrom], models: key.models }
 }
 
-const NO_SERVER =
-  'There is no account to save to here: the static build has none, and the desktop app has one only once its server has answered. The session is kept in this browser by itself, save_session_file writes it to a file, and new_session still works.'
-const SIGNED_OUT =
-  'Nobody is signed in, so there is no account to save to. Signing in is the person\'s: ask them to use Sign in at the top right, or under File in the desktop app. The session is kept in this browser meanwhile.'
-
-/** Stops a tool that needs the account where there is none, saying what there is instead. */
-function requireAccount(host: AgentHost): void {
-  if (!host.state().session.available) fail(NO_SERVER)
-  if (host.state().session.account === null) fail(SIGNED_OUT)
-}
-
 /** What the server or the page said went wrong, as a refusal the caller can act on. */
 async function asked<T>(doing: Promise<T> | (() => T)): Promise<T> {
   try {
@@ -281,9 +274,14 @@ export function describeState(host: AgentHost) {
   const instrument = describeDevice(host)(state.instrumentId)
   const made = host.made.snapshot
   const hints: string[] = []
-  if (!state.audio.started) hints.push(AUDIO_OFF)
-  if (state.audio.status === 'held') hints.push(AUDIO_HELD)
-  if (state.audio.error) hints.push(`Audio: ${state.audio.error}`)
+  const remote = remoteOf(host)
+  // On a remote the sound is the main station's: its hints say how that stands, and nothing here is to be started.
+  if (!remote) {
+    if (!state.audio.started) hints.push(AUDIO_OFF)
+    if (state.audio.status === 'held') hints.push(AUDIO_HELD)
+    if (state.audio.error) hints.push(`Audio: ${state.audio.error}`)
+  }
+  hints.push(...stationHints(host, remote))
   if (state.unplayable) hints.push(state.unplayable)
   if (!host.server) {
     hints.push(
@@ -318,8 +316,10 @@ export function describeState(host: AgentHost) {
   }
   const uploading = soundcloudHint(host)
   if (uploading) hints.push(uploading)
-  return {
+  const whole = {
     audio: state.audio.status,
+    // This page among the account's stations; left out where it has none.
+    ...(state.station ? { station: describeStation(state.station) } : {}),
     transport: {
       state: state.transport,
       positionSec: round(state.playheadSec, 2),
@@ -496,6 +496,7 @@ export function describeState(host: AgentHost) {
     server: host.server,
     hints,
   }
+  return remote ? onRemote(whole, host, remote) : whole
 }
 
 const PICK_KEY_FORMS =
@@ -542,7 +543,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -556,7 +557,16 @@ export const sessionTools: AgentTool[] = [
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
-    run: () => ({ guide: agentGuide() }),
+    run: (_args, host) => ({
+      guide: agentGuide(),
+      // The guide is written for a station that plays.
+      ...(remoteOf(host)
+        ? {
+            station:
+              'This station is in control mode: it is silent and shows the piece of the main station. Where the guide says audio starts with the page, that is the main station\'s audio here, and nothing is to be started on this station. get_state says what is run on the main station, what is done here and what is refused.',
+          }
+        : {}),
+    }),
   },
   {
     name: 'start_audio',
@@ -565,7 +575,7 @@ export const sessionTools: AgentTool[] = [
       'Audio starts by itself when the page opens; this waits until the engine is there, and tries again if it failed (the "Retry" button). The answer says whether sound is live or held: a browser keeps a page silent until the person has clicked or pressed a key on it, and only they can do that. Everything else works while it is held.',
     area: 'session',
     input: NO_ARGUMENTS,
-    run: async (_args, host) => {
+    run: async (_args, host, context) => {
       if (host.state().audio.status === 'failed') await host.startAudio()
       const deadline = Date.now() + START_AUDIO_TIMEOUT_MS
       while (!host.engine() && host.state().audio.status !== 'failed' && Date.now() < deadline) {
@@ -576,10 +586,16 @@ export const sessionTools: AgentTool[] = [
       const engine = host.engine()
       if (audio.status === 'failed') fail(`Audio did not start: ${audio.error ?? 'no reason was given'}`)
       if (!engine) fail('The audio engine is still starting. Try again in a moment.')
+      // Asked from a station in control mode: the audio there is to start is this one's, and that station has none.
+      const elsewhere =
+        context.caller === 'station'
+          ? `This is the audio of ${mainStationNamed(host.state().station?.name ?? null)}. The station that asked is in control mode: it is silent, with no audio of its own to start, and what is done on it is heard there.`
+          : null
+      const notes = [...(elsewhere ? [elsewhere] : []), ...(audio.status === 'held' ? [AUDIO_HELD] : [])]
       return {
         audio: audio.status,
         sampleRate: engine.context.sampleRate,
-        ...(audio.status === 'held' ? { note: AUDIO_HELD } : {}),
+        ...(notes.length > 0 ? { note: notes.join(' ') } : {}),
       }
     },
   },
