@@ -523,6 +523,9 @@ export class WatchedFolder {
     let renamed = false
     for (const file of still) {
       const title = await this.#title(file)
+      // Reading the titles is the slow part of a look: a folder picked, or this one let go, while it
+      // went on is not written over with this folder's files, nor its names kept under the other's path.
+      if (folder !== this.folder) return
       const slash = file.relative.lastIndexOf('/')
       const under = file.relative.slice(0, slash + 1)
       const fileName = file.relative.slice(slash + 1)

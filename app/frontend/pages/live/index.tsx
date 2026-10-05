@@ -124,7 +124,7 @@ import { lanePlayheads } from './lane-playheads'
 import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
-import { revokeLocalSampleUrls } from './local-folder'
+import { nextLocalSampleId, revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, followOtherTabs, madeSampleItem } from './made-library'
 import MapOverlay from './map-overlay'
 import MapPanel from './map-panel'
@@ -2194,8 +2194,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /** The files of the folder opened by hand changed: opened, opened again, or cleared. */
   function changeLocalSamples(next: SampleItem[], folderName: string | null) {
     // The Local list holds the watched folder's files too, and those are not this folder's to change.
-    const watched = new Set(watchedSounds.map((sample) => sample.id))
-    const opened = next.filter((sample) => !watched.has(sample.id))
+    // Their ids are read as they stand, not as they stood when the folder panel opened: a recording
+    // listed while it was open holds an id these files were numbered against, and such a file is
+    // numbered afresh rather than left on an id the watched file would then be moved off.
+    const watched = new Set(watchedIdsRef.current.values())
+    let fresh = nextLocalSampleId([...next, ...knownLocalSounds, ...[...watched].map((id) => ({ id }))])
+    const opened = next.map((sample) => {
+      if (!watched.has(sample.id)) return sample
+      const renumbered = { ...sample, id: fresh }
+      fresh -= 1
+      return renumbered
+    })
     const nextIds = new Set(opened.map((sample) => sample.id))
     letLocalSoundsGo(new Set(openedSamples.filter((sample) => !nextIds.has(sample.id)).map((sample) => sample.id)))
     // A file picked again may have changed; let it be fetched afresh, and say afresh whether it reads.
