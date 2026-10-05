@@ -424,7 +424,7 @@ describe('the page keys in a list drawn a part at a time', () => {
     }
   })
 
-  it('Page Down stops on the last row that is drawn where a page would pass it', () => {
+  it('Page Down within a page of the foot of what is drawn has the next lot drawn, so the next page goes on', () => {
     const { props, restore } = painting()
     try {
       const list = screen.getByTestId('sample-keys')
@@ -433,12 +433,56 @@ describe('the page keys in a list drawn a part at a time', () => {
       fireEvent.keyDown(list, { key: 'ArrowUp' })
       expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[ROWS_AT_A_TIME - 1])
       fireEvent.keyDown(list, { key: 'PageUp' })
+      fireEvent.keyDown(list, { key: 'PageUp' })
       for (let step = 0; step < 3; step++) fireEvent.keyDown(list, { key: 'ArrowDown' })
-      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[ROWS_AT_A_TIME - 8])
-      // Seven rows are left of a page of ten. The rest row is then next to the brush, in the view, and draws the next lot.
-      fireEvent.keyDown(list, { key: 'PageDown' })
-      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[ROWS_AT_A_TIME - 1])
+      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[ROWS_AT_A_TIME - 18])
+      // Going up, and down again more than a page from the foot, asks for nothing more.
       expect(rows()).toHaveLength(ROWS_AT_A_TIME)
+      // A page on is still among the rows that are drawn, but within a page of their foot: the key itself
+      // has the next lot drawn, and waits on no word from the view.
+      fireEvent.keyDown(list, { key: 'PageDown' })
+      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[ROWS_AT_A_TIME - 8])
+      expect(rows()).toHaveLength(ROWS_AT_A_TIME * 2)
+      // So the next page goes on past where the first lot ended.
+      fireEvent.keyDown(list, { key: 'PageDown' })
+      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[ROWS_AT_A_TIME + 2])
+    } finally {
+      restore()
+    }
+  })
+
+  it('Page Down from the foot of a short kind stays on its last row', () => {
+    const { props, restore } = painting({ factorySamples: [...BANK, ...OF_ATTIC], soundPacks: [ATTIC] })
+    try {
+      const list = screen.getByTestId('sample-keys')
+      fireEvent.keyDown(list, { key: 'End' })
+      const last = props.onPickBrush.mock.lastCall?.[0]
+      const calls = props.onPickBrush.mock.calls.length
+      // All of it is drawn and nothing waits: a page further picks nothing again and draws nothing.
+      fireEvent.keyDown(list, { key: 'PageDown' })
+      fireEvent.keyDown(list, { key: 'ArrowDown' })
+      expect(props.onPickBrush.mock.calls).toHaveLength(calls)
+      expect(props.onPickBrush.mock.lastCall?.[0]).toBe(last)
+      expect(rows()).toHaveLength(BANK.length + OF_ATTIC.length)
+    } finally {
+      restore()
+    }
+  })
+
+  it('Down walks on past the last row that is drawn, with no word from the view that its end is near', () => {
+    const { props, restore } = painting()
+    try {
+      const list = screen.getByTestId('sample-keys')
+      const drones = EVERY.filter((sample) => sample.kind === 'drone')
+      expect(rows()).toHaveLength(ROWS_AT_A_TIME)
+      // The first press lands on the first row; nothing here ever says the end of what is drawn is in view.
+      for (let step = 0; step < ROWS_AT_A_TIME + 5; step++) fireEvent.keyDown(list, { key: 'ArrowDown' })
+      expect(props.onPickBrush).toHaveBeenLastCalledWith(drones[ROWS_AT_A_TIME + 4])
+      expect(props.onPickBrush).toHaveBeenCalledTimes(ROWS_AT_A_TIME + 5)
+      // Up asks for nothing more: what is drawn is what was needed.
+      const drawn = rows().length
+      fireEvent.keyDown(list, { key: 'ArrowUp' })
+      expect(rows()).toHaveLength(drawn)
     } finally {
       restore()
     }

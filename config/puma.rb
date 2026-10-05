@@ -37,6 +37,11 @@ plugin :tmp_restart
 # Run the Solid Queue supervisor inside of Puma for single-server deployments.
 plugin :solid_queue if ENV["SOLID_QUEUE_IN_PUMA"]
 
+# Run the Node process that renders the landing page on the server (config/initializers/
+# inertia_rails.rb). It starts once Puma is up, is started again if it stops, and does
+# nothing where Vite's dev server renders instead or no bundle has been built.
+plugin :inertia_ssr
+
 # Specify the PID file. Defaults to tmp/pids/server.pid in development.
 # In other environments, only set the PID file if requested.
 pidfile ENV["PIDFILE"] if ENV["PIDFILE"]

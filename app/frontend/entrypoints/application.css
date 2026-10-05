@@ -4214,6 +4214,21 @@
   flex: 1 1 26px;
 }
 
+/*
+  The ten ask for 300 px, and in a narrower row each gives its share. On a
+  phone 320 wide the row is 256 px, and Leave was left 25.7 px for a word of
+  26.2: it lay over the edge of its cell on both sides. Under 280 px a cell
+  with a word is no narrower than its word and the two pixels each side of
+  it, and the glyphs, which have room to spare, give what that takes. Under
+  240 px (that phone at Size 150%) the glyphs have none to spare, a cell
+  under a finger would be 20 px of glass, and the row is left as it was.
+*/
+@container hand (240px <= width < 280px) {
+  .al-hand[data-compact] .al-hand__act {
+    min-inline-size: max-content;
+  }
+}
+
 /* On a narrow screen Play and Any give way to the slots, and a slot has room for an icon and three short lines of its name. */
 .al-hand[data-compact] .al-hand__square {
   flex-basis: 30px;

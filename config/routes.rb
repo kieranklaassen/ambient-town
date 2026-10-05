@@ -1,5 +1,8 @@
 Rails.application.routes.draw do
   resource :early_access, only: %i[ new create ], path: "early-access"
+  # The landing page, and the list of those who asked on it to be let in.
+  resource :welcome, only: :show
+  resources :invite_requests, only: %i[ index create ], path: "invites"
   resource :session
   resource :device, only: %i[ show create destroy ]
   resources :samples, only: %i[ create destroy ]
@@ -34,6 +37,11 @@ Rails.application.routes.draw do
   constraints(host: "127.0.0.1") do
     get "(*path)", to: redirect { |params, req| "#{req.protocol}localhost:#{req.port}/#{params[:path]}" }
   end
+  # The front door. A browser that early access has not let in is shown the landing page
+  # there; one that has gets the instrument, and finds the landing page at /welcome. A site
+  # that is the owner's alone has no landing page in front of it.
+  get "/", to: "welcomes#show", as: nil,
+    constraints: ->(request) { EarlyAccess.stranger?(request) && !Rails.configuration.x.owner_only }
   root "live#index"
 
   # Reveal health status on /up that returns 200 if the app boots with no exceptions, otherwise 500.

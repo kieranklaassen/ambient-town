@@ -171,4 +171,10 @@ describe('kit themes behind the schemes', () => {
     expect(narrow).toMatch(/padding-inline: 0;/)
     expect(narrow).toMatch(/letter-spacing: 0;/)
   })
+
+  it('keeps a cell with a word, in the second row of the hand, no narrower than its word where the bar is as narrow as on a phone of 320', () => {
+    // The row is 256px there and its cells give what it lacks by their share: Leave was 25.7px for a word of 26.2px.
+    const narrow = /@container hand \(240px <= width < 280px\) \{\n {2}\.al-hand\[data-compact\] \.al-hand__act \{([^}]*)\}/.exec(css)?.[1]
+    expect(narrow).toMatch(/min-inline-size: max-content;/)
+  })
 })

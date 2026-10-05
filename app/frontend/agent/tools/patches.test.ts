@@ -449,13 +449,17 @@ describe('save_preset', () => {
       ok(host, 'save_preset', { ...WARM_SINE, description: 'The second of the two.' }),
       ok(host, 'save_chain', { ...DUB_WASH, name: 'Warm sine' }),
     ])
-    // Each was tried while the others were, and none has taken another's place or its id.
-    expect(saved.map((patch) => patch.patchId)).toEqual(['made-warm-sine', 'made-warm-sine-2', 'made-warm-sine-3'])
-    expect(host.made.snapshot.presets.map((patch) => patch.description)).toEqual(['A sine with a quiet echo.', 'The second of the two.'])
-    expect(host.made.snapshot.chains.map((patch) => patch.id)).toEqual(['made-warm-sine-3'])
+    // Each was tried while the others were, and none has taken another's place or its id. Which trial ends first,
+    // and so which of the three has the name's own id, is not for this test to say.
+    const [first, second, chain] = saved.map((patch) => patch.patchId)
+    expect([first, second, chain].sort()).toEqual(['made-warm-sine', 'made-warm-sine-2', 'made-warm-sine-3'])
+    expect(host.made.preset(first)?.description).toBe('A sine with a quiet echo.')
+    expect(host.made.preset(second)?.description).toBe('The second of the two.')
+    expect(host.made.snapshot.presets).toHaveLength(2)
+    expect(host.made.snapshot.chains.map((patch) => patch.id)).toEqual([chain])
     // Deleting one leaves the others.
-    await ok(host, 'delete_patch', { patchId: 'made-warm-sine' })
-    expect(ids(await ok(host, 'list_patches', { made: true }))).toEqual(['made-warm-sine-2', 'made-warm-sine-3'])
+    await ok(host, 'delete_patch', { patchId: first })
+    expect(ids(await ok(host, 'list_patches', { made: true })).sort()).toEqual([second, chain].sort())
   })
 
   it('replaces a made preset when given its id, and keeps its category unless told', async () => {

@@ -400,7 +400,13 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
   }, [soundPack, tab, filter, scope, narrowed])
   // The row whose play cell was pressed last, while the brush stays what it was: Return is for the sound being heard. Any pick of a brush lets it go.
   const [heardId, setHeardId] = useState<number | null>(null)
-  useEffect(() => setHeardId(null), [brushSampleId, tab])
+  // Let go as the list is drawn, not in an effect after it: a state set after every pick is one more drawing
+  // waiting behind each key, and with Down held React takes fifty of those in a row for a loop and throws.
+  const [heardUnder, setHeardUnder] = useState({ brushSampleId, tab })
+  if (heardUnder.brushSampleId !== brushSampleId || heardUnder.tab !== tab) {
+    setHeardUnder({ brushSampleId, tab })
+    setHeardId(null)
+  }
   const listKeys = useListKeys({
     container: list,
     rows: walkable,
@@ -410,6 +416,8 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
     onMove: (sample) => { onPickBrush(sample); if (previewMode && enabled) onPlay(sample) },
     // End is the last row there is, drawn yet or not: what waits is drawn first, so the row is there to be shown.
     onEnd: () => { if (waiting > 0) drawMore(visible.length); const all = sections ? sections.flatMap(({ group, open }) => (open ? group.rows : [])) : visible; return all[all.length - 1] },
+    // The walk never waits on the view to draw what comes next: near the last drawn row a whole lot more is drawn.
+    onNearEnd: () => { if (waiting > 0) drawMore(ROWS_AT_A_TIME) },
     onToggle: (sample) => {
       if (!enabled) return
       // Whatever sounds is stopped, the brush or one started from its play cell; in silence the brush plays.
