@@ -291,8 +291,10 @@ export class Publisher {
     }
     // And the last of its edits dealt with, none being 0: the ones it sent after that never came,
     // and it sends them again. This is also how it knows the main station is there to take them.
+    // One whose number the wire gave up on for a later one is dealt with too: sent again, it is dropped.
     const dealt = this.dealt.get(from)
-    this.refuse(from, need.run, dealt?.run === need.run ? dealt.last : 0, 'settled')
+    const last = Math.max(dealt?.run === need.run ? dealt.last : 0, this.wire.passed(from, need.run))
+    this.refuse(from, need.run, last, 'settled')
   }
 
   private refuse(to: string, run: string, n: number, why: NoWhy): void {

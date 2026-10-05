@@ -1172,6 +1172,37 @@ describe('a line that loses messages', () => {
     expect(main.arrangement.undoSteps).toHaveLength(1)
     expectInStep(main, remote)
   })
+
+  it('is taken back, and counted, when an edit of the remote’s is lost and what it numbered next got there: the main station no longer waits for it', async () => {
+    const main = stations.main()
+    const remote = stations.remote('r1', main)
+    await settle()
+
+    stations.line.set({ drop: 1 })
+    remote.arrangement.setAge(2)
+    await settle(200)
+    stations.line.set({ drop: 0 })
+    expect(remote.arrangement.snapshot.age).toBe(2)
+    // No edit follows the lost one. Something else the remote numbers for its main station does: a key it let go of.
+    remote.wire.send({ kind: 'held', id: 'h1', notes: [], audition: false, rides: [] }, main.station)
+    await settle(3 * ASK_AGAIN_MS)
+
+    // The wire gave the edit's number up for the one after it, and drops it however often it is sent again.
+    expect(main.arrangement.snapshot.age).not.toBe(2)
+    expect(remote.arrangement.snapshot.age).not.toBe(2)
+    expect(remote.follower.status).toMatchObject({ pending: 0, refused: 1 })
+    expectInStep(main, remote)
+    // And it is not asked about for ever.
+    const asked = stations.said('need').length
+    await settle(3 * ASK_AGAIN_MS)
+    expect(stations.said('need')).toHaveLength(asked)
+
+    // The next edit lands as any does.
+    paint(remote.arrangement, 'a', 3)
+    await settle()
+    expect(ids(main.arrangement.strokes)).toEqual(['a'])
+    expectInStep(main, remote)
+  })
 })
 
 describe('what comes to a remote that is not for it', () => {

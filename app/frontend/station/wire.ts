@@ -404,10 +404,18 @@ export interface WireOptions {
   line: Line
   /** This page load's id, made new each time the page loads. */
   run: string
+  /**
+   * Whether the station named carries another compatibility number
+   * (`compat.ts`). Of such a station only what it says of itself is heard:
+   * the rest was written for a build that reads it otherwise.
+   */
+  apart?: (station: string) => boolean
 }
 
 const KINDS: ReadonlySet<string> = new Set(MESSAGE_KINDS)
 const ORDERED: ReadonlySet<string> = new Set(ORDERED_KINDS)
+/** What a station says of itself, and what the server says of its socket: heard from every station, whatever number it carries. */
+const OF_ITSELF: ReadonlySet<string> = new Set(['hello', 'here', 'claim', 'yield', 'gone'])
 
 /** Bytes as base64. `btoa` takes text with one character per byte. */
 export function toBase64(bytes: Uint8Array): string {
@@ -474,6 +482,7 @@ interface Sender {
 export class Wire {
   readonly line: Line
   private readonly run: string
+  private readonly apart: (station: string) => boolean
   /** The last number given out, by the station sent to; what goes to all is under the empty name. */
   private readonly counts = new Map<string, number>()
   private readonly senders = new Map<string, Sender>()
@@ -485,6 +494,7 @@ export class Wire {
   constructor(options: WireOptions) {
     this.line = options.line
     this.run = options.run
+    this.apart = options.apart ?? (() => false)
     this.stop = this.line.onMessage((message) => this.read(message))
   }
 
@@ -520,6 +530,17 @@ export class Wire {
     }
   }
 
+  /**
+   * The last number of what `station` sent this station alone under `run`
+   * that the wire is done with: handed on, or no longer waited for. One sent
+   * again under a number up to this is dropped. 0 when it is done with none.
+   */
+  passed(station: string, run: string): number {
+    const sender = this.senders.get(station)
+    const row = sender?.run === run ? sender.rows.direct : undefined
+    return row ? row.next - 1 : 0
+  }
+
   /** Calls `listener` once for each run of numbers that did not come within `WIRE_GAP_MS`. */
   onGap(listener: (gap: Gap) => void): () => void {
     this.gapListeners.add(listener)
@@ -540,6 +561,7 @@ export class Wire {
     const { kind, run, n, to } = message.body
     // A kind this build does not know is a newer build's, and not for it.
     if (typeof kind !== 'string' || !KINDS.has(kind)) return
+    if (!OF_ITSELF.has(kind) && this.apart(message.from)) return
     const arrival = message as unknown as Arrival
     const ordered = ORDERED.has(kind)
     if (ordered && !(typeof run === 'string' && typeof n === 'number' && Number.isInteger(n) && n >= 1)) return

@@ -481,6 +481,38 @@ describe('the roster', () => {
       ])
     })
 
+    it('claims anew when its page slept for five minutes and never saw its line drop', () => {
+      const a = settled('a')
+      const b = settled('b', { choice: 'play' })
+      // The computer sleeps. Nothing on the page runs, so nothing on it sees the socket die; the server does.
+      line.asleep('a')
+      line.gone('a')
+      after(5 * 60_000)
+      expect(role(b)).toBe('main')
+      const kept = b.roster.snapshot.self.claimedAt
+
+      // Awake: the page finds its socket dead only now, and opens another.
+      line.cut('a')
+      line.restore('a')
+      after(ROSTER_WAIT_MS + SETTLE_MS)
+      expect([role(a), mainOf(a)]).toEqual(['alone', 'b'])
+      expect([role(b), mainOf(b)]).toEqual(['main', 'b'])
+      expect(a.roster.snapshot.self.claimedAt).toBeGreaterThan(kept!)
+    })
+
+    it('is beaten by its remote the moment it is back, so that what is pressed on the remote next is run', () => {
+      const a = settled('a')
+      const r = settled('r', { choice: 'control' })
+      // Away from the remote's next beat on its timer, which is the one that would have found it before.
+      after(200)
+      shut(a)
+      after(500)
+      const back = again(a)
+      after(SETTLE_MS)
+      expect(back.roster.snapshot.stations.find((entry) => entry.id === 'r')).toMatchObject({ here: true, remote: true })
+      expect(role(r)).toBe('remote')
+    })
+
     it('is a station that has just opened when its page loads again after five minutes', () => {
       const a = settled('a')
       const b = settled('b', { choice: 'play' })
@@ -596,6 +628,34 @@ describe('the roster', () => {
       after(BEAT_MS + 1000 + SETTLE_MS)
       expect(listed(a)).toEqual(['a'])
       expect(a.lost).toEqual(['r'])
+    })
+
+    it('lists a remote again that beats after it was forgotten, its socket open all the while', () => {
+      const a = settled('a')
+      // A remote that is no roster: a page whose timers the browser stopped, on a socket that stayed open.
+      const r = line.join('r')
+      r.onMessage((message) => {
+        if (message.from !== 'r' && message.body.kind === 'hello') r.send({ to: message.from, body: { kind: 'here', ...facts('r') } })
+      })
+      const beat = () => r.send({ to: 'a', body: { kind: 'beat', clock: Date.now(), epoch: null, seq: 0 } })
+      r.send({ body: { kind: 'hello', ...facts('r') } })
+      beat()
+      after(SETTLE_MS)
+      expect(a.roster.snapshot.stations[1]).toMatchObject({ id: 'r', name: 'R', remote: true })
+
+      after(REMOTE_SILENT_MS + CLAIM_KEPT_MS + SETTLE_MS)
+      expect(listed(a)).toEqual(['a'])
+      expect(a.lost).toEqual(['r'])
+
+      // The page is shown again, and beats as if nothing had been.
+      beat()
+      after(SETTLE_MS)
+      expect(a.roster.snapshot.stations[1]).toMatchObject({ id: 'r', name: 'R', here: true, remote: true })
+      // Asked who it is once, and not again for each beat that follows.
+      const hellos = said('a').filter((kind) => kind === 'hello').length
+      beat()
+      after(SETTLE_MS)
+      expect(said('a').filter((kind) => kind === 'hello')).toHaveLength(hellos)
     })
 
     it('keeps a remote whose first socket closes after its second one said hello', () => {
@@ -771,6 +831,44 @@ describe('the roster', () => {
       expect(role(r)).toBe('waiting')
       expect(r.roster.snapshot.main).toMatchObject({ id: 'a', here: true, build: 'after', pairs: false, older: 'this' })
       expect(r.roster.snapshot.self.plays).toBe(false)
+    })
+    it('does not beat a main station that came back with another number, and is not taken for its remote', () => {
+      const a = settled('a')
+      const r = settled('r', { choice: 'control' })
+      shut(a)
+      after(3000)
+      const back = station('a', { session: a.session, local: a.local, compat: STATION_COMPAT + 1, build: 'after' })
+      after(ROSTER_WAIT_MS + SETTLE_MS)
+      const from = line.relayed.length
+      after(4 * BEAT_MS)
+      const kinds = line.relayed.slice(from).map((sent) => sent.message.body.kind)
+      expect(kinds.filter((kind) => kind === 'beat' || kind === 'back')).toEqual([])
+      expect(back.roster.snapshot.stations.find((entry) => entry.id === 'r')).toMatchObject({ here: true, remote: false, pairs: false })
+      expect(back.lost).toEqual([])
+      // It is not counted gone for not being asked: it is there, and the row says which of the two is to be loaded again.
+      expect(role(r)).toBe('waiting')
+      expect(r.roster.snapshot.main).toMatchObject({ id: 'a', here: true, pairs: false, older: 'this' })
+    })
+
+    it('hears nothing of the piece or of what is pressed from a station with another number', () => {
+      const a = settled('a')
+      const b = settled('b', { compat: STATION_COMPAT + 1 })
+      const heard: string[] = []
+      a.roster.wire!.onMessage((arrival) => {
+        if (arrival.from === 'b') heard.push(arrival.body.kind)
+      })
+      // By hand, as a build that did not hold itself to the number would: it says it plays no more, and then speaks as a remote.
+      const [end] = b.ends
+      const { run } = b.roster
+      end.send({ body: { kind: 'yield', run, rev: 99 } })
+      after(SETTLE_MS)
+      expect(a.roster.snapshot.stations[1]).toMatchObject({ id: 'b', plays: false })
+      end.send({ to: 'a', body: { kind: 'beat', clock: Date.now(), epoch: null, seq: 0 } })
+      end.send({ to: 'a', body: { kind: 'need', run, epoch: null, seq: 0 } })
+      end.send({ to: 'a', body: { kind: 'call', run, n: 1, to: 'a', id: 'c1', tool: 'play', args: {}, by: 'person', at: Date.now() } })
+      after(SETTLE_MS + 400)
+      expect(heard).toEqual(['yield'])
+      expect(a.roster.snapshot.stations[1]).toMatchObject({ id: 'b', remote: false })
     })
   })
 

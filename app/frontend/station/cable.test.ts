@@ -278,6 +278,30 @@ describe('StationCable', () => {
     expect(sockets).toHaveLength(2)
   })
 
+  it('says when the server was last heard, which a page that slept reads when it finds its socket dead', () => {
+    const { cable, sockets } = setup()
+    expect(cable.lastHeardAt).toBeNull()
+    cable.open()
+    // A socket opened is not a server heard.
+    expect(cable.lastHeardAt).toBeNull()
+    sockets[0].welcome()
+    sockets[0].confirm()
+    const confirmedAt = Date.now()
+    expect(cable.lastHeardAt).toBe(confirmedAt)
+    vi.advanceTimersByTime(3_000)
+    sockets[0].say({ type: 'ping', message: 1 })
+    expect(cable.lastHeardAt).toBe(confirmedAt + 3_000)
+
+    // The computer sleeps for an hour: no timer runs, and the first to run finds the socket silent.
+    vi.setSystemTime(Date.now() + 3_600_000)
+    vi.advanceTimersByTime(CABLE_STALE_MS)
+    expect(cable.status).toBe('connecting')
+    expect(cable.lastHeardAt).toBe(confirmedAt + 3_000)
+    vi.advanceTimersByTime(CABLE_REOPEN_MS)
+    sockets[1].welcome()
+    expect(cable.lastHeardAt).toBe(Date.now())
+  })
+
   it('reports none when the server confirms nothing in five seconds, and asks again only on the next socket', () => {
     const { cable, sockets } = setup()
     cable.open()

@@ -65,6 +65,13 @@ export interface Line {
   readonly status: LineStatus
   /** The id of the socket the line is confirmed on, which the server stamps on what this station sends. Null while it is not on. */
   readonly sock: string | null
+  /**
+   * When the server was last heard on the line, by this page's clock; null
+   * before it was. A page whose computer slept reads its socket as on until
+   * it looks, and this is how long ago it really was. Left out by a line that
+   * cannot say.
+   */
+  readonly lastHeardAt?: number | null
   /** Sent now when the line is on, and once it is confirmed again when it is between sockets. Dropped when it is off, refused or has no stations. */
   send(relay: Relay): void
   onMessage(listener: (message: Stamped) => void): () => void
@@ -131,6 +138,7 @@ export class StationCable implements Line {
   private reopen: ReturnType<typeof setTimeout> | null = null
   private stale: ReturnType<typeof setTimeout> | null = null
   private confirm: ReturnType<typeof setTimeout> | null = null
+  private heardAt: number | null = null
   private readonly changeListeners = new Set<() => void>()
   private readonly messageListeners = new Set<(message: Stamped) => void>()
   private readonly url: string
@@ -149,6 +157,10 @@ export class StationCable implements Line {
 
   get sock(): string | null {
     return this.current === 'on' && this.live ? this.live.sock : null
+  }
+
+  get lastHeardAt(): number | null {
+    return this.heardAt
   }
 
   onChange(listener: () => void): () => void {
@@ -210,6 +222,7 @@ export class StationCable implements Line {
   }
 
   private read(open: Open, frame: Record<string, unknown>): void {
+    this.heardAt = Date.now()
     this.heard()
     switch (frame.type) {
       case 'welcome':

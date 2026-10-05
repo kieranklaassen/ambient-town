@@ -31,9 +31,16 @@
 // the main station answers `back` from its message handler, which runs in a
 // throttled background tab where a timer would not. Three beats unanswered
 // and the main station is taken as gone; a remote silent for fifteen seconds
-// is dropped by its main station. The answers also carry the main station's
-// clock, and the best of the last eight round trips says how far this
-// station's clock is from it.
+// is dropped by its main station, and asked who it is when it beats again
+// after it was forgotten. A main station that is back is beaten at once: its
+// page may have loaded again, and knows no remote until one beats. The
+// answers also carry the main station's clock, and the best of the last
+// eight round trips says how far this station's clock is from it.
+//
+// Two builds: a station that carries another compatibility number is listed
+// and never paired with. Of what it says only what it says of itself is
+// heard (the wire drops the rest), it is not beaten, and its beat is not
+// answered.
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
@@ -486,6 +493,15 @@ export class Roster {
     return typeof this.claim === 'number' ? this.claim : null
   }
 
+  /**
+   * When the line was last known to be on: when the server was last heard on
+   * it, where the line can say. A page whose computer slept still reads its
+   * socket as on when it wakes, and has not been on the line since it slept.
+   */
+  private lastHeardAt(): number {
+    return this.line?.lastHeardAt ?? this.now()
+  }
+
   /** The wire while the line is on; null while there is nothing to say anything on. */
   private get onLine(): Wire | null {
     return this.lineStatus === 'on' ? this.live : null
@@ -518,7 +534,14 @@ export class Roster {
 
   private connect(): void {
     const line = this.options.join(this.page.id)
-    const wire = new Wire({ line, run: this.run })
+    const wire = new Wire({
+      line,
+      run: this.run,
+      apart: (station) => {
+        const other = this.known.get(station)
+        return other !== undefined && this.apart(other)
+      },
+    })
     this.line = line
     this.live = wire
     this.lineStatus = line.status
@@ -540,7 +563,7 @@ export class Roster {
     this.lineStatus = this.line.status
     if (this.lineStatus === 'on' && was !== 'on') this.confirmed()
     if (this.lineStatus !== 'on' && was === 'on') {
-      this.lastOnAt = this.now()
+      this.lastOnAt = this.lastHeardAt()
       this.unanswered = 0
       this.persist()
     }
@@ -701,12 +724,19 @@ export class Roster {
       other.sockAt = at
     }
     const back = !met || !other.here
-    // A main station that was gone is back: the clock is measured anew.
-    if (!other.here && from === this.attachedTo) this.samples = []
+    const mainBack = !other.here && from === this.attachedTo
     other.here = true
     other.goneAt = null
     other.heardAt = this.now()
-    return this.take(other, arrival) || back
+    const told = this.take(other, arrival)
+    if (mainBack) {
+      // A main station that was gone is back: the clock is measured anew. Its page may have loaded again and
+      // know no remote yet, so it is beaten now and not on the timer: what is pressed here next is to be run.
+      this.samples = []
+      this.unanswered = 0
+      this.beat()
+    }
+    return told || back
   }
 
   /** What a station that is there said of itself, or asked. False for a word that is not the roster's. */
@@ -731,8 +761,11 @@ export class Roster {
       case 'beat':
         // Only a station's remote beats it, and only a station that plays has remotes: a beat that
         // finds either of the two playing or in control mode by now is from before.
-        if (this.mode !== 'playing' || this.claim === null || this.plays(other)) return false
+        if (this.mode !== 'playing' || this.claim === null || this.plays(other) || this.apart(other)) return false
         other.remote = true
+        // One the stations stopped listing while its socket stayed open (its page slept) has not said who it
+        // is since: it is asked, as every station is, once.
+        if (other.facts === null && this.waitTimer === null) this.announce()
         // Answered from here and not on a timer: a main station in a background tab still answers.
         if (this.live && this.lineStatus === 'on') {
           const piece = this.options.answers?.() ?? NO_PIECE_OUT
@@ -807,7 +840,7 @@ export class Roster {
       other.claimedAt = said.claimedAt
       other.claimPending = false
     }
-    if (this.plays(other)) this.lose(other)
+    if (this.plays(other) || this.apart(other)) this.lose(other)
   }
 
   /** `here`, to the station that said `hello`. */
@@ -855,6 +888,11 @@ export class Roster {
     return other.facts !== null && other.facts.compat === this.compat
   }
 
+  /** Whether a station has said it carries another compatibility number. One that has not said who it is yet is not known to. */
+  private apart(other: Known): boolean {
+    return other.facts !== null && other.facts.compat !== this.compat
+  }
+
   /** Plays, with a claim: said to all, and stamped by the server on its way back. */
   private play(byDefault: boolean): void {
     this.mode = 'playing'
@@ -896,7 +934,9 @@ export class Roster {
   /** Asks the main station whether it is there, and says what this station holds of the piece. */
   private beat(): void {
     const wire = this.onLine
-    if (this.mode !== 'remote' || this.attachedTo === null || !wire) return
+    const mine = this.attached()
+    // A main station that came back with another number is not this station's to follow, and is not asked.
+    if (this.mode !== 'remote' || this.attachedTo === null || !wire || (mine && this.apart(mine))) return
     const holds = this.options.holds?.() ?? NO_PIECE_HELD
     wire.send({ kind: 'beat', clock: this.now(), epoch: holds.epoch, seq: holds.seq }, this.attachedTo)
     this.unanswered += 1
@@ -995,7 +1035,7 @@ export class Roster {
   private tick(): void {
     if (this.closed) return
     if (this.lineStatus === 'on') {
-      this.lastOnAt = this.now()
+      this.lastOnAt = this.lastHeardAt()
       this.persist()
       const mine = this.attached()
       if (mine && this.unanswered >= BEATS_UNANSWERED) this.went(mine)

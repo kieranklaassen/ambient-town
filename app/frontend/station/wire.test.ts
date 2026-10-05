@@ -262,6 +262,63 @@ describe('Wire, receiving', () => {
     expect(gaps).toEqual([{ station: 'station-b', run: 'b-1', direct: false, n: 42, next: 43 }])
   })
 
+  it('says the last number of what a station sent it alone that it is done with, handed on or given up on', () => {
+    const { wire, arrive } = setup()
+    expect(wire.passed('station-b', 'b-1')).toBe(0)
+    arrive('station-b', status('b-1', 1, 'one', 'station-own'))
+    // What it sent to all is counted apart, and says nothing of this.
+    arrive('station-b', status('b-1', 1, 'all one'))
+    arrive('station-b', status('b-1', 2, 'all two'))
+    expect(wire.passed('station-b', 'b-1')).toBe(1)
+
+    // Three is held for two, which is still waited for.
+    arrive('station-b', status('b-1', 3, 'three', 'station-own'))
+    expect(wire.passed('station-b', 'b-1')).toBe(1)
+    vi.advanceTimersByTime(WIRE_GAP_MS)
+    // Given up on: two sent again from here on is dropped, and whoever is asked knows.
+    expect(wire.passed('station-b', 'b-1')).toBe(3)
+    expect(wire.passed('station-b', 'another-run')).toBe(0)
+    expect(wire.passed('station-c', 'c-1')).toBe(0)
+  })
+
+  it('hears of a station with another compatibility number only what it says of itself', () => {
+    const { line, arrive } = bareLine()
+    const apart = new Set<string>()
+    const wire = new Wire({ line, run: 'run-own', apart: (station) => apart.has(station) })
+    const heard: string[] = []
+    wire.onMessage((arrival) => heard.push(`${arrival.from}:${arrival.body.kind}`))
+
+    arrive('station-b', { kind: 'beat', clock: 1, epoch: null, seq: 0 })
+    apart.add('station-b')
+    arrive('station-b', { kind: 'hello', station: 'station-b', run: 'b-1' })
+    arrive('station-b', { kind: 'here', station: 'station-b', run: 'b-1' })
+    arrive('station-b', { kind: 'claim', run: 'b-1', rev: 2, claimedAt: null })
+    arrive('station-b', { kind: 'yield', run: 'b-1', rev: 3 })
+    arrive('station-b', { kind: 'beat', clock: 2, epoch: null, seq: 0 })
+    arrive('station-b', { kind: 'back', clock: 2, mainClock: 3, epoch: 'e', seq: 0, digest: '' })
+    arrive('station-b', { kind: 'need', run: 'b-1', epoch: null, seq: 0 })
+    arrive('station-b', { kind: 'look', epoch: 'e', sampleId: 7 })
+    arrive('station-b', status('b-1', 1, 'one'))
+    arrive('station-b', status('b-1', 1, 'mine one', 'station-own'))
+    arrive('station-c', status('c-1', 1, 'one'))
+    arrive('station-b', { kind: 'gone' })
+    vi.advanceTimersByTime(WIRE_GAP_MS * 2)
+    expect(heard).toEqual([
+      'station-b:beat',
+      'station-b:hello',
+      'station-b:here',
+      'station-b:claim',
+      'station-b:yield',
+      'station-c:status',
+      'station-b:gone',
+    ])
+    // Nothing of it was numbered: it pairs again from one when it carries this station's number.
+    expect(wire.passed('station-b', 'b-1')).toBe(0)
+    apart.delete('station-b')
+    arrive('station-b', status('b-1', 1, 'mine one', 'station-own'))
+    expect(heard.at(-1)).toBe('station-b:status')
+  })
+
   it('hears nothing more once it is closed', () => {
     const { wire, arrive, heard, gaps } = setup()
     arrive('station-b', status('b-1', 1, 'one'))

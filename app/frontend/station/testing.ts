@@ -67,6 +67,12 @@ export interface TestLine {
   cut(station: string): void
   /** The station is back on a new socket, and what it sent meanwhile goes out. */
   restore(station: string): void
+  /**
+   * The station's computer sleeps: nothing reaches its page from here on, the
+   * server's ping neither, and its end still reads `on`, since nothing on the
+   * page runs to see otherwise. `cut` is the page finding its socket dead.
+   */
+  asleep(station: string): void
   /** The server's `gone` for a station's socket: the one named, or the last one the station was on. */
   gone(station: string, sock?: string): void
   /** Delivers everything on its way, and whatever is sent in answer, in the order it was due. Moves no clock. */
@@ -81,16 +87,32 @@ class End implements Line {
   waiting: Relay[] = []
   readonly messageListeners = new Set<(message: Stamped) => void>()
   private readonly changeListeners = new Set<() => void>()
+  /** When the server stopped being heard on it; null while it is heard, as a socket that is on hears the ping. */
+  private quietSince: number | null = null
 
   constructor(
     readonly station: string,
     /** The socket it is on, or was last on. */
     public socket: string,
     private readonly relay: (end: End, relay: Relay) => void,
+    private readonly now: () => number,
   ) {}
 
   get sock(): string | null {
     return this.status === 'on' ? this.socket : null
+  }
+
+  get lastHeardAt(): number {
+    return this.quietSince ?? this.now()
+  }
+
+  /** Whether anything reaches the page: not while its computer sleeps. */
+  get hears(): boolean {
+    return this.status === 'on' && this.quietSince === null
+  }
+
+  sleep(): void {
+    this.quietSince ??= this.now()
   }
 
   send(relay: Relay): void {
@@ -114,6 +136,9 @@ class End implements Line {
 
   set(status: LineStatus): void {
     if (status === this.status) return
+    // Heard until the moment it dropped, and again from the moment it is back.
+    if (status === 'on') this.quietSince = null
+    else this.quietSince ??= this.now()
     this.status = status
     for (const listener of [...this.changeListeners]) listener()
   }
@@ -161,7 +186,7 @@ export function createTestLine(options: TestLineOptions = {}): TestLine {
         order: (deliveries += 1),
         timer: setTimeout(() => arrived(delivery), wait),
         arrive() {
-          if (end.status !== 'on' || end.socket !== socket) return
+          if (!end.hears || end.socket !== socket) return
           const message = copy()
           for (const listener of [...end.messageListeners]) listener(message)
         },
@@ -178,7 +203,7 @@ export function createTestLine(options: TestLineOptions = {}): TestLine {
 
   const join = (station: string): End => {
     ends.get(station)?.set('off')
-    const end = new End(station, newSocket(), relay)
+    const end = new End(station, newSocket(), relay, now)
     ends.set(station, end)
     return end
   }
@@ -207,6 +232,9 @@ export function createTestLine(options: TestLineOptions = {}): TestLine {
       const waiting = end.waiting
       end.waiting = []
       for (const sent of waiting) relay(end, sent)
+    },
+    asleep(station) {
+      joined(station).sleep()
     },
     gone(station, sock) {
       pass(JSON.stringify({ from: station, sock: sock ?? joined(station).socket, at: now(), body: { kind: 'gone' } }), undefined)
