@@ -23,10 +23,16 @@ import { Keycap, cursorStep, pickerPlace, type PickerPlace } from './picker'
 
 /** One row of the module. */
 const ROW_PX = 20
-const PANEL_WIDTH = 260
+const PANEL_WIDTH = 300
 
-function effectsText(count: number): string {
-  return count === 1 ? '1 effect' : `${count} effects`
+/** How many effects of a chain a row names before it counts the rest. */
+const NAMED_EFFECTS = 2
+
+/** A chain as a row says it: its first effects by name in signal order, and how many more there are. */
+export function chainText(effects: readonly string[]): string {
+  const named = effects.slice(0, NAMED_EFFECTS).join(', ')
+  const more = effects.length - NAMED_EFFECTS
+  return more > 0 ? `${named} +${more}` : named
 }
 
 function strokesText(count: number): string {
@@ -220,7 +226,8 @@ export interface MergeAskSide {
 
 /**
  * The question a merge asks when both channels have effects: one chain is
- * kept. The channel that stays is the row Return takes.
+ * kept. Each row says which effects its chain is, so the choice can be made
+ * without opening either first; the channel that stays is the row Return takes.
  */
 export function MergeAskPanel({
   anchor,
@@ -257,13 +264,15 @@ export function MergeAskPanel({
       )}
     >
       <Dot colour={side.colour} />
-      <span className="min-w-0 flex-1 truncate">{side.name}</span>
+      <span className="al-channel-panel__sound">{side.name}</span>
       <span className="al-strip__plates al-channel-panel__plates" aria-hidden="true">
         {side.plates.map((plate, index) => (
           <i key={index} style={plate ? { background: plate } : undefined} />
         ))}
       </span>
-      <span className="shrink-0 text-al-muted">{effectsText(side.effects.length)}</span>
+      <span className="al-channel-panel__chain text-al-muted" data-testid={`merge-keep-${keep}-chain`}>
+        {chainText(side.effects)}
+      </span>
     </button>
   )
   return (
@@ -275,7 +284,7 @@ export function MergeAskPanel({
       testId="merge-ask"
       info={infoProps(
         'Merge channels',
-        `${from.name} is going into ${into.name}, and both have effects: one chain is kept. Up and Down move between the two, Return or a click takes one, Escape or a press outside leaves the channels as they are.`,
+        `${from.name} is going into ${into.name}, and both have effects: one chain is kept. Each row names its chain, in the order the sound goes through it. Up and Down move between the two, Return or a click takes one, Escape or a press outside leaves the channels as they are.`,
       )}
     >
       <PanelHead testId="merge-ask-head">

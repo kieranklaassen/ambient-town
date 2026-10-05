@@ -2410,6 +2410,29 @@
     max-inline-size: 64px;
   }
 
+  /*
+    A row of the merge's question: the sound, then the effects of its chain by
+    name. Either gives way to the other before it leaves the panel, and the
+    sound keeps enough of its name to be told from the other row.
+  */
+  .al-channel-panel__sound,
+  .al-channel-panel__chain {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .al-channel-panel__sound {
+    flex: 1 1 0;
+    min-inline-size: 72px;
+  }
+
+  .al-channel-panel__chain {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    max-inline-size: 50%;
+  }
+
   /* In a panel's foot the action is as high as the foot is under its rule: a cell of its own height stood a pixel past the panel's edge. */
   .al-pick__foot > .al-pick__action {
     block-size: auto;
