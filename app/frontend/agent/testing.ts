@@ -50,7 +50,7 @@ import type { SessionFiles } from '@/pages/live/session-files'
 import type { SoundcloudUpload } from '@/pages/live/soundcloud/server'
 import { pieceFacts, textFromFacts } from '@/pages/live/soundcloud/track-text'
 import { EXPORT_MIME, overFullScaleDb } from '@/pages/live/export-file'
-import { NO_SERVER, isRunning } from '@/pages/live/soundcloud/use-soundcloud'
+import { HOSTED_SITE, isRunning, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
@@ -438,7 +438,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   }
   const soundcloud: AgentSoundcloud = {
     available: server,
-    unavailable: server ? null : NO_SERVER,
+    unavailable: server ? null : noServerNote(),
+    site: server ? null : HOSTED_SITE,
     signedIn: options.account !== undefined,
     service:
       server && options.account !== undefined

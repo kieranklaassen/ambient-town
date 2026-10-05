@@ -25,7 +25,7 @@ import {
   startOf,
   type TrackText,
 } from './track-text'
-import { COVER_SKIPPED, STAGE_WORDS, isRunning, type Soundcloud, type UploadStage } from './use-soundcloud'
+import { COVER_SKIPPED, HOSTED_SITE, STAGE_WORDS, isRunning, type Soundcloud, type UploadStage } from './use-soundcloud'
 
 /** The panel's width: fifteen cells. */
 const PANEL_WIDTH = 300
@@ -646,7 +646,27 @@ function Service({
 }) {
   const { service, connection } = soundcloud
   if (soundcloud.unavailable !== null) {
-    return <PanelNote testId="soundcloud-unavailable">{soundcloud.unavailable}</PanelNote>
+    const site = soundcloud.site
+    return (
+      <>
+        <PanelNote testId="soundcloud-unavailable">{soundcloud.unavailable}</PanelNote>
+        {site && (
+          <a
+            href={site.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`al-tab truncate ${LINK}`}
+            data-testid="soundcloud-site"
+            {...infoProps(
+              `Open ${site.name}`,
+              `Opens ${site.name} in your browser, where uploading to SoundCloud is done once you are signed in to your account. This window stays as it is, and what is playing carries on.`,
+            )}
+          >
+            Open {site.name}
+          </a>
+        )}
+      </>
+    )
   }
   if (!soundcloud.signedIn) return <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
   if (!service) {
@@ -779,7 +799,7 @@ export default function SoundcloudPanel({
       info={infoProps(
         'Upload',
         soundcloud.unavailable !== null
-          ? 'Opens the cover and the text made from the piece, to save and to copy. Uploading to SoundCloud needs the signed-in hosted app.'
+          ? `Opens the cover and the text made from the piece, to save and to copy. Uploading to SoundCloud is done on ${(soundcloud.site ?? HOSTED_SITE).name}, signed in to your account.`
           : running
             ? 'An upload to SoundCloud is on its way. Opens the panel, which says where it is.'
             : 'Opens the panel that puts the piece on your SoundCloud account: a cover drawn from the strokes, a title, a description and tags, then the upload and the link to the track.',

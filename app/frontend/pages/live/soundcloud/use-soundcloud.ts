@@ -80,8 +80,25 @@ export const STAGE_WORDS: Record<UploadStage['kind'], string> = {
   interrupted: 'Cut off',
 }
 
-/** What the static build says where Upload would be. */
-export const NO_SERVER = 'Uploading needs the signed-in hosted app. The cover and the text work here.'
+/** The site that uploads, for a build with no server of its own: as a person names it, and its address. */
+export interface UploadSite {
+  name: string
+  url: string
+}
+
+/** Where the app is hosted: what a build that was told of no other site sends the person to. */
+export const HOSTED_SITE: UploadSite = { name: 'ambient.town', url: 'https://ambient.town' }
+
+/**
+ * What a build with no server says where Upload would be: where uploading
+ * is done, and how the piece gets there. The desktop app shares the account
+ * with the site, so a piece saved in it opens there.
+ */
+export function noServerNote(site: UploadSite = HOSTED_SITE, desktop = false): string {
+  return desktop
+    ? `Uploading is done on ${site.name} in a browser, signed in to your account. Save the piece here, open it there and press Upload. The cover and the text work here.`
+    : `Uploading is done on ${site.name}, signed in to your account. This copy of the app has no server to send it through. The cover and the text work here.`
+}
 /** What a done upload says when SoundCloud has the track without its cover. */
 export const COVER_SKIPPED = 'SoundCloud took the audio but not the cover.'
 
@@ -119,6 +136,10 @@ export interface UploadOptions {
 interface UseSoundcloudOptions {
   /** The Rails app's SoundCloud endpoints; null in the static build. */
   server: SoundcloudServer | null
+  /** With no server: the site that uploads. The desktop app's is the one its account is on. */
+  site?: UploadSite
+  /** With no server: this is the desktop app, whose saved pieces open on that site. */
+  desktop?: boolean
   /** Somebody is signed in to the Rails app. */
   signedIn: boolean
   /** A request was refused for want of a sign-in: the page is to show itself signed out. */
@@ -142,8 +163,10 @@ interface UseSoundcloudOptions {
 export interface Soundcloud {
   /** There is a server to upload through. */
   available: boolean
-  /** Why nothing can be uploaded from this build; null where there is a server. */
+  /** Why nothing can be uploaded from this build, and where it can; null where there is a server. */
   unavailable: string | null
+  /** The site that uploads in this build's place; null where there is a server. */
+  site: UploadSite | null
   signedIn: boolean
   /** What the server said it has of SoundCloud; null until it has, and while signed out. */
   service: SoundcloudService | null
@@ -346,6 +369,8 @@ async function sendSlices(
  */
 export function useSoundcloud({
   server,
+  site = HOSTED_SITE,
+  desktop = false,
   signedIn,
   onSignedOut,
   render,
@@ -559,12 +584,12 @@ export function useSoundcloud({
   }, [server, signedIn, refresh, remember, show, stopReading])
 
   const disconnect = useCallback(async () => {
-    if (!server) throw new Error(NO_SERVER)
+    if (!server) throw new Error(noServerNote(site, desktop))
     const answer = await asking(() => server.disconnect())
     // A status read still on its way is older than this.
     readsRef.current += 1
     adopt(answer, server)
-  }, [server, asking, adopt])
+  }, [server, site, desktop, asking, adopt])
 
   const draft = useCallback(async () => {
     if (!server || draftingRef.current) return
@@ -763,7 +788,8 @@ export function useSoundcloud({
 
   return {
     available: server !== null,
-    unavailable: server === null ? NO_SERVER : null,
+    unavailable: server === null ? noServerNote(site, desktop) : null,
+    site: server === null ? site : null,
     signedIn,
     service,
     connection: status?.connection ?? null,

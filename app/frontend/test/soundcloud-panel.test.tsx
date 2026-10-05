@@ -23,7 +23,7 @@ import type {
 } from '@/pages/live/soundcloud/server'
 import SoundcloudPanel, { ExportUpload, SoundcloudNote } from '@/pages/live/soundcloud/soundcloud-panel'
 import { pieceFacts, textFromFacts, type TextPiece, type TrackText } from '@/pages/live/soundcloud/track-text'
-import { useSoundcloud, type Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
+import { useSoundcloud, type Soundcloud, type UploadSite } from '@/pages/live/soundcloud/use-soundcloud'
 import type { SavedSessions } from '@/pages/live/use-saved-sessions'
 
 import { undescribedControls } from './info-coverage'
@@ -36,7 +36,10 @@ const TOKEN = 'csrf-token-for-this-page'
 const OWNER: Account = { email: 'kieran@example.com' }
 const PASSWORD = 'ambient-town'
 const SIGN_IN = 'Sign in to upload to SoundCloud.'
-const NO_SERVER = 'Uploading needs the signed-in hosted app. The cover and the text work here.'
+const NO_SERVER =
+  'Uploading is done on ambient.town, signed in to your account. This copy of the app has no server to send it through. The cover and the text work here.'
+const IN_THE_DESKTOP_APP =
+  'Uploading is done on studio.example in a browser, signed in to your account. Save the piece here, open it there and press Upload. The cover and the text work here.'
 const SETUP = "Set SOUNDCLOUD_CLIENT_ID and SOUNDCLOUD_CLIENT_SECRET in the server's environment and restart it."
 const RUNNING = 'An upload is running. Disconnect when it has finished.'
 const CUT_OFF = 'The upload was cut off. Look on SoundCloud for the track before sending it again.'
@@ -298,6 +301,10 @@ interface Setup {
   open?: boolean
   /** A file the export panel has, with its Upload cell beside the panel's. */
   exported?: RenderedFile
+  /** With no server: the site that uploads, as the desktop app's shell names it. */
+  site?: UploadSite
+  /** With no server: the page is the desktop app's. */
+  desktop?: boolean
 }
 
 /** The Upload cell and the header's note on a page of their own, wired the way the live page wires them. */
@@ -309,6 +316,8 @@ async function setup({
   file,
   open = true,
   exported,
+  site,
+  desktop,
 }: Setup = {}) {
   const held: { soundcloud: Soundcloud | null } = { soundcloud: null }
   const renderPiece = vi.fn(async () => (typeof file === 'function' ? file() : (file ?? rendered(3 * MB))))
@@ -318,6 +327,8 @@ async function setup({
     const [panelOpen, setPanelOpen] = useState(false)
     const soundcloud = useSoundcloud({
       server: fake?.server ?? null,
+      site,
+      desktop,
       signedIn: account !== null,
       onSignedOut: () => setAccount(null),
       render: renderPiece,
@@ -430,15 +441,42 @@ describe('the Upload cell', () => {
 })
 
 describe('with no server', () => {
-  it('says uploading needs the hosted app, and still gives the cover and the text', async () => {
+  it('says where uploading is done with a link there, and still gives the cover and the text', async () => {
     const page = await setup({ fake: null })
     expect(words('soundcloud-unavailable')).toBe(NO_SERVER)
+    const link = screen.getByTestId('soundcloud-site') as HTMLAnchorElement
+    expect(link.textContent).toBe('Open ambient.town')
+    expect(link.getAttribute('href')).toBe('https://ambient.town')
+    // A new tab in a browser, the person's own browser from the desktop app: the page stays.
+    expect(link.target).toBe('_blank')
+    expect(link.rel).toBe('noopener noreferrer')
+    expect(link.getAttribute('data-lm-info')).toContain('ambient.town')
     expectCoverAndText()
     expect(screen.queryByTestId('soundcloud-upload')).toBeNull()
     expect(screen.queryByTestId('soundcloud-draft')).toBeNull()
     expect(screen.queryByTestId('soundcloud-connect')).toBeNull()
     expect(document.activeElement).toBe(screen.getByTestId('soundcloud-title'))
     expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('in the desktop app, sends the person to the site the account is on', async () => {
+    const page = await setup({
+      fake: null,
+      site: { name: 'studio.example', url: 'https://studio.example' },
+      desktop: true,
+    })
+    expect(words('soundcloud-unavailable')).toBe(IN_THE_DESKTOP_APP)
+    const link = screen.getByTestId('soundcloud-site')
+    expect(link.textContent).toBe('Open studio.example')
+    expect(link.getAttribute('href')).toBe('https://studio.example')
+    expect(screen.getByTestId('soundcloud').getAttribute('data-lm-info')).toContain('is done on studio.example')
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('offers no other site where the page can upload', async () => {
+    await setup()
+    expect(screen.queryByTestId('soundcloud-unavailable')).toBeNull()
+    expect(screen.queryByTestId('soundcloud-site')).toBeNull()
   })
 })
 

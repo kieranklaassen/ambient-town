@@ -2623,8 +2623,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     return { background: theme.sunken, ink: theme.text, brushes: brushes.map((brush) => theme[brush]) }
   }, [scheme])
   const loadedPreset = factory.presetId
+  // The desktop app cannot upload: it names the site its account is on, where a piece saved here opens.
+  const { serverName, serverAddress } = desktopAccount
+  const uploadSite = useMemo(
+    () => (serverName !== null && serverAddress !== null ? { name: serverName, url: serverAddress } : undefined),
+    [serverName, serverAddress],
+  )
   const soundcloud = useSoundcloud({
     server: soundcloudServer,
+    site: uploadSite,
+    desktop: desktopAccountShell !== null,
     signedIn,
     // The list of saved sessions is asked for: refused as this was, it shows the page signed out.
     onSignedOut: () => void saved.refresh().catch(() => {}),

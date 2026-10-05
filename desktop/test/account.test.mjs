@@ -153,14 +153,17 @@ describe('the server', () => {
     assert.equal(serverOrigin(undefined), null)
     // Told something that is no address, the app keeps to its own server.
     assert.equal(new Account({ dir, server: 'not an address' }).status().server, 'ambient.town')
+    // The page is handed the address too, for a link to the site: an origin, with nothing after the host.
+    assert.equal(new Account({ dir, server: 'not an address' }).status().address, 'https://ambient.town')
+    assert.equal(new Account({ dir, server: 'https://studio.example/live?x=1' }).status().address, 'https://studio.example')
   })
 })
 
 describe('before anyone signs in', () => {
   it('has no account, and offers a sign-in only once the server has answered', async () => {
     const account = make()
-    assert.deepEqual(account.status(), { server: new URL(url).host, available: false, account: null })
-    assert.deepEqual(await account.look(), { server: new URL(url).host, available: true, account: null })
+    assert.deepEqual(account.status(), { server: new URL(url).host, address: url, available: false, account: null })
+    assert.deepEqual(await account.look(), { server: new URL(url).host, address: url, available: true, account: null })
     assert.equal(rails.state.asked[0].path, '/up')
     // Remembered: the next launch offers it without asking again, on the network or off it.
     rails.state.asked.length = 0
@@ -199,7 +202,7 @@ describe('signing in', () => {
   it('sends the address and password once, and keeps the token and never the password', async () => {
     const account = make()
     assert.deepEqual(await account.signIn(EMAIL, PASSWORD), { account: { email: EMAIL } })
-    assert.deepEqual(account.status(), { server: new URL(url).host, available: true, account: { email: EMAIL } })
+    assert.deepEqual(account.status(), { server: new URL(url).host, address: url, available: true, account: { email: EMAIL } })
 
     const [asked] = rails.state.asked
     assert.equal(`${asked.method} ${asked.path}`, 'POST /device')
@@ -384,7 +387,7 @@ describe('signed in', () => {
   })
 
   it('signs out here and on the server', async () => {
-    assert.deepEqual(await account.signOut(), { server: new URL(url).host, available: true, account: null })
+    assert.deepEqual(await account.signOut(), { server: new URL(url).host, address: url, available: true, account: null })
     assert.equal(rails.state.tokens.size, 0)
     assert.equal(readFileSync(join(dir, ACCOUNT_FILE), 'utf8').includes('made-up-token'), false)
     assert.equal(make().status().account, null)
@@ -551,8 +554,8 @@ describe('what the menu bar is told', () => {
     const heard = []
     const account = make({ onChange: (status) => heard.push(status) })
     const server = new URL(url).host
-    const out = { server, available: true, account: null }
-    const signedIn = { server, available: true, account: { email: EMAIL } }
+    const out = { server, address: url, available: true, account: null }
+    const signedIn = { server, address: url, available: true, account: { email: EMAIL } }
 
     // The server answers for the first time; a second look finds nothing new.
     await account.look()

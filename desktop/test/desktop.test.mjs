@@ -2091,6 +2091,36 @@ describe(
       await page.getByTestId('saved-session-open').waitFor({ state: 'detached' })
     })
 
+    it('says where uploading is done, signed in as it is, and opens that site in the person’s browser', async () => {
+      // Signing in here reaches saved sessions and no more: the upload is the site's own.
+      await page.getByTestId('soundcloud').click()
+      assert.equal(
+        await page.getByTestId('soundcloud-unavailable').textContent(),
+        `Uploading is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there and press Upload. The cover and the text work here.`,
+      )
+      const link = page.getByTestId('soundcloud-site')
+      assert.equal(await link.textContent(), `Open ${account.host}`)
+      assert.equal(await link.getAttribute('href'), account.url)
+
+      await app.evaluate(({ shell }) => {
+        globalThis.openedOutside = []
+        shell.openExternal = async (url) => void globalThis.openedOutside.push(url)
+      })
+      const windows = app.windows().length
+      await link.click()
+      const opened = () => app.evaluate(() => globalThis.openedOutside)
+      for (let tries = 0; tries < 100 && (await opened()).length === 0; tries += 1) {
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      // The shell hands the address to the system as the link has it, whatever a browser would make of it.
+      assert.deepEqual((await opened()).map((url) => new URL(url).origin), [account.url])
+      // No window of the app's own, and the page is where it was.
+      assert.equal(app.windows().length, windows)
+      await page.getByTestId('soundcloud-unavailable').waitFor()
+      await page.keyboard.press('Escape')
+      await page.getByTestId('soundcloud-unavailable').waitFor({ state: 'detached' })
+    })
+
     it('is still signed in when the app is started again', async () => {
       await app.close()
       ;({ app, page, problems } = await launch(home, {
