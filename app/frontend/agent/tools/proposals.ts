@@ -19,6 +19,7 @@ import {
   describeIn,
   freeRow,
   laidAndOffered,
+  layInTurn,
   rowLimit,
   sourceDuration,
   variantsRendered,
@@ -100,7 +101,8 @@ export const proposalTools: AgentTool[] = [
       },
       ['strokes'],
     ),
-    run: async (
+    // Asked again while another call lays strokes or ghosts: this one starts from the field that one leaves.
+    run: (
       args: {
         strokes: (StrokeFields & { soundId: number; startSec: number; note?: string })[]
         note?: string
@@ -108,7 +110,7 @@ export const proposalTools: AgentTool[] = [
       },
       host,
       context,
-    ) => {
+    ) => layInTurn(host, 'nothing was proposed', async (samePieceStill) => {
       const roomFor = () => {
         if (args.strokes.length <= host.proposals.room) return
         fail(
@@ -145,6 +147,8 @@ export const proposalTools: AgentTool[] = [
       }
       // Rendered before the ghosts are there: one painted over at once is heard on the next pass.
       await variantsRendered(host, proposed.map((entry) => entry.stroke))
+      // What was proposed for a piece goes when the piece does: a ghost read for it is not offered on the next.
+      samePieceStill()
       for (const sound of sounds.values()) stillThere(host, sound, 'nothing was proposed')
       // Looked at again: another call may have filled the field while this one's sounds were read.
       roomFor()
@@ -155,7 +159,7 @@ export const proposalTools: AgentTool[] = [
         waiting: host.proposals.snapshot.waiting.length,
         note: HOW_TO_ANSWER,
       }
-    },
+    }),
   },
   {
     name: 'list_proposals',

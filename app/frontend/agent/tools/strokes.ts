@@ -61,7 +61,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, describeVibe, findSound, stillThere, withinLoop } from './shared'
+import { SOUND_ID, describeVibe, findSound, samePiece, stillThere, withinLoop } from './shared'
 
 const STROKE_ID = string('A stroke id from list_strokes or add_strokes.')
 
@@ -194,6 +194,32 @@ export async function variantsRendered(host: AgentHost, strokes: readonly Pick<S
       return which ? host.loadSample(variant, variantUrl(stroke.url, which)).catch(() => null) : null
     }),
   )
+}
+
+/** The call that is laying strokes or ghosts on a field now, by the field's arrangement (add_strokes, propose_strokes). */
+const laying = new WeakMap<object, Promise<unknown>>()
+
+/**
+ * Runs a call that lays strokes or ghosts once the ones before it have ended:
+ * each finds its free rows and its variants on the field as the one before
+ * leaves it. Side by side, both looked before either had laid anything, and
+ * two strokes left without a row took the same one. `lay` is handed a check
+ * to make after its last wait: it refuses, with `left` as what was not done,
+ * when another piece has taken the field since the call was made.
+ */
+export async function layInTurn<T>(host: AgentHost, left: string, lay: (samePieceStill: () => void) => Promise<T>): Promise<T> {
+  const { arrangement } = host
+  const piece = arrangement.piece
+  for (let before = laying.get(arrangement); before; before = laying.get(arrangement)) {
+    await before.catch(() => {})
+  }
+  const laid = lay(() => samePiece(host, piece, left))
+  laying.set(arrangement, laid)
+  try {
+    return await laid
+  } finally {
+    if (laying.get(arrangement) === laid) laying.delete(arrangement)
+  }
 }
 
 /**
@@ -372,10 +398,11 @@ export const strokeTools: AgentTool[] = [
       },
       ['strokes'],
     ),
-    run: async (
+    // Asked again while another call lays strokes or ghosts: this one starts from the field that one leaves.
+    run: (
       args: { strokes: (StrokeFields & { soundId: number; startSec: number })[]; snap?: boolean; select?: boolean },
       host,
-    ) => {
+    ) => layInTurn(host, 'nothing was painted', async (samePieceStill) => {
       const snap = args.snap !== false
       const painted: SampleRegion[] = []
       const sounds = new Map<number, SoundEntry>()
@@ -410,6 +437,8 @@ export const strokeTools: AgentTool[] = [
       // The variants are rendered before the strokes are there, so none is laid silent into a loop that is playing.
       // That is a wait too, so it comes before the look at whether each sound is still there.
       await variantsRendered(host, painted)
+      // The rows, the variants and the lengths were read for the piece that was there: they are not laid on another.
+      samePieceStill()
       for (const sound of sounds.values()) stillThere(host, sound, 'nothing was painted')
       // Only once every stroke is good: a call that is refused leaves no mixer strip behind.
       for (const sound of sounds.values()) host.ensureSound(sound.id, sound.name, sound.url)
@@ -424,7 +453,7 @@ export const strokeTools: AgentTool[] = [
         total: host.arrangement.strokes.length,
         ...(host.engine() ? {} : { note: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
       }
-    },
+    }),
   },
   {
     name: 'update_strokes',

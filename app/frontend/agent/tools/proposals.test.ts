@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import type { LiveEngine } from '@/audio/live-engine'
 import { MAX_WAITING } from '@/pages/live/proposals'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 
@@ -193,6 +194,38 @@ describe('propose_strokes', () => {
     expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, false])
     expect(outcomes[1].ok ? '' : outcomes[1].error).toMatch(new RegExp(`Only ${MAX_WAITING} proposals can wait at once and 40 do`))
     expect(host.proposals.snapshot.waiting).toHaveLength(40)
+  })
+
+  it('offers two calls made at once a free row each', async () => {
+    const { host, long } = await setup()
+    const ghost = { soundId: long.soundId, startSec: 0, durationSec: 4 }
+    const outcomes = await Promise.all([
+      runTool(host, 'propose_strokes', { strokes: [ghost] }, 'script'),
+      runTool(host, 'propose_strokes', { strokes: [ghost] }, 'script'),
+    ])
+    const rows = outcomes.map((outcome) => (outcome.ok ? (outcome.result as Row).proposed[0].row : outcome.error))
+    // Clear of what is already proposed: side by side each looked before the other's ghost was there.
+    expect(new Set(rows).size).toBe(2)
+  })
+
+  it('offers nothing on a piece that took the field while its sound was read', async () => {
+    const { host, long } = await setup()
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+    host.loadSample = async () => {
+      await reading
+      return null
+    }
+    const proposing = runTool(host, 'propose_strokes', { strokes: [{ soundId: long.soundId, startSec: 0 }] }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // The page drops the ghosts that wait when a piece leaves; this one was still on its way.
+    host.newSession()
+    read()
+    expect(await proposing).toEqual({ ok: false, error: 'Another piece took the field while this was read, so nothing was proposed.' })
+    expect(waitingIds(host)).toEqual([])
   })
 
   it('shows in get_state as a count and a hint', async () => {

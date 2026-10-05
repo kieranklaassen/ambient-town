@@ -939,6 +939,8 @@ export class Arrangement {
   private stepsBefore = 0
   /** How many numbers this piece has used up so far: what the next piece counts on from. */
   private stepsOfThis = 0
+  /** How many pieces were on the field before this one; see `piece`. */
+  private piecesBefore = 0
   // Tempo changes since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
   /**
@@ -981,6 +983,7 @@ export class Arrangement {
         // The document's count starts over with every load, the engine's past `replace` as well:
         // the numbers go on from the piece before, ahead of whoever reads them on hearing of it.
         this.stepsBefore += this.stepsOfThis
+        this.piecesBefore += 1
         setFieldTempo(tempoOf(this.document.score))
       }
       this.stepsOfThis = this.document.log.lastSeq
@@ -1796,6 +1799,17 @@ export class Arrangement {
     this.amend(mixUpgradeOps(this.document.score), 'Mix')
     this.tidy()
     this.settle()
+  }
+
+  /**
+   * Which piece is on the field, counted from the first: it goes up each time
+   * another takes its place (`replace`, or the engine's empty piece over one
+   * it cannot play). Whoever waits on something and then writes to the piece
+   * reads it before and after: two readings that differ mean what was worked
+   * out belongs to a piece that has left.
+   */
+  get piece(): number {
+    return this.piecesBefore
   }
 
   /**
