@@ -532,7 +532,8 @@ export class WatchedFolder {
       if (folder !== this.folder) return
     }
 
-    const taken = new Set()
+    // A file with no title goes by its own name, which no other file has: a title that spells the same does not take it.
+    const taken = new Set(still.filter((file) => !titles.get(file)).map((file) => file.relative))
     const listed = new Map()
     const files = []
     let renamed = false
@@ -543,9 +544,12 @@ export class WatchedFolder {
       const fileName = file.relative.slice(slash + 1)
       const extension = extname(fileName)
       // Under its title where it has one, and with the file's own name beside it when another recording has that title.
-      let name = title ? `${under}${title}${extension}` : file.relative
-      if (taken.has(name)) name = `${under}${title} (${basename(fileName, extension)})${extension}`
-      if (taken.has(name)) name = file.relative
+      let name = file.relative
+      if (title) {
+        name = `${under}${title}${extension}`
+        if (taken.has(name)) name = `${under}${title} (${basename(fileName, extension)})${extension}`
+        if (taken.has(name)) name = file.relative
+      }
       taken.add(name)
 
       const gone = this.names[file.relative] ?? []
