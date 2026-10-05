@@ -20,6 +20,8 @@ class DevicesController < ApplicationController
 
   def create
     if user = User.authenticate_by(credentials)
+      return render_error NO_OTHER_ACCOUNT, :forbidden if shut_out?(user)
+
       device = user.sessions.create!(user_agent: request.user_agent, ip_address: request.remote_ip)
       render json: { account: user.account, token: device.device_token }, status: :created
     else

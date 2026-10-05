@@ -179,14 +179,23 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal @user.email_address, response.parsed_body["account"]["email"]
   end
 
-  test "where the site is its owner's alone, a device signed in to another account is turned away as a browser is" do
+  test "where the site is its owner's alone, a device signed in to another account is turned away, and not as one whose sign-in ended" do
     token = @user.sessions.create!.device_token
 
     with_owner_only do
       get device_path, headers: { "Authorization" => "Bearer #{token}" }
-      assert_response :unauthorized
+      assert_response :forbidden
+      assert_equal NO_OTHER_ACCOUNT, response.parsed_body["error"]
+
+      get root_path, headers: { "Authorization" => "Bearer #{token}" }
+      assert_response :forbidden
       assert_equal NO_OTHER_ACCOUNT, response.parsed_body["error"]
     end
+
+    # Its token was left as it was, and is good again once the site is opened.
+    get device_path, headers: { "Authorization" => "Bearer #{token}" }
+    assert_response :success
+    assert_equal @user.email_address, response.parsed_body["account"]["email"]
   end
 
   test "where the site is its owner's alone, its owner's sign-in resumes" do

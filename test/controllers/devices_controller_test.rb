@@ -215,6 +215,22 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "where the site is its owner's alone, a device signs in to its owner's account and no other, and one turned away is told so and makes no session" do
+    User.owner.update!(password: "the owner's own")
+
+    with_owner_only do
+      assert_no_difference -> { Session.count } do
+        post device_path, params: { email_address: @user.email_address, password: "password" }, as: :json
+      end
+      assert_response :forbidden
+      assert_equal({ "error" => Authentication::NO_OTHER_ACCOUNT }, response.parsed_body)
+
+      post device_path, params: { email_address: User::OWNER_EMAIL, password: "the owner's own" }, as: :json
+      assert_response :created
+      assert_equal User.owner.sessions.sole, Session.for_device(response.parsed_body["token"])
+    end
+  end
+
   test "a device that saves with a sign-in that has ended is told to sign in again, not to reload a page" do
     token = device_token
     post arrangements_path, params: { name: "Dusk", score: SCORE, made: [] }, headers: bearer(token), as: :json

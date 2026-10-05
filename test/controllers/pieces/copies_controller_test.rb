@@ -1,6 +1,9 @@
 require "test_helper"
+require "test_helpers/piece_test_helper"
 
 class Pieces::CopiesControllerTest < ActionDispatch::IntegrationTest
+  include PieceTestHelper
+
   SCORE = { "id" => "ambient-live", "tracks" => [ { "id" => "synth", "kind" => "instrument" } ], "groups" => [ { "id" => "clips" } ] }.freeze
   MADE = [ { "sampleId" => 2_000_000_000, "notes" => [ { "note" => 60, "gain" => nil } ] } ].freeze
   TAKE_UID = "0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11".freeze
@@ -127,6 +130,16 @@ class Pieces::CopiesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :forbidden
     assert_equal ENDED, response.parsed_body
+  end
+
+  test "a copy of a piece that is deleted while the request is under way is refused as an ended share, and nothing is made" do
+    with_the_piece_deleted_once_found(@piece, asked_by: @friend) do
+      post arrangement_copy_path(@piece)
+    end
+
+    assert_response :forbidden
+    assert_equal ENDED, response.parsed_body
+    assert_equal [ 0, 0, 0, 0 ], [ Arrangement.count, @friend.takes.count, @friend.sound_files.count, @friend.arrangements.count ]
   end
 
   test "someone the piece was never shared with is told there is no such piece, and nobody signed in is told to sign in" do

@@ -39,12 +39,15 @@ module Authentication
     end
 
     # Signing in again would not help, so the account is told why instead of being asked to:
-    # a page on the login page, and a fetch or a device where it asked.
+    # a page on the login page, and a fetch or a device where it asked. A fetch from a page
+    # is answered as one that is not signed in (401). A device is answered as one that may
+    # not (403): the desktop app forgets its token on a 401 and on nothing else, and this
+    # token is to be good again once the site is opened.
     def refuse_other_account
       if request.format.html? && !device_token?
         redirect_to new_session_path, inertia: { errors: { email_address: NO_OTHER_ACCOUNT } }
       else
-        render json: { error: NO_OTHER_ACCOUNT }, status: :unauthorized
+        render json: { error: NO_OTHER_ACCOUNT }, status: device_token? ? :forbidden : :unauthorized
       end
     end
 

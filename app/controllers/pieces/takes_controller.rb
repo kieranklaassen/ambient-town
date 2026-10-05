@@ -19,23 +19,10 @@ class Pieces::TakesController < ApplicationController
   end
 
   # Uploading a take the owner already has changes nothing: a take never changes once it is
-  # recorded. The answer is the same either way, so that it does not say which takes the
-  # owner has.
+  # recorded. The answer is the same either way, and never that a take was made, so that it
+  # does not say which takes the owner has.
   def create
-    take = @arrangement.user.takes.find_or_initialize_by(uid: params[:uid].to_s)
-    return render json: { uid: take.uid } if take.persisted?
-
-    take.audio.attach(params[:audio]) if params[:audio].respond_to?(:tempfile)
-    if take.save || take.errors.of_kind?(:uid, :taken)
-      # Taken when it was sent twice at once: the other upload went in after this one looked for the take.
-      render json: { uid: take.uid }
-    else
-      render_error take.errors.full_messages.to_sentence, :unprocessable_entity
-    end
-  rescue ActiveRecord::RecordNotUnique
-    render json: { uid: take.uid }
-  rescue SystemCallError, ActiveStorage::IntegrityError
-    not_stored take
+    keep_audio @arrangement.user.takes.find_or_initialize_by(uid: params[:uid].to_s)
   end
 
   private

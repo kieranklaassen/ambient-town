@@ -178,6 +178,16 @@ class Pieces::SoundFilesControllerTest < ActionDispatch::IntegrationTest
     assert_equal file_fixture("tone.wav").binread, @owner.sound_files.find_by!(uid: TONE_UID).audio.download
   end
 
+  test "a file from that person that could not be read to tell its hash is answered as one the disk would not take" do
+    while_no_upload_can_be_read do
+      assert_no_difference -> { SoundFile.count } do
+        post arrangement_sound_files_path(@piece), params: { uid: TONE_UID, audio: audio }
+      end
+      assert_response :insufficient_storage
+      assert_equal AccountEndpoint::NOT_STORED, response.parsed_body["error"]
+    end
+  end
+
   test "the same file sent twice at once is in the owner's account once, and neither upload is refused" do
     while_the_same_file_lands_from_elsewhere do
       post arrangement_sound_files_path(@piece), params: { uid: TONE_UID, audio: audio }
@@ -257,6 +267,15 @@ class Pieces::SoundFilesControllerTest < ActionDispatch::IntegrationTest
       yield
     ensure
       disk.singleton_class.send(:remove_method, :upload)
+    end
+
+    # As when the disk gives an upload up before it was read through: its hash cannot be told.
+    def while_no_upload_can_be_read
+      read = SoundFile.method(:uid_of)
+      SoundFile.define_singleton_method(:uid_of) { |_path| raise Errno::EIO }
+      yield
+    ensure
+      SoundFile.define_singleton_method(:uid_of, read)
     end
 
     # Another upload of the same file goes in right after the request's first look for it.

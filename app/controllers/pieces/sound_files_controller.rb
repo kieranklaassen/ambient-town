@@ -23,24 +23,15 @@ class Pieces::SoundFilesController < ApplicationController
   end
 
   # Uploading a file the owner already has changes nothing: the uid is a hash of its bytes.
-  # The answer is the same either way, so that it does not say which files the owner has.
+  # The answer is the same either way, and never that a file was made, so that it does not
+  # say which files the owner has.
   def create
     return render_error(NOT_ITS_BYTES, :unprocessable_entity) if member? && !named_by_its_bytes?
 
-    file = @arrangement.user.sound_files.find_or_initialize_by(uid: params[:uid].to_s)
-    return render json: { uid: file.uid } if file.persisted?
-
-    file.audio.attach(params[:audio]) if params[:audio].respond_to?(:tempfile)
-    if file.save || file.errors.of_kind?(:uid, :taken)
-      # Taken when it was sent twice at once: the other upload went in after this one looked for the file.
-      render json: { uid: file.uid }
-    else
-      render_error file.errors.full_messages.to_sentence, :unprocessable_entity
-    end
-  rescue ActiveRecord::RecordNotUnique
-    render json: { uid: file.uid }
-  rescue SystemCallError, ActiveStorage::IntegrityError
-    not_stored file
+    keep_audio @arrangement.user.sound_files.find_or_initialize_by(uid: params[:uid].to_s)
+  rescue SystemCallError
+    # The upload could not be read to tell its hash: it is no more kept than one the disk would not take.
+    not_stored nil
   end
 
   private

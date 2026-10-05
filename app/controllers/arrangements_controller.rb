@@ -35,9 +35,11 @@ class ArrangementsController < ApplicationController
   #
   # A save by a person the piece is shared with has to name one: it goes over
   # someone else's work. It leaves the name alone, which is the owner's to give.
+  # It marks the share opened, as showing the piece does: whoever saves it has it open.
   def update
     return render_error(NO_REVISION, :unprocessable_entity) if member? && !started_from
 
+    mark_opened
     @arrangement.assign_attributes(member? ? arrangement_params.except("name") : arrangement_params)
     @arrangement.lock_version = started_from if started_from
     save @arrangement, :ok

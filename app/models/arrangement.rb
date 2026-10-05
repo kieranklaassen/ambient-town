@@ -78,10 +78,12 @@ class Arrangement < ApplicationRecord
   end
 
   # Who made the last save, as an account is told it: names are not one person's alone, so
-  # the answer says whether it was the account that asks. Nil where that is not known: the
-  # last save did not say, or its account is gone.
+  # the answer says whether it was the account that asks. Nil where the last save did not
+  # say, which a page takes for the owner's own. A save whose account is gone has no name
+  # left to give, and was not the owner's, whose pieces go with them: it is answered as
+  # someone else's, so that the owner's page asks before it opens it.
   def saved_by(asking)
-    { name: saver.name, you: saver == asking } if saver && last_save_known?
+    { name: saver&.name, you: saver == asking } if last_save_known?
   end
 
   # The last save the owner made. A build from before pieces were shared goes by the revision

@@ -1,6 +1,9 @@
 require "test_helper"
+require "test_helpers/piece_test_helper"
 
 class PieceSharesControllerTest < ActionDispatch::IntegrationTest
+  include PieceTestHelper
+
   SCORE = { "id" => "ambient-live", "tracks" => [ { "id" => "synth", "kind" => "instrument" } ], "groups" => [ { "id" => "clips" } ] }.freeze
   SHARED = "This piece is shared with that address. An account that has it finds the piece under Shared with you. " \
     "No mail is sent, so tell them yourself."
@@ -131,7 +134,7 @@ class PieceSharesControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
-  test "sharing again after an end gives the piece back through the same row, as one not opened yet" do
+  test "sharing again after an end gives the piece back through the same row, as one not opened yet that stays with the person who opened it" do
     share = PieceShare.share(@piece, "other@example.com")
     share.open_by(@friend)
     delete arrangement_share_path(@piece, share)
@@ -139,15 +142,40 @@ class PieceSharesControllerTest < ActionDispatch::IntegrationTest
     post arrangement_shares_path(@piece), params: { email_address: "other@example.com" }, as: :json
     assert_response :created
     assert_equal({ "message" => SHARED }, response.parsed_body)
+    assert_equal @friend.id, share.reload.member_id
 
     get arrangement_shares_path(@piece)
     assert_equal [ [ share.id, false, nil ] ], response.parsed_body["shares"].map { |row| row.values_at("id", "opened", "name") }
 
     sign_in_as @friend
+    token = page_token
     get arrangements_path
     assert_equal [ [ @piece.id, false ] ], response.parsed_body["shared"].map { |row| row.values_at("id", "opened") }
-    get arrangement_path(@piece)
+    get arrangement_path(@piece), headers: { "X-CSRF-Token" => token }
     assert_response :success
+    get arrangements_path
+    assert_equal [ [ @piece.id, true ] ], response.parsed_body["shared"].map { |row| row.values_at("id", "opened") }
+
+    sign_in_as @owner
+    get arrangement_shares_path(@piece)
+    assert_equal [ [ share.id, true, "Robin" ] ], response.parsed_body["shares"].map { |row| row.values_at("id", "opened", "name") }
+  end
+
+  test "a save by a person the piece is shared with marks the share opened as opening it does, and the owner is then shown their name" do
+    PieceShare.share(@piece, "other@example.com")
+    sign_in_as @friend
+    token = page_token
+
+    with_forgery_protection do
+      patch arrangement_path(@piece), params: { score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, headers: { "X-CSRF-Token" => token }, as: :json
+    end
+    assert_response :success
+    get arrangements_path
+    assert_equal true, response.parsed_body["shared"].sole["opened"]
+
+    sign_in_as @owner
+    get arrangement_shares_path(@piece)
+    assert_equal [ [ "o…@example.com", true, "Robin" ] ], response.parsed_body["shares"].map { |share| share.values_at("hint", "opened", "name") }
   end
 
   test "a person a piece is shared with sees none of its shares, shares it with nobody and ends nobody else's share" do
@@ -229,6 +257,18 @@ class PieceSharesControllerTest < ActionDispatch::IntegrationTest
     end
 
     assert_equal 1, PieceShare.count
+  end
+
+  test "sharing a piece that is deleted while the request is under way is answered as a piece that is gone, with the account, and shares nothing" do
+    with_the_piece_deleted_once_found(@piece, asked_by: @owner) do
+      assert_no_difference -> { PieceShare.count } do
+        post arrangement_shares_path(@piece), params: { email_address: "other@example.com" }, as: :json
+      end
+    end
+
+    assert_response :not_found
+    assert_equal({ "error" => "That saved session is gone.", "account" => @owner.public_id }, response.parsed_body)
+    assert_not Arrangement.exists?(@piece.id)
   end
 
   test "the piece is the one the path names, whatever the body or the query says" do

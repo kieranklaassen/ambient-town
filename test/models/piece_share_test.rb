@@ -87,7 +87,7 @@ class PieceShareTest < ActiveSupport::TestCase
     assert_nil @piece.share_of(@friend)
   end
 
-  test "sharing again after an end gives the piece back through the same row, as one not opened yet" do
+  test "sharing again after an end gives the piece back through the same row, as one not opened yet that stays with the account that opened it" do
     share = PieceShare.share(@piece, "other@example.com")
     share.open_by(@friend)
     share.end!
@@ -97,10 +97,61 @@ class PieceShareTest < ActiveSupport::TestCase
     assert_equal share.id, again.id
     assert_nil again.ended_at
     assert_nil again.opened_at
-    assert_nil again.member_id
+    assert_equal @friend.id, again.member_id
     assert_operator again.shared_at, :>, share.shared_at
     assert_equal [ @piece ], Arrangement.shared_with(@friend).to_a
+    assert_equal({ id: share.id, hint: "o…@example.com", since: again.shared_at.iso8601, opened: false }, again.summary)
     assert_equal 1, PieceShare.count
+
+    # The account it stayed with opens it again.
+    again.open_by(@friend)
+    assert again.reload.opened_at
+    assert_equal "Robin", again.summary[:name]
+  end
+
+  test "a share that was an account's once is kept as ended when it ends again before that account opened it again" do
+    share = PieceShare.share(@piece, "other@example.com")
+    share.open_by(@friend)
+    share.end!
+    again = PieceShare.share(@piece, "other@example.com")
+
+    again.end!
+
+    assert_equal [ share ], PieceShare.all.to_a
+    assert share.reload.ended_at
+    assert_equal [ share ], PieceShare.of(@friend).to_a
+    assert_empty Arrangement.shared_with(@friend)
+  end
+
+  test "a share taken up again whose account has since changed its address is nobody's until an account with the address opens it" do
+    share = PieceShare.share(@piece, "other@example.com")
+    share.open_by(@friend)
+    share.end!
+    @friend.update!(email_address: "moved@example.com")
+    later = User.create!(email_address: "other@example.com", name: "Later", password: "a long password")
+
+    again = PieceShare.share(@piece, "other@example.com")
+
+    assert_equal [ share.id, nil, nil ], [ again.id, again.member_id, again.opened_at ]
+    assert_empty Arrangement.shared_with(@friend)
+    assert_equal [ @piece ], Arrangement.shared_with(later).to_a
+
+    again.open_by(later)
+    assert_equal later.id, again.reload.member_id
+    assert_equal "Later", again.summary[:name]
+  end
+
+  test "a share taken up again whose account is gone is nobody's, and the account made with its address later has the piece" do
+    share = PieceShare.share(@piece, "other@example.com")
+    share.open_by(@friend)
+    share.end!
+    @friend.destroy!
+
+    again = PieceShare.share(@piece, "other@example.com")
+    later = User.create!(email_address: "other@example.com", name: "Later", password: "a long password")
+
+    assert_equal [ share.id, nil ], [ again.id, again.member_id ]
+    assert_equal [ @piece ], Arrangement.shared_with(later).to_a
   end
 
   test "opening a share binds it to the account, and a later account with the same address reaches nothing through it" do

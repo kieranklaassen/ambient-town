@@ -2,8 +2,9 @@
 # and save it, as its owner does; the first account to open it is the one the share stays
 # with, whatever becomes of the address after.
 #
-# The piece, its owner and that account are kept as plain numbers, and the row is kept when
-# the piece goes, so that the person it was shared with can still be told the share ended.
+# The piece, its owner and that account are kept as plain numbers. The row of a share that
+# stays with an account is kept when the share ends and when the piece goes, so that the
+# person it was shared with can still be told the share ended: their page may hold the piece.
 # A row gives access only while it stands: it has not ended, the piece it names is still
 # its owner's, and the piece is no younger piece that was given the same id.
 class PieceShare < ApplicationRecord
@@ -30,7 +31,9 @@ class PieceShare < ApplicationRecord
   # Shares the piece with an address and answers the share; or one that was not made, with why
   # in its errors, for what is no address, for the owner's own, and for one address too many.
   # An address the piece is shared with already keeps its share as it is. A share that ended
-  # is taken up again in its own row, as one nobody has opened.
+  # is taken up again in its own row, as one not opened yet: the person is told of the piece
+  # again, and the owner is shown their name once they open it again. It stays with the
+  # account that opened it before while that account has the address, and with nobody otherwise.
   #
   # The piece is read again and its shares are counted inside the transaction that writes,
   # which the database gives to one writer at a time: so neither a delete of the piece nor
@@ -51,7 +54,8 @@ class PieceShare < ApplicationRecord
         share.tap { share.errors.add :email_address, FULL }
       else
         piece.piece_shares.find_or_initialize_by(email_address: share.email_address).tap do |row|
-          row.update!(owner_id: piece.user_id, shared_at: Time.current, ended_at: nil, opened_at: nil, member: nil)
+          row.member = nil unless row.member&.email_address == row.email_address
+          row.update!(owner_id: piece.user_id, shared_at: Time.current, ended_at: nil, opened_at: nil)
         end
       end
     end
@@ -60,14 +64,17 @@ class PieceShare < ApplicationRecord
     find_by!(arrangement_id: share.arrangement_id, email_address: share.email_address)
   end
 
-  # The account that opens the share first is the one it stays with.
+  # The account that opens the share first is the one it stays with: a share that is open is
+  # left as it is. One that was taken up again is opened again, by the account it stayed with.
   def open_by(user)
-    update!(opened_at: Time.current, member: user) unless member_id
+    update!(opened_at: Time.current, member: user) unless opened_at
   end
 
-  # A share nobody opened goes altogether, so that an address typed wrong is not kept.
+  # A share no account ever opened goes altogether, so that an address typed wrong is not kept.
+  # One that stays with an account is kept as ended, opened or not since it was last made:
+  # the row is what tells that account the share ended.
   def end!
-    opened_at ? update!(ended_at: Time.current) : destroy!
+    opened_at || member_id ? update!(ended_at: Time.current) : destroy!
   end
 
   # What the piece's owner is shown of a share: a hint of the address they typed, and the

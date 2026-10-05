@@ -233,7 +233,50 @@ class JoinsControllerTest < ActionDispatch::IntegrationTest
     assert_equal @invitation, AccountInvitation.live(@token)
   end
 
+  test "an eleventh lookup, and an eleventh acceptance, within three minutes is turned away in words, and the acceptance leaves the invitation to be accepted" do
+    with_attempts_counted do
+      10.times do
+        post invitation_join_path, params: { token: @token }, as: :json
+        assert_response :success
+      end
+      post invitation_join_path, params: { token: @token }, as: :json
+      assert_response :too_many_requests
+      assert_equal({ "error" => "Too many attempts. Try again later." }, response.parsed_body)
+
+      # Counted apart: the lookups took none of the acceptances.
+      10.times do
+        post join_path, params: { token: @token, name: " ", password: "too short" }
+        assert_redirected_to join_path
+        follow_redirect!
+        assert_equal %w[ name password ], inertia_props["props"]["errors"].keys.sort
+      end
+      assert_no_difference -> { User.count } do
+        post join_path, params: { token: @token, name: "Friend", password: "a long password" }
+      end
+      assert_redirected_to join_path
+      assert_not cookies[:session_id].present?
+      follow_redirect!
+      assert_equal({ "password" => "Too many attempts. Try again later." }, inertia_props["props"]["errors"])
+    end
+
+    assert_equal @invitation, AccountInvitation.live(@token)
+    post join_path, params: { token: @token, name: "Friend", password: "a long password" }
+    assert_redirected_to root_url
+  end
+
   private
+    # The test environment's cache keeps nothing, so there no limiter counts. Each limiter
+    # holds the store it was given when its controller was read, so that store is the one
+    # to count: for as long as the block runs it counts in a store that keeps what it is given.
+    def with_attempts_counted
+      counting = ActiveSupport::Cache::MemoryStore.new
+      held = JoinsController.cache_store
+      held.define_singleton_method(:increment) { |*arguments, **options| counting.increment(*arguments, **options) }
+      yield
+    ensure
+      held.singleton_class.send(:remove_method, :increment)
+    end
+
     def with_forgery_protection
       previous, ActionController::Base.allow_forgery_protection = ActionController::Base.allow_forgery_protection, true
       yield

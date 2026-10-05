@@ -94,6 +94,21 @@ class ArrangementTest < ActiveSupport::TestCase
     assert_nil arrangement.saved_by(users(:other))
   end
 
+  test "a save whose account has since gone is someone else's with no name, to the owner and to anyone else: it is not one that did not say" do
+    arrangement = @user.arrangements.new(name: "Dusk", score: SCORE)
+    arrangement.save_by(@user)
+    arrangement.assign_attributes(score: SCORE.merge("bpm" => 90))
+    arrangement.save_by(users(:other))
+    third = User.create!(email_address: "third@example.com", name: "Third", password: "a long password")
+
+    users(:other).destroy!
+
+    listed = Arrangement.summaries.find(arrangement.id)
+    assert_equal({ name: nil, you: false }, listed.saved_by(@user))
+    assert_equal({ name: nil, you: false }, listed.saved_by(third))
+    assert_equal [ 0, 1 ], [ listed.owners_revision, listed.lock_version ]
+  end
+
   test "a save that does not say who made it counts as the owner's own: an earlier build takes a save from nobody else" do
     arrangement = @user.arrangements.new(name: "Dusk", score: SCORE)
     arrangement.save_by(@user)

@@ -160,7 +160,7 @@ class UserTest < ActiveSupport::TestCase
     assert_empty Arrangement.shared_with(later)
   end
 
-  test "removing an account that made a piece's last save leaves the piece with no saver, and its revision where it was" do
+  test "removing an account that made a piece's last save leaves the save as someone else's with no name, and its revision where it was" do
     owner, friend = users(:owner), users(:other)
     piece = owner.arrangements.create!(name: "Dusk", score: SCORE)
     piece.assign_attributes(score: SCORE.merge("bpm" => 90))
@@ -169,7 +169,7 @@ class UserTest < ActiveSupport::TestCase
 
     friend.destroy!
 
-    assert_nil piece.reload.saved_by(owner)
+    assert_equal({ name: nil, you: false }, piece.reload.saved_by(owner))
     assert_equal 1, piece.lock_version
     assert_equal SCORE.merge("bpm" => 90), piece.score
   end
