@@ -36,6 +36,13 @@ class SessionsController < ApplicationController
   end
 
   private
+    # Only signing out needs a sign-in here. Where it has already ended (in another tab, by a
+    # new password) the page's fetch is told it is signed out: led to the login page it sends
+    # its DELETE on there, is told 404, and the page goes on showing the account.
+    def request_authentication
+      request.format.json? ? head(:no_content) : super
+    end
+
     def refuse(message, status)
       respond_to do |format|
         format.html { redirect_to new_session_path, inertia: { errors: { email_address: message } } }

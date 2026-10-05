@@ -94,6 +94,17 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_nil inertia_props["props"]["account"]
   end
 
+  test "destroy from the page where the sign-in has already ended is a sign-out all the same" do
+    # Ended in another tab, or by a new password. A fetch follows a redirect with the DELETE it
+    # sent, and the login page takes none: the page was told 404 and went on showing the account.
+    delete session_path, as: :json
+    assert_response :no_content
+
+    # A page that was asked to sign out still ends at the login page.
+    delete session_path
+    assert_redirected_to new_session_path
+  end
+
   test "signing in at the login page leads back to a page that was asked for, never to something that was sent" do
     # The page's own sign-out, from a tab whose sign-in was ended in another.
     delete session_path, as: :json
