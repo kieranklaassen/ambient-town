@@ -199,4 +199,62 @@ describe('the page’s export', () => {
     expect(page().result).toBeNull()
     expect(page().note).toBeNull()
   })
+
+  it('runs one export when two are asked for in the same moment', async () => {
+    const { asked, run, save, page } = mount()
+    const loop: ExportSettings = { ...DEFAULT_EXPORT_SETTINGS, shape: 'loop', passes: 2 }
+    let first = Promise.resolve()
+    let second = Promise.resolve()
+    act(() => {
+      // Both from the page as it is drawn now, as two tool calls side by side are, or a press as a tool's call arrives.
+      const drawn = page()
+      first = drawn.exportAudio()
+      second = drawn.exportAudio(loop)
+    })
+    expect(run).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      for (const each of asked) each.done()
+      await Promise.all([first, second])
+    })
+    expect(asked.map((each) => each.settings.shape)).toEqual(['one-shot'])
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells an upload asked for in the same moment as an export that one is running', async () => {
+    const { asked, run, page } = mount()
+    let exported = Promise.resolve()
+    let rendered: Promise<unknown> = Promise.resolve()
+    act(() => {
+      const drawn = page()
+      exported = drawn.exportAudio()
+      rendered = drawn.renderForUpload()
+      rendered.catch(() => {})
+    })
+    expect(run).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      for (const each of asked) each.done()
+      await exported
+      await rendered.catch(() => {})
+    })
+    await expect(rendered).rejects.toThrow('An export is running. Upload when it is done.')
+  })
+
+  it('knows an export is running before the page has drawn it', async () => {
+    const { asked, page } = mount()
+    let exported = Promise.resolve()
+    act(() => {
+      const drawn = page()
+      expect(drawn.running()).toBe(false)
+      exported = drawn.exportAudio()
+      // What is drawn is a render behind; whoever asks in the same tick is told as it is.
+      expect(drawn.exporting).toBe(false)
+      expect(drawn.running()).toBe(true)
+    })
+    expect(page().running()).toBe(true)
+    await act(async () => {
+      asked[0].done()
+      await exported
+    })
+    expect(page().running()).toBe(false)
+  })
 })

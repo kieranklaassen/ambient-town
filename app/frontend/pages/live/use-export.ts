@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 
 import type { BounceNotes } from '@/audio/bounce-notes'
 import type { LiveEngine } from '@/audio/live-engine'
@@ -33,8 +33,10 @@ interface UseExportOptions {
  * as downloads and Upload sends one on: there is one way of rendering.
  */
 export interface PageExport {
-  /** A render is under way. */
+  /** A render is under way, as the page last drew it. */
   exporting: boolean
+  /** The same as it is this moment, for whoever asks before the page has drawn again (an agent's tool). */
+  running: () => boolean
   /** How far the export that is running is, and when it began on `Date.now`'s clock. */
   progress: ExportProgress | null
   startedAt: number | null
@@ -66,6 +68,9 @@ export function useExport({
   save = saveBlob,
 }: UseExportOptions): PageExport {
   const [exporting, setExporting] = useState(false)
+  // Set as a render begins, before anything is waited for: `exporting` is a
+  // draw behind, and two asks in one tick would both find it false.
+  const runningRef = useRef(false)
   const [progress, setProgress] = useState<ExportProgress | null>(null)
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [result, setResult] = useState<ExportResult | null>(null)
@@ -78,7 +83,8 @@ export function useExport({
    */
   async function produce(settings: ExportSettings): Promise<ExportResult | null> {
     const engine = engineRef.current
-    if (!engine || exporting) return null
+    if (!engine || runningRef.current) return null
+    runningRef.current = true
     setExporting(true)
     setStartedAt(Date.now())
     setProgress({ phase: 'rendering', fraction: 0, renderedSec: 0, totalSec: 0 })
@@ -87,6 +93,7 @@ export function useExport({
       setResult(rendered)
       return rendered
     } finally {
+      runningRef.current = false
       setExporting(false)
       setProgress(null)
       setStartedAt(null)
@@ -94,7 +101,7 @@ export function useExport({
   }
 
   async function exportAudio(settings: ExportSettings = panel) {
-    if (!engineRef.current || exporting) return
+    if (!engineRef.current || runningRef.current) return
     setNote(null)
     try {
       const rendered = await produce(settings)
@@ -121,5 +128,7 @@ export function useExport({
     setResult(null)
   }
 
-  return { exporting, progress, startedAt, result, note, exportAudio, renderForUpload, forget }
+  const running = () => runningRef.current
+
+  return { exporting, running, progress, startedAt, result, note, exportAudio, renderForUpload, forget }
 }

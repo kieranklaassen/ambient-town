@@ -1342,6 +1342,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The export itself: one render at a time, how far it is, the files it left and the line about them.
   const {
     exporting,
+    running: exportRunning,
     progress: exportProgress,
     startedAt: exportStartedAt,
     result: exportResult,
@@ -3785,7 +3786,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     push: push.connection,
     soundcloud,
     engine: () => engineRef.current,
-    state: () => pageState,
+    // `pageState` is the page as last drawn, and an export begins between two draws:
+    // a second one asked for in the same tick is told that one is rendering.
+    state: () => (exportRunning() && !pageState.exporting ? { ...pageState, exporting: true } : pageState),
     settle: agent.settle,
     renderContext: () => ({ sampleRate: engineRef.current?.context.sampleRate ?? 48_000 }),
     renderMade: (recipe, source) => {
