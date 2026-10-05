@@ -34,7 +34,7 @@ import {
   type StripDestination,
 } from '@kieranklaassen/live-mix'
 
-import { SYNTH_TRACK, brushSampleId, brushTrackName, inTheMix } from '@/audio/arrangement-score'
+import { SYNTH_TRACK, brushSampleId, brushTrackName } from '@/audio/arrangement-score'
 import { BEATS_PER_BAR } from '@/audio/tempo'
 
 import { createValueStore, type ReadableValue } from './value-store'
@@ -130,16 +130,13 @@ export function energyOf(set: PerformSet, dials: Readonly<Record<string, number>
 }
 
 /** The tracks the Energy dial climbs through: the painted sounds that have a stroke, first used first. */
-export function ladderOf(sounds: readonly { sampleId: number; strokes: number; carries?: number }[]): string[] {
-  return sounds.filter(inTheMix).map((sound) => soundTrack(sound.sampleId))
+export function ladderOf(sounds: readonly { sampleId: number; strokes: number }[]): string[] {
+  return sounds.filter((sound) => sound.strokes > 0).map((sound) => soundTrack(sound.sampleId))
 }
 
 /** What of an arrangement a rig follows: the set it keeps and the sounds it has. */
 export interface PerformedPiece {
-  readonly snapshot: {
-    perform: PerformSet
-    sounds: readonly { sampleId: number; strokes: number; carries?: number }[]
-  }
+  readonly snapshot: { perform: PerformSet; sounds: readonly { sampleId: number; strokes: number }[] }
   onChange(listener: () => void): () => void
 }
 

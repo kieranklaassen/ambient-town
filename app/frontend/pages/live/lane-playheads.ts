@@ -7,16 +7,12 @@
 // never shorter than the field, so while a lane is in the blank tape after
 // the field's end its playhead is off the field and is not drawn.
 
-import { inTheMix } from '@/audio/arrangement-score'
-
 import { LOOP_LENGTH_SEC } from './timeline-model'
 
 /** What a lane's playhead needs to know of a sound. */
 export interface LaneSound {
   sampleId: number
   strokes: number
-  /** The strokes on its own track, with those of sounds merged into it: none for a sound merged into another, whose lane is that one's. */
-  carries?: number
   /** How long the sound's lane is, in seconds. */
   laneSec: number
 }
@@ -47,7 +43,7 @@ export function lanePlayheads(
 ): LanePlayhead[] {
   const heads: LanePlayhead[] = []
   for (const sound of sounds) {
-    if (!inTheMix(sound) || sound.laneSec === LOOP_LENGTH_SEC) continue
+    if (sound.strokes === 0 || sound.laneSec === LOOP_LENGTH_SEC) continue
     const positionSec = lanePositionSec(sound.laneSec, elapsedSec)
     if (positionSec >= LOOP_LENGTH_SEC) continue
     heads.push({ sampleId: sound.sampleId, colour: colours.get(sound.sampleId) ?? 1, positionSec })

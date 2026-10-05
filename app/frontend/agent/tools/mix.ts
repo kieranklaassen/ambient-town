@@ -13,7 +13,7 @@ import {
   type Operation,
 } from '@kieranklaassen/live-mix'
 
-import { INPUT_TRACK, SYNTH_TRACK, channelOf, soundTrackName } from '@/audio/arrangement-score'
+import { INPUT_TRACK, SYNTH_TRACK, mergedInto, soundStrip, soundStripOwner } from '@/audio/arrangement-score'
 import { LIVE_CONTROLS, liveControl, type LiveControlId } from '@/audio/live-controls'
 import { HELD_NOTICE, brushTrackName, type EffectChannel, type LiveEngine } from '@/audio/live-engine'
 import {
@@ -26,7 +26,7 @@ import {
   stripToolsFor,
   type StripToolId,
 } from '@/audio/strip-tools'
-import { channelChoice, mergedInto, type KeptChain, type MergeSide } from '@/pages/live/channel-merge'
+import { channelChoice, hostsPlugin, type KeptChain, type MergeSide } from '@/pages/live/channel-merge'
 
 import type { AgentHost } from '../host'
 import {
@@ -60,8 +60,8 @@ function describeMixRow(host: AgentHost, sampleId: number) {
   const engine = needEngine(host)
   const sound = host.arrangement.snapshot.sounds.find((entry) => entry.sampleId === sampleId)
   const { score } = engine.arbiter
-  const channel = channelOf(score, sampleId)
-  const strip = findStripHost(score, brushTrackName(channel))?.strip
+  const { channel, owner } = soundStrip(score, sampleId)
+  const strip = findStripHost(score, owner)?.strip
   const merged = mergedInto(score, sampleId)
   const named = (id: number) =>
     host.arrangement.snapshot.sounds.find((entry) => entry.sampleId === id)?.name ?? `Sample ${id}`
@@ -253,7 +253,7 @@ export const mixTools: AgentTool[] = [
         await engine.whenRendered()
       }
       // The strip of the channel the sound plays through: its own, unless it was merged into another.
-      const owner = soundTrackName(engine.arbiter.score, sound.id)
+      const owner = soundStripOwner(engine.arbiter.score, sound.id)
       applyStripOps(engine, stripOps(engine, owner, args), `Mix ${sound.name}`)
       await engine.whenRendered()
       await host.settle()
@@ -264,7 +264,7 @@ export const mixTools: AgentTool[] = [
     name: 'merge_channels',
     title: 'Merge two channels of the mix',
     description:
-      'Merges the mixer channel of one painted sound into the channel of another, as dragging the name of its strip onto the other\'s does. Every stroke of soundId then plays through the strip of intoSoundId, strokes painted with it later too, and soundId has no strip of its own in the mix (its get_mix row says playsThrough). Level, pan, mute and solo are those of the channel that stays. One chain of effects is kept: when only one of the two has effects, that chain, whichever channel it was on; when both have, keep says which: "into" (the chain of the channel that stays) or "from" (the chain of the one that goes, moved over with its settings). With effects on both and no keep the call is refused and names both chains: ask the person which to keep if they have not said. A sound that already carries merged sounds takes them along. One undo step; split_channel takes a merge apart again. Saved with the arrangement.',
+      'Merges the mixer channel of one painted sound into the channel of another, as dragging the name of its strip onto the other\'s does. Every stroke of soundId then plays through the strip of intoSoundId, strokes painted with it later too, and soundId has no strip of its own in the mix (its get_mix row says playsThrough). Level, pan, mute and solo are those of the channel that stays. One chain of effects is kept, and every sound of the channel plays through it: when only one of the two has effects, that chain, whichever channel it was on; when both have, keep says which: "into" (the chain of the channel that stays) or "from" (the chain of the one that goes, moved over with its settings), and the other chain is taken off. With effects on both and no keep the call is refused and names both chains: ask the person which to keep if they have not said. The strokes are not changed: each sound keeps its own timing and its strokes their own level curves. A sound that already carries merged sounds takes them along. One undo step, which also brings back a chain that was taken off; split_channel takes a merge apart again. Saved with the arrangement.',
     area: 'mix',
     input: object(
       {
@@ -295,6 +295,8 @@ export const mixTools: AgentTool[] = [
         )
       }
       const kept = choice.ask ? args.keep! : choice.keep
+      // A chain that changes strip is made again from the arrangement: what a hosted plug-in holds is read in first.
+      if (hostsPlugin(score, choice.from.sampleId, choice.into.sampleId)) await engine.capturePluginState()
       host.arrangement.mergeChannel(choice.from.sampleId, choice.into.sampleId, kept)
       await engine.whenRendered()
       await host.settle()
@@ -309,13 +311,14 @@ export const mixTools: AgentTool[] = [
     name: 'split_channel',
     title: 'Split a merged sound off its channel',
     description:
-      'Takes a merge_channels apart: gives a sound that was merged into another\'s channel a strip of its own again. Its strokes go back to its own strip, with the level, pan, mute, solo and effects that strip was left with; the channel it leaves keeps its own. Given the sound a channel is named after, every sound merged into it is split off. One undo step. get_mix says which sounds are merged: a row with playsThrough is merged into that sound, a row with carries has those sounds merged into it.',
+      'Takes a merge_channels apart: gives a sound that was merged into another\'s channel a strip of its own again. Its strip starts at the level, pan and mute of the channel it leaves, so it sounds as loud as it did, without its effects: those stay with the channel. Given the sound a channel is named after, every sound merged into it is split off. One undo step. get_mix says which sounds are merged: a row with playsThrough is merged into that sound, a row with carries has those sounds merged into it.',
     area: 'mix',
     input: object({ soundId: SOUND_ID }, ['soundId']),
     needsAudio: true,
     run: async (args: { soundId: number }, host) => {
       const engine = needEngine(host)
       const sound = findSound(host, args.soundId)
+      if (hostsPlugin(engine.arbiter.score, sound.id)) await engine.capturePluginState()
       const split = host.arrangement.splitChannel(sound.id)
       if (split.length === 0) fail(`"${sound.name}" is not merged with any other sound.`)
       await engine.whenRendered()

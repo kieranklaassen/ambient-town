@@ -15,8 +15,6 @@ import {
   type SoundKind,
 } from '@kieranklaassen/live-mix'
 
-import { inTheMix } from '@/audio/arrangement-score'
-
 import { ENERGY_DIAL, KEYS_TRACK, energyOf, isIn, soundTrack, type PerformSnapshot } from './perform'
 
 /** A sound of the piece as the deck lists it: a painted sound, or the keys. */
@@ -40,13 +38,13 @@ export const KEYS_SOUND: DeckSound = { track: KEYS_TRACK, sampleId: null, name: 
  * the keys. `colours` is the colour each sound's strokes have on the field.
  */
 export function deckSounds(
-  sounds: readonly { sampleId: number; name: string; colour: number | null; strokes: number; carries?: number }[],
+  sounds: readonly { sampleId: number; name: string; colour: number | null; strokes: number }[],
   colours: ReadonlyMap<number, number>,
   kindOf: (sampleId: number) => SoundKind | null = () => null,
 ): DeckSound[] {
   return [
     ...sounds
-      .filter(inTheMix)
+      .filter((sound) => sound.strokes > 0)
       .map((sound) => ({
         track: soundTrack(sound.sampleId),
         sampleId: sound.sampleId,

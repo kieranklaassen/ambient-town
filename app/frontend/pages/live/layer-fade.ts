@@ -30,14 +30,9 @@ export function fadedLevel(level: number, db: number): number {
   return next < LAYER_SILENT_LEVEL ? 0 : next
 }
 
-/**
- * What the fade reads of the arrangement: the mixer level of the channel a
- * sound plays through, null when the sound has no track, and the track that
- * channel is (the sound's own where the arrangement does not say).
- */
+/** What the fade reads of the arrangement: the mixer level of a sound, null when it has no track. */
 export interface LayerLevels {
   soundLevel(sampleId: number): number | null
-  soundOwner?(sampleId: number): string | null
 }
 
 /**
@@ -51,16 +46,16 @@ export function layerFadeOps(
 ): Operation[] {
   if (!(db > 0)) return []
   const ops: Operation[] = []
-  const faded = new Set<string>()
   for (const sampleId of layers) {
     const level = levels.soundLevel(sampleId)
     // No track: the take was deleted while the recording ran on.
     if (level === null || level === 0) continue
-    const owner = levels.soundOwner?.(sampleId) ?? brushTrackName(sampleId)
-    // Layers merged into one channel share its fader: it drops once for them all.
-    if (faded.has(owner)) continue
-    faded.add(owner)
-    ops.push({ type: 'strip.set', owner, param: 'level', value: fadedLevel(level, db) })
+    ops.push({
+      type: 'strip.set',
+      owner: brushTrackName(sampleId),
+      param: 'level',
+      value: fadedLevel(level, db),
+    })
   }
   return ops
 }

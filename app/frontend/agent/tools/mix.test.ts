@@ -354,6 +354,14 @@ describe('merge_channels and split_channel', () => {
   const echo = (host: AgentHost, soundId: number) =>
     ok(host, 'add_effect', { channel: 'sound', soundId, deviceId: 'tape-echo' })
 
+  /** Where each sound's track and each merged channel's bus plays into. */
+  const feeds = (engine: LiveEngine) =>
+    Object.fromEntries(
+      [...engine.document.score.tracks, ...engine.document.score.groups]
+        .filter((owner) => owner.id.startsWith('brush-') || owner.id.startsWith('channel-'))
+        .map((owner) => [owner.id, owner.destination.kind === 'group' ? owner.destination.id : 'master']),
+    )
+
   /** The sounds of the clips on each sound's track, in order of sound. */
   const clipsOn = (engine: LiveEngine) =>
     Object.fromEntries(
@@ -384,15 +392,23 @@ describe('merge_channels and split_channel', () => {
       { ...untouched(RAIN, 1), level: 0.5, pan: 0.25, playsThrough: { soundId: SEA.id, name: 'Sea' } },
       sea,
     ])
-    // The clips are on the sea's track, each still its own sound; the solo that would have silenced the rest is off.
-    expect(clipsOn(engine)).toEqual({ 'brush-7': [], 'brush-8': ['7', '8', '8'] })
-    expect(engine.brushTrack(RAIN.id)!.track.strip.solo).toBe(false)
-    expect(engine.soundTrack(RAIN.id)).toBe(engine.brushTrack(SEA.id))
+    // Every stroke stays on its own sound's track; the two tracks feed one bus, which is the channel's strip.
+    expect(clipsOn(engine)).toEqual({ 'brush-7': ['7'], 'brush-8': ['8', '8'] })
+    expect(feeds(engine)).toEqual({ 'brush-7': 'channel-8', 'brush-8': 'channel-8', 'channel-8': 'clips' })
+    const bus = engine.channelBus(SEA.id)!.strip
+    expect(engine.channelStrip(RAIN.id)!.strip).toBe(bus)
+    expect(engine.channelStrip(SEA.id)!.strip).toBe(bus)
+    expect([bus.level, bus.pan]).toEqual([0.5, 0.25])
+    // Both tracks are left with nothing set: the solo that would have silenced the rest is off.
+    for (const sound of [RAIN, SEA]) {
+      const own = engine.brushTrack(sound.id)!.track.strip
+      expect([own.level, own.pan, own.mute, own.solo]).toEqual([1, 0, false, false])
+    }
 
     // A stroke painted with the rain afterwards goes the same way.
     await ok(host, 'add_strokes', { strokes: [{ soundId: RAIN.id, startSec: 9 }] })
-    expect(clipsOn(engine)['brush-7']).toEqual([])
-    expect(clipsOn(engine)['brush-8']).toHaveLength(4)
+    expect(clipsOn(engine)['brush-7']).toEqual(['7', '7'])
+    expect(feeds(engine)['brush-7']).toBe('channel-8')
 
     // Setting the merged sound's strip sets the channel's, for every sound in it.
     expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.75, mute: true })).toEqual({
@@ -402,9 +418,9 @@ describe('merge_channels and split_channel', () => {
       mute: true,
       playsThrough: { soundId: SEA.id, name: 'Sea' },
     })
-    const strip = engine.brushTrack(SEA.id)!.track.strip
-    expect([strip.level, strip.mute]).toEqual([0.75, true])
-    expect(engine.brushTrack(RAIN.id)!.track.strip.level).toBe(1.5)
+    expect([bus.level, bus.mute]).toEqual([0.75, true])
+    expect(engine.brushTrack(RAIN.id)!.track.strip.level).toBe(1)
+    expect(engine.brushTrack(SEA.id)!.track.strip.mute).toBe(false)
   })
 
   it('is one undo step, and one redo', async () => {
@@ -504,22 +520,30 @@ describe('merge_channels and split_channel', () => {
     )
   })
 
-  it('splits a merged sound off again, onto its own strip as it was left', async () => {
+  it('splits a merged sound off again, onto a strip of its own at the channel’s level, without its effects', async () => {
     const { host, engine } = await painted()
     await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 1.5 })
+    await ok(host, 'set_sound_mix', { soundId: SEA.id, level: 0.5, pan: -0.5 })
     await echo(host, SEA.id)
     expect(await refused(host, 'split_channel', { soundId: RAIN.id })).toBe('"Rain" is not merged with any other sound.')
     const apart = clipsOn(engine)
+    const routed = feeds(engine)
     await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })
+    expect(clipsOn(engine)).toEqual(apart)
 
+    // The rain was heard at the channel's level and pan, and still is; the effects stay with the sea.
     expect(await ok(host, 'split_channel', { soundId: RAIN.id })).toEqual({
-      split: [{ ...untouched(RAIN, 1), level: 1.5 }],
+      split: [{ ...untouched(RAIN, 1), level: 0.5, pan: -0.5 }],
     })
     expect((await ok(host, 'get_mix')).sounds).toEqual([
-      { ...untouched(RAIN, 1), level: 1.5 },
-      { ...untouched(SEA, 2), effects: ['tape-echo'] },
+      { ...untouched(RAIN, 1), level: 0.5, pan: -0.5 },
+      { ...untouched(SEA, 2), level: 0.5, pan: -0.5, effects: ['tape-echo'] },
     ])
+    // The sea is a channel of one sound again: the bus is gone, and its effects are on its own track.
     expect(clipsOn(engine)).toEqual(apart)
+    expect(feeds(engine)).toEqual(routed)
+    expect(engine.channelBus(SEA.id)).toBeNull()
+    expect(engine.brushTrack(SEA.id)!.track.strip.inserts.map((device) => device.id)).toEqual(['utility', 'tape-echo'])
     expect(await refused(host, 'split_channel', { soundId: SEA.id })).toBe('"Sea" is not merged with any other sound.')
 
     // One step back is the merge again; named by the channel's own sound, every sound in it is split off.
@@ -527,7 +551,7 @@ describe('merge_channels and split_channel', () => {
     await engine.whenRendered()
     expect((await ok(host, 'get_mix')).sounds[1]).toMatchObject({ carries: [{ soundId: RAIN.id, name: 'Rain' }] })
     expect(await ok(host, 'split_channel', { soundId: SEA.id })).toMatchObject({ split: [{ soundId: RAIN.id }] })
-    expect(clipsOn(engine)).toEqual(apart)
+    expect(feeds(engine)).toEqual(routed)
   })
 })
 

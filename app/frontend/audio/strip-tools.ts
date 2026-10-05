@@ -33,7 +33,7 @@ import {
   type SoundKind,
 } from '@kieranklaassen/live-mix'
 
-import { INPUT_TRACK, MASTER_LIMITER, SYNTH_TRACK, soundTrackName } from './arrangement-score'
+import { INPUT_TRACK, MASTER_LIMITER, SYNTH_TRACK, soundStripOwner } from './arrangement-score'
 import type { EffectChannel, EffectHost, LiveEngine } from './live-engine'
 
 export type StripToolId = 'eq' | 'comp' | 'limit'
@@ -151,7 +151,7 @@ function scoreOwner(live: LiveEngine, channel: EffectChannel, sampleId: number |
       ? SYNTH_TRACK
       : channel === 'input'
         ? INPUT_TRACK
-        : soundTrackName(live.arbiter.score, sampleId!)
+        : soundStripOwner(live.arbiter.score, sampleId!)
   return findStripHost(live.arbiter.score, owner) ? owner : null
 }
 

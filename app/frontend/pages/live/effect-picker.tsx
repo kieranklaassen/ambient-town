@@ -367,6 +367,7 @@ export function effectsInPiece(live: LiveEngine | null): ReadonlySet<string> {
     ...live
       .brushTracks()
       .flatMap((brush) => brush.track.strip.inserts.slice(BRUSH_PINNED_INSERTS).map((device) => device.id)),
+    ...live.channelBuses().flatMap(({ bus }) => bus.strip.inserts.map((device) => device.id)),
   ])
 }
 

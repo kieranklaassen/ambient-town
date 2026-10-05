@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useEffect, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { AGENT_AUTHOR, type DeviceDescriptor } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, findStripHost, type DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
 import { STOCK_WASM_DEVICES, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
@@ -32,7 +32,7 @@ import { voiceChords } from '@/audio/lilt/music'
 import { standIn, standInFor } from '@/agent/testing-engine'
 import { MASTER_LIMITER, soundOps } from '@/audio/arrangement-score'
 import { STRIP_LEVEL_MAX, createLiveControlSurface } from '@/audio/live-controls'
-import { BUILT_IN_INSTRUMENT, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { BRUSH_PINNED_INSERTS, BUILT_IN_INSTRUMENT, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
 import type { PluginHostState } from '@/audio/plugin-host'
@@ -45,6 +45,7 @@ import DeviceStrip, {
   type PluginsProps,
 } from '@/pages/live/device-strip'
 import { CARRY_HOLD_MS } from '@/pages/live/channel-carry'
+import { mergeOps } from '@/pages/live/channel-merge'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import type { MidiMapLink } from '@/pages/live/midi-map-cell'
 import { resetPickPrefs } from '@/pages/live/pick-prefs'
@@ -2093,7 +2094,8 @@ describe('Mix first', () => {
       colour: index + 2,
       kind: null,
       strokes: 1,
-      track: live.brushTrack(sound.sampleId)!.track,
+      strip: live.brushTrack(sound.sampleId)!.track.strip,
+      pinned: BRUSH_PINNED_INSERTS,
     }))
     const picked: number[] = []
     function Page() {
@@ -2175,7 +2177,8 @@ describe('The mix', () => {
       colour: index + 2,
       kind: index === 0 ? 'texture' : null,
       strokes: index === 0 ? 2 : 1,
-      track: live.brushTrack(sound.sampleId)!.track,
+      strip: live.brushTrack(sound.sampleId)!.track.strip,
+      pinned: BRUSH_PINNED_INSERTS,
     }))
     return { live, ctx, channels }
   }
@@ -2558,9 +2561,9 @@ describe('The mix', () => {
       registerFake(live, ctx, 'tape-echo', 'Tape echo', 'delay')
       registerFake(live, ctx, 'ambient-chorus', 'Chorus', 'modulation')
       await act(async () => {
-        channels[0].track.strip.addInsert(await live.engine.devices.create('tape-echo', live.context))
-        channels[1].track.strip.addInsert(await live.engine.devices.create('ambient-chorus', live.context))
-        channels[1].track.strip.addInsert(await live.engine.devices.create('tape-echo', live.context))
+        channels[0].strip.addInsert(await live.engine.devices.create('tape-echo', live.context))
+        channels[1].strip.addInsert(await live.engine.devices.create('ambient-chorus', live.context))
+        channels[1].strip.addInsert(await live.engine.devices.create('tape-echo', live.context))
       })
       const merging = mergingOf({ from: 7, into: 9 })
       const { rerender } = render(
@@ -2625,6 +2628,70 @@ describe('The mix', () => {
       render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: channels.slice(1), merging }} />)
       await waitFor(() => expect(merging.onCancel).toHaveBeenCalled())
       expect(screen.queryByTestId('merge-ask')).toBeNull()
+    })
+
+    it('draws a merged channel on the bus its sounds share: the fader, mute, solo and effects are the bus’s', async () => {
+      const KEYS_PAD = { sampleId: 11, name: 'Felt keys' }
+      const { live, ctx, channels } = await mixOf(RAIN, CHOIR, KEYS_PAD)
+      registerFake(live, ctx, 'tape-echo', 'Tape echo', 'delay')
+      // The choir goes into the rain, as the page merges them.
+      await act(async () => {
+        live.document.apply({ type: 'batch', ops: mergeOps(live.document.score, 9, 7, 'into'), label: 'Merge' })
+        await live.whenRendered()
+      })
+      const channel = live.channelStrip(7)!
+      expect([channel.owner, channel.pinned, channel.shared]).toEqual(['channel-7', 0, true])
+      expect(live.channelStrip(9)!.strip).toBe(channel.strip)
+      expect(live.channelStrip(11)).toMatchObject({ owner: 'brush-11', pinned: BRUSH_PINNED_INSERTS, shared: false })
+      const bus = channel.strip
+      const rain = live.brushTrack(7)!.track.strip
+      const choir = live.brushTrack(9)!.track.strip
+      const one: MixChannel[] = [
+        { ...channels[0], strip: bus, pinned: 0, strokes: 3, merged: [{ ...CHOIR, colour: 3, strokes: 1 }] },
+        channels[2],
+      ]
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: one, merging: mergingOf() }} />)
+      expect(stripIds()).toEqual([
+        'mixer-strip-7',
+        'mixer-strip-11',
+        'mixer-strip-keys',
+        'mixer-strip-mic',
+        'mixer-strip-master',
+      ])
+      expect(text(7, 'note')).toBe('2 sounds')
+
+      // The fader is the bus's: both sounds follow it, and their own tracks stay where they were.
+      fireEvent.keyDown(fader(7), { key: 'ArrowDown' })
+      await waitFor(() => expect(bus.level).toBeCloseTo(10 ** (-0.1 / 20), 4))
+      expect(findStripHost(live.document.score, 'channel-7')?.strip.level).toBeCloseTo(10 ** (-0.1 / 20), 4)
+      expect([rain.level, choir.level]).toEqual([1, 1])
+
+      fireEvent.click(part(7, 'mute'))
+      await waitFor(() => expect(bus.mute).toBe(true))
+      expect(strip(7).getAttribute('data-quiet')).toBe('true')
+      expect([rain.mute, choir.mute]).toEqual([false, false])
+      fireEvent.click(part(7, 'mute'))
+      await waitFor(() => expect(bus.mute).toBe(false))
+
+      // A solo on the channel keeps its sounds open and silences the strips that are not in it.
+      fireEvent.click(part(7, 'solo'))
+      await waitFor(() => expect(bus.solo).toBe(true))
+      await waitFor(() => expect(strip(11).getAttribute('data-quiet')).toBe('true'))
+      expect(live.brushTrack(11)!.track.strip.implicitlyMuted).toBe(true)
+      expect([rain.implicitlyMuted, choir.implicitlyMuted, bus.implicitlyMuted]).toEqual([false, false, false])
+      expect(strip(7).getAttribute('data-quiet')).toBeNull()
+      expect(screen.getByTestId('mix-soloed').textContent).toBe('1')
+
+      // An effect given to either sound goes on the bus, where nothing is pinned in front of it.
+      const row = (id: string | number) => screen.getByTestId(`mix-open-chain-${id}`)
+      expect(row(7).textContent).toBe('Chain')
+      await act(async () => {
+        await live.addEffect('sound', { deviceId: 'tape-echo', params: {} }, 9)
+      })
+      await waitFor(() => expect(row(7).textContent).toBe('Chain1'))
+      expect(bus.inserts.map((device) => device.id)).toEqual(['tape-echo'])
+      expect(live.effectIds('sound', 7)).toEqual(['tape-echo'])
+      expect(rain.inserts.map((device) => device.id)).toEqual(['utility'])
     })
 
     it('counts the sounds of a merged channel, lists them from that line, and splits one off or all', async () => {

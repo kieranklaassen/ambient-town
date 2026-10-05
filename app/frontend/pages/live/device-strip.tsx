@@ -235,6 +235,8 @@ function SoundChain({
   // asked for one, and the chain shows once the engine has made it.
   useRenderCount(live)
   const track = live.brushTrack(sound.sampleId)?.track ?? null
+  // A merged channel's effects are on the bus its sounds share, with no trim in front of them.
+  const bus = track ? live.channelBus(sound.sampleId) : null
   const askForTrack = useEffectEvent(() => onSoundNeeded?.(sound))
   useEffect(() => {
     if (!track) askForTrack()
@@ -264,13 +266,13 @@ function SoundChain({
       {track && (
         <>
           <EffectChain
-            key={sound.sampleId}
-            strip={track}
+            key={`${sound.sampleId}:${bus ? 'bus' : 'track'}`}
+            strip={bus ?? track}
             live={live}
             preview={preview}
             channel="sound"
             channelLabel={channelLabel}
-            pinned={BRUSH_PINNED_INSERTS}
+            pinned={bus ? 0 : BRUSH_PINNED_INSERTS}
             panelProps={CHAIN_PANEL}
             data-testid="sound-chain"
           />
@@ -382,7 +384,7 @@ export default function DeviceStrip({
   // meters in the channel list and in the Out block. A sound's track comes a
   // moment after the sound is picked, so the strip follows the engine's renders.
   useRenderCount(live)
-  const soundStrip = live && sound ? (live.brushTrack(sound.sampleId)?.track.strip ?? null) : null
+  const soundStrip = live && sound ? (live.channelStrip(sound.sampleId)?.strip ?? null) : null
   const levels: Record<DeviceChannel, MeterSource | null> = {
     instrument: useStripLevel(live?.synth.strip ?? null),
     sound: useStripLevel(soundStrip),

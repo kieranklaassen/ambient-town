@@ -14,7 +14,6 @@ import { createPortal } from 'react-dom'
 
 import {
   findStripHost,
-  type AudioTrack,
   type ChannelStrip,
   type Device,
   type MasterBus,
@@ -47,7 +46,7 @@ import {
   type UseStripResult,
 } from '@kieranklaassen/live-mix/react'
 
-import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { useChannelCarry } from './channel-carry'
 import type { KeptChain } from './channel-merge'
 import { CarriedPanel, MergeAskPanel, type CarriedSound, type MergeAskSide } from './channel-panels'
@@ -62,9 +61,12 @@ export interface MixChannel {
   name: string
   colour: number
   kind: SoundKind | null
-  /** The strokes that play through its track: its own, and those of the sounds merged into it. */
+  /** The strokes that play through its strip: its own, and those of the sounds merged into it. */
   strokes: number
-  track: AudioTrack
+  /** Its strip in the mix: the sound's own track's, or the one a merged channel's sounds share. */
+  strip: ChannelStrip
+  /** How many of the strip's first inserts are not effects: a track's trim, none on a merged channel's. */
+  pinned: number
   /** The sounds merged into this channel, first used first; none for a channel of one sound. */
   merged?: readonly CarriedSound[]
 }
@@ -697,9 +699,9 @@ function SoundStrip({
   /** Opens the list of sounds merged into this channel. */
   onShowMerged?: () => void
 }) {
-  const s = useStrip(channel.track.strip)
+  const s = useStrip(channel.strip)
   const inHand = useInHand(s.name)
-  const meter = useStripMeter(channel.track.strip)
+  const meter = useStripMeter(channel.strip)
   const merged = channel.merged ?? []
   const names = [channel.name, ...merged.map((sound) => sound.name)]
   return (
@@ -742,7 +744,7 @@ function SoundStrip({
         <StripToolCells
           live={live}
           channel="sound"
-          target={{ host: channel.track.strip, pinned: BRUSH_PINNED_INSERTS }}
+          target={{ host: channel.strip, pinned: channel.pinned }}
           sampleId={channel.sampleId}
           kind={channel.kind}
           name={channel.name}
@@ -761,8 +763,8 @@ function SoundStrip({
       }}
       meter={meter}
       // The first insert is the strokes' own level trim, not an effect.
-      effects={s.inserts.length - BRUSH_PINNED_INSERTS}
-      plates={platesOf(s.inserts.slice(BRUSH_PINNED_INSERTS))}
+      effects={s.inserts.length - channel.pinned}
+      plates={platesOf(s.inserts.slice(channel.pinned))}
       onOpenChain={onOpenChain}
       info={{
         strip: infoProps(
@@ -939,7 +941,7 @@ export default function MixView({
   const partOf = (sampleId: number, part: string) =>
     stripsElement?.querySelector<HTMLElement>(`[data-channel="${sampleId}"] ${part}`) ?? null
   const askSide = (channel: MixChannel): MergeAskSide => {
-    const effects = channel.track.strip.inserts.slice(BRUSH_PINNED_INSERTS)
+    const effects = channel.strip.inserts.slice(channel.pinned)
     return {
       sampleId: channel.sampleId,
       name: channel.name,
@@ -1267,7 +1269,7 @@ export function MixSide({
       // keeps its track and its solo, which silences the rest with no strip to show it or to take it off.
       // `channels` is a new list whenever the graph has changed, which is when a track can have come.
       ...new Set([
-        ...channels.map((channel) => channel.track.strip),
+        ...channels.map((channel) => channel.strip),
         ...(live ? live.brushTracks().map((brush) => brush.track.strip) : []),
       ]),
       ...(live ? [live.synth.strip, live.input.strip] : []),

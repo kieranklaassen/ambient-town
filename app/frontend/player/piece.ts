@@ -15,7 +15,6 @@
 
 import { createEngine } from '@kieranklaassen/live-mix'
 
-import { inTheMix } from '@/audio/arrangement-score'
 import { factorySample, factorySampleKnown, variantOf, variantUrl } from '@/audio/factory-sounds'
 import { factoryShift } from '@/audio/generated-sounds'
 import { LIVE_ENGINE_OPTIONS, LiveEngine } from '@/audio/live-engine'
@@ -270,7 +269,7 @@ export function playedPiece(opened: OpenedPiece): PlayedPiece {
     bpm: () => arrangement.bpm,
     sounds: () =>
       arrangement.snapshot.sounds
-        .filter(inTheMix)
+        .filter((sound) => sound.strokes > 0)
         .map((sound) => ({ track: soundTrack(sound.sampleId), name: sound.name })),
     now: () => context.currentTime,
     soundOn: () => context.state === 'running',

@@ -37,7 +37,7 @@ import {
 } from '@kieranklaassen/live-mix'
 import { PLATE_REVERB_PARAMS, type PlateReverbParamName } from '@kieranklaassen/live-mix/dsp'
 
-import { DEFAULT_MASTER_GAIN, REVERB_META } from './arrangement-score'
+import { DEFAULT_MASTER_GAIN, REVERB_META, brushSampleId, soundStripOwner } from './arrangement-score'
 import type { LiveEngine } from './live-engine'
 
 export type LiveControlId =
@@ -441,8 +441,23 @@ function arrangementWriter(live: () => LiveEngine | null): ControlWriteHook {
       writer = arbitratedControlWriter(engine.arbiter)
       writers.set(engine, writer)
     }
-    return writer(write)
+    const { target } = write
+    return writer(
+      target.kind === 'strip' ? { ...write, target: { ...target, track: mappedStrip(engine, target.track) } } : write,
+    )
   }
+}
+
+/**
+ * The strip a mapping to `track` moves. A painted sound's is the strip of the
+ * channel it plays through: its own track's, or the one it shares once its
+ * channel is merged with another (`pages/live/channel-merge.ts`). A mapping
+ * names the sound's track either way, so it follows the sound through a
+ * merge and back out of one.
+ */
+function mappedStrip(engine: LiveEngine, track: string): string {
+  const sampleId = brushSampleId(track)
+  return sampleId === null ? track : soundStripOwner(engine.arbiter.score, sampleId)
 }
 
 /**
@@ -464,8 +479,8 @@ export function createLiveControlSurface(
   const surface = new ControlSurface({
     resolve: {
       strip: (track) => {
-        const engine = live()?.engine
-        return engine ? resolveStripHost(engine, track)?.strip : undefined
+        const engine = live()
+        return engine ? resolveStripHost(engine.engine, mappedStrip(engine, track))?.strip : undefined
       },
       master: () => live()?.engine.master,
       device: (id) => deviceFor(live(), id),

@@ -332,7 +332,7 @@ export function CarriedPanel({
       testId="merged-sounds"
       info={infoProps(
         'Merged sounds',
-        `The sounds whose strokes play through the strip of ${name} besides its own. A row splits its sound off again, onto a strip of its own as it was left. Up and Down move between the rows, Escape or a press outside closes the list.`,
+        `The sounds whose strokes play through the strip of ${name} besides its own. A row splits its sound off again, onto a strip of its own. Up and Down move between the rows, Escape or a press outside closes the list.`,
       )}
     >
       <PanelHead testId="merged-sounds-head">
@@ -349,7 +349,7 @@ export function CarriedPanel({
           data-testid={`split-${sound.sampleId}`}
           {...infoProps(
             `Split ${sound.name} off`,
-            `Gives ${sound.name} a strip of its own again: its strokes leave the strip of ${name} and play through its own, with the level, pan and effects that strip was left with. One step of undo merges it back.`,
+            `Gives ${sound.name} a strip of its own again: its strokes leave the strip of ${name} and play through its own, which starts at the level and pan of ${name}, so it is as loud as it was. The effects stay with ${name}. One step of undo merges it back.`,
           )}
         >
           <Dot colour={sound.colour} />
@@ -368,7 +368,7 @@ export function CarriedPanel({
           data-testid="split-all"
           {...infoProps(
             'Split all',
-            `Gives every sound merged into ${name} a strip of its own again, in one step of undo.`,
+            `Gives every sound merged into ${name} a strip of its own again, each at the level and pan of ${name}, in one step of undo. The effects stay with ${name}.`,
           )}
         >
           <span className="min-w-0 truncate">Split all</span>

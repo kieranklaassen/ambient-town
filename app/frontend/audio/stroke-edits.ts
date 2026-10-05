@@ -8,14 +8,12 @@
 // and whether it has a place at all: a voice started with only a level
 // (Depth at 0) follows its level and nothing else. A stroke changed in one
 // of those has to be entered afresh to be heard as it now is
-// (`Scheduler.rejoin`), and so has one that changed track: merged into
-// another channel, or split off it. This keeps the last shape seen of every
-// stroke and names the ones that differ.
+// (`Scheduler.rejoin`). This keeps the last shape seen of every stroke and
+// names the ones that differ.
 
 import { isPlacedClip, type Clip, type Score } from '@kieranklaassen/live-mix'
 
 import { brushTracksOf } from './arrangement-score'
-import { clipSoundId } from './clip-sound'
 
 /** The parts of a clip its voice is started with, as one comparable value. */
 export function clipShape(clip: Clip): string {
@@ -41,7 +39,6 @@ export function clipShape(clip: Clip): string {
 
 export interface EditedStroke {
   clipId: string
-  /** The sound it is a stroke of, whichever channel's track it is on. */
   sampleId: number
 }
 
@@ -56,16 +53,11 @@ export class StrokeEdits {
   changed(score: Score): EditedStroke[] {
     const shapes = new Map<string, string>()
     const edited: EditedStroke[] = []
-    const tracks = brushTracksOf(score)
-    const sounds = new Set(tracks.map(({ sampleId }) => sampleId))
-    for (const { sampleId, track } of tracks) {
+    for (const { sampleId, track } of brushTracksOf(score)) {
       for (const clip of track.clips) {
-        // The track is part of it: a voice plays through the strip it was started on.
-        const shape = `${track.id} ${clipShape(clip)}`
+        const shape = clipShape(clip)
         shapes.set(clip.id, shape)
-        if (this.shapes.get(clip.id) !== shape) {
-          edited.push({ clipId: clip.id, sampleId: clipSoundId(clip, sampleId, sounds) })
-        }
+        if (this.shapes.get(clip.id) !== shape) edited.push({ clipId: clip.id, sampleId })
       }
     }
     this.shapes = shapes

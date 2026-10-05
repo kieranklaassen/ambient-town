@@ -198,7 +198,7 @@ import ShortcutOverlay from './shortcut-overlay'
 import { railsSoundcloudServer } from './soundcloud/server'
 import SoundcloudPanel, { ExportUpload, SoundcloudNote } from './soundcloud/soundcloud-panel'
 import { useSoundcloud } from './soundcloud/use-soundcloud'
-import { channelChoice, type KeptChain } from './channel-merge'
+import { channelChoice, hostsPlugin, type KeptChain } from './channel-merge'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
@@ -1451,15 +1451,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     const channels: MixChannel[] = []
     for (const sound of sounds) {
       if (sound.carries === 0) continue
-      const brush = live.brushTrack(sound.sampleId)
-      if (!brush) continue
+      const channel = live.channelStrip(sound.sampleId)
+      if (!channel) continue
       channels.push({
         sampleId: sound.sampleId,
         name: sound.name,
         colour: brushColours.get(sound.sampleId) ?? 1,
         kind: sampleInfo.get(sound.sampleId)?.analysis?.kind ?? null,
         strokes: sound.carries,
-        track: brush.track,
+        strip: channel.strip,
+        pinned: channel.pinned,
         merged: sounds
           .filter((other) => other.channel === sound.sampleId && other.sampleId !== sound.sampleId)
           .map((other) => ({
@@ -2758,7 +2759,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     const engine = engineRef.current
     if (!engine) return
     if (index < mixChannels.length) {
-      toggleStrip(engine, mixChannels[index].track.strip, 'mute')
+      toggleStrip(engine, mixChannels[index].strip, 'mute')
     } else if (index === mixChannels.length) {
       toggleStrip(engine, engine.synth.strip, 'mute')
     } else if (index === mixChannels.length + 1) {
@@ -2770,7 +2771,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /** S: solo on the strip of the sound that is selected, or that the brush holds. */
   function toggleActiveSolo() {
     const engine = engineRef.current
-    const strip = activeSound && engine?.soundTrack(activeSound.sampleId)?.track.strip
+    const strip = activeSound && engine?.channelStrip(activeSound.sampleId)?.strip
     if (engine && strip) toggleStrip(engine, strip, 'solo')
   }
 
@@ -2787,7 +2788,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (!choice) return false
     if (!choice.ask) {
       setMergeAsk(null)
-      return arrangement.mergeChannel(choice.from.sampleId, choice.into.sampleId, choice.keep)
+      withPluginState([choice.from.sampleId, choice.into.sampleId], () =>
+        arrangement.mergeChannel(choice.from.sampleId, choice.into.sampleId, choice.keep),
+      )
+      return true
     }
     // The question is asked in the mix, over the strip that stays: the mixer comes up for it, in focus mode too.
     showMixer(true)
@@ -2802,7 +2806,21 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   function mergeChannels(from: number, into: number, keep: KeptChain) {
     setMergeAsk(null)
-    arrangement.mergeChannel(from, into, keep)
+    withPluginState([from, into], () => arrangement.mergeChannel(from, into, keep))
+  }
+
+  function splitChannel(sampleId: number) {
+    withPluginState([sampleId], () => arrangement.splitChannel(sampleId))
+  }
+
+  /**
+   * A merge or a split of these sounds' channels. A chain that changes strip is made again from what the
+   * arrangement holds of it, so what a hosted plug-in in it holds besides its knobs is read in first.
+   */
+  function withPluginState(sampleIds: number[], edit: () => void) {
+    const engine = engineRef.current
+    if (engine && hostsPlugin(arrangement.score, ...sampleIds)) void engine.capturePluginState().then(edit, edit)
+    else edit()
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
@@ -3152,7 +3170,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     })),
     activeChannel: activeSound?.sampleId ?? null,
     onMergeChannels: (from, into) => void requestMerge(from, into),
-    onSplitChannel: (sampleId) => void arrangement.splitChannel(sampleId),
+    onSplitChannel: splitChannel,
   })
 
   // A sample being dragged out of the browser: the field draws it as the stroke it will be.
@@ -5168,7 +5186,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onRequest: requestMerge,
               onKeep: mergeChannels,
               onCancel: () => setMergeAsk(null),
-              onSplit: (sampleId) => arrangement.splitChannel(sampleId),
+              onSplit: splitChannel,
             },
             keys: {
               level: controls['synth.level'],
