@@ -431,7 +431,8 @@ export const mixTools: AgentTool[] = [
         tools: Object.fromEntries(wanted.map((tool) => [tool.id, args[tool.id]!])),
         kind,
         author: AGENT_AUTHOR,
-      })
+        // A tool that is written and could not be made: said as it is, with the undo that takes it out.
+      }).catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)))
       if (outcome === 'held') fail(HELD_NOTICE)
       if (outcome === 'unavailable') fail('That channel cannot take those tools, so nothing was changed.')
       await engine.whenRendered()

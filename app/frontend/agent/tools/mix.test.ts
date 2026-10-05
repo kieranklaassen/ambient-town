@@ -896,6 +896,20 @@ describe('set_strip_tools', () => {
     expect((await ok(host, 'get_mix')).master.tools.comp).toBe('on')
   })
 
+  it('says that a tool could not be loaded, where it answered that the tool was on', async () => {
+    const { host, engine } = await audioHost()
+    const descriptor = engine.engine.devices.describe('ambient-comp')
+    engine.engine.devices.register(
+      { ...descriptor, create: () => Promise.reject(new Error('the module did not load')) },
+      { replace: true },
+    )
+    expect(await refused(host, 'set_strip_tools', { channel: 'master', comp: true })).toBe(
+      'Ambient Compressor could not be loaded here, so it makes no sound. Undo takes it out of the piece.',
+    )
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_mix')).master.tools.comp).toBe('none')
+  })
+
   it('leaves the turn it was refused for one undo step', async () => {
     const { host, engine } = await audioHost()
     await ok(host, 'set_strip_tools', { channel: 'master', comp: true })

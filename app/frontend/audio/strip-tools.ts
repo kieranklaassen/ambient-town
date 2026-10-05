@@ -257,7 +257,8 @@ function laterTools(channel: EffectChannel, tool: StripTool): readonly string[] 
  * when the channel has none yet, set up for the channel; off keeps it and its
  * settings, bypassed. The whole call is one edit of the arrangement (saved,
  * one undo step); a chain the arrangement does not hold is changed on the
- * graph, once every device it needs has been made.
+ * graph, once every device it needs has been made. Throws when a tool is
+ * written into the arrangement and its device could not be made.
  */
 export async function setStripTools(
   live: LiveEngine,
@@ -281,6 +282,8 @@ export async function setStripTools(
     const chain = inserts.map((device) => device.deviceId)
     const ops: Operation[] = []
     const labels: string[] = []
+    // The tools this call adds, each under the id the arrangement will know it by.
+    const added: { id: string; tool: StripTool }[] = []
     for (const tool of asked) {
       const on = wanted[tool.id]!
       const there = scoreStripTool(inserts, tool)
@@ -293,12 +296,14 @@ export async function setStripTools(
       const later = laterTools(channel, tool)
       const before = chain.findIndex((deviceId) => later.includes(deviceId))
       chain.splice(before >= 0 ? before : chain.length, 0, tool.deviceId)
+      const id = freshDeviceId(live.arbiter.score, tool.deviceId)
+      added.push({ id, tool })
       ops.push({
         type: 'device.add',
         owner,
         // The settings are written out, so a saved arrangement keeps them whatever the preset becomes.
         device: {
-          id: freshDeviceId(live.arbiter.score, tool.deviceId),
+          id,
           deviceId: tool.deviceId,
           params: params(tool),
           bypass: false,
@@ -320,6 +325,15 @@ export async function setStripTools(
       return 'held'
     }
     await live.whenRendered()
+    // The engine only logs a device it could not make. One written here that is still in the
+    // arrangement and not in the graph is said, as `addEffect` says it: the piece holds a tool
+    // that makes no sound, and a second press would find it there and change nothing.
+    const unmade = added.find(
+      ({ id }) => allDevices(live.arbiter.score).some((location) => location.device.id === id) && !live.deviceInGraph(id),
+    )
+    if (unmade) {
+      throw new Error(`${unmade.tool.name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
+    }
     return 'changed'
   }
 
