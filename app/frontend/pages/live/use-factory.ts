@@ -88,9 +88,10 @@ interface Loaded {
   /** A preset's instrument. */
   instrument?: string
   /**
-   * A chain: the devices its load left on the channel, each by the id the
-   * piece knows it by. Most of the packs' chains are made of the same effects
-   * as some other chain, and the effects alone would take one for the other.
+   * The devices its load left on the channel, each by the id the piece knows
+   * it by. Most of the packs' chains are made of the same effects as some
+   * other chain, and many presets of one instrument are too: the effects
+   * alone would take one for the other.
    */
   devices?: string
 }
@@ -212,6 +213,7 @@ export function useFactory({
         id: preset.id,
         effects: effectIdsOf(preset),
         instrument: preset.instrument.deviceId,
+        devices: engine.effectDeviceIds('instrument').join(BETWEEN_IDS),
       })
       onPresetLoaded()
       // Show what just loaded.
@@ -373,7 +375,10 @@ export function useFactory({
   return {
     preview,
     presetId:
-      preset && preset.effects === effectsOn.instrument && preset.instrument === playing
+      preset &&
+      preset.effects === effectsOn.instrument &&
+      preset.devices === devicesOn.instrument &&
+      preset.instrument === playing
         ? preset.id
         : null,
     presetLoadingId,

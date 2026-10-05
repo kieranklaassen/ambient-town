@@ -2685,9 +2685,15 @@ describe('useFactory', () => {
     const listeners = new Set<() => void>()
     const renders = new Set<() => void>()
     const effects = new Map<string, string[]>()
-    // Each device as the piece names it: one put on a channel is a new one, whatever its kind.
+    // Each device as the piece names it: its kind and the first number no device on any channel has.
+    // One put on a channel is a new one; an id is given again once its device is gone.
     const devices = new Map<string, string[]>()
-    let made = 0
+    const fresh = (kind: string, taken: Set<string>) => {
+      let n = 1
+      while (taken.has(`${kind}-${n}`)) n += 1
+      taken.add(`${kind}-${n}`)
+      return `${kind}-${n}`
+    }
     const key = (channel: string, sampleId: number | null = null) =>
       channel === 'sound' ? `sound:${sampleId}` : channel
     const engine = {
@@ -2719,8 +2725,9 @@ describe('useFactory', () => {
         devices.get(key(channel, sampleId)) ?? [],
       /** What the device strip or a load does to a channel. */
       setEffects(channel: string, ids: string[], sampleId: number | null = null) {
+        const taken = new Set([...devices.values()].flat())
         effects.set(key(channel, sampleId), ids)
-        devices.set(key(channel, sampleId), ids.map((id) => `${id}-${(made += 1)}`))
+        devices.set(key(channel, sampleId), ids.map((id) => fresh(id, taken)))
         for (const listener of [...listeners]) listener()
       },
       /** What a channel holds, for `putBack`. */
@@ -2875,6 +2882,26 @@ describe('useFactory', () => {
     })
     await act(() => hook.result.current.loadChain(first))
     expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+  })
+
+  it('unmarks a preset whose load was undone, though the preset that comes back is of the same instrument and effects', async () => {
+    const kinds = (patch: Patch) => [patch.instrument!.deviceId, ...patch.effects.map((effect) => effect.deviceId)].join()
+    const first = PRESETS.find(
+      (one) => one.effects.length > 0 && PRESETS.some((other) => other !== one && kinds(other) === kinds(one)),
+    )!
+    const second = PRESETS.find((other) => other !== first && kinds(other) === kinds(first))!
+    const { engine, hook } = setup({ channel: 'instrument' })
+    await act(() => hook.result.current.loadPreset(first))
+    const before = engine.held('instrument')
+    await act(() => hook.result.current.loadPreset(second))
+    const after = engine.held('instrument')
+    expect(hook.result.current.presetId).toBe(second.id)
+
+    // Undo: the first preset's effects are on Keys again, under the same instrument.
+    act(() => engine.putBack('instrument', before))
+    expect(hook.result.current.presetId).toBeNull()
+    act(() => engine.putBack('instrument', after))
+    expect(hook.result.current.presetId).toBe(second.id)
   })
 
   it('says the effects on a channel one id each, a plug-in whose id has its two-word name in it too', () => {

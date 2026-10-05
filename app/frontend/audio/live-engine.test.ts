@@ -3368,6 +3368,24 @@ describe('LiveEngine chains', () => {
     await live.close()
   })
 
+  it('tells two presets of one instrument and the same effects apart the same way, once each has landed', async () => {
+    const { ctx, live } = await build()
+    registerRecorded(live, ctx, 'pad', 'instrument')
+    registerRecorded(live, ctx, 'hall', 'reverb')
+    expect(await live.loadPreset(preset('one', { deviceId: 'pad', params: { tone: 0.9 } }, [{ deviceId: 'hall' }]))).toBe('swapped')
+    const one = live.effectDeviceIds('instrument')
+    expect(one).toEqual(instrumentInserts(live).map((device) => device.id))
+    expect(await live.loadPreset(preset('two', { deviceId: 'pad', params: { tone: 0.2 } }, [{ deviceId: 'hall' }]))).toBe('updated')
+    const two = live.effectDeviceIds('instrument')
+    expect(live.effectIds('instrument')).toEqual(['hall'])
+    expect(two).toEqual(instrumentInserts(live).map((device) => device.id))
+    expect(two).not.toEqual(one)
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.effectDeviceIds('instrument')).toEqual(one)
+    await live.close()
+  })
+
   it('loads a chain onto the live input as one edit of the arrangement, saved with it', async () => {
     const { ctx, live } = await build()
     const halls = registerRecorded(live, ctx, 'hall', 'reverb')
