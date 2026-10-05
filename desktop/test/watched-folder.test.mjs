@@ -377,6 +377,15 @@ describe('a watched folder', () => {
     ])
   })
 
+  it('lists a recording with no title by its file name, also when another recording has that for a title', async () => {
+    // The recorder's file comes first, and its title is the name of a file a person put beside it.
+    put(HUM, HUM)
+    put('Kitchen hum.m4a', BARE)
+    make()
+    answer = folder
+    assert.deepEqual(names(await watched.choose()), [`Kitchen hum (${HUM.slice(0, -4)}).m4a`, 'Kitchen hum.m4a'])
+  })
+
   it('lists the folders under it, and passes over what is hidden', async () => {
     put('Field/Day 2/creek.wav')
     put('Field/pump.MP3')
