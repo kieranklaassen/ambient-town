@@ -3,6 +3,10 @@ Rails.application.routes.draw do
   # The landing page, and the list of those who asked on it to be let in.
   resource :welcome, only: :show, format: false
   resources :invite_requests, only: %i[ index create ], path: "invites"
+  # The small game the landing page shows, and the set player it holds in a frame. The game
+  # asks for its player as the static build names it, beside itself: "./player.html".
+  resource :town, only: :show, format: false
+  get "player.html", to: "players#show", as: :player, format: false
   resource :session
   resource :device, only: %i[ show create destroy ]
   resources :samples, only: %i[ create destroy ]

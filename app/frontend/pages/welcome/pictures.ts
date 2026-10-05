@@ -27,7 +27,7 @@ export interface Picture {
 /** How wide a picture across the whole page is drawn: the page's width, less its margins. */
 export const WIDE_SIZES = '(min-width: 1360px) 1280px, calc(100vw - 32px)'
 /** How wide a part's picture is drawn: two thirds of the page beside the part's head, all of it under it. */
-const PART_SIZES = '(min-width: 1360px) 850px, (min-width: 981px) 62vw, calc(100vw - 32px)'
+export const PART_SIZES = '(min-width: 1360px) 850px, (min-width: 981px) 62vw, calc(100vw - 32px)'
 const PHONE_SIZES = '250px'
 
 /** The pictures drawn across the whole page, over a part's head and its body. */

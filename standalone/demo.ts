@@ -7,6 +7,12 @@
 // The places are the piece's first four scenes, the bell its first cue, so
 // another piece can be walked through too: `demo.html?piece=<address>`, or
 // the file chosen on the page.
+//
+// Another page can hold the town in a frame: `demo.html?frame` is the town and
+// its two bars alone, with the player in the page and not seen. With `play`
+// as well it starts once the piece is open, since the press was made on the
+// page that holds it; a browser that wants the press here leaves Start to be
+// pressed.
 
 import town from 'virtual:town-piece'
 
@@ -56,6 +62,11 @@ const count = document.getElementById('count') as HTMLElement
 const places = document.getElementById('places') as HTMLElement
 const own = document.getElementById('own') as HTMLInputElement
 ;(document.getElementById('how') as HTMLElement).textContent = HOW
+
+const query = new URLSearchParams(window.location.search)
+const framed = query.has('frame')
+/** Whether the piece is to start by itself once it is open: asked for once, and Start is there if it is refused. */
+let startsItself = framed && query.has('play')
 
 let player: Player | null = null
 let state: PlayerState | null = null
@@ -132,6 +143,21 @@ function took(next: PlayerState): void {
     startButton.hidden = false
   }
   showStanding()
+  if (waiting && startsItself) {
+    startsItself = false
+    startPlaying(true)
+  }
+}
+
+/** Starts the piece where the walker stands. A refusal is said over the town, unless nobody pressed for it. */
+function startPlaying(unasked = false): void {
+  if (!player) return
+  const scene = sceneOf(placeAt(walker.x, walker.y)) ?? sceneOf(0)
+  asked = scene?.id ?? null
+  toneSent = -1
+  player.play(scene?.id).then(took, (failure: Error) => {
+    if (!unasked) startLine.textContent = framed ? failure.message : `${failure.message} The player is below.`
+  })
 }
 
 // The music follows the walk ----------------------------------------------------
@@ -312,15 +338,7 @@ window.addEventListener('keydown', (event) => {
 window.addEventListener('keyup', (event) => keys.delete(event.key))
 window.addEventListener('blur', () => keys.clear())
 
-startButton.addEventListener('click', () => {
-  if (!player) return
-  const scene = sceneOf(placeAt(walker.x, walker.y)) ?? sceneOf(0)
-  asked = scene?.id ?? null
-  toneSent = -1
-  player.play(scene?.id).then(took, (failure: Error) => {
-    startLine.textContent = `${failure.message} The player is below.`
-  })
-})
+startButton.addEventListener('click', () => startPlaying())
 
 own.addEventListener('change', () => {
   const file = own.files?.[0]
@@ -339,9 +357,9 @@ function townPiece(): ArrayBuffer {
 }
 
 async function begin(): Promise<void> {
-  const piece = new URLSearchParams(window.location.search).get('piece') ?? townPiece()
+  const piece = query.get('piece') ?? townPiece()
   try {
-    player = await openPlayer({ src: './player.html', into: document.getElementById('player'), piece })
+    player = await openPlayer({ src: './player.html', into: framed ? null : document.getElementById('player'), piece })
   } catch (failure) {
     startLine.textContent = failure instanceof Error ? failure.message : String(failure)
     return
