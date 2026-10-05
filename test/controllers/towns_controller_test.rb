@@ -103,6 +103,23 @@ class TownsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "an address written another way is sent to the page's own, where the town finds its player beside it" do
+    get "/town/"
+    assert_redirected_to town_path
+
+    get "/town/?frame&play"
+    assert_redirected_to "/town?frame&play"
+
+    get town_path, env: { "PATH_INFO" => "//town" }
+    assert_redirected_to town_path
+
+    get "/player.html/"
+    assert_redirected_to player_path
+
+    get "/town?frame&play"
+    assert_response :success
+  end
+
   test "neither has another address" do
     [ "/town.html", "/player", "/player.json", "/demo.html" ].each do |path|
       get path

@@ -13,9 +13,18 @@ module StandalonePage
     # pages as they do in front of every other.
     allow_without_early_access unless: :owner_only?
     allow_unauthenticated_access unless: :owner_only?
+    before_action :keep_to_one_address
   end
 
   private
+    # Such a page asks for what stands beside it (the town for "./player.html"), so it has
+    # one way of writing its address. The router reads one with a slash at its end, or two
+    # where one goes, as this page's already, and from there the browser would look beside
+    # the wrong place. It is sent to the page's own, with what it was asked with.
+    def keep_to_one_address
+      redirect_to request.fullpath unless request.original_fullpath == request.fullpath
+    end
+
     def render_standalone(page, entrypoint:)
       markup = Rails.root.join("standalone", "#{page}.html").read
       script = helpers.safe_join([ helpers.vite_client_tag, helpers.vite_typescript_tag(entrypoint) ])
