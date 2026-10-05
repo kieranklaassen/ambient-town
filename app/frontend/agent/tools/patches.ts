@@ -327,9 +327,13 @@ export const patchTools: AgentTool[] = [
       const offset = args.offset ?? 0
       // A pack's presets or chains were asked for, alone or among the rest, and are not here: said, where the list alone would say the pack holds none.
       const ofPacks = PACKS.length > 0 && args.pack !== FACTORY_PACK && args.made !== true
+      // What the other arguments leave to list: a category is the presets' or the chains', and a chain has no instrument.
+      const inCategory = (ids: readonly string[]) => args.category === undefined || ids.some((id) => id === args.category)
+      const presetsAsked = args.type !== 'chain' && inCategory(PRESET_CATEGORY_IDS)
+      const chainsAsked = args.type !== 'preset' && args.instrument === undefined && inCategory(CHAIN_CATEGORY_IDS)
       const lacking = [
-        ...(ofPacks && args.type !== 'chain' && packPresets().length === 0 ? ['presets'] : []),
-        ...(ofPacks && args.type !== 'preset' && PACKS.some((pack) => pack.chains > 0) && !packChainsArrived() ? ['chains'] : []),
+        ...(ofPacks && presetsAsked && packPresets().length === 0 ? ['presets'] : []),
+        ...(ofPacks && chainsAsked && PACKS.some((pack) => pack.chains > 0) && !packChainsArrived() ? ['chains'] : []),
       ]
       return {
         total: rows.length,
