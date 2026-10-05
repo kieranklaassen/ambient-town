@@ -633,6 +633,21 @@ describe('resolveShortcutAction', () => {
     expect(SHORTCUT_HELP.find((help) => help.keys === 'Delete, on a knob or fader')?.own).toBeUndefined()
   })
 
+  it('takes the number pad’s Del for Delete while Num Lock is off, as it takes the pad’s Home', () => {
+    // With Num Lock off the pad's point is Delete and its 7 is Home: the key says so, the place does not.
+    const padDel = { key: 'Delete', code: 'NumpadDecimal' }
+    expect(resolveShortcutAction(event({ key: 'Home', code: 'Numpad7' }))).toBe('transport.home')
+    expect(resolveShortcutAction(event(padDel))).toBe('stroke.delete')
+    expect(resolveShortcutAction(event({ ...padDel, onSlider: true }))).toBe('control.reset')
+    // The same key as the other Delete: once a press, bare, and a field's own while typing.
+    for (const blocked of [{ repeat: true }, { typing: true }, { overlayOpen: true }, { shiftKey: true }, { ctrlKey: true }]) {
+      expect(resolveShortcutAction(event({ ...padDel, ...blocked }))).toBeNull()
+    }
+    // With Num Lock on it types the point, and is no key of the app's.
+    expect(resolveShortcutAction(event({ key: '.', code: 'NumpadDecimal' }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: ',', code: 'NumpadDecimal' }))).toBeNull()
+  })
+
   it('swaps the chord that plays with the brackets and the shifted digits', () => {
     expect(resolveShortcutAction(event({ key: '[', code: 'BracketLeft' }))).toBe('chord.nudgeDown')
     expect(resolveShortcutAction(event({ key: ']', code: 'BracketRight' }))).toBe('chord.nudgeUp')

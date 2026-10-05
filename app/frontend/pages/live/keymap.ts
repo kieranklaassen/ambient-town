@@ -799,6 +799,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         // Live's Delete is about what has the keys: on a knob it is the knob's way back to its default.
         return event.onSlider ? 'control.reset' : 'stroke.delete'
     }
+    // The number pad's Del is Delete while Num Lock is off: the key says so, at the place of the pad's point.
+    if (event.key === 'Delete') return event.onSlider ? 'control.reset' : 'stroke.delete'
   }
 
   // The chord control: brackets step round the ring, shifted digits name a chord of the key.
