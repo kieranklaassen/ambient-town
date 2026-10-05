@@ -78,6 +78,9 @@ function pumpFor(ctx: MockAudioContext, node: MockAudioWorkletNode) {
     goQuiet() {
       answers = false
     },
+    answerAgain() {
+      answers = true
+    },
   }
 }
 
@@ -662,6 +665,55 @@ describe('LoopRecorder', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('tells of one end when the flush at the loop\'s end and the stop after it both go unanswered', async () => {
+    const { looper, pump, ended, runTo } = await build()
+    looper.start()
+    pump.goQuiet()
+    // The loop comes round: the flush asked there is never answered.
+    await runTo(STARTED_AT + LOOP + 0.1)
+    // Each gives up two seconds after it was asked, the flush first.
+    await looper.stop()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(ended.map((error) => error?.message)).toEqual(['The recorder stopped answering.'])
+    expect(looper.state).toBe('idle')
+  })
+
+  it('leaves a later recording alone when a flush of the one before it fails at last', async () => {
+    const { looper, pump, layers, ended, runTo } = await build()
+    looper.start()
+    pump.goQuiet()
+    // The flush asked as the loop comes round is lost; the capture answers again after it.
+    await runTo(STARTED_AT + LOOP + 0.1)
+    pump.answerAgain()
+    await looper.stop()
+    expect(ended).toEqual([null])
+    const first = layers.length
+
+    // Record is pressed again, and the lost flush gives up two seconds after it was asked.
+    expect(looper.start()).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 2100))
+    expect(looper.state).toBe('recording')
+    expect(ended).toEqual([null])
+    await runTo(STARTED_AT + LOOP + 1.5)
+    await looper.stop()
+    expect(ended).toEqual([null, null])
+    expect(layers.length).toBeGreaterThan(first)
+  })
+
+  it('hands nothing over once it is disposed of, though a stop was under way', async () => {
+    const { looper, layers, progress, ended, runTo } = await build()
+    looper.start()
+    await runTo(STARTED_AT + 1)
+    const stopping = looper.stop()
+    looper.dispose()
+    const told = progress.length
+    await stopping
+    await settle()
+    expect(layers).toHaveLength(0)
+    expect(ended).toHaveLength(0)
+    expect(progress).toHaveLength(told)
   })
 
   it('dispose stops listening and silences what it set', async () => {

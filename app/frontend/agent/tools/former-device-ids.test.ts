@@ -287,6 +287,24 @@ describe('a call that names an effect by the id it had', () => {
     expect(sha256(audio.channels)).toBe(fixture.madeSoundSha256)
   })
 
+  it('gives a made sound other effects, kept under the id of today', async () => {
+    const { host } = await audioHost()
+    const made = await ok(host, 'create_sound', {
+      name: 'Old bell',
+      instrument: { deviceId: 'sine' },
+      notes: [{ note: 60, atSec: 0, durSec: 1 }],
+      durationSec: 2,
+    })
+    // Effects alone keep the instrument that is there: the other way through update_sound.
+    await ok(host, 'update_sound', {
+      soundId: made.soundId,
+      effects: [{ deviceId: 'zita-rev1', preset: 'Hall' }, { deviceId: 'limiter-1176' }],
+    })
+    const sound = host.made.sound(made.soundId)!
+    expect(sound.patch.instrument?.deviceId).toBe('sine')
+    expect(sound.patch.effects).toEqual([{ deviceId: 'hall-reverb', preset: 'Hall' }, { deviceId: 'fet-limiter' }])
+  })
+
   it('stars it, and its preset, where its rows look', async () => {
     const host = createTestHost()
     await ok(host, 'set_starred', { key: 'device:dattorro', on: true })

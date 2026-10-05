@@ -201,6 +201,22 @@ describe('picking the output', () => {
     expect(result.current.error).toBe('That output could not be opened. The sound stays where it was.')
   })
 
+  it('says so no longer once the choice is back on the output the sound never left', async () => {
+    const live = engine({ refuses: true })
+    const { result } = mount({ live })
+    await waitFor(() => expect(result.current.devices).toHaveLength(2))
+    await act(async () => {
+      await result.current.setDevice('interface')
+    })
+    expect(result.current.error).not.toBeNull()
+    // Back to the system output, where the sound still is: nothing is asked of the browser, and nothing is wrong.
+    await act(async () => {
+      expect(await result.current.setDevice(null)).toBe(true)
+    })
+    expect(result.current).toMatchObject({ deviceId: null, activeId: null })
+    expect(result.current.error).toBeNull()
+  })
+
   it('says when the device runs at another rate than the app was started at', async () => {
     // Started on a headset in call mode, 16 kHz; the speakers run at 48.
     const live = engine({ sampleRate: 16000 })
@@ -259,6 +275,55 @@ describe('a device that comes and goes', () => {
     // It is asked again, now that the device is listed.
     expect(live.setOutputDevice).toHaveBeenCalledWith('interface')
     expect(result.current.activeId).toBe('interface')
+  })
+
+  it('goes by the last ask for the list, whichever answer the browser gives last', async () => {
+    const live = engine({ sink: 'interface' })
+    // Each ask for the list is answered when the test says so.
+    const answers: ((devices: MediaDeviceInfo[]) => void)[] = []
+    const { result } = mount({
+      live,
+      stored: { deviceId: 'interface', deviceLabel: 'Scarlett 2i2 USB', buffer: 'min' },
+      environment: { listDevices: () => new Promise<MediaDeviceInfo[]>((resolve) => answers.push(resolve)) },
+    })
+    await act(async () => answers[0]([SYSTEM, SPEAKERS, INTERFACE]))
+    expect(result.current.activeId).toBe('interface')
+
+    // Two asks under way at once: one from before the interface was pulled out, one from after.
+    act(() => {
+      void result.current.refresh()
+      void result.current.refresh()
+    })
+    expect(answers).toHaveLength(3)
+    await act(async () => answers[2]([SYSTEM, SPEAKERS]))
+    await waitFor(() => expect(result.current.activeId).toBeNull())
+    // The older answer comes last, and still names the interface.
+    await act(async () => answers[1]([SYSTEM, SPEAKERS, INTERFACE]))
+    await act(async () => {})
+    expect(result.current.devices.map((each) => each.id)).not.toContain('interface')
+    expect(result.current).toMatchObject({ activeId: null, missing: true })
+    expect(live.setOutputDevice).toHaveBeenLastCalledWith(null)
+  })
+
+  it('lists the last ask’s answer when audio starts while a newer ask is under way too', async () => {
+    const answers: ((devices: MediaDeviceInfo[]) => void)[] = []
+    const { result } = mount({
+      stored: { deviceId: 'interface', deviceLabel: 'Scarlett 2i2 USB', buffer: 'min' },
+      environment: { listDevices: () => new Promise<MediaDeviceInfo[]>((resolve) => answers.push(resolve)) },
+    })
+    await act(async () => answers[0]([SYSTEM, SPEAKERS, INTERFACE]))
+    let opened: unknown
+    act(() => {
+      void result.current.open().then((options) => (opened = options))
+      void result.current.refresh()
+    })
+    expect(answers).toHaveLength(3)
+    // The newer ask is answered first (the interface is gone), then the one audio started on.
+    await act(async () => answers[2]([SYSTEM, SPEAKERS]))
+    await act(async () => answers[1]([SYSTEM, SPEAKERS, INTERFACE]))
+    expect(result.current.devices.map((each) => each.id)).toEqual(['speakers'])
+    // Audio still starts on what its own ask was answered with, as it always did.
+    expect(opened).toEqual({ buffer: 'min', sinkId: 'interface', rateHz: null })
   })
 })
 

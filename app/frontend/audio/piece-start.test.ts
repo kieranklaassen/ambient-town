@@ -23,6 +23,7 @@ import { compileFromDisk } from '@/agent/testing'
 
 import {
   KEY_META,
+  LIMITER_AUTO_GAIN,
   MASTER_LIMITER,
   MASTER_LIMITER_PARAMS,
   REVERB_META,
@@ -208,6 +209,22 @@ describe('drawStart', () => {
     expect(drawStart(chance(3), { plugins: [VALHALLA], space: PLUGIN_SPACE }).plugin).toEqual(VALHALLA)
     // Asked for with none there, it is one of the app's own.
     expect(drawStart(chance(3), { space: PLUGIN_SPACE }).plugin).toBeUndefined()
+  })
+
+  it('stays on the one hosted reverb there is when that is asked for and the piece has it, as a named space does', () => {
+    const before = drawStart(chance(3), { plugins: [VALHALLA], space: PLUGIN_SPACE })
+    // Another size asked of the reverb the piece is on (`set_start` with space and size).
+    for (let index = 1; index <= 20; index += 1) {
+      const again = drawStart(chance(index), { plugins: [VALHALLA], space: PLUGIN_SPACE, after: before })
+      expect(again).toMatchObject({ space: PLUGIN_SPACE, plugin: VALHALLA })
+    }
+    // One of the app's own asked for by name is landed on again too.
+    const hall = drawStart(chance(3), { space: 'hall' })
+    expect(drawStart(chance(4), { space: 'hall', after: hall }).space).toBe('hall')
+    // With no space named, Another still leaves the reverb the piece has.
+    for (let index = 1; index <= 20; index += 1) {
+      expect(drawStart(chance(index), { plugins: [VALHALLA], after: before }).plugin).toBeUndefined()
+    }
   })
 })
 
@@ -480,7 +497,7 @@ describe('a new piece', () => {
 
 describe('what a start does to the sound', () => {
   const context = { sampleRate: 48_000, compile: compileFromDisk }
-  /** What a new piece had on its master before it was given a start: the plate as it stands, and the limiter. */
+  /** What a new piece had on its master before it was given a start: the plate as it stands, and the limiter, its auto gain left off as `startChain` leaves it. */
   const PLAIN: Patch = {
     id: 'start-plain',
     name: 'Plain',
@@ -488,7 +505,7 @@ describe('what a start does to the sound', () => {
     description: 'A plain start.',
     effects: [
       { deviceId: 'plate-reverb', params: {} },
-      { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS } },
+      { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS, [LIMITER_AUTO_GAIN]: 0 } },
     ],
   }
 

@@ -4,14 +4,15 @@
 // it, the eraser drops it. That is how an agent that comes from outside, with
 // no chat window to ask in, puts a question to the person.
 
+import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clipEndSec } from '@/pages/live/timeline-clips'
 import type { AnsweredProposal, Proposal } from '@/pages/live/proposals'
-import { MAX_WAITING } from '@/pages/live/proposals'
+import { MAX_WAITING, proposalOnField } from '@/pages/live/proposals'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import type { AgentHost, SoundEntry } from '../host'
-import { agentName, boolean, choice, fail, integer, list, object, string, type AgentTool } from '../tool'
-import { NOTHING_SOUNDS, SOUND_ID, isHeard, paintSound, stillThere, variantToLayHere } from './shared'
+import { agentName, boolean, choice, fail, integer, list, object, round, string, type AgentTool } from '../tool'
+import { NOTHING_SOUNDS, SOUND_ID, isHeard, paintSound, samePiece, stillThere, variantToLayHere } from './shared'
 import {
   STROKE_FIELDS,
   describeIn,
@@ -47,6 +48,12 @@ function describeProposal(host: AgentHost) {
       ...stroke,
       ...(proposal.note ? { note: proposal.note } : {}),
       proposedBy: proposal.by,
+      ...(proposalOnField(proposal, LOOP_LENGTH_SEC)
+        ? {}
+        : {
+            pastEnd:
+              'It starts past the end of the piece as long as it is now, so it is not on the field and cannot be kept. A longer piece (set_length) has it again; resolve_proposals with drop lets it go.',
+          }),
     }
   }
 }
@@ -101,13 +108,18 @@ export const proposalTools: AgentTool[] = [
       host,
       context,
     ) => {
-      if (args.strokes.length > host.proposals.room) {
+      // The piece this call is made on: what it reads below is read for that one.
+      const piece = host.arrangement.piece
+      const roomFor = () => {
+        if (args.strokes.length <= host.proposals.room) return
         fail(
           `Only ${MAX_WAITING} proposals can wait at once and ${host.proposals.snapshot.waiting.length} do. Wait for the person's answer (list_proposals with waitSec) or take some back (resolve_proposals, drop).`,
         )
       }
+      roomFor()
       const snap = args.snap !== false
-      const proposed: { stroke: SampleRegion; note: string | null }[] = []
+      /** The ghosts of this call, each still without its row. */
+      const rowless: { stroke: SampleRegion; note: string | null }[] = []
       const { vary } = host.state()
       const { seed } = host.arrangement.snapshot
       const sounds = new Map<number, SoundEntry>()
@@ -122,21 +134,30 @@ export const proposalTools: AgentTool[] = [
           sourceDurationSec: await sourceDuration(host, sound),
           rows: fields.rows,
         })
-        let stroke = withFields(base, { ...fields, row: undefined }, snap)
-        // Clear of what is painted and of what is already proposed, so ghosts do not pile up.
-        const taken = [...laidAndOffered(host), ...proposed.map((entry) => entry.stroke)]
-        const row =
-          fields.row ?? freeRow(taken, stroke.startSec, clipEndSec(stroke), stroke.rows, rowLimit(stroke.rows))
-        stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
+        const stroke = withFields(base, { ...fields, row: undefined }, snap)
         // A ghost is the stroke as it would be painted, so it has its variant already (stroke-variants.ts):
         // kept, it plays that one. The other ghosts count, so two of one sound are not offered the same.
         // On a remote it is the sound as it is listed.
+        const taken = [...laidAndOffered(host), ...rowless.map((entry) => entry.stroke)]
         const variant = variantToLayHere(host, () => taken, sound.id, seed, vary)
-        proposed.push({ stroke: variant === undefined ? stroke : { ...stroke, variant }, note: (note ?? args.note)?.trim() || null })
+        rowless.push({ stroke: variant === undefined ? stroke : { ...stroke, variant }, note: (note ?? args.note)?.trim() || null })
       }
       // Rendered before the ghosts are there: one painted over at once is heard on the next pass.
-      await variantsRendered(host, proposed.map((entry) => entry.stroke))
+      await variantsRendered(host, rowless.map((entry) => entry.stroke))
+      // What was proposed for a piece goes when the piece does: a ghost read for it is not offered on the next.
+      samePiece(host, piece, 'nothing was proposed')
       for (const sound of sounds.values()) stillThere(host, sound, 'nothing was proposed')
+      // Looked at again: another call may have filled the field while this one's sounds were read.
+      roomFor()
+      // The rows come last, after every wait: clear of what is painted and of what is already proposed as the
+      // field stands now, so a ghost does not lie on a stroke the person painted meanwhile, and ghosts do not pile up.
+      const proposed: typeof rowless = []
+      rowless.forEach(({ stroke, note }, index) => {
+        const taken = [...laidAndOffered(host), ...proposed.map((entry) => entry.stroke)]
+        const row =
+          args.strokes[index].row ?? freeRow(taken, stroke.startSec, clipEndSec(stroke), stroke.rows, rowLimit(stroke.rows))
+        proposed.push({ stroke: { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }, note })
+      })
       const added = host.proposals.propose(proposed, agentName(context))
       await host.settle()
       return {
@@ -149,7 +170,7 @@ export const proposalTools: AgentTool[] = [
   {
     name: 'list_proposals',
     title: 'Read the proposals',
-    description: `The proposals waiting on the field as ghost strokes, and what became of the latest ones that were answered: kept (now a stroke under the same id) or dropped, and whether the person did it on the field or an agent did on their word. With waitSec it first waits, up to ${PROPOSAL_WAIT_MAX_SEC} seconds, until every proposal waiting now has an answer: call it after propose_strokes to hear what the person made of them, and again if it comes back with some still waiting.`,
+    description: `The proposals waiting on the field as ghost strokes, and what became of the latest ones that were answered: kept (now a stroke under the same id) or dropped, and whether the person did it on the field or an agent did on their word. A ghost marked pastEnd starts past the end of the piece as long as it is now: it is not on the field and cannot be kept until the piece is longer. With waitSec it first waits, up to ${PROPOSAL_WAIT_MAX_SEC} seconds, until every proposal waiting now has an answer: call it after propose_strokes to hear what the person made of them, and again if it comes back with some still waiting.`,
     area: 'strokes',
     input: object({
       waitSec: integer('Wait up to this many seconds for the person to answer what is waiting now.', {
@@ -174,7 +195,7 @@ export const proposalTools: AgentTool[] = [
     name: 'resolve_proposals',
     title: 'Keep or drop proposals',
     description:
-      'Answers proposals for the person: "keep" makes them strokes, in one undo step, as painting over the ghosts or Keep all does; "drop" takes the ghosts away, as the eraser or Drop all does. Name the proposals, or leave proposalIds out for every one that waits. The answer is the person\'s to give: keep only when they have said so in words, and never your own proposals unasked (paint with add_strokes when no answer is needed). Dropping your own is always fine: do it when a proposal is out of date.',
+      'Answers proposals for the person: "keep" makes them strokes, in one undo step, as painting over the ghosts or Keep all does (a ghost that starts past the end of the piece, after the piece was made shorter, is not kept: it waits, marked pastEnd in list_proposals, for a longer piece or a drop; named among proposalIds it refuses the whole call and nothing is kept); "drop" takes the ghosts away, as the eraser or Drop all does. Name the proposals, or leave proposalIds out for every one that waits. The answer is the person\'s to give: keep only when they have said so in words, and never your own proposals unasked (paint with add_strokes when no answer is needed). Dropping your own is always fine: do it when a proposal is out of date.',
     area: 'strokes',
     input: object(
       {
@@ -186,6 +207,20 @@ export const proposalTools: AgentTool[] = [
     run: async (args: { answer: 'keep' | 'drop'; proposalIds?: string[] }, host) => {
       const ids = waitingIds(host, args.proposalIds)
       if (ids.length === 0) fail('No proposals are waiting.')
+      // A piece made shorter since has no place for a ghost that starts past its end: named, it is refused, as
+      // fill_sketch refuses a sketch there; with none named, the ones on the field are kept and it waits.
+      const pastEnd =
+        args.answer === 'keep'
+          ? host.proposals.snapshot.waiting.filter(
+              (proposal) => ids.includes(proposal.id) && !proposalOnField(proposal, LOOP_LENGTH_SEC),
+            )
+          : []
+      if (pastEnd.length > 0 && (args.proposalIds !== undefined || pastEnd.length === ids.length)) {
+        const [first] = pastEnd
+        fail(
+          `Proposal "${first.id}" starts at ${round(first.stroke.startSec, 2)} s, past the end of the piece, which is ${round(LOOP_LENGTH_SEC, 2)} s long now: nothing was kept. Make the piece longer (set_length) and keep it again, or drop it.`,
+        )
+      }
       if (args.answer === 'keep') host.keepProposals(ids, 'agent')
       else host.dropProposals(ids, 'agent')
       await host.settle()
@@ -200,6 +235,11 @@ export const proposalTools: AgentTool[] = [
         }),
         waiting,
         total: host.arrangement.strokes.length,
+        ...(pastEnd.length > 0
+          ? {
+              pastEnd: `${pastEnd.length} ${pastEnd.length === 1 ? 'proposal starts' : 'proposals start'} past the end of the piece and still ${pastEnd.length === 1 ? 'waits' : 'wait'}: a longer piece (set_length) has ${pastEnd.length === 1 ? 'it' : 'them'} again, drop lets ${pastEnd.length === 1 ? 'it' : 'them'} go.`,
+            }
+          : {}),
         ...(isHeard(host) ? {} : { note: NOTHING_SOUNDS }),
       }
     },

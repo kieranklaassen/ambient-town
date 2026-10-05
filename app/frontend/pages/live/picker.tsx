@@ -40,6 +40,9 @@ interface PickerPlaceInput {
   align: 'start' | 'end'
 }
 
+/** How long a panel waits for a cell that left the page before it closes. */
+const CELL_GONE_MS = 300
+
 /** A window narrower than this is a phone's: a panel fills its width, and the panel's own columns give way under the same width. */
 export const PICKER_PHONE_WIDTH = 480
 
@@ -90,7 +93,21 @@ export function tabStops(panel: HTMLElement): HTMLElement[] {
 /** Hands the focus back to what had it as a panel opened, or to the panel's cell where that is gone or cannot take it. */
 function focusBack(cameFrom: HTMLElement | null, anchor: HTMLElement | null) {
   if (cameFrom?.isConnected) cameFrom.focus()
-  if (!cameFrom || document.activeElement !== cameFrom) anchor?.focus()
+  if (!cameFrom || document.activeElement !== cameFrom) focusCell(anchor)
+}
+
+/**
+ * Puts the focus on a cell, also on one among a plate's tools. A plate draws
+ * its tools only while it is pointed at, holds the focus or has a panel open,
+ * and a panel that closed on a pick leaves it none of the three: what is not
+ * drawn takes no focus, so the plate shows them for this (the kit's own mark).
+ */
+export function focusCell(cell: HTMLElement | null | undefined) {
+  if (!cell) return
+  const plate = cell.closest('.lm-plate')
+  plate?.setAttribute('data-lm-refocus', '')
+  cell.focus()
+  plate?.removeAttribute('data-lm-refocus')
 }
 
 /** Scrolls a row of a list into sight, as little as that takes. */
@@ -172,6 +189,8 @@ export function PickerPanel({
 }: PickerPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<(PickerPlace & { host: HTMLElement }) | null>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
   // A swap aimed at another effect puts another cell under an open panel: the
   // place is taken again when the cell is another one, not only when the panel opens.
   const aimedAt = anchorRef.current
@@ -181,10 +200,35 @@ export function PickerPanel({
       setPlace(null)
       return
     }
+    // Whether the cell has stood in the page since the panel opened on it.
+    let stood = false
+    // The wait to see whether a cell that left the page comes back.
+    let gone: number | null = null
+    const wide = () => (document.documentElement.clientWidth || width) >= PICKER_PHONE_WIDTH
     const measure = () => {
       // Read here, not above: a cell drawn in the same pass as the panel is in the ref by now.
       const anchor = anchorRef.current
       if (!anchor) return
+      const drawn = anchor.getClientRects().length > 0
+      // A cell that stood in the page and no longer does (the bar folded, or its plate taken away, by
+      // another author while the panel is open) leaves the panel nothing to hang off: it closes, as it
+      // does when the bar turns to the Mix. Placed by a cell that is not there it would go to the
+      // window's edge, so it stays where it is for the moment a window made wide again takes to lay
+      // its bar out. On a phone the bar folds by itself and the panel fills the window: it stays.
+      if (stood && !drawn && wide()) {
+        gone ??= window.setTimeout(() => {
+          gone = null
+          const cell = anchorRef.current
+          if (cell && cell.getClientRects().length === 0 && wide()) closeRef.current()
+          else measure()
+        }, CELL_GONE_MS)
+        return
+      }
+      if (drawn && gone !== null) {
+        window.clearTimeout(gone)
+        gone = null
+      }
+      stood ||= drawn
       // Outside the shell (a test renders the strip alone) the page itself hosts the panel.
       const host = anchor.closest<HTMLElement>('[data-lm-theme]') ?? document.body
       const bar = anchor.closest<HTMLElement>('.workstation-region') ?? anchor
@@ -215,10 +259,18 @@ export function PickerPanel({
     const region = anchorRef.current?.closest('.workstation-region')
     const panes = typeof ResizeObserver === 'undefined' || !region ? null : new ResizeObserver(measure)
     for (const pane of region?.parentElement?.children ?? []) panes?.observe(pane)
+    // The cell itself is watched too: folded away with its bar it has no size, and nothing else says so.
+    if (anchorRef.current) panes?.observe(anchorRef.current)
+    // Another author's move, or an undo, puts the cell's plate at another place in the chain with no
+    // scroll and no change of size: the plates are put in the page in another order, and that is seen.
+    const order = typeof MutationObserver === 'undefined' || !region ? null : new MutationObserver(measure)
+    if (region) order?.observe(region, { childList: true, subtree: true })
     return () => {
       window.removeEventListener('resize', measure)
       window.removeEventListener('scroll', measure, true)
       panes?.disconnect()
+      order?.disconnect()
+      if (gone !== null) window.clearTimeout(gone)
     }
   }, [open, anchorRef, aimedAt, width, height, align])
 
@@ -307,12 +359,16 @@ export function PickerPanel({
         if (onSide?.(event.key === 'ArrowLeft' ? 'left' : 'right')) event.preventDefault()
         return
       case 'Enter':
+        // A key held down is one Return, on a row and on a chip or a star alike, and none while it is still
+        // down from the press that opened the list: held on the cell, it picked the first row, the cell under
+        // it opened the list again, and the next one picked again. With Shift a row is added once.
+        if (event.repeat) {
+          event.preventDefault()
+          return
+        }
         // On a chip or a star, return presses that.
         if (onButton) return
         event.preventDefault()
-        // A key held down is one Return, and none while it is still down from the press that opened the list:
-        // held on the cell, it picked the first row, the cell under it opened the list again, and the next one picked again.
-        if (event.repeat) return
         onEnter(event.shiftKey)
         return
       case 'Tab': {

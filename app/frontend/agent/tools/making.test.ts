@@ -536,6 +536,11 @@ describe('create_sound before audio has started', () => {
       { name: 'S', durationSec: 1, effects: [{ deviceId: 'tape-echo' }], sourceSoundId: FIRST },
       'A sound cannot be its own source.',
     ],
+    [
+      'a name of spaces alone',
+      { name: '   ', durationSec: 2, instrument: SINE, notes: NOTES },
+      'A name of spaces alone would leave its row blank: give it a name.',
+    ],
   ])('refuses %s', async (_what, args, message) => {
     const host = createTestHost()
     expect(await refused(host, 'create_sound', args)).toBe(message)
@@ -710,6 +715,24 @@ describe('update_sound', () => {
     expect(host.made.nextSampleId()).toBe(FIRST + 1)
   })
 
+  it('keeps both changes when one sound is changed twice at once', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'create_sound', TWO_SINES)
+    // Two calls side by side, each of another part of the recipe: the second starts from what the first keeps.
+    const [described, shortened] = await Promise.all([
+      ok(host, 'update_sound', { soundId: FIRST, description: 'C and G.', peakDb: -9 }),
+      ok(host, 'update_sound', { soundId: FIRST, durationSec: 1, notes: [{ note: 72, atSec: 0, durSec: 0.5 }] }),
+    ])
+    expect(described).toMatchObject({ description: 'C and G.', durationSec: 2 })
+    expect(shortened).toMatchObject({ description: 'C and G.', durationSec: 1 })
+    expect(shortened.level.peakDb).toBe(-9)
+    expect(await ok(host, 'get_sound', { soundId: FIRST })).toMatchObject({
+      description: 'C and G.',
+      durationSec: 1,
+      recipe: { peakDb: -9, notes: [{ note: 72, atSec: 0, durSec: 0.5 }] },
+    })
+  })
+
   it('replaces the audio when the recipe changes, and leaves what was not named', async () => {
     const { host, engine } = await audioHost()
     await ok(host, 'create_sound', { ...TWO_SINES, description: 'A fifth on the sine.', peakDb: -9 })
@@ -862,6 +885,15 @@ describe('update_sound', () => {
     )
   })
 
+  it('refuses a new name of spaces alone, and the sound keeps the one it has', async () => {
+    const host = createTestHost()
+    const made = await ok(host, 'create_sound', TWO_SINES)
+    expect(await refused(host, 'update_sound', { soundId: made.soundId, name: '  ' })).toBe(
+      'A name of spaces alone would leave its row blank: give it a name.',
+    )
+    expect(host.made.sound(made.soundId)?.name).toBe('Two sines')
+  })
+
   it('refuses a sound that has no recipe: a factory sound, an upload, one there is not', async () => {
     const { host } = await audioHost()
     for (const soundId of [FACTORY_SAMPLES[0].id, RAIN.id, FIRST]) {
@@ -904,6 +936,35 @@ describe('update_sound', () => {
     // Down the line is fine: the third may as well be made from the first.
     await ok(host, 'update_sound', { soundId: third.soundId, sourceSoundId: first.soundId })
     expect(host.made.sound(third.soundId)?.source).toBe(first.soundId)
+  })
+
+  it('keeps no two sounds each made from the other, when both changes render at the same time', async () => {
+    const { host } = await audioHost()
+    const first = await ok(host, 'create_sound', TWO_SINES)
+    const second = await ok(host, 'create_sound', { ...TWO_SINES, name: 'Two more sines' })
+    // Both renders are held until each change has looked at what its new source is made from: nothing, so far.
+    let rendering = 0
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    host.renderMade = () => {
+      rendering += 1
+      return held.then(() => tone(2, 220))
+    }
+    const changes = [
+      runTool(host, 'update_sound', { soundId: first.soundId, sourceSoundId: second.soundId }, 'script'),
+      runTool(host, 'update_sound', { soundId: second.soundId, sourceSoundId: first.soundId }, 'script'),
+    ]
+    await vi.waitFor(() => expect(rendering).toBe(2))
+    release()
+    const outcomes = await Promise.all(changes)
+
+    // The one that ends first is kept. The other would close the ring, and neither could be loaded again.
+    expect(outcomes.map((outcome) => (outcome.ok ? 'kept' : outcome.error))).toEqual([
+      'kept',
+      '"Two sines" was made from "Two more sines" while it rendered, so it cannot be its source: nothing was kept.',
+    ])
+    expect(host.made.sound(first.soundId)?.source).toBe(second.soundId)
+    expect(host.made.sound(second.soundId)?.source).toBeNull()
   })
 
   it('keeps no sound whose source was deleted while it rendered', async () => {

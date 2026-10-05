@@ -239,6 +239,24 @@ describe('fill_sketch', () => {
     expect(host.arrangement.snapshot.strokes).toMatchObject([{ id: sketched.sketchId, startSec: 8, durationSec: 8 }])
   })
 
+  it('says of a sketch that another call filled while its sound was measured that it was filled, not let go', async () => {
+    const host = createTestHost()
+    const { sketched } = await call(host, 'sketch_sound', { startSec: 4, durationSec: 4 })
+    const sound = await call(host, 'generate_sound', { kind: 'pad', seed: 5, chord: 1 })
+    const fill = { sketchId: sketched.sketchId, soundId: sound.soundId }
+    // Asked for twice at once, as two agents on one sketch do, or an agent and the sketch's own Make.
+    const [first, second] = await Promise.all([
+      runTool(host, 'fill_sketch', fill, 'script'),
+      runTool(host, 'fill_sketch', fill, 'script'),
+    ])
+    expect(first.ok).toBe(true)
+    expect(second).toEqual({
+      ok: false,
+      error: `Sketch "${sketched.sketchId}" was filled meanwhile and is a stroke under the same id: nothing more was put on the field.`,
+    })
+    expect(host.arrangement.snapshot.strokes).toHaveLength(1)
+  })
+
   it('ends the stroke with a sound that ends before the sketch does, and says so', async () => {
     const host = createTestHost()
     const { sketched } = await call(host, 'sketch_sound', { startSec: 0, durationSec: 30, levels: [[0, 1], [1, 0]] })

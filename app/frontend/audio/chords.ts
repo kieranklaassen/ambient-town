@@ -424,9 +424,14 @@ export function chordsToJson(setup: ChordSetup): JsonObject {
   return json
 }
 
+/** A setup as one line of text: the same line for two setups the document would keep as the same one. */
+export function chordsKey(setup: ChordSetup): string {
+  return JSON.stringify(chordsToJson(setup))
+}
+
 /** Two setups the document would keep as the same one. */
 export function sameChords(a: ChordSetup, b: ChordSetup): boolean {
-  return a === b || JSON.stringify(chordsToJson(a)) === JSON.stringify(chordsToJson(b))
+  return a === b || chordsKey(a) === chordsKey(b)
 }
 
 function oneOf(value: JsonValue | undefined, allowed: readonly number[], fallback: number): number {

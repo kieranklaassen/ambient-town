@@ -204,8 +204,24 @@ export function clipShape(
 }
 
 /**
+ * The two fade handles in the order a press at `x` tries them: the nearer one
+ * first. Fades that meet have their handles within reach of one press, and a
+ * stroke shorter than its two rounded ends has both on one spot: there the
+ * press takes the one on its own side, the fade out to the right of the spot.
+ * Tried in a fixed order, the fade in would take every press the two share.
+ */
+function fadeHandlesFrom(x: number, handles: ClipHandles): (readonly ['fade-in' | 'fade-out', number])[] {
+  const fadeIn = ['fade-in', handles.fadeInX] as const
+  const fadeOut = ['fade-out', handles.fadeOutX] as const
+  const toIn = Math.abs(x - handles.fadeInX)
+  const toOut = Math.abs(x - handles.fadeOutX)
+  return toOut < toIn || (toOut === toIn && x > handles.fadeInX) ? [fadeOut, fadeIn] : [fadeIn, fadeOut]
+}
+
+/**
  * Which part of a clip a press landed on. Fade handles sit in the top band and
- * win over the trim strip they overlap. The level grip never overlaps either
+ * win over the trim strip they overlap; of two within reach the nearer is
+ * taken (`fadeHandlesFrom`). The level grip never overlaps either
  * (`clipHandles`), and everything around it still moves the stroke.
  */
 export function resolveClipDragTarget(hit: ClipHit): ClipDragTarget {
@@ -214,8 +230,9 @@ export function resolveClipDragTarget(hit: ClipHit): ClipDragTarget {
   const handles = clipHandles(hit)
   if ((hit.reachPx ?? 0) > 0) return reachedDragTarget(hit, handles, hit.reachPx ?? 0)
   if (hit.offsetYPx <= FADE_HANDLE_PX) {
-    if (Math.abs(hit.offsetXPx - handles.fadeInX) <= FADE_HANDLE_PX) return 'fade-in'
-    if (Math.abs(hit.offsetXPx - handles.fadeOutX) <= FADE_HANDLE_PX) return 'fade-out'
+    for (const [target, x] of fadeHandlesFrom(hit.offsetXPx, handles)) {
+      if (Math.abs(hit.offsetXPx - x) <= FADE_HANDLE_PX) return target
+    }
   }
 
   if (
@@ -241,12 +258,8 @@ function reachedDragTarget(hit: ClipHit, handles: ClipHandles, reachPx: number):
   const near: { target: ClipDragTarget; distance: number }[] = []
   const fade = FADE_HANDLE_PX + reachPx
   if (hit.offsetYPx <= fade) {
-    // A fade is taken hold of on the top edge.
-    const fades = [
-      ['fade-in', handles.fadeInX],
-      ['fade-out', handles.fadeOutX],
-    ] as const
-    for (const [target, x] of fades) {
+    // A fade is taken hold of on the top edge. (Of two as near, the first of these is the one taken.)
+    for (const [target, x] of fadeHandlesFrom(hit.offsetXPx, handles)) {
       if (Math.abs(hit.offsetXPx - x) > fade) continue
       near.push({ target, distance: Math.hypot(hit.offsetXPx - x, hit.offsetYPx) })
     }
@@ -569,12 +582,16 @@ export function useClipDrag({
       if (deltaSec !== 0 || deltaRows !== 0 || (session.target === 'gain' && deltaYPx !== 0)) {
         draggedRef.current = true
       }
-      const next = applyClipDrag(inHand(session, session.origin), session.target, deltaSec, loopLengthSec, {
+      const held = inHand(session, session.origin)
+      const next = applyClipDrag(held, session.target, deltaSec, loopLengthSec, {
         deltaRows,
         deltaYPx,
         // The key that lets go of the grid, for the length of the press.
         snapStepSec: clipDragSnapSec(session.target, event),
       })
+      // A stroke off the grid goes onto it though the pointer went nowhere along the loop: that is the drag's
+      // doing too, and a drag called off puts it back.
+      if (next !== held) draggedRef.current = true
       place(session, next, carriesCopy(session.target, session.origin, next, event))
     },
     [inHand, laneRef, loopLengthSec, place],

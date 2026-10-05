@@ -509,6 +509,25 @@ describe('A pointer the system takes back', () => {
     expect(screen.getByTestId('selected').textContent).toBe(clip.id)
     expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
   })
+
+  it('puts back a stroke the press pulled onto the grid though the pointer went nowhere along the loop', () => {
+    // Off the grid at both ends: it starts at 4.2 s and ends at 7.5 s plus a little.
+    const clip = stroke({ startSec: 4.2, durationSec: 3.4 })
+    field({ tool: 'select', pencil: false, initial: [clip] })
+    const element = drawn(clip.id)
+    // A press on its middle that slips two px down: the start goes to the beat.
+    fireEvent.pointerDown(element, { pointerType: 'mouse', pointerId: 1, button: 0, clientX: 150, clientY: 70 })
+    fireEvent.pointerMove(element, { pointerType: 'mouse', pointerId: 1, clientX: 150, clientY: 72 })
+    expect(onField[0].startSec).toBe(4)
+    fireEvent.pointerCancel(element, { pointerType: 'mouse', pointerId: 1, clientX: 150, clientY: 72 })
+    expect(onField[0]).toEqual(clip)
+    // The same on its end, which goes to the beat and takes the length with it.
+    fireEvent.pointerDown(element, { pointerType: 'mouse', pointerId: 1, button: 0, clientX: 188, clientY: 75 })
+    fireEvent.pointerMove(element, { pointerType: 'mouse', pointerId: 1, clientX: 188, clientY: 77 })
+    expect(onField[0].durationSec).not.toBe(3.4)
+    fireEvent.pointerCancel(element, { pointerType: 'mouse', pointerId: 1, clientX: 188, clientY: 77 })
+    expect(onField[0]).toEqual(clip)
+  })
 })
 
 describe('Pressure', () => {

@@ -12,13 +12,14 @@ import {
   type BounceOptions,
   type Rendered,
 } from '@/audio/bounce'
-import type { BounceNotes } from '@/audio/bounce-notes'
+import { hasNotes, type BounceNotes } from '@/audio/bounce-notes'
 import type { LiveEngine } from '@/audio/live-engine'
-import { measureLoudness, type Loudness } from '@/audio/loudness'
+import { LOSSY_PEAK_CEILING_DB, measureLoudness, type Loudness } from '@/audio/loudness'
 import { encodeMp3 } from '@/audio/mp3'
 import { soundsOf, strokesOf } from './arrangement'
 import { EXPORT_MIME, exportFileName, type ExportFile, type ExportResult } from './export-file'
 import { fadeInFor, formatFiles, type ExportSettings } from './export-settings'
+import { listenNote } from './listen-note'
 import { strokeCentreRow } from './paint-depth'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { unreadSoundsNote } from './session-audio-files'
@@ -85,6 +86,10 @@ export async function runExport(
   }
 
   tell('rendering', 0)
+  // The piece as it stands now, which is what the render takes (but for the moment it waits on a
+  // hosted plug-in's state before it reads the graph): what is said of the files is said of this
+  // one, whatever is switched, renamed or opened while they are made.
+  const score = live.document.score
   const fadeIn = fadeInFor(settings)
   const rendered = await (deps.render ?? renderBounce)(live, {
     passes: settings.passes,
@@ -96,11 +101,13 @@ export async function runExport(
     ...(fadeIn === 'layers'
       ? {
           heights: new Map(
-            strokesOf(live.document.score).map((stroke) => [stroke.id, strokeCentreRow(stroke)]),
+            strokesOf(score).map((stroke) => [stroke.id, strokeCentreRow(stroke)]),
           ),
         }
       : {}),
     notes,
+    // An MP3's peaks are lifted by its encoding: where the limiter sets the file's level, it leaves room for that.
+    ...(kinds.includes('mp3') ? { ceilingDb: LOSSY_PEAK_CEILING_DB } : {}),
     gone: (sampleId) => faults.has(sampleId),
     onProgress: (progress) => {
       renderedSec = progress.renderedSec
@@ -116,7 +123,7 @@ export async function runExport(
   })
 
   // The sounds left silent, each under the name the piece has it by, with the reason its row in the browser gives.
-  const named = rendered.silent.length > 0 ? soundsOf(live.document.score) : []
+  const named = rendered.silent.length > 0 ? soundsOf(score) : []
   const silent = rendered.silent.flatMap((sampleId) => {
     const why = faults.get(sampleId)
     const name = named.find((sound) => sound.sampleId === sampleId)?.name ?? `Sample ${sampleId}`
@@ -158,8 +165,10 @@ export async function runExport(
     peak: rendered.peak,
     truePeak: loudness.truePeak,
     integratedLufs: loudness.integratedLufs,
+    autoGainDb: rendered.autoGainDb ?? null,
     tookMs: now() - started,
     at,
     silentNote: unreadSoundsNote(silent),
+    listenNote: listenNote(score, { keysInFile: hasNotes(notes) }),
   }
 }

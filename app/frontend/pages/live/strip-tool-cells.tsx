@@ -15,6 +15,7 @@ import {
   STRIP_TOOL_METER,
   setStripTool,
   stripTool,
+  stripToolDevice,
   stripToolPreset,
   stripToolsFor,
   type StripTool,
@@ -37,7 +38,7 @@ const TOOL_INFO: Record<StripToolId, string> = {
   eq: 'An EQ made for ambient sound: broad tone controls, and Clear, which turns down whatever rings on above the rest as layers and reverbs build up.',
   comp: 'A compressor made for ambient sound: a slow hand on the fader that rides swells over seconds, is not driven by sub rumble and leaves a dying tail to die away.',
   limit:
-    'A true-peak ceiling on the whole mix, on from the start in every piece and set soft: it leaves quiet music as it is. It turns a sustained swell down smoothly first, so a drone leaning on it stays clean.',
+    'A true-peak ceiling on the whole mix, on from the start in every piece. Its Auto gain turns a quiet mix up until the loudest part sits at the ceiling and then holds that, so quiet passages stay quiet. A sustained swell is turned down smoothly first, so a drone leaning on it stays clean. A piece saved before Auto gain keeps its limiter as it was.',
 }
 
 /** What the bar along the foot of a cell measures. */
@@ -105,7 +106,7 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
   return (
     <div className="al-strip__row al-strip__cells" data-testid={`mixer-strip-${id}-tools`}>
       {tools.map((tool, index) => {
-        const device = devices.find((found) => found.id === tool.deviceId)
+        const device = stripToolDevice(devices, tool)
         const shared = {
           tool,
           name,
@@ -281,7 +282,7 @@ export function ToolReductionMeter({
           data-testid={testId}
           {...infoProps(
             `${name} at work`,
-            `How far the ${name} is holding the mix down right now. It fills from the top: nothing lit and the mix passes untouched, full is ${TOOL_BAR_DB} dB taken off. A mix that keeps it lit is leaning on the limiter: bring the Master fader or the loudest channel down.`,
+            `How far the ${name} is holding the mix down right now. It fills from the top: nothing lit and the mix passes untouched, full is ${TOOL_BAR_DB} dB taken off. A mix that keeps it lit is leaning on the limiter: bring the loudest channel down, or the limiter's Gain. The Master fader helps only while the limiter's Auto gain is off: Auto gain makes the fader up.`,
           )}
         >
           {db >= TOOL_AT_REST_DB && <i style={{ blockSize: `${Math.min(1, db / TOOL_BAR_DB) * 100}%` }} />}

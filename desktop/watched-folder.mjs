@@ -171,6 +171,9 @@ function tidyTitle(title) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, TITLE_LENGTH)
+    // The cut may fall inside a character that takes two places (an emoji): half of one is no character,
+    // and the server refuses a save that names a sound so.
+    .replace(/[\uD800-\uDBFF]$/, '')
     .trim()
   return tidy === '' ? null : tidy
 }
@@ -415,17 +418,22 @@ export class WatchedFolder {
 
   #watch() {
     this.#unwatch()
-    const folder = this.folder
-    if (folder === null) return
+    if (this.folder === null) return
+    this.#hear()
+    this.#poll = setInterval(() => void this.look(), this.pollMs)
+    this.#poll.unref?.()
+  }
+
+  /** Asks the system for word of changes in the folder, in place of what was asked before. */
+  #hear() {
+    this.#unhear()
     try {
-      this.#watcher = this.watch(folder, { recursive: true, persistent: false }, () => this.#lookIn(this.quietMs))
+      this.#watcher = this.watch(this.folder, { recursive: true, persistent: false }, () => this.#lookIn(this.quietMs))
       // A folder that went away, or a system that will not say: the reading every few seconds is left.
       this.#watcher.on?.('error', () => this.#unhear())
     } catch {
       this.#watcher = null
     }
-    this.#poll = setInterval(() => void this.look(), this.pollMs)
-    this.#poll.unref?.()
   }
 
   #unhear() {
@@ -505,6 +513,8 @@ export class WatchedFolder {
     }
     // Another folder was picked, or this one let go, while it was read.
     if (folder !== this.folder) return
+    // Back after it could not be read: the system's word was asked of a place that went, or could not be asked at all.
+    if (folder !== null && error === null && this.error !== null && this.#poll !== null) this.#hear()
 
     // A file written a moment ago may still be written: it is listed once it has been left alone.
     const now = this.now()
@@ -517,20 +527,32 @@ export class WatchedFolder {
     })
     if (soonest < Infinity && this.#poll !== null) this.#lookIn(soonest + 50)
 
-    const taken = new Set()
+    // The titles first, since each is a read of its file: what follows is then done in one go.
+    const titles = new Map()
+    for (const file of still) {
+      titles.set(file, await this.#title(file))
+      // Another folder was picked, or this one let go, while a title was read: these are not the watched folder's files.
+      if (folder !== this.folder) return
+    }
+
+    // A file with no title goes by its own name, which no other file has: a title that spells the same does not take it.
+    const taken = new Set(still.filter((file) => !titles.get(file)).map((file) => file.relative))
     const listed = new Map()
     const files = []
     let renamed = false
     for (const file of still) {
-      const title = await this.#title(file)
+      const title = titles.get(file)
       const slash = file.relative.lastIndexOf('/')
       const under = file.relative.slice(0, slash + 1)
       const fileName = file.relative.slice(slash + 1)
       const extension = extname(fileName)
       // Under its title where it has one, and with the file's own name beside it when another recording has that title.
-      let name = title ? `${under}${title}${extension}` : file.relative
-      if (taken.has(name)) name = `${under}${title} (${basename(fileName, extension)})${extension}`
-      if (taken.has(name)) name = file.relative
+      let name = file.relative
+      if (title) {
+        name = `${under}${title}${extension}`
+        if (taken.has(name)) name = `${under}${title} (${basename(fileName, extension)})${extension}`
+        if (taken.has(name)) name = file.relative
+      }
       taken.add(name)
 
       const gone = this.names[file.relative] ?? []

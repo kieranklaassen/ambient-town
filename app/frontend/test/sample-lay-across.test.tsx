@@ -104,8 +104,19 @@ describe('Return in the Samples list', () => {
   it('leaves Return on the star to the star, and Return with a modifier alone', () => {
     const { props } = show()
     expect(fireEvent.keyDown(within(row('Rain.mp3')).getByTestId('sample-star'), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(within(row('Rain.mp3')).getByTestId('sample-star'), { key: 'Enter', shiftKey: true })).toBe(true)
     expect(fireEvent.keyDown(list(), { key: 'Enter', metaKey: true })).toBe(true)
-    expect(fireEvent.keyDown(list(), { key: 'Enter', shiftKey: true })).toBe(true)
+    expect(fireEvent.keyDown(list(), { key: 'Enter', altKey: true, shiftKey: true })).toBe(true)
+    expect(props.onLayAcross).not.toHaveBeenCalled()
+  })
+
+  it('hears the brush on Shift+Return, Live’s key for it, and lays nothing', () => {
+    const { props } = show()
+    // The list keeps the key, as it keeps Space.
+    expect(fireEvent.keyDown(list(), { key: 'Enter', shiftKey: true })).toBe(false)
+    expect(props.onPlay).toHaveBeenCalledExactlyOnceWith(RAIN)
+    fireEvent.keyDown(list(), { key: 'Enter', shiftKey: true, repeat: true })
+    expect(props.onPlay).toHaveBeenCalledTimes(1)
     expect(props.onLayAcross).not.toHaveBeenCalled()
   })
 
@@ -220,8 +231,9 @@ describe('Return in the Samples list', () => {
 
   it('is not promised where it does nothing', () => {
     show({ onLayAcross: undefined })
-    expect(list().getAttribute('aria-label')).not.toContain('Return')
-    expect(resolveInfo(list())!.text).not.toContain('Return')
+    // Shift+Return hears a row there, as Space does; it is the Return that lays which is not said.
+    expect(list().getAttribute('aria-label')).not.toContain('Return lays')
+    expect(resolveInfo(list())!.text).not.toContain('Return lays')
     expect(resolveInfo(row('Air.aif'))!.text).not.toContain('Return')
   })
 })

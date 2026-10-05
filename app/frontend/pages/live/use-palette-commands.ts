@@ -54,6 +54,78 @@ export interface PaletteActions {
    * asked about where its key is (`onShortcut`).
    */
   refused?: (id: string) => boolean
+  /** The sounds that have a strip in the mix, each with the sounds merged into its channel. Left out: none. */
+  channels?: readonly PaletteChannel[]
+  /** The channel in hand, whose strip is the marked one: the one a merge row carries into another. */
+  activeChannel?: number | null
+  /** Merges one channel into another, as carrying its name onto the other's in the mix does. */
+  onMergeChannels?: (from: number, into: number) => void
+  /** Gives a merged sound a strip of its own again. */
+  onSplitChannel?: (sampleId: number) => void
+}
+
+/** A channel of the mix as Find names it. */
+export interface PaletteChannel {
+  sampleId: number
+  name: string
+  merged: readonly { sampleId: number; name: string }[]
+}
+
+/** Everything about the channels a row is made of, as one value to compare. */
+function channelsKey(channels: readonly PaletteChannel[]): string {
+  return channels
+    .map((channel) => [channel.sampleId, channel.name, ...channel.merged.flatMap((sound) => [sound.sampleId, sound.name])].join('\u0001'))
+    .join('\u0002')
+}
+
+/**
+ * The rows that merge and split channels of the mix: the channel in hand
+ * into each of the others, and each merged sound off the channel it is in.
+ * The keyboard's way to what a drag of a strip's name does.
+ */
+export function channelCommands(
+  channels: readonly PaletteChannel[],
+  active: number | null,
+  merge: (from: number, into: number) => void,
+  split: (sampleId: number) => void,
+): PaletteCommand[] {
+  const group = 'Mix'
+  const words = 'channel channels strip strips mixer sounds combine join together one bus sum'
+  const from = channels.find((channel) => channel.sampleId === active)
+  const merges: PaletteCommand[] =
+    from && channels.length > 1
+      ? channels
+          .filter((channel) => channel !== from)
+          .map((into) => ({
+            id: `mix.merge.${from.sampleId}.${into.sampleId}`,
+            title: `Merge ${from.name} into ${into.name}`,
+            group,
+            words,
+            run: () => merge(from.sampleId, into.sampleId),
+          }))
+      : [
+          {
+            id: 'mix.merge',
+            title:
+              channels.length > 1
+                ? 'Merge channels: pick the sound to merge first'
+                : 'Merge channels: the mix needs two sounds',
+            group,
+            words,
+            disabled: true,
+            run: () => {},
+          },
+        ]
+  const splits = channels.flatMap((channel) =>
+    channel.merged.map((sound) => ({
+      id: `mix.split.${sound.sampleId}`,
+      title: `Split ${sound.name} off ${channel.name}`,
+      group,
+      words: 'channel strip mixer unmerge separate apart own',
+      run: () => split(sound.sampleId),
+    })),
+  )
+  return [...merges, ...splits]
 }
 
 /** The shortcuts that do nothing without a stroke selected. */
@@ -114,6 +186,8 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   latest.current = actions
   const { loopEnabled, strokeSelected, agentBusy, bpm } = actions
   const stations = actions.onStation !== undefined
+  const activeChannel = actions.activeChannel ?? null
+  const channels = actions.channels === undefined ? null : channelsKey(actions.channels)
 
   return useMemo(() => {
     const now = () => latest.current
@@ -257,12 +331,23 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
           run: () => now().onStation?.(choice),
         }))
       : []
-    const own = [...settings, ...station].map((command) => ({
+    // A page that hands over no channels has no mix to merge in: no rows, not a row that says why not.
+    const mix =
+      latest.current.channels === undefined
+        ? []
+        : channelCommands(
+            latest.current.channels,
+            activeChannel,
+            (from, into) => now().onMergeChannels?.(from, into),
+            (sampleId) => now().onSplitChannel?.(sampleId),
+          )
+    const own = [...settings, ...station, ...mix].map((command) => ({
       ...command,
       run: () => {
         if (!now().refused?.(command.id)) command.run()
       },
     }))
     return [...shortcuts, ...own]
-  }, [loopEnabled, strokeSelected, agentBusy, bpm, stations])
+    // `channels` stands for the list the rows are made of: the page hands a new one each time it draws.
+  }, [loopEnabled, strokeSelected, agentBusy, bpm, stations, activeChannel, channels])
 }

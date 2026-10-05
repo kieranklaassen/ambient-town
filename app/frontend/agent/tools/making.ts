@@ -48,6 +48,7 @@ import {
   isChannelOnly,
   isPlugin,
   listDevices,
+  needName,
 } from './shared'
 
 /** A render quieter than this is treated as silence: nothing is kept. */
@@ -167,21 +168,30 @@ function checkRecipe(recipe: MadeSound): void {
   }
 }
 
+/**
+ * True while what a recipe names as its source is made from the recipe's own
+ * sound. A made source has a source of its own, and so on down: none of them
+ * may be this sound, or loading either one would wait on the other for ever.
+ */
+function sourceMadeFromIt(host: AgentHost, recipe: MadeSound): boolean {
+  if (recipe.source === null) return false
+  const seen = new Set<number>()
+  let above = host.made.sound(recipe.source)
+  while (above && above.source !== null && !seen.has(above.sampleId)) {
+    if (above.source === recipe.sampleId) return true
+    seen.add(above.sampleId)
+    above = host.made.sound(above.source)
+  }
+  return false
+}
+
 /** The audio a recipe's source is: decoded by the engine, at its rate. */
 async function sourceAudio(host: AgentHost, recipe: MadeSound): Promise<PlanarAudio | undefined> {
   if (recipe.source === null) return undefined
   if (recipe.source === recipe.sampleId) fail('A sound cannot be its own source.')
   const source = findSound(host, recipe.source)
-  // A made source has a source of its own, and so on down: none of them may be
-  // this sound, or loading either one would wait on the other for ever.
-  const seen = new Set<number>()
-  let above = host.made.sound(recipe.source)
-  while (above && above.source !== null && !seen.has(above.sampleId)) {
-    if (above.source === recipe.sampleId) {
-      fail(`"${source.name}" is made from "${recipe.name}", so it cannot be its source.`)
-    }
-    seen.add(above.sampleId)
-    above = host.made.sound(above.source)
+  if (sourceMadeFromIt(host, recipe)) {
+    fail(`"${source.name}" is made from "${recipe.name}", so it cannot be its source.`)
   }
   if (!host.engine()) fail(`Using "${source.name}" as a source needs it decoded. ${AUDIO_OFF}`)
   const loaded =
@@ -243,6 +253,13 @@ async function renderToKeep(host: AgentHost, recipe: MadeSound, replacing: boole
   if (recipe.source !== null && !soundThere(host, recipe.source)) {
     fail(`What "${recipe.name}" is made from was deleted or closed while it rendered, so nothing was kept.`)
   }
+  // Or its source was made from this very sound meanwhile, by a change of that one which rendered beside this
+  // (each waits its turn behind changes of its own sound only): kept, each would be the other's source.
+  if (sourceMadeFromIt(host, recipe)) {
+    fail(
+      `"${findSound(host, recipe.source!).name}" was made from "${recipe.name}" while it rendered, so it cannot be its source: nothing was kept.`,
+    )
+  }
   host.made.saveSound(kept)
   // Strokes painted with the sound it takes the place of go by its name from here on.
   host.arrangement.soundRenamed(kept.sampleId, kept.name)
@@ -266,6 +283,26 @@ function loopCrossfade(args: RecipeArguments, durationSec: number, current: numb
   if (args.loopCrossfadeSec !== undefined) return args.loopCrossfadeSec
   if (args.loop === true) return current > 0 ? current : Math.min(2, durationSec / 4)
   return current
+}
+
+/** The change of each made sound that is rendering now, by the sound's id (update_sound, generate_sound in its place). */
+const updating = new Map<number, Promise<unknown>>()
+
+/**
+ * Runs a change of a made sound once the changes of that sound that are rendering now have ended,
+ * and holds the next one until it has: each starts from the recipe the one before it keeps.
+ */
+export async function inTurn<T>(soundId: number, change: () => Promise<T>): Promise<T> {
+  for (let before = updating.get(soundId); before; before = updating.get(soundId)) {
+    await before.catch(() => {})
+  }
+  const kept = change()
+  updating.set(soundId, kept)
+  try {
+    return await kept
+  } finally {
+    if (updating.get(soundId) === kept) updating.delete(soundId)
+  }
 }
 
 export const makingTools: AgentTool[] = [
@@ -363,6 +400,7 @@ export const makingTools: AgentTool[] = [
       ['name', 'durationSec'],
     ),
     run: async (args: RecipeArguments & { name: string; durationSec: number; audition?: boolean; brush?: boolean }, host) => {
+      needName(args.name)
       // Checked before an id is taken for the sound: a patch that is refused uses none up.
       const patch = patchFrom(host, args, args.name)
       const sampleId = host.made.claimSampleId()
@@ -403,18 +441,21 @@ export const makingTools: AgentTool[] = [
       },
       ['soundId'],
     ),
-    run: async (args: RecipeArguments & { soundId: number }, host) => {
+    // Asked again while a change of the same sound renders: this one starts from the recipe that
+    // one keeps. Both read as it was, the one that ends last would undo what the other answered it kept.
+    run: (args: RecipeArguments & { soundId: number }, host) => inTurn(args.soundId, async () => {
       const current =
         host.made.sound(args.soundId) ??
         fail(`Sound ${args.soundId} is not a made sound, so it has no recipe to change. Make a new one from it with create_sound and sourceSoundId.`)
+      if (args.name !== undefined) needName(args.name)
       const name = args.name ?? current.name
       const repatched =
         args.presetId !== undefined || args.instrument !== undefined || args.effects !== undefined
-      // Effects alone keep the instrument that is there.
+      // Effects alone keep the instrument that is there; one named by an id it had is kept under the id of today, as patchFrom keeps it.
       const patch = !repatched
         ? { ...current.patch, name }
         : args.presetId === undefined && args.instrument === undefined
-          ? { ...current.patch, name, effects: args.effects ?? [] }
+          ? withCurrentPatchIds({ ...current.patch, name, effects: args.effects ?? [] })
           : patchFrom(host, args.presetId !== undefined ? args : { ...args, effects: args.effects ?? current.patch.effects }, name)
       const durationSec = args.durationSec ?? current.durationSec
       const recipe: MadeSound = {
@@ -433,7 +474,7 @@ export const makingTools: AgentTool[] = [
         generated: undefined,
       }
       return renderAndKeep(host, recipe, true)
-    },
+    }),
   },
   {
     name: 'delete_sound',

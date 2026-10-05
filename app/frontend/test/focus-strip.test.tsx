@@ -314,6 +314,23 @@ describe('the hand bar', () => {
     expect(props.onLeave).toHaveBeenCalledTimes(1)
   })
 
+  it('presses a cell once for a Return that is held: the repeats are kept from the browser', () => {
+    strip({ canRedo: true })
+    // The browser presses the button in focus for every repeat of the key: Play then starts and stops the loop
+    // some thirty times a second, Deal runs through the hand, and Scatter takes its throw back and throws again.
+    const cells = ['focus-play', 'hand-any', 'hand-slot-pad', 'hand-hold-pad', 'hand-deal', 'hand-scatter', 'hand-new']
+    for (const id of [...cells, 'focus-tool-erase', 'focus-leave']) {
+      expect(fireEvent.keyDown(screen.getByTestId(id), { key: 'Enter', repeat: true }), id).toBe(false)
+    }
+    // Undo and Redo step on while a key is held, as Mod+Z and its redo do.
+    for (const id of ['focus-undo', 'focus-redo']) {
+      expect(fireEvent.keyDown(screen.getByTestId(id), { key: 'Enter', repeat: true }), id).toBe(true)
+    }
+    // Let go and pressed again, Return is the cell's own press. Space held is the browser's, which presses once as it comes up.
+    expect(fireEvent.keyDown(screen.getByTestId('hand-deal'), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(screen.getByTestId('hand-deal'), { key: ' ', repeat: true })).toBe(true)
+  })
+
   it('shows what is going on: playing, a sound sounding or being read, a new one being made, nothing to redo', () => {
     strip({ playing: true, soundingId: SOUNDS[0].id, readingId: SOUNDS[3].id, making: true, tool: 'sketch' })
     expect(screen.getByTestId('focus-play').getAttribute('aria-pressed')).toBe('true')

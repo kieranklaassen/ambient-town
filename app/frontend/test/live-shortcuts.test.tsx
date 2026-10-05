@@ -7,11 +7,17 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { cleanup, renderHook } from '@testing-library/react'
+import { Fader, Knob } from '@kieranklaassen/live-mix/react'
+import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ShortcutAction } from '@/pages/live/keymap'
-import { useFrameKeyboard, useLiveShortcuts, type LiveShortcutHandlers } from '@/pages/live/use-live-shortcuts'
+import {
+  resetFocusedControl,
+  useFrameKeyboard,
+  useLiveShortcuts,
+  type LiveShortcutHandlers,
+} from '@/pages/live/use-live-shortcuts'
 
 const realParent = Object.getOwnPropertyDescriptor(window, 'parent')!
 
@@ -282,6 +288,70 @@ describe('a key held down', () => {
     expect(press(document.body, SPACE)).toBe(true)
     expect(press(document.body, held(SPACE))).toBe(true)
     expect(actions).toEqual(['history.undo', 'history.undo', 'transport.spaceStop'])
+  })
+})
+
+describe('Delete with the keys on a knob', () => {
+  const slider = (set?: (element: HTMLButtonElement) => void) =>
+    add('button', (element) => {
+      element.setAttribute('role', 'slider')
+      set?.(element)
+    })
+
+  it('is the knob’s, not the selected stroke’s: on the knob and on anything inside it', () => {
+    const actions = listen({ strokeSelected: true })
+    const knob = slider()
+    const cap = document.createElement('span')
+    knob.append(cap)
+    press(knob, { key: 'Delete', code: 'Delete' })
+    press(cap, { key: 'Backspace', code: 'Backspace' })
+    press(document.body, { key: 'Delete', code: 'Delete' })
+    press(add('button'), { key: 'Delete', code: 'Delete' })
+    expect(actions).toEqual(['control.reset', 'control.reset', 'stroke.delete', 'stroke.delete'])
+  })
+
+  it('hands the knob that has the keys the double-click it goes back to its default on', () => {
+    const heard: string[] = []
+    const knob = slider((element) => element.addEventListener('dblclick', () => heard.push('knob')))
+    slider((element) => element.addEventListener('dblclick', () => heard.push('other')))
+    // The page hears it on its way up, as React does at its root.
+    document.body.addEventListener('dblclick', () => heard.push('page'), { once: true })
+    knob.focus()
+    expect(resetFocusedControl()).toBe(true)
+    expect(heard).toEqual(['knob', 'page'])
+  })
+
+  it('does nothing with the keys anywhere else', () => {
+    const heard = vi.fn()
+    slider((element) => element.addEventListener('dblclick', heard))
+    add('button').focus()
+    expect(resetFocusedControl()).toBe(false)
+    ;(document.activeElement as HTMLElement).blur()
+    expect(resetFocusedControl()).toBe(false)
+    expect(heard).not.toHaveBeenCalled()
+  })
+
+  // The kit's own knob and fader, which may take the key themselves before the page hears it.
+  // Whoever takes it, it is one move to the default: started once, one value, ended once.
+  it.each(['Delete', 'Backspace'])('%s puts the kit’s knob and fader back in one move each', (key) => {
+    const heard: string[] = []
+    listen({ onAction: (action) => void (action === 'control.reset' && resetFocusedControl()), strokeSelected: true })
+    const hears = (name: string) => ({
+      onChangeStart: () => heard.push('start'),
+      onChange: (value: number) => heard.push(`${name} ${value}`),
+      onChangeEnd: () => heard.push('end'),
+    })
+    render(
+      <>
+        <Knob label="Mix" value={0.8} min={0} max={1} step={0.01} defaultValue={0.35} {...hears('knob')} />
+        <Fader label="Level" value={-12} min={-60} max={6} step={0.1} defaultValue={0} {...hears('fader')} />
+      </>,
+    )
+    for (const control of screen.getAllByRole('slider')) {
+      control.focus()
+      fireEvent.keyDown(control, { key, code: key })
+    }
+    expect(heard).toEqual(['start', 'knob 0.35', 'end', 'start', 'fader 0', 'end'])
   })
 })
 

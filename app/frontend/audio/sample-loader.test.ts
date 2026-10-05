@@ -461,7 +461,7 @@ describe('SampleLoader', () => {
   })
 
   it('loads a file from where it is now, whatever comes of a load from where it was', async () => {
-    const { loader, engine, host } = setup()
+    const { loader, engine, host, urls } = setup()
     // Its folder was opened again while it was on its way: the address it had is gone, and it has another.
     const gone = 'The file could not be read. It may have been moved or deleted since it was listed.'
     let fails!: () => void
@@ -475,6 +475,7 @@ describe('SampleLoader', () => {
     )
     loader.preload(-1, 'blob:before', 'near')
     await settle()
+    urls.set(-1, 'blob:now')
     const asked = loader.load(-1, 'blob:now')
     fails()
     expect((await asked)?.bytes).toBe(BYTES)
@@ -497,6 +498,83 @@ describe('SampleLoader', () => {
     expect(host.fetch).toHaveBeenLastCalledWith('/signed/one')
     expect(engine.loadSample).toHaveBeenCalledTimes(2)
     expect(loader.predictedIds).toEqual([])
+  })
+
+  it('does not take in a file of this computer that was written again while it was read: it is read where it is now', async () => {
+    const { loader, engine, samples, host, urls } = setup()
+    const before = '/watched-folder/a?v=1-100'
+    const now = '/watched-folder/a?v=2-200'
+    host.fetch.mockImplementation(async (url?: string) => new ArrayBuffer(url === now ? 2 * BYTES : BYTES))
+    const decode = engine.loadSample.getMockImplementation()!
+    let decoded = () => {}
+    engine.loadSample.mockImplementationOnce(async (...args: unknown[]) => {
+      await new Promise<void>((resolve) => {
+        decoded = resolve
+      })
+      return decode(...args)
+    })
+    urls.set(-1, before)
+    const first = loader.load(-1, before)
+    await settle()
+    // Written again while it is decoded: the page lets go of what it has of it, and lists it at its new address.
+    engine.forgetSample(-1)
+    urls.set(-1, now)
+    decoded()
+    expect(await first).toBeNull()
+    expect(samples.has(-1)).toBe(false)
+    expect(host.loaded).not.toHaveBeenCalled()
+    expect((await loader.load(-1, now))?.bytes).toBe(2 * BYTES)
+    expect(host.fetch).toHaveBeenLastCalledWith(now)
+
+    // One whose folder was closed while it was fetched is not decoded at all: the next file given its id is itself.
+    let arrives = () => {}
+    host.fetch.mockImplementationOnce(
+      (): Promise<ArrayBuffer> =>
+        new Promise((resolve) => {
+          arrives = () => resolve(new ArrayBuffer(BYTES))
+        }),
+    )
+    urls.set(-2, 'blob:of-the-first-folder')
+    const closed = loader.load(-2, 'blob:of-the-first-folder')
+    await settle()
+    engine.forgetSample(-2)
+    urls.delete(-2)
+    arrives()
+    expect(await closed).toBeNull()
+    expect(engine.loadSample).toHaveBeenCalledTimes(2)
+    urls.set(-2, 'blob:of-the-second-folder')
+    expect(await loader.load(-2, 'blob:of-the-second-folder')).toBe(engine.sample(-2))
+    expect(host.fetch).toHaveBeenLastCalledWith('blob:of-the-second-folder')
+    expect(engine.loadSample).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not take in a made sound that was deleted while it rendered: a sound given its id later is rendered for itself', async () => {
+    const { loader, engine, run, host, made, urls, recipe } = setup()
+    const madeId = 2_000_000_020
+    const deleted = recipe(madeId, null)
+    let release = () => {}
+    run.mockImplementationOnce(
+      (_job, sampleRate) =>
+        new Promise<PlanarAudio>((resolve) => {
+          release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] })
+        }),
+    )
+    const loading = loader.load(madeId, madeSoundUrl(madeId))
+    await settle()
+    made.delete(madeId)
+    urls.delete(madeId)
+    engine.forgetSample(madeId)
+    release()
+    expect(await loading).toBeNull()
+    expect(engine.sample(madeId)).toBeUndefined()
+    expect(host.loaded).not.toHaveBeenCalled()
+    // A session saved in another browser is opened, with a sound of its own under that id.
+    const other: MadeSound = { ...deleted, name: 'Another', durationSec: 3 }
+    made.set(madeId, other)
+    urls.set(madeId, madeSoundUrl(madeId))
+    expect(await loader.load(madeId, madeSoundUrl(madeId))).toBe(engine.sample(madeId))
+    expect(run).toHaveBeenCalledTimes(2)
+    expect((run.mock.calls[1][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(other)
   })
 
   it('says nothing of a file that failed at an address it no longer has', async () => {
@@ -644,6 +722,54 @@ describe('SampleLoader', () => {
     expect(samples.has(bass.id)).toBe(true)
   })
 
+  describe('a made sound whose source was left out for want of room', () => {
+    const MADE = 2_000_000_030
+    /** A made sound of the bass, predicted with room to spare; the room is gone by the time the bass has rendered. */
+    async function predicted() {
+      const all = setup({ budgetBytes: BYTES })
+      const { loader, run, recipe } = all
+      recipe(MADE, bass.id)
+      const render = run.getMockImplementation()!
+      let release = () => {}
+      run.mockImplementation(async (job: RenderJob, sampleRate: number) => {
+        // As the render does (made-render.ts): effects with nothing to run through them fail.
+        if (job.kind === 'made' && !job.source) throw new Error('"Made" has no sound to run through its effects')
+        if (job.kind === 'sound' && job.soundId === bass.sound.id) {
+          await new Promise<void>((resolve) => {
+            release = resolve
+          })
+        }
+        return render(job, sampleRate)
+      })
+      loader.preload(MADE, madeSoundUrl(MADE), 'idle')
+      await settle()
+      loader.preload(pad.id, pad.url, 'near')
+      await settle()
+      expect(loader.predictedIds).toEqual([pad.id])
+      return { ...all, release: () => release() }
+    }
+
+    it('is left out too, not rendered without it: the pointer coming near it still has it made', async () => {
+      const { loader, samples, release } = await predicted()
+      release()
+      await settle()
+      expect(samples.has(bass.id)).toBe(false)
+      expect(samples.has(MADE)).toBe(false)
+      loader.preload(MADE, madeSoundUrl(MADE), 'near')
+      await settle()
+      expect(samples.has(MADE)).toBe(true)
+    })
+
+    it('is loaded with its source for an ask that came while the source rendered', async () => {
+      const { loader, engine, samples, release } = await predicted()
+      // A stroke of it is on the field of the piece that opens now.
+      const asked = loader.load(MADE, madeSoundUrl(MADE))
+      release()
+      expect(await asked).toBe(engine.sample(MADE))
+      expect(samples.has(bass.id)).toBe(true)
+    })
+  })
+
   describe('the key of the piece', () => {
     const GENERATED = 2_000_000_010
     const BY_HAND = 2_000_000_011
@@ -701,6 +827,38 @@ describe('SampleLoader', () => {
       await loading
       expect(run).toHaveBeenCalledTimes(2)
       expect((run.mock.calls[1][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(moved)
+    })
+
+    it('renders a predicted sound again when the key moved while it waited for a moment to be taken in', async () => {
+      const { loader, engine, run, host, recipe, made, state } = setup()
+      const first: MadeSound = {
+        ...recipe(GENERATED, null),
+        generated: { seed: 1, kind: 'pad', degree: 0, key: { root: 0, mode: 'major' }, chord: 'C', pitched: true },
+      }
+      made.set(GENERATED, first)
+      let spare: () => void = () => {}
+      state.spare = () => new Promise<void>((resolve) => (spare = resolve))
+      loader.preload(GENERATED, madeSoundUrl(GENERATED), 'near')
+      await settle()
+      // Rendered, and not in the engine yet: whoever follows the key changes its recipe and renders nothing.
+      expect(run).toHaveBeenCalledTimes(1)
+      expect(engine.sample(GENERATED)).toBeUndefined()
+      const moved: MadeSound = { ...first, name: 'Made in D', notes: [{ atSec: 0, durSec: 1, note: 62 }] }
+      made.set(GENERATED, moved)
+      spare()
+      await settle()
+      expect(run).toHaveBeenCalledTimes(2)
+      expect((run.mock.calls[1][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(moved)
+      expect(engine.adoptSample).toHaveBeenCalledTimes(1)
+
+      // A factory sound too: it is taken in where the key is now, and says so.
+      loader.preload(pad.id, pad.url, 'near')
+      await settle()
+      state.shift = 4
+      spare()
+      await settle()
+      expect(run.mock.calls[3][0]).toEqual({ kind: 'sound', soundId: pad.sound.id, transpose: 4 })
+      expect(host.factoryRendered.mock.calls).toEqual([[pad.id, 4]])
     })
 
     it('leaves a made sound nobody generated as it was asked for', async () => {

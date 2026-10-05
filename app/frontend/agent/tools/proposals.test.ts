@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
+import type { LiveEngine } from '@/audio/live-engine'
 import { MAX_WAITING } from '@/pages/live/proposals'
-import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
+import { DEFAULT_STROKE_ROWS, createSampleRegion } from '@/pages/live/timeline-model'
 
 import { runTool, type ToolCaller } from '../run'
 import { createTestHost, type TestHost } from '../testing'
@@ -182,6 +183,85 @@ describe('propose_strokes', () => {
     expect(waitingIds(host)).toHaveLength(MAX_WAITING)
   })
 
+  it('holds the limit against two calls made at once', async () => {
+    const { host, short } = await setup()
+    const forty = Array.from({ length: 40 }, (_, index) => ({ soundId: short.soundId, startSec: index % 8, row: 0 }))
+    const outcomes = await Promise.all([
+      runTool(host, 'propose_strokes', { strokes: forty }, 'script'),
+      runTool(host, 'propose_strokes', { strokes: forty }, 'script'),
+    ])
+    // Each found room when it began; the second to be ready is refused and leaves no ghost.
+    expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, false])
+    expect(outcomes[1].ok ? '' : outcomes[1].error).toMatch(new RegExp(`Only ${MAX_WAITING} proposals can wait at once and 40 do`))
+    expect(host.proposals.snapshot.waiting).toHaveLength(40)
+  })
+
+  it('offers two calls made at once a free row each', async () => {
+    const { host, long } = await setup()
+    const ghost = { soundId: long.soundId, startSec: 0, durationSec: 4 }
+    const outcomes = await Promise.all([
+      runTool(host, 'propose_strokes', { strokes: [ghost] }, 'script'),
+      runTool(host, 'propose_strokes', { strokes: [ghost] }, 'script'),
+    ])
+    const rows = outcomes.map((outcome) => (outcome.ok ? (outcome.result as Row).proposed[0].row : outcome.error))
+    // Clear of what is already proposed: side by side each looked before the other's ghost was there.
+    expect(new Set(rows).size).toBe(2)
+  })
+
+  it('offers nothing on a piece that took the field while its sound was read', async () => {
+    const { host, long } = await setup()
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+    host.loadSample = async () => {
+      await reading
+      return null
+    }
+    const proposing = runTool(host, 'propose_strokes', { strokes: [{ soundId: long.soundId, startSec: 0 }] }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // The page drops the ghosts that wait when a piece leaves; this one was still on its way.
+    host.newSession()
+    read()
+    expect(await proposing).toEqual({ ok: false, error: 'Another piece took the field while this was read, so nothing was proposed.' })
+    expect(waitingIds(host)).toEqual([])
+  })
+
+  it('offers a ghost on the first row that is free when it is offered, not one that was free before it waited', async () => {
+    const { host, long, short } = await setup()
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    // The second sound's length is being read, and stays so until the test lets it go.
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+    host.loadSample = async (id) => {
+      if (id === short.soundId) await reading
+      return null
+    }
+    const proposing = runTool(
+      host,
+      'propose_strokes',
+      {
+        strokes: [
+          { soundId: long.soundId, startSec: 0, durationSec: 4 },
+          { soundId: short.soundId, startSec: 16 },
+        ],
+      },
+      'script',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Meanwhile the person paints a stroke of their own in the first ghost's bars, on the top row.
+    const own = createSampleRegion({ sampleId: long.soundId, name: long.name, url: long.url, startSec: 0, durationSec: 4, id: 'the-persons-own' })
+    host.arrangement.commit([...host.arrangement.strokes, own], 'Paint stroke')
+    read()
+    const outcome = await proposing
+    if (!outcome.ok) throw new Error(outcome.error)
+    // Clear of what is painted: the row was free when the call began and is the person's now.
+    expect((outcome.result as Row).proposed.map((ghost: Row) => ghost.row)).toEqual([DEFAULT_STROKE_ROWS, 0])
+  })
+
   it('shows in get_state as a count and a hint', async () => {
     const { host, long } = await setup()
     expect((await call(host, 'get_state')).timeline.proposals).toBe(0)
@@ -349,6 +429,59 @@ describe('resolve_proposals', () => {
     expect(error).toContain(`No proposal "${b.proposalId}" is waiting`)
     expect(waitingIds(host)).toEqual([a.proposalId])
     expect(strokeIds(host)).toEqual([])
+  })
+
+  it('keeps nothing past the end of a piece made shorter since: that ghost waits, and says why', async () => {
+    const { host, long } = await setup()
+    // Sixteen bars at 120: the piece is 32 s long.
+    const [inside, over, past] = await propose(host, [
+      { soundId: long.soundId, startSec: 2, durationSec: 4, row: 0 },
+      { soundId: long.soundId, startSec: 12, durationSec: 8, row: 4 },
+      { soundId: long.soundId, startSec: 28, durationSec: 4, row: 8 },
+    ])
+    await call(host, 'set_length', { bars: 8 })
+
+    const { waiting } = await call(host, 'list_proposals')
+    expect(waiting.map((ghost: Row) => 'pastEnd' in ghost)).toEqual([false, false, true])
+    expect(waiting[2].pastEnd).toMatch(/past the end of the piece/)
+
+    // Named, it is refused and none of the call is answered, as fill_sketch refuses a sketch there.
+    expect(await refusal(host, 'resolve_proposals', { answer: 'keep', proposalIds: [inside.proposalId, past.proposalId] })).toMatch(
+      /starts at 28 s, past the end of the piece, which is 16 s long now/,
+    )
+    expect(waitingIds(host)).toEqual([inside.proposalId, over.proposalId, past.proposalId])
+
+    // With none named, what is on the field is kept, the one that runs over the end whole, as it was proposed.
+    const result = await call(host, 'resolve_proposals', { answer: 'keep' })
+    expect(result.kept.map((stroke: Row) => [stroke.strokeId, stroke.startSec, stroke.endSec])).toEqual([
+      [inside.proposalId, 2, 6],
+      [over.proposalId, 12, 20],
+    ])
+    expect(result.waiting).toBe(1)
+    expect(result.pastEnd).toMatch(/1 proposal starts past the end of the piece and still waits/)
+    for (const stroke of host.arrangement.strokes) expect(stroke.startSec).toBeLessThan(16)
+    expect(waitingIds(host)).toEqual([past.proposalId])
+    expect(await refusal(host, 'resolve_proposals', { answer: 'keep' })).toMatch(/past the end of the piece/)
+
+    // A longer piece has it again, as it was proposed.
+    await call(host, 'set_length', { bars: 16 })
+    const again = await call(host, 'resolve_proposals', { answer: 'keep', proposalIds: [past.proposalId] })
+    expect(again.kept).toMatchObject([{ strokeId: past.proposalId, startSec: 28, endSec: 32 }])
+  })
+
+  it('keeps a ghost on its beat when the tempo changes, as the page does', async () => {
+    const { host, short } = await setup()
+    await call(host, 'set_length', { bars: 16 })
+    const [ghost] = await propose(host, [{ soundId: short.soundId, startSec: 28, durationSec: 2 }])
+    // Twice as fast: the piece is 16 s long, and beat 56 is at 14 s.
+    await call(host, 'set_tempo', { bpm: 240 })
+    const { waiting } = await call(host, 'list_proposals')
+    expect(waiting).toHaveLength(1)
+    expect(waiting[0]).toMatchObject({ proposalId: ghost.proposalId, startSec: 14 })
+    expect(waiting[0].pastEnd).toBeUndefined()
+    const kept = await call(host, 'resolve_proposals', { answer: 'keep' })
+    expect(kept.kept).toHaveLength(1)
+    expect(host.arrangement.strokes.find((stroke) => stroke.id === ghost.proposalId)?.startSec).toBe(14)
   })
 
   it('refuses when nothing waits, and an answer that is neither', async () => {

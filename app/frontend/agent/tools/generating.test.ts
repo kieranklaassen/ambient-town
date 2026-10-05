@@ -179,6 +179,18 @@ describe('generate_sound', () => {
     expect(host.made.nextSampleId()).toBe(FIRST + 2)
   })
 
+  it('gives two sounds of one name made at the same time a name each', async () => {
+    const host = createTestHost()
+    // The same seed, kind and chord twice: one name, as two seeds on the same instrument and chord have too.
+    const [one, two] = await Promise.all([
+      ok(host, 'generate_sound', { kind: 'oneshot', seed: 9, chord: 5 }),
+      ok(host, 'generate_sound', { kind: 'oneshot', seed: 9, chord: 5 }),
+    ])
+    // As when they are made one after the other: the second is numbered, so the Made tab can tell them apart.
+    expect(two.name).toBe(`${one.name} 2`)
+    expect(host.made.snapshot.sounds.map((sound) => sound.name).sort()).toEqual([one.name, two.name])
+  })
+
   it('refuses to put one in the place of a sound that was not generated', async () => {
     const host = createTestHost()
     await ok(host, 'create_sound', {
@@ -223,6 +235,50 @@ describe('update_sound on a generated sound', () => {
     expect(await followKey(host)).toBe(0)
     expect(host.made.sound(FIRST)!.name).toBe('My bell')
     expect(await refused(host, 'generate_sound', { soundId: FIRST })).toContain('was not generated')
+  })
+
+  // Each render ends after the wait it is given, in the order the test names.
+  function rendersTaking(host: AgentHost, waits: number[]): void {
+    host.renderMade = () => {
+      const wait = waits.shift() ?? 0
+      return new Promise((resolve) =>
+        setTimeout(() => resolve({ sampleRate: 48_000, channels: [new Float32Array(4_800).fill(0.5)] }), wait),
+      )
+    }
+  }
+
+  it('is kept when another is asked for in its place while the change renders', async () => {
+    const host = createTestHost()
+    await ok(host, 'generate_sound', { kind: 'oneshot', seed: 3 })
+    // The change is asked for first and its render ends first: the other like it would land on top of it.
+    rendersTaking(host, [5, 30])
+    const [changed, another] = await Promise.all([
+      runTool(host, 'update_sound', { soundId: FIRST, name: 'My bell', description: 'By hand.' }, 'script'),
+      runTool(host, 'generate_sound', { soundId: FIRST, seed: 4 }, 'script'),
+    ])
+    expect(changed.ok && changed.result).toMatchObject({ name: 'My bell', description: 'By hand.' })
+    // What the change was answered it kept is what is there, and the sound is one made by hand.
+    expect(host.made.sound(FIRST)).toMatchObject({ name: 'My bell', description: 'By hand.' })
+    expect(host.made.sound(FIRST)!.generated).toBeUndefined()
+    expect(another.ok ? 'made' : another.error).toContain('was not generated')
+  })
+
+  it('changes the one that took its place when the change is asked for while that one renders', async () => {
+    const host = createTestHost()
+    await ok(host, 'generate_sound', { kind: 'oneshot', seed: 3 })
+    const first = host.made.sound(FIRST)!
+    // The other like it is asked for first and renders for longer than the change would.
+    rendersTaking(host, [30, 5])
+    const [another, changed] = await Promise.all([
+      ok(host, 'generate_sound', { soundId: FIRST, seed: 4 }),
+      ok(host, 'update_sound', { soundId: FIRST, description: 'By hand.' }),
+    ])
+    expect(another.seed).toBe(4)
+    // The change starts from the sound of seed 4, which the first call was answered is in its place.
+    const kept = host.made.sound(FIRST)!
+    expect(kept.description).toBe('By hand.')
+    expect(changed.name).toBe(another.name)
+    expect({ patch: kept.patch, notes: kept.notes }).not.toEqual({ patch: first.patch, notes: first.notes })
   })
 })
 

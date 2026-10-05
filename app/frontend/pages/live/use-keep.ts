@@ -40,7 +40,7 @@ export const KEEP_SOURCE_HINTS: Record<KeepSource, string> = {
   keys: 'What the keys, a MIDI keyboard and the chords play, after the instrument\'s effects. It shows on the field as it is played, notes and sound, and lands where it shows.',
   input: 'The live input, as takes are recorded. It shows on the field as it is played, and lands where it shows.',
   strokes: 'All painted sound, with every stroke\'s effects and room: the last pass becomes one new brush under Takes.',
-  mix: 'Everything, as it leaves the master: the last pass becomes one new brush under Takes.',
+  mix: 'Everything, as it leaves the master, before the limiter\'s Auto gain turns it up: the last pass becomes one new brush under Takes, which the limiter does not turn up a second time when it is played.',
 }
 
 /** What each choice is called in the middle of a sentence: "what … sounds", "3 s of …". */

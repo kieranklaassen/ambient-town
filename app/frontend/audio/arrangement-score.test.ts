@@ -21,7 +21,9 @@ import {
   BUILT_IN_INSTRUMENT,
   CLIPS_GROUP,
   DEFAULT_MASTER_GAIN,
+  EARLIER_MASTER_LIMITER_PARAMS,
   INPUT_TRACK,
+  LIMITER_AUTO_GAIN,
   LOOP_LENGTH_SEC,
   MASTER_LIMITER,
   MASTER_LIMITER_META,
@@ -73,9 +75,12 @@ const devices = new DeviceRegistry([
 const LIMITER = {
   id: 'ambient-limiter-1',
   deviceId: MASTER_LIMITER,
-  params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 },
+  params: { ceiling: -0.3, gain: 0, release: 1.5, ride: 1, autoGain: 12 },
   bypass: false,
 }
+
+/** The limiter as a piece from before it is given one: as it was then, without auto gain. */
+const EARLIER_LIMITER = { ...LIMITER, params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 } }
 
 /** A piece as a build before the master's limiter saved it. */
 function savedBeforeTheLimiter(sampleId = 7) {
@@ -123,18 +128,36 @@ describe('arrangement score', () => {
     expect(upgradeOps(score)).toEqual([])
   })
 
-  it('starts with a limiter on the master, on and very soft: nothing pushed into it, a ceiling at -1 dB', () => {
+  it('starts with a limiter on the master that turns a quiet mix up to a ceiling at -0.3 dB', () => {
     const score = createArrangementScore()
     expect(score.master.inserts).toEqual([LIMITER])
     expect(masterLimiterOf(score)).toEqual(LIMITER)
     expect(score.meta).toEqual({ [MASTER_LIMITER_META]: { given: true }, [MIX_META]: { held: true } })
-    // What the Limit cell of the Master strip sets it to: the device's own "Master".
+    // What the Limit cell of the Master strip sets it to: the device's own "Full level".
     expect(MASTER_LIMITER_PARAMS).toEqual(
-      patchDeviceParams(limiterDescriptor, { deviceId: MASTER_LIMITER, preset: 'Master' }),
+      patchDeviceParams(limiterDescriptor, { deviceId: MASTER_LIMITER, preset: 'Full level' }),
     )
+    // Nothing is pushed into it by hand: what it turns up is its own to find.
     expect(MASTER_LIMITER_PARAMS.gain).toBe(0)
+    expect(MASTER_LIMITER_PARAMS[LIMITER_AUTO_GAIN]).toBe(12)
     expect(upgradeOps(score)).toEqual([])
     expect(repairOps(score, devices)).toEqual([])
+  })
+
+  it('keeps the limiter as it was for a piece from before it: very soft, a ceiling at -1 dB, no auto gain', () => {
+    expect(EARLIER_MASTER_LIMITER_PARAMS).toEqual(EARLIER_LIMITER.params)
+    // The device's own "Master", which leaves Auto gain where it starts: off.
+    expect(patchDeviceParams(limiterDescriptor, { deviceId: MASTER_LIMITER, preset: 'Master' })).toEqual({
+      ...EARLIER_MASTER_LIMITER_PARAMS,
+      [LIMITER_AUTO_GAIN]: 0,
+    })
+    // And a piece saved with that limiter is what it was: nothing is added to it when it is opened.
+    const saved = new ScoreDocument(createArrangementScore())
+    saved.apply({ type: 'device.replace', id: LIMITER.id, device: EARLIER_LIMITER })
+    const opened = parseScore(serializeScore(saved.score))
+    expect(upgradeOps(opened)).toEqual([])
+    expect(repairOps(opened, devices)).toEqual([])
+    expect(masterLimiterOf(opened)).toEqual(EARLIER_LIMITER)
   })
 
   it('gives a piece saved before the limiter one, after what its master has', () => {
@@ -147,7 +170,8 @@ describe('arrangement score', () => {
     expect(masterLimiterOf(document.score)).toBeNull()
     for (const op of upgradeOps(document.score)) document.apply(op)
     expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', 'ambient-limiter-1'])
-    expect(masterLimiterOf(document.score)).toEqual(LIMITER)
+    // The soft one it would have been given before: the piece is not turned up when it is opened.
+    expect(masterLimiterOf(document.score)).toEqual(EARLIER_LIMITER)
     expect(validateScore(document.score, { devices })).toEqual([])
     expect(upgradeOps(document.score)).toEqual([])
   })
@@ -221,7 +245,8 @@ describe('arrangement score', () => {
     document.apply({ type: 'batch', ops: chainOps(document.score, 'master', chain), label: 'Load' })
     expect(document.score.master.inserts).toEqual([
       { id: 'utility-1', deviceId: 'utility', params: {}, bypass: false },
-      { id: 'ambient-limiter-2', deviceId: MASTER_LIMITER, params: { ceiling: -2 }, bypass: false },
+      // How far the piece is turned up goes over to it: the chain did not say.
+      { id: 'ambient-limiter-2', deviceId: MASTER_LIMITER, params: { ceiling: -2, autoGain: 12 }, bypass: false },
     ])
     // A sound's chain goes after its trim, and nothing of it stays.
     document.apply({
@@ -240,6 +265,49 @@ describe('arrangement score', () => {
     ])
   })
 
+
+  it('leaves a chain\'s own limiter the Auto gain the chain names, on it or in its preset', () => {
+    const own = (effect: { deviceId: string; preset?: string; params?: Record<string, number> }, named?: Parameters<typeof chainOps>[4]) => {
+      const document = withSound(7)
+      document.apply({ type: 'batch', ops: chainOps(document.score, 'master', { effects: [effect] }, 0, named), label: 'Load' })
+      return document.score.master.inserts[0]
+    }
+    expect(own({ deviceId: MASTER_LIMITER, params: { autoGain: 0 } }).params).toEqual({ autoGain: 0 })
+    expect(own({ deviceId: MASTER_LIMITER, params: { autoGain: 6 } }).params).toEqual({ autoGain: 6 })
+    // The engine knows what a preset names; without it only the device's own settings are read.
+    const presets = (device: { preset?: string; params?: Record<string, number> }) => ({
+      ...(device.preset === 'Full and dense' ? { gain: 3, autoGain: 12 } : {}),
+      ...device.params,
+    })
+    expect(own({ deviceId: MASTER_LIMITER, preset: 'Full and dense' }, presets)).toEqual({
+      id: 'ambient-limiter-2',
+      deviceId: MASTER_LIMITER,
+      preset: 'Full and dense',
+      params: {},
+      bypass: false,
+    })
+    expect(own({ deviceId: MASTER_LIMITER, preset: 'Master' }, presets).params).toEqual({ autoGain: 12 })
+  })
+
+  it('gives the last of a chain\'s limiters the piece\'s Auto gain, and none where the piece has none', () => {
+    const chain = {
+      effects: [{ deviceId: MASTER_LIMITER, params: { ceiling: -6 } }, { deviceId: 'utility' }, { deviceId: MASTER_LIMITER }],
+    }
+    const document = withSound(7)
+    document.apply({ type: 'device.setParam', device: LIMITER.id, param: 'autoGain', value: 7 })
+    document.apply({ type: 'batch', ops: chainOps(document.score, 'master', chain), label: 'Load' })
+    expect(document.score.master.inserts.map((device) => device.params)).toEqual([{ ceiling: -6 }, {}, { autoGain: 7 }])
+
+    // Auto gain off, a limiter switched off, a piece from before it: nothing is added to go over.
+    const off = withSound(7)
+    off.apply({ type: 'device.setParam', device: LIMITER.id, param: 'autoGain', value: 0 })
+    off.apply({ type: 'batch', ops: chainOps(off.score, 'master', chain), label: 'Load' })
+    expect(off.score.master.inserts.map((device) => device.params)).toEqual([{ ceiling: -6 }, {}, {}])
+    const bypassed = withSound(7)
+    bypassed.apply({ type: 'device.bypass', device: LIMITER.id, bypass: true })
+    bypassed.apply({ type: 'batch', ops: chainOps(bypassed.score, 'master', chain), label: 'Load' })
+    expect(bypassed.score.master.inserts.map((device) => device.params)).toEqual([{ ceiling: -6 }, {}, {}])
+  })
   it('starts on seed 1, and gives an arrangement saved before there was a seed the same one', () => {
     const score = createArrangementScore()
     expect(score.transport.seed).toBe(1)

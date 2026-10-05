@@ -271,7 +271,7 @@ export default function ChordsPanel({
                 drift
                   ? 'On: each time the loop has come round, one chord is replaced by a new one that fits its neighbours. The second, third and fourth take turns and the first stays as home. Nothing drifts while Hold is on.'
                   : 'Lets the chords move on by themselves: each time the loop has come round, one of them is replaced by a new one that fits its neighbours. The first chord stays as home.',
-                'A chord that drifted is saved with the arrangement but is not an undo step.',
+                'The piece keeps this switch and the chords the drift starts from, and turning it is an undo step. Where the chords have got to is worked out from the seed of the piece each time and not saved.',
               ),
             )}
           >

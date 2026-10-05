@@ -1053,7 +1053,7 @@ describe('a page among stations', () => {
     /** A key pressed on the page, with the platform's command key held. */
     const press = (key: string, code: string) =>
       act(() => {
-        document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, code, metaKey: true, ctrlKey: true }))
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, code, metaKey: true }))
       })
 
     it('says on the mixer where the mix is worked, and of each of its controls why it takes no press', async () => {

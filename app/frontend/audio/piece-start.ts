@@ -46,6 +46,7 @@ import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 
 import {
   KEY_META,
+  LIMITER_AUTO_GAIN,
   MASTER_LIMITER,
   MASTER_LIMITER_PARAMS,
   REVERB_META,
@@ -295,7 +296,10 @@ export function drawStart(random: () => number = Math.random, options: DrawOptio
   const before = options.after ?? null
   // Drawn whether or not it is used, so the numbers after it do not depend on what is installed.
   const hosted = random() < PLUGIN_CHANCE
-  const others = plugins.filter((plugin) => plugin.id !== before?.plugin?.id)
+  const apart = plugins.filter((plugin) => plugin.id !== before?.plugin?.id)
+  // Asked for by name, a hosted reverb is landed on like any named space: the one the piece
+  // has, where there is no other.
+  const others = options.space === PLUGIN_SPACE && apart.length === 0 ? plugins : apart
   if ((hosted || options.space === PLUGIN_SPACE) && others.length > 0) {
     const plugin = others[Math.min(others.length - 1, Math.floor(random() * others.length))]
     return { space: PLUGIN_SPACE, size, key, seed, plugin: { ...plugin } }
@@ -615,7 +619,12 @@ export function describeStart(start: PieceStart): string {
   return `${keyName(start.key)}, ${spaceName(start)}, seed ${start.seed}`
 }
 
-/** A start's chain as a patch, for measuring it: the reverb, the Master's tools and the limiter, as a new piece has them. */
+/**
+ * A start's chain as a patch, for measuring it: the reverb, the Master's
+ * tools and the limiter, as a new piece has them, but for the limiter's Auto
+ * gain, which is left off. What is measured is how far a space and the tools
+ * move the level, and the auto gain would make all of it up.
+ */
 export function startChain(space: StartSpace, size: number): Patch {
   const params = spaceParams(space, size)
   return {
@@ -626,7 +635,7 @@ export function startChain(space: StartSpace, size: number): Patch {
     effects: [
       { deviceId: space.deviceId ?? 'plate-reverb', params },
       ...START_TOOLS.map((tool) => ({ deviceId: tool.deviceId, params: startToolParams(tool.deviceId, tool.preset) })),
-      { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS } },
+      { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS, [LIMITER_AUTO_GAIN]: 0 } },
     ],
   }
 }

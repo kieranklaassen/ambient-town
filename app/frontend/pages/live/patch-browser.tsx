@@ -881,14 +881,14 @@ export default function PatchBrowser<T extends Patch>({
           doublePress.props.onClickCapture(event)
         }}
         onDoubleClickCapture={doublePress.props.onDoubleClickCapture}
-        aria-label={`The ${plural}: up and down pick, Space plays and stops, Return loads`}
+        aria-label={`The ${plural}: up and down pick, Space or Shift+Return plays and stops, Return loads`}
         className="al-list relative min-h-0 flex-1 overflow-y-auto bg-al-sunken"
         data-testid={`${noun}-list`}
         data-warm-list=""
         {...infoProps(
           `${rowTitle}s`,
           infoText(
-            `The ${plural} the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row, Space plays and stops it.`,
+            `The ${plural} the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row, Space or Shift+Return plays and stops it.`,
             `${keysLine('Enter')} It loads the picked ${noun}: the row you clicked or are hearing.`,
           ),
         )}

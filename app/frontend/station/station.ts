@@ -609,7 +609,7 @@ export class Station {
       this.enter(place)
     } else if (epoch === this.epoch) {
       // The piece that is on the field, made again as the main station has it.
-      this.arrive(place)
+      this.arrive(() => this.arrangement.adopt(score, true))
     } else {
       // Another piece of the main station's (its page loaded again, it opened a session) or another main station's.
       this.before = null

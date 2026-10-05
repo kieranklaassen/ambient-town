@@ -464,7 +464,7 @@ export class PushScript {
         pads === 'field'
           ? 'A pad of the field: selects the stroke under it, paints the brush where it is empty, keeps what waits there. With Shift, the playhead goes there'
           : pads === 'perform'
-            ? this.pages.perform.padHelp(row)
+            ? this.pages.perform.padHelp(page, row)
             : pads === 'chords' && row >= 4
               ? 'A pad of the chord grid: puts that chord in that place of the loop. The eighth pad of a row picks the place'
               : 'A pad plays its note on the instrument, in the key of the piece. How hard it is hit is how loud',
@@ -620,7 +620,9 @@ export class PushScript {
         // A refusal is the page's own state: it reads back once the page has drawn again.
         .then(() => page.settle())
         .then(() => {
-          const { recording, input } = page.state()
+          // The page makes its host anew at every render: the one this press came with still reads
+          // the page as it stood then, before there was a refusal to read.
+          const { recording, input } = (this.host.page() ?? page).state()
           const why = recording.error ?? (recording.state === 'idle' ? input.error : null)
           if (why) this.say(why)
         })
@@ -1611,7 +1613,10 @@ export class PushScript {
       return
     }
     // A held encoder keeps the parameter it was touched on, though the display has moved on.
-    const param = this.touched.get(column) ?? view.params[column]
+    const held = this.touched.get(column)
+    // Where the display still has that parameter, it is turned as the page stands now: the one kept
+    // from the touch reads the page as it stood then, and a choice would step from there every time.
+    const param = (held ? view.params.find((entry) => entry?.key === held.key) : null) ?? held ?? view.params[column]
     if (param) this.turn(param, steps)
   }
 

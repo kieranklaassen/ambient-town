@@ -362,7 +362,9 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
           value={query}
           onChange={(value) => {
             setQuery(value)
-            setCursor(null)
+            // A search starts on the first row it finds. Emptied again, the list is as it opened: on the
+            // preset the effect is on, not on the first row, which Return would load over it.
+            setCursor(value.trim() === '' ? (on?.name ?? null) : null)
           }}
           placeholder={`Search presets of ${name}`}
           label={`Search presets of ${name}`}

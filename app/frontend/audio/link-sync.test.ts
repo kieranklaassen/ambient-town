@@ -446,6 +446,29 @@ describe('LinkSync', () => {
     expect(transport.anchor!.contextTime - context.currentTime).toBeLessThan(0.08)
   })
 
+  it('starts at once, out of step, when the host answers Play with no time to start at', async () => {
+    const { sync, host, client, transport, context, time, settle } = await open()
+    await sync.setEnabled(true)
+    host.link.peerJoins({ beatShift: 1.3 })
+    // A host that says how the session stands and leaves out when the bar comes round.
+    const call = client.call.bind(client)
+    vi.spyOn(client, 'call').mockImplementation(async (method: string, params?: unknown) => {
+      const answer = await (call as (method: string, params?: unknown) => Promise<unknown>)(method, params)
+      if (method !== 'linkStart') return answer
+      const { atMicros: _atMicros, ...rest } = answer as Record<string, unknown>
+      return rest
+    })
+    expect(sync.play(transport)).toBe(true)
+    await settle()
+    expect(transport.state).toBe('playing')
+    expect(transport.anchor!.contextTime - context.currentTime).toBeLessThan(0.08)
+    // And Play no longer reads as waiting for its bar.
+    time.ms += 500
+    sync.correct()
+    expect(sync.state.waiting).toBe(false)
+    expect(Number.isFinite(transport.position().positionSec)).toBe(true)
+  })
+
   it('leaves Play to the caller while Link is off or audio has not started', async () => {
     const off = await open()
     expect(off.sync.play(off.transport)).toBe(false)

@@ -464,6 +464,78 @@ describe('add_strokes', () => {
     expect(stroke).toMatchObject({ durationSec: 5.5, endSec: 7.5 })
     expect(stroke.soundNotDecodedYet).toBeUndefined()
   })
+
+  it('gives two calls made at once a free row each', async () => {
+    const { host, long } = await setup()
+    await call(host, 'set_brush', { vary: { chords: 20, touch: 30 } })
+    const stroke = { soundId: long.soundId, startSec: 0, durationSec: 4 }
+    const outcomes = await Promise.all([
+      runTool(host, 'add_strokes', { strokes: [stroke] }, 'script'),
+      runTool(host, 'add_strokes', { strokes: [stroke] }, 'script'),
+    ])
+    const painted = outcomes.map((outcome) => (outcome.ok ? (outcome.result as Row).painted[0] : outcome.error))
+    // Each finds its row after its last wait, on the field as the other left it: side by side both took row 0.
+    // (Their variants are chosen before that wait, as they always were, so two calls made at once may share one.)
+    expect(painted.map((entry) => entry.row)).toEqual([0, DEFAULT_STROKE_ROWS])
+    expect(host.arrangement.strokes).toHaveLength(2)
+  })
+
+  it('paints nothing on a piece that took the field while its sound was read', async () => {
+    const { host, long } = await setup()
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    // The sound's length is being read, and stays so until the test lets it go.
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+    host.loadSample = async () => {
+      await reading
+      return null
+    }
+    const painting = runTool(host, 'add_strokes', { strokes: [{ soundId: long.soundId, startSec: 0 }] }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    host.newSession()
+    read()
+    const outcome = await painting
+    expect(outcome).toEqual({ ok: false, error: 'Another piece took the field while this was read, so nothing was painted.' })
+    // The new piece is as it was started: no stroke, and no mixer strip for a sound it never asked for.
+    expect(host.arrangement.snapshot.strokes).toEqual([])
+    expect(host.arrangement.snapshot.sounds).toEqual([])
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    // The next call is not held up by the one that was refused.
+    expect(await paint(host, [{ soundId: long.soundId, startSec: 0 }])).toHaveLength(1)
+  })
+
+  it('takes the first row that is free when it lays its strokes, not one that was free before it waited', async () => {
+    const { host, long } = await setup()
+    await call(host, 'set_brush', { vary: { chords: 20, touch: 30 } })
+    const [far] = await paint(host, [{ soundId: long.soundId, startSec: 16, durationSec: 4 }])
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    // The variant the new stroke plays is being rendered, and stays so until the test lets it go.
+    let rendered = () => {}
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve
+    })
+    host.loadSample = async (id) => {
+      if (id !== long.soundId) await rendering
+      return null
+    }
+    const stroke = { soundId: long.soundId, startSec: 0, durationSec: 4 }
+    const painting = runTool(host, 'add_strokes', { strokes: [stroke, { ...stroke, row: 0 }] }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Meanwhile the person paints one of their own in the same bars, on the top row.
+    const own = { ...stored(host, far.strokeId), id: 'the-persons-own', startSec: 0 }
+    host.arrangement.commit([...host.arrangement.strokes, own], 'Paint stroke')
+    rendered()
+    const outcome = await painting
+    if (!outcome.ok) throw new Error(outcome.error)
+    const [free, given] = (outcome.result as Row).painted
+    // The row was free when the call began and is the person's now: the stroke goes under theirs, not onto it.
+    expect(free.row).toBe(DEFAULT_STROKE_ROWS)
+    // A row the call names is the row it gets, as ever.
+    expect(given.row).toBe(0)
+    expect(stored(host, 'the-persons-own').row).toBe(0)
+  })
 })
 
 describe('list_strokes', () => {

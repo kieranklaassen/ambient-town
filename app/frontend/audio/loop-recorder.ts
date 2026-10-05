@@ -533,7 +533,10 @@ export class LoopRecorder {
         recorder
           .flush()
           .then(() => this.cut(session))
-          .catch((error: unknown) => this.fail(error))
+          // A flush that gives up after its recording has ended is not the next one's failure.
+          .catch((error: unknown) => {
+            if (this.session === session) this.fail(error)
+          })
       }
     }
     this.progress()
@@ -652,18 +655,24 @@ export class LoopRecorder {
       session.bridge?.stop()
       session.bridge = null
     }
+    // The recording was ended while this waited: by a flush that failed, which has told of the
+    // end, or by `dispose`. Nothing more is handed over for it and its end is not told again.
+    const over = () => this.session !== session
     try {
       // What was played up to now is still on its way in.
       await (this.options.wait ?? wait)(latencySec * 1000)
+      if (over()) return
       // Moved under a recording that is still on, the capture runs on: the
       // next layer begins on the frame this one ends on.
       let carries = this.carriesOn(!playingOn)
       if (carries) {
         await recorder.flush()
+        if (over()) return
         // Record can have been pressed off while that was awaited.
         carries = this.carriesOn(true)
       }
       if (!carries) await recorder.stop()
+      if (over()) return
       const to = Math.min(wanted, recorder.endFrame)
       const layers = takeLayers(session.cutFrame, to, this.sampleRate, clock, latencySec)
       layers.forEach((layer, index) => {
@@ -676,7 +685,7 @@ export class LoopRecorder {
       })
       this.end(null, carries ? Math.max(session.cutFrame, to) : null)
     } catch (error) {
-      this.fail(error)
+      if (!over()) this.fail(error)
     }
   }
 

@@ -7,12 +7,12 @@
  * (docs/shortcuts.md lists them side by side). Where Live has none (the
  * select and erase tools, the chord control, the sheet itself) the app keeps
  * a key of its own that Live leaves free. `?` shows and hides the info view,
- * as it does in Live, so the sheet sits on Mod+/. Three of Live's keys are moved:
+ * as it does in Live, so the sheet sits on Mod+/. Two of Live's keys are moved:
  * Mod+K finds things by name here (`palette.ts`), so Key Map is on Mod+Shift+K;
- * a bare M is the mixer, so the computer keyboard's switch, Live's M, is
- * on N beside it; and 0 sends the playhead to the start of the piece, so the
- * activator of what is selected, Live's 0, is on Shift+0. Live's own keys for
- * the mixer and the start, Mod+Alt+M and Home, do what M and 0 do.
+ * and a bare M is the mixer, so the computer keyboard's switch, Live's M, is
+ * on N beside it. Live's own key for the mixer, Mod+Alt+M, does what M does.
+ * 0 is Live's activator, the mute of what is selected, and the start of the
+ * piece is on Live's key for it, Home.
  *
  * Letters work as they do in Live: with the computer keyboard on (N), the
  * note keys A S D F G H J K L and W E T Y U O P play the instrument and Z/X
@@ -71,6 +71,7 @@ export type ShortcutAction =
   | 'nudge.left'
   | 'nudge.right'
   | 'mixer.solo'
+  | 'control.reset'
   | 'device.swap'
   | 'history.undo'
   | 'history.redo'
@@ -183,6 +184,8 @@ export interface KeyEventDescriptor {
   computerKeys: boolean
   /** True when the target moves with the arrow keys itself: a slider, a list, a menu. */
   arrowsTaken: boolean
+  /** True when the target is a knob, a fader or a dial: Delete is about it, as in Live, and not about what is selected on the field. */
+  onSlider?: boolean
   /** A marker is selected in its lane: Rename is about it. */
   markerSelected?: boolean
   /** A stroke is selected: Copy and Cut are about it. Without one those keys stay the browser's. */
@@ -215,7 +218,7 @@ export interface ShortcutHelpSection {
 const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'transport.spaceStop': 'Space',
   'transport.continue': 'Shift+Space',
-  'transport.home': '0',
+  'transport.home': 'Home',
   'transport.record': 'F9',
   'marker.set': 'Shift+M',
   'marker.previous': ',',
@@ -252,7 +255,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'tool.drawMode': 'B',
   'tool.automationMode': 'A',
   'stroke.delete': 'Delete',
-  'stroke.mute': 'Shift+0',
+  'stroke.mute': '0',
   'stroke.reverse': 'R',
   'stroke.duplicate': 'Mod+D',
   'stroke.copy': 'Mod+C',
@@ -261,6 +264,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'nudge.left': '←',
   'nudge.right': '→',
   'mixer.solo': 'S',
+  'control.reset': 'Delete',
   'device.swap': 'Q',
   'history.undo': 'Mod+Z',
   'history.redo': 'Mod+Shift+Z',
@@ -293,12 +297,10 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'Space', description: 'Play from where the playhead was put / stop and return to it' },
       { keys: 'Shift+Space', description: 'Continue play / pause at current playhead' },
       {
-        keys: '0',
+        keys: 'Home',
         description:
-          'Put the playhead at the start of the piece, on the top row or the number pad. Playing, it carries on from there',
-        own: true,
+          'Put the playhead at the start of the piece (Fn+← on a Mac laptop). Playing, it carries on from there',
       },
-      { keys: 'Home', description: 'The start, as 0 does: the key Live has for it (Fn+← on a Mac laptop)' },
       { keys: 'F9', description: 'Record the live input onto the field / stop recording' },
       {
         keys: 'Mod+Shift+C',
@@ -335,7 +337,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
   {
     title: 'Editing',
     entries: [
-      { keys: 'Shift+0', description: 'Mute or unmute the selected stroke (0 in Live)' },
+      { keys: '0', description: 'Mute or unmute the selected stroke, on the top row or the number pad' },
       { keys: 'R', description: 'Play the selected stroke backwards, or forwards again' },
       {
         keys: 'Mod+D',
@@ -433,7 +435,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Shift+P',
         description:
-          'Perform in the bottom bar: scenes, the sounds that are in, dials and cues. Again for the mix. In focus mode: the perform bar, or the hand again',
+          'Perform in the bottom bar: scenes, the sounds that are in, dials and cues. Again, and the bar shows what it showed before: the mix or a chain. In focus mode: the perform bar, or the hand again',
         own: true,
       },
       { keys: 'Mod+Alt+B', description: 'Show the browser, or put it away' },
@@ -445,6 +447,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
           'In a browser list: the row above or below, heard while Preview is on. There Space plays or stops it, and Enter loads a preset or a chain and lays a sample across the whole piece',
         own: true,
       },
+      { keys: 'Shift+Enter', description: 'In a browser list: hear the picked row, or stop it, whether Preview is on or off' },
       {
         keys: 'Page Up / Page Down / Home / End',
         description:
@@ -472,6 +475,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     entries: [
       { keys: 'F1 … F8', description: 'Mute or unmute strip 1 to 8 of the mixer' },
       { keys: 'S', description: 'Solo the selected sound', keysOff: true },
+      {
+        keys: 'Delete, on a knob or fader',
+        description:
+          'With the keys on a knob, a fader or a dial (after a click or a drag on it, or Tab): back to its default, as a double-click does. The selected stroke stays',
+      },
       {
         keys: 'Q',
         description:
@@ -641,6 +649,12 @@ export function takesArrowKeys(target: EventTarget | null): boolean {
   return target.closest(ARROW_CONTROLS) !== null
 }
 
+/** The knob, fader or dial a key press is on, when it is on one. */
+export function sliderOf(target: EventTarget | null): HTMLElement | null {
+  if (typeof Element === 'undefined' || !(target instanceof Element)) return null
+  return target.closest<HTMLElement>('[role="slider"]')
+}
+
 function hasMod(event: KeyEventDescriptor): boolean {
   return event.metaKey || event.ctrlKey
 }
@@ -699,6 +713,10 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   if (event.key === 'Escape') {
     return 'overlay.dismiss'
   }
+
+  // Ctrl and Cmd held together are neither platform's Mod. On a Mac the pair is the
+  // system's and the window's: Ctrl+Cmd+F is full screen, in a browser and in the desktop app's menu.
+  if (event.metaKey && event.ctrlKey) return null
 
   if (event.typing) {
     // Find is reached from anywhere: its key types nothing, in a field or a list.
@@ -760,13 +778,12 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   // Keep on one key: the key left of 1, by place, which Live leaves free.
   if (bareKey(event) && !event.shiftKey && event.code === 'Backquote') return 'transport.keep'
 
-  // 0 is the start of the piece, on the top row by place and on the number
-  // pad while it types its figure (with Num Lock off that key is Insert).
+  // 0 is Live's own, the activator of what is selected: on the top row by
+  // place and on the number pad while it types its figure (with Num Lock off
+  // that key is Insert).
   if (bareKey(event) && !event.shiftKey && (event.code === 'Digit0' || (event.code === 'Numpad0' && event.key === '0'))) {
-    return 'transport.home'
+    return 'stroke.mute'
   }
-  // So Live's 0, the activator of what is selected, is the same key shifted.
-  if (bareKey(event) && event.shiftKey && event.code === 'Digit0') return 'stroke.mute'
 
   // The tools Live has no key for sit on the digits, which no note key uses.
   if (bareKey(event) && !event.shiftKey) {
@@ -783,8 +800,11 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         return 'tool.sketch'
       case 'Delete':
       case 'Backspace':
-        return 'stroke.delete'
+        // Live's Delete is about what has the keys: on a knob it is the knob's way back to its default.
+        return event.onSlider ? 'control.reset' : 'stroke.delete'
     }
+    // The number pad's Del is Delete while Num Lock is off: the key says so, at the place of the pad's point.
+    if (event.key === 'Delete') return event.onSlider ? 'control.reset' : 'stroke.delete'
   }
 
   // The chord control: brackets step round the ring, shifted digits name a chord of the key.
@@ -995,6 +1015,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'stroke.mute':
     case 'stroke.reverse':
     case 'mixer.solo':
+    case 'control.reset':
     case 'marker.set':
     case 'marker.previous':
     case 'marker.next':

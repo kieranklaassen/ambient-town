@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-The keys are Ableton Live's wherever Live has a key for something the app does, bar three: **Mod+K** is the app's own, and Live's Key Map key moved to **Mod+Shift+K** because of it; a bare **M** is the mixer, so Live's M, the computer keyboard's switch, is on **N**, the key beside it; and **0** sends the playhead to the start of the piece, so Live's 0, which mutes what is selected, is on **Shift+0**. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the shortcut sheet (**Mod+/**), the info view and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
+The keys are Ableton Live's wherever Live has a key for something the app does, bar two: **Mod+K** is the app's own, and Live's Key Map key moved to **Mod+Shift+K** because of it; and a bare **M** is the mixer, so Live's M, the computer keyboard's switch, is on **N**, the key beside it. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the shortcut sheet (**Mod+/**), the info view and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
 
 **Mod** is Cmd on a Mac and Ctrl elsewhere.
 
@@ -10,12 +10,12 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 |---|---|---|
 | Space | Play from the start marker, stop | Play from where the playhead was put; stop and return to it |
 | Shift+Space | Continue from the stop point | Continue, or pause where it is |
-| Home (Fn+← on a Mac laptop) | Insert marker to the beginning | Playhead to the start, as a bare **0** does (see the app's own keys). In a browser list that has the keys, Home is the list's: its first row (see ↑ ↓ below) |
+| Home (Fn+← on a Mac laptop) | Insert marker to the beginning | Playhead to the start of the piece. Stopped, it goes there and stays stopped, and the next Space plays from the start; playing, the piece carries on from the start without a stop. Stop pressed again while stopped does the same. In a browser list that has the keys, Home is the list's: its first row (see ↑ ↓ below) |
 | F9 | Record | Record the live input onto the field, and stop |
 | Mod+Shift+C | Capture MIDI | Keep what was just played: every section drawn on the field becomes a stroke (`docs/keep.md`) |
 | Mod+L | Loop selection | Loop on and off. The brace along the top of the ruler is the loop: lit while it is on, as long as the piece, and its end drags |
 | ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker one step of the snap; with none selected, the playhead. Held, it walks on, step by step. In the browser's Effects list, while it has the keys, the two are the list's, as in Live's browser: → opens the picked effect's presets under it, ← folds them away or goes from a preset back to its effect, and a press with nothing to open or fold does nothing. The other three lists have no use for them, so there they still nudge |
-| Shift+0 (0 in Live) | Activate or deactivate the selection | Mute or unmute the selected stroke. Live has it on a bare 0, which is the start of the piece here (see the app's own keys) |
+| 0 | Activate or deactivate the selection | Mute or unmute the selected stroke, on the top row or the number pad. With no stroke selected it does nothing. In a field that takes figures (Length, the seed, a search) a 0 is typed, and a 0 given to a control in Key Map mode does that and not this |
 | R | Reverse the selected audio clip | Play the selected stroke backwards, or forwards again |
 | Mod+C | Copy | Copy the selected stroke |
 | Mod+X | Cut | Cut the selected stroke: it is copied and comes off the field |
@@ -23,6 +23,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | Mod+D | Duplicate | Duplicate the selected stroke. With no stroke selected, the whole loop, as Mod+Shift+D does |
 | Mod+Shift+D | Duplicate Time | Duplicate the loop: the piece is twice as long, with everything painted again in the second half |
 | Delete | Delete | Remove the selected stroke or marker |
+| Delete, on a knob or fader | Return the selected control to its default | With the keys on a knob, a fader or a dial (after a click or a drag on it, or Tab), Delete or Backspace puts it back to its default, as a double-click on it does, in one step of undo. The selected stroke or marker stays: from a control, Delete is the control's |
 | Mod+R | Rename | Name the selected marker, typed where it stands |
 | Mod+Z, Mod+Shift+Z, Ctrl+Y | Undo, redo | The same, and held they step on through the history. What they reach is listed under "What undo takes back". On a touch screen two fingers tapped together on the field undo and three redo (`docs/pencil.md`) |
 | Mod+N | New Live Set | A new session, after asking. A browser tab keeps this key for a new window: use File in the top bar there |
@@ -40,6 +41,8 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | Mod+Alt+L | Show and hide the detail view | Fold the bottom bar down to one row, or open it again |
 | Mod+F | Search in the browser | The cursor goes to the browser's filter |
 | Enter | Load the selected item from the browser | In a browser list that has the keys: a preset goes onto Keys, a chain onto its channel, and a sample is laid as one stroke across the whole piece, from the start to the end, on the first free rows (nothing when none are free) |
+| Shift+Enter | Preview the selected item in the browser | In a browser list that has the keys: hear the picked row, or stop it, whether Preview is on or off. Space does the same there. On a cell inside a row (a star, a play cell) the key stays the cell's |
+| Enter, held | A key held down repeats | One Return, however long it is held: in a browser list a sample is laid once; on a cell of the chain in the bottom bar (Add effect, an effect's swap, save and preset cells, its move cells, its lamp) the cell is pressed once; and in a list open above the bar a row is added or loaded once, with Shift too. Return leaned on over a cell opens its list and picks nothing in it, and Q held opens the swap list with its search empty. Tab that lands on a control the bar's edge cuts scrolls the bar until the control stands whole in it |
 | ↑ ↓, Page Up, Page Down, Home, End | Move through the browser's list: a row, a page, to its first item and its last | In a browser list that has the keys: ↑ and ↓ pick the row above or below, Page Up and Page Down the row a page away (as many rows as the list shows, less one), Home the first row and End the last. The row landed on is picked as a click picks it: heard while Preview is on, and in Samples it becomes the brush. A list of thousands draws its rows as they are reached, and End draws what waited first |
 | ↑ ↓, Page Up, Page Down | Move through a list: a row, a page | In a list open above the bottom bar (the instruments, an effect's presets, Add effect and the swap list): ↑ and ↓ move the cursor a row, Page Up and Page Down a page (as many rows as the list shows, less one), stopping at the first row and the last, wherever in the panel the focus is. Home and End stay the search field's own, for the caret |
 | Mod+, | Preferences | The settings |
@@ -68,23 +71,23 @@ As in Live, the letters do one of two jobs, and **N** switches between them (Liv
 
 ## The app's own keys
 
-Live has no key for these, and leaves the keys free, bar Mod+K, M and 0:
+Live has no key for these, and leaves the keys free, bar Mod+K and M:
 
 | Key | What it does |
 |---|---|
 | M | The mixer along the bottom, on one key. It opens the bottom bar on the mix from wherever the bar was; M again puts the bar back as it was before: on its chain, on the perform deck, or folded. A mixer that was there all along is folded away. In focus mode the mixer comes up under the field, over the whole width, and M again (or Esc, or its fold cell) puts it away and the field is alone again. Mod+Alt+M, Live's own key for its mixer, does the same. This is the second key taken from Live, where M is the computer keyboard's switch: that is on N here |
-| 0 | The playhead to the start of the piece, on the top row or the number pad. Stopped, it goes there and stays stopped, and the next Space plays from the start; playing, the piece carries on from the start without a stop. It is the start of the whole piece whatever is selected and wherever a marker stands. The key works with the computer keyboard on or off, since a digit is no note. In a field that takes figures (Length, the seed, a search) a 0 is typed, and a 0 given to a control in Key Map mode does that and not this. Home, Live's key, does the same, and so does Stop pressed again while stopped. This is the third key taken from Live, where 0 mutes what is selected: that is on Shift+0 here |
 | 1 2 3 4 5 | Select, paint, erase, automate, sketch |
 | Mod+drag on the field | With the Paint tool, or with Select on the open field: sketch a sound to be made, from where it starts to where it ends, up for loud and down for soft; then say what it is (docs/sketch.md). Cmd on a Mac, Ctrl elsewhere. A Mod+click sketches one bar. The Sketch tool does the same with no key held |
 | ` (the key left of 1) | Keep what was just played, on one key |
 | Shift+F (F too, with the computer keyboard off) | Full screen, and the window again. Pressed twice quickly: focus mode, the field alone with a hand of five sounds under it, and twice again out of it (docs/focus.md). Where the page cannot have the screen (inside another page), one press is focus mode. Live's F shows fade handles, which the app has no key for |
 | Esc, in focus mode | Puts the mixer away if M brought it up; otherwise leaves focus mode, once nothing else is open |
-| Shift+P | Perform in the bottom bar: scenes, the sounds that are in, three dials and cues (docs/perform.md). Again for the mix. In focus mode it swaps the hand for the perform bar and back. A bare P is a note while the computer keyboard is on, so the key is shifted either way |
+| Shift+P | Perform in the bottom bar: scenes, the sounds that are in, three dials and cues (docs/perform.md). Again, and the bar shows what it showed before: the mix or a chain. In focus mode it swaps the hand for the perform bar and back. A bare P is a note while the computer keyboard is on, so the key is shifted either way |
 | [ and ] | Move the chord that plays one step round the ring |
 | Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |
 | Mod+/ | The shortcut sheet |
 | Mod+K | Find: a list of everything the app does opens over the field. A few letters narrow it, the arrow keys move the lit row, Enter does it, and Esc or Mod+K again closes the list. A row that cannot be done with one press says where in the app it is done. This is the one key taken from Live, where Mod+K is Key Map Mode: Key Map is on Mod+Shift+K here |
 | Enter on Ask the agent, in Find; Mod+Enter from any row | Hands what is typed to the agent. With anything typed the list has a row **Ask the agent**: the first, and lit, when no command has that name (rows that only say where a thing is done follow it), and the last when one has. The list closes and the agent's window stays as it is: the status bar says the step the agent is on, with Stop, and then what it did, with Undo (docs/agent-native.md, "Asking from Find"). Where the agent has no model the row says why instead |
+| A sound's name in the mixer, dragged onto another's; **Merge A into B** in Find | Merges two channels of the mix: the first goes into the second, and its strokes play through that strip from then on, at that strip's level and pan and not at its own. With a finger the name is held a moment first, Esc lets go of it. Where only one of the two has effects that chain is kept; where both have, a small panel asks which, each row naming the effects of its chain, with the channel that stays as the row Return takes. The other chain is taken off, and undo brings it back. The strokes are not changed: each sound keeps its own timing and its strokes their level curves. The merged strip says **2 sounds**: that line lists them, each with **Split** to give it a strip of its own again at the channel's level, pan, mute and solo, without its effects, and Find has **Split A off B**. Live has no key for this, and neither has the app: the pointer, Find and the agent (`merge_channels`, `split_channel`) do it |
 | Shift+M | Set a marker where the playhead is, or remove the one it stands on. (Live has a Set button for its locators and no key.) |
 | , and . | The playhead to the marker before it, and to the next one. (In Live these two are only reached by mapping them.) |
 
@@ -101,8 +104,7 @@ Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a
 | Loop | L | Mod+L. L is a note, as in Live. |
 | Record | R | F9 |
 | Reverse | 9 | R |
-| Playhead to the start | Home or . | 0, and Home still. The full stop is the next marker now. |
-| Mute the selected stroke | 0 | Shift+0 |
+| Playhead to the start | Home or . | Home. The full stop is the next marker now. For a day a bare 0 did it and mute was on Shift+0; 0 mutes again, as in Live. |
 | The shortcut sheet | ? | Mod+/. ? shows and hides the info view, as in Live. |
 | Key Map mode | Mod+K | Mod+Shift+K. Mod+K opens Find, the list of everything the app does. |
 | The mixer | Mod+Alt+M, and it switched with the chain | M, and Mod+Alt+M still. It shows the mixer and puts the bar back as it was. |
@@ -114,7 +116,7 @@ Undo and redo are one history of the piece, shared with the agent. A press takes
 
 - **Strokes**: painted, moved, resized, trimmed, faded, muted, reversed, left to chance, their level and their automation; duplicated, cut, pasted, deleted, erased; the field cleared; a proposal kept; what was played kept.
 - **The piece**: its length and Duplicate, the loop switch, the seed, depth, age, the vibe and its amount, realign, the key and the chords, markers set, moved, named and removed.
-- **The mix**: level, pan, mute, solo and the EQ, Comp and Limit cells of every strip (each painted sound, Keys, the Mic, all painted sound together, the Master), and the master reverb's mix, decay, damping and predelay. A fader or a knob turned is one step for the whole turn, however far it went.
+- **The mix**: level, pan, mute, solo and the EQ, Comp and Limit cells of every strip (each painted sound, Keys, the Mic, all painted sound together, the Master), and the master reverb's mix, decay, damping and predelay. A fader or a knob turned is one step for the whole turn, however far it went. Two channels merged into one, with the chain that was kept and the one that was taken off, are one step, and so is a sound split off again.
 - **Instrument and effects**: the instrument chosen, its knobs and its preset; on every channel, the Mic's too, an effect added, turned, bypassed, moved or removed, and a chain loaded.
 
 Not on the history, so undo leaves them where they are:
@@ -135,12 +137,12 @@ On a remote (`docs/stations.md`) a key does what it does anywhere, on the statio
 
 ## Live keys with nothing behind them yet
 
-The app has no multiple selection and no split, so Mod+A and Mod+E do nothing. Cut, copy and paste are about one stroke; the clipboard is the app's own and is forgotten when the page is closed. Mod+R names a marker and nothing else: strokes have no names. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C and V (velocity) are free too: the computer keys play at one level.
+The app has no multiple selection and no split, so Mod+A and Mod+E do nothing. Cut, copy and paste are about one stroke; the clipboard is the app's own and is forgotten when the page is closed. Mod+R names a marker and nothing else: strokes have no names. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C and V (velocity) are free too: the computer keys play at one level. The grid has one step, a beat, so Live's keys for a narrower or wider grid (Mod+1 to Mod+5) have nothing to set.
 
 ## What has not been checked
 
 - The list of Live's keys was written from memory of Live 12's shortcut list; the manual could not be reached from where this was built.
-- Every key was pressed on the built app in headless Chromium on Linux (76 checks, by a script kept with the project's files rather than in the repository), where Mod is Ctrl. Nothing was pressed on a Mac.
+- Every key of the map was pressed on the built app in headless Chromium on Linux (120 checks, by a script kept with the project's files rather than in the repository), where Mod is Ctrl. Nothing was pressed on a Mac, in Safari or in the desktop app.
 - A browser keeps some keys for itself. Chromium hands Ctrl+L, Ctrl+M, Ctrl+, and Ctrl+Shift+R to the page first, which is what the check saw; Safari keeps Cmd+L for its address bar. In the desktop app the keys are all the app's: its menu holds none of them (Minimize and Reload are there without Cmd+M and Cmd+R, and a test reads the menu to keep it so). Ctrl+K, Ctrl+Shift+K and Ctrl+R reached the page in the same headless Chromium; a browser that keeps Ctrl+R for reloading will reload instead of naming a marker, and the Key cell in the top bar does what Ctrl+Shift+K does. A browser that keeps Ctrl+K or Cmd+K for its own search will not hand it over.
 - Undo was checked the same way: after 85 kinds of change a script pressed Ctrl+Z and Ctrl+Shift+Z and read the piece back, and further checks pressed the keys held down, from a list and a field, on a copied stroke, after a fader was dragged with the mouse, on a piece saved by the build before, and with the app inside another page's frame, with a mouse and with a finger. All of it in headless Chromium on Linux: not in Safari, not on an iPad with a keyboard, and not on the page that hosts the try-it build.
 - F1 to F8 and F9 need Fn on a Mac laptop unless the function keys are set to be function keys.

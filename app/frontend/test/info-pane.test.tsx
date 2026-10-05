@@ -48,7 +48,7 @@ describe('the info pane', () => {
     render(<Shell />)
     fireEvent.pointerOver(screen.getByTestId('loop'))
     expect(title()).toBe('Loop')
-    expect(paragraphs()).toEqual(['Plays the field again when it ends.', 'Key: 0.'])
+    expect(paragraphs()).toEqual(['Plays the field again when it ends.', 'Key: Home.'])
   })
 
   it('falls back on a control’s tooltip where no entry was written', () => {

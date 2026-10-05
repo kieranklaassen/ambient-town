@@ -86,11 +86,13 @@ import {
   trimToSound,
   undecodedSamples,
   unrollPasses,
+  wholeFileLimiter,
   type BrushState,
   type RenderHold,
   type RenderProgress,
 } from './bounce'
 import { planNotes, type NoteEvent } from './bounce-notes'
+import { mergeOps } from '@/pages/live/channel-merge'
 import { FADE_IN_MAX_SEC, FADE_IN_SEC } from './fade-in'
 import { DEFAULT_CHORDS, chordDrift, chordParameters } from './chords'
 import {
@@ -108,6 +110,26 @@ import { MEDIUM_DEVICE, NO_VIBE, VIBE_META, vibeMedium, vibeRoom, type VibeSetti
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
+
+/**
+ * What stands in for the limiter run over a finished render (live-mix's
+ * `limitRendered`, whose module node cannot load): it lists what it was
+ * handed and leaves the audio as it is, unless a test turns it up by `gain`.
+ */
+const wholeFile = vi.hoisted(() => ({
+  runs: [] as { frames: number; channels: number; params: Record<string, number> }[],
+  gain: 1,
+}))
+vi.mock('@kieranklaassen/live-mix/dsp', async (original) => ({
+  ...(await original<typeof import('@kieranklaassen/live-mix/dsp')>()),
+  limitRendered: async (audio: PlanarAudio, params: Record<string, number> = {}) => {
+    wholeFile.runs.push({ frames: audio.channels[0].length, channels: audio.channels.length, params: { ...params } })
+    for (const channel of audio.channels) {
+      if (wholeFile.gain !== 1) for (let i = 0; i < channel.length; i += 1) channel[i] *= wholeFile.gain
+    }
+    return { autoGainDb: 20 * Math.log10(wholeFile.gain) }
+  },
+}))
 
 const SAMPLE_RATE = 48000
 const here = dirname(fileURLToPath(import.meta.url))
@@ -140,7 +162,10 @@ beforeAll(async () => {
 
 /** The master's limiter as a piece starts with it, in the document and as an export captures it. */
 const LIMITER = 'ambient-limiter-1'
-const LIMITER_STATE = { id: MASTER_LIMITER, params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 } }
+const LIMITER_STATE = {
+  id: MASTER_LIMITER,
+  params: { ceiling: -0.3, gain: 0, release: 1.5, ride: 1, autoGain: 12 },
+}
 
 async function build(document?: ScoreDocument) {
   const { LiveEngine } = await import('./live-engine')
@@ -154,6 +179,12 @@ async function build(document?: ScoreDocument) {
     document,
   )
   return { ctx, live, limiters }
+}
+
+/** Turns the piece's limiter into the one an older piece has, without auto gain: a render keeps that one in its mix. */
+async function withoutAutoGain(live: LiveEngine): Promise<void> {
+  live.document.apply({ type: 'device.setParams', device: LIMITER, params: { autoGain: 0 } })
+  await live.whenRendered()
 }
 
 /** A piece whose master has had its limiter taken off. */
@@ -206,6 +237,8 @@ beforeEach(() => {
   offline = []
   holds = []
   render = blip
+  wholeFile.runs = []
+  wholeFile.gain = 1
 })
 
 function clip(id: string, sampleId: number, startSec = 0, extra: Partial<Clip> = {}): Clip {
@@ -497,6 +530,7 @@ describe('bounce', () => {
   it('disposes every device it made when the file is done, and none of the piece’s', async () => {
     const { ctx: page, live, limiters } = await build()
     await arrange(live)
+    await withoutAutoGain(live)
     await bounce(live, { devices, createContext })
 
     const [ctx] = offline
@@ -607,25 +641,122 @@ describe('bounce', () => {
     await expect(bounce(live, { devices, createContext })).resolves.toBeDefined()
   })
 
-  it('renders through the master’s limiter as it stands: one, on its settings, and none when it is off', async () => {
+  it('renders through a limiter without auto gain as it stands: one, on its settings, and none when it is off', async () => {
     const { live, limiters } = await build()
     await arrange(live)
     expect(limiters).toHaveLength(1)
     live.document.apply({ type: 'device.setParams', device: LIMITER, params: { ceiling: -3 } })
-    await live.whenRendered()
+    await withoutAutoGain(live)
 
-    await bounce(live, { devices, createContext })
+    const result = await renderBounce(live, { devices, createContext })
     // The render's own, and only one: the one a new piece starts with is not a second.
     expect(limiters).toHaveLength(2)
     expect(limiters[1].device.getParam('ceiling')).toBe(-3)
     expect(limiters[1].device.getParam('gain')).toBe(0)
     expect(limiters[0].disposed).toBe(false)
+    // In the mix, as it plays: nothing is run over the file afterwards.
+    expect(wholeFile.runs).toEqual([])
+    expect(result.autoGainDb).toBeNull()
 
     live.document.apply({ type: 'device.bypass', device: LIMITER, bypass: true })
     await live.whenRendered()
     expect(captureMix(live).masterEffects).toEqual([])
-    await bounce(live, { devices, createContext })
+    expect((await renderBounce(live, { devices, createContext })).autoGainDb).toBeNull()
     expect(limiters).toHaveLength(2)
+    expect(wholeFile.runs).toEqual([])
+  })
+
+  it('runs a limiter with auto gain over the finished render, and leaves it out of the mix', async () => {
+    const { live, limiters } = await build()
+    await arrange(live)
+    live.document.apply({ type: 'device.setParams', device: LIMITER, params: { ceiling: -2 } })
+    await live.whenRendered()
+    wholeFile.gain = 2
+
+    const result = await renderBounce(live, { devices, createContext })
+    // The render made no limiter of its own: the piece's is the only one there is.
+    expect(limiters).toHaveLength(1)
+    // It was handed the whole render, tail and all, with the limiter's settings as they stand.
+    expect(wholeFile.runs).toEqual([
+      { frames: offline[0].length, channels: 2, params: { ...LIMITER_STATE.params, ceiling: -2 } },
+    ])
+    expect(result.audio.channels[0].length).toBeLessThan(offline[0].length)
+    // The file is what came back: the second of sound at 0.25, turned up by the one gain.
+    expect(result.autoGainDb).toBeCloseTo(6.02, 2)
+    expect(result.peak).toBeCloseTo(0.5, 6)
+    expect(result.audio.channels[0][0]).toBeCloseTo(0.5, 6)
+    // The piece itself is as it was.
+    expect(captureMix(live).masterEffects).toEqual([
+      { ...LIMITER_STATE, params: { ...LIMITER_STATE.params, ceiling: -2 } },
+    ])
+  })
+
+  it('holds the whole-file limiter to a lower ceiling when the render is asked to, and never raises one', async () => {
+    const { live } = await build()
+    await arrange(live)
+    // A new piece's limiter rests at -0.3 dB; a render that will be an MP3 asks for -1.
+    await renderBounce(live, { devices, createContext, ceilingDb: -1 })
+    expect(wholeFile.runs.map((run) => run.params)).toEqual([{ ...LIMITER_STATE.params, ceiling: -1 }])
+    // The piece's own limiter is as it was.
+    expect(captureMix(live).masterEffects).toEqual([LIMITER_STATE])
+
+    // A ceiling already under it stays where it is.
+    live.document.apply({ type: 'device.setParams', device: LIMITER, params: { ceiling: -3 } })
+    await live.whenRendered()
+    wholeFile.runs = []
+    await renderBounce(live, { devices, createContext, ceilingDb: -1 })
+    expect(wholeFile.runs.map((run) => run.params.ceiling)).toEqual([-3])
+  })
+
+  it('leaves a limiter that stays in the mix at its own ceiling, whatever the render is asked', async () => {
+    const { live, limiters } = await build()
+    await arrange(live)
+    await withoutAutoGain(live)
+    await renderBounce(live, { devices, createContext, ceilingDb: -1 })
+    expect(wholeFile.runs).toEqual([])
+    expect(limiters[1].device.getParam('ceiling')).toBe(LIMITER_STATE.params.ceiling)
+  })
+
+  it('hands the whole-file limiter a loop with its lead-in, before the file is cut out of it', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = (ctx) => rendered(ctx, () => 0.25)
+    const result = await renderBounce(live, { devices, createContext, shape: 'loop' })
+    expect(wholeFile.runs).toHaveLength(1)
+    expect(wholeFile.runs[0].frames).toBe(offline[0].length)
+    expect(result.audio.channels[0].length).toBe(LOOP_LENGTH_SEC * SAMPLE_RATE)
+    expect(wholeFile.runs[0].frames).toBe(2 * LOOP_LENGTH_SEC * SAMPLE_RATE)
+    expect(result.autoGainDb).toBe(0)
+  })
+
+  it('keeps a limiter with auto gain in the mix when something on the master comes after it', async () => {
+    const { live, limiters } = await build()
+    await arrange(live)
+    // At the end of the master's chain, where only a deliberate move puts an effect.
+    await edit(live, {
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'after', deviceId: 'utility', params: {}, bypass: false },
+    })
+    const captured = captureMix(live).masterEffects
+    expect(captured.map((device) => device.id)).toEqual([MASTER_LIMITER, 'utility'])
+    expect(wholeFileLimiter(captured)).toBeNull()
+
+    const result = await renderBounce(live, { devices, createContext })
+    expect(wholeFile.runs).toEqual([])
+    expect(result.autoGainDb).toBeNull()
+    expect(limiters).toHaveLength(2)
+    expect(limiters[1].device.getParam('autoGain')).toBe(12)
+  })
+
+  it('knows the limiter a render runs over the whole file: last on the master, its auto gain on', () => {
+    const eq = { id: 'ambient-eq', params: { lowCut: 30 } }
+    expect(wholeFileLimiter([eq, LIMITER_STATE])).toBe(LIMITER_STATE)
+    expect(wholeFileLimiter([LIMITER_STATE, eq])).toBeNull()
+    expect(wholeFileLimiter([])).toBeNull()
+    // An older piece's limiter: no auto gain in what it saved, or auto gain at 0.
+    expect(wholeFileLimiter([{ id: MASTER_LIMITER, params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 } }])).toBeNull()
+    expect(wholeFileLimiter([{ ...LIMITER_STATE, params: { ...LIMITER_STATE.params, autoGain: 0 } }])).toBeNull()
   })
 
   it('stops when a plug-in that is playing does not load for the file', async () => {
@@ -1959,6 +2090,120 @@ describe('a bounce that comes in slowly', () => {
     expect(alone.fadeInLayers).toBe(0)
     expect(fadesOf(await made.score())).toEqual({ synth: [0, 8] })
     made.restore()
+  })
+})
+
+describe('a bounce of a merged channel', () => {
+  /** The engine a render built, to read what it was told to play. */
+  async function rendering() {
+    const { LiveEngine } = await import('./live-engine')
+    const built = vi.spyOn(LiveEngine, 'build')
+    return {
+      engine: async () => (await built.mock.results[built.mock.results.length - 1].value) as LiveEngine,
+      restore: () => built.mockRestore(),
+    }
+  }
+  const feeds = (score: Score): Record<string, string> =>
+    Object.fromEntries(
+      [...score.tracks, ...score.groups]
+        .filter((owner) => owner.id.startsWith('brush-') || owner.id.startsWith('channel-'))
+        .map((owner) => [owner.id, owner.destination.kind === 'group' ? owner.destination.id : 'master']),
+    )
+
+  /** `arrange`'s two sounds, the second merged into the first, with a filter on the bus they share. */
+  async function merged(ctx: MockAudioContext, live: LiveEngine, arranged = false): Promise<void> {
+    if (!arranged) await arrange(live)
+    await edit(live, { type: 'batch', ops: mergeOps(live.document.score, 9, 7, 'into'), label: 'Merge' })
+    const bus = live.channelBus(7)
+    if (!bus) throw new Error('no bus for the merged channel')
+    bus.strip.setLevel(0.4)
+    bus.strip.setPan(-0.5)
+    bus.strip.addInsert(
+      await live.engine.devices.create('filter', asAudioContext(ctx), { params: { frequency: 400 } }),
+    )
+  }
+
+  it('captures the bus the sounds share, and which sounds feed it', async () => {
+    const { ctx, live } = await build()
+    await arrange(live)
+    const apart = captureMix(live)
+    expect(apart.channels).toEqual([])
+    expect(apart.brushes.map((each) => each.channel)).toEqual([undefined, undefined])
+
+    await merged(ctx, live, true)
+    const mix = captureMix(live)
+    expect(mix.brushes.map((each) => [each.sampleId, each.channel])).toEqual([
+      [7, 7],
+      [9, 7],
+    ])
+    expect(mix.channels).toEqual([
+      {
+        sampleId: 7,
+        strip: { inputGain: 1, level: 0.4, pan: -0.5, mute: false, solo: false },
+        effects: [expect.objectContaining({ id: 'filter', params: expect.objectContaining({ frequency: 400 }) })],
+      },
+    ])
+    // Each sound's own track has nothing set, and its strokes and level lane are its own still.
+    expect(mix.brushes.map((each) => each.strip.level)).toEqual([1, 1])
+    expect(mix.brushes.map((each) => each.clips.map((placed) => placed.id))).toEqual([['a', 'b'], ['c']])
+    expect(mix.brushes[0].automation).toHaveLength(2)
+    expect(mix.brushes.map((each) => each.effects)).toEqual([[], []])
+  })
+
+  it('builds the bus for the file: both sounds through one chain, at the bus’s level', async () => {
+    const { ctx, live } = await build()
+    await merged(ctx, live)
+    const made = await rendering()
+    await bounce(live, { devices, createContext })
+    const offlineEngine = await made.engine()
+    made.restore()
+
+    const { score } = offlineEngine.document
+    expect(feeds(score)).toEqual({ 'brush-7': 'channel-7', 'brush-9': 'channel-7', 'channel-7': 'clips' })
+    // One filter for the two sounds, not one each.
+    const [rendered] = offline
+    expect(rendered.filters).toHaveLength(1)
+    expect(rendered.filters[0].frequency.value).toBe(400)
+    // The bus's fader and pan are set outright at the start, as every strip's are.
+    const settings = [...rendered.gains, ...rendered.panners].flatMap((node) =>
+      ('pan' in node ? node.pan : node.gain).events.filter(
+        (event) => event.method === 'setTargetAtTime' && event.args[2] === 0,
+      ),
+    )
+    expect(settings.map((event) => event.args)).toEqual(
+      expect.arrayContaining([
+        [0.4, 0, 0],
+        [-0.5, 0, 0],
+      ]),
+    )
+  })
+
+  it('keeps every track of a sound that comes in by layer on the bus its sound feeds', async () => {
+    const { ctx, live } = await build()
+    await merged(ctx, live)
+    render = (context) => {
+      const buffer = new MockAudioBuffer(2, context.length, context.sampleRate)
+      for (const channel of [0, 1]) buffer.getChannelData(channel).fill(0.25)
+      return buffer
+    }
+    const made = await rendering()
+    // `arrange`'s strokes on the field: `a` at the top, `c` in the middle, `b` at the bottom.
+    const heights = new Map([
+      ['a', 1],
+      ['b', 22],
+      ['c', 11],
+    ])
+    await bounce(live, { devices, createContext, fadeIn: 'layers', fadeInSec: 8, heights })
+    const offlineEngine = await made.engine()
+    made.restore()
+    // Sound 7 is painted at the top and at the bottom: its top stroke plays on a track of its own, into the same bus.
+    expect(feeds(offlineEngine.document.score)).toEqual({
+      'brush-7': 'channel-7',
+      'brush-9': 'channel-7',
+      'brush-10': 'channel-7',
+      'channel-7': 'clips',
+    })
+    expect(offline[offline.length - 1].filters).toHaveLength(1)
   })
 })
 

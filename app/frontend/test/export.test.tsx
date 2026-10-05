@@ -10,10 +10,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ScoreDocument } from '@kieranklaassen/live-mix'
+import { MASTER_OWNER, ScoreDocument } from '@kieranklaassen/live-mix'
 
 import { BOUNCE_FADE_MAX_SEC, BOUNCE_FADE_SEC, type BounceOptions, type Rendered } from '@/audio/bounce'
-import { createArrangementScore, soundOps } from '@/audio/arrangement-score'
+import { SYNTH_TRACK, createArrangementScore, soundOps } from '@/audio/arrangement-score'
 import { NO_NOTES } from '@/audio/bounce-notes'
 import { FADE_IN_MAX_SEC, FADE_IN_SEC } from '@/audio/fade-in'
 import type { LiveEngine } from '@/audio/live-engine'
@@ -91,9 +91,11 @@ function result(overrides: Partial<ExportResult> = {}): ExportResult {
     peak: 0.7,
     truePeak: 0.71,
     integratedLufs: -18.24,
+    autoGainDb: null,
     tookMs: 6240,
     at: new Date(2026, 9, 2, 7, 12),
     silentNote: null,
+    listenNote: null,
     ...overrides,
   }
 }
@@ -301,6 +303,39 @@ describe('ExportPanel', () => {
     expect(lengthLine({ shape: 'loop', passes: MAX_EXPORT_PASSES })).toBe('21:20')
   })
 
+  it('lets go of what was typed in a field and never taken when the panel shuts or an export begins, though the field was not left', () => {
+    const settings: ExportSettings = { format: 'wav', shape: 'fade-out', passes: 4, fadeSec: 20, fadeIn: 'whole', fadeInSec: 30 }
+    const { view, props, onSettingsChange } = panel({ settings })
+    const shell = (over: Partial<PanelProps>) => (
+      <div data-lm-theme="graphite">
+        <div className="al-bar">
+          <ExportPanel {...props} {...over} />
+        </div>
+      </div>
+    )
+    const fields = () =>
+      ['export-passes', 'export-fade', 'export-fade-in-sec'].map((id) => screen.getByTestId(id) as HTMLInputElement)
+    // No number the file can have: it stands in the field as typed, and the export is set as it was.
+    const typeNought = () => {
+      for (const field of fields()) fireEvent.change(field, { target: { value: '0' } })
+      expect(fields().map((field) => field.value)).toEqual(['0', '0', '0'])
+    }
+
+    // Escape shuts the panel with the focus in a field: a field taken off the page hears no blur.
+    typeNought()
+    view.rerender(shell({ open: false }))
+    view.rerender(shell({ open: true }))
+    expect(fields().map((field) => field.value)).toEqual(['4', '20', '30'])
+
+    // The key that exports is pressed from a field: a field that is held hears none either.
+    typeNought()
+    view.rerender(shell({ progress: { phase: 'rendering', fraction: 0.1, renderedSec: 1, totalSec: 10 }, startedAt: Date.now() }))
+    expect(fields().map((field) => field.value)).toEqual(['4', '20', '30'])
+    view.rerender(shell({}))
+    expect(fields().map((field) => field.value)).toEqual(['4', '20', '30'])
+    expect(onSettingsChange).not.toHaveBeenCalled()
+  })
+
   it('says how long the passes are at the tempo the field has', () => {
     try {
       // Sixteen bars at 60 bpm are 64 s.
@@ -450,6 +485,13 @@ describe('ExportPanel', () => {
     const silentNote = '“Take 1” is silent here: This take is no longer kept in this browser.'
     panel({ result: result({ silentNote }) })
     expect(text('export-warning')).toBe(silentNote)
+  })
+
+  it('says where the files hold only what an effect takes away, in the same place', () => {
+    const listenNote =
+      'Listen is on in the Tamer on the Master: this export holds only what the Tamer takes away there. For the sound itself, turn Listen off and export again.'
+    panel({ result: result({ listenNote }) })
+    expect(text('export-warning')).toBe(listenNote)
   })
 
   it('plays a written file back, one at a time, and a loop round and round', () => {
@@ -798,7 +840,7 @@ describe('export settings', () => {
 
 describe('runExport', () => {
   const SAMPLE_RATE = 48000
-  const live = {} as LiveEngine
+  const live = { document: new ScoreDocument(createArrangementScore()) } as unknown as LiveEngine
   const audio = {
     channels: [new Float32Array(SAMPLE_RATE).fill(0.25), new Float32Array(SAMPLE_RATE).fill(0.25)],
     sampleRate: SAMPLE_RATE,
@@ -817,6 +859,7 @@ describe('runExport', () => {
             ...(options.shape === 'fade-out' ? { fadeSec: options.fadeSec } : {}),
             ...(options.fadeIn === 'off' ? {} : { fadeIn: options.fadeIn, fadeInSec: options.fadeInSec }),
             ...(options.heights ? { heights: [...options.heights] } : {}),
+            ...(options.ceilingDb === undefined ? {} : { ceilingDb: options.ceilingDb }),
             notes: options.notes,
           })
           options.onProgress?.({ renderedSec: 0, totalSec: 64 })
@@ -836,6 +879,8 @@ describe('runExport', () => {
             fadeInSec: options.fadeIn === 'off' ? 0 : Math.min(settings.fadeInSec, settings.passes * 32),
             fadeInLayers: options.fadeIn === 'layers' ? 2 : 0,
             peak: 0.25,
+            // What the Master limiter's Auto gain turned the render up by.
+            autoGainDb: 4.5,
             silent: [],
           }
           return rendered
@@ -861,7 +906,8 @@ describe('runExport', () => {
     const told: ExportProgress[] = []
     const done = await runExport(live, settings, NO_NOTES, (progress) => told.push(progress), with_)
 
-    expect(asked).toEqual([{ passes: 2, shape: 'loop', notes: NO_NOTES }])
+    // One render for both files, held where the MP3 needs it.
+    expect(asked).toEqual([{ passes: 2, shape: 'loop', ceilingDb: -1, notes: NO_NOTES }])
     expect(done.files.map((written) => [written.format, written.name, written.blob.type])).toEqual([
       ['wav', 'ambient-town-2026-10-02-0712.wav', 'audio/wav'],
       ['mp3', 'ambient-town-2026-10-02-0712.mp3', 'audio/mpeg'],
@@ -875,6 +921,8 @@ describe('runExport', () => {
       peak: 0.25,
       truePeak: 0.26,
       integratedLufs: -12.5,
+      // The render's own word on its auto gain, carried to the result.
+      autoGainDb: 4.5,
       at: new Date(2026, 9, 2, 7, 12),
     })
     expect(done.tookMs).toBe(500)
@@ -916,6 +964,9 @@ describe('runExport', () => {
     const mp3 = deps({ format: 'mp3', shape: 'one-shot', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
     const lossy = await runExport(live, { format: 'mp3', shape: 'one-shot', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 }, NO_NOTES, undefined, mp3.deps)
     expect(lossy.files.map((written) => written.name)).toEqual(['ambient-town-2026-10-02-0712.mp3'])
+    // A render that will be an MP3 is asked to leave the encoding its decibel; a WAV alone is not.
+    expect(mp3.asked).toEqual([{ passes: 1, shape: 'one-shot', ceilingDb: -1, notes: NO_NOTES }])
+    expect(wav.asked).toEqual([{ passes: 1, shape: 'one-shot', notes: NO_NOTES }])
   })
 
   it('asks a fade-out for its fade, and says of the files how long the fade was', async () => {
@@ -1020,6 +1071,90 @@ describe('runExport', () => {
     expect(gone).toEqual([true, false, false])
   })
 
+  it('names a silent sound as the piece that was exported has it, though another piece is open by the end', async () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({ type: 'batch', ops: soundOps(document.score, { sampleId: 7, name: 'Take 1' }) })
+    const painted = { document } as unknown as LiveEngine
+    const why = 'This take is no longer kept in this browser.'
+    const { deps: with_ } = deps(DEFAULT_EXPORT_SETTINGS)
+    const render = with_.render
+    with_.render = async (live, options) => {
+      const rendered = await render(live, options)
+      // A new session is started while the file is made.
+      document.load(createArrangementScore())
+      return { ...rendered, silent: [7] }
+    }
+    const done = await runExport(painted, DEFAULT_EXPORT_SETTINGS, NO_NOTES, undefined, with_, new Map([[7, why]]))
+    expect(done.silentNote).toBe(`“Take 1” is silent here: ${why}`)
+  })
+
+  it('says where a Tamer left on Listen is all the files hold, and of the keys only when notes play them', async () => {
+    const document = new ScoreDocument(createArrangementScore())
+    const painted = { document } as unknown as LiveEngine
+    const exported = async (notes = NO_NOTES) =>
+      runExport(painted, DEFAULT_EXPORT_SETTINGS, notes, undefined, deps(DEFAULT_EXPORT_SETTINGS).deps)
+    const tamer = (id: string, listen: number) => ({ id, deviceId: 'tamer', params: { listen }, bypass: false })
+    const said = (where: string) =>
+      `Listen is on in the Tamer on ${where}: this export holds only what the Tamer takes away there. For the sound itself, turn Listen off and export again.`
+
+    // No Tamer, then one that is not on Listen: nothing to say.
+    expect((await exported()).listenNote).toBeNull()
+    document.apply({ type: 'device.add', owner: MASTER_OWNER, device: tamer('tamer-1', 0) })
+    expect((await exported()).listenNote).toBeNull()
+
+    // Listen is a knob of the piece like any other: the export is made as it stands, and says so.
+    document.apply({ type: 'device.setParams', device: 'tamer-1', params: { listen: 1 } })
+    const done = await exported()
+    expect(done.listenNote).toBe(said('the Master'))
+    expect(summarizeExport(done).warning).toBe(done.listenNote)
+
+    // The keys are in a file only for the notes the latch holds and the chords.
+    document.apply({ type: 'device.add', owner: SYNTH_TRACK, device: tamer('tamer-2', 1) })
+    expect((await exported()).listenNote).toBe(said('the Master'))
+    const held = { held: [{ note: 60, gain: 1 }], chords: null }
+    expect((await exported(held)).listenNote).toBe(said('Keys and the Master'))
+  })
+
+  it('says of the piece as it stood when the render began: what is changed while the files are made is not in them', async () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({ type: 'batch', ops: soundOps(document.score, { sampleId: 7, name: 'Take 1' }) })
+    document.apply({
+      type: 'device.add',
+      owner: MASTER_OWNER,
+      device: { id: 'tamer-1', deviceId: 'tamer', params: { listen: 1 }, bypass: false },
+    })
+    const painted = { document } as unknown as LiveEngine
+    const why = 'This take is no longer kept in this browser.'
+    /** An export during whose render `change` is made to the piece. */
+    const exported = async (change: () => void) => {
+      const { deps: with_ } = deps(DEFAULT_EXPORT_SETTINGS)
+      const render = with_.render
+      with_.render = async (live, options) => {
+        const rendered = await render(live, options)
+        change()
+        return { ...rendered, silent: [7] }
+      }
+      return runExport(painted, DEFAULT_EXPORT_SETTINGS, NO_NOTES, undefined, with_, new Map([[7, why]]))
+    }
+
+    // Listen switched off while the render runs: the files were begun with it on, and still say so.
+    const off = await exported(() =>
+      document.apply({ type: 'device.setParams', device: 'tamer-1', params: { listen: 0 } }),
+    )
+    expect(off.listenNote).toContain('Listen is on in the Tamer on the Master')
+
+    // Switched on while it runs: these files hold the sound itself.
+    const on = await exported(() =>
+      document.apply({ type: 'device.setParams', device: 'tamer-1', params: { listen: 1 } }),
+    )
+    expect(on.listenNote).toBeNull()
+
+    // Another piece on the field by the time the files are written: the silent sound keeps the name it had in this one.
+    const left = await exported(() => document.load(createArrangementScore()))
+    expect(left.silentNote).toBe(`“Take 1” is silent here: ${why}`)
+    expect(left.listenNote).toContain('Listen is on in the Tamer on the Master')
+  })
+
   it('fails as the render does, with nothing written', async () => {
     const { deps: with_ } = deps(DEFAULT_EXPORT_SETTINGS)
     with_.render = async () => {
@@ -1084,13 +1219,36 @@ describe('export file', () => {
     )
   })
 
+  it('says how far the limiter\'s Auto gain turned the file up, in the line and to whoever asks', () => {
+    const plain = result()
+    expect(resultLine(plain)).toBe('1:11 · -18.2 LUFS · peak -3.0 dB · took 6.2 s')
+    expect(summarizeExport(plain)).not.toHaveProperty('autoGainDb')
+    const lifted = result({ autoGainDb: 5.234 })
+    expect(resultLine(lifted)).toBe('1:11 · -18.2 LUFS · peak -3.0 dB · auto gain +5.2 dB · took 6.2 s')
+    expect(summarizeExport(lifted).autoGainDb).toBe(5.2)
+    // On, with nothing to add: said, so a file at the ceiling already is not a puzzle.
+    expect(resultLine(result({ autoGainDb: 0 }))).toContain('auto gain 0.0 dB')
+    expect(summarizeExport(result({ autoGainDb: 0 })).autoGainDb).toBe(0)
+  })
+
   it('warns of the sounds that are silent in a file beside what it says of its level', () => {
     const files = [file('wav', 10)]
     const silentNote = '“Take 1” is silent here: This take is no longer kept in this browser.'
-    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote: null })).toBeNull()
-    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote })).toBe(silentNote)
-    expect(exportWarning({ peak: 1.5, truePeak: 1.6, files, silentNote })).toBe(
+    const listenNote = null
+    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote: null, listenNote })).toBeNull()
+    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote, listenNote })).toBe(silentNote)
+    expect(exportWarning({ peak: 1.5, truePeak: 1.6, files, silentNote, listenNote })).toBe(
       `Clips by 3.5 dB: lower the master and export again. ${silentNote}`,
+    )
+  })
+
+  it('warns where a file holds only what an effect takes away, after the rest', () => {
+    const files = [file('wav', 10)]
+    const silentNote = '“Take 1” is silent here: This take is no longer kept in this browser.'
+    const listenNote = 'Listen is on in the Tamer on the Master.'
+    expect(exportWarning({ peak: 0.5, truePeak: 0.5, files, silentNote: null, listenNote })).toBe(listenNote)
+    expect(exportWarning({ peak: 1.5, truePeak: 1.6, files, silentNote, listenNote })).toBe(
+      `Clips by 3.5 dB: lower the master and export again. ${silentNote} ${listenNote}`,
     )
   })
 

@@ -1,0 +1,34 @@
+{
+  "sketch": {
+    "width": 800,
+    "height": 450
+  },
+  "chords": {
+    "width": 900,
+    "height": 300
+  },
+  "plates": {
+    "width": 900,
+    "height": 238
+  },
+  "perform": {
+    "width": 900,
+    "height": 281
+  },
+  "export": {
+    "width": 900,
+    "height": 506
+  },
+  "agent": {
+    "width": 1180,
+    "height": 740
+  },
+  "phone-focus": {
+    "width": 780,
+    "height": 1688
+  },
+  "phone-app": {
+    "width": 780,
+    "height": 1688
+  }
+}

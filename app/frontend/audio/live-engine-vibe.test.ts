@@ -13,6 +13,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_SPACE,
   ScoreDocument,
+  createScore,
+  parseScore,
   type Device,
   type DeviceRegistry,
   type ParamSpec,
@@ -87,7 +89,7 @@ interface Medium {
 }
 
 /** A registry entry for the medium that records every one made and what it is set to. */
-function recordMedia(ctx: () => MockAudioContext, options: { fail?: boolean } = {}) {
+function recordMedia(ctx: () => MockAudioContext, options: { fail?: boolean; made?: () => void } = {}) {
   const media: Medium[] = []
   const register = (devices: DeviceRegistry): void => {
     // Every arrangement has the master's limiter, and node cannot load its module.
@@ -102,6 +104,7 @@ function recordMedia(ctx: () => MockAudioContext, options: { fail?: boolean } = 
         params: MEDIUM_PARAMS,
         create: async (_context, { params = {} }) => {
           if (options.fail) throw new Error('the medium would not load')
+          options.made?.()
           const node = ctx().createGain()
           const values: Record<string, number> = { ...params }
           const dispose = vi.fn()
@@ -127,7 +130,7 @@ function recordMedia(ctx: () => MockAudioContext, options: { fail?: boolean } = 
   return { media, register }
 }
 
-async function build(document?: ScoreDocument, options: { fail?: boolean } = {}) {
+async function build(document?: ScoreDocument, options: { fail?: boolean; made?: () => void } = {}) {
   const { LiveEngine } = await import('./live-engine')
   const ctx = createMockContext({ sampleRate: 48000 })
   const { media, register } = recordMedia(() => ctx, options)
@@ -185,6 +188,37 @@ describe('LiveEngine vibe', () => {
     expect(media[0].values).toEqual(vibeMedium(saved))
     expect(live.vibeStage.medium).not.toBeNull()
     expect(asNode(live.vibeStage.input).isConnectedTo(media[0].node)).toBe(true)
+    await live.close()
+  })
+
+  it('brings a piece up to this build when it took the field while the vibe was being made', async () => {
+    const written = new ScoreDocument(createArrangementScore())
+    written.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'gone-1', deviceId: 'a-device-that-left', params: { amount: 1 }, bypass: false },
+    })
+    const old = parseScore(written.serialize())
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const document = documentWith(TAPE)
+    // The page is up and has no engine to ask yet: a session opened now is loaded as it is.
+    const { live } = await build(document, { made: () => queueMicrotask(() => document.load(old)) })
+    expect(live.unplayable).toBeNull()
+    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
+    expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 1)
+    // As it came it could not be made, which was said, before it was brought up.
+    expect(errors).toHaveBeenCalled()
+    await live.close()
+  })
+
+  it('sets aside a piece it cannot play that took the field while the vibe was being made', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const document = documentWith(TAPE)
+    const foreign = createScore({ id: 'elsewhere', name: 'Elsewhere' })
+    const { live } = await build(document, { made: () => queueMicrotask(() => document.load(foreign)) })
+    // What the page backs up and says of when it takes the engine.
+    expect(live.unplayable).toContain('"elsewhere"')
+    expect(live.document.score.groups.map((group) => group.id)).toEqual(['clips'])
     await live.close()
   })
 

@@ -850,20 +850,28 @@ export function useSavedSessions({
         setNewer(null)
         // The file has a save the account could not be given then, and nothing has changed since: it goes now.
         if (!link.behind || link.edited) return null
-        try {
-          // The session this save is of: another may take the field while its sounds are read.
-          const field = fieldRef.current
-          const saved = await asking('saving', async () => {
-            const serialized = arrangement.serialize()
-            // On a launch the folder is not open: a sound that cannot be read keeps what its file has.
-            const carried = await carriedForFile(serialized, link.file)
-            return push(server, serialized, theirs.name, { id: link.id ?? undefined, revision: link.revision, carried, field })
-          })
+        // A save that is out gives the account what it is owed, or leaves it owed for the next look.
+        if (savingRef.current) return null
+        // The session this save is of: another may take the field while its sounds are read.
+        const field = fieldRef.current
+        // A save asked for while this one is out (an agent's) waits for it as for a save, and starts
+        // from what it leaves: or the account would take one of the two for a save from somewhere else.
+        const saving = asking('saving', async () => {
+          const serialized = arrangement.serialize()
+          // On a launch the folder is not open: a sound that cannot be read keeps what its file has.
+          const carried = await carriedForFile(serialized, link.file)
+          const saved = await push(server, serialized, theirs.name, { id: link.id ?? undefined, revision: link.revision, carried, field })
           const now = linkRef.current
           if (now?.id === saved.id) relink({ ...now, revision: saved.revision, behind: false })
+        })
+        savingRef.current = saving
+        try {
+          await saving
           return 'pushed'
         } catch (error) {
           return error instanceof SessionConflict ? 'newer' : null
+        } finally {
+          if (savingRef.current === saving) savingRef.current = null
         }
       }
       const mine = link.edited || link.behind

@@ -3,7 +3,7 @@
 // controls of the bottom bar. A sound's strip is part of the arrangement, so
 // it is read from, and written to, the document the real engine follows.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   LOCAL_AUTHOR,
@@ -16,13 +16,13 @@ import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LIVE_CONTROLS, liveControlsOf } from '@/audio/live-controls'
-import type { LiveEngine } from '@/audio/live-engine'
+import { HELD_NOTICE, type LiveEngine } from '@/audio/live-engine'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
 
 import type { AgentHost } from '../host'
 import { runTool } from '../run'
 import { createTestHost } from '../testing'
-import { createAudioTestHost, standIn } from '../testing-engine'
+import { createAudioTestHost, registerStandIn, standIn } from '../testing-engine'
 import { AUDIO_OFF } from './shared'
 
 // A tool's result is plain JSON; a test reads into it where it asserts.
@@ -335,6 +335,362 @@ describe('set_sound_mix', () => {
     expect((await ok(host, 'get_mix')).sounds).toEqual([{ ...untouched(RAIN, 0), level: 0.5, pan: 0.5 }])
     expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.1 })).toMatchObject({ level: 0.1 })
   })
+
+  it('leaves the drag it was refused for one undo step', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5 })
+    const fader = { kind: 'strip', owner: 'brush-7', param: 'level' } as const
+    const steps = host.arrangement.undoSteps.length
+    // The person takes the fader and moves it, and goes on moving it after the call was refused.
+    engine.arbiter.touch(fader, LOCAL_AUTHOR)
+    const move = (value: number) =>
+      engine.arbiter.apply({ type: 'strip.set', owner: 'brush-7', param: 'level', value }, { gesture: 'drag' })
+    expect(move(0.6).outcome).toBe('applied')
+    expect(await refused(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.1 })).toBe(HELD)
+    expect(move(0.7).outcome).toBe('applied')
+    engine.arbiter.release(fader, LOCAL_AUTHOR)
+    engine.arbiter.endGesture()
+
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+    host.arrangement.undo()
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds[0].level).toBe(0.5)
+  })
+})
+
+describe('merge_channels and split_channel', () => {
+  /** The rain and the sea, a stroke of each and a second of the sea. */
+  async function painted() {
+    const made = await audioHost()
+    await ok(made.host, 'add_strokes', {
+      strokes: [
+        { soundId: RAIN.id, startSec: 0 },
+        { soundId: SEA.id, startSec: 2 },
+        { soundId: SEA.id, startSec: 6 },
+      ],
+    })
+    return made
+  }
+
+  const echo = (host: AgentHost, soundId: number) =>
+    ok(host, 'add_effect', { channel: 'sound', soundId, deviceId: 'tape-echo' })
+
+  /** Where each sound's track and each merged channel's bus plays into. */
+  const feeds = (engine: LiveEngine) =>
+    Object.fromEntries(
+      [...engine.document.score.tracks, ...engine.document.score.groups]
+        .filter((owner) => owner.id.startsWith('brush-') || owner.id.startsWith('channel-'))
+        .map((owner) => [owner.id, owner.destination.kind === 'group' ? owner.destination.id : 'master']),
+    )
+
+  /** The sounds of the clips on each sound's track, in order of sound. */
+  const clipsOn = (engine: LiveEngine) =>
+    Object.fromEntries(
+      engine.document.score.tracks
+        .filter((track) => track.kind === 'audio' && track.id.startsWith('brush-'))
+        .map((track) => [track.id, track.clips.map((clip) => clip.sourceId).sort()]),
+    )
+
+  it('leave a fader the person has in hand: the merge or the split would set it afresh under their finger', async () => {
+    const { host, engine } = await painted()
+    const level = (owner: string) => ({ kind: 'strip', owner, param: 'level' }) as const
+    // The person holds the sea's fader.
+    engine.arbiter.touch(level('brush-8'))
+    const before = engine.document.score
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toBe(HELD_NOTICE)
+    expect(engine.document.score).toBe(before)
+    engine.arbiter.clearHold(level('brush-8'))
+    await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })
+
+    // Now the fader of the merged channel, which a split of its last other sound takes away.
+    engine.arbiter.touch(level('channel-8'))
+    const merged = engine.document.score
+    expect(await refused(host, 'split_channel', { soundId: RAIN.id })).toBe(HELD_NOTICE)
+    expect(engine.document.score).toBe(merged)
+    engine.arbiter.clearHold(level('channel-8'))
+    expect((await ok(host, 'split_channel', { soundId: RAIN.id })).split).toHaveLength(1)
+  })
+
+  it('need the audio engine', async () => {
+    const host = createTestHost({ library: [RAIN, SEA] })
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toBe(AUDIO_OFF)
+    expect(await refused(host, 'split_channel', { soundId: RAIN.id })).toBe(AUDIO_OFF)
+  })
+
+  it('merges one sound’s channel into another’s: its strokes play through the strip that stays', async () => {
+    const { host, engine } = await painted()
+    await ok(host, 'set_sound_mix', { soundId: SEA.id, level: 0.5, pan: 0.25 })
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 1.5, solo: true })
+
+    const sea = { ...untouched(SEA, 2), level: 0.5, pan: 0.25, carries: [{ soundId: RAIN.id, name: 'Rain' }] }
+    expect(await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toEqual({
+      merged: { soundId: RAIN.id, name: 'Rain' },
+      keptEffectsOf: 'Sea',
+      into: sea,
+    })
+    // The rain's row reads the strip it plays through, and says whose it is.
+    expect((await ok(host, 'get_mix')).sounds).toEqual([
+      { ...untouched(RAIN, 1), level: 0.5, pan: 0.25, playsThrough: { soundId: SEA.id, name: 'Sea' } },
+      sea,
+    ])
+    // Every stroke stays on its own sound's track; the two tracks feed one bus, which is the channel's strip.
+    expect(clipsOn(engine)).toEqual({ 'brush-7': ['7'], 'brush-8': ['8', '8'] })
+    expect(feeds(engine)).toEqual({ 'brush-7': 'channel-8', 'brush-8': 'channel-8', 'channel-8': 'clips' })
+    const bus = engine.channelBus(SEA.id)!.strip
+    expect(engine.channelStrip(RAIN.id)!.strip).toBe(bus)
+    expect(engine.channelStrip(SEA.id)!.strip).toBe(bus)
+    expect([bus.level, bus.pan]).toEqual([0.5, 0.25])
+    // Both tracks are left with nothing set: the solo that would have silenced the rest is off.
+    for (const sound of [RAIN, SEA]) {
+      const own = engine.brushTrack(sound.id)!.track.strip
+      expect([own.level, own.pan, own.mute, own.solo]).toEqual([1, 0, false, false])
+    }
+
+    // A stroke painted with the rain afterwards goes the same way.
+    await ok(host, 'add_strokes', { strokes: [{ soundId: RAIN.id, startSec: 9 }] })
+    expect(clipsOn(engine)['brush-7']).toEqual(['7', '7'])
+    expect(feeds(engine)['brush-7']).toBe('channel-8')
+
+    // Setting the merged sound's strip sets the channel's, for every sound in it.
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.75, mute: true })).toEqual({
+      ...untouched(RAIN, 2),
+      level: 0.75,
+      pan: 0.25,
+      mute: true,
+      playsThrough: { soundId: SEA.id, name: 'Sea' },
+    })
+    expect([bus.level, bus.mute]).toEqual([0.75, true])
+    expect(engine.brushTrack(RAIN.id)!.track.strip.level).toBe(1)
+    expect(engine.brushTrack(SEA.id)!.track.strip.mute).toBe(false)
+  })
+
+  it('is one undo step, and one redo', async () => {
+    const { host, engine } = await painted()
+    await echo(host, RAIN.id)
+    const before = (await ok(host, 'get_mix')).sounds
+    const apart = clipsOn(engine)
+    await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })
+    const merged = (await ok(host, 'get_mix')).sounds
+    const together = clipsOn(engine)
+    expect(merged).not.toEqual(before)
+
+    expect(await ok(host, 'undo')).toMatchObject({ undone: 1 })
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds).toEqual(before)
+    expect(clipsOn(engine)).toEqual(apart)
+    expect(await ok(host, 'redo')).toMatchObject({ redone: 1 })
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds).toEqual(merged)
+    expect(clipsOn(engine)).toEqual(together)
+  })
+
+  it('keeps the one chain there is, whichever channel it was on', async () => {
+    // On the channel that goes: the chain moves to the one that stays.
+    const first = await painted()
+    await echo(first.host, RAIN.id)
+    expect(await ok(first.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toMatchObject({
+      keptEffectsOf: 'Rain',
+      into: { soundId: SEA.id, effects: ['tape-echo'] },
+    })
+    expect(first.engine.effectIds('sound', SEA.id)).toEqual(['tape-echo'])
+    expect(first.engine.brushTrack(RAIN.id)!.track.strip.inserts).toHaveLength(1)
+
+    // On the channel that stays: it stays.
+    const second = await painted()
+    await echo(second.host, SEA.id)
+    expect(await ok(second.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toMatchObject({
+      keptEffectsOf: 'Sea',
+      into: { soundId: SEA.id, effects: ['tape-echo'] },
+    })
+    // keep is only an answer to a question: with one chain it changes nothing.
+    const third = await painted()
+    await echo(third.host, RAIN.id)
+    expect(
+      await ok(third.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id, keep: 'into' }),
+    ).toMatchObject({ keptEffectsOf: 'Rain', into: { effects: ['tape-echo'] } })
+  })
+
+  it('with effects on both is refused until keep says which chain, and then keeps that one', async () => {
+    const setUp = async () => {
+      const made = await painted()
+      await echo(made.host, RAIN.id)
+      await ok(made.host, 'set_strip_tools', { channel: 'sound', soundId: SEA.id, eq: true })
+      await echo(made.host, SEA.id)
+      return made
+    }
+    const asked = await setUp()
+    const before = (await ok(asked.host, 'get_mix')).sounds
+    expect(await refused(asked.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toBe(
+      'Both channels have effects: "Sea" (ambient-eq, tape-echo) and "Rain" (tape-echo). Say which chain to keep: keep "into" for those of "Sea", "from" for those of "Rain".',
+    )
+    expect((await ok(asked.host, 'get_mix')).sounds).toEqual(before)
+
+    expect(
+      await ok(asked.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id, keep: 'into' }),
+    ).toMatchObject({ keptEffectsOf: 'Sea', into: { effects: ['ambient-eq', 'tape-echo'], tools: { eq: 'on' } } })
+
+    const other = await setUp()
+    expect(
+      await ok(other.host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id, keep: 'from' }),
+    ).toMatchObject({ keptEffectsOf: 'Rain', into: { effects: ['tape-echo'], tools: { eq: 'none' } } })
+    // The chain that was not kept comes back with the undo.
+    await ok(other.host, 'undo')
+    await other.engine.whenRendered()
+    expect((await ok(other.host, 'get_mix')).sounds).toEqual(before)
+  })
+
+  it('refuses a sound with no channel, one that is not there, and two that are one channel already', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'add_strokes', { strokes: [{ soundId: RAIN.id, startSec: 0 }] })
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toBe(
+      '"Sea" has no channel yet: a sound has one once it has a stroke or an effect.',
+    )
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: RAIN.id })).toBe(
+      '"Rain" and "Rain" play through one channel already.',
+    )
+    expect(await refused(host, 'merge_channels', { soundId: 999, intoSoundId: RAIN.id })).toMatch(/999/)
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id, keep: 'both' })).toMatch(/keep/)
+
+    await ok(host, 'add_strokes', { strokes: [{ soundId: SEA.id, startSec: 2 }] })
+    await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })
+    expect(await refused(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })).toBe(
+      '"Rain" and "Sea" play through one channel already.',
+    )
+    expect(await refused(host, 'merge_channels', { soundId: SEA.id, intoSoundId: RAIN.id })).toBe(
+      '"Sea" and "Rain" play through one channel already.',
+    )
+  })
+
+  it('splits a merged sound off again, onto a strip of its own at the channel’s level, without its effects', async () => {
+    const { host, engine } = await painted()
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 1.5 })
+    await ok(host, 'set_sound_mix', { soundId: SEA.id, level: 0.5, pan: -0.5 })
+    await echo(host, SEA.id)
+    expect(await refused(host, 'split_channel', { soundId: RAIN.id })).toBe('"Rain" is not merged with any other sound.')
+    const apart = clipsOn(engine)
+    const routed = feeds(engine)
+    await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })
+    expect(clipsOn(engine)).toEqual(apart)
+
+    // The rain was heard at the channel's level and pan, and still is; the effects stay with the sea.
+    expect(await ok(host, 'split_channel', { soundId: RAIN.id })).toEqual({
+      split: [{ ...untouched(RAIN, 1), level: 0.5, pan: -0.5 }],
+    })
+    expect((await ok(host, 'get_mix')).sounds).toEqual([
+      { ...untouched(RAIN, 1), level: 0.5, pan: -0.5 },
+      { ...untouched(SEA, 2), level: 0.5, pan: -0.5, effects: ['tape-echo'] },
+    ])
+    // The sea is a channel of one sound again: the bus is gone, and its effects are on its own track.
+    expect(clipsOn(engine)).toEqual(apart)
+    expect(feeds(engine)).toEqual(routed)
+    expect(engine.channelBus(SEA.id)).toBeNull()
+    expect(engine.brushTrack(SEA.id)!.track.strip.inserts.map((device) => device.id)).toEqual(['utility', 'tape-echo'])
+    expect(await refused(host, 'split_channel', { soundId: SEA.id })).toBe('"Sea" is not merged with any other sound.')
+
+    // One step back is the merge again; named by the channel's own sound, every sound in it is split off.
+    expect(await ok(host, 'undo')).toMatchObject({ undone: 1 })
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds[1]).toMatchObject({ carries: [{ soundId: RAIN.id, name: 'Rain' }] })
+    expect(await ok(host, 'split_channel', { soundId: SEA.id })).toMatchObject({ split: [{ soundId: RAIN.id }] })
+    expect(feeds(engine)).toEqual(routed)
+  })
+
+  describe('with a hosted plug-in on a channel, whose state is read in first', () => {
+    /** The rain and the sea with a plug-in on the rain, and the reading of what plug-ins hold kept open until the test lets it go. */
+    async function withPlugin() {
+      const made = await painted()
+      registerStandIn(made.engine, made.context, {
+        id: 'native:test-verb',
+        name: 'Test Verb',
+        kind: 'native',
+        category: 'plugin',
+        description: 'A plug-in the host found.',
+        version: 1,
+        params: { mix: { id: 0, min: 0, max: 1, default: 0.5 } },
+      })
+      await ok(made.host, 'add_effect', { channel: 'sound', soundId: RAIN.id, deviceId: 'native:test-verb' })
+      let read = () => {}
+      const reading = new Promise<void>((resolve) => {
+        read = resolve
+      })
+      const asked = vi.spyOn(made.engine, 'capturePluginState').mockImplementation(async () => {
+        await reading
+        return 0
+      })
+      /** Resolves once a call has come to the reading. */
+      const waiting = () => vi.waitFor(() => expect(asked).toHaveBeenCalled())
+      return { ...made, read, waiting }
+    }
+
+    it('merges nothing into a piece that took the field while the plug-ins were read', async () => {
+      const { host, engine, read, waiting } = await withPlugin()
+      // The same two sounds, apart, as a session saved earlier has them.
+      const saved = engine.document.score
+      const merging = runTool(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id }, 'script')
+      await waiting()
+      host.arrangement.replace(saved)
+      await engine.whenRendered()
+      const apart = feeds(engine)
+      read()
+      expect(await merging).toEqual({
+        ok: false,
+        error: 'Another piece took the field while this was read, so nothing was merged.',
+      })
+      expect(feeds(engine)).toEqual(apart)
+      expect(host.arrangement.snapshot.canUndo).toBe(false)
+    })
+
+    it('leaves a fader the person took in hand while the plug-ins were read', async () => {
+      const { host, engine, read, waiting } = await withPlugin()
+      const merging = runTool(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id }, 'script')
+      await waiting()
+      engine.arbiter.touch({ kind: 'strip', owner: 'brush-8', param: 'level' })
+      const before = engine.document.score
+      read()
+      expect(await merging).toEqual({ ok: false, error: HELD_NOTICE })
+      expect(engine.document.score).toBe(before)
+    })
+
+    it('says so when the person merged the two while the plug-ins were read', async () => {
+      const { host, read, waiting } = await withPlugin()
+      const merging = runTool(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id }, 'script')
+      await waiting()
+      host.arrangement.mergeChannel(RAIN.id, SEA.id)
+      read()
+      expect(await merging).toEqual({ ok: false, error: '"Rain" and "Sea" play through one channel already.' })
+    })
+
+    it('splits nothing in a piece that took the field while the plug-ins were read', async () => {
+      const { host, engine, read, waiting } = await withPlugin()
+      host.arrangement.mergeChannel(RAIN.id, SEA.id)
+      await engine.whenRendered()
+      const saved = engine.document.score
+      const splitting = runTool(host, 'split_channel', { soundId: RAIN.id }, 'script')
+      await waiting()
+      host.arrangement.replace(saved)
+      await engine.whenRendered()
+      const together = feeds(engine)
+      read()
+      expect(await splitting).toEqual({
+        ok: false,
+        error: 'Another piece took the field while this was read, so nothing was split.',
+      })
+      expect(feeds(engine)).toEqual(together)
+    })
+
+    it('leaves a fader the person took in hand while the plug-ins were read, on a split too', async () => {
+      const { host, engine, read, waiting } = await withPlugin()
+      host.arrangement.mergeChannel(RAIN.id, SEA.id)
+      await engine.whenRendered()
+      const splitting = runTool(host, 'split_channel', { soundId: RAIN.id }, 'script')
+      await waiting()
+      engine.arbiter.touch({ kind: 'strip', owner: 'channel-8', param: 'level' })
+      const before = engine.document.score
+      read()
+      expect(await splitting).toEqual({ ok: false, error: HELD_NOTICE })
+      expect(engine.document.score).toBe(before)
+    })
+  })
 })
 
 describe('set_channel_mix', () => {
@@ -503,7 +859,7 @@ describe('set_strip_tools', () => {
       {
         id: 'ambient-limiter-1',
         deviceId: 'ambient-limiter',
-        params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 },
+        params: { ceiling: -0.3, gain: 0, release: 1.5, ride: 1, autoGain: 12 },
         bypass: true,
       },
     ])
@@ -584,6 +940,27 @@ describe('set_strip_tools', () => {
     })
     // It listened only for as long as it took to read.
     expect(watching).toBe(0)
+    // The limiter says what its Auto gain adds too: read while that is on, and left out when it is at 0.
+    const limiter = tools.limit.at(-1)!.device
+    Object.assign(limiter, {
+      meters: {
+        reduction: { id: 0, name: 'Gain reduction', unit: 'dB' },
+        lift: { id: 2, name: 'Auto gain', unit: 'dB' },
+      },
+      meter: (name: string) => (name === 'lift' ? 5.26 : -3.24),
+    })
+    expect(limiter.getParam('autoGain')).toBe(12)
+    expect((await ok(host, 'get_mix')).master).toEqual({
+      tools: { eq: 'none', comp: 'on', limit: 'on' },
+      reductionDb: { limit: -3.2 },
+      autoGainDb: 5.3,
+    })
+    await ok(host, 'update_effect', { channel: 'master', index: 1, params: { autoGain: 0 } })
+    expect((await ok(host, 'get_mix')).master).toEqual({
+      tools: { eq: 'none', comp: 'on', limit: 'on' },
+      reductionDb: { limit: -3.2 },
+    })
+    expect(watching).toBe(0)
     // A bypassed tool takes nothing off, and is not asked.
     await ok(host, 'set_strip_tools', { channel: 'master', limit: false })
     expect((await ok(host, 'get_mix')).master).toEqual({ tools: { eq: 'none', comp: 'on', limit: 'off' } })
@@ -614,6 +991,38 @@ describe('set_strip_tools', () => {
     engine.arbiter.touch({ kind: 'device', device: scored.id, param: 'threshold' }, LOCAL_AUTHOR)
     expect(await refused(host, 'set_strip_tools', { channel: 'master', comp: false })).toBe(HELD)
     expect((await ok(host, 'get_mix')).master.tools.comp).toBe('on')
+  })
+
+  it('says that a tool could not be loaded, where it answered that the tool was on', async () => {
+    const { host, engine } = await audioHost()
+    const descriptor = engine.engine.devices.describe('ambient-comp')
+    engine.engine.devices.register(
+      { ...descriptor, create: () => Promise.reject(new Error('the module did not load')) },
+      { replace: true },
+    )
+    expect(await refused(host, 'set_strip_tools', { channel: 'master', comp: true })).toBe(
+      'Ambient Compressor could not be loaded here, so it makes no sound. Undo takes it out of the piece.',
+    )
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_mix')).master.tools.comp).toBe('none')
+  })
+
+  it('leaves the turn it was refused for one undo step', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_strip_tools', { channel: 'master', comp: true })
+    const [scored] = engine.arbiter.score.master.inserts
+    const knob = { kind: 'device', device: scored.id, param: 'threshold' } as const
+    const steps = host.arrangement.undoSteps.length
+    // The person takes the knob and turns it, and goes on turning it after the call was refused.
+    engine.arbiter.touch(knob, LOCAL_AUTHOR)
+    const turn = (value: number) =>
+      engine.arbiter.apply({ type: 'device.setParam', device: scored.id, param: 'threshold', value }, { gesture: 'turn' })
+    expect(turn(-20).outcome).toBe('applied')
+    expect(await refused(host, 'set_strip_tools', { channel: 'master', comp: false })).toBe(HELD)
+    expect(turn(-22).outcome).toBe('applied')
+    engine.arbiter.release(knob, LOCAL_AUTHOR)
+    engine.arbiter.endGesture()
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
   })
 })
 

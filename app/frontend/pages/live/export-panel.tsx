@@ -170,6 +170,8 @@ export function resultLine(result: ExportResult): string {
     formatDuration(result.durationSec),
     formatLufs(result.integratedLufs),
     `peak ${formatDb(levelDb(result.truePeak))}`,
+    // What the Master limiter's Auto gain turned the whole file up by.
+    ...(typeof result.autoGainDb === 'number' ? [`auto gain ${formatDb(result.autoGainDb)}`] : []),
     `took ${formatTook(result.tookMs)}`,
   ].join(' · ')
 }
@@ -317,6 +319,15 @@ export default function ExportPanel({
   // The same for the fade's seconds.
   const [fadeDraft, setFadeDraft] = useState<string | null>(null)
   const [fadeInDraft, setFadeInDraft] = useState<string | null>(null)
+  // A field that goes with the panel, or is held by an export, is not left and hears no blur: what was
+  // typed in it and never taken would stand in it the next time, over a file that is set as it was.
+  const fieldsGone = !open || exporting
+  useEffect(() => {
+    if (!fieldsGone) return
+    setDraft(null)
+    setFadeDraft(null)
+    setFadeInDraft(null)
+  }, [fieldsGone])
   // A loop starts where its end leaves off: the choice is kept for the other shapes.
   const fadesIn = fadeInFor(settings) !== 'off'
   const fadeInNote = fadeInLine(settings)
@@ -383,8 +394,8 @@ export default function ExportPanel({
               value === 'wav'
                 ? 'The render as it is: every sample, at the rate the engine runs. The file to keep, to master from and to upload.'
                 : value === 'mp3'
-                  ? 'A small file to pass on, about a tenth of the WAV, at the highest quality an MP3 has. It cannot start and stop on the sample, so a loop that must close exactly is a WAV.'
-                  : 'The WAV and the MP3 from one render, so they are the same sound, saved side by side under one name.',
+                  ? 'A small file to pass on, about a tenth of the WAV, at the highest quality an MP3 has. It cannot start and stop on the sample, so a loop that must close exactly is a WAV. Where the limiter’s Auto gain sets the level, peaks are held at -1 dB: encoding lifts them.'
+                  : 'The WAV and the MP3 from one render, so they are the same sound, saved side by side under one name. Where the limiter’s Auto gain sets the level, both are held at -1 dB for the MP3’s sake.',
             )}
           >
             {label}

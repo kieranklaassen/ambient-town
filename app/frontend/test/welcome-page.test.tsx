@@ -34,13 +34,46 @@ vi.mock('@inertiajs/react', async () => {
   }
 })
 
-import { FIGURES, INVITE, MARKS, SECTIONS, THEMES } from '@/pages/welcome/copy'
+// The page's sound is the browser's, which is not here: what the page asks of it is kept,
+// and each test says when a sound has arrived or ended.
+const sound = vi.hoisted(() => ({
+  asked: [] as { kind: 'round' | 'once'; url: string; seconds?: number; overlap?: number; arrive: () => void; fail: () => void; end: () => void }[],
+  hushed: 0,
+}))
+
+vi.mock('@/pages/welcome/sound', () => {
+  const ask = (kind: 'round' | 'once', url: string, onEnd: () => void, seconds?: number, overlap?: number) =>
+    new Promise((arrived, failed) => {
+      sound.asked.push({
+        kind,
+        url,
+        seconds,
+        overlap,
+        arrive: () => arrived({ at: () => 0, stop: () => {} }),
+        fail: () => failed(new Error('no sound')),
+        end: onEnd,
+      })
+    })
+  return {
+    hush: () => {
+      sound.hushed += 1
+    },
+    playRound: (url: string, seconds: number, overlap: number, onEnd: () => void) => ask('round', url, onEnd, seconds, overlap),
+    playOnce: (url: string, onEnd: () => void) => ask('once', url, onEnd),
+  }
+})
+
+import { FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, PLAYER, SECTIONS, THEMES } from '@/pages/welcome/copy'
+import { DRY, HEARD } from '@/pages/welcome/effects'
 import { waveform } from '@/pages/welcome/loop'
+import { LOOP, PIECES, pieceLine, shot } from '@/pages/welcome/pieces'
 import Welcome from '@/pages/welcome/show'
 
 beforeEach(() => {
   inertia.page = { props: { errors: {} }, flash: {} }
   inertia.posted = []
+  sound.asked = []
+  sound.hushed = 0
 })
 
 afterEach(() => {
@@ -64,6 +97,34 @@ describe('the landing page', () => {
     }
     for (const { figure, of } of FIGURES) {
       expect(screen.getByText(of, { selector: 'dt' }).nextElementSibling?.textContent).toBe(figure)
+    }
+  })
+
+  it('says each part in a few lines first, and keeps every feature folded under them', () => {
+    render(<Welcome inside={false} />)
+
+    for (const section of SECTIONS) {
+      const tiles = [...document.getElementById(section.id)!.querySelectorAll('.tile')]
+      expect(tiles.map((tile) => tile.querySelector('h3')!.firstChild!.textContent), section.id).toEqual(section.highlights.map((highlight) => highlight.name))
+      expect(tiles.every((tile) => tile.querySelector('svg') && tile.querySelector('p')!.textContent), section.id).toBe(true)
+      const folded = document.getElementById(section.id)!.querySelector('details')!
+      expect(folded.open, section.id).toBe(false)
+      expect(folded.querySelectorAll('dt').length, section.id).toBe(section.groups.reduce((sum, group) => sum + group.features.length, 0))
+    }
+  })
+
+  it('is signed by who made it, at the head and at the foot, with where he works linked and counted', () => {
+    render(<Welcome inside={false} />)
+
+    expect(screen.getByText(HERO.said)).toBeTruthy()
+    const links = screen.getAllByRole('link', { name: MAKER.company }) as HTMLAnchorElement[]
+    expect(links).toHaveLength(2)
+    for (const link of links) {
+      const address = new URL(link.href)
+      expect(address.origin).toBe('https://every.to')
+      expect(address.searchParams.get('utm_source')).toBe('ambient.town')
+      expect(link.rel).toContain('noopener')
+      expect(link.parentElement?.textContent).toContain(MAKER.name)
     }
   })
 
@@ -138,6 +199,123 @@ describe('asking for an invite', () => {
   })
 })
 
+describe('the piece on the field', () => {
+  const photo = () => document.querySelector('.player img') as HTMLImageElement
+  const play = () => screen.getByRole('button', { name: new RegExp(`^(${PLAYER.play}|${PLAYER.stop}|${PLAYER.loading})$`) })
+
+  it('is the one the server drew, whatever whole number it sends', () => {
+    render(<Welcome inside={false} piece={1} />)
+    expect(photo().getAttribute('src')).toBe(shot(PIECES[1], 'graphite').src)
+    expect(screen.getByText(pieceLine(PIECES[1]))).toBeTruthy()
+
+    cleanup()
+    render(<Welcome inside={false} piece={PIECES.length + 1} />)
+    expect(photo().getAttribute('src')).toBe(shot(PIECES[1], 'graphite').src)
+
+    cleanup()
+    render(<Welcome inside={false} />)
+    expect(photo().getAttribute('src')).toBe(shot(PIECES[0], 'graphite').src)
+  })
+
+  it('asks for no sound until Play is pressed, then plays that piece round, and Stop ends it', async () => {
+    render(<Welcome inside={false} piece={1} />)
+    expect(sound.asked).toEqual([])
+    expect(play().textContent).toBe(PLAYER.play)
+    expect(play().getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(play())
+
+    expect(sound.asked.map(({ kind, url, seconds, overlap }) => ({ kind, url, seconds, overlap }))).toEqual([
+      { kind: 'round', url: PIECES[1].sound, seconds: LOOP.seconds, overlap: LOOP.overlap },
+    ])
+    expect(play().textContent).toBe(PLAYER.loading)
+    await act(async () => sound.asked[0].arrive())
+    expect(play().textContent).toBe(PLAYER.stop)
+    expect(play().getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('.player')!.getAttribute('data-state')).toBe('playing')
+
+    const before = sound.hushed
+    fireEvent.click(play())
+    expect(sound.hushed).toBe(before + 1)
+    expect(play().textContent).toBe(PLAYER.play)
+  })
+
+  it('puts another piece on the field with Another, and plays it if one was playing', async () => {
+    render(<Welcome inside={false} piece={0} />)
+    const another = screen.getByRole('button', { name: PLAYER.another })
+
+    fireEvent.click(another)
+    const second = PIECES.find((piece) => shot(piece, 'graphite').src === photo().getAttribute('src'))!
+    expect(second).not.toBe(PIECES[0])
+    expect(screen.getByText(pieceLine(second))).toBeTruthy()
+    expect(sound.asked).toEqual([])
+
+    fireEvent.click(play())
+    await act(async () => sound.asked[0].arrive())
+    fireEvent.click(another)
+    const third = PIECES.find((piece) => shot(piece, 'graphite').src === photo().getAttribute('src'))!
+    expect(third).not.toBe(second)
+    expect(sound.asked[1].url).toBe(third.sound)
+    // The piece that was playing is ended by the next one starting, and the player goes on waiting for that one.
+    await act(async () => sound.asked[0].end())
+    expect(play().textContent).toBe(PLAYER.loading)
+    await act(async () => sound.asked[1].arrive())
+    expect(play().textContent).toBe(PLAYER.stop)
+  })
+
+  it('shows itself stopped when something else on the page takes the sound', async () => {
+    render(<Welcome inside={false} />)
+    fireEvent.click(play())
+    await act(async () => sound.asked[0].arrive())
+
+    await act(async () => sound.asked[0].end())
+
+    expect(play().textContent).toBe(PLAYER.play)
+  })
+
+  it('says so when the sound cannot be loaded', async () => {
+    render(<Welcome inside={false} />)
+    fireEvent.click(play())
+    expect(screen.queryByText(PLAYER.failed)).toBeNull()
+
+    await act(async () => sound.asked[0].fail())
+
+    expect(screen.getByText(PLAYER.failed)).toBeTruthy()
+    expect(play().textContent).toBe(PLAYER.play)
+  })
+})
+
+describe('the effects to hear', () => {
+  const plateOf = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) })
+
+  it('plays the phrase through an effect once when its plate is pressed, and lets go of it when it ends', async () => {
+    render(<Welcome inside={false} />)
+    const effect = HEARD[0]
+
+    fireEvent.click(plateOf(effect.name))
+
+    expect(sound.asked.map(({ kind, url }) => ({ kind, url }))).toEqual([{ kind: 'once', url: effect.sound }])
+    expect(plateOf(effect.name).getAttribute('aria-pressed')).toBe('true')
+    await act(async () => sound.asked[0].arrive())
+    await act(async () => sound.asked[0].end())
+    expect(plateOf(effect.name).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('plays it dry, and a second press on a plate that sounds stops it', () => {
+    render(<Welcome inside={false} />)
+
+    fireEvent.click(plateOf(HEAR.dry))
+    expect(sound.asked[0].url).toBe(DRY.sound)
+    expect(plateOf(HEAR.dry).getAttribute('aria-pressed')).toBe('true')
+
+    const before = sound.hushed
+    fireEvent.click(plateOf(HEAR.dry))
+    expect(sound.hushed).toBe(before + 1)
+    expect(plateOf(HEAR.dry).getAttribute('aria-pressed')).toBe('false')
+    expect(sound.asked).toHaveLength(1)
+  })
+})
+
 describe('the themes', () => {
   it('shows the instrument in the theme that is picked, and puts the page in it', () => {
     render(<Welcome inside={false} />)
@@ -146,22 +324,28 @@ describe('the themes', () => {
     expect(picker.getAllByRole('button').map((button) => button.textContent)).toEqual(THEMES.map((theme) => theme.label))
     expect(picker.getByRole('button', { name: 'Graphite' }).getAttribute('aria-pressed')).toBe('true')
     expect(document.documentElement.dataset.lmTheme).toBe('graphite')
-    const before = (document.querySelector('figure img') as HTMLImageElement).getAttribute('src')
+    // A plate keeps its own colours whatever the theme: those pictures are the ones that stay.
+    const sources = () => [...document.querySelectorAll('img:not(.hear-face img)')].map((picture) => picture.getAttribute('src'))
+    const before = sources()
 
     fireEvent.click(picker.getByRole('button', { name: 'Paper' }))
 
     expect(picker.getByRole('button', { name: 'Paper' }).getAttribute('aria-pressed')).toBe('true')
     expect(picker.getByRole('button', { name: 'Graphite' }).getAttribute('aria-pressed')).toBe('false')
     expect(document.documentElement.dataset.lmTheme).toBe('paper')
-    const picture = document.querySelector('figure img') as HTMLImageElement
-    expect(picture.getAttribute('src')).not.toBe(before)
-    expect(picture.alt).toContain('Paper theme')
+    // Every other picture on the page is of the instrument, and every one of them is now the Paper one.
+    const after = sources()
+    expect(after.length).toBeGreaterThan(SECTIONS.flatMap((section) => section.pictures ?? []).length)
+    expect(after).toHaveLength(before.length)
+    expect(after.filter((source, at) => source === before[at])).toEqual([])
+    expect(after[0]).toBe(shot(PIECES[0], 'paper').src)
   })
 })
 
 describe('rendered on the server', () => {
   it('is the same markup each time, so a kept rendering fits every visit', () => {
-    expect(renderToString(<Welcome inside={false} />)).toBe(renderToString(<Welcome inside={false} />))
+    expect(renderToString(<Welcome inside={false} piece={1} />)).toBe(renderToString(<Welcome inside={false} piece={1} />))
+    expect(renderToString(<Welcome inside={false} piece={1} />)).not.toBe(renderToString(<Welcome inside={false} piece={0} />))
     expect(waveform(11, 0.05)).toBe(waveform(11, 0.05))
     expect(waveform(11, 0.05)).not.toBe(waveform(23, 0.05))
   })
@@ -169,18 +353,41 @@ describe('rendered on the server', () => {
   it('is taken over in the browser without a word of complaint', async () => {
     const complaints = vi.spyOn(console, 'error').mockImplementation(() => {})
     const container = document.createElement('div')
-    container.innerHTML = renderToString(<Welcome inside={false} />)
+    container.innerHTML = renderToString(<Welcome inside={false} piece={1} />)
     document.body.append(container)
 
     let root: ReturnType<typeof hydrateRoot> | undefined
     await act(async () => {
-      root = hydrateRoot(container, <Welcome inside={false} />, { onRecoverableError: (error) => console.error(error) })
+      root = hydrateRoot(container, <Welcome inside={false} piece={1} />, { onRecoverableError: (error) => console.error(error) })
     })
 
     expect(complaints.mock.calls).toEqual([])
     await act(async () => root?.unmount())
     container.remove()
     complaints.mockRestore()
+  })
+
+  it('keeps an address typed before the script arrived, and sends that', async () => {
+    const container = document.createElement('div')
+    container.innerHTML = renderToString(<Welcome inside={false} piece={1} />)
+    document.body.append(container)
+    // The form is in the page as the server sent it, and is typed in before anything is taken over.
+    const field = container.querySelector('input[name="email_address"]') as HTMLInputElement
+    field.value = 'someone@example.com'
+
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    await act(async () => {
+      root = hydrateRoot(container, <Welcome inside={false} piece={1} />)
+    })
+    // Whatever draws the page again leaves the address in the field.
+    fireEvent.click(within(container).getByRole('button', { name: 'Paper' }))
+    expect(field.value).toBe('someone@example.com')
+
+    fireEvent.submit(field.form!)
+    expect(inertia.posted).toEqual([{ url: '/invites', data: { email_address: 'someone@example.com' } }])
+
+    await act(async () => root?.unmount())
+    container.remove()
   })
 
   it('asks for the first picture at once and the rest only as they come near', () => {

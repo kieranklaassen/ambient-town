@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-251 things a person can do: 241 an agent can do too, through 156 tools, and 10 only a person can.
+255 things a person can do: 245 an agent can do too, through 158 tools, and 10 only a person can.
 
 <!-- summary:end -->
 
@@ -464,7 +464,7 @@ message.
 | --- | --- | --- | --- |
 | Play, pause, stop | Header transport; Space, Shift+Space; in focus mode, Play on the bar under the field | `set_transport` | Play starts inside whatever stroke the playhead is in. Space plays from where the playhead was last put, and Stop returns to it. |
 | Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; left and right arrows with no stroke selected | `seek` |  |
-| Jump back to the start of the piece | 0, on the top row or the number pad; Home; Stop pressed again while stopped | `seek` | positionSec 0. Playing, the piece carries on from the start; stopped, it stays stopped. |
+| Jump back to the start of the piece | Home (Fn+← on a Mac laptop); Stop pressed again while stopped; Playhead to the start in Find | `seek` | positionSec 0. Playing, the piece carries on from the start; stopped, it stays stopped. |
 | Push and pull the tape: play a little faster or slower, by hand | Header transport: hold Play and drag right or left | `set_tape_speed` | A hand lets go and the tape comes back up to speed; the agent holds a speed until it sets 1 again. Not while a take is recorded. |
 | Have the timeline follow the playhead, or stay put | The row over the field, Follow at its end; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | The row over the field, zoom at its end; + and -; W for the whole loop; Mod+wheel; wheel or trackpad; on a touch screen two fingers on the field, pinched or moved together, and one finger dragged across the open field | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
@@ -494,7 +494,7 @@ message.
 | Search the samples, and narrow them to one kind | Browser, Samples: search field (Mod+F, Escape clears); kind cells under it | `list_sounds` | The agent searches with query, source and kind. What the field holds and which kind cell is lit are the person's view. |
 | Show only the samples in the piece, the ones picked lately, or the starred | Browser, Samples: chips under the search (In this piece, All, Recent, Starred) | `list_sounds`, `get_picks` | Which chip is lit is the person's view. list_sounds gives each sound's strokes, so the ones in the piece are those with any. |
 | Star a sample, and take the star off | Sample row, the star at its end | `set_starred` | The key is sample:<id>, or sample:local:<file name> for a local file. |
-| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | Browser, Samples, with the list focused: Up, Down, Space | `set_brush`, `audition_sound`, `stop_audition` | The keys are the person's way through the list; the agent names the sound it means. |
+| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | Browser, Samples, with the list focused: Up, Down, Space or Shift+Return | `set_brush`, `audition_sound`, `stop_audition` | The keys are the person's way through the list; the agent names the sound it means. |
 | Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. Rails app only. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. |
@@ -515,10 +515,11 @@ message.
 | Delete a made sound | Made row, × | `delete_sound` |  |
 | Browse presets and chains | Browser, Presets and Chains | `list_patches`, `get_patch` | A long list draws 150 rows at a time, and more as its end is scrolled to or pressed. The agent reads on with limit and offset. |
 | Narrow the presets to one pack, to the factory presets or to every pack, and read what a pack is | Browser, Presets: the Pack bar under the search | `list_packs`, `list_patches` | Which pack the bar is on is the person's view, kept in the browser. The agent reads the packs with list_packs and one pack's presets with list_patches and pack. The packs' presets are fetched after the page is up; any tool call waits for them, as the bar's "fetch them again" does after a failed fetch. |
+| Narrow the chains to one pack, to the factory chains or to every pack, and read what a pack is | Browser, Chains: the Pack bar under Onto | `list_packs`, `list_patches` | Which pack the bar is on is the person's view, kept in the browser apart from the Presets list's. The bar offers the packs that have chains; list_packs says how many each holds, and list_patches with pack and type "chain" reads one pack's chains. A pack's chain loads like a factory one, with load_chain. The packs' chains are fetched after the page is up; any tool call waits for them, as the bar's "fetch them again" does after a failed fetch. |
 | Search the presets and the chains, and narrow them to one kind | Browser, Presets and Chains: search field (Mod+F, Escape clears); kind cells under it | `list_patches` | The agent searches with query, type and category. What the field holds and which kind cell is lit are the person's view. |
 | Show the sounds of the loaded instrument, put the chains that suit a channel first, or show the ones loaded lately or starred | Browser, Presets and Chains: chips under the search | `list_patches`, `get_state`, `get_picks` | Which chip is lit is the person's view. get_state names the instrument on Keys; the groups that lead for a channel are CHAIN_GROUPS_FOR. |
 | Star a preset or a chain, and take the star off | Preset or chain row, the star at its end | `set_starred` | Keys are sound:<id> and chain:<id>. |
-| Walk the list with the keys: pick the row above or below, play or stop it, load it | Browser, Presets and Chains, with the list focused: Up, Down, Space, Return | `audition_patch`, `stop_audition`, `load_preset`, `load_chain` | The keys are the person's way through the list; the agent names the preset or chain it means. |
+| Walk the list with the keys: pick the row above or below, play or stop it, load it | Browser, Presets and Chains, with the list focused: Up, Down, Space or Shift+Return, Return | `audition_patch`, `stop_audition`, `load_preset`, `load_chain` | The keys are the person's way through the list; the agent names the preset or chain it means. |
 | Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition`, `measure_patch` | The agent cannot hear; measure_patch reads level, attack, ring, brightness and width instead, of one in the lists or of one not saved yet. |
 | Load a preset onto the instrument | Presets footer, Load onto Keys, for the picked row; or a double-click on a row | `load_preset` |  |
 | Load a chain onto a channel | Chains footer, Load onto the channel lit in Onto, for the picked row; or a double-click on a row | `load_chain` |  |
@@ -558,7 +559,7 @@ message.
 | Suggest strokes without painting them | An agent's proposal (shows on the field as ghost strokes) | `propose_strokes` | New with the agent: a ghost does not sound, is not saved and is no undo step until it is kept. |
 | See what is proposed, who proposed it and why | Ghost strokes on the field; the row over the field, the count; status bar, the hint line | `list_proposals` | With waitSec the agent waits for the person's answer, and reads which were kept and which dropped. |
 | Hear a proposed stroke's sound | Click a ghost with the select tool | `audition_sound` | The agent cannot hear; get_sound with analyze measures instead. |
-| Keep a proposed stroke, or all of them | Paint over the ghost, or drag the brush across several; paint toolbar, Keep all | `resolve_proposals` | The answer is the person's: the agent keeps only on their word. |
+| Keep a proposed stroke, or all of them | Paint over the ghost, or drag the brush across several; paint toolbar, Keep all | `resolve_proposals` | The answer is the person's: the agent keeps only on their word. A ghost that starts past the end of a piece made shorter since is not kept: it waits (pastEnd in list_proposals) for a longer piece or a drop. |
 | Drop a proposed stroke, or all of them | Erase the ghost; paint toolbar, Drop all | `resolve_proposals` |  |
 | Sketch a sound that does not exist yet: draw where it should be and how loud along the way | Sketch tool (5), a drag on the field from the sound's start to its end, up for loud and down for soft; with Paint, or with Select on the open field, Cmd+drag on a Mac and Ctrl+drag elsewhere; a click sketches a short one | `sketch_sound` | A sketch does not sound, is not saved and is no undo step until a sound fills it. The agent gives the line as level points. |
 | See the sketches on the field: what was drawn, what was said of each and how far its sound is | Dashed boxes on the field, each with its question under it | `list_sketches` |  |
@@ -581,8 +582,10 @@ message.
 | Read the mixer and the output meter | Bottom bar, Mix; header meter | `get_mix` |  |
 | Level, pan, mute and solo a sound | Mixer strip; F1 to F8 mute the first eight strips; S solos the selected sound | `set_sound_mix` |  |
 | Mute and solo the keys and the mic | Mixer strip; the F key of the strip's place | `set_channel_mix` | Saved with the piece, and an undo step each. |
+| Merge two channels of the mix into one | Mixer, drag the name of a strip onto another; Find, Merge | `merge_channels`, `get_mix` | The strokes of the first sound play through the second one's strip from then on, at that strip's level, pan, mute and solo. One chain of effects is kept: the one of the channel that has effects, and with effects on both the person is asked, the agent says which with keep. One undo step. |
+| Split a merged sound off its channel again | Mixer, the note under a merged strip's name, Split; Find, Split | `split_channel`, `get_mix` | The sound gets a strip of its own at the channel's level, pan, mute and solo, so it is as loud as it was, without the effects: those stay with the channel. One undo step. |
 | Take solo off every strip | Bottom bar, Mix, Clear | `set_sound_mix`, `set_channel_mix` |  |
-| Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | Mixer strip, EQ, Comp and Limit | `set_strip_tools` | Each is an effect in the channel's chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off. The master's limiter is there and on in every piece from the start, last in its chain; add_effect and load_chain put what they add in front of it. |
+| Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | Mixer strip, EQ, Comp and Limit | `set_strip_tools` | Each is an effect in the channel's chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off. The master's limiter is there and on in every piece from the start, last in its chain, with Auto gain turning a quiet mix up to its ceiling (update_effect sets autoGain, 0 is off; get_mix reads autoGainDb); add_effect and load_chain put what they add in front of it. |
 | Master gain; reverb mix, decay, damping, predelay | Chain, Master; Master strip of the mix | `set_control` | Saved with the piece; a turn of a fader or a knob is one undo step. |
 | Synth, clips and input level and pan | Keys and Mic strips of the mix; MIDI-mapped controls | `set_control` | Saved with the piece; a turn is one undo step. |
 
@@ -602,6 +605,7 @@ message.
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
 | Turn an effect's knobs, bypass it | Effect panel | `update_effect` |  |
+| Put a knob, a fader or a dial back to its default | A double-click on it; Delete or Backspace with the keys on it, after a click or a drag on it, or Tab | `update_effect`, `set_instrument_params`, `set_channel_mix`, `set_control`, `set_dial` | The agent sets the value itself: get_device has every knob's default, a strip's fader rests at 0 dB and its pan in the middle, and set_dial takes rest. One step of undo, as a turn is. |
 | Drag a point on an effect's display: an EQ band, a filter's cutoff, a compressor's threshold | Effect panel, the display on the plate; the wheel over a band sets its width, a double click puts the point back | `update_effect` | A point sets the same parameters as the knobs, and one drag is one undo step. The agent sets them by name. What the display draws while the sound plays is for the eye; of that the agent has, from get_mix, how many dB a strip's EQ, compressor or limiter is taking off. |
 | Pick one of an effect's own presets; step to the next one and the one before | Effect panel, the preset's name and ‹ ›; a row of the list the name opens | `update_effect` | The agent names the preset; get_device lists them in the order the cells step through. |
 | Hear an effect's preset before loading it or adding the effect | An effect's preset list, a row's play cell; Add effect picker, the play cell beside Presets | `audition_effect_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
@@ -844,6 +848,8 @@ message.
 | --- | --- | --- |
 | `get_mix` | Read the mix | reads only, needs audio |
 | `set_sound_mix` | Mix a sound | needs audio |
+| `merge_channels` | Merge two channels of the mix | needs audio |
+| `split_channel` | Split a merged sound off its channel | needs audio |
 | `set_channel_mix` | Mute or solo the keys or the mic | needs audio |
 | `set_strip_tools` | Switch a strip's EQ, compressor or limiter | needs audio |
 | `set_control` | Turn a fixed control | needs audio |

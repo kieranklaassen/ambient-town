@@ -639,6 +639,29 @@ describe('get_audio_output', () => {
     expect(later[1]).toContain('44100 Hz')
   })
 
+  it('judges call mode by the rate the output runs at now, not the one the app was started at', async () => {
+    const host = createTestHost()
+    // The app runs on at 48 kHz; the live input opened the headset's microphone, and the headset now plays at 16.
+    host.page.output = {
+      ...host.page.output,
+      devices: [{ id: 'headset', label: 'HDB 630 (Bluetooth)' }],
+      activeLabel: 'HDB 630 (Bluetooth)',
+      resampledFromHz: 16000,
+    }
+    host.page.latency = { sampleRate: 48000, baseLatencySec: 128 / 48000, outputLatencySec: 0.02 }
+    const dropped = (await call(host, 'get_audio_output')).notes as string[]
+    expect(dropped).toHaveLength(2)
+    expect(dropped[0]).toContain('call quality')
+    expect(dropped[1]).toContain('16000 Hz')
+
+    // Started on the headset in call mode; the sound has since been moved to speakers that run at 48 kHz.
+    host.page.output = { ...host.page.output, activeLabel: 'MacBook Pro Speakers (Built-in)', resampledFromHz: 48000 }
+    host.page.latency = { sampleRate: 16000, baseLatencySec: 128 / 16000, outputLatencySec: 0.018 }
+    expect((await call(host, 'get_audio_output')).notes).toEqual([
+      'The output runs at 48000 Hz and the app at 16000 Hz, converted on the way out, until the app starts again.',
+    ])
+  })
+
   it('says so where the browser cannot choose an output', async () => {
     const host = createTestHost()
     host.page.output = { ...host.page.output, supported: false }
@@ -1176,6 +1199,19 @@ describe('export_audio', () => {
       where: "The person's downloads",
     })
     expect(host.log).toEqual(['export'])
+  })
+
+  it('answers with the seed the file was made on, though the seed is another by the time it is written', async () => {
+    const host = hostThatExports()
+    await paint(host)
+    await call(host, 'set_seed', { seed: 42 })
+    const exportAudio = host.exportAudio
+    host.exportAudio = async (settings) => {
+      await exportAudio(settings)
+      // The person draws another seed while the file is made.
+      host.arrangement.setSeed(7)
+    }
+    expect(await call(host, 'export_audio')).toMatchObject({ seed: 42 })
   })
 
   it('refuses more passes than an export of a long piece has room for, and says how many there is', async () => {

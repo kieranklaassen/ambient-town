@@ -77,6 +77,27 @@ describe('resolveClipDragTarget', () => {
     ).toBe('fade-in')
   })
 
+  it('takes the nearer of two fade handles that stand within reach of one press', () => {
+    // Two fades that all but meet: the knobs are drawn 8 px apart, side by side.
+    const close = { fadeInPx: 96, fadeOutPx: 96 }
+    expect(clipHandles({ widthPx: 200, ...close })).toMatchObject({ fadeInX: 96, fadeOutX: 104 })
+    expect(resolveClipDragTarget(hit({ offsetXPx: 96, offsetYPx: 4, ...close }))).toBe('fade-in')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 104, offsetYPx: 4, ...close }))).toBe('fade-out')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 99, offsetYPx: 4, ...close }))).toBe('fade-in')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 101, offsetYPx: 4, ...close }))).toBe('fade-out')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 112, offsetYPx: 4, ...close }))).toBe('fade-out')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 88, offsetYPx: 4, ...close }))).toBe('fade-in')
+  })
+
+  it('takes either fade on a stroke shorter than its two rounded ends, by the side of the one spot the press is on', () => {
+    // Both handles stand in the middle (`clipHandles`): left of it is the fade in, right of it the fade out.
+    const short = { widthPx: 30, capPx: 20 }
+    expect(clipHandles({ fadeInPx: 0, fadeOutPx: 0, ...short })).toMatchObject({ fadeInX: 15, fadeOutX: 15 })
+    expect(resolveClipDragTarget(hit({ offsetXPx: 12, offsetYPx: 4, ...short }))).toBe('fade-in')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 15, offsetYPx: 4, ...short }))).toBe('fade-in')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 18, offsetYPx: 4, ...short }))).toBe('fade-out')
+  })
+
   it('keeps an interior grab on a clip narrower than the hit zones', () => {
     expect(resolveClipDragTarget(hit({ offsetXPx: 7.5, widthPx: 15 }))).toBe('move')
   })
@@ -132,6 +153,12 @@ describe('a finger on a stroke', () => {
     expect(
       resolveClipDragTarget(hit({ offsetXPx: (level?.x ?? 0) - 4, offsetYPx: level?.y ?? 0, ...low, ...finger })),
     ).toBe('gain')
+  })
+
+  it('takes either fade of a short stroke whose handles stand on one spot, as a mouse does', () => {
+    const short = { widthPx: 30, capPx: 20 }
+    expect(resolveClipDragTarget(hit({ offsetXPx: 12, offsetYPx: 4, ...short, ...finger }))).toBe('fade-in')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 18, offsetYPx: 4, ...short, ...finger }))).toBe('fade-out')
   })
 
   it('leaves a third of a short stroke to move it by', () => {

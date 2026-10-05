@@ -274,7 +274,9 @@ Link Audio in:
     then rendered to a file: every click of the take is 1.77 to 1.86 ms after
     a beat of the file, of which 1.75 ms is the master limiter's look-ahead
     that everything in a render sits behind. So the take is within about a
-    tenth of a millisecond of the beat it was played on.
+    tenth of a millisecond of the beat it was played on. (A render whose
+    limiter has Auto gain on is not behind by the look-ahead: the limiter is
+    run over the finished file there, and takes it off again.)
   - Record pressed from stop while Link is on used to refuse ("the loop is
     not running": Link starts the loop a moment after Play, once the session
     has said where its bar is). Record now waits for that.
