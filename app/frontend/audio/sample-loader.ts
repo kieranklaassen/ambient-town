@@ -244,6 +244,22 @@ export class SampleLoader {
     return false
   }
 
+  /**
+   * True for a made sound with a ring somewhere down the sounds it is made
+   * from: one that is its own source, straight or by way of others. No tool
+   * keeps such a recipe; a damaged or hand-made file can bring one.
+   */
+  private madeInARing(sampleId: number): boolean {
+    const seen = new Set<number>([sampleId])
+    let recipe = this.host.made(sampleId)
+    while (recipe && recipe.source !== null) {
+      if (seen.has(recipe.source)) return true
+      seen.add(recipe.source)
+      recipe = this.host.made(recipe.source)
+    }
+    return false
+  }
+
   /** The render behind a sound that is rendered from a recipe alone: a factory sound, or a made sound that is not made from another. */
   private plainJob(sampleId: number, url: string): RenderJob | null {
     const sound = factorySoundFromUrl(url)
@@ -366,6 +382,11 @@ export class SampleLoader {
     const recipe = madeId === null ? undefined : this.host.made(madeId)
     if (madeId !== null && !recipe) return null
     let source: JobAudio | undefined
+    // One made from itself would ask for its source, which asks for it, and be handed its own load
+    // to wait on: it would load for ever, and an export would wait on it for ever. It fails instead.
+    if (madeId !== null && this.madeInARing(madeId)) {
+      throw new UnreadableAudio('This sound is made from itself, so there is nothing to make it from.')
+    }
     if (recipe && recipe.source !== null) {
       // The recipe names its source by id alone, and a pack's sound has no address until the packs
       // have arrived (a piece that uses the made sound, opened as the page starts): it waits for them.
