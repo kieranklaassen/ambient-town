@@ -542,6 +542,43 @@ describe('bounce', () => {
     expect(limiters[0].disposed).toBe(false)
   })
 
+  it('disposes the effects of a chain whose next one could not be made for the file', async () => {
+    const { ctx, live, limiters } = await build()
+    await arrange(live)
+    const id = 'reluctant'
+    const node = asAudioContext(ctx).createGain()
+    // After the limiter in the master's chain: it plays in the piece, and its module does not load a second time.
+    live.engine.master.addInsert({
+      id,
+      input: node,
+      output: node,
+      params: {},
+      setParam: () => {},
+      getParam: () => 0,
+      bypass: false,
+      latencySec: 0,
+      dispose: () => node.disconnect(),
+    })
+    live.engine.devices.register(
+      {
+        id,
+        name: 'Reluctant',
+        kind: 'wasm',
+        category: 'dynamics',
+        version: 1,
+        params: {},
+        dynamicParams: true,
+        create: () => Promise.reject(new Error('Its module did not load.')),
+      },
+      { replace: true },
+    )
+    await expect(bounce(live, { devices, createContext })).rejects.toThrow('Its module did not load.')
+    // The limiter was made for the file before that: it is not left behind.
+    expect(limiters).toHaveLength(2)
+    expect(limiters[1].disposed).toBe(true)
+    expect(limiters[0].disposed).toBe(false)
+  })
+
   it('refuses an effect it cannot make again', async () => {
     const { ctx, live } = await build()
     await arrange(live)

@@ -666,23 +666,27 @@ async function createEffects(
   effects: readonly DeviceState[],
 ): Promise<Device[]> {
   const created: Device[] = []
-  for (const effect of effects) {
-    if (!registry.has(effect.id)) {
-      for (const device of created) device.dispose()
-      throw new Error(`The effect "${effect.id}" cannot be rendered to a file.`)
+  try {
+    for (const effect of effects) {
+      if (!registry.has(effect.id)) {
+        throw new Error(`The effect "${effect.id}" cannot be rendered to a file.`)
+      }
+      const device = await registry.create(effect.id, context, {
+        params: effect.params,
+        ...(effect.state === undefined ? {} : { state: effect.state }),
+      })
+      created.push(device)
+      if (isMissingNativeDevice(device)) {
+        // The plug-in played a moment ago and did not load for the file: a
+        // stand-in would leave it out of the export without a word.
+        throw new Error(`The export stopped: ${device.notice}`)
+      }
     }
-    const device = await registry.create(effect.id, context, {
-      params: effect.params,
-      ...(effect.state === undefined ? {} : { state: effect.state }),
-    })
-    created.push(device)
-    if (isMissingNativeDevice(device)) {
-      // The plug-in played a moment ago and did not load for the file: a
-      // stand-in would leave it out of the export without a word.
-      const notice = device.notice
-      for (const made of created) made.dispose()
-      throw new Error(`The export stopped: ${notice}`)
-    }
+  } catch (error) {
+    // The caller never gets these, whatever stopped the chain: also an
+    // effect that could not be made at all (its module did not load).
+    for (const device of created) device.dispose()
+    throw error
   }
   return created
 }
