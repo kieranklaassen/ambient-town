@@ -484,13 +484,17 @@ export function useSavedSessions({
   const save = useCallback(
     async (name?: string, options: { copy?: boolean } = {}) => {
       const target = requireServer()
+      // The session this save is asked of, as the field counts them.
+      const field = fieldRef.current
       // Asked for again while a save is out (the key, pressed twice): it starts from what that
       // save leaves, or the account would take the first for a save from somewhere else.
       while (savingRef.current) await savingRef.current.catch(() => {})
+      // Another session took the field while this one waited its turn: the name, or the copy,
+      // was asked of the one that left, and is not given to the one that came.
+      if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
       const current = linkRef.current
       const wanted = sessionName(name ?? current?.name ?? '')
       if (!wanted) throw new Error('Give the session a name to save it under.')
-      const field = fieldRef.current
       const saving = asking('saving', async () => {
         await beforeSaveRef.current?.()
         // Another session took the field while that was waited for: what would be read now is not
@@ -693,11 +697,14 @@ export function useSavedSessions({
   const saveFile = useCallback(
     async ({ as = false, account: toAccount = false }: { as?: boolean; account?: boolean } = {}): Promise<SessionFile | null> => {
       const target = requireFiles()
+      // The session this save is asked of, as the field counts them.
+      const field = fieldRef.current
       // Asked for again while a save is out (an agent's, beside the person's): it starts from what
       // that save leaves, or the account would take the first for a save from somewhere else.
       while (savingRef.current) await savingRef.current.catch(() => {})
+      // Another session took the field while this one waited its turn: it is not the one whose file this is.
+      if (fieldRef.current !== field) throw new Error(LEFT_BEFORE_SAVING)
       const current = linkRef.current
-      const field = fieldRef.current
       const saving = asking('saving', async () => {
         await beforeSaveRef.current?.()
         // Another session took the field while that was waited for: it is not the one whose file this is.
