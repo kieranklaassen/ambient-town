@@ -1038,6 +1038,23 @@ describe('runExport', () => {
     expect(gone).toEqual([true, false, false])
   })
 
+  it('names a silent sound as the piece that was exported has it, though another piece is open by the end', async () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({ type: 'batch', ops: soundOps(document.score, { sampleId: 7, name: 'Take 1' }) })
+    const painted = { document } as unknown as LiveEngine
+    const why = 'This take is no longer kept in this browser.'
+    const { deps: with_ } = deps(DEFAULT_EXPORT_SETTINGS)
+    const render = with_.render
+    with_.render = async (live, options) => {
+      const rendered = await render(live, options)
+      // A new session is started while the file is made.
+      document.load(createArrangementScore())
+      return { ...rendered, silent: [7] }
+    }
+    const done = await runExport(painted, DEFAULT_EXPORT_SETTINGS, NO_NOTES, undefined, with_, new Map([[7, why]]))
+    expect(done.silentNote).toBe(`“Take 1” is silent here: ${why}`)
+  })
+
   it('says where a Tamer left on Listen is all the files hold, and of the keys only when notes play them', async () => {
     const document = new ScoreDocument(createArrangementScore())
     const painted = { document } as unknown as LiveEngine
