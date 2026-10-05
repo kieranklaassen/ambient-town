@@ -823,8 +823,11 @@ function beatsDelta(before: Score, after: Score): BeatsDelta | null {
 /**
  * A remote's operation as the main station can take it when the remote made
  * it on a piece older than `score`: where it writes the beats it writes the
- * map `score` has with what the edit did to it (`delta`) merged in, and it
- * no longer removes a clip `score` has not got. Null when nothing is left.
+ * map `score` has with what the edit did to it (`delta`) merged in, it no
+ * longer removes a clip `score` has not got, and it no longer gives a sound
+ * the place `score` has given it meanwhile (the source, the track and the
+ * level lane of `soundOps`, named after the sound: two remotes that paint a
+ * sound new to the piece at once both make them). Null when nothing is left.
  */
 function caughtUp(score: Score, op: Operation, delta: BeatsDelta | null): Operation | null {
   const beats: JsonObject = { ...beatsOf(score), ...delta?.set }
@@ -847,6 +850,12 @@ function caughtUp(score: Score, op: Operation, delta: BeatsDelta | null): Operat
         return child
       case 'clip.remove':
         return has(child.track, child.id) ? child : null
+      case 'source.add':
+        return score.sources.some((source) => source.id === child.source.id) ? null : child
+      case 'track.add':
+        return score.tracks.some((track) => track.id === child.track.id) ? null : child
+      case 'lane.add':
+        return score.lanes.some((lane) => lane.id === child.lane.id) ? null : child
       case 'score.setMeta':
         return BEATS_META in child.patch
           ? { ...child, patch: { ...child.patch, [BEATS_META]: beats } }

@@ -780,6 +780,31 @@ describe('the main station taking a remote’s edits', () => {
       ],
     })
 
+    it('keeps both of two strokes painted at once of a sound new to the piece: its place is made once', () => {
+      const main = new Arrangement()
+      const one = remoteOf(main)
+      const two = remoteOf(main)
+      one.remote.commit([p], 'Paint')
+      two.remote.commit([q], 'Paint')
+      // Each remote made the sound its source, its track and its level lane, and neither had seen the other's.
+      const made = (sent: readonly StationEdit[]) =>
+        sent.flatMap(({ op }) => flat(op)).flatMap((op) => (/^(source|track|lane)\.add$/.test(op.type) ? [op.type] : []))
+      expect(made(one.sent)).toEqual(['source.add', 'track.add', 'lane.add'])
+      expect(made(two.sent)).toEqual(made(one.sent))
+
+      land(main, 'one', one.sent)
+      const landed = land(main, 'two', two.sent, true)
+      expect(ids(main.strokes)).toEqual(['p', 'q'])
+      expect(main.score.tracks.filter((candidate) => candidate.id === 'brush-7')).toHaveLength(1)
+      expect(main.score.sources.filter((source) => source.id === main.score.sources[0].id)).toHaveLength(1)
+      // What the second remote sent to give the sound its place had nothing left to do, and its stroke landed.
+      expect(landed.some((result) => result.entry !== null)).toBe(true)
+      const alone = new Arrangement()
+      alone.commit([p, q], 'Paint')
+      expect(lane(main.score, 7)?.breakpoints).toEqual(lane(alone.score, 7)?.breakpoints)
+      expect(main.score.meta?.beats).toEqual(alone.score.meta?.beats)
+    })
+
     it('keeps both of two strokes painted at once on one sound, each on its beat, under a level lane made of both', () => {
       const main = new Arrangement()
       main.commit([stroke()], 'Paint')

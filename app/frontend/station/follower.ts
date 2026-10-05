@@ -187,6 +187,8 @@ export class Follower {
   private ahead: Entry[] = []
   /** The main station's last word on which edits it has dealt with, held until the piece here is as far as it was then. */
   private dealt: Pick<No, 'n' | 'epoch' | 'seq'> | null = null
+  /** The numbers of the edits the main station had nothing left to do for: what they did was in its piece already. */
+  private done = new Set<number>()
   /** The furthest the main station has said its piece stands, in this epoch. */
   private mainSeq = 0
   /** The piece has been asked for whole and has not come. */
@@ -501,6 +503,7 @@ export class Follower {
   private told(no: No): void {
     if (no.run !== this.run || !Number.isInteger(no.n)) return
     this.dealt = { n: no.n, epoch: no.epoch, seq: no.seq }
+    if (no.why === 'gone') this.done.add(no.n)
     this.dismiss()
     // It is on another piece than the one held here.
     if (no.epoch !== this.epoch) this.ask(true)
@@ -520,7 +523,9 @@ export class Follower {
     this.dealt = null
     const kept = this.pending.filter((sent) => sent.n > dealt.n)
     const dropped = this.pending.length - kept.length
-    this.refused += dropped
+    // One the main station had nothing left to do for is not lost: the piece is as that edit would have it.
+    this.refused += this.pending.filter((sent) => sent.n <= dealt.n && !this.done.has(sent.n)).length
+    for (const n of this.done) if (n <= dealt.n) this.done.delete(n)
     this.pending = kept
     if (dropped > 0 && this.confirmed) this.show()
     if (!this.settling) return

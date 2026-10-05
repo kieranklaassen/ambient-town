@@ -303,6 +303,26 @@ describe('an edit a remote made that the main station answers otherwise', () => 
     expectInStep(main, remote)
   })
 
+  it('is not counted as lost when the main station had nothing left to do for it: two remotes paint a new sound at once', async () => {
+    const main = stations.main()
+    const one = stations.remote('r1', main)
+    const two = stations.remote('r2', main)
+    await settle()
+    stations.line.set({ delayMs: 100 })
+
+    // Each gives the sound its place in the piece before its stroke, and neither has heard of the other's.
+    paint(one.arrangement, 'p', 8)
+    paint(two.arrangement, 'q', 20)
+    await settle(2000)
+    expect(ids(main.arrangement.strokes)).toEqual(['p', 'q'])
+    // The place the second one made was made already: the main station says so, and that is no edit gone.
+    expect(stations.said('no').flatMap((no) => (no.why === 'settled' ? [] : [no.why]))).toEqual(['gone'])
+    expect(one.follower.status).toMatchObject({ pending: 0, refused: 0 })
+    expect(two.follower.status).toMatchObject({ pending: 0, refused: 0 })
+    expectInStep(main, one)
+    expectInStep(main, two)
+  })
+
   it('is not dropped when word that it was dealt with overtakes its entry', async () => {
     const main = stations.main()
     const remote = stations.remote('r1', main)
