@@ -1071,7 +1071,7 @@ export default function PaintToolbar({
           type="button"
           aria-pressed={selected.muted}
           onClick={onMuteSelected}
-          title="Mute the selected stroke (0)"
+          title={`Mute the selected stroke (${shortcutLabel("stroke.mute")})`}
           className={`al-cell w-10 ${selected.muted ? "al-cell--on" : ""}`}
           {...infoProps(
             "Mute",
