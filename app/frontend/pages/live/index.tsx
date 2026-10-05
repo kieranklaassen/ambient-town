@@ -183,12 +183,16 @@ import { SavedEffectPresetsProvider, fittedEffectPreset, moveOffShippedNames, mo
 import { railsSessionServer, type Account } from './saved-sessions'
 import { desktopSend, findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, {
+  ShareEndedNote,
   SignInCell,
   SilentSoundsNote,
+  sessionFailure,
+  useShareEndedPanel,
   useSilentSoundsPanel,
   type SessionPanel,
 } from './session-controls'
 import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
+import { SharedNote, useSharedNote } from './shared-note'
 import { BrowserCell, MenuCell } from './shell-cells'
 import { droppedStroke, noRoomAcross, strokeAcross, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import { NO_FAULTS, withoutFaults, type SampleFaults } from './sample-faults'
@@ -552,6 +556,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }, [newerSaveId])
   // The session just opened carries sounds that could not be read here: the panel says which and why.
   useSilentSoundsPanel(saved.silent, setSessionPanel)
+  // The piece on the field is no longer shared with the account: Save asks under what name it is kept.
+  useShareEndedPanel(saved.ended, setSessionPanel)
+  // A piece someone shared with the account that it has not opened yet: said once, in the top bar.
+  const sharedNote = useSharedNote(saved.unopened)
   // Back at the window after a while away: the session may have been saved from another machine meanwhile.
   // Nothing is opened by itself while the app is in use; a newer save is asked about.
   const syncSession = saved.sync
@@ -2752,7 +2760,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     factory.clearPreset()
   }
 
-  const sessionFailed = (error: unknown) => setSessionError(error instanceof Error ? error.message : String(error))
+  // A share that ended is said by its own line, with whose piece it was.
+  const sessionFailed = (error: unknown) => setSessionError(sessionFailure(error, saved.current))
 
   /**
    * Mod+S, and the Save cell: over the session's file, or over its saved
@@ -4274,6 +4283,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         onDismiss={linkOffers.dismiss}
       />
       <InvitationNote invitations={invitations} />
+      {/* Sessions are opened on the main station: a remote has no list to show. */}
+      {!stationNotes.session && (
+        <SharedNote
+          showing={sharedNote.showing}
+          onShow={() => setSessionPanel(hosted ? 'open' : 'account')}
+          onDismiss={sharedNote.dismiss}
+        />
+      )}
       {/* The offer, and the one station note that holds: a line that passes, or the lasting one (`useStationNotes`). */}
       {!offerOnField && stationOffer}
       <StationNoteLine station={stationNotes} />
@@ -4394,7 +4411,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {sessionError}
         </p>
       )}
-      {!sessionError && <SilentSoundsNote sessions={saved} onShow={() => setSessionPanel('silent')} />}
+      {!sessionError &&
+        (saved.ended ? (
+          <ShareEndedNote ended={saved.ended} />
+        ) : (
+          <SilentSoundsNote sessions={saved} onShow={() => setSessionPanel('silent')} />
+        ))}
       {exportNote && !exportOpen && (
         <p
           className={`truncate px-1.5 text-[10px] ${exportNote.kind === 'error' ? 'text-al-danger' : 'text-al-muted'}`}

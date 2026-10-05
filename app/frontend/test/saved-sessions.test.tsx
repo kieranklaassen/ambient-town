@@ -31,13 +31,17 @@ import {
 } from '@/pages/live/saved-sessions'
 import { decodeSoundFile, soundFileUid, type SoundFileHost } from '@/pages/live/session-audio-files'
 import SessionControls, {
+  ShareEndedNote,
   SignInCell,
   SilentSoundsNote,
+  sessionFailure,
+  useShareEndedPanel,
   useSilentSoundsPanel,
   type SessionPanel,
 } from '@/pages/live/session-controls'
 import { readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
+import { SharedNote, useSharedNote } from '@/pages/live/shared-note'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
 import { unzip, zipFiles } from '@/pages/live/zip'
@@ -269,7 +273,7 @@ function setup({
       soundFiles,
     })
     held.sessions = sessions
-    const failed = (failure: Error) => setError(failure.message)
+    const failed = (failure: unknown) => setError(sessionFailure(failure, sessions.current))
     // As the live page does each of these.
     const saveFile = (as: boolean, toAccount = false) => {
       setError(null)
@@ -292,6 +296,9 @@ function setup({
     }, [newerId])
     // The session just opened carries sounds that could not be read: the panel says which and why.
     useSilentSoundsPanel(sessions.silent, setPanelState)
+    // The piece on the field is no longer shared with the account: Save asks under what name it is kept.
+    useShareEndedPanel(sessions.ended, setPanelState)
+    const sharedNote = useSharedNote(sessions.unopened)
     const openFile = (path?: string) => {
       setPanel(null)
       setError(null)
@@ -336,8 +343,18 @@ function setup({
             serverName={menu ? 'ambient.town' : null}
             onSaveToAccount={saveToAccount}
           />
+          <SharedNote
+            showing={sharedNote.showing}
+            onShow={() => setPanel(menu ? 'account' : 'open')}
+            onDismiss={sharedNote.dismiss}
+          />
           {error && <span data-testid="session-error">{error}</span>}
-          {!error && <SilentSoundsNote sessions={sessions} onShow={() => setPanel('silent')} />}
+          {!error &&
+            (sessions.ended ? (
+              <ShareEndedNote ended={sessions.ended} />
+            ) : (
+              <SilentSoundsNote sessions={sessions} onShow={() => setPanel('silent')} />
+            ))}
           {!menu && <SignInCell sessions={sessions} panel={panel} onPanelChange={setPanel} />}
         </header>
         <button type="button" data-testid="elsewhere">
@@ -438,6 +455,11 @@ describe('saved sessions, without a server', () => {
     // With nowhere to save to, New is the File cell's one line.
     expect(screen.getByTestId('session-menu-lines').querySelectorAll('button')).toHaveLength(1)
     expect(screen.queryByTestId('sign-in')).toBeNull()
+    // Nor is there anything of sharing: no list to share from, none of what is shared, and no note of it.
+    expect(page.sessions.shared).toBeNull()
+    for (const testId of ['saved-session-share', 'shared-sessions', 'shared-note', 'share-ended-note']) {
+      expect(screen.queryByTestId(testId), testId).toBeNull()
+    }
     expect(screen.getByTestId('save-state').textContent).toBe('Saved')
   })
 

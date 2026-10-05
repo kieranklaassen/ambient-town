@@ -95,7 +95,7 @@ const LEFT_BEFORE_OPENING = 'The session was not opened: another took its place 
 /** What a save to the account is refused with while the piece has no name there. */
 const NAME_IT = 'Give the session a name to save it under.'
 /** What a save of someone else's piece is refused with where the server shares no pieces: one from before it did. */
-const SERVER_SHARES_NONE =
+export const SERVER_SHARES_NONE =
   'This server cannot save a piece that is shared with you. Save a copy keeps it in your own account.'
 /** What a link to a file alone says of the account: the piece is in none. */
 const IN_NO_ACCOUNT = { account: null, shared: null, mark: null } as const

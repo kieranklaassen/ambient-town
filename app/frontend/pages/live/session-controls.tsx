@@ -6,11 +6,13 @@ import type { SaveState } from './arrangement-storage'
 import HeaderPanel, { PanelNote } from './header-panel'
 import { keyLine, keysLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
-import { SESSION_NAME_LENGTH, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
+import { SESSION_NAME_LENGTH, ShareEnded, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
 import { silentSoundsLabel, type SilentSound } from './session-audio-files'
 import { SESSION_FILE_EXTENSION, sessionNameOfFile } from './session-file'
+import SharePanel, { peopleCount } from './share-panel'
+import SharedRows from './shared-rows'
 import { remoteSessionCell, switchedOffInfo, switchedOffLine } from './station-words'
-import type { SavedSessions } from './use-saved-sessions'
+import { SERVER_SHARES_NONE, type SavedSessions } from './use-saved-sessions'
 import type { StationNotes } from './use-station-notes'
 
 /** Which of the session panels is open; the page holds it so a shortcut can open one. */
@@ -33,6 +35,7 @@ function PanelActions({
   onCancel,
   disabled = false,
   submit = false,
+  wide = false,
   testId,
   children,
 }: {
@@ -44,11 +47,13 @@ function PanelActions({
   disabled?: boolean
   /** The action submits the form it is in. */
   submit?: boolean
+  /** Three answers: they share the row between them, and Cancel has the row beneath. */
+  wide?: boolean
   testId: string
   children?: ReactNode
 }) {
-  return (
-    <div className="al-bar flex h-5">
+  const answers = (
+    <>
       <button
         type={submit ? 'submit' : 'button'}
         onClick={onAction}
@@ -60,14 +65,30 @@ function PanelActions({
         {action}
       </button>
       {children}
-      <button
-        type="button"
-        onClick={onCancel}
-        className="al-cell w-[60px] border-r-0"
-        {...infoProps('Cancel', infoText('Shuts the panel and changes nothing.', keyLine('overlay.dismiss')))}
-      >
-        Cancel
-      </button>
+    </>
+  )
+  const cancel = (
+    <button
+      type="button"
+      onClick={onCancel}
+      className={`al-cell border-r-0 ${wide ? 'flex-1' : 'w-[60px]'}`}
+      {...infoProps('Cancel', infoText('Shuts the panel and changes nothing.', keyLine('overlay.dismiss')))}
+    >
+      Cancel
+    </button>
+  )
+  if (wide) {
+    return (
+      <>
+        <div className="al-bar flex h-5 border-b border-al-border">{answers}</div>
+        <div className="al-bar flex h-5">{cancel}</div>
+      </>
+    )
+  }
+  return (
+    <div className="al-bar flex h-5">
+      {answers}
+      {cancel}
     </div>
   )
 }
@@ -163,10 +184,12 @@ export function SignInForm({
 
 /** The confirm under New: what goes, and whether anything is kept of it. */
 function NewPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: () => void }) {
-  const { current, unsaved } = sessions
+  const { current, unsaved, whose } = sessions
   const kept =
     current && !unsaved
-      ? `“${current.name}” stays saved ${current.file !== null ? 'in its file' : 'in your account'}.`
+      ? current.file === null && whose
+        ? `“${current.name}” stays saved, as ${whose}’s piece.`
+        : `“${current.name}” stays saved ${current.file !== null ? 'in its file' : 'in your account'}.`
       : current
         ? `“${current.name}” stays as it was last saved; the changes since are lost.`
         : 'This cannot be undone.'
@@ -202,7 +225,10 @@ function NewPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: () 
   )
 }
 
-/** One saved session in the list: open it, or delete it, each asking first when something would be lost. */
+/**
+ * One saved session in the list: open it, share it, or delete it. Opening and
+ * deleting ask first when something would be lost.
+ */
 function SavedRow({
   saved,
   current,
@@ -210,6 +236,7 @@ function SavedRow({
   onAsk,
   onOpen,
   onDelete,
+  onShare,
   disabled,
 }: {
   saved: SavedSummary
@@ -219,13 +246,21 @@ function SavedRow({
   onAsk: (what: 'open' | 'delete' | null) => void
   onOpen: () => void
   onDelete: () => void
+  /** Shows who it is shared with, to share it or end a share; left out where the server shares no pieces. */
+  onShare?: () => void
   disabled: boolean
 }) {
+  // How many people it is shared with, who lose it when it is deleted.
+  const people = saved.sharedWith ?? 0
   if (asking) {
     return (
       <li className="al-bar flex h-5 border-b border-al-border" data-testid="saved-session-ask">
         <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-text">
-          {asking === 'open' ? 'Drop the unsaved changes?' : `Delete “${saved.name}”?`}
+          {asking === 'open'
+            ? 'Drop the unsaved changes?'
+            : people > 0
+              ? `${peopleCount(people)} ${people === 1 ? 'loses' : 'lose'} “${saved.name}” too. Delete it?`
+              : `Delete “${saved.name}”?`}
         </span>
         <button
           type="button"
@@ -238,7 +273,12 @@ function SavedRow({
                 'Open',
                 `Opens “${saved.name}” in place of what is on the field. The changes on the field that were not saved are lost.`,
               )
-            : infoProps('Delete', `Deletes “${saved.name}” from your account. This cannot be undone.`))}
+            : infoProps(
+                'Delete',
+                people > 0
+                  ? `Deletes “${saved.name}” from your account and from the list of the ${peopleCount(people)} it is shared with, who can no longer open it. What their browsers hold stays theirs. This cannot be undone.`
+                  : `Deletes “${saved.name}” from your account. This cannot be undone.`,
+              ))}
         >
           {asking === 'open' ? 'Open' : 'Delete'}
         </button>
@@ -284,6 +324,25 @@ function SavedRow({
         <span className="min-w-0 flex-1 truncate">{saved.name}</span>
         <span className="shrink-0 font-mono text-[9px] text-al-dim">{savedWhen(saved.updatedAt)}</span>
       </button>
+      {onShare && (
+        <button
+          type="button"
+          onClick={onShare}
+          disabled={disabled}
+          aria-label={`Share ${saved.name}`}
+          title={people > 0 ? `Shared with ${peopleCount(people)}` : 'Share this session with another person'}
+          className={`al-cell w-10 border-l border-r-0 ${people > 0 ? 'text-al-accent' : ''}`}
+          data-testid="saved-session-share"
+          {...infoProps(
+            'Share',
+            people > 0
+              ? `“${saved.name}” is shared with ${peopleCount(people)}. A press shows who, to share it with another person or to end a share.`
+              : `Shares “${saved.name}” with another person, by the email address of their account: they can open it, save over it and take a copy. A press says what that means first.`,
+          )}
+        >
+          Share
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onAsk('delete')}
@@ -294,7 +353,9 @@ function SavedRow({
         data-testid="saved-session-delete"
         {...infoProps(
           'Delete saved session',
-          'Deletes this session from your account, after asking. It cannot be undone. What is on the field stays.',
+          `Deletes this session from your account, after asking. It cannot be undone. What is on the field stays.${
+            people > 0 ? ` The ${peopleCount(people)} it is shared with ${people === 1 ? 'loses' : 'lose'} it too.` : ''
+          }`,
         )}
       >
         ×
@@ -411,9 +472,20 @@ function FileAskPanel({
   )
 }
 
-function OpenPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: () => void }) {
+function OpenPanel({
+  sessions,
+  onClose,
+  fileRow,
+}: {
+  sessions: SavedSessions
+  onClose: () => void
+  /** The row that opens a file instead, where the panel has one: it stands under the list. */
+  fileRow?: ReactNode
+}) {
   const [asking, setAsking] = useState<{ id: number; what: 'open' | 'delete' } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The session whose Share panel stands in the list's place.
+  const [sharing, setSharing] = useState<number | null>(null)
   const { refresh } = sessions
 
   // The list may have changed in another browser since the page opened.
@@ -421,7 +493,8 @@ function OpenPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
     void refresh().catch((failure: unknown) => setError(messageOf(failure)))
   }, [refresh])
 
-  async function run(action: () => Promise<unknown>, close: boolean) {
+  /** Does what a row was pressed for, and answers what was done: null when it was refused, which the panel's line says. */
+  async function run<T>(action: () => Promise<T>, close: boolean): Promise<T | null> {
     setError(null)
     try {
       const done = await action()
@@ -429,9 +502,11 @@ function OpenPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
       // A session that opened with sounds silent here has the panel that says so in this one's place.
       const silent = typeof done === 'object' && done !== null && 'note' in done
       if (close && !silent) onClose()
+      return done
     } catch (failure) {
       setAsking(null)
       setError(messageOf(failure))
+      return null
     }
   }
 
@@ -442,36 +517,45 @@ function OpenPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
     setAsking({ id: saved.id, what })
   }
 
+  const shared = sharing === null ? undefined : sessions.sessions.find((saved) => saved.id === sharing)
+  if (shared) return <SharePanel sessions={sessions} piece={shared} onDone={() => setSharing(null)} />
+
   return (
-    <div data-testid="saved-sessions">
-      <p className="flex h-5 items-center justify-between border-b border-al-border px-1.5 text-al-dim">
-        Saved sessions
-        {sessions.busy === 'opening' && <span className="text-[10px]">Opening…</span>}
-      </p>
-      {error && (
-        <PanelNote tone="error" testId="saved-sessions-error">
-          {error}
-        </PanelNote>
-      )}
-      {sessions.sessions.length === 0 ? (
-        <PanelNote testId="saved-sessions-empty">Nothing saved yet. Save keeps this one under a name.</PanelNote>
-      ) : (
-        <ul className="max-h-[200px] overflow-y-auto bg-al-sunken">
-          {sessions.sessions.map((saved) => (
-            <SavedRow
-              key={saved.id}
-              saved={saved}
-              current={sessions.current?.id === saved.id}
-              asking={asking?.id === saved.id ? asking.what : null}
-              onAsk={(what) => ask(saved, what)}
-              onOpen={() => void run(() => sessions.open(saved.id), true)}
-              onDelete={() => void run(() => sessions.remove(saved.id), false)}
-              disabled={sessions.busy !== null}
-            />
-          ))}
-        </ul>
-      )}
-    </div>
+    <>
+      <div data-testid="saved-sessions">
+        <p className="flex h-5 items-center justify-between border-b border-al-border px-1.5 text-al-dim">
+          Saved sessions
+          {sessions.busy === 'opening' && <span className="text-[10px]">Opening…</span>}
+        </p>
+        {error && (
+          <PanelNote tone="error" testId="saved-sessions-error">
+            {error}
+          </PanelNote>
+        )}
+        {sessions.sessions.length === 0 ? (
+          <PanelNote testId="saved-sessions-empty">Nothing saved yet. Save keeps this one under a name.</PanelNote>
+        ) : (
+          <ul className="max-h-[200px] overflow-y-auto bg-al-sunken">
+            {sessions.sessions.map((saved) => (
+              <SavedRow
+                key={saved.id}
+                saved={saved}
+                current={sessions.current?.id === saved.id}
+                asking={asking?.id === saved.id ? asking.what : null}
+                onAsk={(what) => ask(saved, what)}
+                onOpen={() => void run(() => sessions.open(saved.id), true)}
+                onDelete={() => void run(() => sessions.remove(saved.id), false)}
+                // A server that lists nothing as shared shares no pieces.
+                onShare={sessions.shared === null ? undefined : () => setSharing(saved.id)}
+                disabled={sessions.busy !== null}
+              />
+            ))}
+          </ul>
+        )}
+        <SharedRows sessions={sessions} run={run} />
+      </div>
+      {fileRow}
+    </>
   )
 }
 
@@ -481,27 +565,93 @@ function OpenPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
  * stays, and the person says which.
  */
 function NewerPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: () => void }) {
-  const { newer, current } = sessions
+  const { newer, current, whose } = sessions
   const [error, setError] = useState<string | null>(null)
   if (!newer) return null
   const name = current?.name ?? newer.theirs.name
   const when = savedWhen(newer.theirs.updatedAt)
   const working = sessions.busy !== null
+  // Another person saved it, and not this account from somewhere else: who, where the server can say.
+  const who = newer.savedBy ? (newer.savedBy.name ?? 'someone else') : null
+  // Someone else's piece is in its owner's account, and the save there is called by no account's name.
+  const theirs = whose ? 'the newer save' : "the account's save"
 
-  async function settle(keep: 'theirs' | 'mine') {
+  async function answer(doing: () => Promise<unknown>) {
     setError(null)
     try {
-      await sessions.settle(keep)
+      await doing()
       onClose()
     } catch (failure) {
       setError(messageOf(failure))
     }
   }
+  const settle = (keep: 'theirs' | 'mine') => void answer(() => sessions.settle(keep))
+
+  if (who !== null) {
+    return (
+      <div data-testid="session-newer">
+        <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-text">
+          <span className="truncate">{who === 'someone else' ? 'Someone else' : who} saved this session</span>
+        </p>
+        <PanelNote>
+          “{name}” was saved by {who}
+          {when ? ` (${when})` : ''} since it was opened here. There is one copy for everyone, and theirs went over
+          the one this started from. Opening it loses what is here and not in it; keeping this one saves it over
+          theirs; a copy keeps both, this one as a session of your own.
+        </PanelNote>
+        {error && (
+          <PanelNote tone="error" testId="session-newer-error">
+            {error}
+          </PanelNote>
+        )}
+        <PanelActions
+          action={sessions.busy === 'opening' ? 'Opening…' : 'Open it'}
+          info={`Opens ${who}’s save of “${name}” in place of what is on the field${current?.file ? ', and writes it to its file' : ''}. What is here and not in it is lost.`}
+          onAction={() => settle('theirs')}
+          onCancel={onClose}
+          disabled={working}
+          wide
+          testId="session-newer-open"
+        >
+          <button
+            type="button"
+            onClick={() => settle('mine')}
+            disabled={working}
+            className="al-cell flex-1"
+            data-testid="session-newer-keep"
+            {...infoProps(
+              'Keep mine',
+              `Saves what is on the field over ${who}’s save of “${name}”, which is lost: there is one copy for everyone, and no earlier version is kept. They are asked the same the next time their page looks.`,
+            )}
+          >
+            Keep mine
+          </button>
+          <button
+            type="button"
+            onClick={() => void answer(() => sessions.save(undefined, { copy: true }))}
+            disabled={working}
+            className="al-cell flex-1 border-r-0"
+            data-testid="session-newer-copy"
+            {...infoProps(
+              'Save a copy',
+              `Leaves ${who}’s save as the one copy, and saves what is on the field as a session of your own, under this name or the next one that is free. The field is on the copy from then on.`,
+            )}
+          >
+            Save a copy
+          </button>
+        </PanelActions>
+      </div>
+    )
+  }
 
   return (
     <div data-testid="session-newer">
       <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-text">
-        {newer.named ? 'Your account has one of this name' : 'A newer save is in your account'}
+        {newer.named
+          ? 'Your account has one of this name'
+          : whose
+            ? `A newer save is in ${whose}’s piece`
+            : 'A newer save is in your account'}
       </p>
       <PanelNote>
         {newer.named
@@ -521,10 +671,10 @@ function NewerPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: (
         action={sessions.busy === 'opening' ? 'Opening…' : 'Open it'}
         info={
           newer.mine
-            ? `Opens the account's save of “${name}” in place of what is on the field${current?.file ? ', and writes it to its file' : ''}. The changes here that it does not have are lost.`
-            : `Opens the account's save of “${name}” in place of what is on the field${current?.file ? ', and writes it to its file' : ''}. Nothing here has changed since, so nothing is lost.`
+            ? `Opens ${theirs} of “${name}” in place of what is on the field${current?.file ? ', and writes it to its file' : ''}. The changes here that it does not have are lost.`
+            : `Opens ${theirs} of “${name}” in place of what is on the field${current?.file ? ', and writes it to its file' : ''}. Nothing here has changed since, so nothing is lost.`
         }
-        onAction={() => void settle('theirs')}
+        onAction={() => settle('theirs')}
         onCancel={onClose}
         disabled={working}
         testId="session-newer-open"
@@ -532,13 +682,13 @@ function NewerPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: (
         {newer.mine && (
           <button
             type="button"
-            onClick={() => void settle('mine')}
+            onClick={() => settle('mine')}
             disabled={working}
             className="al-cell w-20"
             data-testid="session-newer-keep"
             {...infoProps(
               'Keep mine',
-              `Saves what is on the field over the account's save of “${name}”, which is lost. The other machine is asked the same the next time it looks.`,
+              `Saves what is on the field over ${theirs} of “${name}”, which is lost. The other machine is asked the same the next time it looks.`,
             )}
           >
             Keep mine
@@ -651,9 +801,70 @@ export function SilentSoundsNote({ sessions, onShow }: { sessions: SavedSessions
   )
 }
 
+/**
+ * The share of the piece on the field has ended: who no longer shares it,
+ * and what keeps the piece now. `more` is what a panel has room to add.
+ */
+function shareEndedLine({ by, name }: NonNullable<SavedSessions['ended']>, more = ''): string {
+  return `${by} no longer shares “${name}” with you. ${more}Save keeps it in your own account.`
+}
+
+/**
+ * What a save or an open that was refused says in the line under the top
+ * bar: the refusal's sentence. Null where the refusal is the share of the
+ * piece on the field having ended, which the saved sessions have seen to by
+ * then: `ShareEndedNote` says in that line who no longer shares it.
+ * `current` is the link as it stood when the press was made.
+ */
+export function sessionFailure(error: unknown, current: SavedSessions['current']): string | null {
+  if (error instanceof ShareEnded && current?.shared && error.id === current.id) return null
+  return messageOf(error)
+}
+
+/**
+ * The piece on the field was someone else's and is no longer shared with the
+ * account: Save opens by itself, once for each share that ends, with the
+ * piece's name in it. A press of Save is what keeps the piece from here.
+ */
+export function useShareEndedPanel(
+  ended: SavedSessions['ended'],
+  setPanel: Dispatch<SetStateAction<SessionPanel | null>>,
+) {
+  useEffect(() => {
+    if (ended) setPanel('save')
+  }, [ended, setPanel])
+}
+
+/**
+ * One of the top bar's notes: who no longer shares the piece on the field,
+ * and that Save keeps it. It stands until the piece is saved, or another has
+ * the field.
+ */
+export function ShareEndedNote({ ended }: { ended: SavedSessions['ended'] }) {
+  if (!ended) return null
+  const line = shareEndedLine(ended)
+  return (
+    <p
+      className="truncate px-1.5 text-[10px] text-al-text"
+      title={line}
+      role="status"
+      data-testid="share-ended-note"
+      {...infoProps(
+        'Share ended',
+        `“${ended.name}” was ${ended.by}’s piece and is no longer shared with you, so it cannot be saved there. What is on the field stays, saved nowhere in your account. Save keeps it there under a name, as a session of your own. The line goes once it is saved, or another session is opened.`,
+      )}
+    >
+      {line}
+    </p>
+  )
+}
+
 function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: () => void }) {
-  const { current } = sessions
-  const [name, setName] = useState(current?.name ?? '')
+  const { whose, cannotSave, ended } = sessions
+  // The saved session a save goes over. A piece that is on a file alone has none: it is saved to the account as a new one.
+  const current = sessions.current !== null && sessions.current.id !== null ? sessions.current : null
+  // A piece whose share ended is kept under the name it had, unless another is typed.
+  const [name, setName] = useState(ended?.name ?? sessions.current?.name ?? '')
   const [error, setError] = useState<string | null>(null)
   const typed = sessionName(name)
   const busy = sessions.busy === 'saving'
@@ -663,10 +874,12 @@ function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
   async function save(copy: boolean) {
     setError(null)
     try {
-      await sessions.save(name, { copy })
+      // Someone else's piece keeps the name it has, and a copy of it takes that name or the next one that is free.
+      await sessions.save(whose ? undefined : name, { copy })
       onClose()
     } catch (failure) {
-      setError(messageOf(failure))
+      // A share that ended at this save is said below, with whose piece it was.
+      setError(sessionFailure(failure, sessions.current))
     }
   }
 
@@ -681,72 +894,128 @@ function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
       <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">
         {current ? 'Save session' : 'Save session as'}
       </p>
-      <div className="h-5 border-b border-al-border">
-        <input
-          type="text"
-          required
-          maxLength={SESSION_NAME_LENGTH}
-          placeholder="Name"
-          aria-label="Session name"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          onFocus={(event) => event.target.select()}
-          className="al-field"
-          data-autofocus
-          data-testid="save-session-name"
-          {...infoProps(
-            'Session name',
-            infoText(
-              current
-                ? 'The name the session is saved under in your account. Change it to rename the session, or to save a copy under the new name.'
-                : 'The name the session is saved under in your account.',
-              keysLine('Enter'),
-            ),
+      {ended && (
+        <PanelNote testId="save-session-ended">{shareEndedLine(ended, 'What is on the field stays as it is. ')}</PanelNote>
+      )}
+      {current && whose ? (
+        <>
+          {/* The name is its owner's to give: it is read here, and not changed. */}
+          <p
+            className="flex h-5 items-center border-b border-al-border px-1.5 text-al-text"
+            data-testid="save-session-name-text"
+          >
+            <span className="truncate">{current.name}</span>
+          </p>
+          <PanelNote>
+            {whose}’s piece, shared with you, under the name {whose} gave it.
+            {cannotSave ? '' : ' Save replaces the one copy for everyone; Save a copy makes a session of your own.'}
+          </PanelNote>
+          {cannotSave && (
+            <PanelNote tone="error" testId="save-session-cannot">
+              {SERVER_SHARES_NONE}
+            </PanelNote>
           )}
-        />
-      </div>
+        </>
+      ) : (
+        <div className="h-5 border-b border-al-border">
+          <input
+            type="text"
+            required
+            maxLength={SESSION_NAME_LENGTH}
+            placeholder="Name"
+            aria-label="Session name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            onFocus={(event) => event.target.select()}
+            className="al-field"
+            data-autofocus
+            data-testid="save-session-name"
+            {...infoProps(
+              'Session name',
+              infoText(
+                current
+                  ? 'The name the session is saved under in your account. Change it to rename the session, or to save a copy under the new name.'
+                  : 'The name the session is saved under in your account.',
+                keysLine('Enter'),
+              ),
+            )}
+          />
+        </div>
+      )}
       {error && (
         <PanelNote tone="error" testId="save-session-error">
           {error}
         </PanelNote>
       )}
-      <PanelActions
-        action={busy ? 'Saving…' : current && typed !== current.name ? 'Rename and save' : 'Save'}
-        info={
-          busy
-            ? 'Saving the session to your account now.'
-            : typed === null
-              ? 'Type a name first: a session is saved under one.'
-              : current && typed !== current.name
-                ? `Renames “${current.name}” to this name and saves what is on the field over it.`
-                : current
-                  ? `Saves what is on the field over “${current.name}” in your account.`
-                  : 'Saves what is on the field to your account under this name: the strokes, their sounds, the instrument and the effects.'
-        }
-        submit
-        disabled={busy || typed === null}
-        onCancel={onClose}
-        testId="save-session-submit"
-      >
-        {current && (
+      {current && whose ? (
+        <PanelActions
+          action={busy ? 'Saving…' : 'Save'}
+          info={
+            cannotSave
+              ? SERVER_SHARES_NONE
+              : busy
+                ? `Saving the session over ${whose}’s piece now.`
+                : `Saves what is on the field over “${current.name}”, ${whose}’s piece. The save replaces the one copy for everyone, and no earlier version is kept.`
+          }
+          submit
+          disabled={busy || cannotSave}
+          onCancel={onClose}
+          testId="save-session-submit"
+        >
           <button
             type="button"
             onClick={() => void save(true)}
-            disabled={busy || !canCopy}
-            title="Keep the saved session as it is and save this under the new name"
+            disabled={busy}
+            title="Keep the shared piece as it is and save this as a session of your own"
             className="al-cell w-20"
             data-testid="save-session-copy"
             {...infoProps(
               'Save a copy',
-              canCopy
-                ? `Leaves “${current.name}” as it was last saved and saves what is on the field as a new session under this name. The field is on the copy from then on.`
-                : 'A copy needs a name of its own: type a different name first.',
+              `Leaves ${whose}’s piece as it was last saved, and saves what is on the field as a session of your own, under this name or the next one that is free. The field is on the copy from then on.`,
             )}
           >
             Save a copy
           </button>
-        )}
-      </PanelActions>
+        </PanelActions>
+      ) : (
+        <PanelActions
+          action={busy ? 'Saving…' : current && typed !== current.name ? 'Rename and save' : 'Save'}
+          info={
+            busy
+              ? 'Saving the session to your account now.'
+              : typed === null
+                ? 'Type a name first: a session is saved under one.'
+                : current && typed !== current.name
+                  ? `Renames “${current.name}” to this name and saves what is on the field over it.`
+                  : current
+                    ? `Saves what is on the field over “${current.name}” in your account.`
+                    : 'Saves what is on the field to your account under this name: the strokes, their sounds, the instrument and the effects.'
+          }
+          submit
+          disabled={busy || typed === null}
+          onCancel={onClose}
+          testId="save-session-submit"
+        >
+          {current && (
+            <button
+              type="button"
+              onClick={() => void save(true)}
+              disabled={busy || !canCopy}
+              title="Keep the saved session as it is and save this under the new name"
+              className="al-cell w-20"
+              data-testid="save-session-copy"
+              {...infoProps(
+                'Save a copy',
+                canCopy
+                  ? `Leaves “${current.name}” as it was last saved and saves what is on the field as a new session under this name. The field is on the copy from then on.`
+                  : 'A copy needs a name of its own: type a different name first.',
+              )}
+            >
+              Save a copy
+            </button>
+          )}
+        </PanelActions>
+      )}
     </form>
   )
 }
@@ -873,7 +1142,7 @@ export default function SessionControls({
 }: SessionControlsProps) {
   if (remote) return <RemoteSessionCells remote={remote} compact={menu ?? !sessions.available} />
   const mac = isMacPlatform()
-  const { account, current, available, files } = sessions
+  const { account, current, available, files, whose } = sessions
   // A save, or another session, leaves no sound silent a paint before the
   // panel that said so is shut. It counts as shut from here, so the Open list
   // or the File lines do not show in its place for that frame.
@@ -885,6 +1154,8 @@ export default function SessionControls({
   /** Save: a session that has a file or a name is saved over with one press; one that has none is asked for it. */
   function pressSave() {
     if (panel === 'save') close()
+    // A server that takes no save of someone else's piece is asked for none: the panel says so, and has the copy.
+    else if (copyOnly) onPanelChange('save')
     else onSave()
   }
 
@@ -902,7 +1173,24 @@ export default function SessionControls({
   // It could be: there is somewhere here that keeps a session under a name.
   const nameable = signedIn || files?.keepsPaths === true
   const inAccount = signedIn && current !== null && current.id !== null
-  const place = onFile ? (inAccount ? 'its file and your account' : 'its file') : 'your account'
+  // Where the account's side of it is saved: someone else's piece is in its owner's account, and is called by their name.
+  const there = whose ? `${whose}’s piece` : 'your account'
+  const There = whose ? there : 'Your account'
+  const place = onFile ? (inAccount ? `its file and ${there}` : 'its file') : there
+  // How many people a session of the account's own on the field is shared with.
+  const sharedWith =
+    inAccount && !whose ? (sessions.sessions.find((saved) => saved.id === current.id)?.sharedWith ?? 0) : 0
+  // Someone else's, or the account's own and shared: there is one copy of it for everyone, which a save replaces.
+  const oneCopy = whose !== null || sharedWith > 0
+  const sharedTitle = sharedWith > 0 ? `Shared with ${peopleCount(sharedWith)}. ` : ''
+  const sharedInfo = whose
+    ? `${whose} shares it with you.`
+    : sharedWith > 0
+      ? `It is shared with ${peopleCount(sharedWith)}.`
+      : null
+  const ONE_COPY = ' The save replaces the one copy for everyone, and no earlier version is kept.'
+  // Someone else's piece on a server that takes no save of it, and on no file a save would be written to.
+  const copyOnly = sessions.cannotSave && !onFile
   // How the account's copy stands, for a session that is on a file and in the account.
   const accountState = !inAccount
     ? null
@@ -920,8 +1208,10 @@ export default function SessionControls({
       ? current.edited
         ? `Changed since it was saved to ${place}. The app has the changes; Save puts them there.`
         : onFile
-          ? `Saved to ${current.file}${inAccount ? (current.behind ? '. Your account does not have the last save yet' : ' and to your account') : ''}`
-          : 'Saved to your account'
+          ? `Saved to ${current.file}${inAccount ? (current.behind ? `. ${There} does not have the last save yet` : ` and to ${there}`) : ''}`
+          : whose
+            ? `Saved as ${there}, shared with you`
+            : 'Saved to your account'
       : signedIn
         ? 'Kept in this browser. Save puts it in your account under a name.'
         : nameable
@@ -940,11 +1230,11 @@ export default function SessionControls({
             ? `“${current.name}” is saved to its file, with nothing changed since: ${current.file}.${
                 inAccount
                   ? current.behind
-                    ? ' Your account could not be given the last save; it gets it the next time the app can reach it.'
-                    : ' Your account has the same save.'
+                    ? ` ${There} could not be given the last save; it gets it the next time the app can reach it.`
+                    : ` ${There} has the same save.`
                   : ''
               }`
-            : `“${current.name}” is saved to your account, with nothing changed since.`
+            : `“${current.name}” is saved to ${there}, with nothing changed since.`
         : signedIn
           ? 'The session is kept in this browser, a moment after every change, and is not in your account yet. Save puts it there under a name.'
           : nameable
@@ -953,20 +1243,28 @@ export default function SessionControls({
 
   const saveInfo = saving
     ? 'Saving the session now.'
-    : onFile
-      ? `Writes what is on the field over “${current.name}” on disk, at one press${inAccount ? ', and saves it to your account with the same press' : ''}. Its file is ${current.file}.`
-      : signedIn && current
-        ? `Saves what is on the field over “${current.name}” in your account, at one press.`
-        : files?.keepsPaths
-          ? `Asks where, and writes the session to a file there: ${FILE_HOLDS}. From then on a press saves over that file.`
-          : available && !account
-            ? 'Sessions are saved to your account, so this asks you to sign in first, or writes the session to a file instead. This browser keeps the session by itself all the same.'
-            : available
-              ? 'Asks for a name and saves the session to your account: the strokes, their sounds, the instrument and the effects. It can go to a file from the same panel.'
-              : `Writes the session to a file for you to keep: ${FILE_HOLDS}. Open brings it back, here or in the desktop app. This browser keeps the session by itself all the same.`
+    : copyOnly
+      ? SERVER_SHARES_NONE
+      : onFile
+        ? `Writes what is on the field over “${current.name}” on disk, at one press${
+            inAccount && !sessions.cannotSave
+              ? `, and saves it ${whose ? `over ${there}` : 'to your account'} with the same press`
+              : ''
+          }. Its file is ${current.file}.${sessions.cannotSave ? ` ${SERVER_SHARES_NONE}` : inAccount && oneCopy ? ONE_COPY : ''}`
+        : signedIn && current
+          ? `Saves what is on the field over “${current.name}”${whose ? `, ${there},` : ' in your account,'} at one press.${oneCopy ? ONE_COPY : ''}`
+          : files?.keepsPaths
+            ? `Asks where, and writes the session to a file there: ${FILE_HOLDS}. From then on a press saves over that file.`
+            : available && !account
+              ? 'Sessions are saved to your account, so this asks you to sign in first, or writes the session to a file instead. This browser keeps the session by itself all the same.'
+              : available
+                ? 'Asks for a name and saves the session to your account: the strokes, their sounds, the instrument and the effects. It can go to a file from the same panel.'
+                : `Writes the session to a file for you to keep: ${FILE_HOLDS}. Open brings it back, here or in the desktop app. This browser keeps the session by itself all the same.`
   const openInfo = available
     ? account
-      ? 'Lists the sessions saved to your account, to open one in place of what is on the field, or to delete one. A session file opens from the same panel.'
+      ? sessions.shared !== null
+        ? 'Lists the sessions saved to your account, to open one in place of what is on the field, to share one or to delete one, and under them the pieces other people share with you. A session file opens from the same panel.'
+        : 'Lists the sessions saved to your account, to open one in place of what is on the field, or to delete one. A session file opens from the same panel.'
       : 'Sessions are saved to your account, so this asks you to sign in first, or opens a session from a file instead. Signing in leaves the field as it is.'
     : 'Opens a session from a file, in place of what is on the field. It asks first when the field has changes that were not saved.'
 
@@ -1022,10 +1320,12 @@ export default function SessionControls({
       className={`al-cell gap-1 px-1.5 text-[10px] ${compact ? 'w-[60px]' : 'max-w-[140px] min-w-[60px]'}`}
       title={
         saves
-          ? `${current.name}. ${stateTitle} Click to save.`
+          ? `${current.name}. ${stateTitle} ${sharedTitle}Click to save.`
           : renames
-            ? `${compact ? `${current.name}. ` : ''}${stateTitle}. Click to rename it or save a copy.`
-            : `${current.name}. ${stateTitle}. Click to save it as another file.`
+            ? `${compact ? `${current.name}. ` : ''}${stateTitle}. ${sharedTitle}${
+                whose ? 'Click to save it, or to save a copy of your own.' : 'Click to rename it or save a copy.'
+              }`
+            : `${current.name}. ${stateTitle}. ${sharedTitle}Click to save it as another file.`
       }
       data-testid="save-state"
       data-save-state={saveState}
@@ -1035,17 +1335,32 @@ export default function SessionControls({
       {...infoProps(
         failed ? 'Not saved' : 'Session',
         saves
-          ? infoText(stateInfo, `A press saves it to ${place}.`, keyLine('session.save'))
+          ? infoText(stateInfo, sharedInfo, `A press saves it to ${place}.`, keyLine('session.save'))
           : renames
-          ? infoText(stateInfo, 'A press opens its name, to rename it or to save a copy.')
+          ? infoText(
+              stateInfo,
+              sharedInfo,
+              whose
+                ? 'A press opens Save: over the one copy for everyone, or as a copy of your own.'
+                : 'A press opens its name, to rename it or to save a copy.',
+            )
           : infoText(
               stateInfo,
+              sharedInfo,
               'A press asks where, and saves it as another file: the session is on that one from then on.',
               keyLine('session.saveAs'),
             ),
       )}
     >
       <span className="truncate">{label}</span>
+      {oneCopy && (
+        // Someone else's piece, or one's own that is shared: the mark keeps its width where the name is cut short.
+        <span
+          className="size-1.5 shrink-0 rounded-full border border-al-muted"
+          aria-label={whose ? `shared by ${whose}` : `shared with ${peopleCount(sharedWith)}`}
+          data-testid="session-shared-mark"
+        />
+      )}
       {current.edited && !saving && !failed && (
         <span className="size-1 shrink-0 rounded-full bg-al-accent" aria-label="edited" />
       )}
@@ -1156,7 +1471,7 @@ export default function SessionControls({
                   keys={keys('Mod+S')}
                   name="Save"
                   info={infoText(saveInfo, keyLine('session.save'))}
-                  onPress={hand(onSave)}
+                  onPress={copyOnly ? () => onPanelChange('save') : hand(onSave)}
                   disabled={saving}
                   testId="session-save"
                 />
@@ -1167,7 +1482,13 @@ export default function SessionControls({
                   keys={keys('Mod+Shift+S')}
                   name="Save As"
                   info={infoText(
-                    `Asks where, and writes the session to a .${SESSION_FILE_EXTENSION} file there: ${FILE_HOLDS}. The session is on that file from then on${inAccount && onFile ? ', and the account keeps the one saved under the first' : ''}.`,
+                    `Asks where, and writes the session to a .${SESSION_FILE_EXTENSION} file there: ${FILE_HOLDS}. The session is on that file from then on${
+                      inAccount && onFile
+                        ? whose
+                          ? `, and ${there} stays as it was last saved`
+                          : ', and the account keeps the one saved under the first'
+                        : ''
+                    }.`,
                     keyLine('session.saveAs'),
                   )}
                   onPress={hand(onSaveFile)}
@@ -1188,7 +1509,11 @@ export default function SessionControls({
                 <MenuRow
                   label="Open from account…"
                   name="Open from account"
-                  info="Lists the sessions saved to your account, to open one in place of what is on the field, or to delete one. One saved on another machine or in a browser is here too."
+                  info={
+                    sessions.shared !== null
+                      ? 'Lists the sessions saved to your account, to open one in place of what is on the field, to share one or to delete one, and under them the pieces other people share with you.'
+                      : 'Lists the sessions saved to your account, to open one in place of what is on the field, or to delete one. One saved on another machine or in a browser is here too.'
+                  }
                   onPress={() => onPanelChange('account')}
                   disabled={sessions.busy !== null}
                   testId="session-account-open"
@@ -1196,18 +1521,26 @@ export default function SessionControls({
               )}
               {signedIn && (
                 <MenuRow
-                  label={inAccount ? 'In your account' : 'Save to account'}
+                  label={inAccount ? (whose ? `Shared by ${whose}` : 'In your account') : 'Save to account'}
                   keys={accountState ?? undefined}
-                  name={inAccount ? 'In your account' : 'Save to account'}
+                  name={inAccount ? (whose ? 'Shared with you' : 'In your account') : 'Save to account'}
                   info={
                     sessions.newer
                       ? sessions.newer.named
                         ? 'Your account already has a session of this name. A press asks which of the two stays.'
-                        : 'Your account has a newer save of this session, from somewhere else. A press asks which of the two stays.'
+                        : sessions.newer.savedBy
+                          ? `${sessions.newer.savedBy.name ?? 'Someone else'} saved this session since it was opened here, and there is one copy for everyone. A press asks which of the two stays.`
+                          : `${There} has a newer save of this session, from somewhere else. A press asks which of the two stays.`
                       : inAccount
-                        ? `“${current.name}” is kept in your account too: Save writes its file and the account together, and a save from another machine is picked up when the app starts or comes back to the front. ${
+                        ? `${
+                            whose
+                              ? `“${current.name}” is ${there}, shared with you: Save ${
+                                  onFile ? 'writes its file and replaces' : 'replaces'
+                                } the one copy for everyone, and a save by someone else is asked about when the app starts or comes back to the front.`
+                              : `“${current.name}” is kept in your account too: Save writes its file and the account together, and a save from another machine is picked up when the app starts or comes back to the front.`
+                          } ${
                             current.behind
-                              ? 'The account could not be given the last save; a press tries again.'
+                              ? `${whose ? There : 'The account'} could not be given the last save; a press tries again.`
                               : current.edited
                                 ? 'It has changed here since; a press saves it.'
                                 : 'The two are in step.'
@@ -1275,11 +1608,13 @@ export default function SessionControls({
         ) : (
           <>
             {account ? (
-              <OpenPanel sessions={sessions} onClose={close} />
+              <OpenPanel sessions={sessions} onClose={close} fileRow={openFileRow} />
             ) : (
-              <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+              <>
+                <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+                {openFileRow}
+              </>
             )}
-            {openFileRow}
           </>
         )}
       </HeaderPanel>
