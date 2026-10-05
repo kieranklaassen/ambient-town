@@ -2791,6 +2791,31 @@
 }
 
 /*
+  The stations' offer under a one-row bar: on the field's foot, as it is in
+  focus mode. The bar's notes lie over the tool row there, and a press meant
+  for a tool must not answer a question the browser remembers the answer to.
+  Its edge is a shadow, so its cells keep every pixel of its height.
+*/
+.al-field-offer {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.al-field-offer > * {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  block-size: 20px;
+  background: var(--color-al-panel);
+  box-shadow: 0 0 0 1px var(--color-al-rule);
+  line-height: 20px;
+}
+
+/*
   The gap over the bottom bar is the foot of the panes above it, not the head
   of the bar: the bar and the info view beside it keep every pixel of their
   rows, so a chain's seven rows are the 140px its plates and columns are built

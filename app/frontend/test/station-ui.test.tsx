@@ -609,9 +609,15 @@ describe('a page among stations', () => {
       for (const id of ['station-offer-control', 'station-offer-play']) {
         expect(screen.getByTestId(id).className).toContain('pointer-coarse:min-w-16')
       }
+      // Two rows tall, its question is read whole on two lines: a phone is too narrow for it on one.
+      const words = () => screen.getByTestId('station-offer').querySelector('span')!
+      expect(words().textContent).toBe(offerNote(MAIN).text)
+      expect(words().className).toContain('pointer-coarse:line-clamp-2')
+      expect(words().className).toContain('pointer-coarse:whitespace-normal')
       cleanup()
       await beside()
       expect(screen.getByTestId('station-offer').className).not.toContain('pointer-coarse:h-10!')
+      expect(words().className).not.toContain('line-clamp')
       expect(screen.getByTestId('station-offer-control').className).toContain('pointer-coarse:min-w-16')
     })
   })

@@ -7,9 +7,10 @@ interface StationOfferProps {
   /** The page's station as it is shown (`useStationNotes`). */
   station: StationNotes
   /**
-   * The notes stand over the field: in focus mode, and under the one-row bar
-   * of a small screen. Under a finger the offer is then 40px tall. In the
-   * two-row bar it keeps the row's height, since that bar gains no row.
+   * The offer stands over the field: in focus mode, and under the one-row bar
+   * of a small screen. Under a finger it is then 40px tall, with its words on
+   * two lines. In the two-row bar it keeps the row's height, since that bar
+   * gains no row.
    */
   overField: boolean
 }
@@ -32,7 +33,11 @@ export default function StationOffer({ station, overField }: StationOfferProps) 
       data-testid="station-offer"
       {...infoProps(note.heading, note.info)}
     >
-      <span className="min-w-0 truncate" title={note.text}>
+      {/* Under a finger the offer is two rows tall, and the question is read whole on two lines. */}
+      <span
+        className={`min-w-0 truncate ${overField ? 'pointer-coarse:line-clamp-2 pointer-coarse:leading-[13px] pointer-coarse:whitespace-normal' : ''}`}
+        title={note.text}
+      >
         {note.text}
       </span>
       <button

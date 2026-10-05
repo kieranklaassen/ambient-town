@@ -4204,6 +4204,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
   agent.pageRef.current = page
 
+  // The stations' offer stands among the top bar's notes. Under a one-row bar those lie over the tool row,
+  // and a press meant for a tool is not to answer a question the browser remembers the answer to: there the
+  // offer stands on the field's foot, as it does in focus mode.
+  const stationOffer = <StationOffer station={stationNotes} overField={layout.focus || layout.menuBar} />
+  const offerOnField = layout.menuBar && !layout.focus && stationNotes.role === 'offered'
+
   // What the top bar has to say: the audio waiting or failing, a take, Keep, an export, an upload,
   // and a channel that has appeared on Link.
   const topBarNotes = (
@@ -4219,7 +4225,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         onDismiss={linkOffers.dismiss}
       />
       {/* The offer, and the one station note that holds: a line that passes, or the lasting one (`useStationNotes`). */}
-      <StationOffer station={stationNotes} overField={layout.focus || layout.menuBar} />
+      {!offerOnField && stationOffer}
       <StationNoteLine station={stationNotes} />
       {tapNote && (
         <p
@@ -5172,6 +5178,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             // In focus mode the field has no tool row: the bar under it holds the tools it needs. What stands
             // here then is the mark on the field's corner, which opens the station list while the top bar is away.
             layout.focus ? <StationMark station={stationNotes} /> : (
+            <>
+            {offerOnField && <div className="al-field-offer">{stationOffer}</div>}
             <PaintToolbar
               tool={tool}
               onToolChange={setTool}
@@ -5231,6 +5239,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 )
               }
             />
+            </>
             )
           }
         />
