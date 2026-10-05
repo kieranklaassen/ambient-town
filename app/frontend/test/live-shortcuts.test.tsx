@@ -353,6 +353,36 @@ describe('Delete with the keys on a knob', () => {
     }
     expect(heard).toEqual(['start', 'knob 0.35', 'end', 'start', 'fader 0', 'end'])
   })
+
+  // A knob of two places (an effect's switch) does not go back on a double-click: that is two presses to
+  // it. So the page's own way back, which hands the knob a double-click, must never be what Delete comes to
+  // on one: the kit takes the key first, and the page is told of none.
+  it.each(['Delete', 'Backspace'])('%s on the kit’s switch is the kit’s own: the page is not asked to put it back', (key) => {
+    const heard: string[] = []
+    const actions = listen({ strokeSelected: true })
+    render(
+      <Knob
+        label="Lamp"
+        value={1}
+        defaultValue={0}
+        min={0}
+        max={1}
+        step={1}
+        wholeSteps
+        onChangeStart={() => heard.push('start')}
+        onChange={(value: number) => heard.push(`lamp ${value}`)}
+        onChangeEnd={() => heard.push('end')}
+      />,
+    )
+    const lamp = screen.getByRole('slider', { name: 'Lamp' })
+    lamp.focus()
+    fireEvent.keyDown(lamp, { key, code: key })
+    expect(heard).toEqual(['start', 'lamp 0', 'end'])
+    expect(actions).toEqual([])
+    // What the page's way would do if it were ever reached: nothing, on a switch.
+    expect(resetFocusedControl()).toBe(true)
+    expect(heard).toEqual(['start', 'lamp 0', 'end'])
+  })
 })
 
 describe('copy, cut and paste on the keys', () => {

@@ -119,7 +119,7 @@ const DEGREE = integer('A chord of the key as a scale degree: 0 is the home chor
 function describeChords(host: AgentHost) {
   const state = host.state()
   const { chords, scale } = state
-  const names = chordNames(chords, scale)
+  const names = chordNames(chords, scale, state.chordHold)
   return {
     playing: state.chordsPlaying,
     key: chordKeyName(scale),

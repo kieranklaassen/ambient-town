@@ -27,8 +27,8 @@ import {
   type MockAudioNode,
 } from '@kieranklaassen/live-mix/testing'
 
-import { DEFAULT_CHORDS, chordParameters, withChord, type ChordSetup } from '@/audio/chords'
-import { voiceChords } from '@/audio/lilt/music'
+import { DEFAULT_CHORDS, chordParameters, withChord, withColour, type ChordSetup } from '@/audio/chords'
+import { noteName, voiceChords } from '@/audio/lilt/music'
 import { standIn, standInFor } from '@/agent/testing-engine'
 import { MASTER_LIMITER, soundOps } from '@/audio/arrangement-score'
 import { STRIP_LEVEL_MAX, createLiveControlSurface } from '@/audio/live-controls'
@@ -1883,6 +1883,34 @@ describe('Chords in front of the instrument', () => {
     )
   })
 
+  it('says of a held chord the notes it sounds with, which are not the ones it has in the loop', () => {
+    const notes: string[] = []
+    const clock = { now: 50, tick: () => {} }
+    render(<Strip enabled notes={notes} clock={clock} />)
+    fireEvent.change(select('chords-colour'), { target: { value: '2' } })
+    // In the loop Em7 is led to from Cmaj7 and sits on its seventh.
+    expect(chord(1).title).toContain('Em7/D: D2 E3 G4 B4.')
+    fireEvent.click(chord(1))
+    fireEvent.click(screen.getByTestId('chords-play'))
+    advance(clock, 1)
+    notes.length = 0
+    fireEvent.click(screen.getByTestId('chords-hold'))
+    advance(clock, 0.05)
+    advance(clock, 0.05)
+    // Held, it sits on its fifth: what is struck is what its name and its info text say.
+    const struck = notes.filter((note) => note.startsWith('on')).map((note) => noteName(Number(note.slice(3))))
+    expect(struck).toEqual(['B1', 'E3', 'G4', 'D5'])
+    expect(chord(1).title).toContain(`Em7/B: ${struck.join(' ')}.`)
+    expect(findInfo(chord(1), document.body)?.entry.text).toContain(`Em7/B: ${struck.join(' ')}. It sounds now`)
+    // The others say how they would sit once the loop is moved to them.
+    expect(chord(0).title).toContain(
+      `: ${voiced(withColour(DEFAULT_CHORDS, null, 2), 0)[0].map(noteName).join(' ')}.`,
+    )
+    // Hold off, the four are led from one to the next again.
+    fireEvent.click(screen.getByTestId('chords-hold'))
+    expect(chord(1).title).toContain('Em7/D: D2 E3 G4 B4.')
+  })
+
   it('points the arrows and New chord at the chord that was clicked', () => {
     const edits: string[] = []
     render(<Strip enabled edits={edits} />)
@@ -2587,6 +2615,51 @@ describe('The mix', () => {
       fireEvent.pointerUp(window, { ...MOUSE, ...at(200) })
       expect(merging.onRequest).toHaveBeenCalledExactlyOnceWith(9, 7)
       scroller.scrollLeft = 0
+    })
+
+    it('reads where the strips stand again when one leaves the mix under a carried name, and lets go of a name whose own strip has left', async () => {
+      const HUM = { sampleId: 11, name: 'Low hum' }
+      const { live, channels } = await mixOf(RAIN, CHOIR, HUM)
+      const merging = mergingOf()
+      const mixWith = (...left: MixChannel[]) => (
+        <Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: left, merging }} />
+      )
+      const { rerender } = render(mixWith(...channels))
+      standStrips(7, 9, 11)
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(200) })
+      expect(strip(11).getAttribute('data-drop')).toBe('true')
+
+      // The channel between the two goes while the name is in hand (an undo by key, an agent): the third
+      // strip stands where the second stood, and the pointer is over the keys now.
+      stood?.mockRestore()
+      standStrips(7, 11)
+      await act(async () => rerender(mixWith(channels[0], channels[2])))
+      expect(strip(11).hasAttribute('data-drop')).toBe(false)
+      expect(screen.getByTestId('mixer-carried').textContent).toBe('Rain on tin')
+      // Over the strip where it stands now, it is the one the name would go into.
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      expect(strip(11).getAttribute('data-drop')).toBe('true')
+      expect(screen.getByTestId('mixer-carried').textContent).toBe('Rain on tininto Low hum')
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(120) })
+      expect(merging.onRequest).toHaveBeenCalledExactlyOnceWith(7, 11)
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 0))
+      })
+
+      // The strip of the name in hand goes: there is nothing to carry any more, and nothing is lit for it.
+      merging.onRequest.mockClear()
+      fireEvent.pointerDown(part(7, 'name'), { ...MOUSE, ...at(20) })
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(120) })
+      expect(strip(11).getAttribute('data-drop')).toBe('true')
+      stood?.mockRestore()
+      standStrips(11)
+      await act(async () => rerender(mixWith(channels[2])))
+      expect(screen.getByTestId('mixer-strips').classList.contains('al-mix__strips--carrying')).toBe(false)
+      fireEvent.pointerMove(window, { ...MOUSE, ...at(40) })
+      expect(strip(11).hasAttribute('data-drop')).toBe(false)
+      fireEvent.pointerUp(window, { ...MOUSE, ...at(40) })
+      expect(merging.onRequest).not.toHaveBeenCalled()
     })
 
     it('takes a name under a finger only once it has been held, so a swipe still scrolls the strips', async () => {

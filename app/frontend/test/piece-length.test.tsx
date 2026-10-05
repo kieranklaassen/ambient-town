@@ -548,7 +548,8 @@ describe('Dragging the end of the brace', () => {
   // Sixteen bars across the pane: 12.5 px a beat, 50 px a bar.
   const PX_PER_BEAT = PANE_PX / 64
 
-  function setup(bars = 16) {
+  // `fitted`: the whole piece lies across the pane, as at zoom 1, so a beat is narrower in a longer piece.
+  function setup(bars = 16, fitted = false) {
     const pane = {
       scrollLeft: 0,
       scrollWidth: PANE_PX,
@@ -569,7 +570,7 @@ describe('Dragging the end of the brace', () => {
           viewRef: { current: pane as unknown as HTMLDivElement },
           extentRef: { current: extent as unknown as HTMLDivElement },
           bars: props.bars,
-          pxPerBeat: PX_PER_BEAT,
+          pxPerBeat: fitted ? PANE_PX / (props.bars * 4) : PX_PER_BEAT,
           ...calls,
         }),
       { initialProps: { bars } },
@@ -617,6 +618,40 @@ describe('Dragging the end of the brace', () => {
     expect(calls.onGestureEnd).toHaveBeenCalledTimes(1)
     expect(target.releasePointerCapture).toHaveBeenCalledWith(1)
     expect(hook.result.current.view).toBeNull()
+  })
+
+  it('takes hold of the end where it is by then: a length that changed under a press held still is not taken back', () => {
+    const { calls, hook, pointer, handle } = setup(16, true)
+    act(() => handle().onPointerDown(pointer(798)))
+    // An arrow key with the button down and the pointer still (an undo or an agent does the same): a bar longer.
+    act(() => handle().onKeyDown({ key: 'ArrowRight', preventDefault: vi.fn() } as never))
+    expect(calls.onBarsChange).toHaveBeenLastCalledWith(17)
+    // Four pixels and the drag takes hold. The end is still at the pane's edge, two pixels from the press:
+    // read against the sixteen bars of the press, it would be a bar short, and the bar just added would go.
+    act(() => handle().onPointerMove(pointer(794)))
+    expect(calls.onGestureStart).toHaveBeenCalledTimes(1)
+    expect(calls.onBarsChange).toHaveBeenCalledTimes(1)
+    // The scale that stands still is the one the piece is drawn at now.
+    expect(hook.result.current.view).toEqual({ pxPerBeat: PANE_PX / 68, extentPx: PANE_PX })
+    // From there the end follows the pointer as ever: half the pane is half of seventeen bars.
+    act(() => handle().onPointerMove(pointer(400)))
+    expect(calls.onBarsChange).toHaveBeenLastCalledWith(9)
+    act(() => handle().onPointerUp(pointer(400)))
+    expect(calls.onGestureEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads a press from where it was made when only the pane has scrolled under it, as before', () => {
+    const { pane, calls, pointer, handle } = setup()
+    // The pane stands half way along, and the end is pressed two pixels short of it.
+    pane.scrollLeft = 400
+    act(() => handle().onPointerDown(pointer(398)))
+    // Following takes the pane back to the start under the held press: neither the length nor the scale moved.
+    pane.scrollLeft = 0
+    act(() => handle().onPointerMove(pointer(394)))
+    // The end goes to where the pointer is by now, four pixels left of the press: eight bars.
+    expect(calls.onBarsChange).toHaveBeenLastCalledWith(8)
+    act(() => handle().onPointerUp(pointer(394)))
+    expect(calls.onGestureEnd).toHaveBeenCalledTimes(1)
   })
 
   it('scrolls on while the pointer is held at the edge of the pane, so the piece can be made longer than what is in view', () => {
