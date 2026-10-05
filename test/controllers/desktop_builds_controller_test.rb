@@ -185,6 +185,30 @@ class DesktopBuildsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 20_000, response.parsed_body["bytes_received"]
   end
 
+  # The sender sends a slice again when it did not hear the answer. Of the last one that may be
+  # because the server stopped once the slice was counted: nothing is left to send after it.
+  test "the last slice sent again, where the file is whole and was never checked, has it checked" do
+    sign_in_as(@owner)
+    build = announce_build
+    put file_desktop_build_path(build, offset: 0), params: IMAGE[0, 20_000], headers: octets
+    File.binwrite build.path, IMAGE
+    build.update_columns(bytes_received: IMAGE.bytesize)
+
+    put file_desktop_build_path(build, offset: 20_000), params: IMAGE[20_000..], headers: octets
+    assert_response :success
+    assert_equal "published", response.parsed_body["status"]
+    assert_equal build, DesktopBuild.latest
+
+    wrong = announce_build(OTHER_IMAGE)
+    File.binwrite wrong.path, IMAGE.first(OTHER_IMAGE.bytesize)
+    wrong.update_columns(bytes_received: OTHER_IMAGE.bytesize)
+
+    put file_desktop_build_path(wrong, offset: 10_000), params: OTHER_IMAGE[10_000..], headers: octets
+    assert_response :unprocessable_entity
+    assert_equal DesktopBuildsController::NOT_THE_FILE, response.parsed_body["error"]
+    assert_equal [ build ], DesktopBuild.all.to_a
+  end
+
   test "more than was announced, and a slice with no bytes, are refused" do
     sign_in_as(@owner)
     build = announce_build

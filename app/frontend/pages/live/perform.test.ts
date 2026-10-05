@@ -40,6 +40,7 @@ import {
   followPiece,
   isIn,
   ladderOf,
+  playOnceRead,
   playableSet,
   soundTrack,
   standardDials,
@@ -1234,6 +1235,74 @@ describe('a rig kept on a piece', () => {
     arrangement.undo()
     expect(rig.snapshot).toMatchObject({ scene: null, set: { scenes: [] } })
     expect(rig.go('night')).toBe(false)
+    stop()
+  })
+})
+
+describe('a cue or a sound of the hand played once its sound is read', () => {
+  const stroke = (sampleId: number, id: string) =>
+    createSampleRegion({ sampleId, name: `Sound ${sampleId}`, url: `/${sampleId}.wav`, startSec: 0, sourceDurationSec: 4, id })
+
+  /** A piece whose cue "bell" plays sound 8, on a rig with the sound on that follows it. */
+  function performed() {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke(7, 'a')], 'Paint')
+    arrangement.setPerform({ ...emptyPerformSet(), cues: [{ id: 'bell', name: 'Bell', sample: '8' }] }, 'Add cue')
+    const rig = new PerformRig(arrangement.snapshot.perform, { bpm: () => arrangement.bpm, seed: () => 1 })
+    const stop = followPiece(rig, arrangement)
+    const made = sound([BED])
+    rig.attach(made.host)
+    made.engine.transport.start()
+    // A sound still to be read: `read` is its audio arriving, `fail` the reading going wrong.
+    let read = async () => {}
+    let fail = () => {}
+    const reading = new Promise<void>((resolve, reject) => {
+      read = async () => {
+        await made.engine.samples.load('8', tone())
+        resolve()
+      }
+      fail = () => reject(new Error('gone'))
+    })
+    return { arrangement, rig, stop, ...made, reading: () => reading, read, fail }
+  }
+
+  it('plays it when its sound is in, and answers when it starts', async () => {
+    const { arrangement, rig, ctx, reading, read, stop } = performed()
+    const cued = playOnceRead(arrangement, reading, () => rig.cue('bell', { quantize: 'none' }))
+    expect(ctx.sources).toHaveLength(0)
+    await read()
+    expect(await cued).toBeCloseTo(START)
+    expect(ctx.sources).toHaveLength(1)
+    // A sound of the hand goes the same way.
+    expect(await playOnceRead(arrangement, reading, () => rig.fire(8, { quantize: 'none' }))).toBeCloseTo(START)
+    expect(ctx.sources).toHaveLength(2)
+    stop()
+  })
+
+  it('plays nothing when its sound could not be read', async () => {
+    const { arrangement, rig, ctx, reading, fail, stop } = performed()
+    const cued = playOnceRead(arrangement, reading, () => rig.cue('bell', { quantize: 'none' }))
+    fail()
+    expect(await cued).toBeNull()
+    expect(ctx.sources).toHaveLength(0)
+    stop()
+  })
+
+  it('plays nothing on a piece that took the field while its sound was read', async () => {
+    const { arrangement, rig, engine, ctx, reading, read, stop } = performed()
+    // Another piece with a cue of the same id, which plays another sound: that one is here already.
+    const other = new Arrangement()
+    other.commit([stroke(7, 'a')], 'Paint')
+    other.setPerform({ ...emptyPerformSet(), cues: [{ id: 'bell', name: 'Gong', sample: '9' }] }, 'Add cue')
+    await engine.samples.load('9', tone())
+
+    const cued = playOnceRead(arrangement, reading, () => rig.cue('bell', { quantize: 'none' }))
+    const fired = playOnceRead(arrangement, reading, () => rig.fire(8, { quantize: 'none' }))
+    arrangement.replace(other.score)
+    await read()
+    expect(await cued).toBeNull()
+    expect(await fired).toBeNull()
+    expect(ctx.sources).toHaveLength(0)
     stop()
   })
 })

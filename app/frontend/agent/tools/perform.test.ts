@@ -709,6 +709,27 @@ describe('cues', () => {
   })
 })
 
+describe('a cue asked for while another piece takes the field', () => {
+  it('says the piece left, not that the sound could not be read', async () => {
+    const host = createTestHost()
+    const hit = host.state().sounds.find((sound) => sound.kind === 'oneshot')!
+    await call(host, 'add_cue', { soundId: hit.id, name: 'Bell' })
+    // As the page does it: the cue's sound is read first, and a piece that took the field in that wait is played nothing.
+    const opened = () => {
+      host.arrangement.replace()
+      return Promise.resolve(null)
+    }
+    host.playCue = opened
+    expect(await refusal(host, 'play_cue', { cue: 'Bell' })).toBe(
+      'Another piece took the field while this was read, so nothing was played.',
+    )
+    host.fireSound = opened
+    expect(await refusal(host, 'play_cue', { soundId: hit.id })).toBe(
+      'Another piece took the field while this was read, so nothing was played.',
+    )
+  })
+})
+
 describe('reset_performance', () => {
   it('gives the piece back as it was composed, and the set stays', async () => {
     const host = createTestHost()

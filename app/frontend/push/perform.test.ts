@@ -15,7 +15,7 @@ import {
 } from '@kieranklaassen/live-mix'
 import { MockAudioBuffer } from '@kieranklaassen/live-mix/testing'
 
-import { KEYS_TRACK, soundTrack } from '@/pages/live/perform'
+import { KEYS_TRACK, playOnceRead, soundTrack } from '@/pages/live/perform'
 import { rigEngineOf } from '@/pages/live/perform-engine'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
@@ -378,6 +378,24 @@ describe('the cues on the near row', () => {
     made.push.tapPad(0, 0)
     await settle()
     expect(said(made)).toBe('Sea did not play: the sound is off, or its sample could not be read')
+  })
+
+  it('says another piece took the field when a cue did not play for that, with its sound on and in hand', async () => {
+    const made = await rig({ cues: [SEA_CUE] })
+    const { push, host, engine } = made
+    await playing(made)
+    await engine.engine.samples.load(SEA_CUE.sample, new MockAudioBuffer(1, 48_000, 48_000) as unknown as AudioBuffer)
+    // As the page plays a cue: its sound is read first, and a session is opened in that wait.
+    let opened!: () => void
+    const reading = new Promise<void>((resolve) => (opened = resolve))
+    host.playCue = (cueId) => playOnceRead(host.arrangement, () => reading, () => host.perform.cue(cueId))
+    push.tapPad(0, 0)
+    host.arrangement.replace()
+    opened()
+    await settle()
+    await settle()
+    expect(host.perform.snapshot.live).toBe(true)
+    expect(said(made)).toBe('Sea did not play: another piece took the field')
   })
 
   it('makes the brush in hand a cue with the dim pad after the last, as one undo step', async () => {

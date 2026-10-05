@@ -154,6 +154,28 @@ export function followPiece(rig: PerformRig, piece: PerformedPiece): () => void 
   return piece.onChange(follow)
 }
 
+/**
+ * Plays something on the rig once its sound has been read: a cue of the set, or a sound of the hand.
+ * `read` is the reading and `play` the move. The pad was pressed on the piece that was there
+ * (`Arrangement.piece`): when another has taken the field by the time the sound is in, nothing is
+ * played, since a cue of the same id there is another cue, and what sounded went with the piece that
+ * left. Answers what `play` answers, or null when the sound could not be read or the piece has left.
+ */
+export async function playOnceRead(
+  arrangement: { readonly piece: number },
+  read: () => Promise<unknown>,
+  play: () => number | null,
+): Promise<number | null> {
+  const { piece } = arrangement
+  try {
+    await read()
+  } catch {
+    // It could not be read: its row in the browser says why.
+    return null
+  }
+  return arrangement.piece === piece ? play() : null
+}
+
 // The rig -----------------------------------------------------------------------
 
 /** What the rig plays on once the sound is on. */

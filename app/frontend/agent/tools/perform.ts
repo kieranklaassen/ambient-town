@@ -54,7 +54,7 @@ import { startOf } from '@/pages/live/soundcloud/track-text'
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
-import { AUDIO_HELD, SOUND_ID, findSound } from './shared'
+import { AUDIO_HELD, SOUND_ID, findSound, samePiece } from './shared'
 
 /** The longest name a scene or a cue takes: what the deck's own field holds. */
 const NAME_LENGTH = 40
@@ -546,7 +546,7 @@ export const performTools: AgentTool[] = [
     name: 'play_cue',
     title: 'Play a cue',
     description:
-      'Plays a cue of the set once, as a press on its pad does: on the next beat (cuesOn in get_perform), through the same effects as the painted sounds, each call a voice of its own. With soundId in place of cue it plays any sound the page lists once in the same way, without making it a cue: what a press on a sound of the hand does while the piece is performed in focus mode. The answer says in how many seconds it starts. It needs the sound to be on: where it is off, or the sound cannot be read, nothing is played and the answer says which. Nothing is written to the piece. You cannot hear it; the person does.',
+      'Plays a cue of the set once, as a press on its pad does: on the next beat (cuesOn in get_perform), through the same effects as the painted sounds, each call a voice of its own. With soundId in place of cue it plays any sound the page lists once in the same way, without making it a cue: what a press on a sound of the hand does while the piece is performed in focus mode. The answer says in how many seconds it starts. It needs the sound to be on: where it is off, or the sound cannot be read, nothing is played and the answer says which. Nor is anything played when another piece takes the field while the sound is read: a cue is played on the piece it was asked of. Nothing is written to the piece. You cannot hear it; the person does.',
     area: 'performing',
     input: object({
       cue: CUE,
@@ -558,6 +558,7 @@ export const performTools: AgentTool[] = [
         fail('Give cue, a cue of the set, or soundId, any listed sound to play once: one of the two.')
       }
       const { set } = host.perform.snapshot
+      const piece = host.arrangement.piece
       let played: { cue?: string; soundId: number | null; name: string }
       let at: number | null
       let grid: LaunchQuantize = set.cueQuantize
@@ -573,6 +574,8 @@ export const performTools: AgentTool[] = [
       }
       await host.settle()
       if (at === null) {
+        // Its sound is read first, and that is a wait: the page plays nothing on a piece that took the field in it.
+        samePiece(host, piece, 'nothing was played')
         fail(
           host.perform.snapshot.live
             ? `"${played.name}" was not played: its sound could not be read. get_sound with its soundId says why.`
