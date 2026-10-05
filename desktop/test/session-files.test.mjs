@@ -317,4 +317,14 @@ describe('a file the app was started with', () => {
     assert.equal(sessionFileAmong(['/app/electron', join(documents, 'gone.ambient')]), null)
     assert.equal(sessionFileAmong(['/app/electron', '.']), null)
   })
+
+  it('is looked for from the folder the launch was made in, and answered as the place it is', () => {
+    const path = join(documents, 'Rain.ambient')
+    writeFileSync(path, BYTES)
+    // A launch from a terminal that stands in the documents folder, while this one stands somewhere else.
+    assert.equal(sessionFileAmong(['/app/electron', 'Rain.ambient'], documents), path)
+    assert.equal(sessionFileAmong(['/app/electron', './Rain.ambient'], documents), path)
+    assert.equal(sessionFileAmong(['/app/electron', 'Rain.ambient'], root), null)
+    assert.equal(sessionFileAmong(['/app/electron', path], root), path)
+  })
 })

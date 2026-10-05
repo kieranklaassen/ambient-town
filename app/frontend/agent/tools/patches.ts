@@ -13,7 +13,7 @@ import {
 
 import { withCurrentPatchIds } from '@/audio/device-ids'
 import { PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
-import { PACKS, packById } from '@/audio/factory-packs'
+import { PACKS, packById, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, soundPacksArrived } from '@/audio/factory-sounds'
 import { checkPatch, playsSample } from '@/audio/made-render'
 import {
@@ -65,6 +65,10 @@ const PATCH_ID = string('A preset or chain id from list_patches.')
 
 /** What list_patches calls the factory presets that belong to no pack. */
 const FACTORY_PACK = 'factory'
+
+/** What list_patches adds when the packs' presets are not here to list. The runner asked for them before the tool ran (run.ts), so they could not be fetched. */
+const PACKS_NOT_FETCHED =
+  `The presets of the packs could not be fetched (the page is offline, or has to be reloaded to fetch them), so none of them is listed. The factory presets are, under pack "${FACTORY_PACK}".`
 
 function describePatch(entry: PatchEntry) {
   const { patch, type, made } = entry
@@ -253,7 +257,7 @@ export const patchTools: AgentTool[] = [
     name: 'list_patches',
     title: 'List presets and chains',
     description:
-      'The instrument presets (an instrument with its settings and effects, loaded onto the Keys channel, "instrument") and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, and the devices it is built from. There are thousands of presets: narrow with pack, instrument, category or query, and page with offset.',
+      'The instrument presets (an instrument with its settings and effects, loaded onto the Keys channel, "instrument") and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, and the devices it is built from. There are thousands of presets: narrow with pack, instrument, category or query, and page with offset. When the packs\' presets could not be fetched (the page is offline) a note says so, and of the factory presets only those of no pack are listed.',
     area: 'patches',
     input: object({
       type: choice('Only presets, or only chains.', ['preset', 'chain']),
@@ -302,14 +306,22 @@ export const patchTools: AgentTool[] = [
           return words.every((word) => text.includes(word))
         })
       const offset = args.offset ?? 0
-      return { total: rows.length, offset, patches: rows.slice(offset, offset + (args.limit ?? 80)) }
+      // A pack's presets were asked for, alone or among the rest, and are not here: said, where the list alone would say the pack holds none.
+      const lacking =
+        PACKS.length > 0 && packPresets().length === 0 && args.pack !== FACTORY_PACK && args.type !== 'chain' && args.made !== true
+      return {
+        total: rows.length,
+        offset,
+        patches: rows.slice(offset, offset + (args.limit ?? 80)),
+        ...(lacking ? { note: PACKS_NOT_FETCHED } : {}),
+      }
     },
   },
   {
     name: 'list_packs',
     title: 'List the packs',
     description:
-      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets. Each has its id, its name, a line on what it is and how many presets and sounds it holds. The Pack bars of the Presets list and of the Factory sounds. list_patches with pack reads one pack\'s presets, list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, and one whose sounds could not says soundsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds.',
+      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets. Each has its id, its name, a line on what it is and how many presets and sounds it holds. The Pack bars of the Presets list and of the Factory sounds. list_patches with pack reads one pack\'s presets, list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, and one whose sounds could not says soundsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds, and says so in a note.',
     area: 'patches',
     input: object({}),
     readOnly: true,

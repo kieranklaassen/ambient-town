@@ -1499,6 +1499,30 @@ describe('Arrangement', () => {
     expect(arrangement.strokes.map((item) => item.id)).toEqual(['theirs'])
   })
 
+  it('numbers the steps of a new piece on from the piece before, so no number comes twice', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setDepth(0.5)
+    const before = arrangement.undoSteps
+    expect(before).toHaveLength(2)
+
+    arrangement.replace()
+    expect(arrangement.undoSteps).toEqual([])
+    arrangement.commit([stroke({ id: 'b' })], 'Paint')
+    arrangement.setDepth(0.25)
+    // Whoever kept the number of a step of the piece before does not find it among this one's.
+    expect(arrangement.undoSteps).toHaveLength(2)
+    expect(arrangement.undoSteps.filter((step) => before.includes(step))).toEqual([])
+
+    // A step taken back for good is still told from the one redo would bring back.
+    const mark = arrangement.undoSteps
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', startSec: 12 })], 'Paint')
+    expect(arrangement.undoSince(mark)).toBe(true)
+    expect(arrangement.snapshot.canRedo).toBe(false)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.snapshot.canRedo).toBe(true)
+  })
+
   it('is empty again after a new one takes its place, even mid-gesture', () => {
     const arrangement = new Arrangement()
     arrangement.setDepth(0.5)

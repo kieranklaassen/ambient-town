@@ -139,6 +139,18 @@ export async function runWindowCall(host: AgentHost | null, call: WindowCall): P
       error: 'use_tool takes the name of the tool to run, and its arguments: {"name": "set_vibe", "arguments": {}}.',
     }
   }
+  // What the tool is to be given goes under "arguments". A model that wrote it beside the name instead
+  // would have the tool run with nothing, and a tool that takes nothing it must be given answers ok
+  // to that: a seed "set" that only read the seed. So it is refused, with where the words go.
+  const beside = call.name === USE_TOOL ? Object.keys(call.arguments).filter((key) => key !== 'name' && key !== 'arguments') : []
+  if (beside.length > 0) {
+    await runTool(host, USE_TOOL, call.arguments, 'window')
+    const given = Object.fromEntries(beside.map((key) => [key, call.arguments[key]]))
+    return {
+      ok: false,
+      error: `use_tool takes the tool's own arguments under "arguments", and was given ${beside.map((key) => `"${key}"`).join(', ')} beside it. Nothing was run. Call it as {"name": "${name}", "arguments": ${JSON.stringify(given)}}.`,
+    }
+  }
   const outcome = await runTool(host, name, args, 'window')
   if (outcome.ok || call.name !== USE_TOOL) return outcome
   // The model called it without its schema in front of it: a refusal over the arguments comes with the schema.

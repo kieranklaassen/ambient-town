@@ -368,13 +368,19 @@ function accountAnswer(action) {
 
 /** A session file the app was opened with, kept until the page asks for it. */
 let pendingFile = null
+/**
+ * The page in the window has asked for that file, which it does as it starts to listen for the
+ * ones that follow. A page that is done loading sets that up a moment later, and what it is sent
+ * before then nobody hears.
+ */
+let pageListens = false
 
 /** A file the system handed the app: the page opens it, asking first when something would be lost. */
 function handOver(path) {
   if (!sessionFiles.allow(path)) return
   const [window] = BrowserWindow.getAllWindows()
   // No page yet to hear of it: it asks when it is there.
-  if (!window || window.webContents.isLoading()) pendingFile = path
+  if (!window || window.webContents.isLoading() || !pageListens) pendingFile = path
   else askPage({ action: 'open-file', path }, window)
 }
 
@@ -489,6 +495,18 @@ function createWindow() {
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+  // A page that has just come in, the first or one a reload brought, does not listen for a file yet.
+  window.webContents.on('did-navigate', () => {
+    pageListens = false
+  })
+  // A file kept while the window was loading, for a page that had already asked: it asks once, so
+  // the file is sent to it now that the window is done.
+  window.webContents.on('did-stop-loading', () => {
+    if (!pageListens || pendingFile === null) return
+    const path = pendingFile
+    pendingFile = null
+    askPage({ action: 'open-file', path }, window)
   })
   holdCloseForPage(window)
   void window.loadURL(`${ORIGIN}/`)
@@ -651,15 +669,16 @@ if (!app.requestSingleInstanceLock()) {
   // Two copies would write the same storage and scan the same plug-in list.
   app.quit()
 } else {
-  app.on('second-instance', (_event, args) => {
+  app.on('second-instance', (_event, args, workingDirectory) => {
     const [window] = BrowserWindow.getAllWindows()
     if (window) {
       if (window.isMinimized()) window.restore()
       window.focus()
     }
     // Started again with a session file (Windows and Linux open one so): this copy opens it,
-    // once its window is there when it is still starting.
-    const file = sessionFileAmong(args.slice(1))
+    // once its window is there when it is still starting. A name is counted from the folder
+    // that launch was made in, which is not this copy's.
+    const file = sessionFileAmong(args.slice(1), workingDirectory)
     if (file) handOver(file)
   })
 
@@ -716,6 +735,7 @@ if (!app.requestSingleInstanceLock()) {
   // The file the app was opened with, once: the page asks when it is there to open it.
   ipcMain.handle('ambient-live:session-pending', (event) => {
     if (!fromApp(event.senderFrame?.url)) return null
+    pageListens = true
     const file = pendingFile
     pendingFile = null
     return file

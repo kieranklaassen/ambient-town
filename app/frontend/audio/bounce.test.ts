@@ -103,6 +103,7 @@ import {
   type LiveEngineDeviceOptions,
 } from './live-engine'
 import { midiToFrequency } from './midi'
+import { DEFAULT_BPM, setFieldTempo } from './tempo'
 import { MEDIUM_DEVICE, NO_VIBE, VIBE_META, vibeMedium, vibeRoom, type VibeSetting } from './vibes'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -538,6 +539,43 @@ describe('bounce', () => {
       expect(allPosted(made).at(-1)).toEqual({ type: 'dispose' })
     }
     expect(limiters.slice(1).every((limiter) => limiter.disposed)).toBe(true)
+    expect(limiters[0].disposed).toBe(false)
+  })
+
+  it('disposes the effects of a chain whose next one could not be made for the file', async () => {
+    const { ctx, live, limiters } = await build()
+    await arrange(live)
+    const id = 'reluctant'
+    const node = asAudioContext(ctx).createGain()
+    // After the limiter in the master's chain: it plays in the piece, and its module does not load a second time.
+    live.engine.master.addInsert({
+      id,
+      input: node,
+      output: node,
+      params: {},
+      setParam: () => {},
+      getParam: () => 0,
+      bypass: false,
+      latencySec: 0,
+      dispose: () => node.disconnect(),
+    })
+    live.engine.devices.register(
+      {
+        id,
+        name: 'Reluctant',
+        kind: 'wasm',
+        category: 'dynamics',
+        version: 1,
+        params: {},
+        dynamicParams: true,
+        create: () => Promise.reject(new Error('Its module did not load.')),
+      },
+      { replace: true },
+    )
+    await expect(bounce(live, { devices, createContext })).rejects.toThrow('Its module did not load.')
+    // The limiter was made for the file before that: it is not left behind.
+    expect(limiters).toHaveLength(2)
+    expect(limiters[1].disposed).toBe(true)
     expect(limiters[0].disposed).toBe(false)
   })
 
@@ -1859,6 +1897,24 @@ describe('a bounce that comes in slowly', () => {
     expect(insertsOf(score, 'synth')).toEqual([])
   })
 
+  it('leaves a sound that is gone silent by layer too, under its own number and not a layer’s track', async () => {
+    const { live } = await build()
+    await live.loadSample(9, new ArrayBuffer(4))
+    // Sound 7 has no audio (a take this browser no longer keeps) and is painted at the top and at the bottom.
+    await paint(live, clip('a', 7, 0), clip('b', 7, 1.5), clip('c', 9, 2.5, { durationSec: 1.5 }))
+    render = steady
+    const gone = (sampleId: number) => sampleId === 7
+    expect((await bounce(live, { devices, createContext, gone })).silent).toEqual([7])
+
+    const result = await bounce(live, { devices, createContext, gone, fadeIn: 'layers', fadeInSec: 8, heights })
+    expect(result.fadeInLayers).toBe(3)
+    expect(result.silent).toEqual([7])
+    // Not known to be gone, it is still waited for.
+    await expect(
+      bounce(live, { devices, createContext, fadeIn: 'layers', fadeInSec: 8, heights }),
+    ).rejects.toThrow(/still loading/)
+  })
+
   it('is one layer without the strokes’ heights', async () => {
     const { live } = await build()
     await arrange(live)
@@ -2375,6 +2431,43 @@ describe('scheduleNotes', () => {
     const held: number[] = []
     await scheduleNotes(target, [at(5, false, 1), at(6, false, 2)], 5, (_c, timeSec) => held.push(timeSec))
     expect(held).toEqual([])
+  })
+
+  it('drops what would land on the block after the render’s last frame, where a browser refuses to be held', async () => {
+    const { target } = recorder()
+    const held: Held[] = []
+    // Ten seconds are 3750 blocks to the frame. A note-off a hair under the end and one half a block before it
+    // both land where the render stops; one a block earlier is still inside it.
+    const events = [at(10 - 1.5 * block, false, 3), at(10 - block / 2, false, 2), at(10 - 1e-9, false, 1)]
+    await scheduleNotes(target, events, 10, (_c, timeSec, send) => held.push({ timeSec, send }))
+    expect(blocks(held)).toEqual([3748.5])
+  })
+
+  it('asks for no hold past the end for chords whose last note-off is worked out a hair under it', async () => {
+    const { target } = recorder()
+    // At 100 bpm one pass and a fade of 20 s are 58.4 s, which the beat does not divide to the bit.
+    setFieldTempo(100)
+    try {
+      const lengthSec = (16 * 4 * 60) / 100 + 20
+      const chords = chordParameters(DEFAULT_CHORDS, { root: 0, scale: 'major' })
+      const events = planNotes({ held: [], chords }, lengthSec, INSTRUMENT_KEY_GAIN)
+      const last = events[events.length - 1]
+      // The chord that sounds at the end is let go there, by another rounding than the render's length.
+      expect(last.on).toBe(false)
+      expect(last.timeSec).toBeLessThan(lengthSec)
+      expect(last.timeSec).toBeCloseTo(lengthSec, 9)
+
+      const held: Held[] = []
+      await scheduleNotes(target, events, lengthSec, (_c, timeSec, send) => held.push({ timeSec, send }))
+      const frames = Math.ceil(lengthSec * SAMPLE_RATE)
+      const past = held.filter(
+        ({ timeSec }) => Math.ceil((timeSec * SAMPLE_RATE) / RENDER_QUANTUM_FRAMES) * RENDER_QUANTUM_FRAMES >= frames,
+      )
+      expect(past).toEqual([])
+      expect(held.length).toBeGreaterThan(0)
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
   })
 })
 

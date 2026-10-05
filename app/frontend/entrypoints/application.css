@@ -3010,7 +3010,7 @@
   pixel further in the fill stands on both sides of it, and it is a ring.
 */
 :is(.al-top .al-topbar, .al-statusbar, .al-toolbar)
-  :is(.al-cell--here.al-cell--on, .al-cell--on:not([aria-pressed='true'], [aria-expanded='true'], [role]), .al-record--on):focus-visible {
+  :is(.al-cell--here.al-cell--on, .al-cell--session.al-cell--on, .al-cell--on:not([aria-pressed='true'], [aria-expanded='true'], [role]), .al-record--on):focus-visible {
   outline-offset: -4px;
 }
 
@@ -3102,6 +3102,18 @@
   box-shadow:
     inset var(--al-gap-cut) 0 0 var(--lm-bar),
     inset 0 1px 2px var(--lm-shade-in);
+}
+
+/*
+  Link is a session you are in, as a tool is in the hand, more than a switch
+  that is on: its cell keeps the accent while it is in one, and the arrow
+  beside it with it, open or shut. Ableton Live lights its own Link button so.
+*/
+.workstation-shell .al-cell--session.al-cell--on,
+.workstation-shell .al-cell--session.al-cell--on:hover:not(:disabled) {
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+  box-shadow: inset var(--al-gap-cut) 0 0 var(--lm-bar);
 }
 
 /*

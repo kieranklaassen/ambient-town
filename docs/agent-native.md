@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-242 things a person can do: 233 an agent can do too, through 153 tools, and 9 only a person can.
+243 things a person can do: 234 an agent can do too, through 153 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -387,8 +387,9 @@ message.
 | Set the piece's seed, or have another picked | The row over the field, Piece, Seed and Reseed | `set_seed` | One seed always plays the same passes, live and exported; another is another take of the same piece. Saved with the piece, and an undo step. |
 | Set the tempo | Find (Mod+K), typed as "tempo 96"; or ask the agent. The Link cell in the top bar says what the tempo is | `set_tempo` | The tempo has no control on the page. The piece keeps its bars at any tempo. Strokes keep their bar and beat and play at their own speed; it is saved with the arrangement and is not an undo step. |
 | Keep in time with Ableton Live and other Link apps: join and leave the session | Header transport, Link (the desktop app) | `set_link` | Ableton Link runs in the desktop app's plug-in host. A browser tab cannot reach the network Link uses: the cell is there and says so, and the tool reports "absent". |
-| Share play and stop with Link peers | Settings menu, Link (the desktop app) | `set_link` |  |
-| Send the master to Link peers as audio | Settings menu, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
+| Share play and stop with Link peers | Header transport, the arrow beside Link, Link Start Stop Sync; Settings menu, Link (the desktop app) | `set_link` |  |
+| Send the master to Link peers as audio | Header transport, the arrow beside Link, Link Audio; Settings menu, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
+| See which programs are in the Link session, by name where they have one | Header transport, the arrow beside Link (the desktop app) | `set_link` | Link counts its peers and names none; a program that sends a Link Audio channel is named, and the rest are a count. Configure Link… in the same menu opens the settings. |
 | Undo and redo | Status bar (the top bar on a small screen); Mod+Z, Mod+Shift+Z or Ctrl+Y; held, the keys step on; in focus mode, the bar under the field; on a touch screen two fingers tapped together on the field undo and three redo | `undo`, `redo` | One history, shared with the person: strokes, the piece, markers, every mixer strip, the master reverb, the instrument and every channel's effects. Not on it: the tempo, the scale lock, latch and computer-keys switches, mappings, the view. In a text field the keys are the field's own. |
 | Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 

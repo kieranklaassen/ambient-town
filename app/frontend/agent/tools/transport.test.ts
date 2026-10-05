@@ -731,6 +731,10 @@ describe('set_link', () => {
       beatsAheadOfTheBar: -0.25,
       waitingForTheBar: true,
     })
+    // A program is named only once it sends under a name: none named, no list.
+    expect((await call(host, 'set_link')).link).not.toHaveProperty('programs')
+    Object.assign(host.page.link, { named: ['Studio'] })
+    expect((await call(host, 'set_link')).link).toMatchObject({ peers: 2, programs: ['Studio'] })
     expect((await call(host, 'set_link', { enabled: false })).link).toMatchObject({ status: 'off' })
   })
 })

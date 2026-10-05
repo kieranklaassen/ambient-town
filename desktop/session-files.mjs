@@ -188,7 +188,17 @@ export class SessionFiles {
   }
 }
 
-/** The session file among a launch's arguments, when the app was started with one (Windows and Linux hand it over so). */
-export function sessionFileAmong(args) {
-  return args.find((arg) => isSessionPath(arg) && existsSync(arg)) ?? null
+/**
+ * The session file among a launch's arguments, when the app was started with
+ * one (Windows and Linux hand it over so), as the place it is. A name typed
+ * in a terminal is counted from `from`, the folder that launch was made in:
+ * a second launch tells the first of it from a folder of its own.
+ */
+export function sessionFileAmong(args, from = process.cwd()) {
+  for (const arg of args) {
+    if (!isSessionPath(arg)) continue
+    const place = resolve(from, arg)
+    if (existsSync(place)) return place
+  }
+  return null
 }
