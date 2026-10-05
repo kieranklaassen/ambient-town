@@ -745,10 +745,13 @@ describe('the tempo, set in Find', () => {
     expect(typedTempo('tempo 96 bpm')).toBe(96)
     expect(typedTempo('tempo to 72')).toBe(72)
     expect(typedTempo('tempo=72')).toBe(72)
+    // A comma is the decimal key of many keyboards: "tempo 98,5" went to the agent as words.
+    expect(typedTempo('tempo 98,5')).toBe(98.5)
+    expect(typedTempo('98,5 bpm')).toBe(98.5)
     expect(typedTempo('tempo')).toBe('bare')
     expect(typedTempo('BPM ')).toBe('bare')
     // A number alone is not a tempo, and neither is a word that starts like one.
-    for (const text of ['96', 'temp', 'tempo x', 'tempo 9 6', 'brush 3', 'tempo -4', '']) {
+    for (const text of ['96', 'temp', 'tempo x', 'tempo 9 6', 'brush 3', 'tempo -4', 'tempo 1,234.5', 'tempo 9,6,1', '']) {
       expect(typedTempo(text), text).toBeNull()
     }
   })
@@ -775,6 +778,17 @@ describe('the tempo, set in Find', () => {
       past.run()
     }
     expect(set).toHaveBeenCalledTimes(2)
+    // A figure is in range when the tempo it would be set to is: 39.996 is 40 to a hundredth, and was told
+    // that "40 is under" the range of 40 to 240.
+    expect(tempoAnswer('tempo 39.996', 120, set)).toMatchObject({ title: 'Set the tempo to 40 bpm' })
+    expect(tempoAnswer('tempo 39.996', 120, set)?.disabled).toBeUndefined()
+    expect(tempoAnswer('tempo 240.004', 120, set)).toMatchObject({ title: 'Set the tempo to 240 bpm' })
+    expect(tempoAnswer('tempo 39.99', 120, set)).toMatchObject({
+      title: 'The tempo goes from 40 to 240 bpm: 39.99 is under it',
+      disabled: true,
+    })
+    tempoAnswer('tempo 98,5', 120, set)!.run()
+    expect(set).toHaveBeenLastCalledWith(98.5)
     expect(tempoAnswer('tempo', 98.5, set)).toMatchObject({
       title: 'Tempo: 98.5 bpm. Type a number after it, 40 to 240, to set it',
       fill: TEMPO_TYPED,

@@ -227,9 +227,18 @@ export function proposalsUnderErase(
   )
 }
 
-/** What the toolbar says while ghosts wait: "3 proposed". */
-export function proposedLabel(count: number): string {
-  return `${count} proposed`
+/**
+ * What the toolbar says while ghosts wait: "3 proposed". The ones a piece made
+ * shorter left past its end are not on the field, so the count says how many
+ * of its ghosts those are: "3 proposed, 1 past the end".
+ */
+export function proposedLabel(count: number, pastEnd = 0): string {
+  return pastEnd > 0 ? `${count} proposed, ${pastEnd} past the end` : `${count} proposed`
+}
+
+/** How many of the waiting ghosts start past the end of a piece `loopSec` long (`proposalOnField`). */
+export function proposalsPastEnd(waiting: readonly Proposal[], loopSec: number): number {
+  return waiting.filter((proposal) => !proposalOnField(proposal, loopSec)).length
 }
 
 /** The hint line over a ghost: who proposed it, why, and what the tool in hand does to it. */

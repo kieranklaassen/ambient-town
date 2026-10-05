@@ -514,6 +514,8 @@ export class PushPages {
     const colors: (string | undefined)[] = []
     shown.forEach((sound, i) => {
       const colour = state.brushColours.get(sound.sampleId) ?? sound.colour
+      // A sound no list holds cannot be the brush: the press selects one of its strokes, and the words say so.
+      const listed = state.sounds.some((item) => item.id === sound.sampleId)
       const mix = engine ? soundMix(engine, sound.sampleId) : { mute: false, solo: false }
       bottom[i] = {
         label: `${sound.name}${mix.solo ? ' · S' : mix.mute ? ' · M' : ''}`,
@@ -540,7 +542,9 @@ export class PushPages {
             )
           if (stroke) page.select(stroke.id)
         },
-        does: `Picks ${sound.name}: it becomes the brush, and the sound Mute and Solo act on`,
+        does: listed
+          ? `Picks ${sound.name}: it becomes the brush, and the sound Mute and Solo act on`
+          : `Picks ${sound.name}: one of its strokes is selected, and it is the sound Mute and Solo act on. No list holds it, so the brush stays as it is`,
       }
       colors[i] = brushScreenColor(colour)
       if (engine) params[i] = { ...soundParam(engine, sound.sampleId, param), name: sound.name }

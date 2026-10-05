@@ -13,6 +13,7 @@ import {
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import {
   STRIP_TOOL_METER,
+  StripToolUnmade,
   setStripTool,
   stripTool,
   stripToolDevice,
@@ -93,11 +94,25 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
   const tools = stripToolsFor(channel)
   // A tool being added: its device is on its way into the chain.
   const [adding, setAdding] = useState<readonly string[]>([])
-  const set = (tool: StripTool, on: boolean) => {
+  // A press that failed, by tool: the cell goes back to how it was, so it says what happened itself, until a
+  // press of it goes through.
+  const [faults, setFaults] = useState<Partial<Record<StripToolId, string>>>({})
+  const set = (tool: StripTool, on: boolean, had: boolean) => {
     if (!live) return
     setAdding((ids) => [...ids, tool.id])
     void setStripTool(live, { channel, sampleId, tool: tool.id, on, kind })
-      .catch((error: unknown) => console.error(`Ambient Town: ${tool.name} could not be switched`, error))
+      .then((outcome) => {
+        if (outcome === 'changed' || outcome === 'unchanged') setFaults(({ [tool.id]: _gone, ...rest }) => rest)
+      })
+      .catch((error: unknown) => {
+        console.error(`Ambient Town: ${tool.name} could not be switched`, error)
+        // A tool whose device could not be made says so in a sentence written for a person.
+        const fault =
+          error instanceof StripToolUnmade
+            ? error.message
+            : `${tool.name} could not be ${had ? `switched ${on ? 'on' : 'off'}` : 'added'}. The console has what went wrong.`
+        setFaults((all) => ({ ...all, [tool.id]: fault }))
+      })
       .finally(() => setAdding((ids) => ids.filter((other) => other !== tool.id)))
   }
   return (
@@ -110,25 +125,31 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
           last: index === tools.length - 1,
           disabled: !live || adding.includes(tool.id),
           testId: `mixer-strip-${id}-${tool.id}`,
+          fault: faults[tool.id],
         }
         return device ? (
-          <ToolCell key={tool.id} {...shared} device={device} onChange={(on) => set(tool, on)} />
+          <ToolCell key={tool.id} {...shared} device={device} onChange={(on) => set(tool, on, true)} />
         ) : (
           <button
             key={tool.id}
             type="button"
             aria-pressed={false}
             aria-label={`${tool.name} on ${name}`}
-            title={`${tool.name}: ${tool.does}. Click to add it, set for ${stripToolPreset(tool.id, channel, kind)}.`}
+            title={
+              shared.fault ??
+              `${tool.name}: ${tool.does}. Click to add it, set for ${stripToolPreset(tool.id, channel, kind)}.`
+            }
             disabled={shared.disabled}
-            onClick={() => set(tool, true)}
-            className={`al-cell al-tool flex-1 ${shared.last ? 'border-r-0' : ''}`}
+            onClick={() => set(tool, true, false)}
+            className={`al-cell al-tool flex-1 ${shared.last ? 'border-r-0' : ''} ${shared.fault ? FAULT_CLASS : ''}`}
             data-state="none"
+            data-fault={shared.fault}
             data-testid={shared.testId}
             {...infoProps(
               tool.name,
               infoText(
                 TOOL_INFO[tool.id],
+                shared.fault && faultInfo(shared.fault),
                 `Not on this channel yet. Adds it after the other effects of the channel, starting from its ${stripToolPreset(tool.id, channel, kind)} preset, and switches it on.`,
                 !live && 'Works once audio has started.',
               ),
@@ -142,6 +163,14 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
   )
 }
 
+/** How a cell whose last press failed is drawn: its label in the colour the page's other faults are said in. */
+const FAULT_CLASS = 'text-al-danger'
+
+/** What the info view says over a cell whose last press failed. */
+function faultInfo(fault: string): string {
+  return `The last press on this cell did not go through: ${fault}`
+}
+
 /** A tool the channel has: on or off, and what it is taking off while it is on. */
 function ToolCell({
   tool,
@@ -149,6 +178,7 @@ function ToolCell({
   last,
   disabled,
   testId,
+  fault,
   device,
   onChange,
 }: {
@@ -157,6 +187,8 @@ function ToolCell({
   last: boolean
   disabled: boolean
   testId: string
+  /** What went wrong at the last press of this cell, until one goes through. */
+  fault: string | undefined
   device: Device
   onChange: (on: boolean) => void
 }) {
@@ -169,20 +201,23 @@ function ToolCell({
       aria-pressed={on}
       aria-label={`${tool.name} on ${name}`}
       title={
-        on
+        fault ??
+        (on
           ? `${tool.name}: on${working ? `. ${tool.reading} ${reductionText(reduction)}` : ''}. Click to switch it off; its knobs are in the chain.`
-          : `${tool.name}: off, its settings kept. Click to switch it on.`
+          : `${tool.name}: off, its settings kept. Click to switch it on.`)
       }
       disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`al-cell al-tool flex-1 ${last ? 'border-r-0' : ''} ${on ? 'al-cell--on' : 'al-tool--kept'} ${working ? 'al-tool--working' : ''}`}
+      className={`al-cell al-tool flex-1 ${last ? 'border-r-0' : ''} ${on ? 'al-cell--on' : 'al-tool--kept'} ${working ? 'al-tool--working' : ''} ${fault ? FAULT_CLASS : ''}`}
       data-state={on ? 'on' : 'off'}
+      data-fault={fault}
       data-reduction={working ? reduction.toFixed(1) : undefined}
       data-testid={testId}
       {...infoProps(
         tool.name,
         infoText(
           TOOL_INFO[tool.id],
+          fault && faultInfo(fault),
           on
             ? `On. The warm bar along the foot of the cell shows ${TOOL_BAR_INFO[tool.id]} right now: it is full at ${TOOL_BAR_DB} dB, and with no bar the sound is left alone. Switches it off, with its settings kept; its knobs are in the chain of this channel.`
             : 'Switched off, with its settings kept. Switches it back on.',

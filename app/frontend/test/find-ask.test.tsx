@@ -314,6 +314,7 @@ describe('Find hands what no command does to the agent', () => {
     const info = resolveInfo(screen.getByTestId('agent-line-text'), document.body)?.text
     expect(info).not.toContain('Undo beside this takes it back')
     expect(info).toContain('What the agent did with the words Find handed it.')
+    expect(info).toContain('None of it is a step in the piece’s history, so there is no Undo beside this.')
   })
 
   it('stops on Stop, and says that nothing was changed', async () => {

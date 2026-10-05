@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { MidiDecoder, controlTargetKey, type ControlEvent, type ControlTarget } from '@kieranklaassen/live-mix'
+import { findInfo } from '@kieranklaassen/live-mix/react'
 
 import { memoryStorage } from '@/agent/testing'
 import { KEY_MAP_STORAGE_KEY, createLiveControlSurface } from '@/audio/live-controls'
@@ -563,8 +564,12 @@ describe('the list of mappings', () => {
     expect(others[0].querySelector('[data-testid="map-row-source"]')?.textContent).toBe('Q')
     fireEvent.click(others[0].querySelector('[data-testid="map-row-pick"]')!)
     expect(screen.getByTestId('map-hint').textContent).toContain('transport loop: press a key')
+    // The Clear cell counts what it takes off, and one is not "all 1".
+    const clears = () => findInfo(screen.getByTestId('map-clear'), document.body)?.entry.text
+    expect(clears()).toBe('Removes all 2 key mappings. Every key is its shortcut and its note again.')
     fireEvent.click(others[0].querySelector('[data-testid="map-row-unmap"]')!)
     expect(current.keys.table).toHaveLength(1)
+    expect(clears()).toBe('Removes the one key mapping. Every key is its shortcut and its note again.')
     fireEvent.click(screen.getByTestId('map-clear'))
     expect(current.keys.table).toEqual([])
     expect((screen.getByTestId('map-clear') as HTMLButtonElement).disabled).toBe(true)
@@ -574,6 +579,9 @@ describe('the list of mappings', () => {
     current = surfaces()
     current.midi.map({ source: { kind: 'cc', channel: 1, controller: 21 }, target: action('marker.next') })
     render(<Panel kind="midi" />)
+    expect(findInfo(screen.getByTestId('map-clear'), document.body)?.entry.text).toBe(
+      'Removes the one MIDI mapping. The pads play notes again.',
+    )
     expect(screen.queryByTestId('map-digits-to-markers')).toBeNull()
     const next = screen.getAllByTestId('map-row').find((row) => row.textContent?.includes('Next marker'))
     expect(next?.querySelector('[data-testid="map-row-source"]')?.textContent).toMatch(/21/)

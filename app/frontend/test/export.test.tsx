@@ -175,6 +175,15 @@ describe('ExportPanel', () => {
     expect(formatLine('both', null)).toBe('24-bit and 320 kbps')
   })
 
+  // An output device in call mode runs at 16 or 24 kHz, where an MP3 holds half the bit rate: the line said 320.
+  it('says the bit rate an MP3 of a render under 32 kHz is written at', () => {
+    expect(formatLine('mp3', 32000)).toBe('320 kbps, 32 kHz')
+    expect(formatLine('mp3', 24000)).toBe('160 kbps, 24 kHz')
+    expect(formatLine('mp3', 16000)).toBe('160 kbps, 16 kHz')
+    expect(formatLine('mp3', 8000)).toBe('64 kbps, 8 kHz')
+    expect(formatLine('both', 24000)).toBe('24-bit and 160 kbps, 24 kHz')
+  })
+
   it('offers a one shot or a loop, and says what each does with the ends', () => {
     const { onSettingsChange } = panel()
     expect(button('export-shape-one-shot').getAttribute('aria-checked')).toBe('true')

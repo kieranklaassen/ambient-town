@@ -11,7 +11,7 @@ import {
 } from '@/audio/bounce'
 import { FADE_IN_MAX_SEC, FADE_IN_MIN_SEC, clampFadeInSec } from '@/audio/fade-in'
 import { levelDb } from '@/audio/loudness'
-import { MP3_BITRATE_KBPS, mp3SampleRate } from '@/audio/mp3'
+import { MP3_BITRATE_KBPS, mp3BitrateKbps, mp3SampleRate } from '@/audio/mp3'
 import { MAX_EXPORT_PASSES, clampExportPasses, maxExportPasses } from '@/audio/passes'
 import {
   exportWarning,
@@ -68,7 +68,10 @@ function formatRate(hz: number): string {
 /** What the files of a format are made of, in a line under the choice. */
 export function formatLine(format: ExportSettings['format'], sampleRate: number | null): string {
   const wav = `${BOUNCE_BIT_DEPTH}-bit${sampleRate ? `, ${formatRate(sampleRate)}` : ''}`
-  const mp3 = `${MP3_BITRATE_KBPS} kbps${sampleRate ? `, ${formatRate(mp3SampleRate(sampleRate))}` : ''}`
+  // A render under 32 kHz is written at less than the full bit rate: the line says the one the file has.
+  const mp3 = sampleRate
+    ? `${mp3BitrateKbps(sampleRate)} kbps, ${formatRate(mp3SampleRate(sampleRate))}`
+    : `${MP3_BITRATE_KBPS} kbps`
   if (format === 'wav') return wav
   if (format === 'mp3') return mp3
   // One rate for the two is said once.

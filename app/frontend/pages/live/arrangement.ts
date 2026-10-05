@@ -1653,6 +1653,15 @@ export class Arrangement {
     return this.document.history.undoStack.map((entry) => this.stepsBefore + entry.seq)
   }
 
+  /**
+   * The last number a step of a piece before this one was given; 0 while the
+   * first piece is up. A step numbered at or under it was made in a piece
+   * since replaced: it was not undone, and nothing here takes it back.
+   */
+  get stepsOfEarlierPieces(): number {
+    return this.stepsBefore
+  }
+
   /** What the next undo would take back, as its step was named; null when it has no name or there is none. */
   get undoLabel(): string | null {
     return this.document.history.peekUndo()?.label ?? null

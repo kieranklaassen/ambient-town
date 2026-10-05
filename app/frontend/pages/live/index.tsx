@@ -160,7 +160,7 @@ import { pickPrefs } from './pick-prefs'
 import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { usePlayheadSelector } from './playhead-store'
-import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
+import { Proposals, proposalHint, proposalsPastEnd, type Proposal, type ProposalAnswerer } from './proposals'
 import type { SketchBlank } from './sketch-stroke'
 import { Sketches, sketchKind, sketchOnField, type Sketch } from './sketches'
 import type { RealignLane } from './realign-field'
@@ -5045,6 +5045,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               vibe={vibe}
               onVibeChange={(change) => arrangement.setVibe(change)}
               proposed={proposed.length}
+              proposedPastEnd={proposalsPastEnd(proposed, LOOP_LENGTH_SEC)}
               onKeepProposed={() => keepProposals(proposed.map((proposal) => proposal.id))}
               onDropProposed={() => dropProposals(proposed.map((proposal) => proposal.id))}
               compact={layout.menuBar}
