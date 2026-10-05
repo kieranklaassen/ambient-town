@@ -96,12 +96,12 @@ async function shellRequest(path: string, init: RequestInit = {}): Promise<Shell
 }
 
 /**
- * The account's server as the desktop app reaches it: every request goes to
- * the shell, which adds the sign-in. A request the shell could not get an
+ * `fetch`, as the desktop app asks the account's server: every request goes
+ * to the shell, which adds the sign-in. A request the shell could not get an
  * answer to fails as a `fetch` does when the network is down.
  */
-export function desktopSessionServer(shell: DesktopAccount): SessionServer {
-  const send = (async (input: RequestInfo | URL, init?: RequestInit) => {
+export function desktopSend(shell: DesktopAccount): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const answer = await shell.request(await shellRequest(String(input), init))
     if (!answer || answer.status === 0) throw new TypeError('The server could not be reached.')
     // A status that says there is no body takes none.
@@ -111,6 +111,11 @@ export function desktopSessionServer(shell: DesktopAccount): SessionServer {
       headers: answer.type ? { 'Content-Type': answer.type } : {},
     })
   }) as typeof fetch
+}
+
+/** The account's server as the desktop app reaches it, through the shell (`desktopSend`). */
+export function desktopSessionServer(shell: DesktopAccount): SessionServer {
+  const send = desktopSend(shell)
 
   /** The server with the sign-in left to the shell, and so the one it hands out for a piece. */
   const signedInByShell = (server: SessionServer): SessionServer => ({
