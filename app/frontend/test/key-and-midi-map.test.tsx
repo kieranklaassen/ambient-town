@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { MidiDecoder, controlTargetKey, type ControlEvent, type ControlTarget } from '@kieranklaassen/live-mix'
-import { findInfo } from '@kieranklaassen/live-mix/react'
+import { Knob, findInfo } from '@kieranklaassen/live-mix/react'
 
 import { memoryStorage } from '@/agent/testing'
 import { KEY_MAP_STORAGE_KEY, createLiveControlSurface } from '@/audio/live-controls'
@@ -674,6 +674,45 @@ describe('the boxes over the page', () => {
     expect(fireEvent.mouseUp(fader)).toBe(true)
     expect(ended).toHaveBeenCalledTimes(4)
     expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  // The kit's knob of two places (an effect's switch) is switched by a press, and by Return with the keys
+  // on it. In a map mode both are the mode's, as a press on a button is.
+  it('picks a switch on a press and on Return and leaves it where it stands; Shift and a press switches it', () => {
+    const onSelect = vi.fn()
+    const onChange = vi.fn()
+    render(
+      <>
+        <div className="workstation-shell">
+          <div data-map-macro="lamp" aria-label="Lamp switch">
+            <Knob label="Lamp" value={0} defaultValue={0} min={0} max={1} step={1} wholeSteps onChange={onChange} />
+          </div>
+        </div>
+        <MapOverlay kind="midi" table={[]} selectedKey={null} waiting={false} live={null} onSelect={onSelect} />
+      </>,
+    )
+    const knob = screen.getByRole('slider', { name: 'Lamp' })
+    const pressed = (init: { shiftKey?: boolean } = {}) => {
+      const at = { pointerId: 1, button: 0, clientX: 20, clientY: 20, ...init }
+      fireEvent.pointerDown(knob, at)
+      fireEvent.pointerUp(knob, at)
+      fireEvent.click(knob, { ...at, detail: 1 })
+    }
+    pressed()
+    expect(onChange).not.toHaveBeenCalled()
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0][0]).toMatchObject({ target: { kind: 'macro', macro: 'lamp' }, label: 'Lamp switch' })
+    // Return: the knob leaves the switching to the click the browser makes of the key, and that click is the mode's.
+    knob.focus()
+    fireEvent.keyDown(knob, { key: 'Enter', code: 'Enter' })
+    fireEvent.click(knob, { detail: 0 })
+    expect(onChange).not.toHaveBeenCalled()
+    expect(onSelect).toHaveBeenCalledTimes(2)
+    // Shift and a press works the control as usual, and for a switch that is going over.
+    pressed({ shiftKey: true })
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenLastCalledWith(1)
+    expect(onSelect).toHaveBeenCalledTimes(2)
   })
 
   it('lets go of the page when the mode ends', () => {

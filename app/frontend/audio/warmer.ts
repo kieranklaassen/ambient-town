@@ -38,6 +38,8 @@ interface Entry {
   running: boolean
   /** Counts up with every ask and every raise: the newest is the highest. */
   stamp: number
+  /** Somebody has asked for it: asked for again after a newer ask made it a prediction, it is an ask where it stood. */
+  asked: boolean
 }
 
 export interface WarmerOptions {
@@ -77,11 +79,7 @@ export class Warmer {
   ask<T>(key: string, urgency: Urgency, run: () => Promise<T>): Promise<T> {
     const known = this.entries.get(key)
     if (known) {
-      if (RANK[urgency] > RANK[known.urgency]) {
-        known.urgency = urgency
-        known.stamp = ++this.stamp
-        if (!known.running) this.pump()
-      }
+      this.raise(key, urgency)
       return known.promise as Promise<T>
     }
     let resolve: (value: unknown) => void = () => {}
@@ -90,12 +88,45 @@ export class Warmer {
       resolve = res
       reject = rej
     })
-    const entry: Entry = { key, urgency, run, promise, resolve, reject, running: false, stamp: ++this.stamp }
+    const entry: Entry = {
+      key,
+      urgency,
+      run,
+      promise,
+      resolve,
+      reject,
+      running: false,
+      stamp: ++this.stamp,
+      asked: urgency === 'now',
+    }
     this.entries.set(key, entry)
     if (urgency === 'now') this.yieldOlderAsks(entry)
     if (urgency === 'near') this.trimPredictions()
     this.pump()
     return promise as Promise<T>
+  }
+
+  /**
+   * `key` is wanted this badly, where it is still on its way, and is put
+   * back where a newer ask or prediction has moved it from since. A
+   * prediction that became background work, or anything wanted more than it
+   * ever was, is the newest of its kind. An ask that a newer ask made a
+   * prediction is an ask again in the place it had among the asks, behind the
+   * newer one: whoever asks for a whole piece asks for all of it again and
+   * again while it loads, and that is not to go ahead of what was asked for
+   * since. Starts nothing: false when nothing is being prepared under `key`.
+   */
+  raise(key: string, urgency: Urgency): boolean {
+    const known = this.entries.get(key)
+    if (!known) return false
+    if (RANK[urgency] > RANK[known.urgency]) {
+      const askedBefore = urgency === 'now' && known.asked
+      known.urgency = urgency
+      if (!askedBefore) known.stamp = ++this.stamp
+      if (urgency === 'now') known.asked = true
+      if (!known.running) this.pump()
+    }
+    return true
   }
 
   /** How badly `key` is wanted right now, or null when nothing is being prepared under it. */
