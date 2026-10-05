@@ -35,7 +35,7 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "index says whether the agent has a key to answer with, whose it is, and which model would" do
-    sign_in_as(@user)
+    sign_in_as(User.owner)
 
     get root_path
     assert_equal({ "available" => false, "model" => "claude-sonnet-5-5", "key" => { "source" => nil, "hint" => nil } }, inertia_props["props"]["agent"])
@@ -98,7 +98,7 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
 
     get root_path
 
-    assert_equal({ "email" => @user.email_address }, inertia_props["props"]["account"])
+    assert_equal({ "email" => @user.email_address, "name" => "Sam", "id" => @user.public_id, "invites" => false }, inertia_props["props"]["account"])
   end
 
   test "index says where the desktop app is downloaded, once there is one" do

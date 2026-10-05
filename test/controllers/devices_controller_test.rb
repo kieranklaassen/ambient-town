@@ -11,7 +11,7 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :created
-    assert_equal({ "email" => @user.email_address }, response.parsed_body["account"])
+    assert_equal({ "email" => @user.email_address, "name" => "Sam", "id" => @user.public_id, "invites" => false }, response.parsed_body["account"])
     assert_equal @user.sessions.last, Session.for_device(response.parsed_body["token"])
     assert_not cookies[:session_id].present?
   end
@@ -60,7 +60,7 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
 
     get device_path, headers: bearer(token)
     assert_response :success
-    assert_equal({ "account" => { "email" => @user.email_address } }, response.parsed_body)
+    assert_equal({ "account" => { "email" => @user.email_address, "name" => "Sam", "id" => @user.public_id, "invites" => false } }, response.parsed_body)
 
     post arrangements_path, params: { name: "Dusk", score: SCORE, made: [] }, headers: bearer(token), as: :json
     assert_response :created

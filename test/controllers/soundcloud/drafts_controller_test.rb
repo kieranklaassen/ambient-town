@@ -10,8 +10,9 @@ class Soundcloud::DraftsControllerTest < ActionDispatch::IntegrationTest
   BETTER = { title: "Rain and harbour bells", description: "Rain and harbour bells over a sine in D dorian.",
              tags: [ "ambient", "d dorian", "rain" ] }.freeze
 
+  # The site's owner, whom the server's key answers.
   setup do
-    @user = users(:owner)
+    @user = User.owner
     sign_in_as(@user)
   end
 
@@ -84,7 +85,7 @@ class Soundcloud::DraftsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "create asks with the key the account keeps, on a server that has none" do
-    Agent::Key.keep(user: users(:owner), api_key: "sk-ant-api03-made-up-for-the-tests-0001")
+    Agent::Key.keep(user: @user, api_key: "sk-ant-api03-made-up-for-the-tests-0001")
 
     with_fake_anthropic(api_key: nil) do |fake|
       fake.reply_with answer(BETTER)
@@ -97,7 +98,7 @@ class Soundcloud::DraftsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "create says so in words the person can act on when Anthropic refuses the account's key" do
-    Agent::Key.keep(user: users(:owner), api_key: "sk-ant-api03-made-up-for-the-tests-0001")
+    Agent::Key.keep(user: @user, api_key: "sk-ant-api03-made-up-for-the-tests-0001")
 
     with_fake_anthropic(api_key: nil) do |fake|
       fake.reply_with FakeAnthropic.error(401, "invalid x-api-key sk-ant-api03-made-up-for-the-tests-0001", type: "authentication_error")

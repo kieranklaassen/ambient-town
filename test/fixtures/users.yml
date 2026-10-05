@@ -2,8 +2,10 @@
 
 owner:
   email_address: owner@example.com
+  name: Sam
   password_digest: <%= password_digest %>
 
 other:
   email_address: other@example.com
+  name: Robin
   password_digest: <%= password_digest %>

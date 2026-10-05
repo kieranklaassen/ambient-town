@@ -5,6 +5,10 @@ Rails.application.routes.draw do
   resources :invite_requests, only: %i[ index create ], path: "invites"
   resource :session
   resource :device, only: %i[ show create destroy ]
+  # The name of the account that is signed in, and the invitations the site's owner makes
+  # accounts by. "Invites" is the landing page's list, above.
+  resource :account, only: :update
+  resources :account_invitations, only: %i[ index create destroy ], path: "invitations"
   resources :samples, only: %i[ create destroy ]
   resources :arrangements, only: %i[ index show create update destroy ]
   resources :takes, only: %i[ index show create ], param: :uid

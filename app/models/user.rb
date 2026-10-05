@@ -3,6 +3,10 @@ class User < ApplicationRecord
   # environment carries what was written there, trailing newline and capitals and all.
   OWNER_EMAIL = ENV.fetch("OWNER_EMAIL", "kieran@example.com").strip.downcase
 
+  # A line break, a tab and the rest of the control characters, and the characters that turn
+  # the direction text is read in: a name is shown inside other people's pages.
+  NOT_PLAIN = /[\p{Cc}\p{Zl}\p{Zp}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/
+
   has_secure_password
   has_many :sessions, dependent: :destroy
   has_many :samples, dependent: :destroy
@@ -12,8 +16,21 @@ class User < ApplicationRecord
   has_one :soundcloud_connection, dependent: :destroy
   has_one :agent_key, class_name: "Agent::Key", dependent: :destroy
   has_many :soundcloud_uploads, dependent: :destroy
+  # The invitation the account was made by stays, as the owner's record of it.
+  has_one :account_invitation, dependent: :nullify
 
   normalizes :email_address, with: ->(e) { e.strip.downcase }
+  # Squished of its spaces alone. What else `squish` takes out, a line break or a tab, is no
+  # part of a name and is left in to be refused.
+  normalizes :name, with: ->(name) { name.gsub(/\p{Zs}+/, " ").delete_prefix(" ").delete_suffix(" ") }
+
+  # A name is what other people are shown of an account, never its address. An account from
+  # before there were names has none until its person gives one; one made by an invitation
+  # is asked for it there.
+  validate :name_is_one_plain_line, if: -> { name || validation_context == :acceptance }
+  # A password chosen on the page, which is where an invitation is accepted. The owner's comes
+  # from the server's environment and a lost one from its console, and neither is measured.
+  validate :password_is_the_right_length, on: :acceptance
 
   # A new password signs every browser and device out. A token is good for as
   # long as its session is, so this is what ends the one on a lost laptop.
@@ -47,8 +64,34 @@ class User < ApplicationRecord
     email_address == OWNER_EMAIL
   end
 
-  # What the page shows of who is signed in.
+  # What the page shows of who is signed in, and whether they make invitations.
   def account
-    { email: email_address }
+    { email: email_address, name: name, id: public_id, invites: owner? }
   end
+
+  # What an account is told apart by where its address must not go: in what another account's
+  # page is sent, and in what a page keeps of whose piece it holds. It is made from the row's
+  # id under a key of the server's own, so it stays the same and gives neither away.
+  def public_id
+    OpenSSL::HMAC.hexdigest("SHA256", Rails.application.key_generator.generate_key("account id"), "account #{id}").first(16)
+  end
+
+  private
+    # One sentence in place of Rails's own words for a password that is missing or too long.
+    def password_is_the_right_length
+      unless password.to_s.length >= 10 && password.to_s.bytesize <= 72
+        errors.delete :password
+        errors.add :password, "A password is 10 characters or more, and 72 bytes at most."
+      end
+    end
+
+    def name_is_one_plain_line
+      if !name.to_s.length.between?(1, 40)
+        errors.add :name, "A name is 1 to 40 characters."
+      elsif name.include?("@")
+        errors.add :name, "A name has no @ in it."
+      elsif name.match?(NOT_PLAIN)
+        errors.add :name, "A name is one line of plain text."
+      end
+    end
 end

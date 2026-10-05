@@ -37,7 +37,7 @@ class Soundcloud::ConnectionsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "show says whether the server has a model key to draft with" do
-    sign_in_as(@user)
+    sign_in_as(User.owner)
 
     with_ruby_llm(anthropic_api_key: "test-key") { get soundcloud_connection_path }
     assert_equal true, response.parsed_body["draft"]

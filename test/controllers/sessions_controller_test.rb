@@ -29,7 +29,7 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     post session_path, params: { email_address: @user.email_address, password: "password" }, as: :json
 
     assert_response :created
-    assert_equal({ "account" => { "email" => @user.email_address } }, response.parsed_body)
+    assert_equal({ "account" => { "email" => @user.email_address, "name" => "Sam", "id" => @user.public_id, "invites" => false } }, response.parsed_body)
     assert cookies[:session_id].present?
   end
 
