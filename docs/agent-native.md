@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-330 things a person can do: 318 an agent can do too, through 182 tools, and 12 only a person can.
+334 things a person can do: 322 an agent can do too, through 186 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -669,6 +669,10 @@ message.
 | Load another instrument on one of its presets in one go | Instrument picker, a preset row under In other instruments | `set_instrument`, `set_instrument_params` | One edit for the person: the instrument starts on the preset. Two calls for the agent: the instrument, then the preset. |
 | Hear an instrument's preset before loading it | Instrument picker, a preset row's play cell | `audition_instrument_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Turn the instrument's knobs | Instrument panel | `set_instrument_params` |  |
+| See the instruments of your own making, and which one the piece plays | Browser, Presets: Your instruments; the line under the instrument in the Keys chain | `list_instruments` | The line says how much of the Zone Sampler's memory the instrument takes, or that the piece names one that is not here. |
+| Play a made instrument under the keys | Browser, Presets: a row of Your instruments | `load_instrument` | By id or name. The piece names it from then on, and is saved with it. One undo step. |
+| Rename a made instrument | Browser, Presets: the pencil on its row | `rename_instrument` |  |
+| Delete a made instrument | Browser, Presets: the cross on its row; on a touch screen pressed twice | `delete_instrument` | Gone for good; its take stays under Takes. The one the piece plays cannot go. |
 | Add an effect to the instrument, a sound, the input or the master, as it starts or on one of its presets | Add effect cell at the end of a chain; a row of its picker, return or a double-click; a preset name pressed beside the list | `add_effect` | add_effect takes the preset by name. |
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
@@ -1006,6 +1010,10 @@ message.
 | `scan_plugins` | Scan for plug-ins |  |
 | `stop_plugin_scan` | Stop the plug-in scan |  |
 | `set_plugin_buffer` | Set the plug-in buffer |  |
+| `list_instruments` | List the made instruments | reads only |
+| `load_instrument` | Play a made instrument under the keys | needs audio |
+| `rename_instrument` | Rename a made instrument |  |
+| `delete_instrument` | Delete a made instrument | cannot be undone |
 
 ### Playing
 

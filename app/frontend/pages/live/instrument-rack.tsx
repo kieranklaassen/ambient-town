@@ -62,6 +62,8 @@ interface InstrumentRackProps {
   /** The instrument being loaded, while its module compiles. */
   loadingId: string | null
   error: string | null
+  /** The made instrument the piece plays: what to say of it, and whether it is missing here. Null where it plays none. */
+  made?: { line: string; missing: boolean } | null
   onInstrumentChange: (id: string, params?: Readonly<Record<string, number>>) => void
   /** How many plug-ins the host has found: when it changes, the list is read again. */
   pluginCount?: number
@@ -84,6 +86,7 @@ export default function InstrumentRack({
   instrumentId,
   loadingId,
   error,
+  made = null,
   onInstrumentChange,
   pluginCount = 0,
   between = null,
@@ -147,6 +150,22 @@ export default function InstrumentRack({
           />
         </>
       ) : null}
+      {made && (
+        <p
+          className={`w-40 shrink-0 overflow-y-auto p-1.5 text-[10px] leading-4 ${made.missing ? 'text-al-danger' : 'text-al-muted'}`}
+          data-testid="instrument-made"
+          data-missing={made.missing ? '' : undefined}
+          role={made.missing ? 'status' : undefined}
+          {...infoProps(
+            'Made instrument',
+            made.missing
+              ? 'The piece plays an instrument of your own making that is not here. The piece is whole all the same: the keys play the Zone Sampler\'s own tones until the instrument is back, or another is picked.'
+              : 'The piece plays an instrument of your own making through the Zone Sampler: its name, and how much of the sampler\'s memory its sounds take. The knobs beside it shape it; the instrument itself is under Presets, Your instruments.',
+          )}
+        >
+          {made.line}
+        </p>
+      )}
       {error && (
         <p
           className="w-40 shrink-0 p-1.5 text-[10px] leading-4 text-al-danger"

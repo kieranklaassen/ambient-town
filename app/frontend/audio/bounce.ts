@@ -132,6 +132,7 @@ import {
   SCHEDULE_TICK_MS,
   type BrushTrack,
   type LiveEngineDeviceOptions,
+  type ZoneInstrument,
 } from './live-engine'
 
 /** How long past the last stroke a render runs: the longest the mix may ring on. A tail still sounding there is faded. */
@@ -249,6 +250,8 @@ export interface InstrumentState {
   effects: DeviceState[]
   /** The sound a sample instrument plays, when it has one that is decoded. */
   sample: { id: number; buffer: AudioBuffer } | null
+  /** The made instrument the Zone Sampler plays, with its sounds; left out or null where it plays none. */
+  zones?: ZoneInstrument | null
   /** The fade it comes in on, in a render that comes in by layer: with the first band. */
   fadeIn?: FadeWindow
 }
@@ -353,6 +356,7 @@ function instrumentState(live: LiveEngine, states: PluginStates): InstrumentStat
     strip: stripState(live.synth.strip),
     effects: effectsOf(live.synth.strip.inserts, 0, states),
     sample: sampleId !== null && buffer ? { id: sampleId, buffer } : null,
+    zones: live.zoneInstrument,
   }
 }
 
@@ -863,6 +867,7 @@ async function applyInstrument(
     await engine.samples.load(String(state.sample.id), state.sample.buffer)
     offline.setInstrumentSample(state.sample.id)
   }
+  if (state.zones) offline.setZoneInstrument(state.zones)
 }
 
 /**

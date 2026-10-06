@@ -85,7 +85,7 @@ const stored = (items: Map<string, string>) =>
 describe('made sounds', () => {
   it('starts empty, with the first id at two thousand million', () => {
     const library = new MadeLibrary()
-    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
     expect(MADE_SAMPLE_ID_BASE).toBe(2_000_000_000)
     expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
     expect(library.saved).toBe(true)
@@ -404,7 +404,7 @@ describe('storage', () => {
       removeItem: () => {},
     }
     const library = new MadeLibrary(blocked)
-    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
     expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
     library.saveSound(sound(MADE_SAMPLE_ID_BASE))
     expect(library.snapshot.sounds).toHaveLength(1)
@@ -428,9 +428,9 @@ describe('storage', () => {
     ['no version', JSON.stringify(everything)],
   ])('starts empty on %s', (_what, text) => {
     const { storage } = memoryStorage({ [MADE_LIBRARY_KEY]: text })
-    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
+    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
     const library = new MadeLibrary(storage)
-    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
     expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
     // The next change writes a store this build reads.
     library.saveSound(sound(MADE_SAMPLE_ID_BASE))
@@ -468,8 +468,8 @@ describe('storage', () => {
     const { storage } = memoryStorage({
       [MADE_LIBRARY_KEY]: JSON.stringify({ version: MADE_LIBRARY_VERSION, sounds: 'none', chains: {} }),
     })
-    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
-    expect(readMadeLibrary(null)).toEqual({ sounds: [], presets: [], chains: [], effects: [] })
+    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
+    expect(readMadeLibrary(null)).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
   })
 })
 

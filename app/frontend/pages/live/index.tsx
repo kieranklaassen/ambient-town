@@ -127,7 +127,10 @@ import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
 import { revokeLocalSampleUrls } from './local-folder'
+import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
 import { MadeLibrary, followOtherTabs, madeSampleItem } from './made-library'
+import MadeInstrumentRows from './made-instrument-rows'
+import { madeInstrumentLine, useMadeInstrument } from './use-made-instrument'
 import MapOverlay from './map-overlay'
 import MapPanel from './map-panel'
 import {
@@ -487,6 +490,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     vibe,
     start,
     perform: performSet,
+    instrument: namedInstrument,
     controls,
     canUndo,
     canRedo,
@@ -532,8 +536,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // What has been recorded from the live input, kept in this browser. The
   // takes the piece, its cues and the made sounds name hold their numbers, audio or not.
   const namedTakes = useMemo(
-    () => takesNamed(sounds, madeLibrary.sounds, performSet.cues),
-    [sounds, madeLibrary.sounds, performSet.cues],
+    () => [...new Set([...takesNamed(sounds, madeLibrary.sounds, performSet.cues), ...madeLibrary.instruments.map((instrument) => instrument.take)])],
+    [sounds, madeLibrary.sounds, madeLibrary.instruments, performSet.cues],
   )
   const takes = useTakes(namedTakes)
   // Signing in, and the sessions saved to the account: the one on the field
@@ -1629,6 +1633,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     revokeLocalSampleUrls(localSamplesRef.current)
   }, [])
 
+  // The made instrument the piece names: found in the library, read from its take and handed to the
+  // Zone Sampler. One that is not here leaves the piece open and the keys on the device's own tones.
+  const madeInstrument = useMadeInstrument({
+    engineRef,
+    started,
+    rendered,
+    instrumentId,
+    named: namedInstrument,
+    instruments: madeLibrary.instruments,
+    takeAudio: takes.audio,
+  })
+
   // The mix has a strip for each sound with strokes on the field. Their tracks
   // are made from the document, so a strip shows once the engine has caught up.
   // A sound merged into another's channel has no strip: it is listed on that one's.
@@ -1818,6 +1834,41 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     } finally {
       if (latest()) setInstrumentLoadingId(null)
     }
+  }
+
+  /**
+   * Puts a made instrument of the library under the keys: one undo step. Answers what went
+   * wrong in a sentence, or null when it plays.
+   */
+  async function loadMadeInstrument(id: string, author?: Author): Promise<string | null> {
+    const engine = engineRef.current
+    if (!engine) return 'Audio has not started yet: click anywhere on the page once, then try again.'
+    const instrument = made.instrument(id)
+    if (!instrument) return 'That instrument is not in the library.'
+    const latest = instrumentPicks.take()
+    factory.preview.stop()
+    setInstrumentLoadingId(ZONE_INSTRUMENT)
+    setInstrumentError(null)
+    try {
+      // Envelope times an imported file set for the whole instrument are where its Attack and Release start.
+      const params: Record<string, number> = {}
+      if (instrument.attackSec !== undefined) params.attack = Math.min(8, Math.max(0.001, instrument.attackSec))
+      if (instrument.releaseSec !== undefined) params.release = Math.min(12, Math.max(0.01, instrument.releaseSec))
+      if (await engine.playMadeInstrument({ id: instrument.id, name: instrument.name }, params, author)) factory.clearPreset()
+      return null
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      if (latest()) setInstrumentError(reason)
+      return reason
+    } finally {
+      if (latest()) setInstrumentLoadingId(null)
+    }
+  }
+
+  /** Deletes a made instrument from the library; its take stays under Takes. Answers why it cannot go, or null. */
+  function deleteMadeInstrument(id: string): string | null {
+    if (namedInstrument?.id === id) return 'This piece plays it: pick another instrument first, then delete it.'
+    return made.removeInstrument(id) ? null : 'That instrument is not in the library.'
   }
 
   // Every sound with a stroke on the field gets decoded once there is an
@@ -2146,15 +2197,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     )
   }
 
-  // Takes that cannot be deleted now: on the field, or what a made sound is made from.
+  // Takes that cannot be deleted now: on the field, what a made sound is made from, or the sounds of a made instrument.
   const takesInUse = useMemo(() => {
     const used = new Set<number>()
     for (const sound of sounds) if (sound.strokes > 0 && isTakeSampleId(sound.sampleId)) used.add(sound.sampleId)
     for (const sound of madeLibrary.sounds) {
       if (sound.source !== null && isTakeSampleId(sound.source)) used.add(sound.source)
     }
+    for (const instrument of madeLibrary.instruments) used.add(instrument.take)
     return used
-  }, [sounds, madeLibrary.sounds])
+  }, [sounds, madeLibrary.sounds, madeLibrary.instruments])
 
   function deleteTake(take: SampleItem) {
     if (takesInUse.has(take.id)) return
@@ -4267,6 +4319,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     instrumentId,
     instrumentLoadingId,
     instrumentError,
+    madeInstrument,
     // Read off the arrangement, so a tool that has just turned one sees where it now stands.
     get controls() {
       return arrangement.snapshot.controls
@@ -4601,6 +4654,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // A channel is shown as a chain: the mix gives way to it, and a folded bar opens.
     showChannel: showChain,
     changeInstrument: (id) => changeInstrument(id, AGENT_AUTHOR),
+    loadMadeInstrument: (id) => loadMadeInstrument(id, AGENT_AUTHOR),
+    deleteMadeInstrument,
     loadPreset: (preset) => factory.loadPreset(preset, AGENT_AUTHOR),
     loadChain: (chain, channel, sound) => factory.loadChain(chain, { channel, sound }, AGENT_AUTHOR),
     previewPreset: factory.previewPreset,
@@ -5547,6 +5602,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onSaveTake={remoteSounds ? undefined : (take) => void saveTake(take)}
           onClean={remoteSounds ? undefined : (sample) => void clean.open(sample.id, sample.name)}
           presets={
+            <>
+            <MadeInstrumentRows
+              enabled={started}
+              instruments={madeLibrary.instruments}
+              playingId={madeInstrument.named?.id ?? null}
+              onLoad={(id) => void loadMadeInstrument(id)}
+              onRename={(id, name) => void made.renameInstrument(id, name)}
+              onDelete={remoteSounds ? undefined : (id) => void deleteMadeInstrument(id)}
+            />
             <PresetBrowser
               enabled={started}
               canLoad={instrumentLoadingId === null}
@@ -5564,6 +5628,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />
+            </>
           }
           chains={
             <ChainBrowser
@@ -6011,6 +6076,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           instrumentId={instrumentId}
           instrumentLoadingId={instrumentLoadingId}
           instrumentError={instrumentError}
+          madeInstrument={madeInstrument.named ? { line: madeInstrumentLine(madeInstrument) ?? '', missing: madeInstrument.missing !== null } : null}
           onInstrumentChange={(id, params) => void changeInstrument(id, undefined, params)}
           presetPreview={{
             playingId: factory.preview.previewingId,

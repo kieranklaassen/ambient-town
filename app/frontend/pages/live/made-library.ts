@@ -8,6 +8,7 @@ import { isPatch, type Patch, type StorageLike } from '@kieranklaassen/live-mix'
 
 import { currentDeviceId, withCurrentPatchIds } from '@/audio/device-ids'
 import type { ChainPatch, PresetPatch } from '@/audio/factory'
+import { instrumentName, isMadeInstrument, type MadeInstrument } from '@/audio/made-instruments'
 import {
   MADE_SAMPLE_ID_BASE,
   isMadeSampleId,
@@ -19,6 +20,13 @@ import type { FactorySampleItem } from './sample-browser'
 
 export const MADE_LIBRARY_KEY = 'ambient-live.made'
 export const MADE_LIBRARY_VERSION = 1
+/**
+ * Where the made instruments are kept: a key of their own, beside the rest of
+ * what was made. A tab of a build from before there were instruments writes
+ * the whole of `MADE_LIBRARY_KEY` as it knows it, and would write them away.
+ */
+export const MADE_INSTRUMENTS_KEY = 'ambient-live.instruments'
+export const MADE_INSTRUMENTS_VERSION = 1
 
 /** A made instrument preset: an instrument with its effects. */
 export type MadePreset = PresetPatch
@@ -47,9 +55,11 @@ export interface MadeLibrarySnapshot {
   chains: readonly MadeChain[]
   /** Saved presets of single effects, in the order they were saved. */
   effects: readonly MadeEffectPreset[]
+  /** Made instruments (`audio/made-instruments.ts`), in the order they were made. */
+  instruments: readonly MadeInstrument[]
 }
 
-const EMPTY: MadeLibrarySnapshot = { sounds: [], presets: [], chains: [], effects: [] }
+const EMPTY: MadeLibrarySnapshot = { sounds: [], presets: [], chains: [], effects: [], instruments: [] }
 
 /** The longest name a saved effect preset takes: a list shows it whole, a plate's preset cell cuts it short. */
 export const EFFECT_PRESET_NAME_MAX = 32
@@ -183,11 +193,26 @@ function readSaved(storage: StorageLike | null): Record<string, unknown> | null 
   }
 }
 
+/** The made instruments storage holds, each id once; none where there are none or they cannot be read. */
+export function readMadeInstruments(storage: StorageLike | null): MadeInstrument[] {
+  try {
+    const text = storage?.getItem(MADE_INSTRUMENTS_KEY)
+    if (!text) return []
+    const saved = JSON.parse(text) as Record<string, unknown>
+    if (saved?.version !== MADE_INSTRUMENTS_VERSION) return []
+    const listed = readList(saved.instruments, isMadeInstrument)
+    return listed.filter((instrument, index) => listed.findIndex((entry) => entry.id === instrument.id) === index)
+  } catch {
+    return []
+  }
+}
+
 /** What storage holds, with anything this build cannot read left out. */
 export function readMadeLibrary(storage: StorageLike | null): MadeLibrarySnapshot {
+  const instruments = readMadeInstruments(storage)
   try {
     const saved = readSaved(storage)
-    if (!saved) return EMPTY
+    if (!saved) return instruments.length > 0 ? { ...EMPTY, instruments } : EMPTY
     // What was made while a device went by another id names it by the id of today (`audio/device-ids.ts`).
     return {
       sounds: readList(saved.sounds, isMadeSound).map(currentMadeSound),
@@ -201,9 +226,10 @@ export function readMadeLibrary(storage: StorageLike | null): MadeLibrarySnapsho
       ).map(withCurrentPatchIds),
       // A library kept before effects could be saved has no such list.
       effects: onePerName(readList(saved.effects, isMadeEffectPreset).map(currentEffectPreset)),
+      instruments,
     }
   } catch {
-    return EMPTY
+    return instruments.length > 0 ? { ...EMPTY, instruments } : EMPTY
   }
 }
 
@@ -412,13 +438,60 @@ export class MadeLibrary {
     return true
   }
 
-  private commit(next: MadeLibrarySnapshot): void {
+  instrument(id: string): MadeInstrument | undefined {
+    return this.value.instruments.find((instrument) => instrument.id === id)
+  }
+
+  /** A name no instrument here has: the name itself, or with the first count after it that is free ("Felt 2"). */
+  freeInstrumentName(name: string): string {
+    const wanted = instrumentName(name) || 'Instrument'
+    const taken = new Set(this.value.instruments.map((instrument) => instrument.name.toLowerCase()))
+    if (!taken.has(wanted.toLowerCase())) return wanted
+    for (let count = 2; ; count += 1) {
+      const counted = `${wanted} ${count}`
+      if (!taken.has(counted.toLowerCase())) return counted
+    }
+  }
+
+  /** Adds an instrument, or replaces the one with the same id. */
+  saveInstrument(instrument: MadeInstrument): void {
+    const at = this.value.instruments.findIndex((entry) => entry.id === instrument.id)
+    const instruments =
+      at < 0 ? [...this.value.instruments, instrument] : this.value.instruments.map((entry, index) => (index === at ? instrument : entry))
+    this.commit({ ...this.value, instruments }, true)
+  }
+
+  /** Gives an instrument another name; false where there is no such instrument or the name is empty. */
+  renameInstrument(id: string, name: string): boolean {
+    const kept = this.instrument(id)
+    const next = instrumentName(name)
+    if (!kept || next === '') return false
+    if (next !== kept.name) this.saveInstrument({ ...kept, name: next })
+    return true
+  }
+
+  removeInstrument(id: string): boolean {
+    if (!this.instrument(id)) return false
+    this.commit({ ...this.value, instruments: this.value.instruments.filter((instrument) => instrument.id !== id) }, true)
+    return true
+  }
+
+  private commit(next: MadeLibrarySnapshot, instruments = false): void {
     this.value = next
     try {
-      this.storage?.setItem(
-        MADE_LIBRARY_KEY,
-        JSON.stringify({ version: MADE_LIBRARY_VERSION, nextSampleId: this.nextId, ...next }),
-      )
+      if (instruments) {
+        // Their own key, and only when they changed: the rest is not written again for them.
+        this.storage?.setItem(
+          MADE_INSTRUMENTS_KEY,
+          JSON.stringify({ version: MADE_INSTRUMENTS_VERSION, instruments: next.instruments }),
+        )
+      } else {
+        const { instruments: _instruments, ...rest } = next
+        this.storage?.setItem(
+          MADE_LIBRARY_KEY,
+          JSON.stringify({ version: MADE_LIBRARY_VERSION, nextSampleId: this.nextId, ...rest }),
+        )
+      }
       this.saved = true
     } catch {
       // Storage full or blocked: what was made holds for this visit only.
@@ -447,7 +520,7 @@ interface StorageEvents {
  */
 export function followOtherTabs(made: MadeLibrary, events: StorageEvents): () => void {
   const heard = (event: { key: string | null }) => {
-    if (event.key === MADE_LIBRARY_KEY || event.key === null) made.reload()
+    if (event.key === MADE_LIBRARY_KEY || event.key === MADE_INSTRUMENTS_KEY || event.key === null) made.reload()
   }
   events.addEventListener('storage', heard)
   return () => events.removeEventListener('storage', heard)

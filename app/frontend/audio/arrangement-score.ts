@@ -97,6 +97,7 @@ import {
 
 import { isLocalFileUrl } from './local-file-url'
 import { DEFAULT_BARS, DEFAULT_BPM, clampBars, clampBpm, loopLengthAt } from './tempo'
+import { ZONE_INSTRUMENT, madeInstrumentRefFrom, type MadeInstrumentRef } from './made-instruments'
 import { ownKey } from './own-key'
 
 export const ARRANGEMENT_SCORE_ID = 'ambient-live'
@@ -152,6 +153,16 @@ export const LENGTH_META = 'length'
  * the field knows about the clip (`clip.meta.paint`) as it is.
  */
 export const BEATS_META = 'beats'
+
+/**
+ * The entry that names the made instrument the keys play: `{ id, name }`
+ * (`audio/made-instruments.ts`). It counts only while the instrument on the
+ * synth track is the Zone Sampler; missing, or with another instrument there,
+ * the piece plays no made instrument. The instrument itself is in the
+ * person's library and not here: a piece that names one this browser does not
+ * have opens all the same, and says so.
+ */
+export const INSTRUMENT_META = 'instrument'
 
 /** The entry that says the piece has been given its master limiter: `{ given: true }`. */
 export const MASTER_LIMITER_META = 'masterLimiter'
@@ -384,6 +395,12 @@ export function lengthOps(score: Score, bars: number): Operation[] {
 export function instrumentOf(score: Score): ScoreDevice | null {
   const track = findTrack(score, SYNTH_TRACK)
   return track?.kind === 'instrument' ? track.device : null
+}
+
+/** The made instrument the keys play: what the piece names, while the Zone Sampler is on the synth track; else null. */
+export function madeInstrumentOf(score: Score): MadeInstrumentRef | null {
+  if (instrumentOf(score)?.deviceId !== ZONE_INSTRUMENT) return null
+  return madeInstrumentRefFrom(score.meta?.[INSTRUMENT_META])
 }
 
 /**

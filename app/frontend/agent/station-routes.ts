@@ -219,6 +219,11 @@ const MIX = {
   show_channel: HERE,
   set_instrument: refuse('chain'),
   set_instrument_params: refuse('chain'),
+  // Made instruments are in the library of the station that plays, with the takes that hold their sounds.
+  list_instruments: MAIN,
+  load_instrument: refuse('chain'),
+  rename_instrument: refuse('chain'),
+  delete_instrument: refuse('chain'),
   // Auditions: heard on the main station, on the instrument or the sound it has.
   audition_instrument_preset: MAIN,
   audition_effect_preset: MAIN,

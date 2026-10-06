@@ -75,6 +75,7 @@ import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } fro
 import type { RecordModeId } from '@/pages/live/record-modes'
 import type { ModeSource } from '@/audio/live-engine'
 import type { CleanJoin } from '@/audio/clean'
+import type { MadeInstrumentState } from '@/pages/live/use-made-instrument'
 import type { ShadowKind } from '@/audio/shadow'
 import type { TapeKeeps } from '@/pages/live/use-reel'
 import type { SingHeard, SingMode } from '@/pages/live/use-sing'
@@ -269,6 +270,13 @@ export interface AgentPageState {
   instrumentId: string
   instrumentLoadingId: string | null
   instrumentError: string | null
+  /**
+   * The made instrument the piece plays through the Zone Sampler
+   * (`use-made-instrument.ts`): which one it names, why it does not play here
+   * when it does not, how much of the sampler's memory it takes, and what was
+   * left out to make it fit. The library's instruments are `made.snapshot.instruments`.
+   */
+  madeInstrument: MadeInstrumentState
   controls: LiveControlValues
   latch: boolean
   scaleOn: boolean
@@ -866,6 +874,10 @@ export interface AgentHost {
   showChannel(channel: DeviceChannel): void
   // These three are the agent's own edits of the arrangement: the page makes them in the agent's name.
   changeInstrument(deviceId: string): Promise<void>
+  /** Puts a made instrument of the library under the keys, in the agent's name. Answers why it could not, or null. */
+  loadMadeInstrument(id: string): Promise<string | null>
+  /** Deletes a made instrument from the library; its take stays. Answers why it cannot go, or null. */
+  deleteMadeInstrument(id: string): string | null
   loadPreset(preset: PresetPatch): Promise<void>
   /** False when the load did not start: the page loads one chain at a time, and another is still loading. */
   loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<boolean>

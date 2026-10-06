@@ -30,6 +30,8 @@ import {
   createLiveControlSurface,
 } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { ZONE_INSTRUMENT, instrumentBytes } from '@/audio/made-instruments'
+import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
 import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
@@ -618,6 +620,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     instrumentId: BUILT_IN_INSTRUMENT,
     instrumentLoadingId: null,
     instrumentError: null,
+    madeInstrument: NO_MADE_INSTRUMENT,
     // The workstation's own controls are the arrangement's, as on the page.
     get controls() {
       return arrangement.snapshot.controls
@@ -1574,6 +1577,22 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       } catch (error) {
         page.instrumentError = error instanceof Error ? error.message : String(error)
       }
+    },
+    // With no audio behind it: the piece names the instrument, and the Zone Sampler is under the keys.
+    loadMadeInstrument: async (id) => {
+      const instrument = made.instrument(id)
+      if (!instrument) return 'That instrument is not in the library.'
+      log.push(`load instrument ${instrument.name}`)
+      page.instrumentError = null
+      page.instrumentId = ZONE_INSTRUMENT
+      const usedBytes = instrumentBytes(instrument.sounds)
+      page.madeInstrument = { ...NO_MADE_INSTRUMENT, named: { id, name: instrument.name }, instrument, usedBytes }
+      return null
+    },
+    deleteMadeInstrument: (id) => {
+      if (page.madeInstrument.named?.id === id) return 'This piece plays it: pick another instrument first, then delete it.'
+      log.push(`delete instrument ${id}`)
+      return made.removeInstrument(id) ? null : 'That instrument is not in the library.'
     },
     loadPreset: async (preset) => {
       page.patchError = null
