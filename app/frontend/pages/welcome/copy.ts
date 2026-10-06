@@ -537,7 +537,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'The live input',
         features: [
-          { name: 'Mic', text: 'Hear an input through its own chain of effects. Stereo, mono, or one side of an interface. The browser is told to leave the sound alone: no echo cancelling, no noise gate.' },
+          { name: 'Mic', text: 'Hear an input through its own chain of effects. Stereo, mono, or one side of an interface. On a computer the browser is told to leave the sound alone: no echo cancelling, no noise gate.' },
           { name: 'Record', keys: 'F9', text: 'Press Record and every pass of the loop lands as a stroke of its own, Take 1, Take 2, while you play the next one over it.' },
           { name: 'Layers', text: 'Each new layer turns the earlier ones down a little, so what was played first drifts further off, as on a tape loop.' },
           { name: 'With effects or dry', text: 'Choose whether a take carries the effects of the Mic channel or the input as it came in.' },
@@ -554,7 +554,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Ways to record',
         features: [
-          { name: 'Sing', marks: ['untried'], text: 'Hum, whistle or sing a line and it plays the instrument as notes in the key of the piece. In Hits, mouth sounds become percussion cut from your own voice.' },
+          { name: 'Sing', marks: ['untried'], text: 'Hum, whistle or sing a line and it plays the instrument as notes in the key of the piece. In Hits, mouth sounds become percussion cut from your own voice. On a phone or tablet the microphone is taken with echo cancelling, so that the speaker is not sung back in.' },
           { name: 'Freeze', marks: ['untried'], text: 'Hold a cell while you play or sing and the sound of that instant goes on, still and endless, until you let go. Keep makes it a stroke.' },
           { name: 'Grains', marks: ['untried'], text: 'Open any sound as a wave and press a spot of it. Small grains of the sound play from there, and the keys set their pitch. Keep what you heard, or make it the instrument.' },
           { name: 'Answer', marks: ['untried'], text: 'A short call sounds, made from the key and the chord that is playing, or lifted from a stroke. Then the same length is left empty for you. Keep keeps your answers without the call.' },

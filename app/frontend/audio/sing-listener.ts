@@ -32,6 +32,13 @@ export const SING_HOP_FRAMES = 256
 export const SING_GATE_RMS = 0.005
 /** A pitch less sure than this is a breath or a consonant. */
 export const SING_MIN_CLARITY = 0.8
+/**
+ * How long the pitch has to stay put before it is a note, and how long no
+ * pitch ends one, in seconds: counted in windows at whatever rate the device
+ * runs at, so a device at 16, 44.1, 48 or 96 kHz waits the same.
+ */
+export const SING_SETTLE_SEC = 0.058
+export const SING_RELEASE_SEC = 0.058
 /** How much of the input the hits are looked for in, and how often, in seconds. */
 export const HITS_WINDOW_SEC = 1.5
 export const HITS_EVERY_SEC = 0.045
@@ -184,7 +191,12 @@ export class SingListener {
   // Voice ---------------------------------------------------------------------
 
   private newSettler(): NoteSettler {
-    return new NoteSettler({ snap: (midi) => this.options.snap(midi) })
+    const windows = (sec: number) => Math.max(2, Math.round((sec * this.options.sampleRate) / this.hopFrames))
+    return new NoteSettler({
+      snap: (midi) => this.options.snap(midi),
+      settleWindows: windows(SING_SETTLE_SEC),
+      releaseWindows: windows(SING_RELEASE_SEC),
+    })
   }
 
   private hearVoice(samples: Float32Array, startFrame: number): void {

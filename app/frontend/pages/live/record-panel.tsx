@@ -74,6 +74,17 @@ function watchTight(changed: () => void): () => void {
 }
 const isTight = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(RECORD_TIGHT_QUERY).matches : false)
 
+/** Scrolls the chain so that the panel a press landed in stands whole in it; nothing where it does already. */
+function bringWhole(body: HTMLElement): void {
+  const panel = body.closest<HTMLElement>('[data-testid="device-record"]')
+  const bar = panel?.closest<HTMLElement>('[data-testid="device-chain"]')
+  if (!panel || !bar || typeof panel.scrollIntoView !== 'function') return
+  const edge = bar.getBoundingClientRect()
+  const box = panel.getBoundingClientRect()
+  if (box.width === 0 || box.width > edge.width || (box.left >= edge.left && box.right <= edge.right)) return
+  panel.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
 /**
  * Record, in the chain of the live input beside Input: ways of recording
  * that give something back. A row of mode cells (one picker on a narrow
@@ -105,7 +116,14 @@ export default function RecordPanel({ enabled, instrument, narrow = false, recor
       style={{ width: tight ? RECORD_PANEL_TIGHT_PX : RECORD_PANEL_PX }}
       data-testid="device-record"
     >
-      <div className="flex h-full min-h-0 flex-col text-[11px]" data-testid="record-body" data-mode={mode} data-tight={tight ? '' : undefined}>
+      <div
+        className="flex h-full min-h-0 flex-col text-[11px]"
+        data-testid="record-body"
+        data-mode={mode}
+        data-tight={tight ? '' : undefined}
+        // A panel the bar's edge cuts (a phone, where the chain is wider than the screen) comes whole into the bar on the first press in it.
+        onClick={(event) => bringWhole(event.currentTarget)}
+      >
         {picker ? (
           <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-border">
             <select

@@ -159,6 +159,8 @@ export function takeLatency(input: {
 const MICROPHONE_NOT_ALLOWED = 'The microphone is not allowed on this page.'
 const MICROPHONE_NOT_FOUND = 'No microphone was found.'
 const MICROPHONE_NOT_STARTED = 'The microphone is in use elsewhere or could not be started.'
+/** The browser has no way to ask for one at all: a page not served over https, or a page shown inside another app. */
+export const MICROPHONE_NONE = 'No audio input in this browser.'
 
 /** The browser's names for the ways a microphone is refused. */
 const NOT_ALLOWED = new Set(['NotAllowedError', 'SecurityError', 'PermissionDeniedError'])
@@ -179,12 +181,36 @@ export function microphoneRefusal(failure: unknown): string {
   return 'The microphone could not be opened.'
 }
 
-/** Where the app runs, as far as that decides who allows it a microphone. */
-export type MicrophonePlace = 'browser' | 'frame' | 'desktop'
+/**
+ * Where the app runs, as far as that decides who allows it a microphone.
+ * `touch` is a browser on a phone or a tablet: there is no cell beside the
+ * address to allow it in, the browser asks again once the page is loaded
+ * again, and the device's own settings can refuse the browser altogether.
+ */
+export type MicrophonePlace = 'browser' | 'touch' | 'frame' | 'desktop'
+
+/** A finger works the screen: a phone or a tablet, where the speaker stands beside the microphone. */
+function fingerScreen(page: { matchMedia?: (query: string) => { matches: boolean } }): boolean {
+  try {
+    return page.matchMedia?.('(pointer: coarse)').matches ?? false
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether what the app plays is taken to reach its own microphone: on a
+ * phone or a tablet, where nobody can be assumed to wear headphones. The
+ * live input is then asked for with the browser's echo cancelling
+ * (`liveInputConstraints`).
+ */
+export function speakerBesideMicrophone(page: { matchMedia?: (query: string) => { matches: boolean } } = globalThis): boolean {
+  return fingerScreen(page)
+}
 
 /** A page inside another page is given a microphone only if that page passes one on. */
 export function microphonePlace(
-  page: { ambientLiveDesktop?: unknown; self?: unknown; top?: unknown } = globalThis,
+  page: { ambientLiveDesktop?: unknown; self?: unknown; top?: unknown; matchMedia?: (query: string) => { matches: boolean } } = globalThis,
 ): MicrophonePlace {
   if (page.ambientLiveDesktop) return 'desktop'
   try {
@@ -193,7 +219,7 @@ export function microphonePlace(
     // A page that may not look at the one round it is inside one.
     return 'frame'
   }
-  return 'browser'
+  return fingerScreen(page) ? 'touch' : 'browser'
 }
 
 /** What to do about an input that could not be opened. */
@@ -205,7 +231,13 @@ function inputAdvice(reason: string | null, place: MicrophonePlace, again = 'pre
     if (place === 'desktop') {
       return `Allow this app under System Settings, Privacy & Security, Microphone, then ${again}.`
     }
+    if (place === 'touch') {
+      return `Load the page again and allow it when asked, or allow this browser the microphone in the device's settings, then ${again}.`
+    }
     return `Allow the microphone for this page in the browser, beside the address, then ${again}.`
+  }
+  if (reason === MICROPHONE_NONE && place === 'touch') {
+    return 'Open the page in the phone\'s own browser, at an address that begins with https.'
   }
   if (reason === MICROPHONE_NOT_FOUND) {
     return 'Plug an input in or switch it on, then pick it under Device on the Input tab.'

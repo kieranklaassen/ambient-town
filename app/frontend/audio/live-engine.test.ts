@@ -1966,6 +1966,17 @@ describe('LiveEngine live input', () => {
     })
   })
 
+  it('asks for echo cancelling alone where the speaker stands beside the microphone', () => {
+    expect(liveInputConstraints(null, true).audio).toEqual({
+      echoCancellation: true,
+      noiseSuppression: false,
+      autoGainControl: false,
+      latency: { ideal: 0 },
+      channelCount: { ideal: 2 },
+    })
+    expect(liveInputConstraints('headset', true).audio).toMatchObject({ echoCancellation: true, deviceId: { exact: 'headset' } })
+  })
+
   it('remembers which channels the input plays, across devices', async () => {
     const { ctx, live } = await build()
     withChannelNodes(ctx)
