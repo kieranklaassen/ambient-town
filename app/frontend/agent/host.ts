@@ -421,7 +421,8 @@ export interface AgentPageState {
    * Open would open now, whether grains sound, the settings, the pitch the
    * keys last set (a note number), the spot (0 to 1 through the sound; null
    * before one is pressed), how many seconds are in hand for Keep, and why
-   * it last did nothing.
+   * it last did nothing. With `scrub` the wave is dragged and heard under
+   * the hand in place of grains, and `scrubSec` is the drag in hand.
    */
   grains: {
     sound: { soundId: number; name: string; durationSec: number } | null
@@ -434,6 +435,8 @@ export interface AgentPageState {
     pitch: number
     spot: number | null
     heldSec: number
+    scrub: boolean
+    scrubSec: number
     note: string | null
   }
   /**
@@ -916,7 +919,14 @@ export interface AgentHost {
     density?: number
     pitch?: number
   }): Promise<void>
-  /** Keep in the Record panel, Grains: what the grains played, as a take with its stroke. */
+  /**
+   * Scrub in the Record panel, Grains: switches it (on), and with `from` and
+   * `to` (0 to 1 through the open sound) makes one drag across the wave in
+   * `seconds`, heard as it goes. Answers once the drag is over, with whether
+   * what was asked was done.
+   */
+  scrubGrains(change: { on?: boolean; from?: number; to?: number; seconds?: number }): Promise<boolean>
+  /** Keep in the Record panel, Grains: what the grains played, or with Scrub the last drag, as a take with its stroke. */
   keepGrains(): Promise<KeepOutcome>
   /** Instrument in the Record panel, Grains: the open sound under the keys as the Grain instrument. Answers whether it was done. */
   grainsAsInstrument(): Promise<boolean>

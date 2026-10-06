@@ -291,6 +291,7 @@ const INPUT = {
   open_grains: refuse('keep'),
   play_grains: refuse('keep'),
   keep_grains: refuse('keep'),
+  scrub_grains: refuse('keep'),
   // The call sounds on this station's own engine, and the answer is what its Keep holds: a remote has neither.
   answer_piece: refuse('keep'),
   // What Play this shows is this station's own view, as the Record panel is.

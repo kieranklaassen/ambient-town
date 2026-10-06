@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-312 things a person can do: 300 an agent can do too, through 176 tools, and 12 only a person can.
+315 things a person can do: 303 an agent can do too, through 177 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -766,6 +766,9 @@ message.
 | Keep grains sounding after the press is let go | Device strip, Mic chain, Record: Grains, Hold | `play_grains` | hold. Kept in the browser, not in the piece. |
 | Set how long grains are, how far they scatter and how many overlap | Device strip, Mic chain, Record: Grains, Size, Spray, Dens | `play_grains` | size in milliseconds, spray 0 to 1, density 1 to 16. Heard at once. Kept in the browser, not in the piece. |
 | Set the pitch of the grains from the keys | Any key or MIDI note while grains sound; the readout in Record: Grains | `play_grains` | pitch, a note number: 60 is the sound at its own pitch. While grains sound a key is theirs and does not play the instrument. |
+| Scrub: switch the wave to a reel dragged under the hand | Device strip, Mic chain, Record: Grains, Scrub | `scrub_grains` | on. With it on a press plays no grains. Kept in the browser, not in the piece. |
+| Drag across the wave and hear the sound under the hand, either way | Device strip, Mic chain, Record: Grains, the wave with Scrub on, by a mouse, a trackpad or a finger, or the arrow keys | `scrub_grains` | from and to, 0 to 1 through the sound, and seconds: one drag at a steady pace. A hand may go as it likes. |
+| Keep the last drag across the wave as a take with its stroke | Device strip, Mic chain, Record: Grains, Keep with Scrub on | `keep_grains` | What was heard under the hand, rendered again along the same path. One undo step. |
 | Keep what the grains played as a take with its stroke | Device strip, Mic chain, Record: Grains, Keep | `keep_grains` | From the first press to where it died away, at most one pass of the loop. One undo step. |
 | Make the open sound the instrument, as grains from the spot | Device strip, Mic chain, Record: Grains, Instrument | `keep_grains` | as "instrument": the Grain instrument under the keys on this spot, Size, Spray and Density, and the sound becomes the sound in hand. |
 | See the wave, the spot and the grains drawn, and read why nothing opened, played or was kept | Device strip, Mic chain, Record: Grains, the wave under the cells, and the note that takes its place | `play_grains` | Without arguments play_grains reports the open sound, the spot, the settings, how many seconds are in hand and the note. |
@@ -1052,6 +1055,7 @@ message.
 | `tape_reel` | Record onto the tape reel and play it by hand |  |
 | `shadow_playing` | Return what is played as a shadow |  |
 | `keep_tape` | Keep what the tape or the shadow sounded | needs audio |
+| `scrub_grains` | Scrub across the open sound by hand |  |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |

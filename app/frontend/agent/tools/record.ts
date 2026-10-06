@@ -32,7 +32,7 @@ function describeFreeze(host: AgentHost) {
   }
 }
 
-function describeGrains(host: AgentHost) {
+export function describeGrains(host: AgentHost) {
   const { grains } = host.state()
   return {
     sound: grains.sound ? { ...grains.sound, durationSec: round(grains.sound.durationSec, 2) } : null,
@@ -41,12 +41,13 @@ function describeGrains(host: AgentHost) {
     sounding: grains.sounding,
     spot: grains.spot === null ? null : round(grains.spot, 3),
     hold: grains.hold,
+    scrub: grains.scrub,
     sizeMs: grains.size,
     spray: grains.spray,
     density: grains.density,
     pitch: grains.pitch,
     // What keep_grains would keep now.
-    inHandSec: round(grains.heldSec, 2),
+    inHandSec: round(grains.scrubSec > 0 ? grains.scrubSec : grains.heldSec, 2),
     ...(grains.note ? { note: grains.note } : {}),
   }
 }
@@ -197,7 +198,7 @@ export const recordTools: AgentTool[] = [
     name: 'keep_grains',
     title: 'Keep what the grains played',
     description:
-      'Keeps what play_grains (or the person, on the wave) just played: Keep in the Record panel, Grains. Grains that still sound are let go first and their ring is waited for. It lands as a take ("Grains 3") with its stroke where the first press was, as long as it sounded and at most one pass of the loop; past the end of the loop it is two strokes of one take. Presses with less than two seconds between them are one phrase. One undo step. It is audio once kept, a take like any other (source "take" in list_sounds). Fails when nothing was played since the last Keep. as "instrument" does the panel\'s Instrument in its place: the open sound goes under the keys as the Grain instrument, on the spot, Size, Spray and Density set here, and becomes the sound in hand; one undo step takes the instrument back, and nothing is kept as a take.',
+      'Keeps what play_grains (or the person, on the wave) just played: Keep in the Record panel, Grains. After scrub_grains (or a drag by the person with Scrub on) it keeps that drag instead, as a take named "Scrub 3". Grains that still sound are let go first and their ring is waited for. It lands as a take ("Grains 3") with its stroke where the first press was, as long as it sounded and at most one pass of the loop; past the end of the loop it is two strokes of one take. Presses with less than two seconds between them are one phrase. One undo step. It is audio once kept, a take like any other (source "take" in list_sounds). Fails when nothing was played since the last Keep. as "instrument" does the panel\'s Instrument in its place: the open sound goes under the keys as the Grain instrument, on the spot, Size, Spray and Density set here, and becomes the sound in hand; one undo step takes the instrument back, and nothing is kept as a take.',
     area: 'input',
     input: object({
       as: choice('A take of what was heard (the default), or the open sound as the instrument under the keys.', ['take', 'instrument']),

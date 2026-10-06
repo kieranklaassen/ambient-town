@@ -29,6 +29,8 @@ panel is laid out).
   While grains sound a key is theirs and does not play the instrument; while
   none do, a key plays the instrument as ever and the next press takes its
   pitch. The readout beside the sound's name says the pitch.
+- **Scrub** makes the wave a reel dragged under the hand instead of a
+  place grains are taken from (`docs/scrub.md`).
 - **Keep** lays what was heard on the field: a take, `Grains 1`, with its
   stroke where the first press was, as long as it sounded and at most one
   pass of the loop. Presses with less than two seconds between them are one

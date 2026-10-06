@@ -5,11 +5,12 @@
 import { REEL_MAX_SEC, REEL_SPEED_MAX } from '@/audio/reel'
 import { SHADOW_AFTER, SHADOW_KINDS, type ShadowKind } from '@/audio/shadow'
 import type { ModeSource } from '@/audio/live-engine'
+import { SCRUB_PASS_MAX_SEC } from '@/pages/live/use-grains'
 import { TAPE_KEEPS, TAPE_SOURCES, type TapeKeeps } from '@/pages/live/use-reel'
 
 import type { AgentHost } from '../host'
 import { boolean, choice, fail, number, object, round, type AgentTool } from '../tool'
-import { describeKept } from './record'
+import { describeGrains, describeKept } from './record'
 import { needEngine } from './shared'
 
 function describeTape(host: AgentHost) {
@@ -103,4 +104,35 @@ const tapeTools: AgentTool[] = [
   },
 ]
 
-export const recordMoreTools: AgentTool[] = [...tapeTools]
+const scrubTools: AgentTool[] = [
+  {
+    name: 'scrub_grains',
+    title: 'Scrub across the open sound by hand',
+    description:
+      `Scrub, a switch inside Grains in the Record panel: the wave of the open sound (open_grains) is dragged, and the sound is heard under the hand as it goes: forwards to the right, backwards to the left, as fast as the hand moves, silent while it is still. on switches it; with it on a press on the wave plays no grains. from and to (0 at the start of the sound to 1 at its end) make one drag from the one to the other in seconds (2 when left out, at most ${SCRUB_PASS_MAX_SEC}), at a steady speed, and switch Scrub on if it is off; to below from is backwards. It answers once the drag is over. The drag is in hand for keep_grains, which then keeps it as a take with its stroke where it was made; a new drag takes its place. The sound goes straight into the master: nothing of it is in the piece until it is kept. You cannot hear it; the person does. Whether Scrub is on is kept in the browser, not in the piece.`,
+    area: 'input',
+    input: object({
+      on: boolean('Switch Scrub on (true) or off (false).'),
+      from: number('Where the drag begins, 0 to 1 through the sound.', { minimum: 0, maximum: 1 }),
+      to: number('Where the drag ends, 0 to 1 through the sound.', { minimum: 0, maximum: 1 }),
+      seconds: number('How long the drag takes.', { minimum: 0.1, maximum: SCRUB_PASS_MAX_SEC }),
+    }),
+    run: async (args: { on?: boolean; from?: number; to?: number; seconds?: number }, host) => {
+      const drags = args.from !== undefined || args.to !== undefined
+      if (drags && (args.from === undefined || args.to === undefined)) fail('A drag needs both from and to.')
+      if (drags && args.on === false) fail('A drag needs Scrub on: leave on out, or give true.')
+      if (drags) {
+        needEngine(host)
+        if (!host.state().grains.sound) fail('No sound is open: open one with open_grains first.')
+      }
+      if (Object.values(args).some((value) => value !== undefined)) {
+        const done = await host.scrubGrains(args)
+        await host.settle()
+        if (!done) fail(`Nothing was scrubbed: ${host.state().grains.note ?? 'the drag did not take'}`)
+      }
+      return describeGrains(host)
+    },
+  },
+]
+
+export const recordMoreTools: AgentTool[] = [...tapeTools, ...scrubTools]

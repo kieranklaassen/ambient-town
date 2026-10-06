@@ -4333,6 +4333,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       openable: grainsOpenable ? { soundId: grainsOpenable.soundId, name: grainsOpenable.name } : null,
       sounding: grains.sounding,
       hold: grains.hold,
+      scrub: grains.scrub,
+      get scrubSec() {
+        return grains.now().scrubSec
+      },
       size: grains.size,
       spray: grains.spray,
       density: grains.density,
@@ -4627,6 +4631,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         showRecordMode('grains')
         grains.press(change.at ?? grains.now().spot ?? 0.5)
       }
+    },
+    scrubGrains: async (change) => {
+      if (change.on !== undefined) grains.setScrub(change.on)
+      if (change.from === undefined || change.to === undefined) return true
+      showRecordMode('grains')
+      return grains.scrubAcross(change.from, change.to, change.seconds ?? 2)
     },
     keepGrains: grains.keepGrains,
     setAnswer: async (change) => {
@@ -6086,6 +6096,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               spray: grains.spray,
               density: grains.density,
               hold: grains.hold,
+              scrub: grains.scrub,
               note: grains.note,
               keeping: keep.state === 'keeping',
               view: grains.view,
@@ -6096,6 +6107,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onMove: grains.move,
               onRelease: grains.release,
               onHoldChange: grains.setHold,
+              onScrubChange: grains.setScrub,
               onSet: grains.set,
               onKeep: () => void grains.keepGrains(),
               onInstrument: () => void grains.makeInstrument(),

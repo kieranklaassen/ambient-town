@@ -25,8 +25,8 @@ export const REEL_BLOCK = 128
 export const REEL_STILL = 0.02
 /** How long the motor takes to follow a new speed (a time constant): a reel has weight. */
 export const REEL_GLIDE_SEC = 0.08
-/** How long a head that follows a hand takes to catch it up (a time constant). */
-export const REEL_FOLLOW_SEC = 0.04
+/** How long a head that follows a hand takes to catch it up: the time constant of each of its two stages. Two, so the steps a pointer moves in are smoothed out of the speed. */
+export const REEL_FOLLOW_SEC = 0.03
 /** Wobble at 1: a slow wow of this share of the speed, and a quick flutter of this share. */
 export const REEL_WOW_HZ = 0.6
 export const REEL_WOW_DEPTH = 0.03
@@ -144,11 +144,12 @@ export function renderReelPath(
 }
 
 /** The first and last blocks of a pass in which the head moved; null when it never did. */
-export function movingBlocks(positions: ArrayLike<number>): { from: number; to: number } | null {
+export function movingBlocks(positions: ArrayLike<number>, still = 0): { from: number; to: number } | null {
   let from = -1
   let to = -1
   for (let block = 0; block + 1 < positions.length; block += 1) {
-    if (positions[block + 1] === positions[block]) continue
+    // `still` is a speed, in reel frames a frame: a head that creeps slower than it is not heard, and counts as standing.
+    if (Math.abs(positions[block + 1]! - positions[block]!) <= still * REEL_BLOCK) continue
     if (from < 0) from = block
     to = block + 1
   }

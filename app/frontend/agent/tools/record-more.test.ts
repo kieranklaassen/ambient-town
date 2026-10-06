@@ -98,3 +98,31 @@ describe('tape_reel, shadow_playing and keep_tape', () => {
     expect(await call(host, 'shadow_playing', { on: false })).toMatchObject({ shadow: { on: false } })
   })
 })
+
+describe('scrub_grains', () => {
+  it('switches Scrub, and needs audio and an open sound for a drag', async () => {
+    const idle = createTestHost()
+    expect(await call(idle, 'scrub_grains')).toMatchObject({ scrub: false, inHandSec: 0 })
+    expect(await call(idle, 'scrub_grains', { on: true })).toMatchObject({ scrub: true })
+    expect(await refusal(idle, 'scrub_grains', { from: 0, to: 1 })).toBe(AUDIO_OFF)
+    const host = createTestHost({ engine })
+    expect(await refusal(host, 'scrub_grains', { from: 0, to: 1 })).toMatch(/No sound is open/)
+    expect(await refusal(host, 'scrub_grains', { from: 0.2 })).toMatch(/both from and to/)
+    expect(await refusal(host, 'scrub_grains', { on: false, from: 0, to: 1 })).toMatch(/needs Scrub on/)
+    expect(await refusal(host, 'scrub_grains', { from: 0, to: 2 })).toContain('to')
+  })
+
+  it('drags across the open sound, and keep_grains keeps the drag as a take named Scrub', async () => {
+    const host = createTestHost({ engine })
+    const [first] = host.state().sounds
+    await call(host, 'open_grains', { soundId: first!.id })
+    const dragged = await call(host, 'scrub_grains', { from: 0.1, to: 0.9, seconds: 3 })
+    expect(dragged).toMatchObject({ scrub: true, spot: 0.9, inHandSec: 3 })
+    expect(host.state().record.mode).toBe('grains')
+    const kept = await call(host, 'keep_grains')
+    expect(kept.kept[0].name).toMatch(/^Scrub \d+$/)
+    expect(kept.inHandSec).toBe(0)
+    expect(await refusal(host, 'keep_grains')).toMatch(/Nothing was scrubbed/)
+    expect(await call(host, 'scrub_grains', { on: false })).toMatchObject({ scrub: false })
+  })
+})

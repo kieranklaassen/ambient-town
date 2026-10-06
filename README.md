@@ -186,12 +186,12 @@ The **Record** panel of the device strip, beside Input, holds ways of recording 
 
 - **Sing** takes a hummed, whistled or sung line as notes on the instrument, each taken to the piece's key, and in **Hits** takes mouth sounds as short slices of the voice on the grid (`docs/sing.md`).
 - **Freeze** holds the sound of an instant, of the keys or the live input, as an endless still sound for as long as its cell is held, or with Latch until the next press (`docs/freeze.md`).
-- **Grains** opens any sample, take or stroke as a wave: a press on a spot plays grains from there, the keys set their pitch, and Keep makes a take of it or Instrument puts it under the keys (`docs/grains.md`).
+- **Grains** opens any sample, take or stroke as a wave: a press on a spot plays grains from there, the keys set their pitch, and Keep makes a take of it or Instrument puts it under the keys (`docs/grains.md`). **Scrub**, inside it, drags the wave under the hand and the sound is heard as it goes, either way (`docs/scrub.md`).
 - **Answer** sounds a short call, made from the key and the chord that sounds or lifted from a stroke, and leaves the same length empty for an answer, round after round; Keep keeps the answers without the call (`docs/answer.md`).
 - **Play this** shows something small to play, made from the key and the chord that sounds: a chord, a pattern or a phrase, on a stave, as ghost notes on the field and as marked keys, with one line of words. Nothing is scored (`docs/play-this.md`).
 - **Tape** is a reel: record onto it from the live input, the keys or the piece's own output, play it with the piece and drag its speed while it plays, so the pitch follows the speed; half, normal, double, reverse, wobble and recording fast (`docs/tape-reel.md`). **Shadow**, inside it, brings what is played back a few seconds later at half speed, backwards or an octave down (`docs/shadow.md`).
 
-Each has a **Keep** of its own that makes what it made a take and a stroke. An agent has `set_record_mode` for the cells, and for the ways `set_sing` and `keep_sung`, `freeze_moment` and `keep_frozen`, `open_grains`, `play_grains` and `keep_grains`, `answer_piece` and `keep_answer`, `show_prompt`, and `tape_reel`, `shadow_playing` and `keep_tape`.
+Each has a **Keep** of its own that makes what it made a take and a stroke. An agent has `set_record_mode` for the cells, and for the ways `set_sing` and `keep_sung`, `freeze_moment` and `keep_frozen`, `open_grains`, `play_grains`, `scrub_grains` and `keep_grains`, `answer_piece` and `keep_answer`, `show_prompt`, and `tape_reel`, `shadow_playing` and `keep_tape`.
 
 ### MIDI keyboards
 

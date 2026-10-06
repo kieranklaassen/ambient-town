@@ -16,7 +16,7 @@ import type { ReelHostMessage, ReelMessage } from './reel'
 const REEL_PROCESSOR_NAME = 'ambient-reel'
 const REEL_STILL = 0.02
 const REEL_GLIDE_SEC = 0.08
-const REEL_FOLLOW_SEC = 0.04
+const REEL_FOLLOW_SEC = 0.03
 const REEL_WOW_HZ = 0.6
 const REEL_WOW_DEPTH = 0.03
 const REEL_FLUTTER_HZ = 6.3
@@ -34,6 +34,8 @@ class ReelProcessor extends AudioWorkletProcessor {
   private speedTarget = 1
   private wobble = 0
   private target = 0
+  // Where the hand is taken to be: the target, smoothed once, so that the steps a pointer comes in are not heard as a buzz in the speed.
+  private aim = 0
   private gain = 0
   private wow = 0
   private flutter = 0
@@ -63,6 +65,7 @@ class ReelProcessor extends AudioWorkletProcessor {
           this.begin(message.run, message.at)
           this.mode = 'hand'
           this.target = message.at
+          this.aim = message.at
           break
         case 'set':
           if (message.speed !== undefined) this.speedTarget = message.speed
@@ -114,7 +117,10 @@ class ReelProcessor extends AudioWorkletProcessor {
       return this.speed * sway * frames
     }
     if (this.mode === 'hand') {
-      return (this.target - this.position) * (1 - Math.exp(-frames / (sampleRate * REEL_FOLLOW_SEC)))
+      // Two stages: the aim chases the hand, the head chases the aim.
+      const share = 1 - Math.exp(-frames / (sampleRate * REEL_FOLLOW_SEC))
+      this.aim += (this.target - this.aim) * share
+      return (this.aim - this.position) * share
     }
     return 0
   }

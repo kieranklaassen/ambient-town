@@ -72,6 +72,10 @@ describe('a reel', () => {
     expect(out!.subarray(REEL_BLOCK * 3).every((sample) => sample === 0)).toBe(true)
     expect(movingBlocks(path)).toEqual({ from: 0, to: 3 })
     expect(movingBlocks(Float64Array.from([5, 5, 5]))).toBeNull()
+    // A head that creeps slower than `still` counts as standing: a drag ends where it is no longer heard.
+    const creeping = Float64Array.from([0, 1, 129, 257, 258, 258.5])
+    expect(movingBlocks(creeping)).toEqual({ from: 0, to: 5 })
+    expect(movingBlocks(creeping, 0.02)).toEqual({ from: 1, to: 4 })
   })
 
   it('cuts a stretch out of a path at the level the block before left', () => {

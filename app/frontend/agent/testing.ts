@@ -680,7 +680,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     freeze: { held: false, latch: false, heldSec: 0, note: null },
     prompt: describeTestPrompt('chord', 0, false),
     answer: { on: false, phase: null, round: 0, from: 'key', beats: 4, lengthSec: 2, lead: false, note: null },
-    grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, note: null },
+    grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, scrub: false, scrubSec: 0, note: null },
     tape: { recording: false, playing: false, reel: null, from: 'keys', fast: false, speed: 1, wobble: 0, shadow: false, after: 4, kind: 'half', keeps: 'reel', passSec: 0, lineSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
@@ -1791,10 +1791,31 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.grains = next
       page.record = { ...page.record, running: next.sounding ? ['grains'] : [], ...(on ? { mode: 'grains' as const } : {}) }
     },
+    // A drag counts as its own length heard.
+    scrubGrains: async (change) => {
+      log.push(`scrub grains ${JSON.stringify(change)}`)
+      if (change.on !== undefined) page.grains = { ...page.grains, scrub: change.on, sounding: false, ...(change.on ? {} : { scrubSec: 0 }) }
+      if (change.from === undefined || change.to === undefined) return true
+      if (page.grains.sound === null) {
+        page.grains = { ...page.grains, note: 'No sound is open: pick one in the browser or select a stroke, then Open.' }
+        return false
+      }
+      page.grains = { ...page.grains, scrub: true, spot: change.to, scrubSec: change.from === change.to ? 0 : (change.seconds ?? 2), note: null }
+      page.record = { ...page.record, mode: 'grains' }
+      return true
+    },
     keepGrains: async () => {
       log.push('keep grains')
+      if (page.grains.scrubSec > 0) {
+        const soundId = nextTakeSampleId(takes.map((take) => take.id))
+        const name = `Scrub ${takeNumber(soundId)}`
+        const durationSec = page.grains.scrubSec
+        takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+        page.grains = { ...page.grains, scrubSec: 0 }
+        return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
+      }
       if (page.grains.heldSec === 0) {
-        const reason = 'Nothing was played: open a sound, press a spot on it, then Keep.'
+        const reason = page.grains.scrub ? 'Nothing was scrubbed: drag across the wave, then Keep.' : 'Nothing was played: open a sound, press a spot on it, then Keep.'
         page.grains = { ...page.grains, note: reason }
         return { kept: false, reason }
       }
