@@ -268,7 +268,7 @@ export const COUNTS = {
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
    */
-  toolsOver: 180,
+  toolsOver: 190,
 }
 
 const packs = PACKS.length
@@ -564,6 +564,10 @@ export const SECTIONS: Section[] = [
           { name: 'Scrub', marks: ['untried'], text: 'Drag across the wave of a sound and hear it under your hand, forwards or back, as fast as you go. Keep makes that drag a stroke.' },
           { name: 'Clean', marks: ['untried'], text: 'Opens a sound with its sudden loud parts ringed: a slammed door, a cough, a knock. Press the ones to cut, hear it before and after, and keep a cleaned copy. The original stays as it was.' },
           { name: 'Open window', marks: ['untried'], text: 'Leave the input listening and it keeps only what stood out from the room, as short moments with the time each happened. Hear one, keep it, or hand them all to Grains. Nothing leaves your computer.' },
+          { name: 'Instrument', marks: ['untried'], text: 'Play the notes of anything that makes a sound into the input, one at a time, and each is caught, named for its key and laid over the keyboard. Stop, and it is an instrument of your own under the keys. Play a key again softer or louder and it gains a layer.' },
+          { name: 'Pull instrument', marks: ['untried'], text: 'Open a recording you already have and every note and every hit in it is marked and named. Press one to hear it, press again to keep it. The notes land on their keys and the hits on keys of their own, and the kept ones become an instrument.' },
+          { name: 'Instrument files', marks: ['untried'], text: 'Open an SFZ or a .dspreset file together with its samples and it plays as an instrument of your own. What the file asks for that cannot be played is listed in plain words. Write any instrument of yours out as either kind, with its samples.' },
+          { name: 'Walk', marks: ['account', 'untried'], text: 'Carry a phone that is a remote and press Catch: it records where you are and sends the sound to the computer that plays, as a take. With Auto place on, each catch lands as a stroke at the playhead. Thirty seconds a catch at most.' },
         ],
       },
     ],
