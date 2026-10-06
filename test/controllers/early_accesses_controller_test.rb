@@ -213,4 +213,76 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
       assert_redirected_to root_url
     end
   end
+
+  test "the landing page asks for it too: given there it opens the instrument" do
+    with_early_access do
+      get root_path
+      assert_equal "welcome/show", inertia_props["component"]
+
+      post early_access_path, params: { password: PASSWORD, from: EarlyAccessesController::LANDING_PAGE }
+      assert_redirected_to root_url
+
+      follow_redirect!
+      assert_equal "live/index", inertia_props["component"]
+    end
+  end
+
+  test "a wrong one given on the landing page comes back to its field there and says so" do
+    with_early_access do
+      post early_access_path, params: { password: "let me out", from: EarlyAccessesController::LANDING_PAGE }
+      assert_redirected_to root_url(anchor: "code")
+      assert_not cookies[:early_access].present?
+
+      follow_redirect!
+      assert_equal "welcome/show", inertia_props["component"]
+      assert_equal false, inertia_props["props"]["inside"]
+      assert_equal EarlyAccessesController::WRONG, inertia_props["props"]["errors"]["password"]
+
+      get root_path
+      assert_nil inertia_props["props"]["errors"]["password"], "it is said once"
+    end
+  end
+
+  test "the landing page has no token to send, so none is asked for where forged requests are refused" do
+    with_early_access do
+      with_forgery_protection do
+        get root_path
+        assert_response :success
+
+        post early_access_path, params: { password: PASSWORD, from: EarlyAccessesController::LANDING_PAGE }
+        assert_redirected_to root_url
+        assert cookies[:early_access].present?
+      end
+    end
+  end
+
+  test "it is taken from this site's own pages: another site's form is refused, before a try is counted" do
+    with_early_access do
+      with_forgery_protection do
+        post early_access_path, params: { password: PASSWORD }, headers: { "Origin" => "https://elsewhere.example" }
+        assert_response :forbidden
+        assert_not cookies[:early_access].present?
+
+        post early_access_path, params: { password: PASSWORD }, headers: { "Origin" => "null" }
+        assert_response :forbidden
+
+        post early_access_path, params: { password: PASSWORD }, headers: { "Origin" => "http://www.example.com" }
+        assert_redirected_to root_url
+        assert cookies[:early_access].present?
+      end
+    end
+
+    # The tries are counted by a filter of their own, which has no name: it is the one after.
+    filters = EarlyAccessesController._process_action_callbacks.select { |callback| callback.kind == :before }.map(&:filter)
+    assert_operator filters.index(:require_this_site), :<, filters.rindex { |filter| filter.is_a?(Proc) }
+  end
+
+  private
+    # As production is set: the test environment turns the check for forged requests off.
+    def with_forgery_protection
+      previous, ActionController::Base.allow_forgery_protection = ActionController::Base.allow_forgery_protection, true
+      yield
+    ensure
+      ActionController::Base.allow_forgery_protection = previous
+    end
 end

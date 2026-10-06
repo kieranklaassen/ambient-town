@@ -53,6 +53,25 @@ export function hush(): void {
 }
 
 /**
+ * A turn for something that sounds by other means than these: the town, which is a page of
+ * its own in a frame. What was sounding ends, and `end` is called when anything else starts.
+ * The function it returns gives the turn back, for when the thing has ended by itself.
+ */
+export function takeTurn(end: () => void): () => void {
+  hush()
+  const mine = {
+    end: () => {
+      if (current === mine) current = undefined
+      end()
+    },
+  }
+  current = mine
+  return () => {
+    if (current === mine) current = undefined
+  }
+}
+
+/**
  * What every way of sounding shares: an output that fades when it ends, one ending however
  * it comes about (a stop, another sound starting, the file running out), and the telling.
  */

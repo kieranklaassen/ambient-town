@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import RubyPlugin from 'vite-plugin-ruby'
 import { liveMixRef } from './vite.live-mix-ref'
+import { townPiece } from './vite.town-piece'
 
 export default defineConfig(({ command, isSsrBuild, mode }) => ({
   define: {
@@ -20,6 +21,8 @@ export default defineConfig(({ command, isSsrBuild, mode }) => ({
     // from the same entry the production build makes its bundle of.
     inertia({ ssr: 'ssr/ssr.tsx' }),
     react(),
+    // The town demo's piece, for the demo as the site serves it (entrypoints/town.ts).
+    townPiece(),
   ],
   // live-mix is pure ESM with no dependencies; pre-bundling it would break the
   // `new URL(..., import.meta.url)` resolution of its worklet and .wasm in dev.

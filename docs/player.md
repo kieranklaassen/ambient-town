@@ -21,7 +21,7 @@ in the browser of whoever hears it.
 |---|---|
 | `player.html` | The player's page, in the static build (`npm run standalone` writes it to `standalone/dist`). It is what goes in a frame |
 | `player-client.js` | The few lines a host page needs, as one module with nothing to install (`npm run player:client`; `player-client.iife.js` is the same as a plain script that leaves `AmbientTownPlayer` on the page) |
-| `demo.html` | A small game that uses both: a town to walk through, where each place is a scene. Its piece is inside its own script, so it plays on a host that serves no archives |
+| `demo.html` | A small game that uses both: a town to walk through, where each place is a scene. Its piece is inside its own script, so it plays on a host that serves no archives. `demo.html?frame` is the town alone, for another page to hold in a frame |
 | `town.ambient` | The same piece as a file, for a page of your own: four sounds, four scenes, one cue |
 
 Serve `standalone/dist` from any file host and open `demo.html`.
@@ -185,6 +185,25 @@ Tone come in as written. That follows from the code; it has not been seen.
 | `app/frontend/player/view.ts` | The field as the shown frame draws it |
 | `standalone/player.html`, `player.ts` | The page |
 | `standalone/demo.html`, `demo.ts`, `public/town.ambient` | The demo and its piece |
+| `vite.town-piece.ts` | Hands the piece to the demo's script, in both builds |
 
-The player is in the static build only. The site at ambient.town does not
-serve it.
+## On the site
+
+The site serves both pages of the static build, with the script its own build
+makes of them (`app/controllers/concerns/standalone_page.rb`,
+`app/frontend/entrypoints/town.ts` and `player.ts`):
+
+| | |
+|---|---|
+| `/town` | The demo. It asks for its player beside itself, as the static build does |
+| `/player.html` | The player |
+
+Both stand in front of early access, as the landing page does, and are sent
+with no cookie. The landing page holds the town in a frame once a visitor
+presses for it: `/town?frame&play`. `frame` leaves the town and its two bars
+alone on the page, with the player in it and not seen. `play` starts the piece
+as soon as it is open, since the press was made on the page that holds it;
+where a browser wants the press in the frame, Start is left to be pressed.
+
+The site lets its own pages hold these in a frame and no other site's: a game
+somewhere else still serves the static build from a host of its own.

@@ -639,6 +639,36 @@ h1 {
   color: var(--lm-muted);
 }
 
+/* Where a code is given: quieter than the form above it, which is the one most visitors want. */
+.code {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--lm-hairline);
+}
+
+.code-row {
+  display: flex;
+  align-items: center;
+}
+
+.code label {
+  margin-right: 14px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--lm-muted);
+  white-space: nowrap;
+}
+
+.invite .code input {
+  height: 40px;
+}
+
+.invite .code .cell {
+  height: 40px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
 /* The idea, drawn (loop.tsx). */
 
 .loop {
@@ -1467,6 +1497,71 @@ figcaption {
   border-color: var(--lm-accent);
 }
 
+/* The town (town.tsx): a picture of it with one thing to press, and then the town itself in a frame. */
+.town {
+  margin-top: 36px;
+}
+
+/* The town's own ground, whatever the page's theme: the picture and the frame are both in its colours. */
+.town-stage {
+  position: relative;
+  margin-top: 16px;
+  border: 1px solid var(--lm-border);
+  background: #1b1f1d;
+}
+
+.town-stage img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.town-walk {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #1b1f1d99;
+  text-decoration: none;
+}
+
+.town-walk .cell {
+  height: 48px;
+  padding: 0 24px;
+  font-size: 15px;
+}
+
+.town-walk:hover .cell {
+  filter: brightness(1.08);
+}
+
+.town-walk:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Until the town says how tall it is: its ground of 16 by 10 and the two bars under it. */
+.town-frame {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 11.4;
+  border: 0;
+}
+
+.town-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding-top: 12px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--lm-dim);
+}
+
+.town-foot a {
+  color: var(--lm-muted);
+}
+
 /* A plate is photographed 280 by 180, give or take a little in width: it fills the face. */
 .hear-face {
   display: grid;
@@ -2080,6 +2175,12 @@ a.mark:hover {
   .invite input {
     flex: none;
     border-right: 1px solid var(--lm-hairline);
+  }
+
+  .code-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
   }
 }
 

@@ -110,10 +110,26 @@ export const INVITE = {
   sending: 'Asking',
   note: 'Your address is kept to send you an invite, and for nothing else.',
   code: 'Have a code?',
+  codePlaceholder: 'Your code',
   enter: 'Enter it',
   account: 'Have an account?',
   signIn: 'Sign in',
   open: 'Open Ambient Town',
+}
+
+/**
+ * The small game that has a piece played for it by the set player. The page shows a picture
+ * of it, and holds the game itself in a frame once it is asked for.
+ */
+export const TOWN = {
+  title: 'Walk through a piece',
+  lead: 'A small town, and one piece played live by the same engine as the app. Each place is a scene: walk somewhere and the music goes there on the next bar. Walk uphill and it brightens. Touch the bell and it rings on the beat.',
+  walk: 'Walk the town',
+  close: 'Close the town',
+  frame: 'A small town: a piece played by a game',
+  note: 'This is the set player at work: a piece played inside a game, doing what the game asks.',
+  own: 'Open the town on a page of its own',
+  alt: 'A town drawn as a plan on a dark ground: four places, each named for a scene of the piece, a bell in the square and a dot where the walker stands.',
 }
 
 export const IDEA = {
@@ -608,6 +624,15 @@ export const SECTIONS: Section[] = [
           { name: 'In focus mode', text: 'With the field filling the screen, a small bar has the scenes as pads, the hand as cues and the dials as sliders.' },
         ],
       },
+      {
+        title: 'The set player',
+        features: [
+          { name: 'A piece played somewhere else', text: 'One page that goes in a frame, opens a piece saved as a file, and plays it live with the same engine: inside a game, on a site, in an installation. It changes nothing in the piece.' },
+          { name: 'What the page around it asks', text: 'Go to a scene, turn a dial, play a cue, bring a sound in or take it out. Each lands on the line the piece waits for.' },
+          { name: 'In time with it', text: 'It says ahead of time when each bar and beat falls, so what is on screen can move with the music.' },
+          { name: 'A small town', text: 'A game to walk through, where each place is a scene, the height walked to is Tone and a bell is a cue. It is on this page.' },
+        ],
+      },
     ],
   },
   {
@@ -784,7 +809,7 @@ export const EARLY = {
 export const NEXT = {
   title: 'Not here yet',
   items: [
-    'A set played live inside a game, a site or an installation. The player is built and not yet served here.',
+    'The set player in a game or on a site of your own. It plays here, in the small town, and does not yet answer a page of another site.',
     'A download of the Mac app, signed.',
     'A proper app for the iPad.',
   ],

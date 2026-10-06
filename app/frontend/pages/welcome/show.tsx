@@ -1,5 +1,5 @@
 import { useForm, usePage } from '@inertiajs/react'
-import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import {
   EARLY,
@@ -27,9 +27,13 @@ import { Icon } from './icons'
 import { Loop } from './loop'
 import { WIDE, picture, type Picture } from './pictures'
 import { Player } from './player'
+import { Town } from './town'
 
-/** Where the early access code is given. It is another page with its own entry, so a plain link. */
-const CODE_PATH = '/early-access/new'
+/** Where the early access code is sent, and where on this page it is given. */
+const CODE_PATH = '/early-access'
+const CODE_HERE = '#code'
+/** Said with a code given here, so one that is wrong comes back here and not to the page that asks for it alone. */
+const CODE_FROM = 'welcome'
 /** Where a person with an account signs in. It asks for no code. */
 const SIGN_IN_PATH = '/session/new'
 const INVITES_PATH = '/invites'
@@ -72,7 +76,7 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
                 </span>
               </p>
               <p className="lead">{HERO.lead}</p>
-              <InviteForm inside={inside} />
+              <InviteForm inside={inside}>{!inside && <CodeForm />}</InviteForm>
             </div>
             <div>
               <Loop />
@@ -154,7 +158,7 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
             {MAKER.foot} {MAKER.name}, {MAKER.roles} <Every />
           </p>
           <p>
-            <a href={inside ? '/' : CODE_PATH}>{inside ? INVITE.open : 'Enter your code'}</a>
+            <a href={inside ? '/' : CODE_HERE}>{inside ? INVITE.open : 'Enter your code'}</a>
           </p>
           <p className="small-print">{SMALL_PRINT}</p>
         </div>
@@ -182,7 +186,7 @@ function Bar({ inside }: { inside: boolean }) {
             </a>
           ))}
         </nav>
-        <a className="cell cell-small" href={inside ? '/' : CODE_PATH}>
+        <a className="cell cell-small" href={inside ? '/' : CODE_HERE}>
           {inside ? INVITE.open : 'Enter code'}
         </a>
       </div>
@@ -195,7 +199,7 @@ function Bar({ inside }: { inside: boolean }) {
  * the page; without it the same form posts and the server sends the page back. Either way
  * what the server says, thanks or what was wrong, comes back on the page itself.
  */
-function InviteForm({ inside }: { inside: boolean }) {
+function InviteForm({ inside, children }: { inside: boolean; children?: ReactNode }) {
   const page = usePage()
   const field = useId()
   const input = useRef<HTMLInputElement>(null)
@@ -203,15 +207,7 @@ function InviteForm({ inside }: { inside: boolean }) {
   const thanks = page.flash?.notice
   const wrong = [page.props.errors?.email_address ?? []].flat().join(' ')
 
-  // The form is in the page as the server sent it, so an address can be typed into it, or
-  // put back by the browser, before the script takes the page over. That address is in the
-  // field and not in the form's data: left there, the next drawing empties the field and an
-  // empty address is sent. So it is taken up once, as the script arrives.
-  useEffect(() => {
-    const typed = input.current?.value
-    if (typed) form.setData('email_address', typed)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  useTypedBefore(input, (typed) => form.setData('email_address', typed))
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -261,12 +257,82 @@ function InviteForm({ inside }: { inside: boolean }) {
           <a href="/">{INVITE.open}</a>
         ) : (
           <>
-            {INVITE.code} <a href={CODE_PATH}>{INVITE.enter}</a>. {INVITE.account} <a href={SIGN_IN_PATH}>{INVITE.signIn}</a>.
+            {!children && (
+              <>
+                {INVITE.code} <a href={CODE_HERE}>{INVITE.enter}</a>.{' '}
+              </>
+            )}
+            {INVITE.account} <a href={SIGN_IN_PATH}>{INVITE.signIn}</a>.
           </>
         )}
       </p>
+      {children}
     </div>
   )
+}
+
+/**
+ * Where a code is given by someone who has one: it opens the instrument. It is sent as the
+ * address above it is, with the page's script or without, and a code that is wrong comes
+ * back to this field with what the server said.
+ */
+function CodeForm() {
+  const page = usePage()
+  const field = useId()
+  const input = useRef<HTMLInputElement>(null)
+  const form = useForm({ password: '', from: CODE_FROM })
+  const wrong = [page.props.errors?.password ?? []].flat().join(' ')
+
+  useTypedBefore(input, (typed) => form.setData('password', typed))
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    form.post(CODE_PATH, { preserveScroll: true })
+  }
+
+  return (
+    <form className="code" id="code" method="post" action={CODE_PATH} onSubmit={submit}>
+      <input type="hidden" name="from" value={CODE_FROM} />
+      <div className="code-row">
+        <label htmlFor={field}>{INVITE.code}</label>
+        <input
+          ref={input}
+          id={field}
+          type="password"
+          name="password"
+          required
+          autoComplete="off"
+          placeholder={INVITE.codePlaceholder}
+          value={form.data.password}
+          onChange={(event) => form.setData('password', event.target.value)}
+          aria-invalid={wrong ? true : undefined}
+          aria-describedby={wrong ? `${field}-wrong` : undefined}
+        />
+        <button className="cell" type="submit" disabled={form.processing}>
+          {INVITE.open}
+        </button>
+      </div>
+      {wrong && (
+        <p className="invite-wrong" id={`${field}-wrong`} role="alert">
+          {wrong}
+        </p>
+      )}
+    </form>
+  )
+}
+
+/**
+ * A form is in the page as the server sent it, so its field can be typed into, or filled by
+ * the browser, before the script takes the page over. What was typed is in the field and
+ * not in the form's data: left there, the next drawing empties the field and nothing is
+ * sent. So it is taken up once, as the script arrives.
+ */
+function useTypedBefore(input: RefObject<HTMLInputElement | null>, take: (typed: string) => void) {
+  useEffect(() => {
+    const typed = input.current?.value
+    if (typed) take(typed)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 }
 
 function ThemePicker({ scheme, onPick }: { scheme: Scheme; onPick: (scheme: Scheme) => void }) {
@@ -355,6 +421,7 @@ function Part({ section, number, scheme }: { section: Section; number: number; s
         )}
         {section.id === 'gear' ? <Patch highlights={section.highlights} /> : <Tiles highlights={section.highlights} />}
         {section.id === 'effects' && <Hear />}
+        {section.id === 'perform' && <Town />}
         <details className="all">
           <summary>
             <span>Everything in {section.nav}, in detail</span>

@@ -39,6 +39,7 @@ vi.mock('@inertiajs/react', async () => {
 const sound = vi.hoisted(() => ({
   asked: [] as { kind: 'round' | 'once'; url: string; seconds?: number; overlap?: number; arrive: () => void; fail: () => void; end: () => void }[],
   hushed: 0,
+  turns: [] as { end: () => void; givenBack: boolean }[],
 }))
 
 vi.mock('@/pages/welcome/sound', () => {
@@ -58,12 +59,20 @@ vi.mock('@/pages/welcome/sound', () => {
     hush: () => {
       sound.hushed += 1
     },
+    // The town's turn: `end` is what another sound starting would call, and the function returned gives the turn back.
+    takeTurn: (end: () => void) => {
+      sound.turns.push({ end, givenBack: false })
+      const mine = sound.turns[sound.turns.length - 1]!
+      return () => {
+        mine.givenBack = true
+      }
+    },
     playRound: (url: string, seconds: number, overlap: number, onEnd: () => void) => ask('round', url, onEnd, seconds, overlap),
     playOnce: (url: string, onEnd: () => void) => ask('once', url, onEnd),
   }
 })
 
-import { FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES } from '@/pages/welcome/copy'
+import { FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES, TOWN } from '@/pages/welcome/copy'
 import { DRY, HEARD } from '@/pages/welcome/effects'
 import { waveform } from '@/pages/welcome/loop'
 import { LOOP, PIECES, pieceLine, shot } from '@/pages/welcome/pieces'
@@ -74,6 +83,7 @@ beforeEach(() => {
   inertia.posted = []
   sound.asked = []
   sound.hushed = 0
+  sound.turns = []
 })
 
 afterEach(() => {
@@ -137,13 +147,20 @@ describe('the landing page', () => {
 
   it('offers a stranger the way to give a code, and one already let in the open door', () => {
     render(<Welcome inside={false} />)
-    expect(screen.getByRole('link', { name: 'Enter code' }).getAttribute('href')).toBe('/early-access/new')
+    const field = screen.getByLabelText(INVITE.code)
+    for (const name of ['Enter code', 'Enter your code', INVITE.enter]) {
+      const link = screen.getByRole('link', { name })
+      expect(link.getAttribute('href')).toBe('#code')
+      expect(document.getElementById('code')?.contains(field)).toBe(true)
+    }
     expect(screen.queryByRole('link', { name: INVITE.open })).toBeNull()
 
     cleanup()
     render(<Welcome inside />)
     expect(screen.getAllByRole('link', { name: INVITE.open }).every((link) => link.getAttribute('href') === '/')).toBe(true)
     expect(screen.queryByRole('link', { name: 'Enter code' })).toBeNull()
+    expect(screen.queryByLabelText(INVITE.code)).toBeNull()
+    expect(document.getElementById('code')).toBeNull()
   })
 
   it('offers a person with an account the way to sign in, beside the way to give a code', () => {
@@ -152,7 +169,8 @@ describe('the landing page', () => {
     expect(ways).toHaveLength(2)
     for (const way of ways) {
       expect(way.getAttribute('href')).toBe('/session/new')
-      expect(way.parentElement?.textContent).toContain('Have a code?')
+      // At the head the code is asked for in a field under the line, lower down by a link in it.
+      expect(way.closest('.invite')?.textContent).toContain('Have a code?')
     }
 
     cleanup()
@@ -183,6 +201,159 @@ describe('the landing page', () => {
       expect(screen.queryAllByRole('link', { name: MARKS[mark].label })).toEqual([])
       expect(explained.queryByText(MARKS[mark].means)).toBeNull()
     }
+  })
+})
+
+describe('the town', () => {
+  const town = () => within(document.getElementById('town')!)
+
+  it('is a picture and a way to its own page until it is asked for: nothing of the game is fetched', () => {
+    render(<Welcome inside={false} />)
+
+    expect(document.getElementById('perform')?.contains(document.getElementById('town'))).toBe(true)
+    expect(document.querySelector('iframe')).toBeNull()
+    const picture = town().getByAltText(TOWN.alt) as HTMLImageElement
+    expect(picture.getAttribute('loading')).toBe('lazy')
+    expect(picture.width / picture.height).toBeCloseTo(16 / 10, 1)
+    // Without the page's script the press is a link, and leads to the town's own page.
+    expect(town().getByRole('link', { name: TOWN.walk }).getAttribute('href')).toBe('/town')
+    expect(town().getByRole('link', { name: TOWN.own }).getAttribute('href')).toBe('/town')
+    expect(sound.turns).toHaveLength(0)
+  })
+
+  it('holds the town in a frame once it is asked for, with the town alone in it and starting by itself', () => {
+    render(<Welcome inside={false} />)
+
+    fireEvent.click(town().getByRole('link', { name: TOWN.walk }))
+
+    const frame = document.querySelector('iframe')!
+    expect(frame.getAttribute('src')).toBe('/town?frame&play')
+    expect(frame.title).toBe(TOWN.frame)
+    expect(frame.getAttribute('allow')).toBe('autoplay')
+    expect(town().queryByAltText(TOWN.alt)).toBeNull()
+    expect(town().queryByRole('link', { name: TOWN.walk })).toBeNull()
+    expect(sound.turns).toHaveLength(1)
+  })
+
+  it('leaves a press that asks for a tab of its own to the link', () => {
+    render(<Welcome inside={false} />)
+
+    const link = town().getByRole('link', { name: TOWN.walk })
+    const taken = fireEvent.click(link, { metaKey: true })
+
+    // Nothing stopped the browser doing what such a press on a link does.
+    expect(taken).toBe(true)
+    expect(document.querySelector('iframe')).toBeNull()
+    expect(sound.turns).toHaveLength(0)
+  })
+
+  it('is closed by its own button, which gives its turn to sound back', () => {
+    render(<Welcome inside={false} />)
+    fireEvent.click(town().getByRole('link', { name: TOWN.walk }))
+
+    fireEvent.click(town().getByRole('button', { name: TOWN.close }))
+
+    expect(document.querySelector('iframe')).toBeNull()
+    expect(town().getByRole('link', { name: TOWN.walk })).toBeTruthy()
+    expect(sound.turns[0]?.givenBack).toBe(true)
+  })
+
+  it('is closed when another of the page’s sounds starts: one thing sounds at a time', () => {
+    render(<Welcome inside={false} />)
+    fireEvent.click(town().getByRole('link', { name: TOWN.walk }))
+
+    act(() => sound.turns[0]!.end())
+
+    expect(document.querySelector('iframe')).toBeNull()
+    expect(town().getByRole('link', { name: TOWN.walk })).toBeTruthy()
+    expect(town().queryByRole('button', { name: TOWN.close })).toBeNull()
+  })
+
+  it('makes the frame as tall as the town in it says it is', () => {
+    render(<Welcome inside={false} />)
+    fireEvent.click(town().getByRole('link', { name: TOWN.walk }))
+    const frame = document.querySelector('iframe')!
+    // The town's page, as much of it as the frame is fitted to: its body, and the ground the keys go to.
+    const page = frame.contentDocument!
+    page.open()
+    page.write('<body><canvas id="world" tabindex="0"></canvas></body>')
+    page.close()
+    const world = page.getElementById('world')
+    Object.defineProperty(page.body, 'offsetHeight', { configurable: true, get: () => 612 })
+    const observed: Element[] = []
+    let changed = () => {}
+    ;(frame.contentWindow as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+      constructor(then: () => void) {
+        changed = then
+      }
+      observe(target: Element) {
+        observed.push(target)
+      }
+    }
+
+    fireEvent.load(frame)
+    expect(frame.style.height).toBe('612px')
+    expect(observed).toEqual([page.body])
+    expect(page.activeElement).toBe(world)
+
+    Object.defineProperty(page.body, 'offsetHeight', { configurable: true, get: () => 660 })
+    changed()
+    expect(frame.style.height).toBe('660px')
+  })
+})
+
+describe('giving a code', () => {
+  it('is asked for once, as a plain form the browser can send without the page’s script', () => {
+    render(<Welcome inside={false} />)
+
+    const field = screen.getByLabelText(INVITE.code) as HTMLInputElement
+    expect(field.type).toBe('password')
+    expect(field.name).toBe('password')
+    expect(field.required).toBe(true)
+    expect(field.form?.method).toBe('post')
+    expect(field.form?.getAttribute('action')).toBe('/early-access')
+    // What tells the server to send a wrong code back here, and not to the page that asks for it alone.
+    expect(new FormData(field.form!).get('from')).toBe('welcome')
+    expect(within(field.form!).getByRole('button', { name: INVITE.open })).toBeTruthy()
+  })
+
+  it('sends the code without leaving the page', () => {
+    render(<Welcome inside={false} />)
+
+    const field = screen.getByLabelText(INVITE.code) as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'a code of the test’s own' } })
+    fireEvent.submit(field.form!)
+
+    expect(inertia.posted).toEqual([{ url: '/early-access', data: { password: 'a code of the test’s own', from: 'welcome' } }])
+  })
+
+  it('says what was wrong with a code, on the field it was typed in, and leaves the invite alone', () => {
+    inertia.page = { props: { errors: { password: 'That is not the password.' } }, flash: {} }
+    render(<Welcome inside={false} />)
+
+    const field = screen.getByLabelText(INVITE.code)
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(field.getAttribute('aria-describedby')!)?.textContent).toBe('That is not the password.')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    for (const address of screen.getAllByLabelText(INVITE.label)) expect(address.getAttribute('aria-invalid')).toBeNull()
+  })
+
+  it('takes up a code typed before the script arrived', async () => {
+    const container = document.createElement('div')
+    container.innerHTML = renderToString(<Welcome inside={false} piece={1} />)
+    document.body.append(container)
+    const field = container.querySelector('#code input[name="password"]') as HTMLInputElement
+    field.value = 'typed early'
+
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    await act(async () => {
+      root = hydrateRoot(container, <Welcome inside={false} piece={1} />)
+    })
+    fireEvent.submit(field.form!)
+    expect(inertia.posted).toEqual([{ url: '/early-access', data: { password: 'typed early', from: 'welcome' } }])
+
+    await act(async () => root?.unmount())
+    container.remove()
   })
 })
 
@@ -353,8 +524,9 @@ describe('the themes', () => {
     expect(picker.getAllByRole('button').map((button) => button.textContent)).toEqual(THEMES.map((theme) => theme.label))
     expect(picker.getByRole('button', { name: 'Graphite' }).getAttribute('aria-pressed')).toBe('true')
     expect(document.documentElement.dataset.lmTheme).toBe('graphite')
-    // A plate keeps its own colours whatever the theme: those pictures are the ones that stay.
-    const sources = () => [...document.querySelectorAll('img:not(.hear-face img)')].map((picture) => picture.getAttribute('src'))
+    // A plate keeps its own colours whatever the theme, and so does the town: those pictures are the ones that stay.
+    const sources = () =>
+      [...document.querySelectorAll('img:not(.hear-face img):not(.town-stage img)')].map((picture) => picture.getAttribute('src'))
     const before = sources()
 
     fireEvent.click(picker.getByRole('button', { name: 'Paper' }))
