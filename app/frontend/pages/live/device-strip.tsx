@@ -22,6 +22,7 @@ import MixView, { MixSide, type MixProps } from './mixer'
 import PlayToolsBar, { type PlayTools } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import PushPanel from './push-panel'
+import RecordPanel, { type RecordTools } from './record-panel'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
 import { BarFoldCell } from './shell-cells'
 import { Flow, FlowLegend, Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
@@ -135,6 +136,8 @@ interface DeviceStripProps {
   /** An Ableton Push as a note source and control surface; left out, the strip has no Push block. */
   push?: PushHandle | null
   liveInput: LiveInputPanelProps
+  /** Record, beside Input in the chain of the live input: Sing. Left out, the chain has no such block. */
+  record?: RecordTools
   instrumentId: string
   instrumentLoadingId: string | null
   instrumentError: string | null
@@ -334,6 +337,7 @@ export default function DeviceStrip({
   midiMap,
   push = null,
   liveInput,
+  record,
   instrumentId,
   instrumentLoadingId,
   instrumentError,
@@ -771,6 +775,12 @@ export default function DeviceStrip({
                 <LiveInputControls enabled={enabled} {...liveInput} />
               </div>
               <Flow kind="audio" />
+              {record && (
+                <>
+                  <RecordPanel enabled={enabled} instrument={instrumentName} {...record} />
+                  <Flow kind="audio" />
+                </>
+              )}
               {live && (
                 <>
                   <EffectChain

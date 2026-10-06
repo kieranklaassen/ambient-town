@@ -197,15 +197,15 @@ export function microphonePlace(
 }
 
 /** What to do about an input that could not be opened. */
-function inputAdvice(reason: string | null, place: MicrophonePlace): string {
+function inputAdvice(reason: string | null, place: MicrophonePlace, again = 'press Record again'): string {
   if (reason === MICROPHONE_NOT_ALLOWED) {
     if (place === 'frame') {
       return 'It is shown inside another page, which does not pass a microphone on: open the app in a tab of its own, or in the desktop app.'
     }
     if (place === 'desktop') {
-      return 'Allow this app under System Settings, Privacy & Security, Microphone, then press Record again.'
+      return `Allow this app under System Settings, Privacy & Security, Microphone, then ${again}.`
     }
-    return 'Allow the microphone for this page in the browser, beside the address, then press Record again.'
+    return `Allow the microphone for this page in the browser, beside the address, then ${again}.`
   }
   if (reason === MICROPHONE_NOT_FOUND) {
     return 'Plug an input in or switch it on, then pick it under Device on the Input tab.'
@@ -223,6 +223,14 @@ function inputAdvice(reason: string | null, place: MicrophonePlace): string {
  */
 export function recordRefusal(reason: string | null, place: MicrophonePlace = microphonePlace()): string {
   return `Record needs the live input. ${reason ?? 'It could not be opened.'} ${inputAdvice(reason, place)}`
+}
+
+/**
+ * Why Sing was not switched on, when the live input could not be opened for
+ * it: said as Record says it, with the switch to press again.
+ */
+export function singRefusal(reason: string | null, place: MicrophonePlace = microphonePlace()): string {
+  return `Sing listens to the live input. ${reason ?? 'It could not be opened.'} ${inputAdvice(reason, place, 'switch Sing on again')}`
 }
 
 /**

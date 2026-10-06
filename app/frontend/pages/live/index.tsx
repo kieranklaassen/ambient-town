@@ -39,7 +39,7 @@ import { clampFadeSec } from '@/audio/bounce'
 import { clampFadeInSec } from '@/audio/fade-in'
 import { newPieceScore } from '@/audio/piece-start'
 import { timelineSeconds } from '@/audio/chord-player'
-import { chordNames } from '@/audio/chords'
+import { chordKeyName, chordNames } from '@/audio/chords'
 import {
   anotherSeed,
   clampChance,
@@ -297,9 +297,10 @@ import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
 import { useSketchFill } from './use-sketch-fill'
 import { useFindAsk } from './use-find-ask'
-import { recordRefusal } from './live-input-settings'
+import { recordRefusal, singRefusal } from './live-input-settings'
 import { useLiveInput } from './use-live-input'
 import { useKeep, type KeepChannel } from './use-keep'
+import { singGridSec, useSing } from './use-sing'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { decodeSoundFile } from './session-audio-files'
@@ -1931,6 +1932,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // Keep: what the keys just played, cut out of a buffer that is always
   // listening, and laid on the field where it was played.
+  const singEarlier = useRef<(from: KeepChannel) => number>(() => 0)
   const keep = useKeep({
     engineRef,
     started,
@@ -1947,7 +1949,28 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     ensureSound,
     onTake: keepTake,
     pickBrush,
+    // Notes a sung line played were struck a moment after they were sung: they land where they were sung.
+    earlierSec: (from) => singEarlier.current(from),
   })
+  // Sing: what is hummed into the live input plays the instrument, or becomes percussion cut from the voice.
+  const sing = useSing({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    scale,
+    inputOn: input.capture.enabled,
+    ensureInput: async () => {
+      if (input.captureRef.current.enabled) return true
+      return input.ensure()
+    },
+    inputRefusal: () => singRefusal(input.refusal()),
+    inputLatencySec: () => input.compensationRef.current.sec,
+    // As written: Sing has snapped them to the key itself, and the latch is for hands.
+    noteOn: (note) => noteRouter.start(note, 1),
+    noteOff: (note) => noteRouter.stop(note),
+    keep,
+  })
+  singEarlier.current = sing.earlierSec
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
   // A ghost on the field was pressed: that section is the one to keep.
@@ -4142,6 +4165,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return keep.sections()
       },
     },
+    sing: {
+      on: sing.on,
+      busy: sing.busy,
+      mode: sing.mode,
+      snap: sing.snap,
+      voice: sing.voice,
+      gridSec: singGridSec(),
+      note: sing.note,
+      // Read as it is asked for: the listener counts on without the page being rendered again.
+      get heard() {
+        return sing.heard()
+      },
+    },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -4351,6 +4387,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     stopRecording: recording.stop,
     keepPlayed: keep.keepAt,
     setKeepSource: keep.setSource,
+    setSing: async (change) => {
+      if (change.mode !== undefined) sing.setMode(change.mode)
+      if (change.snap !== undefined) sing.setSnap(change.snap)
+      if (change.voice !== undefined) sing.setVoice(change.voice)
+      if (change.on !== undefined) {
+        // On opens the input: its chain is brought up, so its level and what Sing hears are in reach.
+        if (change.on) showChain('input')
+        await sing.setOn(change.on)
+      }
+    },
+    keepSung: sing.keepSung,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
       if (take) deleteTake(take)
@@ -5653,6 +5700,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               compensation: input.compensation,
               readLevel: () => engineRef.current?.liveInputLevel() ?? 0,
             },
+          }}
+          record={{
+            on: sing.on,
+            busy: sing.busy,
+            mode: sing.mode,
+            snap: sing.snap,
+            voice: sing.voice,
+            note: sing.note,
+            keeping: keep.state === 'keeping',
+            keyName: chordKeyName(scale),
+            gridSec: singGridSec(),
+            view: sing.view,
+            onChange: (on) => void sing.setOn(on),
+            onModeChange: sing.setMode,
+            onSnapChange: sing.setSnap,
+            onVoiceChange: sing.setVoice,
+            onKeep: () => void sing.keepSung(),
+            onNoteDismiss: sing.clearNote,
           }}
         >
           <PaneSplitter

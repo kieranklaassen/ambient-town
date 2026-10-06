@@ -33,6 +33,7 @@ import {
 import { LAYER_FADES_DB, type LayerFadeDb } from '@/pages/live/layer-fade'
 import { LINK_INPUT_REFUSALS } from '@/pages/live/live-input-settings'
 import { KEEP_SOURCES, keepLands, type KeepSource } from '@/pages/live/use-keep'
+import { SING_MODES, type SingMode } from '@/pages/live/use-sing'
 
 import type { AgentHost } from '../host'
 import {
@@ -218,6 +219,33 @@ function describeKeep(host: AgentHost) {
       ...(section.newest ? { newest: true } : {}),
     })),
     becomes: keepLands(keep.source) ? 'a take with its strokes on the timeline, where it was played' : 'a take that is made the brush',
+  }
+}
+
+function describeSing(host: AgentHost) {
+  const { sing, keep } = host.state()
+  const hits = sing.mode === 'hits'
+  return {
+    on: sing.on,
+    ...(sing.busy ? { opening: true } : {}),
+    mode: sing.mode,
+    snap: sing.snap,
+    keepVoice: sing.voice,
+    plays: hits
+      ? `slices of the voice, ${sing.snap ? `each moved to the nearest step of ${round(sing.gridSec, 3)} s` : 'where they fell'}`
+      : `the instrument under the keys, ${sing.snap ? "each note taken to the piece's key" : 'each note the nearest key'}`,
+    keepFrom: keep.source,
+    // What it heard in the last seconds, oldest first: how long ago each began.
+    heard: {
+      notes: sing.heard.notes.map((sung) => ({
+        note: sung.pitch,
+        name: sung.name,
+        agoSec: round(sung.agoSec, 2),
+        ...(sung.durationSec === null ? { sounding: true } : { durationSec: round(sung.durationSec, 2) }),
+      })),
+      hits: sing.heard.hits.map((hit) => ({ sound: hit.band, agoSec: round(hit.agoSec, 2) })),
+    },
+    ...(sing.note ? { note: sing.note } : {}),
   }
 }
 
@@ -407,6 +435,54 @@ export const ioTools: AgentTool[] = [
       if (args.from !== undefined) host.setKeepSource(args.from)
       await host.settle()
       return describeKeep(host)
+    },
+  },
+  {
+    name: 'set_sing',
+    title: 'Sing it in: notes or hits from the voice',
+    description:
+      'Sing, in the Record panel beside Input (the chain of the Mic): the person hums, sings or whistles into the live input and it becomes music, or makes mouth sounds and they become percussion. on switches the listening on or off; on opens the live input if it is off, as Record does (the first time, the browser asks the person for the microphone), and fails with the reason when there is none. mode "voice": the pitch of one voice is followed, and where it settles a note plays the instrument under the keys, through its effects; a slide between two notes is nobody\'s note and vibrato is sung through. mode "hits": sounds like "boom", "ka" and "tss" are found as hits and sorted by their sound into low, mid and high. snap, in voice, takes each note to the piece\'s key (set_play_tools sets it; off, the nearest key of the keyboard); in hits it moves each kept hit to the nearest step of the grid, a quarter of a beat. keepVoice, in voice, has keep_sung keep the voice itself too. Without arguments it only reports: how Sing stands and what it heard in the last seconds (heard.notes with each note\'s number and name, heard.hits with each sound). What is sung is the person\'s: you cannot sing into the input. Nothing is on the timeline until it is kept: keep_sung. The choices are kept in the browser, not in the piece. With speakers the microphone hears the instrument too, so headphones are better.',
+    area: 'input',
+    input: object({
+      on: boolean('Listen to the live input (true), or stop listening (false).'),
+      mode: choice('What is listened for: a sung line that plays the instrument, or mouth percussion.', SING_MODES),
+      snap: boolean('Voice: notes go to the key of the piece. Hits: kept hits go onto the grid.'),
+      keepVoice: boolean('Voice: keep_sung keeps the voice itself too, as a take beside the notes.'),
+    }),
+    run: async (args: { on?: boolean; mode?: SingMode; snap?: boolean; keepVoice?: boolean }, host) => {
+      if (args.on === true) needEngine(host)
+      const change = { on: args.on, mode: args.mode, snap: args.snap, voice: args.keepVoice }
+      if (Object.values(change).some((value) => value !== undefined)) await host.setSing(change)
+      await host.settle()
+      const { sing } = host.state()
+      if (args.on === true && !sing.on) fail(`Sing was not switched on: ${sing.note ?? 'the live input is not on'}`)
+      return describeSing(host)
+    },
+  },
+  {
+    name: 'keep_sung',
+    title: 'Keep what was sung',
+    description:
+      'Keeps what was just sung with Sing (set_sing) as strokes on the timeline: Keep in the Record panel. In voice it keeps what the instrument played from the sung notes, each phrase of the last pass of the loop as a take ("Keys 3") with its stroke where it was sung, moved earlier by the moment the pitch took to settle; with keepVoice on the voice itself lands beside it ("Input 4"). In hits it keeps each phrase of mouth sounds as a take of slices ("Hits 5"): one short slice of the voice for each hit, a thump the longest and a hiss the shortest, cut hard with silence between, on the grid when snap is on. One undo step. Sound that still rings is waited for, up to 8 seconds. It is audio once kept, a take like any other (source "take" in list_sounds). keep_played keeps everything played instead, the voice as it came in. Fails when nothing was sung in the last pass, or when Keep was listening to strokes or the mix (it is pointed at everything played then: sing again).',
+    area: 'input',
+    input: NO_ARGUMENTS,
+    needsAudio: true,
+    run: async (_args: Record<string, never>, host) => {
+      needEngine(host)
+      const outcome = await host.keepSung()
+      await host.settle()
+      if (!outcome.kept) fail(outcome.reason)
+      return {
+        kept: outcome.takes.map((take) => ({
+          soundId: take.soundId,
+          name: take.name,
+          durationSec: round(take.durationSec, 2),
+          notes: take.notes,
+          strokes: take.strokes.map((stroke) => describeStroke(stroke)),
+        })),
+        ...describeSing(host),
+        ...(host.state().takesPersistent ? {} : { note: 'This browser is not keeping takes: they last until the page closes.' }),
+      }
     },
   },
   {

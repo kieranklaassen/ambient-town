@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-272 things a person can do: 260 an agent can do too, through 162 tools, and 12 only a person can.
+278 things a person can do: 266 an agent can do too, through 164 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -750,6 +750,12 @@ message.
 | See what is being played on the field, notes and sound, and press a section to keep it | Paint field: the dashed ghost of each section; its corner, or anywhere on it with the select tool | `set_keep_source`, `keep_played` | set_keep_source without arguments lists the sections drawn; keep_played with at keeps the one at that time. |
 | Keep what was just played into the live input, with nothing recording | Header transport, Keep (set to Played or Input); the dashed ghost of a section on the field | `keep_played`, `set_keep_source` | Held beside the keys while the input is on: sections where there was sound above the input's own hiss, each a take ("Input 4"). keep_played with at and from "input" keeps one. |
 | Choose what Keep listens to: everything played, the keys, the input, all strokes, or the mix | Header transport, beside Keep | `set_keep_source` |  |
+| Sing, hum or whistle a line in and have it play the instrument as notes | Device strip, Mic chain, Record: Sing, Voice | `set_sing` | Sing opens the live input, as Record does. What is sung is the person's: the agent switches it and reads what was heard (heard.notes). One voice at a time. |
+| Make mouth percussion: beatbox hits sorted into low, middle and high | Device strip, Mic chain, Record: Sing, Hits | `set_sing` | heard.hits says each hit and its sound. Kept, each hit is a slice of the voice itself. |
+| Snap sung notes to the key of the piece, or sung hits to the grid | Device strip, Mic chain, Record: Snap | `set_sing` | One switch: in Voice it is the key, in Hits a quarter of a beat. Kept in the browser, not in the piece. |
+| Keep the voice itself too when keeping sung notes | Device strip, Mic chain, Record: + Voice | `set_sing` | keepVoice. The voice lands as a take of the input beside the notes. |
+| Keep what was sung: the notes as the instrument played them, or the hits as slices of the voice | Device strip, Mic chain, Record: Keep | `keep_sung` | Takes with strokes where they were sung, one undo step. keep_played keeps the voice as it came in instead. |
+| See the pitch and the notes or hits that Sing hears, and read why it did not switch on | Device strip, Mic chain, Record: the drawing under the switches, and the note that takes its place | `set_sing` | Without arguments set_sing reports what was heard and the note, in the same words. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -991,6 +997,8 @@ message.
 | `set_recording` | Record the live input | needs audio |
 | `keep_played` | Keep what was just played | needs audio |
 | `set_keep_source` | Choose what Keep listens to |  |
+| `set_sing` | Sing it in: notes or hits from the voice |  |
+| `keep_sung` | Keep what was sung | needs audio |
 | `save_take` | Save a take as a WAV file |  |
 | `delete_take` | Delete a take | cannot be undone |
 | `measure_latency` | Measure round-trip latency | needs audio |

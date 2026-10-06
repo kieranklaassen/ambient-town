@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest'
+
+import { sungNote } from './sing-notes'
+import { SingListener, type HeardHit, type SungNote } from './sing-listener'
+
+const RATE = 44100
+const CHUNK = 512
+
+const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12)
+
+/** A hummed line: each note a tone with harmonics, a short glide into the next, then silence. */
+function hum(notes: readonly { midi: number; fromSec: number; toSec: number }[], lengthSec: number): Float32Array {
+  const out = new Float32Array(Math.round(lengthSec * RATE))
+  let phase = 0
+  for (let index = 0; index < out.length; index += 1) {
+    const t = index / RATE
+    const at = notes.findIndex((note) => t >= note.fromSec && t < note.toSec)
+    if (at < 0) continue
+    const note = notes[at]!
+    const before = notes[at - 1]
+    // Joined to the note before: the pitch slides there over 60 ms.
+    const glide = before && before.toSec === note.fromSec ? Math.min(1, (t - note.fromSec) / 0.06) : 1
+    const midi = before && glide < 1 ? before.midi + (note.midi - before.midi) * glide : note.midi
+    phase += (2 * Math.PI * hz(midi + 0.15 * Math.sin(2 * Math.PI * 5.5 * t))) / RATE
+    const edge = Math.min(1, (t - notes[0]!.fromSec) / 0.03, (note.toSec - t) / 0.03 + (notes[at + 1]?.fromSec === note.toSec ? 1 : 0))
+    out[index] = 0.25 * Math.max(0, edge) * (Math.sin(phase) + 0.6 * Math.sin(2 * phase) + 0.3 * Math.sin(3 * phase))
+  }
+  return out
+}
+
+function burst(target: Float32Array, atSec: number, bright: boolean): void {
+  const from = Math.round(atSec * RATE)
+  let state = 17
+  let before = 0
+  for (let index = 0; index < 0.08 * RATE; index += 1) {
+    const t = index / RATE
+    state = (state * 1664525 + 1013904223) >>> 0
+    const noise = state / 0x80000000 - 1
+    target[from + index]! += bright ? 0.3 * Math.exp(-t * 50) * (noise - before) : 0.6 * Math.exp(-t * 20) * Math.sin(2 * Math.PI * 90 * t)
+    before = noise
+  }
+}
+
+function listen(samples: Float32Array, options: { mode?: 'voice' | 'hits'; snap?: (midi: number) => number; startFrame?: number } = {}) {
+  const on: SungNote[] = []
+  const off: SungNote[] = []
+  const hits: HeardHit[] = []
+  let clock = 0
+  const listener = new SingListener({
+    sampleRate: RATE,
+    snap: options.snap ?? ((midi) => sungNote(midi, { root: 0, scale: 'major' })),
+    onNoteOn: (note) => on.push({ ...note }),
+    onNoteOff: (note) => off.push({ ...note }),
+    onHit: (hit) => hits.push(hit),
+    nowFrame: () => clock,
+  })
+  if (options.mode) listener.setMode(options.mode)
+  const start = options.startFrame ?? 100000
+  for (let from = 0; from < samples.length; from += CHUNK) {
+    // A chunk is heard a little after its last frame.
+    clock = start + from + CHUNK + 300
+    listener.heard({ startFrame: start + from, channels: [samples.subarray(from, from + CHUNK)] })
+  }
+  return { listener, on, off, hits, start }
+}
+
+describe('SingListener, Voice', () => {
+  const line = [
+    { midi: 60, fromSec: 0.5, toSec: 1.1 },
+    { midi: 64, fromSec: 1.1, toSec: 1.7 },
+    // A little flat of F sharp: in C major it is taken down to F... no: 65.8 is nearest F sharp, which goes down to F.
+    { midi: 65.8, fromSec: 1.7, toSec: 2.3 },
+    { midi: 67, fromSec: 2.8, toSec: 3.6 },
+  ]
+  const samples = hum(line, 4.2)
+
+  it('hears each hummed note, snapped to the key, where it was sung', () => {
+    const { on, off, start } = listen(samples)
+    expect(on.map((note) => note.pitch)).toEqual([60, 64, 65, 67])
+    expect(off.length).toBe(4)
+    on.forEach((note, index) => {
+      const fromSec = (note.fromFrame - start) / RATE
+      // A glide belongs to neither note: the one it leads to begins once the pitch has arrived.
+      expect(fromSec, `note ${index} began at ${fromSec}`).toBeGreaterThan(line[index]!.fromSec - 0.04)
+      expect(fromSec).toBeLessThan(line[index]!.fromSec + 0.1)
+    })
+    // The last note ends where the voice did.
+    expect(Math.abs((off[3]!.toFrame! - start) / RATE - 3.6)).toBeLessThan(0.06)
+    // Joined notes hand over without a gap.
+    expect(off[0]!.toFrame).toBe(on[1]!.fromFrame)
+  })
+
+  it('with the snap off takes the nearest key', () => {
+    const { on } = listen(samples, { snap: (midi) => sungNote(midi, null) })
+    expect(on.map((note) => note.pitch)).toEqual([60, 64, 66, 67])
+  })
+
+  it('keeps the pitch as a line to draw, with no pitch where nothing was sung', () => {
+    const { listener, start } = listen(samples)
+    const at = (sec: number) => listener.track.find((point) => point.frame >= start + sec * RATE)!
+    expect(at(0.2).midi).toBeNaN()
+    expect(Math.abs(at(0.8).midi - 60)).toBeLessThan(0.4)
+    expect(Math.abs(at(3.2).midi - 67)).toBeLessThan(0.4)
+    expect(at(2.55).midi).toBeNaN()
+    expect(listener.notes.map((note) => note.pitch)).toEqual([60, 64, 65, 67])
+  })
+
+  it('measures how late a note is known: the time its pitch took to settle', () => {
+    const { listener } = listen(samples)
+    expect(listener.lagSec).toBeGreaterThan(0.04)
+    expect(listener.lagSec).toBeLessThan(0.16)
+  })
+
+  it('hears nothing in hiss, and ends the note that sounds when the listening does', () => {
+    let state = 3
+    const hiss = Float32Array.from({ length: RATE }, () => {
+      state = (state * 1664525 + 1013904223) >>> 0
+      return 0.05 * (state / 0x80000000 - 1)
+    })
+    expect(listen(hiss).on).toEqual([])
+    const { listener, on, off } = listen(samples.subarray(0, Math.round(0.9 * RATE)))
+    expect(on.length).toBe(1)
+    expect(off.length).toBe(0)
+    listener.silence()
+    expect(off.length).toBe(1)
+  })
+
+  it('does not carry a half-heard note over frames that never arrived', () => {
+    const { listener, on, off } = listen(samples.subarray(0, Math.round(0.9 * RATE)))
+    listener.heard({ startFrame: 900000, channels: [new Float32Array(CHUNK)] })
+    expect(on.length).toBe(1)
+    expect(off.length).toBe(1)
+  })
+})
+
+describe('SingListener, Hits', () => {
+  const samples = new Float32Array(4 * RATE)
+  const AT = [0.6, 1.1, 1.35, 1.6, 2.6, 3.1]
+  const BRIGHT = [false, true, true, false, false, true]
+  AT.forEach((atSec, index) => burst(samples, atSec, BRIGHT[index]!))
+
+  it('says each hit once, where it was, as it comes in', () => {
+    const { hits, on, start } = listen(samples, { mode: 'hits' })
+    expect(on).toEqual([])
+    expect(hits.map((hit) => hit.band)).toEqual(BRIGHT.map((bright) => (bright ? 'high' : 'low')))
+    hits.forEach((hit, index) => expect(Math.abs((hit.frame - start) / RATE - AT[index]!)).toBeLessThan(0.015))
+  })
+
+  it('ends a sung note when the switch goes to Hits', () => {
+    const { listener, off } = listen(hum([{ midi: 62, fromSec: 0.1, toSec: 2 }], 1))
+    expect(off.length).toBe(0)
+    listener.setMode('hits')
+    expect(off.length).toBe(1)
+    expect(listener.mode).toBe('hits')
+  })
+
+  it('forgets what it heard when cleared', () => {
+    const { listener } = listen(samples, { mode: 'hits' })
+    expect(listener.hits.length).toBe(6)
+    listener.clear()
+    expect(listener.hits.length).toBe(0)
+    expect(listener.track.length).toBe(0)
+  })
+})

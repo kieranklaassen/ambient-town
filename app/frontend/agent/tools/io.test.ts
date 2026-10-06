@@ -1369,3 +1369,98 @@ describe('export_audio', () => {
     expect(host.arrangement.snapshot).toBe(before)
   })
 })
+
+describe('set_sing and keep_sung', () => {
+  it('reports how Sing stands and what it heard, without changing anything', async () => {
+    const host = createTestHost()
+    host.page.sing = {
+      ...host.page.sing,
+      heard: {
+        notes: [
+          { pitch: 60, name: 'C4', agoSec: 3.214, durationSec: 0.5 },
+          { pitch: 64, name: 'E4', agoSec: 0.4, durationSec: null },
+        ],
+        hits: [{ band: 'low', agoSec: 1.234 }],
+      },
+    }
+    const result = await call(host, 'set_sing')
+    expect(result).toMatchObject({ on: false, mode: 'voice', snap: true, keepVoice: false, keepFrom: 'played' })
+    expect(result.heard).toEqual({
+      notes: [
+        { note: 60, name: 'C4', agoSec: 3.21, durationSec: 0.5 },
+        { note: 64, name: 'E4', agoSec: 0.4, sounding: true },
+      ],
+      hits: [{ sound: 'low', agoSec: 1.23 }],
+    })
+    expect(result.plays).toContain('instrument')
+    expect(host.log).toEqual([])
+  })
+
+  it('sets the mode, the snap and whether the voice is kept, with audio off too', async () => {
+    const host = createTestHost()
+    const result = await call(host, 'set_sing', { mode: 'hits', snap: false, keepVoice: true })
+    expect(result).toMatchObject({ on: false, mode: 'hits', snap: false, keepVoice: true })
+    expect(result.plays).toBe('slices of the voice, where they fell')
+    expect((await call(host, 'set_sing', { snap: true })).plays).toBe('slices of the voice, each moved to the nearest step of 0.125 s')
+  })
+
+  it('switches Sing on by opening the live input, and needs audio for that', async () => {
+    expect(await refusal(createTestHost(), 'set_sing', { on: true })).toBe(AUDIO_OFF)
+    const host = createTestHost({ engine })
+    expect(await call(host, 'set_sing', { on: true })).toMatchObject({ on: true, mode: 'voice' })
+    expect(host.log).toContain('input on')
+    expect(await call(host, 'set_sing', { on: false })).toMatchObject({ on: false })
+  })
+
+  it('fails with the reason when the input cannot be opened', async () => {
+    const host = createTestHost({ engine })
+    host.page.input = { ...host.page.input, error: 'No microphone was found.' }
+    expect(await refusal(host, 'set_sing', { on: true })).toBe(
+      'Sing was not switched on: Sing listens to the live input. No microphone was found.',
+    )
+    expect((await call(host, 'set_sing')).note).toContain('No microphone was found.')
+  })
+
+  it('refuses a mode it does not have', async () => {
+    expect(await refusal(createTestHost(), 'set_sing', { mode: 'drums' })).toContain('mode')
+  })
+
+  it('keeps sung notes as the instrument played them, and the voice only when asked', async () => {
+    const host = createTestHost({ engine })
+    const sections = [
+      { from: 'keys' as const, startSec: 4, durationSec: 3, notes: 5, newest: false },
+      { from: 'input' as const, startSec: 4, durationSec: 3.2, notes: 0, newest: true },
+    ]
+    host.page.keep = { ...host.page.keep, heldSec: 6.2, sections }
+    const result = await call(host, 'keep_sung')
+    expect(result.kept.map((take: Row) => [take.name, take.notes])).toEqual([['Keys 1', 5]])
+    expect(result).toMatchObject({ mode: 'voice' })
+    expect(host.page.keep.sections.map((section) => section.from)).toEqual(['input'])
+
+    host.page.keep = { ...host.page.keep, heldSec: 6.2, sections }
+    await call(host, 'set_sing', { keepVoice: true })
+    const both = await call(host, 'keep_sung')
+    expect(both.kept.map((take: Row) => take.name)).toEqual(['Keys 2', 'Input 3'])
+  })
+
+  it('keeps hits as takes of slices, named after what they are', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_sing', { mode: 'hits' })
+    host.page.keep = {
+      ...host.page.keep,
+      heldSec: 2,
+      sections: [{ from: 'input', startSec: 8, durationSec: 2, notes: 0, newest: true }],
+    }
+    const result = await call(host, 'keep_sung')
+    expect(result.kept).toEqual([{ soundId: TAKE, name: 'Hits 1', durationSec: 2, notes: 0, strokes: [] }])
+    expect((await call(host, 'list_sounds', { source: 'take' })).total).toBe(1)
+  })
+
+  it('is refused with audio off, and says so when nothing was sung', async () => {
+    expect(await refusal(createTestHost(), 'keep_sung')).toBe(AUDIO_OFF)
+    const host = createTestHost({ engine })
+    expect(await refusal(host, 'keep_sung')).toBe('Nothing was sung into notes in the last 32 seconds.')
+    await call(host, 'set_sing', { mode: 'hits' })
+    expect(await refusal(host, 'keep_sung')).toBe('No hits were heard in the last 32 seconds.')
+  })
+})

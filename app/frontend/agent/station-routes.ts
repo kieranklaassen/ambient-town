@@ -279,6 +279,9 @@ const INPUT = {
   keep_played: refuse('keep'),
   // With nothing to set it only reports, and that is refused with the rest: one tool is not sent on for some arguments and refused for others.
   set_keep_source: refuse('keep'),
+  // Sing listens to this station's own microphone, and a remote has no engine to hear it with.
+  set_sing: refuse('live-input'),
+  keep_sung: refuse('keep'),
   save_take: refuse('recording'),
   delete_take: refuse('recording'),
   measure_latency: refuse('live-input'),

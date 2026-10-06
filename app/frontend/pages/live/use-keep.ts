@@ -140,6 +140,24 @@ export interface KeepSection {
   newest: boolean
 }
 
+/**
+ * A Keep that is not the plain one: Sing's, which keeps what was sung of one
+ * channel and may make something else of it on the way (`use-sing.ts`).
+ */
+export interface KeepHow {
+  /** Only what these channels hold is kept; left out, every channel Keep listens to. */
+  only?: readonly KeepChannel[]
+  /**
+   * What a section becomes before it is a take: the same section, another
+   * made from it, or null for one there is nothing to make of.
+   */
+  shape?: (phrase: KeptPhrase, from: KeepChannel) => KeptPhrase | null
+  /** What a channel's takes are called here, in place of the channel's own name. */
+  label?: (from: KeepChannel) => string | undefined
+  /** What to say when there was nothing to keep. */
+  nothing?: (windowSec: number) => string
+}
+
 /** A stroke or a ghost that has been laid, as the search for a line reads it. */
 interface Laid {
   startSec: number
@@ -269,13 +287,15 @@ export function keptStrokes(
   phrase: KeptPhrase,
   sound: { sampleId: number; name: string; url: string; sourceDurationSec: number },
   row: number,
+  earlierSec = 0,
 ): SampleRegion[] {
   return phrase.layers.map((layer) => ({
     ...createSampleRegion({
       sampleId: sound.sampleId,
       name: sound.name,
       url: sound.url,
-      startSec: layer.startSec,
+      // Moved earlier where it sounded late, as far as the start of the field.
+      startSec: Math.max(0, layer.startSec - Math.max(0, earlierSec)),
       durationSec: Math.min(layer.durationSec, LOOP_LENGTH_SEC - layer.startSec),
       sourceDurationSec: sound.sourceDurationSec,
       row,
@@ -347,6 +367,12 @@ interface UseKeepOptions {
   onTake: (summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) => void
   /** Makes a kept fold the brush. */
   pickBrush: (sample: SampleItem) => void
+  /**
+   * How much earlier than it sounded a channel's section lands, in seconds:
+   * notes that a sung line played were struck a moment after they were sung.
+   * Left out, a section lands where it sounded.
+   */
+  earlierSec?: (from: KeepChannel) => number
 }
 
 /**
@@ -487,7 +513,7 @@ export function useKeep(options: UseKeepOptions) {
    * Keeps one section, the one a ghost names (its number, and the channel it
    * was played on), or with none named everything that is held.
    */
-  const keep = useCallback(async (section?: number, from?: KeepChannel): Promise<KeepOutcome> => {
+  const keep = useCallback(async (section?: number, from?: KeepChannel, how?: KeepHow): Promise<KeepOutcome> => {
     const refuse = (reason: string, error = false): KeepOutcome => {
       setNote({ text: reason, error })
       return { kept: false, reason }
@@ -521,7 +547,11 @@ export function useKeep(options: UseKeepOptions) {
       let cut: { phrase: KeptPhrase | null; from: KeepChannel }[]
       if (named === undefined) {
         // Each channel waits for its own sound to die away, side by side.
-        const [keys, input] = await Promise.all([rolling.keepAll(), beside ? beside.keepAll() : []])
+        const wanted = (channel: KeepChannel) => how?.only === undefined || how.only.includes(channel)
+        const [keys, input] = await Promise.all([
+          wanted(first) ? rolling.keepAll() : [],
+          beside && wanted('input') ? beside.keepAll() : [],
+        ])
         cut = [
           ...keys.map((phrase) => ({ phrase, from: first })),
           ...input.map((phrase) => ({ phrase, from: 'input' as const })),
@@ -532,18 +562,25 @@ export function useKeep(options: UseKeepOptions) {
       }
       const gone = left()
       if (gone) return gone
-      const phrases = cut.filter(
-        (one): one is { phrase: KeptPhrase; from: KeepChannel } =>
-          one.phrase !== null && worthKeeping(one.phrase.durationSec, one.phrase.audio),
-      )
+      const phrases = cut
+        .filter(
+          (one): one is { phrase: KeptPhrase; from: KeepChannel } =>
+            one.phrase !== null && worthKeeping(one.phrase.durationSec, one.phrase.audio),
+        )
+        .flatMap((one) => {
+          const shaped = how?.shape ? how.shape(one.phrase, one.from) : one.phrase
+          return shaped ? [{ phrase: shaped, from: one.from }] : []
+        })
       if (phrases.length === 0) {
         const window = Math.round(rolling.windowSec)
         return refuse(
           named !== undefined
             ? 'That section is no longer in the buffer.'
-            : kept === 'played'
-              ? `Nothing was played in the last ${window} seconds.`
-              : `Nothing sounded on ${KEEP_SOURCE_LABELS[kept]} in the last ${window} seconds.`,
+            : how?.nothing
+              ? how.nothing(window)
+              : kept === 'played'
+                ? `Nothing was played in the last ${window} seconds.`
+                : `Nothing sounded on ${KEEP_SOURCE_LABELS[kept]} in the last ${window} seconds.`,
         )
       }
       const { takeIds, takesReady, ensureSound, onTake, pickBrush } = optionsRef.current
@@ -555,7 +592,7 @@ export function useKeep(options: UseKeepOptions) {
       for (const { phrase, from: channel } of phrases) {
         const sampleId = nextTakeSampleId(takeIds.current)
         takeIds.current.add(sampleId)
-        const name = `${KEEP_SOURCE_LABELS[channel]} ${takeNumber(sampleId) ?? ''}`.trim()
+        const name = `${how?.label?.(channel) ?? KEEP_SOURCE_LABELS[channel]} ${takeNumber(sampleId) ?? ''}`.trim()
         const url = takeUrl(sampleId)
         // The engine holds the take as it is stored. A stroke off the middle is panned by one law
         // for one channel and another for two: held as it was heard, it would sound here unlike
@@ -597,7 +634,12 @@ export function useKeep(options: UseKeepOptions) {
             TAKE_ROWS,
             KEEP_MEET_SEC,
           )
-          strokes = keptStrokes(phrase, { sampleId, name, url, sourceDurationSec: loaded.durationSec }, row)
+          strokes = keptStrokes(
+            phrase,
+            { sampleId, name, url, sourceDurationSec: loaded.durationSec },
+            row,
+            optionsRef.current.earlierSec?.(channel) ?? 0,
+          )
           laid.push(...strokes)
         } else {
           pickBrush({ id: sampleId, name, url })

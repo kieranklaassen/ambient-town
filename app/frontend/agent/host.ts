@@ -72,6 +72,7 @@ import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
+import type { SingHeard, SingMode } from '@/pages/live/use-sing'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 import type { ChooseResult, StationRole } from '@/station/roster'
 import type { StationSnapshot } from '@/station/station'
@@ -351,6 +352,22 @@ export interface AgentPageState {
    * on the field (one entry per stroke each would lay).
    */
   keep: { state: KeepState; source: KeepSource; heldSec: number; sections: readonly KeepSection[] }
+  /**
+   * Sing, in the Record panel beside Input: whether it listens, to what
+   * (`voice`: sung notes that play the instrument; `hits`: mouth percussion),
+   * the snap, whether Keep takes the voice too, the step of the grid a hit
+   * snaps to, why it last did nothing, and what it has heard lately.
+   */
+  sing: {
+    on: boolean
+    busy: boolean
+    mode: SingMode
+    snap: boolean
+    voice: boolean
+    gridSec: number
+    note: string | null
+    heard: SingHeard
+  }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
   takesInUse: ReadonlySet<number>
   /** False when this browser keeps takes only until the page closes. */
@@ -785,6 +802,10 @@ export interface AgentHost {
   keepPlayed(atSec?: number, from?: KeepChannel): Promise<KeepOutcome>
   /** Points the keep buffer at another channel; what it held of the last one is let go. */
   setKeepSource(source: KeepSource): void
+  /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
+  setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
+  /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */
+  keepSung(): Promise<KeepOutcome>
   /** Takes a recording out of the Takes tab and out of this browser; one with strokes on the field stays. */
   deleteTake(sampleId: number): void
   /** Hands a take to the person's browser as a WAV file; false when its audio is gone. */
