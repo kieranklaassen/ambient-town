@@ -31,8 +31,15 @@ class Take < ApplicationRecord
   # Which takes are named is read inside the transaction that deletes, and the database
   # gives that to one writer at a time: a save beside it has gone in before the look, and
   # its takes are kept, or looks for its takes after the delete.
+  #
+  # Nearly every prune finds nothing, so a first look outside the transaction asks whether
+  # there is anything at all: a save that leaves nothing to prune asks for no lock once it
+  # is in, and waits for no other writer. The look inside is asked of the database again:
+  # answered from the first one, it would be a look from before the transaction began.
   def self.prune(user)
-    transaction { unclaimed_by(user).destroy_all }
+    return unless unclaimed_by(user).exists?
+
+    transaction { uncached { unclaimed_by(user).destroy_all } }
   end
 
   private
