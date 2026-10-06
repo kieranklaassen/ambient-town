@@ -267,7 +267,7 @@ export const COUNTS = {
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
    */
-  toolsOver: 160,
+  toolsOver: 170,
 }
 
 const packs = PACKS.length
@@ -548,6 +548,16 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'What was just played becomes paint', keys: '`', text: 'The app is always listening to what you just played, on the keys or into the input. Press Keep and the last section is a stroke on the field, in time with the loop.' },
           { name: 'Keep from', text: 'Played, Keys, Input, Strokes or the whole Mix. A pedal on a MIDI keyboard can press it for you.' },
+        ],
+      },
+      {
+        title: 'Ways to record',
+        features: [
+          { name: 'Sing', marks: ['untried'], text: 'Hum, whistle or sing a line and it plays the instrument as notes in the key of the piece. In Hits, mouth sounds become percussion cut from your own voice.' },
+          { name: 'Freeze', marks: ['untried'], text: 'Hold a cell while you play or sing and the sound of that instant goes on, still and endless, until you let go. Keep makes it a stroke.' },
+          { name: 'Grains', marks: ['untried'], text: 'Open any sound as a wave and press a spot of it. Small grains of the sound play from there, and the keys set their pitch. Keep what you heard, or make it the instrument.' },
+          { name: 'Answer', marks: ['untried'], text: 'A short call sounds, made from the key and the chord that is playing, or lifted from a stroke. Then the same length is left empty for you. Keep keeps your answers without the call.' },
+          { name: 'Play this', marks: ['untried'], text: 'Shows something small to play in the key of the piece: a chord, a pattern or a phrase, on a stave, on the field and on the keys. Nothing is scored.' },
         ],
       },
     ],

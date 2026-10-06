@@ -1,0 +1,130 @@
+// The Record panel's tools as a test hands them in: each way of recording at
+// rest, with a spy on everything it can be asked to do.
+
+import { vi } from 'vitest'
+
+import type { RecordModeId } from '@/pages/live/record-modes'
+import type { RecordTools } from '@/pages/live/record-panel'
+import type { AnswerTools } from '@/pages/live/record-answer'
+import type { FreezeTools } from '@/pages/live/record-freeze'
+import type { GrainsTools } from '@/pages/live/record-grains'
+import type { PlayThisTools } from '@/pages/live/record-play'
+import { makePrompt } from '@/audio/prompts'
+import type { SingTools } from '@/pages/live/record-sing'
+
+export function singTools(change: Partial<SingTools> = {}): SingTools {
+  return {
+    on: false,
+    busy: false,
+    mode: 'voice',
+    snap: true,
+    voice: false,
+    note: null,
+    keeping: false,
+    keyName: 'D minor',
+    gridSec: 0.125,
+    view: { read: () => null },
+    onChange: vi.fn(),
+    onModeChange: vi.fn(),
+    onSnapChange: vi.fn(),
+    onVoiceChange: vi.fn(),
+    onKeep: vi.fn(),
+    onNoteDismiss: vi.fn(),
+    ...change,
+  }
+}
+
+export function freezeTools(change: Partial<FreezeTools> = {}): FreezeTools {
+  return {
+    held: false,
+    latch: false,
+    note: null,
+    keeping: false,
+    inputOn: false,
+    view: { read: () => false },
+    onPress: vi.fn(),
+    onLatchChange: vi.fn(),
+    onKeep: vi.fn(),
+    onNoteDismiss: vi.fn(),
+    ...change,
+  }
+}
+
+export function grainsTools(change: Partial<GrainsTools> = {}): GrainsTools {
+  return {
+    sound: null,
+    openable: null,
+    busy: false,
+    sounding: false,
+    pitch: 60,
+    size: 180,
+    spray: 0.15,
+    density: 8,
+    hold: false,
+    note: null,
+    keeping: false,
+    view: { read: () => ({ cloud: null, sec: 0, spot: null }) },
+    onOpen: vi.fn(),
+    onPress: vi.fn(),
+    onMove: vi.fn(),
+    onRelease: vi.fn(),
+    onHoldChange: vi.fn(),
+    onSet: vi.fn(),
+    onKeep: vi.fn(),
+    onInstrument: vi.fn(),
+    onNoteDismiss: vi.fn(),
+    ...change,
+  }
+}
+
+export function answerTools(change: Partial<AnswerTools> = {}): AnswerTools {
+  return {
+    on: false,
+    phase: null,
+    round: 0,
+    from: 'key',
+    beats: 4,
+    lead: false,
+    note: null,
+    keeping: false,
+    keyName: 'D minor',
+    chordName: null,
+    strokeName: null,
+    view: { read: () => null },
+    onChange: vi.fn(),
+    onFromChange: vi.fn(),
+    onBeatsChange: vi.fn(),
+    onLeadChange: vi.fn(),
+    onKeep: vi.fn(),
+    onNoteDismiss: vi.fn(),
+    ...change,
+  }
+}
+
+export function playTools(change: Partial<PlayThisTools> = {}): PlayThisTools {
+  return {
+    prompt: makePrompt('chord', 0, { root: 2, scale: 'minor' }, 0),
+    keyName: 'D minor',
+    chordName: null,
+    keeping: false,
+    onKindChange: vi.fn(),
+    onAnother: vi.fn(),
+    onKeep: vi.fn(),
+    ...change,
+  }
+}
+
+/** The panel showing `mode`, every way at rest unless `change` says otherwise. */
+export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordTools> = {}): RecordTools {
+  return {
+    mode,
+    onModeChange: vi.fn(),
+    running: [],
+    sing: singTools(),
+    freeze: freezeTools(),
+    grains: grainsTools(),
+    answer: answerTools(),
+    play: playTools(),
+    ...change,
+  }
+}

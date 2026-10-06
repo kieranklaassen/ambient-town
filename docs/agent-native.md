@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-278 things a person can do: 266 an agent can do too, through 164 tools, and 12 only a person can.
+301 things a person can do: 289 an agent can do too, through 173 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -750,12 +750,35 @@ message.
 | See what is being played on the field, notes and sound, and press a section to keep it | Paint field: the dashed ghost of each section; its corner, or anywhere on it with the select tool | `set_keep_source`, `keep_played` | set_keep_source without arguments lists the sections drawn; keep_played with at keeps the one at that time. |
 | Keep what was just played into the live input, with nothing recording | Header transport, Keep (set to Played or Input); the dashed ghost of a section on the field | `keep_played`, `set_keep_source` | Held beside the keys while the input is on: sections where there was sound above the input's own hiss, each a take ("Input 4"). keep_played with at and from "input" keeps one. |
 | Choose what Keep listens to: everything played, the keys, the input, all strokes, or the mix | Header transport, beside Keep | `set_keep_source` |  |
+| Pick a way of recording in the Record panel, and see which ways are at work | Device strip, Mic chain, Record: the row of mode cells, one picker on a narrow screen; the mark on a cell | `set_record_mode` | Picking a way shows its controls and starts nothing. Without arguments set_record_mode lists every way and the ones at work. Kept in the browser, not in the piece. |
 | Sing, hum or whistle a line in and have it play the instrument as notes | Device strip, Mic chain, Record: Sing, Voice | `set_sing` | Sing opens the live input, as Record does. What is sung is the person's: the agent switches it and reads what was heard (heard.notes). One voice at a time. |
 | Make mouth percussion: beatbox hits sorted into low, middle and high | Device strip, Mic chain, Record: Sing, Hits | `set_sing` | heard.hits says each hit and its sound. Kept, each hit is a slice of the voice itself. |
 | Snap sung notes to the key of the piece, or sung hits to the grid | Device strip, Mic chain, Record: Snap | `set_sing` | One switch: in Voice it is the key, in Hits a quarter of a beat. Kept in the browser, not in the piece. |
 | Keep the voice itself too when keeping sung notes | Device strip, Mic chain, Record: + Voice | `set_sing` | keepVoice. The voice lands as a take of the input beside the notes. |
 | Keep what was sung: the notes as the instrument played them, or the hits as slices of the voice | Device strip, Mic chain, Record: Keep | `keep_sung` | Takes with strokes where they were sung, one undo step. keep_played keeps the voice as it came in instead. |
 | See the pitch and the notes or hits that Sing hears, and read why it did not switch on | Device strip, Mic chain, Record: the drawing under the switches, and the note that takes its place | `set_sing` | Without arguments set_sing reports what was heard and the note, in the same words. |
+| Freeze a moment: the instant that sounds now goes on as an endless still sound | Device strip, Mic chain, Record: Freeze, the cell held down by the pointer or by Space or Enter | `freeze_moment` | hold true holds until hold false: the agent has no finger to keep down. It holds what the keys and the live input sound; play_notes first gives it something to hold. |
+| Latch a frozen moment so it sounds on with the hands free | Device strip, Mic chain, Record: Freeze, Latch | `freeze_moment` | latch. A press then holds until the next press. Kept in the browser, not in the piece. |
+| Keep the frozen moment as a take with its stroke | Device strip, Mic chain, Record: Freeze, Keep | `keep_frozen` | The last moment held, from where the hold began to where it died away, at most one pass of the loop. One undo step. |
+| See the held sound drawn, and read why nothing was held or kept | Device strip, Mic chain, Record: Freeze, the bars under the cells, and the note that takes their place | `freeze_moment` | Without arguments freeze_moment reports whether a moment is held, how many seconds are in hand and the note. |
+| Open a sample, a take or a stroke as a wave to play grains from | Device strip, Mic chain, Record: Grains, Open | `open_grains` | Open takes the selected stroke's sound, else the sound in hand; the tool also takes any soundId. A stroke opens with the spot where it begins in its sound. |
+| Press a spot of the wave and hear grains play from there, and drag it | Device strip, Mic chain, Record: Grains, the wave, by the pointer or the arrow keys, Space or Enter with the wave in focus | `play_grains` | on true plays until on false: the agent has no finger to keep down. at is the spot, 0 to 1 through the sound. |
+| Keep grains sounding after the press is let go | Device strip, Mic chain, Record: Grains, Hold | `play_grains` | hold. Kept in the browser, not in the piece. |
+| Set how long grains are, how far they scatter and how many overlap | Device strip, Mic chain, Record: Grains, Size, Spray, Dens | `play_grains` | size in milliseconds, spray 0 to 1, density 1 to 16. Heard at once. Kept in the browser, not in the piece. |
+| Set the pitch of the grains from the keys | Any key or MIDI note while grains sound; the readout in Record: Grains | `play_grains` | pitch, a note number: 60 is the sound at its own pitch. While grains sound a key is theirs and does not play the instrument. |
+| Keep what the grains played as a take with its stroke | Device strip, Mic chain, Record: Grains, Keep | `keep_grains` | From the first press to where it died away, at most one pass of the loop. One undo step. |
+| Make the open sound the instrument, as grains from the spot | Device strip, Mic chain, Record: Grains, Instrument | `keep_grains` | as "instrument": the Grain instrument under the keys on this spot, Size, Spray and Density, and the sound becomes the sound in hand. |
+| See the wave, the spot and the grains drawn, and read why nothing opened, played or was kept | Device strip, Mic chain, Record: Grains, the wave under the cells, and the note that takes its place | `play_grains` | Without arguments play_grains reports the open sound, the spot, the settings, how many seconds are in hand and the note. |
+| Have a short call sound and room left to answer it, round after round | Device strip, Mic chain, Record: Answer, the switch | `answer_piece` | on. The answer is the person's, on the keys or into the live input; the agent can answer with play_notes. Nothing is scored. |
+| Choose where the call comes from: the key and the chord that sounds, or the selected stroke | Device strip, Mic chain, Record: Answer, Key, Stroke | `answer_piece` | from. A call from a stroke needs one selected (select_stroke). Kept in the browser, not in the piece. |
+| Set how long the call and the room for the answer are | Device strip, Mic chain, Record: Answer, the three length cells, in seconds | `answer_piece` | beats: 2, 4 or 8, reported in seconds too (lengthSec). Heard from the next round. |
+| Let the answer just played become the next call | Device strip, Mic chain, Record: Answer, Lead | `answer_piece` | lead. It takes the notes of the keys, with the call from the key. |
+| Keep what was played in answer, without the call | Device strip, Mic chain, Record: Answer, Keep | `keep_answer` | Takes of the keys and the live input with their strokes; one undo step. Answer is switched off first. |
+| See where the round is and the room for the answer on the field, and read why it did not start | Device strip, Mic chain, Record: Answer, the round under the cells; the marked stretch on the field at the playhead; the note | `answer_piece` | Without arguments answer_piece reports the round, which half it is in (phase) and the note. |
+| See something to play: a chord, a pattern or a phrase in the key, on the chord that sounds | Device strip, Mic chain, Record: Play this, Chord, Pattern, Phrase | `show_prompt` | kind. The prompt is made by rule; the tool reports its name, its line of words and its notes. Nothing is scored. |
+| Ask for another prompt of the same kind | Device strip, Mic chain, Record: Play this, Another | `show_prompt` | another, by lot; or shape, by name, which the person has no control for. |
+| Read the prompt on a stave, as ghost notes on the field and as marked keys, with its line of words | Device strip, Mic chain, Record: Play this, the stave and the line under it; the field at the playhead; the keyboard in the Keys chain | `show_prompt` | Without arguments show_prompt reports the prompt as it stands and whether it is shown. The marks show only while Play this is the way picked. |
+| Keep what was played to a prompt | Device strip, Mic chain, Record: Play this, Keep | `keep_played` | The ordinary Keep of what was played: the prompt is not in it. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1006,6 +1029,15 @@ message.
 | `map_midi_control` | Map a MIDI control |  |
 | `unmap_midi_control` | Remove a MIDI mapping |  |
 | `export_audio` | Export to a file | needs audio |
+| `set_record_mode` | Show a way of recording in the Record panel |  |
+| `freeze_moment` | Freeze a moment as an endless still sound |  |
+| `keep_frozen` | Keep the frozen moment as a take | needs audio |
+| `open_grains` | Open a sound as a wave for grains | needs audio |
+| `play_grains` | Play grains from a spot of the open sound |  |
+| `keep_grains` | Keep what the grains played | needs audio |
+| `answer_piece` | Call, and leave room for an answer |  |
+| `keep_answer` | Keep what was played in answer | needs audio |
+| `show_prompt` | Show something to play |  |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |

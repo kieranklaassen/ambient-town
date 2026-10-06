@@ -8,7 +8,18 @@ was played.
 ## Where it is
 
 The **Record** panel in the device strip, beside **Input** on the Mic
-channel. It holds one mode, Sing; other ways of recording can join it there.
+channel. The panel has a row of mode cells, one for each way of recording
+(one picker on a narrow screen), and under it the controls of the way that
+is picked; **Sing** is the first. Picking another cell only shows that way:
+Sing goes on listening, with a mark on its cell. A way joins the panel by an
+entry in `pages/live/record-modes.ts` and files of its own.
+
+On a page 1365 px wide or narrower the panel gives way so that the Mic chain
+fits beside the mix at 1280: it is 220 px wide in place of 300, and its mode
+cells are the one picker. A note that says why a way did nothing stands over
+all of that way's controls under the cells until its Close cell shuts it, so it is read whole
+(`record-mode-note.tsx`; `layout-check.mjs` with the project's files
+measures both).
 
 - **Sing** switches listening on and off. On, it asks for the live input if
   it is not on yet. Nothing else opens the microphone: Keep never does.
@@ -58,7 +69,7 @@ and exported as they are. The piece carries nothing new. Mode, Snap and
 + Voice are remembered in the browser (`ambient-live.sing`); Sing itself is
 off whenever the app opens.
 
-An agent has `set_sing` and `keep_sung`.
+An agent has `set_sing` and `keep_sung`, and `set_record_mode` for the cells.
 
 ## What was checked
 

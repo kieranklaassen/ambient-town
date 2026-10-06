@@ -72,6 +72,7 @@ import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
+import type { RecordModeId } from '@/pages/live/record-modes'
 import type { SingHeard, SingMode } from '@/pages/live/use-sing'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 import type { ChooseResult, StationRole } from '@/station/roster'
@@ -367,6 +368,70 @@ export interface AgentPageState {
     gridSec: number
     note: string | null
     heard: SingHeard
+  }
+  /**
+   * The Record panel beside Input: the way of recording whose controls it
+   * shows, and the ways that are at work now, shown or not.
+   */
+  record: { mode: RecordModeId; running: readonly RecordModeId[] }
+  /**
+   * Freeze, in the Record panel: whether a moment is held now, whether a
+   * press latches, how many seconds of the last moment are in hand for Keep,
+   * and why it last did nothing.
+   */
+  freeze: { held: boolean; latch: boolean; heldSec: number; note: string | null }
+  /**
+   * Play this, in the Record panel: whether it is the way shown (its notes
+   * are then on the field and on the keys), the kind and the shape by name,
+   * its line of words, its notes with where each lies in seconds, its
+   * length, the chord it was made on as a degree of the key, and where on
+   * the loop its ghost notes begin.
+   */
+  prompt: {
+    shown: boolean
+    kind: 'chord' | 'pattern' | 'phrase'
+    name: string
+    words: string
+    notes: readonly { note: number; atSec: number; durationSec: number }[]
+    lengthSec: number
+    degree: number
+    atSec: number
+  }
+  /**
+   * Answer, in the Record panel: whether it runs, which half of the round it
+   * is in (null while off), the round from 1, where the call comes from, its
+   * length in beats and in seconds, whether the answer leads, and why it
+   * last did nothing.
+   */
+  answer: {
+    on: boolean
+    phase: 'call' | 'answer' | null
+    round: number
+    from: 'key' | 'stroke'
+    beats: number
+    lengthSec: number
+    lead: boolean
+    note: string | null
+  }
+  /**
+   * Grains, in the Record panel: the sound that is open as the wave, what
+   * Open would open now, whether grains sound, the settings, the pitch the
+   * keys last set (a note number), the spot (0 to 1 through the sound; null
+   * before one is pressed), how many seconds are in hand for Keep, and why
+   * it last did nothing.
+   */
+  grains: {
+    sound: { soundId: number; name: string; durationSec: number } | null
+    openable: { soundId: number; name: string } | null
+    sounding: boolean
+    hold: boolean
+    size: number
+    spray: number
+    density: number
+    pitch: number
+    spot: number | null
+    heldSec: number
+    note: string | null
   }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
   takesInUse: ReadonlySet<number>
@@ -802,6 +867,40 @@ export interface AgentHost {
   keepPlayed(atSec?: number, from?: KeepChannel): Promise<KeepOutcome>
   /** Points the keep buffer at another channel; what it held of the last one is let go. */
   setKeepSource(source: KeepSource): void
+  /** Shows a way of recording in the Record panel, and brings the panel up. Nothing starts or stops by it. */
+  setRecordMode(mode: RecordModeId): void
+  /** Freeze: holds the sound of this moment (hold true) or lets it go, and sets the latch. */
+  setFreeze(change: { hold?: boolean; latch?: boolean }): Promise<void>
+  /** Keep in the Record panel, Freeze: the last moment held, as a take with its stroke. */
+  keepFrozen(): Promise<KeepOutcome>
+  /**
+   * Grains: opens a sound as the wave (the one Open would open when none is
+   * named), with the spot at `at` (0 to 1) when given. Answers whether it is open.
+   */
+  openGrains(what: { soundId?: number; at?: number }): Promise<boolean>
+  /** Grains: plays from a spot (on true) or lets go (on false), moves the spot, and sets Hold, the settings and the pitch. */
+  playGrains(change: {
+    on?: boolean
+    at?: number
+    hold?: boolean
+    size?: number
+    spray?: number
+    density?: number
+    pitch?: number
+  }): Promise<void>
+  /** Keep in the Record panel, Grains: what the grains played, as a take with its stroke. */
+  keepGrains(): Promise<KeepOutcome>
+  /** Instrument in the Record panel, Grains: the open sound under the keys as the Grain instrument. Answers whether it was done. */
+  grainsAsInstrument(): Promise<boolean>
+  /**
+   * Play this: shows it, and picks a kind, another shape of the kind by lot,
+   * or a shape by name. Answers false when no shape has that name.
+   */
+  setPrompt(change: { kind?: 'chord' | 'pattern' | 'phrase'; another?: boolean; shape?: string }): boolean
+  /** Answer: switches it on or off, and sets where the call comes from, its length in beats and whether the answer leads. */
+  setAnswer(change: { on?: boolean; from?: 'key' | 'stroke'; beats?: 2 | 4 | 8; lead?: boolean }): Promise<void>
+  /** Keep in the Record panel, Answer: what was played in answer, as takes with their strokes. */
+  keepAnswer(): Promise<KeepOutcome>
   /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
   setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */

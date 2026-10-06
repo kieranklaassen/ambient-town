@@ -15,6 +15,8 @@ export interface PlayTools {
   latched: readonly number[]
   /** The computer's keys play notes; off, its letters are shortcuts, as in Live. Its switch is in the top bar. */
   computerKeys: boolean
+  /** The notes Play this suggests, while it is shown: each one's key is marked on the keyboard. */
+  shown?: readonly number[]
 }
 
 const ROW = 'al-bar flex h-5 shrink-0 items-stretch border-b border-al-border'

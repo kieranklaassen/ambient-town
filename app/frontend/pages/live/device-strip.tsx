@@ -136,7 +136,7 @@ interface DeviceStripProps {
   /** An Ableton Push as a note source and control surface; left out, the strip has no Push block. */
   push?: PushHandle | null
   liveInput: LiveInputPanelProps
-  /** Record, beside Input in the chain of the live input: Sing. Left out, the chain has no such block. */
+  /** Record, beside Input in the chain of the live input: its mode cells and each mode's tools. Left out, the chain has no such block. */
   record?: RecordTools
   instrumentId: string
   instrumentLoadingId: string | null
@@ -681,6 +681,7 @@ export default function DeviceStrip({
                 computerKeys={play.computerKeys}
                 lock={play.scaleOn ? play.scale : null}
                 latched={play.latched}
+                shown={play.shown}
               />
             </DeviceFrame>
             <DeviceFrame
@@ -777,7 +778,7 @@ export default function DeviceStrip({
               <Flow kind="audio" />
               {record && (
                 <>
-                  <RecordPanel enabled={enabled} instrument={instrumentName} {...record} />
+                  <RecordPanel enabled={enabled} instrument={instrumentName} narrow={narrow} record={record} />
                   <Flow kind="audio" />
                 </>
               )}

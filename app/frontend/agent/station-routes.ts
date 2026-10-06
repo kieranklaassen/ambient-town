@@ -282,6 +282,20 @@ const INPUT = {
   // Sing listens to this station's own microphone, and a remote has no engine to hear it with.
   set_sing: refuse('live-input'),
   keep_sung: refuse('keep'),
+  // The Record panel is this station's own view: which way of recording it shows.
+  set_record_mode: HERE,
+  // A frozen moment is held by this station's own engine, of what it hears: a remote has none.
+  freeze_moment: refuse('keep'),
+  keep_frozen: refuse('keep'),
+  // Grains play on this station's own engine, from a sound it has decoded: a remote has none.
+  open_grains: refuse('keep'),
+  play_grains: refuse('keep'),
+  keep_grains: refuse('keep'),
+  // The call sounds on this station's own engine, and the answer is what its Keep holds: a remote has neither.
+  answer_piece: refuse('keep'),
+  // What Play this shows is this station's own view, as the Record panel is.
+  show_prompt: HERE,
+  keep_answer: refuse('keep'),
   save_take: refuse('recording'),
   delete_take: refuse('recording'),
   measure_latency: refuse('live-input'),

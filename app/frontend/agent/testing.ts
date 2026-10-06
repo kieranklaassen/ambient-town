@@ -4,6 +4,7 @@
 // need none (reading, painting, making sounds, which are rendered offline)
 // run as they do in a browser before Start audio.
 
+import { PROMPT_SHAPES, makePrompt, shapeNamed, type PromptKind } from '@/audio/prompts'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -452,6 +453,21 @@ export interface TestHost extends AgentHost {
   }
 }
 
+/** A prompt as the page reports it, in C major on the key's own chord at 120 beats a minute. */
+function describeTestPrompt(kind: PromptKind, index: number, shown: boolean): AgentPageState['prompt'] {
+  const prompt = makePrompt(kind, index, { root: 0, scale: 'major' }, 0)
+  return {
+    shown,
+    kind,
+    name: prompt.name,
+    words: prompt.words,
+    notes: prompt.notes.map((one) => ({ note: one.note, atSec: one.atBeat * 0.5, durationSec: one.beats * 0.5 })),
+    lengthSec: prompt.beats * 0.5,
+    degree: 0,
+    atSec: 0,
+  }
+}
+
 export function createTestHost(options: TestHostOptions = {}): TestHost {
   const arrangement = new Arrangement()
   const made = new MadeLibrary(options.storage ?? null)
@@ -488,6 +504,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     ended: null,
   }
   let savedMark = 0
+  // Answer has run since the last Keep of it.
+  let answered = false
   const accounts = createTestAccount(options.account ?? 'sam@example.com')
   // The account's name as the page knows it: the one it was signed in with, until the server keeps another.
   let named = accounts.people.me.name
@@ -658,6 +676,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     recording: { state: 'idle', error: null },
     keep: { state: 'idle', source: 'played', heldSec: 0, sections: [] },
+    record: { mode: 'sing', running: [] },
+    freeze: { held: false, latch: false, heldSec: 0, note: null },
+    prompt: describeTestPrompt('chord', 0, false),
+    answer: { on: false, phase: null, round: 0, from: 'key', beats: 4, lengthSec: 2, lead: false, note: null },
+    grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
@@ -1714,6 +1737,123 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setKeepSource: (source) => {
       page.keep = { state: 'idle', source, heldSec: 0, sections: [] }
+    },
+    setRecordMode: (mode) => {
+      log.push(`record mode ${mode}`)
+      page.record = { ...page.record, mode }
+    },
+    // Freeze with nothing sounding behind it: a hold is held, and counts as two seconds of a moment once let go.
+    setFreeze: async (change) => {
+      log.push(`freeze ${JSON.stringify(change)}`)
+      const latch = change.latch ?? page.freeze.latch
+      const held = change.hold ?? (change.latch === false ? false : page.freeze.held)
+      page.freeze = { held, latch, heldSec: held || page.freeze.held ? 2 : page.freeze.heldSec, note: null }
+      page.record = { ...page.record, running: held ? ['freeze'] : [], ...(change.hold ? { mode: 'freeze' as const } : {}) }
+    },
+    keepFrozen: async () => {
+      log.push('keep frozen')
+      if (page.freeze.heldSec === 0) {
+        const reason = 'Nothing has been frozen: hold Freeze while the keys or the input sound, then Keep.'
+        page.freeze = { ...page.freeze, note: reason }
+        return { kept: false, reason }
+      }
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      const name = `Freeze ${takeNumber(soundId)}`
+      const durationSec = page.freeze.heldSec
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+      page.freeze = { ...page.freeze, held: false, heldSec: 0 }
+      page.record = { ...page.record, running: [] }
+      return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
+    },
+    // Grains with nothing sounding behind it: a sound opens when it is one the page lists, and a press counts as two seconds heard.
+    openGrains: async (what) => {
+      log.push(`open grains ${JSON.stringify(what)}`)
+      const soundId = what.soundId ?? page.grains.openable?.soundId
+      const found = soundId === undefined ? undefined : sounds().find((sound) => sound.id === soundId)
+      if (!found) {
+        page.grains = { ...page.grains, note: 'No sound is open: pick one in the browser or select a stroke, then Open.' }
+        return false
+      }
+      page.grains = { ...page.grains, sound: { soundId: found.id, name: found.name, durationSec: found.durationSec ?? 4 }, spot: what.at ?? null, sounding: false, note: null }
+      page.record = { ...page.record, mode: 'grains' }
+      return true
+    },
+    playGrains: async (change) => {
+      log.push(`play grains ${JSON.stringify(change)}`)
+      const { on, at, pitch, ...rest } = change
+      const set = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
+      let next = { ...page.grains, ...set, ...(pitch === undefined ? {} : { pitch }) }
+      if (on === true && next.sound === null) next = { ...next, note: 'No sound is open: pick one in the browser or select a stroke, then Open.' }
+      else if (on === true) next = { ...next, sounding: true, spot: at ?? next.spot ?? 0.5, heldSec: 2, note: null }
+      else if (on === false) next = { ...next, sounding: false }
+      else if (at !== undefined && next.sounding) next = { ...next, spot: at }
+      page.grains = next
+      page.record = { ...page.record, running: next.sounding ? ['grains'] : [], ...(on ? { mode: 'grains' as const } : {}) }
+    },
+    keepGrains: async () => {
+      log.push('keep grains')
+      if (page.grains.heldSec === 0) {
+        const reason = 'Nothing was played: open a sound, press a spot on it, then Keep.'
+        page.grains = { ...page.grains, note: reason }
+        return { kept: false, reason }
+      }
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      const name = `Grains ${takeNumber(soundId)}`
+      const durationSec = page.grains.heldSec
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+      page.grains = { ...page.grains, sounding: false, heldSec: 0 }
+      page.record = { ...page.record, running: [] }
+      return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
+    },
+    grainsAsInstrument: async () => {
+      log.push('grains as instrument')
+      if (page.grains.sound === null) return false
+      page.grains = { ...page.grains, sounding: false }
+      page.instrumentId = 'grain-synth'
+      return true
+    },
+    // Play this as the page has it, in the tests' key (C major) on its own chord; Another takes the next shape.
+    setPrompt: (change) => {
+      log.push(`prompt ${JSON.stringify(change)}`)
+      const kind = change.kind ?? page.prompt.kind
+      let index = kind === page.prompt.kind ? shapeNamed(kind, page.prompt.name) : 0
+      if (change.shape !== undefined) {
+        index = shapeNamed(kind, change.shape)
+        if (index < 0) return false
+      } else if (change.another) index = (index + 1) % PROMPT_SHAPES[kind].length
+      page.prompt = describeTestPrompt(kind, index, true)
+      page.record = { ...page.record, mode: 'play' }
+      return true
+    },
+    // Answer with nothing sounding behind it: switched on it is in the call of its first round, and one answer counts as played.
+    setAnswer: async (change) => {
+      log.push(`answer ${JSON.stringify(change)}`)
+      const { on, ...rest } = change
+      const set = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
+      let next = { ...page.answer, ...set }
+      next = { ...next, lengthSec: next.beats * 0.5 }
+      if (on === true && next.from === 'stroke' && page.selectedId === null) {
+        next = { ...next, note: 'No stroke is selected to call from: select one on the field, or call from the key.' }
+      } else if (on === true) next = { ...next, on: true, phase: 'call', round: 1, note: null }
+      else if (on === false) next = { ...next, on: false, phase: null }
+      page.answer = next
+      answered = answered || next.on
+      page.record = { ...page.record, running: next.on ? ['answer'] : [], ...(on ? { mode: 'answer' as const } : {}) }
+    },
+    keepAnswer: async () => {
+      log.push('keep answer')
+      page.answer = { ...page.answer, on: false, phase: null }
+      page.record = { ...page.record, running: [] }
+      if (!answered) {
+        const reason = 'Nothing was played in answer: switch Answer on, play after the call, then Keep.'
+        page.answer = { ...page.answer, note: reason }
+        return { kept: false, reason }
+      }
+      answered = false
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      const name = `Answer ${takeNumber(soundId)}`
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: page.answer.lengthSec })
+      return { kept: true, takes: [{ soundId, name, durationSec: page.answer.lengthSec, strokes: [], notes: 0 }] }
     },
     // Sing with no microphone behind it: the switch opens the input, as the page's does, and hears nothing.
     setSing: async (change) => {

@@ -27,7 +27,7 @@ import { findDesktopAgent } from '@/agent/desktop'
 import { generateAndKeep } from '@/agent/tools/generating'
 import { fillSketchWith } from '@/agent/tools/sketches'
 import { GENERATED_KIND_LABELS } from '@/audio/generated-sounds'
-import { beatSecAt, clampBpm, loopLengthAt } from '@/audio/tempo'
+import { BEAT_SEC, beatSecAt, clampBpm, loopLengthAt } from '@/audio/tempo'
 import CommandPalette from './command-palette'
 import { palettePlaces, type PaletteAsk } from './palette'
 import { usePaletteCommands } from './use-palette-commands'
@@ -300,7 +300,13 @@ import { useFindAsk } from './use-find-ask'
 import { recordRefusal, singRefusal } from './live-input-settings'
 import { useLiveInput } from './use-live-input'
 import { useKeep, type KeepChannel } from './use-keep'
+import { readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
 import { singGridSec, useSing } from './use-sing'
+import { useFreeze } from './use-freeze'
+import { useGrains } from './use-grains'
+import { useAnswer } from './use-answer'
+import { usePrompt } from './use-prompt'
+import { createMarksStore } from './record-marks'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { decodeSoundFile } from './session-audio-files'
@@ -875,16 +881,36 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // gain becomes the level the instrument under the keys wants, or a chord
   // note's share of it. It is told which instrument that is: a new one takes
   // notes before the graph has caught up and the page hands over to it.
+  // Grains takes a key for its pitch while its grains sound: such a key does not play the instrument.
+  const grainKey = useRef<((note: number) => boolean) | null>(null)
+  const grainKeysDown = useRef(new Set<number>())
+  // Answer hears what is played while its answer has the floor; the keys that are down, by the note each plays.
+  const answerHeard = useRef<((note: number, down: boolean) => void) | null>(null)
+  const keysDown = useRef(new Map<number, number>())
   const [noteRouter] = useState(
     () =>
       new NoteRouter({
         noteOn: (noteId, frequency, gain, share) => {
+          const played = Math.round(69 + 12 * Math.log2(frequency / 440))
+          if (grainKey.current?.(played)) {
+            grainKeysDown.current.add(noteId)
+            return
+          }
+          answerHeard.current?.(played, true)
+          keysDown.current.set(noteId, played)
           // On a remote the key goes down on the main station, at that instrument's own level unless it came with one.
           if (remotePresses.noteOn(noteId, gain)) return
           const engine = engineRef.current
           engine?.noteOn(noteId, frequency, gain ?? engine.keyGain * share)
         },
         noteOff: (noteId) => {
+          // A key that set the pitch of the grains played nothing: there is nothing to let go.
+          if (grainKeysDown.current.delete(noteId)) return
+          const played = keysDown.current.get(noteId)
+          if (played !== undefined) {
+            keysDown.current.delete(noteId)
+            answerHeard.current?.(played, false)
+          }
           // A key that went down on the main station comes up there.
           if (!remotePresses.noteOff(noteId)) engineRef.current?.noteOff(noteId)
         },
@@ -1976,6 +2002,81 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     keep,
   })
   singEarlier.current = sing.earlierSec
+  // Freeze: a hold keeps the sound of this moment sounding, on a voice of the engine's own.
+  const freeze = useFreeze({ engineRef, started, storage: browserStorage(), keep })
+  // Grains: a sound opened as a wave and played from a spot of it, on a voice of the engine's own.
+  const grains = useGrains({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    load: async (soundId) => {
+      const url = sampleUrl(soundId)
+      return url ? ((await ensureSampleLoaded(soundId, url)) ?? null) : null
+    },
+    asInstrument: async (sound, params) => {
+      // The Grain instrument plays the sound in hand: the open sound becomes it.
+      setBrushSample(library.get(sound.soundId) ?? { id: sound.soundId, name: sound.name, url: sampleUrl(sound.soundId) ?? '' })
+      engineRef.current?.setInstrumentSample(sound.soundId)
+      await changeInstrument('grain-synth', undefined, params)
+    },
+    keep,
+  })
+  grainKey.current = grains.key
+  // What Open would open: the selected stroke's sound, with the spot where the stroke begins in it, else the sound in hand.
+  const grainsOpenable = useMemo(() => {
+    if (selected) {
+      const whole = selected.sourceDurationSec
+      const into = whole && whole > 0 ? Math.min(1, Math.max(0, selected.offsetSec / whole)) : 0
+      return { soundId: selected.sampleId, name: selected.name, at: selected.reversed ? 1 - into : into }
+    }
+    return brushSample ? { soundId: brushSample.id, name: brushSample.name, at: undefined } : null
+  }, [selected, brushSample])
+  // What the ways of recording mark on the field: the room for an answer, notes to play.
+  const [recordMarks] = useState(createMarksStore)
+  const [promptMarks] = useState(createMarksStore)
+  const fieldMarks = useMemo(() => [recordMarks, promptMarks], [recordMarks, promptMarks])
+  // Answer the piece: a call sounds, then as long again is left for an answer.
+  const answerChord = chords.tools.playing && chords.tools.step >= 0 ? chords.tools.step : chords.tools.hold
+  const answer = useAnswer({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    scale: () => scale,
+    chord: () => (answerChord === null ? null : (chordSetup.degrees[answerChord] ?? null)),
+    stroke: () =>
+      selected ? { sampleId: selected.sampleId, name: selected.name, offsetSec: selected.offsetSec, durationSec: selected.durationSec } : null,
+    load: async (soundId) => {
+      const url = sampleUrl(soundId)
+      return url ? ((await ensureSampleLoaded(soundId, url)) ?? null) : null
+    },
+    marks: recordMarks,
+    keep,
+  })
+  answerHeard.current = answer.heard
+  // The Record panel shows one way of recording at a time; which one is remembered in the browser.
+  const [recordModeId, setRecordModeId] = useState<RecordModeId>(() => readRecordMode(browserStorage()))
+  const showRecordMode = useCallback((mode: RecordModeId) => {
+    setRecordModeId(mode)
+    storeRecordMode(browserStorage(), mode)
+  }, [])
+  // Play this: a chord, a pattern or a phrase to play, shown while its cell is the one picked.
+  const prompt = usePrompt({
+    engineRef,
+    storage: browserStorage(),
+    scale,
+    chord: () => (answerChord === null ? null : (chordSetup.degrees[answerChord] ?? null)),
+    shown: recordModeId === 'play',
+    marks: promptMarks,
+  })
+  // The ways that are at work now, shown or not.
+  const recordRunning = useMemo(() => {
+    const running: RecordModeId[] = []
+    if (sing.on) running.push('sing')
+    if (freeze.held) running.push('freeze')
+    if (grains.sounding) running.push('grains')
+    if (answer.on) running.push('answer')
+    return running
+  }, [sing.on, freeze.held, grains.sounding, answer.on])
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
   // A ghost on the field was pressed: that section is the one to keep.
@@ -4183,6 +4284,54 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return sing.heard()
       },
     },
+    record: { mode: recordModeId, running: recordRunning },
+    freeze: {
+      held: freeze.held,
+      latch: freeze.latch,
+      note: freeze.note,
+      // Read as it is asked for: the capture counts on without the page being rendered again.
+      get heldSec() {
+        return freeze.heldSec()
+      },
+    },
+    prompt: {
+      shown: recordModeId === 'play',
+      kind: prompt.kind,
+      name: prompt.prompt.name,
+      words: prompt.prompt.words,
+      notes: prompt.prompt.notes.map((one) => ({ note: one.note, atSec: one.atBeat * BEAT_SEC, durationSec: one.beats * BEAT_SEC })),
+      lengthSec: prompt.prompt.beats * BEAT_SEC,
+      degree: prompt.degree,
+      atSec: prompt.atSec,
+    },
+    answer: {
+      on: answer.on,
+      phase: answer.phase,
+      round: answer.round,
+      from: answer.from,
+      beats: answer.beats,
+      lengthSec: answer.lengthSec,
+      lead: answer.lead,
+      note: answer.note,
+    },
+    grains: {
+      sound: grains.sound ? { soundId: grains.sound.soundId, name: grains.sound.name, durationSec: grains.sound.durationSec } : null,
+      openable: grainsOpenable ? { soundId: grainsOpenable.soundId, name: grainsOpenable.name } : null,
+      sounding: grains.sounding,
+      hold: grains.hold,
+      size: grains.size,
+      spray: grains.spray,
+      density: grains.density,
+      pitch: grains.pitch,
+      note: grains.note,
+      // Read as they are asked for: the spot moves and the capture counts on without the page being rendered again.
+      get spot() {
+        return grains.now().spot
+      },
+      get heldSec() {
+        return grains.now().heldSec
+      },
+    },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -4403,6 +4552,68 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       }
     },
     keepSung: sing.keepSung,
+    setRecordMode: (mode) => {
+      showChain('input')
+      showRecordMode(mode)
+    },
+    setFreeze: async (change) => {
+      if (change.latch !== undefined) freeze.setLatch(change.latch)
+      if (change.hold !== undefined) {
+        if (change.hold) {
+          showChain('input')
+          showRecordMode('freeze')
+        }
+        await freeze.hold(change.hold)
+      }
+    },
+    keepFrozen: freeze.keepFrozen,
+    openGrains: async (what) => {
+      const soundId = what.soundId ?? grainsOpenable?.soundId
+      if (soundId === undefined) return false
+      showChain('input')
+      showRecordMode('grains')
+      const name =
+        library.get(soundId)?.name ?? sounds.find((sound) => sound.sampleId === soundId)?.name ?? `Sound ${soundId}`
+      const at = what.at ?? (what.soundId === undefined || what.soundId === grainsOpenable?.soundId ? grainsOpenable?.at : undefined)
+      return grains.open(soundId, name, at)
+    },
+    playGrains: async (change) => {
+      if (change.hold !== undefined) grains.setHold(change.hold)
+      for (const name of ['size', 'spray', 'density'] as const) {
+        const value = change[name]
+        if (value !== undefined) grains.set(name, value)
+      }
+      if (change.pitch !== undefined) grains.key(change.pitch)
+      if (change.on === false) grains.stop()
+      else if (change.on === true || (change.at !== undefined && grains.sounding)) {
+        showChain('input')
+        showRecordMode('grains')
+        grains.press(change.at ?? grains.now().spot ?? 0.5)
+      }
+    },
+    keepGrains: grains.keepGrains,
+    setAnswer: async (change) => {
+      const { on, ...rest } = change
+      const set = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
+      if (Object.keys(set).length > 0) answer.set(set)
+      if (on !== undefined) {
+        if (on) {
+          showChain('input')
+          showRecordMode('answer')
+        }
+        answer.setOn(on)
+      }
+    },
+    keepAnswer: answer.keepAnswer,
+    setPrompt: (change) => {
+      showChain('input')
+      showRecordMode('play')
+      if (change.shape !== undefined) return prompt.pick(change.shape, change.kind)
+      if (change.kind !== undefined) prompt.setKind(change.kind)
+      if (change.another) prompt.another()
+      return true
+    },
+    grainsAsInstrument: grains.makeInstrument,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
       if (take) deleteTake(take)
@@ -5313,6 +5524,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onPaintEnd={endPaint}
           recording={recording.strokes}
           played={keep.ghosts}
+          marks={fieldMarks}
           onKeepPlayed={keepGhost}
           proposals={proposed}
           onProposalKeep={(id) => keepProposals([id])}
@@ -5673,6 +5885,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onScaleChange: (next) => arrangement.setKey(next),
             latched,
             computerKeys,
+            shown: recordModeId === 'play' ? prompt.keys : undefined,
           }}
           chords={chords.tools}
           surface={surface}
@@ -5708,6 +5921,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             },
           }}
           record={{
+            mode: recordModeId,
+            onModeChange: showRecordMode,
+            running: recordRunning,
+            sing: {
             on: sing.on,
             busy: sing.busy,
             mode: sing.mode,
@@ -5724,6 +5941,73 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onVoiceChange: sing.setVoice,
             onKeep: () => void sing.keepSung(),
             onNoteDismiss: sing.clearNote,
+            },
+            freeze: {
+              held: freeze.held,
+              latch: freeze.latch,
+              note: freeze.note,
+              keeping: keep.state === 'keeping',
+              inputOn: input.capture.enabled,
+              view: freeze.view,
+              onPress: freeze.press,
+              onLatchChange: freeze.setLatch,
+              onKeep: () => void freeze.keepFrozen(),
+              onNoteDismiss: freeze.clearNote,
+            },
+            play: {
+              prompt: prompt.prompt,
+              keyName: chordKeyName(scale),
+              chordName: answerChord === null ? null : (chordNames(chordSetup, scale).find((_, slot) => chordSetup.degrees[slot] === prompt.degree)?.label ?? null),
+              keeping: keep.state === 'keeping',
+              onKindChange: prompt.setKind,
+              onAnother: prompt.another,
+              onKeep: () => void keepNow(),
+            },
+            answer: {
+              on: answer.on,
+              phase: answer.phase,
+              round: answer.round,
+              from: answer.from,
+              beats: answer.beats,
+              lead: answer.lead,
+              note: answer.note,
+              keeping: keep.state === 'keeping',
+              keyName: chordKeyName(scale),
+              chordName: answerChord === null ? null : (chordNames(chordSetup, scale)[answerChord]?.label ?? null),
+              strokeName: selected?.name ?? null,
+              view: answer.view,
+              onChange: answer.setOn,
+              onFromChange: (from) => answer.set({ from }),
+              onBeatsChange: (beats) => answer.set({ beats }),
+              onLeadChange: (lead) => answer.set({ lead }),
+              onKeep: () => void answer.keepAnswer(),
+              onNoteDismiss: answer.clearNote,
+            },
+            grains: {
+              sound: grains.sound,
+              openable: grainsOpenable?.name ?? null,
+              busy: grains.busy,
+              sounding: grains.sounding,
+              pitch: grains.pitch,
+              size: grains.size,
+              spray: grains.spray,
+              density: grains.density,
+              hold: grains.hold,
+              note: grains.note,
+              keeping: keep.state === 'keeping',
+              view: grains.view,
+              onOpen: () => {
+                if (grainsOpenable) void grains.open(grainsOpenable.soundId, grainsOpenable.name, grainsOpenable.at)
+              },
+              onPress: grains.press,
+              onMove: grains.move,
+              onRelease: grains.release,
+              onHoldChange: grains.setHold,
+              onSet: grains.set,
+              onKeep: () => void grains.keepGrains(),
+              onInstrument: () => void grains.makeInstrument(),
+              onNoteDismiss: grains.clearNote,
+            },
           }}
         >
           <PaneSplitter

@@ -12,37 +12,31 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 
 import { SingListener } from '@/audio/sing-listener'
-import RecordPanel, { SING_DRAWN_SEC, singPaths, type RecordTools } from '@/pages/live/record-panel'
+import {
+  RECORD_CELLS_PER_ROW,
+  RECORD_MODES,
+  RECORD_MODE_KEY,
+  readRecordMode,
+  storeRecordMode,
+} from '@/pages/live/record-modes'
+import RecordPanel, { RECORD_PANEL_PX, RECORD_PANEL_TIGHT_PX, RECORD_TIGHT_QUERY, type RecordTools } from '@/pages/live/record-panel'
+import { SING_DRAWN_SEC, singPaths, type SingTools } from '@/pages/live/record-sing'
 import { undescribedControls } from './info-coverage'
+import { recordTools, singTools } from './record-tools'
 
 afterEach(cleanup)
 
 const RATE = 44100
 
-function tools(change: Partial<RecordTools> = {}): RecordTools {
-  return {
-    on: false,
-    busy: false,
-    mode: 'voice',
-    snap: true,
-    voice: false,
-    note: null,
-    keeping: false,
-    keyName: 'D minor',
-    gridSec: 0.125,
-    view: { read: () => null },
-    onChange: vi.fn(),
-    onModeChange: vi.fn(),
-    onSnapChange: vi.fn(),
-    onVoiceChange: vi.fn(),
-    onKeep: vi.fn(),
-    onNoteDismiss: vi.fn(),
-    ...change,
-  }
+const tools = singTools
+
+/** The panel with Sing shown, and Sing's tools as given. */
+function recordWith(sing: SingTools, change: Partial<RecordTools> = {}): RecordTools {
+  return recordTools('sing', { sing, ...change })
 }
 
-const panel = (record: RecordTools, enabled = true) =>
-  render(<RecordPanel enabled={enabled} instrument="Glass Pad" {...record} />)
+const panel = (sing: SingTools, enabled = true, narrow = false) =>
+  render(<RecordPanel enabled={enabled} instrument="Glass Pad" narrow={narrow} record={recordWith(sing)} />)
 
 const text = (testId: string) => resolveInfo(screen.getByTestId(testId))?.text ?? ''
 
@@ -111,6 +105,58 @@ describe('the Record panel', () => {
   })
 })
 
+describe('the mode cells', () => {
+  it('has a cell for every way of recording, the one shown lit, and a press picks another', () => {
+    const record = recordWith(tools())
+    const { container } = render(<RecordPanel enabled instrument="Glass Pad" record={record} />)
+    for (const mode of RECORD_MODES) {
+      const cell = screen.getByTestId(`record-mode-${mode.id}`)
+      expect(cell.textContent).toBe(mode.label)
+      expect(cell.getAttribute('aria-pressed')).toBe(String(mode.id === 'sing'))
+      expect(text(`record-mode-${mode.id}`)).toContain(mode.info)
+      fireEvent.click(cell)
+      expect(record.onModeChange).toHaveBeenLastCalledWith(mode.id)
+    }
+    expect(screen.getByTestId('record-body').getAttribute('data-mode')).toBe('sing')
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('marks a way that is at work, and says so', () => {
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordWith(tools({ on: true }), { running: ['sing'] })} />)
+    expect(screen.getByTestId('record-mode-sing').hasAttribute('data-running')).toBe(true)
+    expect(text('record-mode-sing')).toContain('at work now')
+  })
+
+  it('is one picker on a narrow screen', () => {
+    const record = recordWith(tools())
+    const { container } = render(<RecordPanel enabled instrument="Glass Pad" narrow record={record} />)
+    expect(screen.queryByTestId('record-modes')).toBeNull()
+    const picker = screen.getByTestId('record-mode-picker') as HTMLSelectElement
+    expect([...picker.options].map((option) => option.value)).toEqual(RECORD_MODES.map((mode) => mode.id))
+    fireEvent.change(picker, { target: { value: RECORD_MODES.at(-1)!.id } })
+    expect(record.onModeChange).toHaveBeenCalledWith(RECORD_MODES.at(-1)!.id)
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('lays the cells five to a row on the 20px grid, in a panel a whole number of cells wide', () => {
+    expect(RECORD_PANEL_PX % 20).toBe(0)
+    expect((RECORD_PANEL_PX / RECORD_CELLS_PER_ROW) % 20).toBe(0)
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordWith(tools())} />)
+    expect(screen.getByTestId('record-mode-sing').style.flex).toBe(`0 0 ${100 / RECORD_CELLS_PER_ROW}%`)
+  })
+
+  it('remembers the way that was shown, and falls back to the first for one it does not know', () => {
+    const kept = new Map<string, string>()
+    const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+    expect(readRecordMode(storage)).toBe('sing')
+    storeRecordMode(storage, RECORD_MODES.at(-1)!.id)
+    expect(readRecordMode(storage)).toBe(RECORD_MODES.at(-1)!.id)
+    kept.set(RECORD_MODE_KEY, 'no such way')
+    expect(readRecordMode(storage)).toBe('sing')
+    expect(readRecordMode(null)).toBe('sing')
+  })
+})
+
 describe('singPaths', () => {
   const listener = () =>
     new SingListener({ sampleRate: RATE, snap: Math.round, onNoteOn: () => {}, onNoteOff: () => {} })
@@ -155,5 +201,43 @@ describe('singPaths', () => {
     const { hits, line } = singPaths(heard, now, RATE)
     expect(hits).toBe('M50.00 73.3V93.3M75.00 6.7V26.7')
     expect(line).toBe('')
+  })
+})
+
+describe('the Record panel on a tight page', () => {
+  const real = window.matchMedia
+  afterEach(() => {
+    window.matchMedia = real
+  })
+  const page = (tight: boolean) => {
+    window.matchMedia = ((query: string) => ({
+      matches: tight && query === RECORD_TIGHT_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    return render(<RecordPanel enabled instrument="Glass Pad" record={recordTools()} />)
+  }
+
+  it('gives way where the chain would not fit: narrower, with the mode cells as one picker', () => {
+    page(true)
+    expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_TIGHT_PX}px`)
+    expect(screen.queryByTestId('record-modes')).toBeNull()
+    expect(screen.getByTestId('record-mode-picker')).toBeTruthy()
+  })
+
+  it('is at its full width with its cells on a wider page', () => {
+    page(false)
+    expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_PX}px`)
+    expect(screen.getByTestId('record-modes')).toBeTruthy()
+  })
+
+  it('shows a note over the whole of the controls under the cells, not in the display alone', () => {
+    window.matchMedia = real
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordTools('sing', { sing: singTools({ note: 'No microphone was found.' }) })} />)
+    const note = screen.getByTestId('sing-note')
+    expect(screen.getByTestId('sing-note-text').textContent).toBe('No microphone was found.')
+    expect(screen.getByTestId('sing-display').contains(note)).toBe(false)
+    expect(note.parentElement?.className).toContain('relative')
+    expect(note.parentElement?.contains(screen.getByTestId('sing-on'))).toBe(true)
   })
 })
