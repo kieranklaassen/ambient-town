@@ -374,10 +374,17 @@ export const LIVE_INPUT_CONSTRAINTS: MediaStreamConstraints = {
  * The same capture from one named device, asking for a stereo pair: an audio
  * interface then hands over its first two inputs as left and right. A device
  * with one channel still opens; `InputFormat` plays it from both sides.
+ *
+ * `echoCancellation` is for a device whose speaker stands beside its
+ * microphone (a phone, a tablet): what the app plays would come straight
+ * back in, and Sing would hear the instrument it plays and sing it on. The
+ * browser's echo cancelling takes most of that out; the rest of its voice
+ * processing stays off.
  */
-export function liveInputConstraints(deviceId: string | null = null): MediaStreamConstraints {
+export function liveInputConstraints(deviceId: string | null = null, echoCancellation = false): MediaStreamConstraints {
   const audio: CaptureConstraints = {
     ...RAW_CAPTURE,
+    ...(echoCancellation ? { echoCancellation: true } : {}),
     channelCount: { ideal: 2 },
     ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
   }

@@ -28,6 +28,8 @@ import {
   type InputSettings,
   type LinkInputStanding,
   type TakeLatency,
+  MICROPHONE_NONE,
+  speakerBesideMicrophone,
 } from './live-input-settings'
 
 /** The capture side of the live input; its level, pan and monitor are controls of the mix. */
@@ -439,7 +441,7 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
       }
       leaveLink()
       if (!navigator.mediaDevices?.getUserMedia) {
-        refusalRef.current = 'No audio input in this browser.'
+        refusalRef.current = MICROPHONE_NONE
         setCapture({ ...IDLE_CAPTURE, error: refusalRef.current })
         return false
       }
@@ -449,12 +451,12 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
       try {
         let stream: MediaStream
         try {
-          stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(deviceId))
+          stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(deviceId, speakerBesideMicrophone()))
         } catch (error) {
           if (deviceId === null || !deviceMissing(error)) throw error
           // Unless another was picked meanwhile: that one is remembered now.
           if (settingsRef.current.deviceId === deviceId) change({ deviceId: null })
-          stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(null))
+          stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(null, speakerBesideMicrophone()))
         }
         const current = engineRef.current
         // The engine went, or a Link channel was chosen or the input switched off while the browser was asking.

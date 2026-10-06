@@ -37,6 +37,59 @@ Under it the panel says what the voice plays.
 Wear headphones. With speakers, the instrument is heard by the microphone
 and sung back in.
 
+## On a phone
+
+Sing is where it is everywhere, and a phone gets there by presses: the app
+opens in focus mode, so **Leave**, the bottom bar's **Mix** row, **Chain** on
+the Mic strip, then a swipe along the chain past Input to **Record**. On its
+side a phone shows Record without the swipe. A press anywhere in a Record
+panel that the edge of the bar cuts brings the whole panel into the bar.
+
+What is different under a finger (`(pointer: coarse)`):
+
+- **Sing** and **Keep** share the first row, which is two cells tall (40 px),
+  with what Sing is doing between them. Voice, Hits, Snap and + Voice share
+  the row under it, a cell tall, each a quarter of the panel wide.
+- The microphone is asked for with **echo cancelling**, and with the rest of
+  the browser's voice processing off. A phone's speaker stands beside its
+  microphone: without it the instrument that a sung note plays is heard by
+  the microphone, read as that same note, and held for as long as it rings.
+  This is for every use of the live input on a touch screen, not Sing alone.
+  It is the default and there is no switch for it: with headphones on a
+  phone the echo cancelling is not needed, and still on.
+- A microphone that is refused says what to do there: load the page again
+  and allow it when asked, or allow the browser the microphone in the
+  device's settings. A browser that has no microphone to ask for (a page not
+  on https, a page shown inside another app) says to open the page in the
+  phone's own browser.
+
+What was there already and is relied on: the sound starts on the first press
+anywhere (`use-audio-start.ts`: every press asks a context that is not
+running to run, and so does coming back to the page, which is what a phone
+needs after a call, a screen lock or another app has interrupted it); the
+microphone is asked for from the press on Sing; Sing's capture is told which
+frames it missed and drops what it had half heard.
+
+How long a pitch has to stay put before it is a note is counted in seconds
+(`SING_SETTLE_SEC`), so it is the same whether the device runs at 44.1 kHz,
+48 kHz, or the 16 kHz of a headset over the air.
+
+Assumed, from what is written about Safari on iOS and not from a phone:
+that it gives a page an `AudioWorklet` and `getUserMedia` (iOS 14.5 on, over
+https), honours `echoCancellation`, ignores the `latency` constraint it does
+not know, and reports an interrupted context through `statechange`.
+
+Nobody has tried any of this on a phone. `sing-phone-check.mjs` with the
+project's files walks the whole way in headless Chromium at 390 × 844 and
+844 × 390 with touch, a phone's user agent and a stand-in microphone: the
+taps and the swipe, the notes heard, the instrument sounding, Keep making
+its takes, the boxes of the panel, the refusal read whole. That is Chromium
+at the size of a phone, not Safari. It cannot show: what the phone's speaker
+does once the microphone is open (quiet, or the earpiece); how much of the
+instrument the echo cancelling leaves, and what it does to a sung pitch;
+how late the notes come; whether the microphone comes back after a call or
+a lock without Sing being pressed again; a headset over the air.
+
 ## Voice
 
 The pitch is read about 86 times a second (`app/frontend/audio/pitch.ts`,

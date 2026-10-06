@@ -64,6 +64,42 @@ function listen(samples: Float32Array, options: { mode?: 'voice' | 'hits'; snap?
   return { listener, on, off, hits, start }
 }
 
+describe('SingListener, at the rate the device runs at', () => {
+  // A phone's context runs at 44.1 or 48 kHz as the device has it, a headset over the air far lower, an interface higher.
+  it.each([16000, 22050, 32000, 44100, 48000, 96000])('at %i Hz a note begins and ends where it was sung, as long after', (rate) => {
+    const samples = new Float32Array(Math.round(1.6 * rate))
+    for (let index = Math.round(0.5 * rate); index < 1.1 * rate; index += 1) {
+      const phase = (2 * Math.PI * hz(57) * index) / rate
+      samples[index] = 0.25 * (Math.sin(phase) + 0.6 * Math.sin(2 * phase) + 0.3 * Math.sin(3 * phase))
+    }
+    const on: SungNote[] = []
+    const off: SungNote[] = []
+    let known = 0
+    const listener = new SingListener({
+      sampleRate: rate,
+      snap: (midi) => sungNote(midi, null),
+      onNoteOn: (note) => {
+        on.push({ ...note })
+        known = heardTo
+      },
+      onNoteOff: (note) => off.push({ ...note }),
+    })
+    let heardTo = 0
+    // The chunk a capture hands over is the same count of frames whatever the rate.
+    for (let from = 0; from < samples.length; from += 128) {
+      heardTo = from + 128
+      listener.heard({ startFrame: from, channels: [samples.subarray(from, from + 128)] })
+    }
+    expect(on.map((note) => note.pitch)).toEqual([57])
+    expect(Math.abs(on[0]!.fromFrame / rate - 0.5)).toBeLessThan(0.04)
+    expect(Math.abs(off[0]!.toFrame! / rate - 1.1)).toBeLessThan(0.05)
+    // How long after it began the note was known: the settling, the same at every rate to within two steps of the pitch.
+    const knownAfter = known / rate - 0.5
+    expect(knownAfter).toBeGreaterThan(0.05)
+    expect(knownAfter).toBeLessThan(0.13)
+  })
+})
+
 describe('SingListener, Voice', () => {
   const line = [
     { midi: 60, fromSec: 0.5, toSec: 1.1 },

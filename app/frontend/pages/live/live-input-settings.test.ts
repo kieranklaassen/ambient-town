@@ -8,9 +8,12 @@ import {
   INPUT_SETTINGS_KEY,
   LINK_INPUT_REFUSALS,
   linkInputNotice,
+  MICROPHONE_NONE,
   microphonePlace,
   microphoneRefusal,
   recordRefusal,
+  singRefusal,
+  speakerBesideMicrophone,
   outputPath,
   readInputSettings,
   storeInputSettings,
@@ -281,6 +284,26 @@ describe('microphonePlace', () => {
     expect(microphonePlace({ ambientLiveDesktop: {}, self: {}, top: {} })).toBe('desktop')
     // Not a page at all (a test, a worker): nobody is round it.
     expect(microphonePlace({})).toBe('browser')
+  })
+
+  it('knows a browser on a phone or a tablet by the finger that works it', () => {
+    const finger = { matchMedia: (query: string) => ({ matches: query === '(pointer: coarse)' }) }
+    const pointer = { matchMedia: () => ({ matches: false }) }
+    expect(microphonePlace(finger)).toBe('touch')
+    expect(microphonePlace(pointer)).toBe('browser')
+    expect(microphonePlace({ ...finger, ambientLiveDesktop: {} })).toBe('desktop')
+    expect(speakerBesideMicrophone(finger)).toBe(true)
+    expect(speakerBesideMicrophone(pointer)).toBe(false)
+    expect(speakerBesideMicrophone({})).toBe(false)
+  })
+
+  it('says what to do on a phone, where there is no cell beside the address', () => {
+    expect(singRefusal('The microphone is not allowed on this page.', 'touch')).toBe(
+      "Sing listens to the live input. The microphone is not allowed on this page. Load the page again and allow it when asked, or allow this browser the microphone in the device's settings, then switch Sing on again.",
+    )
+    expect(singRefusal(MICROPHONE_NONE, 'touch')).toBe(
+      "Sing listens to the live input. No audio input in this browser. Open the page in the phone's own browser, at an address that begins with https.",
+    )
   })
 
   it('takes a page that may not look outward for one inside another', () => {

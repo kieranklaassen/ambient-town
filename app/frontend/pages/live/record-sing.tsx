@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
@@ -167,6 +167,15 @@ function Heard({ view, on }: { view: SingView; on: boolean }) {
   )
 }
 
+const FINGER_QUERY = '(pointer: coarse)'
+function watchFinger(changed: () => void): () => void {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
+  const query = window.matchMedia(FINGER_QUERY)
+  query.addEventListener?.('change', changed)
+  return () => query.removeEventListener?.('change', changed)
+}
+const isFinger = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(FINGER_QUERY).matches : false)
+
 /**
  * Sing, in the Record panel: a row for the switch and what it listens for
  * now, a row for what it is set to, what it hears drawn under them, and a
@@ -192,13 +201,38 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
     onNoteDismiss,
   } = sing
   const hits = mode === 'hits'
+  // Under a finger the switch and Keep, the two cells pressed while singing, share a row two cells tall; what Sing is set to stays a row of the module under it.
+  const finger = useSyncExternalStore(watchFinger, isFinger, () => false)
   const plays = hits
     ? `Slices of your voice, ${snap ? `on the grid (${secondsShort(gridSec)})` : 'where they fell'}`
     : `${instrument}, ${snap ? `in ${keyName}` : 'any key'}`
 
+  const keepCell = (
+    <button
+      type="button"
+      disabled={!enabled || keeping}
+      title={hits ? 'Keep the hits as slices of your voice' : 'Keep the sung notes as the instrument played them'}
+      onClick={onKeep}
+      className={finger ? 'al-cell w-[60px] border-l border-r-0' : 'al-cell min-w-[40px] flex-1 border-r-0'}
+      data-testid="sing-keep"
+      {...infoProps(
+        'Keep what was sung',
+        infoText(
+          hits
+            ? 'Lays what was just sung on the field: each phrase of the last pass of the loop as a take of slices, one for each hit, where it was made. One undo step.'
+            : 'Lays what was just sung on the field: each phrase of the last pass of the loop as a take of what the instrument played, where it was sung. One undo step.',
+          'Keep in the top bar keeps everything played instead, the voice as it came in.',
+          keyLine('transport.keep'),
+        ),
+      )}
+    >
+      {keeping ? 'Keeping' : 'Keep'}
+    </button>
+  )
+
   return (
     <>
-        <div className={BAR}>
+        <div className={finger ? `${BAR} h-10!` : BAR}>
           <button
             type="button"
             aria-pressed={on}
@@ -213,7 +247,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                 ? 'Waits for the audio engine: until it runs there is no input to listen to.'
                 : on
                   ? 'On: the live input is listened to, and what is sung into it is drawn below. A press stops the listening and lets go of a note that sounds; the input stays on.'
-                  : 'Listens to the live input for what you sing into it. It opens the input if it is off, as Record does, and the first time the browser asks for the microphone. With speakers the instrument is heard by the microphone too: headphones keep it out.',
+                  : 'Listens to the live input for what you sing into it. It opens the input if it is off, as Record does, and the first time the browser asks for the microphone. With speakers the instrument is heard by the microphone too: headphones keep it out. On a phone or a tablet the microphone is asked for with echo cancelling, which takes most of the speaker out of it.',
             )}
           >
             Sing
@@ -232,6 +266,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
           >
             {busy ? 'Opening the input' : on ? (hits ? 'Boom, ka, tss' : 'Hum, sing or whistle') : 'Off'}
           </span>
+          {finger && keepCell}
         </div>
         <div className={BAR}>
           <button
@@ -239,7 +274,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             aria-pressed={!hits}
             title="Voice: what you sing becomes notes on the instrument"
             onClick={() => onModeChange('voice')}
-            className={`al-cell w-[50px] shrink ${hits ? '' : 'al-cell--on'}`}
+            className={`al-cell ${finger ? 'min-w-0 flex-1' : 'w-[50px] shrink'} ${hits ? '' : 'al-cell--on'}`}
             data-testid="sing-voice"
             {...infoProps(
               'Voice',
@@ -253,7 +288,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             aria-pressed={hits}
             title="Hits: mouth sounds become percussion cut from your own voice"
             onClick={() => onModeChange('hits')}
-            className={`al-cell w-[50px] shrink ${hits ? 'al-cell--on' : ''}`}
+            className={`al-cell ${finger ? 'min-w-0 flex-1' : 'w-[50px] shrink'} ${hits ? 'al-cell--on' : ''}`}
             data-testid="sing-hits-mode"
             {...infoProps(
               'Hits',
@@ -268,7 +303,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             aria-pressed={snap}
             title={hits ? 'Snap: move each hit onto the grid' : 'Snap: take each note to the piece\'s key'}
             onClick={() => onSnapChange(!snap)}
-            className={`al-cell w-[50px] shrink ${snap ? 'al-cell--on' : ''}`}
+            className={`al-cell ${finger ? 'min-w-0 flex-1' : 'w-[50px] shrink'} ${snap ? 'al-cell--on' : ''}`}
             data-testid="sing-snap"
             {...infoProps(
               'Snap',
@@ -289,7 +324,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             disabled={hits}
             title="Keep the voice itself too, as a take beside the notes"
             onClick={() => onVoiceChange(!voice)}
-            className={`al-cell w-[60px] shrink ${!hits && voice ? 'al-cell--on' : ''}`}
+            className={`al-cell ${finger ? 'min-w-0 flex-1' : 'w-[60px] shrink'} ${!hits && voice ? 'al-cell--on' : ''}`}
             data-testid="sing-keep-voice"
             {...infoProps(
               '+ Voice',
@@ -302,27 +337,8 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
           >
             + Voice
           </button>
-          <span className={GAP} />
-          <button
-            type="button"
-            disabled={!enabled || keeping}
-            title={hits ? 'Keep the hits as slices of your voice' : 'Keep the sung notes as the instrument played them'}
-            onClick={onKeep}
-            className="al-cell min-w-[40px] flex-1 border-r-0"
-            data-testid="sing-keep"
-            {...infoProps(
-              'Keep what was sung',
-              infoText(
-                hits
-                  ? 'Lays what was just sung on the field: each phrase of the last pass of the loop as a take of slices, one for each hit, where it was made. One undo step.'
-                  : 'Lays what was just sung on the field: each phrase of the last pass of the loop as a take of what the instrument played, where it was sung. One undo step.',
-                'Keep in the top bar keeps everything played instead, the voice as it came in.',
-                keyLine('transport.keep'),
-              ),
-            )}
-          >
-            {keeping ? 'Keeping' : 'Keep'}
-          </button>
+          {!finger && <span className={GAP} />}
+          {!finger && keepCell}
         </div>
         <div
           className="relative min-h-0 flex-1 overflow-hidden bg-al-sunken"

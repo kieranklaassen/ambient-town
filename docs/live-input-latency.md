@@ -18,6 +18,11 @@ live-mix unified plan, unit U27 (requirements R15 partial, R16).
   the device's shortest capture buffer. Voice processing colours an
   instrument and adds its own buffering; without echo cancellation, monitor
   on headphones or expect feedback from speakers.
+  On a screen worked with a finger (`(pointer: coarse)`: a phone, a tablet)
+  the speaker stands beside the microphone and nobody can be assumed to wear
+  headphones, so there `echoCancellation` alone is asked for
+  (`liveInputConstraints(deviceId, true)`, `speakerBesideMicrophone`); see
+  "On a phone" in `docs/sing.md`.
 - Monitoring is the input strip's mute gate (`setLiveInputMonitor`), a 5 ms
   `setTargetAtTime` ramp, so toggling is click-free and the stream stays
   attached. Level and pan are the strip fader and panner.
