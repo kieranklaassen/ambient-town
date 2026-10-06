@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-283 things a person can do: 271 an agent can do too, through 167 tools, and 12 only a person can.
+291 things a person can do: 279 an agent can do too, through 170 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -761,6 +761,14 @@ message.
 | Latch a frozen moment so it sounds on with the hands free | Device strip, Mic chain, Record: Freeze, Latch | `freeze_moment` | latch. A press then holds until the next press. Kept in the browser, not in the piece. |
 | Keep the frozen moment as a take with its stroke | Device strip, Mic chain, Record: Freeze, Keep | `keep_frozen` | The last moment held, from where the hold began to where it died away, at most one pass of the loop. One undo step. |
 | See the held sound drawn, and read why nothing was held or kept | Device strip, Mic chain, Record: Freeze, the bars under the cells, and the note that takes their place | `freeze_moment` | Without arguments freeze_moment reports whether a moment is held, how many seconds are in hand and the note. |
+| Open a sample, a take or a stroke as a wave to play grains from | Device strip, Mic chain, Record: Grains, Open | `open_grains` | Open takes the selected stroke's sound, else the sound in hand; the tool also takes any soundId. A stroke opens with the spot where it begins in its sound. |
+| Press a spot of the wave and hear grains play from there, and drag it | Device strip, Mic chain, Record: Grains, the wave, by the pointer or the arrow keys, Space or Enter with the wave in focus | `play_grains` | on true plays until on false: the agent has no finger to keep down. at is the spot, 0 to 1 through the sound. |
+| Keep grains sounding after the press is let go | Device strip, Mic chain, Record: Grains, Hold | `play_grains` | hold. Kept in the browser, not in the piece. |
+| Set how long grains are, how far they scatter and how many overlap | Device strip, Mic chain, Record: Grains, Size, Spray, Dens | `play_grains` | size in milliseconds, spray 0 to 1, density 1 to 16. Heard at once. Kept in the browser, not in the piece. |
+| Set the pitch of the grains from the keys | Any key or MIDI note while grains sound; the readout in Record: Grains | `play_grains` | pitch, a note number: 60 is the sound at its own pitch. While grains sound a key is theirs and does not play the instrument. |
+| Keep what the grains played as a take with its stroke | Device strip, Mic chain, Record: Grains, Keep | `keep_grains` | From the first press to where it died away, at most one pass of the loop. One undo step. |
+| Make the open sound the instrument, as grains from the spot | Device strip, Mic chain, Record: Grains, Instrument | `keep_grains` | as "instrument": the Grain instrument under the keys on this spot, Size, Spray and Density, and the sound becomes the sound in hand. |
+| See the wave, the spot and the grains drawn, and read why nothing opened, played or was kept | Device strip, Mic chain, Record: Grains, the wave under the cells, and the note that takes its place | `play_grains` | Without arguments play_grains reports the open sound, the spot, the settings, how many seconds are in hand and the note. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1014,6 +1022,9 @@ message.
 | `set_record_mode` | Show a way of recording in the Record panel |  |
 | `freeze_moment` | Freeze a moment as an endless still sound |  |
 | `keep_frozen` | Keep the frozen moment as a take | needs audio |
+| `open_grains` | Open a sound as a wave for grains | needs audio |
+| `play_grains` | Play grains from a spot of the open sound |  |
+| `keep_grains` | Keep what the grains played | needs audio |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |

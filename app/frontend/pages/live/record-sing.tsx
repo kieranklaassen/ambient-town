@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import RecordNote from './record-mode-note'
 import { HIT_BANDS } from '@/audio/sing-hits'
 import type { SingListener, SingMode } from '@/audio/sing-listener'
 import { keyLine } from './info-keys'
@@ -238,7 +239,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             aria-pressed={!hits}
             title="Voice: what you sing becomes notes on the instrument"
             onClick={() => onModeChange('voice')}
-            className={`al-cell w-[50px] ${hits ? '' : 'al-cell--on'}`}
+            className={`al-cell w-[50px] shrink ${hits ? '' : 'al-cell--on'}`}
             data-testid="sing-voice"
             {...infoProps(
               'Voice',
@@ -252,7 +253,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             aria-pressed={hits}
             title="Hits: mouth sounds become percussion cut from your own voice"
             onClick={() => onModeChange('hits')}
-            className={`al-cell w-[50px] ${hits ? 'al-cell--on' : ''}`}
+            className={`al-cell w-[50px] shrink ${hits ? 'al-cell--on' : ''}`}
             data-testid="sing-hits-mode"
             {...infoProps(
               'Hits',
@@ -267,7 +268,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             aria-pressed={snap}
             title={hits ? 'Snap: move each hit onto the grid' : 'Snap: take each note to the piece\'s key'}
             onClick={() => onSnapChange(!snap)}
-            className={`al-cell w-[50px] ${snap ? 'al-cell--on' : ''}`}
+            className={`al-cell w-[50px] shrink ${snap ? 'al-cell--on' : ''}`}
             data-testid="sing-snap"
             {...infoProps(
               'Snap',
@@ -288,7 +289,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             disabled={hits}
             title="Keep the voice itself too, as a take beside the notes"
             onClick={() => onVoiceChange(!voice)}
-            className={`al-cell w-[60px] ${!hits && voice ? 'al-cell--on' : ''}`}
+            className={`al-cell w-[60px] shrink ${!hits && voice ? 'al-cell--on' : ''}`}
             data-testid="sing-keep-voice"
             {...infoProps(
               '+ Voice',
@@ -307,7 +308,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             disabled={!enabled || keeping}
             title={hits ? 'Keep the hits as slices of your voice' : 'Keep the sung notes as the instrument played them'}
             onClick={onKeep}
-            className="al-cell min-w-0 flex-1 border-r-0"
+            className="al-cell min-w-[40px] flex-1 border-r-0"
             data-testid="sing-keep"
             {...infoProps(
               'Keep what was sung',
@@ -334,20 +335,6 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
           )}
         >
           <Heard view={view} on={on} />
-          {note && (
-            <div className="absolute inset-0 flex flex-col bg-al-panel" aria-live="polite" data-testid="sing-note">
-              <p className="min-h-0 flex-1 overflow-y-auto px-1.5 py-0.5 text-[10px] leading-4 text-al-danger">{note}</p>
-              <button
-                type="button"
-                onClick={onNoteDismiss}
-                className="al-cell h-5 shrink-0 border-r-0 border-t border-al-border"
-                data-testid="sing-note-close"
-                {...infoProps('Close', 'Shuts this note. The next press on Sing or Keep tries again.')}
-              >
-                Close
-              </button>
-            </div>
-          )}
         </div>
         <p
           className="flex h-5 shrink-0 items-center gap-1.5 border-t border-al-border px-1.5 text-[10px] text-al-muted"
@@ -362,6 +349,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
           <span className="shrink-0 text-al-dim">Plays</span>
           <span className="min-w-0 truncate">{plays}</span>
         </p>
+      <RecordNote note={note} testId="sing-note" closes="Shuts this note. The next press on Sing or Keep tries again." onDismiss={onNoteDismiss} />
     </>
   )
 }

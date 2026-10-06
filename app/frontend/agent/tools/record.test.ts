@@ -76,3 +76,67 @@ describe('freeze_moment and keep_frozen', () => {
     expect(await refusal(createTestHost(), 'keep_frozen')).toBe(AUDIO_OFF)
   })
 })
+
+describe('open_grains, play_grains and keep_grains', () => {
+  const withSound = () => {
+    return createTestHost({ engine, library: [{ id: 501, name: 'Rain on tin', url: '/samples/501.wav' }] })
+  }
+
+  it('opens a sound by its id, with the spot where it is asked for', async () => {
+    const host = withSound()
+    const result = await call(host, 'open_grains', { soundId: 501, at: 0.25 })
+    expect(result.sound).toMatchObject({ soundId: 501, name: 'Rain on tin' })
+    expect(result.spot).toBe(0.25)
+    expect(host.state().record.mode).toBe('grains')
+  })
+
+  it('refuses a sound that is not there, and an open with nothing in hand', async () => {
+    const host = withSound()
+    expect(await refusal(host, 'open_grains', { soundId: 999999 })).toMatch(/999999/)
+    expect(await refusal(host, 'open_grains')).toMatch(/Nothing is in hand/)
+  })
+
+  it('plays from a spot until it is let go, and reports what is in hand', async () => {
+    const host = withSound()
+    await call(host, 'open_grains', { soundId: 501 })
+    const playing = await call(host, 'play_grains', { on: true, at: 0.6, size: 300, spray: 0.4, density: 12, pitch: 67 })
+    expect(playing).toMatchObject({ sounding: true, spot: 0.6, sizeMs: 300, spray: 0.4, density: 12, pitch: 67 })
+    expect(host.state().record.running).toEqual(['grains'])
+    const moved = await call(host, 'play_grains', { at: 0.2 })
+    expect(moved.spot).toBe(0.2)
+    const rested = await call(host, 'play_grains', { on: false })
+    expect(rested.sounding).toBe(false)
+    expect(rested.inHandSec).toBe(2)
+  })
+
+  it('refuses to play with no sound open, in the panel\'s words', async () => {
+    const host = withSound()
+    expect(await refusal(host, 'play_grains', { on: true })).toMatch(/No sound is open/)
+  })
+
+  it('only reports without arguments, and needs no audio for that', async () => {
+    const host = createTestHost()
+    const result = await call(host, 'play_grains')
+    expect(result).toMatchObject({ sound: null, sounding: false, hold: false, sizeMs: 180, spray: 0.15, density: 8, pitch: 60 })
+    expect(host.log.some((line) => line.startsWith('play grains'))).toBe(false)
+  })
+
+  it('keeps what was played as a take, and refuses when nothing was', async () => {
+    const host = withSound()
+    await call(host, 'open_grains', { soundId: 501 })
+    expect(await refusal(host, 'keep_grains')).toMatch(/Nothing was played/)
+    await call(host, 'play_grains', { on: true })
+    const result = await call(host, 'keep_grains')
+    expect(result.kept[0].name).toMatch(/^Grains \d+$/)
+    expect(result.sounding).toBe(false)
+    expect(result.inHandSec).toBe(0)
+  })
+
+  it('sets the open sound as the instrument', async () => {
+    const host = withSound()
+    expect(await refusal(host, 'keep_grains', { as: 'instrument' })).toMatch(/not set/)
+    await call(host, 'open_grains', { soundId: 501 })
+    const result = await call(host, 'keep_grains', { as: 'instrument' })
+    expect(result.instrument).toBe('grain-synth')
+  })
+})

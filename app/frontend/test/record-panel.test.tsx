@@ -19,7 +19,7 @@ import {
   readRecordMode,
   storeRecordMode,
 } from '@/pages/live/record-modes'
-import RecordPanel, { RECORD_PANEL_PX, type RecordTools } from '@/pages/live/record-panel'
+import RecordPanel, { RECORD_PANEL_PX, RECORD_PANEL_TIGHT_PX, RECORD_TIGHT_QUERY, type RecordTools } from '@/pages/live/record-panel'
 import { SING_DRAWN_SEC, singPaths, type SingTools } from '@/pages/live/record-sing'
 import { undescribedControls } from './info-coverage'
 import { recordTools, singTools } from './record-tools'
@@ -201,5 +201,43 @@ describe('singPaths', () => {
     const { hits, line } = singPaths(heard, now, RATE)
     expect(hits).toBe('M50.00 73.3V93.3M75.00 6.7V26.7')
     expect(line).toBe('')
+  })
+})
+
+describe('the Record panel on a tight page', () => {
+  const real = window.matchMedia
+  afterEach(() => {
+    window.matchMedia = real
+  })
+  const page = (tight: boolean) => {
+    window.matchMedia = ((query: string) => ({
+      matches: tight && query === RECORD_TIGHT_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    return render(<RecordPanel enabled instrument="Glass Pad" record={recordTools()} />)
+  }
+
+  it('gives way where the chain would not fit: narrower, with the mode cells as one picker', () => {
+    page(true)
+    expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_TIGHT_PX}px`)
+    expect(screen.queryByTestId('record-modes')).toBeNull()
+    expect(screen.getByTestId('record-mode-picker')).toBeTruthy()
+  })
+
+  it('is at its full width with its cells on a wider page', () => {
+    page(false)
+    expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_PX}px`)
+    expect(screen.getByTestId('record-modes')).toBeTruthy()
+  })
+
+  it('shows a note over the whole of the controls under the cells, not in the display alone', () => {
+    window.matchMedia = real
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordTools('sing', { sing: singTools({ note: 'No microphone was found.' }) })} />)
+    const note = screen.getByTestId('sing-note')
+    expect(screen.getByTestId('sing-note-text').textContent).toBe('No microphone was found.')
+    expect(screen.getByTestId('sing-display').contains(note)).toBe(false)
+    expect(note.parentElement?.className).toContain('relative')
+    expect(note.parentElement?.contains(screen.getByTestId('sing-on'))).toBe(true)
   })
 })

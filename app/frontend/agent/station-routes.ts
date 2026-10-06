@@ -287,6 +287,10 @@ const INPUT = {
   // A frozen moment is held by this station's own engine, of what it hears: a remote has none.
   freeze_moment: refuse('keep'),
   keep_frozen: refuse('keep'),
+  // Grains play on this station's own engine, from a sound it has decoded: a remote has none.
+  open_grains: refuse('keep'),
+  play_grains: refuse('keep'),
+  keep_grains: refuse('keep'),
   save_take: refuse('recording'),
   delete_take: refuse('recording'),
   measure_latency: refuse('live-input'),

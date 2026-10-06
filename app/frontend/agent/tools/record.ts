@@ -5,8 +5,8 @@
 import { RECORD_MODES, RECORD_MODE_IDS, recordMode, type RecordModeId } from '@/pages/live/record-modes'
 
 import type { AgentHost } from '../host'
-import { NO_ARGUMENTS, boolean, choice, fail, object, round, type AgentTool } from '../tool'
-import { needEngine } from './shared'
+import { NO_ARGUMENTS, boolean, choice, fail, integer, number, object, round, type AgentTool } from '../tool'
+import { findSound, needEngine } from './shared'
 import { describeStroke } from './strokes'
 
 /** The panel as it stands: the way that is shown, the ways at work, and every way with what it is. */
@@ -28,6 +28,25 @@ function describeFreeze(host: AgentHost) {
     // What keep_frozen would keep now.
     inHandSec: round(freeze.heldSec, 2),
     ...(freeze.note ? { note: freeze.note } : {}),
+  }
+}
+
+function describeGrains(host: AgentHost) {
+  const { grains } = host.state()
+  return {
+    sound: grains.sound ? { ...grains.sound, durationSec: round(grains.sound.durationSec, 2) } : null,
+    // What open_grains opens when it is given no soundId.
+    ...(grains.openable ? { wouldOpen: grains.openable } : {}),
+    sounding: grains.sounding,
+    spot: grains.spot === null ? null : round(grains.spot, 3),
+    hold: grains.hold,
+    sizeMs: grains.size,
+    spray: grains.spray,
+    density: grains.density,
+    pitch: grains.pitch,
+    // What keep_grains would keep now.
+    inHandSec: round(grains.heldSec, 2),
+    ...(grains.note ? { note: grains.note } : {}),
   }
 }
 
@@ -93,6 +112,78 @@ export const recordTools: AgentTool[] = [
       await host.settle()
       if (!outcome.kept) fail(outcome.reason)
       return { ...describeKept(host, outcome), ...describeFreeze(host) }
+    },
+  },
+  {
+    name: 'open_grains',
+    title: 'Open a sound as a wave for grains',
+    description:
+      'Grains, in the Record panel beside Input: any sample, take or stroke\'s sound is opened as a wave, and play_grains then plays small grains of it from a spot. soundId names the sound (list_sounds; a stroke\'s sound is its soundId in list_strokes). Without it this opens what the panel\'s Open would: the sound of the selected stroke, with the spot where that stroke begins in it, else the sound in hand (set_brush). at puts the spot, 0 at the start of the sound to 1 at its end. Opening lets go of grains that sound. The open sound is the page\'s, not the piece\'s: it is gone when the page is, and nothing of it is in the piece until keep_grains.',
+    area: 'input',
+    input: object({
+      soundId: integer('The sound to open. Left out, the selected stroke\'s sound, else the sound in hand.'),
+      at: number('Where the spot is put, 0 to 1 through the sound.', { minimum: 0, maximum: 1 }),
+    }),
+    needsAudio: true,
+    run: async (args: { soundId?: number; at?: number }, host) => {
+      needEngine(host)
+      if (args.soundId !== undefined) findSound(host, args.soundId)
+      else if (!host.state().grains.openable) fail('Nothing is in hand to open: give a soundId, or set_brush or select a stroke first.')
+      const opened = await host.openGrains({ soundId: args.soundId, at: args.at })
+      await host.settle()
+      if (!opened) fail(`Nothing was opened: ${host.state().grains.note ?? 'the sound could not be read'}`)
+      return describeGrains(host)
+    },
+  },
+  {
+    name: 'play_grains',
+    title: 'Play grains from a spot of the open sound',
+    description:
+      'Grains, in the Record panel: plays small grains of the sound open_grains opened, from one spot of it. on true presses the spot (at, 0 to 1 through the sound; left out, where the spot already is, or the middle) and the grains sound until on false; at alone moves the spot under grains that sound. size is how long a grain lasts in milliseconds (10 to 2000), spray how far from the spot grains may start (0 on the spot, 1 all over the sound), density how many overlap (1 to 16); all three are heard at once. pitch is a note number: 60 plays the sound at its own pitch, 72 an octave up; it is what a key sets, and while grains sound a key played by the person sets it and does not play the instrument. hold true keeps grains sounding after the person lets go of a press; hold false lets go of grains nobody is pressing. Without arguments it only reports: the open sound, the spot, the settings, whether grains sound, how many seconds are in hand for keep_grains (inHandSec) and the note that says why nothing opened, played or was kept. The grains are made by the engine\'s Grain device on a voice of its own, straight into the master: nothing of them is in the piece until keep_grains. You cannot hear them; the person does. Hold and the three settings are kept in the browser, not in the piece.',
+    area: 'input',
+    input: object({
+      on: boolean('Press the spot so grains sound (true), or let them go (false).'),
+      at: number('The spot, 0 to 1 through the sound.', { minimum: 0, maximum: 1 }),
+      size: number('How long a grain lasts, in milliseconds.', { minimum: 10, maximum: 2000 }),
+      spray: number('How far from the spot a grain may start, 0 to 1.', { minimum: 0, maximum: 1 }),
+      density: number('How many grains overlap.', { minimum: 1, maximum: 16 }),
+      pitch: integer('The pitch of the grains as a note number; 60 is the sound at its own pitch.', { minimum: 0, maximum: 127 }),
+      hold: boolean('Grains go on after a press is let go (true), or sound only while it is pressed (false).'),
+    }),
+    run: async (
+      args: { on?: boolean; at?: number; size?: number; spray?: number; density?: number; pitch?: number; hold?: boolean },
+      host,
+    ) => {
+      if (args.on === true) needEngine(host)
+      if (Object.values(args).some((value) => value !== undefined)) await host.playGrains(args)
+      await host.settle()
+      const { grains } = host.state()
+      if (args.on === true && !grains.sounding) fail(`Nothing sounds: ${grains.note ?? 'the press did not take'}`)
+      return describeGrains(host)
+    },
+  },
+  {
+    name: 'keep_grains',
+    title: 'Keep what the grains played',
+    description:
+      'Keeps what play_grains (or the person, on the wave) just played: Keep in the Record panel, Grains. Grains that still sound are let go first and their ring is waited for. It lands as a take ("Grains 3") with its stroke where the first press was, as long as it sounded and at most one pass of the loop; past the end of the loop it is two strokes of one take. Presses with less than two seconds between them are one phrase. One undo step. It is audio once kept, a take like any other (source "take" in list_sounds). Fails when nothing was played since the last Keep. as "instrument" does the panel\'s Instrument in its place: the open sound goes under the keys as the Grain instrument, on the spot, Size, Spray and Density set here, and becomes the sound in hand; one undo step takes the instrument back, and nothing is kept as a take.',
+    area: 'input',
+    input: object({
+      as: choice('A take of what was heard (the default), or the open sound as the instrument under the keys.', ['take', 'instrument']),
+    }),
+    needsAudio: true,
+    run: async (args: { as?: 'take' | 'instrument' }, host) => {
+      needEngine(host)
+      if (args.as === 'instrument') {
+        const made = await host.grainsAsInstrument()
+        await host.settle()
+        if (!made) fail(`The instrument was not set: ${host.state().grains.note ?? 'no sound is open'}`)
+        return { instrument: host.state().instrumentId, ...describeGrains(host) }
+      }
+      const outcome = await host.keepGrains()
+      await host.settle()
+      if (!outcome.kept) fail(outcome.reason)
+      return { ...describeKept(host, outcome), ...describeGrains(host) }
     },
   },
 ]

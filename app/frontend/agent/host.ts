@@ -380,6 +380,26 @@ export interface AgentPageState {
    * and why it last did nothing.
    */
   freeze: { held: boolean; latch: boolean; heldSec: number; note: string | null }
+  /**
+   * Grains, in the Record panel: the sound that is open as the wave, what
+   * Open would open now, whether grains sound, the settings, the pitch the
+   * keys last set (a note number), the spot (0 to 1 through the sound; null
+   * before one is pressed), how many seconds are in hand for Keep, and why
+   * it last did nothing.
+   */
+  grains: {
+    sound: { soundId: number; name: string; durationSec: number } | null
+    openable: { soundId: number; name: string } | null
+    sounding: boolean
+    hold: boolean
+    size: number
+    spray: number
+    density: number
+    pitch: number
+    spot: number | null
+    heldSec: number
+    note: string | null
+  }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
   takesInUse: ReadonlySet<number>
   /** False when this browser keeps takes only until the page closes. */
@@ -820,6 +840,25 @@ export interface AgentHost {
   setFreeze(change: { hold?: boolean; latch?: boolean }): Promise<void>
   /** Keep in the Record panel, Freeze: the last moment held, as a take with its stroke. */
   keepFrozen(): Promise<KeepOutcome>
+  /**
+   * Grains: opens a sound as the wave (the one Open would open when none is
+   * named), with the spot at `at` (0 to 1) when given. Answers whether it is open.
+   */
+  openGrains(what: { soundId?: number; at?: number }): Promise<boolean>
+  /** Grains: plays from a spot (on true) or lets go (on false), moves the spot, and sets Hold, the settings and the pitch. */
+  playGrains(change: {
+    on?: boolean
+    at?: number
+    hold?: boolean
+    size?: number
+    spray?: number
+    density?: number
+    pitch?: number
+  }): Promise<void>
+  /** Keep in the Record panel, Grains: what the grains played, as a take with its stroke. */
+  keepGrains(): Promise<KeepOutcome>
+  /** Instrument in the Record panel, Grains: the open sound under the keys as the Grain instrument. Answers whether it was done. */
+  grainsAsInstrument(): Promise<boolean>
   /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
   setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */

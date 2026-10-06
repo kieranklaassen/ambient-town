@@ -28,6 +28,12 @@ export const RECORD_MODES = [
     title: 'Freeze a moment: hold, and the sound of this instant goes on',
     info: 'Hold a cell while the keys or the live input sound, and the sound of that instant is held, still and endless, for as long as you hold it. Keep makes it a take.',
   },
+  {
+    id: 'grains',
+    label: 'Grains',
+    title: 'Grains: open a sound as a wave and play grains from a spot of it',
+    info: 'Open any sound as a wave and press a spot of it: small grains of the sound play from there, for as long as you press. The keys set their pitch. Keep makes what was heard a take, or the sound becomes the instrument.',
+  },
 ] as const satisfies readonly RecordMode[]
 
 export type RecordModeId = (typeof RECORD_MODES)[number]['id']

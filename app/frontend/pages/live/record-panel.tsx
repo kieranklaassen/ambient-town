@@ -1,10 +1,11 @@
-import type { ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 
 import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { LIST_FRAME } from './instrument-rack'
 import { RECORD_CELLS_PER_ROW, RECORD_MODES, recordMode, type RecordModeId } from './record-modes'
 import FreezeBody, { type FreezeTools } from './record-freeze'
+import GrainsBody, { type GrainsTools } from './record-grains'
 import SingBody, { type SingTools } from './record-sing'
 
 /** The Record panel, as the page holds it: the mode that is shown, and each mode's own tools. */
@@ -15,6 +16,7 @@ export interface RecordTools {
   running: readonly RecordModeId[]
   sing: SingTools
   freeze: FreezeTools
+  grains: GrainsTools
 }
 
 interface RecordPanelProps {
@@ -38,10 +40,27 @@ export interface RecordBodyProps {
 const RECORD_BODIES: Record<RecordModeId, (props: RecordBodyProps) => ReactNode> = {
   sing: ({ enabled, instrument, record }) => <SingBody enabled={enabled} instrument={instrument} sing={record.sing} />,
   freeze: ({ enabled, record }) => <FreezeBody enabled={enabled} freeze={record.freeze} />,
+  grains: ({ enabled, record }) => <GrainsBody enabled={enabled} grains={record.grains} />,
 }
 
 /** How wide the panel is: fifteen cells of the grid, three to a mode cell. */
 export const RECORD_PANEL_PX = 300
+/** How wide it is where the page is tight: eleven cells of the grid, with the mode cells as one picker. */
+export const RECORD_PANEL_TIGHT_PX = 220
+/**
+ * A page this wide or narrower is tight: the chain of the live input (Input,
+ * Record, the effects, Out) does not fit beside the mix with the panel at
+ * its full width, so the panel gives way.
+ */
+export const RECORD_TIGHT_QUERY = '(max-width: 1365px)'
+
+function watchTight(changed: () => void): () => void {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
+  const query = window.matchMedia(RECORD_TIGHT_QUERY)
+  query.addEventListener?.('change', changed)
+  return () => query.removeEventListener?.('change', changed)
+}
+const isTight = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(RECORD_TIGHT_QUERY).matches : false)
 
 /**
  * Record, in the chain of the live input beside Input: ways of recording
@@ -52,6 +71,9 @@ export const RECORD_PANEL_PX = 300
  */
 export default function RecordPanel({ enabled, instrument, narrow = false, record }: RecordPanelProps) {
   const { mode, running, onModeChange } = record
+  // Where the page is tight the panel is narrower and its cells are one picker, as on a narrow shell.
+  const tight = useSyncExternalStore(watchTight, isTight, () => false)
+  const picker = narrow || tight
   const shown = recordMode(mode)
   const cellPx = RECORD_PANEL_PX / RECORD_CELLS_PER_ROW
   const said = (id: RecordModeId) =>
@@ -69,11 +91,11 @@ export default function RecordPanel({ enabled, instrument, narrow = false, recor
         'What a way makes is kept with its own Keep, as a take with its stroke on the field.',
       )}
       className={`shrink-0 ${LIST_FRAME}`}
-      style={{ width: RECORD_PANEL_PX }}
+      style={{ width: tight ? RECORD_PANEL_TIGHT_PX : RECORD_PANEL_PX }}
       data-testid="device-record"
     >
-      <div className="flex h-full min-h-0 flex-col text-[11px]" data-testid="record-body" data-mode={mode}>
-        {narrow ? (
+      <div className="flex h-full min-h-0 flex-col text-[11px]" data-testid="record-body" data-mode={mode} data-tight={tight ? '' : undefined}>
+        {picker ? (
           <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-border">
             <select
               aria-label="Way of recording"
@@ -112,7 +134,7 @@ export default function RecordPanel({ enabled, instrument, narrow = false, recor
             ))}
           </div>
         )}
-        {RECORD_BODIES[mode]({ enabled, instrument, record })}
+        <div className="relative flex min-h-0 flex-1 flex-col">{RECORD_BODIES[mode]({ enabled, instrument, record })}</div>
       </div>
     </DeviceFrame>
   )

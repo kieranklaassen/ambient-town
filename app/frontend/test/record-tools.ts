@@ -6,6 +6,7 @@ import { vi } from 'vitest'
 import type { RecordModeId } from '@/pages/live/record-modes'
 import type { RecordTools } from '@/pages/live/record-panel'
 import type { FreezeTools } from '@/pages/live/record-freeze'
+import type { GrainsTools } from '@/pages/live/record-grains'
 import type { SingTools } from '@/pages/live/record-sing'
 
 export function singTools(change: Partial<SingTools> = {}): SingTools {
@@ -46,6 +47,33 @@ export function freezeTools(change: Partial<FreezeTools> = {}): FreezeTools {
   }
 }
 
+export function grainsTools(change: Partial<GrainsTools> = {}): GrainsTools {
+  return {
+    sound: null,
+    openable: null,
+    busy: false,
+    sounding: false,
+    pitch: 60,
+    size: 180,
+    spray: 0.15,
+    density: 8,
+    hold: false,
+    note: null,
+    keeping: false,
+    view: { read: () => ({ cloud: null, sec: 0, spot: null }) },
+    onOpen: vi.fn(),
+    onPress: vi.fn(),
+    onMove: vi.fn(),
+    onRelease: vi.fn(),
+    onHoldChange: vi.fn(),
+    onSet: vi.fn(),
+    onKeep: vi.fn(),
+    onInstrument: vi.fn(),
+    onNoteDismiss: vi.fn(),
+    ...change,
+  }
+}
+
 /** The panel showing `mode`, every way at rest unless `change` says otherwise. */
 export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordTools> = {}): RecordTools {
   return {
@@ -54,6 +82,7 @@ export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordT
     running: [],
     sing: singTools(),
     freeze: freezeTools(),
+    grains: grainsTools(),
     ...change,
   }
 }

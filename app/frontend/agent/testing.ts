@@ -660,6 +660,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     keep: { state: 'idle', source: 'played', heldSec: 0, sections: [] },
     record: { mode: 'sing', running: [] },
     freeze: { held: false, latch: false, heldSec: 0, note: null },
+    grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
@@ -1743,6 +1744,53 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.freeze = { ...page.freeze, held: false, heldSec: 0 }
       page.record = { ...page.record, running: [] }
       return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
+    },
+    // Grains with nothing sounding behind it: a sound opens when it is one the page lists, and a press counts as two seconds heard.
+    openGrains: async (what) => {
+      log.push(`open grains ${JSON.stringify(what)}`)
+      const soundId = what.soundId ?? page.grains.openable?.soundId
+      const found = soundId === undefined ? undefined : sounds().find((sound) => sound.id === soundId)
+      if (!found) {
+        page.grains = { ...page.grains, note: 'No sound is open: pick one in the browser or select a stroke, then Open.' }
+        return false
+      }
+      page.grains = { ...page.grains, sound: { soundId: found.id, name: found.name, durationSec: found.durationSec ?? 4 }, spot: what.at ?? null, sounding: false, note: null }
+      page.record = { ...page.record, mode: 'grains' }
+      return true
+    },
+    playGrains: async (change) => {
+      log.push(`play grains ${JSON.stringify(change)}`)
+      const { on, at, pitch, ...rest } = change
+      const set = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
+      let next = { ...page.grains, ...set, ...(pitch === undefined ? {} : { pitch }) }
+      if (on === true && next.sound === null) next = { ...next, note: 'No sound is open: pick one in the browser or select a stroke, then Open.' }
+      else if (on === true) next = { ...next, sounding: true, spot: at ?? next.spot ?? 0.5, heldSec: 2, note: null }
+      else if (on === false) next = { ...next, sounding: false }
+      else if (at !== undefined && next.sounding) next = { ...next, spot: at }
+      page.grains = next
+      page.record = { ...page.record, running: next.sounding ? ['grains'] : [], ...(on ? { mode: 'grains' as const } : {}) }
+    },
+    keepGrains: async () => {
+      log.push('keep grains')
+      if (page.grains.heldSec === 0) {
+        const reason = 'Nothing was played: open a sound, press a spot on it, then Keep.'
+        page.grains = { ...page.grains, note: reason }
+        return { kept: false, reason }
+      }
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      const name = `Grains ${takeNumber(soundId)}`
+      const durationSec = page.grains.heldSec
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+      page.grains = { ...page.grains, sounding: false, heldSec: 0 }
+      page.record = { ...page.record, running: [] }
+      return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
+    },
+    grainsAsInstrument: async () => {
+      log.push('grains as instrument')
+      if (page.grains.sound === null) return false
+      page.grains = { ...page.grains, sounding: false }
+      page.instrumentId = 'grain-synth'
+      return true
     },
     // Sing with no microphone behind it: the switch opens the input, as the page's does, and hears nothing.
     setSing: async (change) => {

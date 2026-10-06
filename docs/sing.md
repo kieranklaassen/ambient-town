@@ -14,6 +14,13 @@ is picked; **Sing** is the first. Picking another cell only shows that way:
 Sing goes on listening, with a mark on its cell. A way joins the panel by an
 entry in `pages/live/record-modes.ts` and files of its own.
 
+On a page 1365 px wide or narrower the panel gives way so that the Mic chain
+fits beside the mix at 1280: it is 220 px wide in place of 300, and its mode
+cells are the one picker. A note that says why a way did nothing stands over
+all of that way's controls under the cells, so it is read whole
+(`record-mode-note.tsx`; `layout-check.mjs` with the project's files
+measures both).
+
 - **Sing** switches listening on and off. On, it asks for the live input if
   it is not on yet. Nothing else opens the microphone: Keep never does.
 - **Voice** and **Hits** choose what is listened for.

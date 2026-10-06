@@ -2,6 +2,7 @@ import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'rea
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import RecordNote from './record-mode-note'
 import { RECORD_BAR, RECORD_GAP } from './record-sing'
 import { FREEZE_BINS, type FreezeView } from './use-freeze'
 
@@ -196,20 +197,6 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
         )}
       >
         <Held view={view} held={held} />
-        {note && (
-          <div className="absolute inset-0 flex flex-col bg-al-panel" aria-live="polite" data-testid="freeze-note">
-            <p className="min-h-0 flex-1 overflow-y-auto px-1.5 py-0.5 text-[10px] leading-4 text-al-danger">{note}</p>
-            <button
-              type="button"
-              onClick={onNoteDismiss}
-              className="al-cell h-5 shrink-0 border-r-0 border-t border-al-border"
-              data-testid="freeze-note-close"
-              {...infoProps('Close', 'Shuts this note. The next press on Freeze or Keep tries again.')}
-            >
-              Close
-            </button>
-          </div>
-        )}
       </div>
       <p
         className="flex h-5 shrink-0 items-center gap-1.5 border-t border-al-border px-1.5 text-[10px] text-al-muted"
@@ -224,6 +211,7 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
         <span className="shrink-0 text-al-dim">Holds</span>
         <span className="min-w-0 truncate">{listens}</span>
       </p>
+      <RecordNote note={note} testId="freeze-note" closes="Shuts this note. The next press on Freeze or Keep tries again." onDismiss={onNoteDismiss} />
     </>
   )
 }
