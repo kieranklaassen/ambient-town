@@ -658,6 +658,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     recording: { state: 'idle', error: null },
     keep: { state: 'idle', source: 'played', heldSec: 0, sections: [] },
+    record: { mode: 'sing', running: [] },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
@@ -1714,6 +1715,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setKeepSource: (source) => {
       page.keep = { state: 'idle', source, heldSec: 0, sections: [] }
+    },
+    setRecordMode: (mode) => {
+      log.push(`record mode ${mode}`)
+      page.record = { ...page.record, mode }
     },
     // Sing with no microphone behind it: the switch opens the input, as the page's does, and hears nothing.
     setSing: async (change) => {

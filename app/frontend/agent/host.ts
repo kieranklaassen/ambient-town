@@ -72,6 +72,7 @@ import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
+import type { RecordModeId } from '@/pages/live/record-modes'
 import type { SingHeard, SingMode } from '@/pages/live/use-sing'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 import type { ChooseResult, StationRole } from '@/station/roster'
@@ -368,6 +369,11 @@ export interface AgentPageState {
     note: string | null
     heard: SingHeard
   }
+  /**
+   * The Record panel beside Input: the way of recording whose controls it
+   * shows, and the ways that are at work now, shown or not.
+   */
+  record: { mode: RecordModeId; running: readonly RecordModeId[] }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
   takesInUse: ReadonlySet<number>
   /** False when this browser keeps takes only until the page closes. */
@@ -802,6 +808,8 @@ export interface AgentHost {
   keepPlayed(atSec?: number, from?: KeepChannel): Promise<KeepOutcome>
   /** Points the keep buffer at another channel; what it held of the last one is let go. */
   setKeepSource(source: KeepSource): void
+  /** Shows a way of recording in the Record panel, and brings the panel up. Nothing starts or stops by it. */
+  setRecordMode(mode: RecordModeId): void
   /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
   setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */

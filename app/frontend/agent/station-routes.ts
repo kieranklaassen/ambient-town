@@ -282,6 +282,8 @@ const INPUT = {
   // Sing listens to this station's own microphone, and a remote has no engine to hear it with.
   set_sing: refuse('live-input'),
   keep_sung: refuse('keep'),
+  // The Record panel is this station's own view: which way of recording it shows.
+  set_record_mode: HERE,
   save_take: refuse('recording'),
   delete_take: refuse('recording'),
   measure_latency: refuse('live-input'),

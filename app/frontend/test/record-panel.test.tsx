@@ -12,14 +12,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 
 import { SingListener } from '@/audio/sing-listener'
-import RecordPanel, { SING_DRAWN_SEC, singPaths, type RecordTools } from '@/pages/live/record-panel'
+import {
+  RECORD_CELLS_PER_ROW,
+  RECORD_MODES,
+  RECORD_MODE_KEY,
+  readRecordMode,
+  storeRecordMode,
+} from '@/pages/live/record-modes'
+import RecordPanel, { RECORD_PANEL_PX, type RecordTools } from '@/pages/live/record-panel'
+import { SING_DRAWN_SEC, singPaths, type SingTools } from '@/pages/live/record-sing'
 import { undescribedControls } from './info-coverage'
 
 afterEach(cleanup)
 
 const RATE = 44100
 
-function tools(change: Partial<RecordTools> = {}): RecordTools {
+function tools(change: Partial<SingTools> = {}): SingTools {
   return {
     on: false,
     busy: false,
@@ -41,8 +49,13 @@ function tools(change: Partial<RecordTools> = {}): RecordTools {
   }
 }
 
-const panel = (record: RecordTools, enabled = true) =>
-  render(<RecordPanel enabled={enabled} instrument="Glass Pad" {...record} />)
+/** The panel with Sing shown, and Sing's tools as given. */
+function recordWith(sing: SingTools, change: Partial<RecordTools> = {}): RecordTools {
+  return { mode: 'sing', onModeChange: vi.fn(), running: [], sing, ...change }
+}
+
+const panel = (sing: SingTools, enabled = true, narrow = false) =>
+  render(<RecordPanel enabled={enabled} instrument="Glass Pad" narrow={narrow} record={recordWith(sing)} />)
 
 const text = (testId: string) => resolveInfo(screen.getByTestId(testId))?.text ?? ''
 
@@ -108,6 +121,58 @@ describe('the Record panel', () => {
     expect((screen.getByTestId('sing-on') as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByTestId('sing-keep') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByTestId('sing-keep').textContent).toBe('Keeping')
+  })
+})
+
+describe('the mode cells', () => {
+  it('has a cell for every way of recording, the one shown lit, and a press picks another', () => {
+    const record = recordWith(tools())
+    const { container } = render(<RecordPanel enabled instrument="Glass Pad" record={record} />)
+    for (const mode of RECORD_MODES) {
+      const cell = screen.getByTestId(`record-mode-${mode.id}`)
+      expect(cell.textContent).toBe(mode.label)
+      expect(cell.getAttribute('aria-pressed')).toBe(String(mode.id === 'sing'))
+      expect(text(`record-mode-${mode.id}`)).toContain(mode.info)
+      fireEvent.click(cell)
+      expect(record.onModeChange).toHaveBeenLastCalledWith(mode.id)
+    }
+    expect(screen.getByTestId('record-body').getAttribute('data-mode')).toBe('sing')
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('marks a way that is at work, and says so', () => {
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordWith(tools({ on: true }), { running: ['sing'] })} />)
+    expect(screen.getByTestId('record-mode-sing').hasAttribute('data-running')).toBe(true)
+    expect(text('record-mode-sing')).toContain('at work now')
+  })
+
+  it('is one picker on a narrow screen', () => {
+    const record = recordWith(tools())
+    const { container } = render(<RecordPanel enabled instrument="Glass Pad" narrow record={record} />)
+    expect(screen.queryByTestId('record-modes')).toBeNull()
+    const picker = screen.getByTestId('record-mode-picker') as HTMLSelectElement
+    expect([...picker.options].map((option) => option.value)).toEqual(RECORD_MODES.map((mode) => mode.id))
+    fireEvent.change(picker, { target: { value: RECORD_MODES.at(-1)!.id } })
+    expect(record.onModeChange).toHaveBeenCalledWith(RECORD_MODES.at(-1)!.id)
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('lays the cells five to a row on the 20px grid, in a panel a whole number of cells wide', () => {
+    expect(RECORD_PANEL_PX % 20).toBe(0)
+    expect((RECORD_PANEL_PX / RECORD_CELLS_PER_ROW) % 20).toBe(0)
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordWith(tools())} />)
+    expect(screen.getByTestId('record-mode-sing').style.flex).toBe(`0 0 ${RECORD_PANEL_PX / RECORD_CELLS_PER_ROW}px`)
+  })
+
+  it('remembers the way that was shown, and falls back to the first for one it does not know', () => {
+    const kept = new Map<string, string>()
+    const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+    expect(readRecordMode(storage)).toBe('sing')
+    storeRecordMode(storage, RECORD_MODES.at(-1)!.id)
+    expect(readRecordMode(storage)).toBe(RECORD_MODES.at(-1)!.id)
+    kept.set(RECORD_MODE_KEY, 'no such way')
+    expect(readRecordMode(storage)).toBe('sing')
+    expect(readRecordMode(null)).toBe('sing')
   })
 })
 

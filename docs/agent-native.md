@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-278 things a person can do: 266 an agent can do too, through 164 tools, and 12 only a person can.
+279 things a person can do: 267 an agent can do too, through 165 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -750,6 +750,7 @@ message.
 | See what is being played on the field, notes and sound, and press a section to keep it | Paint field: the dashed ghost of each section; its corner, or anywhere on it with the select tool | `set_keep_source`, `keep_played` | set_keep_source without arguments lists the sections drawn; keep_played with at keeps the one at that time. |
 | Keep what was just played into the live input, with nothing recording | Header transport, Keep (set to Played or Input); the dashed ghost of a section on the field | `keep_played`, `set_keep_source` | Held beside the keys while the input is on: sections where there was sound above the input's own hiss, each a take ("Input 4"). keep_played with at and from "input" keeps one. |
 | Choose what Keep listens to: everything played, the keys, the input, all strokes, or the mix | Header transport, beside Keep | `set_keep_source` |  |
+| Pick a way of recording in the Record panel, and see which ways are at work | Device strip, Mic chain, Record: the row of mode cells, one picker on a narrow screen; the mark on a cell | `set_record_mode` | Picking a way shows its controls and starts nothing. Without arguments set_record_mode lists every way and the ones at work. Kept in the browser, not in the piece. |
 | Sing, hum or whistle a line in and have it play the instrument as notes | Device strip, Mic chain, Record: Sing, Voice | `set_sing` | Sing opens the live input, as Record does. What is sung is the person's: the agent switches it and reads what was heard (heard.notes). One voice at a time. |
 | Make mouth percussion: beatbox hits sorted into low, middle and high | Device strip, Mic chain, Record: Sing, Hits | `set_sing` | heard.hits says each hit and its sound. Kept, each hit is a slice of the voice itself. |
 | Snap sung notes to the key of the piece, or sung hits to the grid | Device strip, Mic chain, Record: Snap | `set_sing` | One switch: in Voice it is the key, in Hits a quarter of a beat. Kept in the browser, not in the piece. |
@@ -1006,6 +1007,7 @@ message.
 | `map_midi_control` | Map a MIDI control |  |
 | `unmap_midi_control` | Remove a MIDI mapping |  |
 | `export_audio` | Export to a file | needs audio |
+| `set_record_mode` | Show a way of recording in the Record panel |  |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |

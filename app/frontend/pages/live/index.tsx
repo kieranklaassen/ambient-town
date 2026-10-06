@@ -300,6 +300,7 @@ import { useFindAsk } from './use-find-ask'
 import { recordRefusal, singRefusal } from './live-input-settings'
 import { useLiveInput } from './use-live-input'
 import { useKeep, type KeepChannel } from './use-keep'
+import { readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
 import { singGridSec, useSing } from './use-sing'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
@@ -1976,6 +1977,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     keep,
   })
   singEarlier.current = sing.earlierSec
+  // The Record panel shows one way of recording at a time; which one is remembered in the browser.
+  const [recordModeId, setRecordModeId] = useState<RecordModeId>(() => readRecordMode(browserStorage()))
+  const showRecordMode = useCallback((mode: RecordModeId) => {
+    setRecordModeId(mode)
+    storeRecordMode(browserStorage(), mode)
+  }, [])
+  // The ways that are at work now, shown or not.
+  const recordRunning = useMemo(() => {
+    const running: RecordModeId[] = []
+    if (sing.on) running.push('sing')
+    return running
+  }, [sing.on])
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
   // A ghost on the field was pressed: that section is the one to keep.
@@ -4183,6 +4196,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return sing.heard()
       },
     },
+    record: { mode: recordModeId, running: recordRunning },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -4403,6 +4417,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       }
     },
     keepSung: sing.keepSung,
+    setRecordMode: (mode) => {
+      showChain('input')
+      showRecordMode(mode)
+    },
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
       if (take) deleteTake(take)
@@ -5708,6 +5726,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             },
           }}
           record={{
+            mode: recordModeId,
+            onModeChange: showRecordMode,
+            running: recordRunning,
+            sing: {
             on: sing.on,
             busy: sing.busy,
             mode: sing.mode,
@@ -5724,6 +5746,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onVoiceChange: sing.setVoice,
             onKeep: () => void sing.keepSung(),
             onNoteDismiss: sing.clearNote,
+            },
           }}
         >
           <PaneSplitter
