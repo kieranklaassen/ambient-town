@@ -22,36 +22,17 @@ import {
 import RecordPanel, { RECORD_PANEL_PX, type RecordTools } from '@/pages/live/record-panel'
 import { SING_DRAWN_SEC, singPaths, type SingTools } from '@/pages/live/record-sing'
 import { undescribedControls } from './info-coverage'
+import { recordTools, singTools } from './record-tools'
 
 afterEach(cleanup)
 
 const RATE = 44100
 
-function tools(change: Partial<SingTools> = {}): SingTools {
-  return {
-    on: false,
-    busy: false,
-    mode: 'voice',
-    snap: true,
-    voice: false,
-    note: null,
-    keeping: false,
-    keyName: 'D minor',
-    gridSec: 0.125,
-    view: { read: () => null },
-    onChange: vi.fn(),
-    onModeChange: vi.fn(),
-    onSnapChange: vi.fn(),
-    onVoiceChange: vi.fn(),
-    onKeep: vi.fn(),
-    onNoteDismiss: vi.fn(),
-    ...change,
-  }
-}
+const tools = singTools
 
 /** The panel with Sing shown, and Sing's tools as given. */
 function recordWith(sing: SingTools, change: Partial<RecordTools> = {}): RecordTools {
-  return { mode: 'sing', onModeChange: vi.fn(), running: [], sing, ...change }
+  return recordTools('sing', { sing, ...change })
 }
 
 const panel = (sing: SingTools, enabled = true, narrow = false) =>

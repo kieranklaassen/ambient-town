@@ -185,6 +185,7 @@ import type { InstrumentMessage, InstrumentReply } from './messages'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
 import { LIMITER_LIFT_METER } from './strip-tools'
 import { StrokeEdits } from './stroke-edits'
+import { RecordVoice } from './record-voice'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 import { BEAT_SEC } from './tempo'
 import { ToneStage } from './tone-stage'
@@ -199,8 +200,20 @@ import {
   type VibeSetting,
 } from './vibes'
 
+/** The voices the record modes have of their own, by the device each is made of. */
+export const RECORD_VOICES = {
+  /** Freeze: holds the sound of a moment for as long as it is asked to. */
+  freeze: 'sustainer',
+  /** Grains: plays grains of a sound from one spot in it. */
+  grains: 'grain-synth',
+} as const
+export type RecordVoiceKind = keyof typeof RECORD_VOICES
+
 /** Frames in a chunk of the sing capture: about a hundredth of a second, so a sung note is known soon after it settles. */
 export const SING_CHUNK_FRAMES = 512
+/** The level a call's own voice has under the piece, and the share of a key press its notes are struck at. */
+export const CALL_VOICE_GAIN = 0.7
+export const CALL_NOTE_SHARE = 0.8
 
 export type { LoadedSample }
 export { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, SCHEDULE_LOOKAHEAD_SEC, brushTrackName }
@@ -525,6 +538,10 @@ export class LiveEngine {
   private keepInputHeld = false
   // Listens to the input for what is sung into it: a capture of its own, in small chunks.
   private singRecorderValue: TakeRecorder | null = null
+  // The record modes' own voices, made on first use: none of them is in the arrangement.
+  private readonly recordVoices = new Map<RecordVoiceKind, Promise<RecordVoice>>()
+  // The voice a call is played on, by the instrument it is a copy of.
+  private callVoiceValue: { key: string; voice: Promise<NoteDevice | null> } | null = null
   // True while the keep capture is one of the master's taps: the master hands out copies of its output itself.
   private keepTapped = false
   // Layers playing their first repetition in place of their strokes, by take;
@@ -1927,6 +1944,139 @@ export class LiveEngine {
     else recorder.disconnect()
   }
 
+  // The record modes' own voices -------------------------------------------------
+
+  /**
+   * A voice of a record mode: a device of the engine's own, outside the
+   * arrangement, that sounds straight into the master and has a capture of
+   * its own for Keep (`record-voice.ts`). Made on first use, on `params`,
+   * and kept; nothing of it is saved.
+   */
+  recordVoice(
+    kind: RecordVoiceKind,
+    params: Readonly<Record<string, number>> = {},
+    devices: TakeRecorderOptions = {},
+  ): Promise<RecordVoice> {
+    const made = this.recordVoices.get(kind)
+    if (made) return made
+    const making = (async () => {
+      const [device, recorder] = await Promise.all([
+        this.engine.devices.create(RECORD_VOICES[kind], this.context, { params: { ...params } }),
+        TakeRecorder.create(this.context, devices),
+      ])
+      // Never longer than one pass of the loop: what Keep lays down comes round once.
+      return new RecordVoice(device, recorder, this.context, this.engine.master.input, () => LOOP_LENGTH_SEC)
+    })()
+    this.recordVoices.set(kind, making)
+    // One that did not load is tried again on the next press.
+    making.catch(() => this.recordVoices.delete(kind))
+    return making
+  }
+
+  /**
+   * What Freeze listens to: the keys as they are heard, after their effects
+   * and level, and the live input as it comes in while it is on.
+   */
+  freezeSources(): AudioNode[] {
+    const format = this.inputFormat
+    return format ? [this.synth.strip.fader, format.output] : [this.synth.strip.fader]
+  }
+
+  /** Where the playhead is at a time on the audio clock, and the loop it runs in (null where it does not come round). */
+  placeAt(contextTime: number): { positionSec: number; loopSec: number | null } {
+    const { transport } = this.engine
+    const { enabled, lengthSec } = transport.loop
+    return {
+      positionSec: transport.position(contextTime).positionSec,
+      loopSec: enabled && Number.isFinite(lengthSec) && lengthSec > 0 ? lengthSec : null,
+    }
+  }
+
+  /**
+   * A voice for a call (`use-answer.ts`): a second copy of the instrument
+   * under the keys, on the settings it has now, straight into the master at
+   * `CALL_VOICE_GAIN`, so the call is heard and is not in what Keep holds of
+   * the keys. Made again when another instrument is under the keys. Null
+   * where the instrument cannot be had twice (a hosted plug-in, one that
+   * does not load): the sine that auditions sounds stands in.
+   */
+  async callVoice(): Promise<NoteDevice> {
+    const playing = instrumentOf(this.renderer.rendered ?? this.document.score)
+    const id = playing?.deviceId ?? BUILT_IN_INSTRUMENT
+    const key = `${id} ${JSON.stringify(playing?.params ?? {})}`
+    if (this.callVoiceValue?.key !== key) {
+      const before = this.callVoiceValue
+      void before?.voice.then((voice) => voice?.dispose())
+      const voice = (async (): Promise<NoteDevice | null> => {
+        if (id === BUILT_IN_INSTRUMENT || this.engine.devices.describe(id).kind === 'native') return null
+        try {
+          const device = await this.engine.devices.create(id, this.context, { params: { ...playing?.params } })
+          if (!isNoteDevice(device)) {
+            device.dispose()
+            return null
+          }
+          const level = this.context.createGain()
+          level.gain.value = CALL_VOICE_GAIN
+          device.output.connect(level)
+          level.connect(this.engine.master.input)
+          // A sample instrument plays the sound the keys' one does.
+          const loaded = this.instrumentSampleId === null ? undefined : this.sample(this.instrumentSampleId)
+          const sampled = device as NoteDevice & {
+            loadSample?: (channels: readonly Float32Array[], sampleRate: number) => void
+          }
+          if (loaded && sampled.loadSample && this.sampleInstruments.has(id)) {
+            const buffer = loaded.buffer
+            sampled.loadSample(
+              Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, index) => buffer.getChannelData(index)),
+              buffer.sampleRate,
+            )
+          }
+          return device
+        } catch {
+          return null
+        }
+      })()
+      this.callVoiceValue = { key, voice }
+    }
+    return (await this.callVoiceValue.voice) ?? this.audition
+  }
+
+  /** What a call's note is struck at on its voice: under what a key press gets. */
+  get callGain(): number {
+    return this.keyGain * CALL_NOTE_SHARE
+  }
+
+  /**
+   * Plays a stretch of a loaded sound once, straight into the master and a
+   * little under its own level: the call lifted from a stroke. Answers a
+   * function that stops it, or null when the sound is not loaded.
+   */
+  playCallSound(sampleId: number, offsetSec: number, durationSec: number): (() => void) | null {
+    const loaded = this.sample(sampleId)
+    if (!loaded) return null
+    const source = this.context.createBufferSource()
+    source.buffer = loaded.buffer
+    const level = this.context.createGain()
+    const now = this.context.currentTime
+    const length = Math.max(0.05, Math.min(durationSec, loaded.durationSec - offsetSec))
+    const fade = Math.min(0.03, length / 4)
+    level.gain.setValueAtTime(0, now)
+    level.gain.linearRampToValueAtTime(CALL_VOICE_GAIN, now + fade)
+    level.gain.setValueAtTime(CALL_VOICE_GAIN, now + length - fade)
+    level.gain.linearRampToValueAtTime(0, now + length)
+    source.connect(level)
+    level.connect(this.engine.master.input)
+    source.start(now, Math.max(0, offsetSec), length)
+    source.onended = () => level.disconnect()
+    return () => {
+      try {
+        source.stop()
+      } catch {
+        // Already over.
+      }
+    }
+  }
+
   /** What Keep listens to. */
   get keepSource(): KeepSource {
     return this.keepSourceValue
@@ -2390,6 +2540,10 @@ export class LiveEngine {
     this.keepInputBufferValue?.dispose()
     this.keepInputRecorder?.dispose()
     this.singRecorderValue?.dispose()
+    for (const voice of this.recordVoices.values()) void voice.then((made) => made.dispose()).catch(() => {})
+    this.recordVoices.clear()
+    void this.callVoiceValue?.voice.then((voice) => voice?.dispose())
+    this.callVoiceValue = null
     if (this.keepTapped && this.keepRecorder) this.engine.master.removeTap(this.keepRecorder.node)
     this.keepRecorder?.dispose()
     for (const { bridge } of this.standIns.values()) bridge.stop()

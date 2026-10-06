@@ -659,6 +659,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     recording: { state: 'idle', error: null },
     keep: { state: 'idle', source: 'played', heldSec: 0, sections: [] },
     record: { mode: 'sing', running: [] },
+    freeze: { held: false, latch: false, heldSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
@@ -1719,6 +1720,29 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setRecordMode: (mode) => {
       log.push(`record mode ${mode}`)
       page.record = { ...page.record, mode }
+    },
+    // Freeze with nothing sounding behind it: a hold is held, and counts as two seconds of a moment once let go.
+    setFreeze: async (change) => {
+      log.push(`freeze ${JSON.stringify(change)}`)
+      const latch = change.latch ?? page.freeze.latch
+      const held = change.hold ?? (change.latch === false ? false : page.freeze.held)
+      page.freeze = { held, latch, heldSec: held || page.freeze.held ? 2 : page.freeze.heldSec, note: null }
+      page.record = { ...page.record, running: held ? ['freeze'] : [], ...(change.hold ? { mode: 'freeze' as const } : {}) }
+    },
+    keepFrozen: async () => {
+      log.push('keep frozen')
+      if (page.freeze.heldSec === 0) {
+        const reason = 'Nothing has been frozen: hold Freeze while the keys or the input sound, then Keep.'
+        page.freeze = { ...page.freeze, note: reason }
+        return { kept: false, reason }
+      }
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      const name = `Freeze ${takeNumber(soundId)}`
+      const durationSec = page.freeze.heldSec
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+      page.freeze = { ...page.freeze, held: false, heldSec: 0 }
+      page.record = { ...page.record, running: [] }
+      return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
     },
     // Sing with no microphone behind it: the switch opens the input, as the page's does, and hears nothing.
     setSing: async (change) => {

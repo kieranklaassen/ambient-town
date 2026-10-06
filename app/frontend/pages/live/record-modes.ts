@@ -22,6 +22,12 @@ export const RECORD_MODES = [
     title: 'Sing it in: a hummed line becomes notes, mouth sounds become percussion',
     info: 'Hum, whistle or sing into the live input and the line plays the instrument, or make mouth sounds and they become percussion cut from your own voice.',
   },
+  {
+    id: 'freeze',
+    label: 'Freeze',
+    title: 'Freeze a moment: hold, and the sound of this instant goes on',
+    info: 'Hold a cell while the keys or the live input sound, and the sound of that instant is held, still and endless, for as long as you hold it. Keep makes it a take.',
+  },
 ] as const satisfies readonly RecordMode[]
 
 export type RecordModeId = (typeof RECORD_MODES)[number]['id']

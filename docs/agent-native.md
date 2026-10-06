@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-279 things a person can do: 267 an agent can do too, through 165 tools, and 12 only a person can.
+283 things a person can do: 271 an agent can do too, through 167 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -757,6 +757,10 @@ message.
 | Keep the voice itself too when keeping sung notes | Device strip, Mic chain, Record: + Voice | `set_sing` | keepVoice. The voice lands as a take of the input beside the notes. |
 | Keep what was sung: the notes as the instrument played them, or the hits as slices of the voice | Device strip, Mic chain, Record: Keep | `keep_sung` | Takes with strokes where they were sung, one undo step. keep_played keeps the voice as it came in instead. |
 | See the pitch and the notes or hits that Sing hears, and read why it did not switch on | Device strip, Mic chain, Record: the drawing under the switches, and the note that takes its place | `set_sing` | Without arguments set_sing reports what was heard and the note, in the same words. |
+| Freeze a moment: the instant that sounds now goes on as an endless still sound | Device strip, Mic chain, Record: Freeze, the cell held down by the pointer or by Space or Enter | `freeze_moment` | hold true holds until hold false: the agent has no finger to keep down. It holds what the keys and the live input sound; play_notes first gives it something to hold. |
+| Latch a frozen moment so it sounds on with the hands free | Device strip, Mic chain, Record: Freeze, Latch | `freeze_moment` | latch. A press then holds until the next press. Kept in the browser, not in the piece. |
+| Keep the frozen moment as a take with its stroke | Device strip, Mic chain, Record: Freeze, Keep | `keep_frozen` | The last moment held, from where the hold began to where it died away, at most one pass of the loop. One undo step. |
+| See the held sound drawn, and read why nothing was held or kept | Device strip, Mic chain, Record: Freeze, the bars under the cells, and the note that takes their place | `freeze_moment` | Without arguments freeze_moment reports whether a moment is held, how many seconds are in hand and the note. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1008,6 +1012,8 @@ message.
 | `unmap_midi_control` | Remove a MIDI mapping |  |
 | `export_audio` | Export to a file | needs audio |
 | `set_record_mode` | Show a way of recording in the Record panel |  |
+| `freeze_moment` | Freeze a moment as an endless still sound |  |
+| `keep_frozen` | Keep the frozen moment as a take | needs audio |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |

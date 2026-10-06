@@ -374,6 +374,12 @@ export interface AgentPageState {
    * shows, and the ways that are at work now, shown or not.
    */
   record: { mode: RecordModeId; running: readonly RecordModeId[] }
+  /**
+   * Freeze, in the Record panel: whether a moment is held now, whether a
+   * press latches, how many seconds of the last moment are in hand for Keep,
+   * and why it last did nothing.
+   */
+  freeze: { held: boolean; latch: boolean; heldSec: number; note: string | null }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
   takesInUse: ReadonlySet<number>
   /** False when this browser keeps takes only until the page closes. */
@@ -810,6 +816,10 @@ export interface AgentHost {
   setKeepSource(source: KeepSource): void
   /** Shows a way of recording in the Record panel, and brings the panel up. Nothing starts or stops by it. */
   setRecordMode(mode: RecordModeId): void
+  /** Freeze: holds the sound of this moment (hold true) or lets it go, and sets the latch. */
+  setFreeze(change: { hold?: boolean; latch?: boolean }): Promise<void>
+  /** Keep in the Record panel, Freeze: the last moment held, as a take with its stroke. */
+  keepFrozen(): Promise<KeepOutcome>
   /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
   setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */

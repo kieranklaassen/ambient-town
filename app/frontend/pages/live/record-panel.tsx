@@ -4,6 +4,7 @@ import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react
 
 import { LIST_FRAME } from './instrument-rack'
 import { RECORD_CELLS_PER_ROW, RECORD_MODES, recordMode, type RecordModeId } from './record-modes'
+import FreezeBody, { type FreezeTools } from './record-freeze'
 import SingBody, { type SingTools } from './record-sing'
 
 /** The Record panel, as the page holds it: the mode that is shown, and each mode's own tools. */
@@ -13,6 +14,7 @@ export interface RecordTools {
   /** The modes that are doing something now, shown or not: each has a mark on its cell. */
   running: readonly RecordModeId[]
   sing: SingTools
+  freeze: FreezeTools
 }
 
 interface RecordPanelProps {
@@ -35,6 +37,7 @@ export interface RecordBodyProps {
 /** The body of each mode in `RECORD_MODES`: its controls, under the mode cells. */
 const RECORD_BODIES: Record<RecordModeId, (props: RecordBodyProps) => ReactNode> = {
   sing: ({ enabled, instrument, record }) => <SingBody enabled={enabled} instrument={instrument} sing={record.sing} />,
+  freeze: ({ enabled, record }) => <FreezeBody enabled={enabled} freeze={record.freeze} />,
 }
 
 /** How wide the panel is: fifteen cells of the grid, three to a mode cell. */

@@ -302,6 +302,7 @@ import { useLiveInput } from './use-live-input'
 import { useKeep, type KeepChannel } from './use-keep'
 import { readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
 import { singGridSec, useSing } from './use-sing'
+import { useFreeze } from './use-freeze'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { decodeSoundFile } from './session-audio-files'
@@ -1977,6 +1978,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     keep,
   })
   singEarlier.current = sing.earlierSec
+  // Freeze: a hold keeps the sound of this moment sounding, on a voice of the engine's own.
+  const freeze = useFreeze({ engineRef, started, storage: browserStorage(), keep })
   // The Record panel shows one way of recording at a time; which one is remembered in the browser.
   const [recordModeId, setRecordModeId] = useState<RecordModeId>(() => readRecordMode(browserStorage()))
   const showRecordMode = useCallback((mode: RecordModeId) => {
@@ -1987,8 +1990,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const recordRunning = useMemo(() => {
     const running: RecordModeId[] = []
     if (sing.on) running.push('sing')
+    if (freeze.held) running.push('freeze')
     return running
-  }, [sing.on])
+  }, [sing.on, freeze.held])
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
   // A ghost on the field was pressed: that section is the one to keep.
@@ -4197,6 +4201,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       },
     },
     record: { mode: recordModeId, running: recordRunning },
+    freeze: {
+      held: freeze.held,
+      latch: freeze.latch,
+      note: freeze.note,
+      // Read as it is asked for: the capture counts on without the page being rendered again.
+      get heldSec() {
+        return freeze.heldSec()
+      },
+    },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -4421,6 +4434,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       showChain('input')
       showRecordMode(mode)
     },
+    setFreeze: async (change) => {
+      if (change.latch !== undefined) freeze.setLatch(change.latch)
+      if (change.hold !== undefined) {
+        if (change.hold) {
+          showChain('input')
+          showRecordMode('freeze')
+        }
+        await freeze.hold(change.hold)
+      }
+    },
+    keepFrozen: freeze.keepFrozen,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
       if (take) deleteTake(take)
@@ -5746,6 +5770,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onVoiceChange: sing.setVoice,
             onKeep: () => void sing.keepSung(),
             onNoteDismiss: sing.clearNote,
+            },
+            freeze: {
+              held: freeze.held,
+              latch: freeze.latch,
+              note: freeze.note,
+              keeping: keep.state === 'keeping',
+              inputOn: input.capture.enabled,
+              view: freeze.view,
+              onPress: freeze.press,
+              onLatchChange: freeze.setLatch,
+              onKeep: () => void freeze.keepFrozen(),
+              onNoteDismiss: freeze.clearNote,
             },
           }}
         >

@@ -182,7 +182,12 @@ The **Input** tab of the device strip picks the audio interface and its channels
 
 Whatever plays the instrument (the computer keys, a MIDI keyboard, a Push, the chords) shows on the field as it is played, with nothing armed: each section of the playing as a dashed ghost where the playhead was, its sound with its notes drawn over it. Press a section and it is a stroke, in time with the loop: with the select tool anywhere on it, with any other tool its top-left corner. **Keep** in the transport (the key left of 1, **Mod+Shift+C** as Capture MIDI in Ableton Live, or the middle or left pedal) keeps everything that is drawn. A pause of two seconds with no key down starts a new section, and sections whose sound runs into each other fade across where they meet. The buffer behind it holds one pass of the loop, so a ghost lasts until the playhead comes round to it. The picker beside Keep points it at the live input instead, or at all strokes or the whole mix, which fold the last pass into one new brush. An agent has `keep_played` and `set_keep_source`. Rules, timing and what was checked: `docs/keep.md`.
 
-**Sing** in the **Record** panel of the device strip, beside Input, takes a hummed, whistled or sung line as notes on the instrument, each taken to the piece's key, and in **Hits** takes mouth sounds as short slices of the voice on the grid; **Keep** in the panel makes either a take and a stroke. An agent has `set_sing` and `keep_sung`. How it listens, what it keeps and what was checked: `docs/sing.md`.
+The **Record** panel of the device strip, beside Input, holds ways of recording that give something back, one cell each, with the controls of the one that is picked under the cells. Each has a page of its own:
+
+- **Sing** takes a hummed, whistled or sung line as notes on the instrument, each taken to the piece's key, and in **Hits** takes mouth sounds as short slices of the voice on the grid (`docs/sing.md`).
+- **Freeze** holds the sound of an instant, of the keys or the live input, as an endless still sound for as long as its cell is held, or with Latch until the next press (`docs/freeze.md`).
+
+Each has a **Keep** of its own that makes what it made a take and a stroke. An agent has `set_record_mode` for the cells, and for the ways `set_sing` and `keep_sung`, `freeze_moment` and `keep_frozen`.
 
 ### MIDI keyboards
 

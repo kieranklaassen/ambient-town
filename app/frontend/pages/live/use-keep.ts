@@ -156,6 +156,13 @@ export interface KeepHow {
   label?: (from: KeepChannel) => string | undefined
   /** What to say when there was nothing to keep. */
   nothing?: (windowSec: number) => string
+  /**
+   * What is kept was made elsewhere and is handed in here, in place of what
+   * the buffers hold: a record mode's own voice (`record-voice.ts`). Each
+   * lands as a take with its strokes like a section of the keys, under
+   * `label`; the buffers and their ghosts are left as they are.
+   */
+  bring?: () => Promise<readonly KeptPhrase[]>
 }
 
 /** A stroke or a ghost that has been laid, as the search for a line reads it. */
@@ -526,7 +533,7 @@ export function useKeep(options: UseKeepOptions) {
     // A button hands its click here: only a ghost names a section.
     const named: SectionName | undefined =
       typeof section === 'number' ? { section, from: typeof from === 'string' ? from : first } : undefined
-    if (kept === 'input' && !engine.liveInputEnabled) {
+    if (!how?.bring && kept === 'input' && !engine.liveInputEnabled) {
       return refuse('The live input is off, so there is nothing of it to keep.')
     }
     // The sections its ghost is drawn under, read before the cut takes it out of the buffer.
@@ -545,7 +552,10 @@ export function useKeep(options: UseKeepOptions) {
       // The live input's own buffer, once the input has been on while Keep listens to it.
       const beside = keepChannels(kept).includes('input') ? inputBufferRef.current : null
       let cut: { phrase: KeptPhrase | null; from: KeepChannel }[]
-      if (named === undefined) {
+      if (how?.bring) {
+        // Made by a voice of its own: it lands as the keys' playing does, whatever Keep listens to.
+        cut = (await how.bring()).map((phrase) => ({ phrase, from: 'keys' as const }))
+      } else if (named === undefined) {
         // Each channel waits for its own sound to die away, side by side.
         const wanted = (channel: KeepChannel) => how?.only === undefined || how.only.includes(channel)
         const [keys, input] = await Promise.all([
