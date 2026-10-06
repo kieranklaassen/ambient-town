@@ -343,6 +343,8 @@ interface PresetBrowserProps extends PreviewModeProps {
   reveal?: string | null
   /** The row that makes a new preset in words: it heads the list, where what it makes is kept. */
   make?: ReactNode
+  /** What stands under the search and the packs, over the chips: the instruments of your own. The search stays the first row. */
+  under?: ReactNode
 }
 
 /** Instrument presets: the picked one loads, instrument and effects, onto the Keys channel. */
@@ -360,6 +362,7 @@ export function PresetBrowser({
   onDelete,
   reveal,
   make,
+  under,
   previewMode,
   onPreviewModeChange,
 }: PresetBrowserProps) {
@@ -436,6 +439,7 @@ export function PresetBrowser({
           allInfo={`Which presets the list holds. A pack is a hundred presets across every instrument that share one idea of sound; there are ${PACKS.length}.`}
         />
       )}
+      {under}
     </PatchBrowser>
   )
 }

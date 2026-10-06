@@ -5745,20 +5745,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onClean={remoteSounds ? undefined : (sample) => void clean.open(sample.id, sample.name)}
           onPull={remoteSounds ? undefined : (sample) => void pull.open(sample.id, sample.name)}
           presets={
-            <>
-            <MadeInstrumentRows
-              enabled={started}
-              instruments={madeLibrary.instruments}
-              playingId={madeInstrument.named?.id ?? null}
-              onLoad={(id) => void loadMadeInstrument(id)}
-              onRename={(id, name) => void made.renameInstrument(id, name)}
-              onDelete={remoteSounds ? undefined : (id) => void deleteMadeInstrument(id)}
-              onExport={remoteSounds ? undefined : (id, format) => void instrumentFiles.exportInstrument(id, format)}
-              onImport={remoteSounds ? undefined : (files) => void instrumentFiles.importFiles(files)}
-              note={instrumentFiles.note}
-              onThin={instrumentFiles.canThin ? () => void instrumentFiles.thin() : null}
-              onDismissNote={instrumentFiles.dismiss}
-            />
             <PresetBrowser
               enabled={started}
               canLoad={instrumentLoadingId === null}
@@ -5772,11 +5758,25 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               made={madeLibrary.presets}
               onDelete={(preset) => made.removePatch(preset.id)}
               reveal={madeInWords?.kind === 'instrument' ? String(madeInWords.id) : null}
+              under={
+                <MadeInstrumentRows
+                  enabled={started}
+                  instruments={madeLibrary.instruments}
+                  playingId={madeInstrument.named?.id ?? null}
+                  onLoad={(id) => void loadMadeInstrument(id)}
+                  onRename={(id, name) => void made.renameInstrument(id, name)}
+                  onDelete={remoteSounds ? undefined : (id) => void deleteMadeInstrument(id)}
+                  onExport={remoteSounds ? undefined : (id, format) => void instrumentFiles.exportInstrument(id, format)}
+                  onImport={remoteSounds ? undefined : (files) => void instrumentFiles.importFiles(files)}
+                  note={instrumentFiles.note}
+                  onThin={instrumentFiles.canThin ? () => void instrumentFiles.thin() : null}
+                  onDismissNote={instrumentFiles.dismiss}
+                />
+              }
               make={stationNotes.off ? <SwitchedOffLine what="chain" /> : makeRow}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />
-            </>
           }
           chains={
             <ChainBrowser
