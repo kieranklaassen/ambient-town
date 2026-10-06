@@ -201,7 +201,7 @@ describe('searchPalette', () => {
   ]
   const places = [
     place('Fade a stroke in and out', 'Stroke corners, the two fade knobs'),
-    place('Change the colour scheme', 'Settings menu'),
+    place('Change the colour scheme', 'Settings, Look, Colour scheme'),
     place('Set the loop length in bars', 'Paint toolbar, Bars', 'A stroke past the end is cut, with a fade.'),
     place('Play a note', 'On-screen keyboard; the transport stays as it is'),
   ]

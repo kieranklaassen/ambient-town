@@ -736,7 +736,7 @@ describe('audio from Link in the settings panel', () => {
   it('says where a channel is picked while Link is on', () => {
     const container = renderSettings({ on: true, canReceive: true })
     const line = screen.getByTestId('link-receive')
-    expect(line.textContent).toBe('Audio from Link: pick a channel under In.')
+    expect(line.textContent).toBe('Audio from Link: pick a channel under Audio, Input.')
     expect(line.getAttribute('data-can-receive')).toBe('true')
     expect(info(line)).toContain('is listed among the input devices')
     expect(undescribedControls(container)).toEqual([])
@@ -745,7 +745,7 @@ describe('audio from Link in the settings panel', () => {
   it('says the channels show once Link is on', () => {
     renderSettings({ on: false, canReceive: true })
     const line = screen.getByTestId('link-receive')
-    expect(line.textContent).toBe('Audio from Link shows under In once Link is on.')
+    expect(line.textContent).toBe('Audio from Link shows under Audio, Input once Link is on.')
     expect(info(line)).toContain('The channels show once Link is on')
   })
 
@@ -759,8 +759,8 @@ describe('audio from Link in the settings panel', () => {
   })
 
   it('has the same words wherever the line is asked for', () => {
-    expect(linkReceiveLine({ on: true })).toBe('Audio from Link: pick a channel under In.')
-    expect(linkReceiveLine({ on: false, canReceive: true })).toBe('Audio from Link shows under In once Link is on.')
+    expect(linkReceiveLine({ on: true })).toBe('Audio from Link: pick a channel under Audio, Input.')
+    expect(linkReceiveLine({ on: false, canReceive: true })).toBe('Audio from Link shows under Audio, Input once Link is on.')
     for (const line of [
       linkReceiveLine({ on: true }),
       linkReceiveLine({ on: false }),

@@ -16,7 +16,7 @@ import { linkEntryInfo } from './live-input-settings'
 import type { InputDevice } from './use-live-input'
 import { useSwitchedOff } from './use-station-notes'
 
-/** The audio devices and the buffer, as the settings panel shows and changes them. */
+/** The audio devices and the buffer, as the settings show and change them. */
 export interface AudioSettings {
   output: {
     /** False where the browser plays to the system's output and nothing else. */
@@ -165,10 +165,10 @@ export function audioNotes(audio: AudioSettings): { key: string; text: string; i
   return notes
 }
 
-const LABEL_CELL = 'flex w-[30px] shrink-0 items-center border-r border-al-border px-1.5 text-al-dim'
+const LABEL_CELL = 'flex w-[50px] shrink-0 items-center border-r border-al-border px-1.5 text-al-dim'
 
 /**
- * The settings panel's Audio rows: where the sound goes out, where the input
+ * The Audio section of the settings: where the sound goes out, where the input
  * comes in, the buffer the output is asked for, and what the output is
  * running at now. All three choices belong to this machine and are kept in
  * this browser; none is part of a piece.
@@ -228,7 +228,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
       </p>
       <div className="al-bar flex h-5 border-b border-al-border">
         <span className={LABEL_CELL} {...outputInfo}>
-          Out
+          Output
         </span>
         <select
           aria-label="Output device"
@@ -254,7 +254,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
       </div>
       <div className="al-bar flex h-5 border-b border-al-border">
         <span className={LABEL_CELL} {...inputInfo}>
-          In
+          Input
         </span>
         <select
           aria-label="Input device"
@@ -287,7 +287,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
       </div>
       <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Buffer">
         <span className={LABEL_CELL} {...bufferRowInfo}>
-          Buf
+          Buffer
         </span>
         {BUFFER_CHOICES.map((buffer) => (
           <button
@@ -297,7 +297,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
             aria-checked={audio.buffer === buffer}
             disabled={off !== null}
             onClick={() => audio.onBufferChange(buffer)}
-            className={`al-cell w-[30px] px-0 last:border-r-0 ${audio.buffer === buffer ? 'al-cell--on' : ''}`}
+            className={`al-cell flex-1 px-0 last:border-r-0 ${audio.buffer === buffer ? 'al-cell--on' : ''}`}
             data-testid={`audio-buffer-${buffer}`}
             {...infoProps(buffer === 'min' ? 'Smallest buffer' : `Buffer ${buffer}`, bufferInfo(buffer, audio))}
           >

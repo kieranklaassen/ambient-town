@@ -92,7 +92,7 @@ allow the app to find devices on the local network if macOS asks.
 - A session at a tempo outside 40 to 240 is not followed, and the cell says
   so.
 
-**Start and stop together** (Settings, under Ableton Link) shares Play and
+**Start and stop together** (Settings, Link) shares Play and
 Stop with every peer that has the same option on. In Live it is "Start Stop
 Sync" in the same settings page. It is off by default, as in Live.
 
@@ -110,7 +110,7 @@ inputs: `get_live_input` lists them and `set_input_source` picks one (see
 
 ## Link Audio: the master into Live
 
-**Send audio to Link** in Settings sends the master to the session as an
+**Send audio to Link** in Settings, under Link, sends the master to the session as an
 audio channel named **Main**, from a peer named **Ambient Town**. A program
 with Link Audio can pick that channel as an input, to monitor or record it.
 Each block of audio carries the beat it is heard on here, so the receiver can
@@ -159,11 +159,11 @@ all.
   stays until one of those happens, because the program that sends the
   channel is likely the window in front when it appears. On a screen with the
   one-row bar the note shows under the bar with the others.
-- **Mic tab, the device picker**, and **Settings → Audio → In**: after the
+- **Mic tab, the device picker**, and **Settings → Audio → Input**: after the
   hardware inputs, one entry for each channel, `Link: Main (Live)`: the
   channel's name and, in brackets, the program that sends it.
-- **Settings**, under the Link switches, one line: `Audio from Link: pick a
-  channel under In.`, or what stands in the way.
+- **Settings → Link**, under the two switches, one line: `Audio from Link:
+  pick a channel under Audio, Input.`, or what stands in the way.
 
 **How it is remembered.** The choice is kept with the other input settings,
 under an id made of the two names (`link:Live/Main`), so the same channel is
@@ -224,7 +224,7 @@ refuses a Link input and says why.
 A program that does not send Link Audio can still be played in through a
 loopback driver (BlackHole on a Mac, for one): the program plays to the
 driver, and the driver is an input device like any other, so it shows under
-**Settings → Audio → In** and in the Mic tab's picker. That way in carries no
+**Settings → Audio → Input** and in the Mic tab's picker. That way in carries no
 beat: takes are placed by the round trip, measured or estimated, as for a
 microphone (`docs/live-input-latency.md`). This is read from the code; no
 loopback driver has been tried.

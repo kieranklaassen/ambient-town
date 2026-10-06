@@ -24,7 +24,7 @@ A new cell in the top bar needs nothing for a phone: it lands in the menu. Give 
 
 ## Size
 
-A 20px row is right for a pointer and small for a finger. On a touch screen the Settings menu has a Size row: 100%, 125% or 150% (`display-size.ts`). A phone starts at 125%, an iPad at 100%.
+A 20px row is right for a pointer and small for a finger. On a touch screen the settings have a Size row, under Look: 100%, 125% or 150% (`display-size.ts`). A phone starts at 125%, an iPad at 100%.
 
 The page is not scaled in CSS. The viewport is told a scale and held to it, so the browser lays the page out in fewer, larger pixels: every measure in the app stays in its own pixels and nothing has to divide by a scale. That only works where the page is the whole tab on a touch screen. A desktop browser takes no notice of the viewport, and there the row is not shown and `set_layout` refuses `displaySize`.
 

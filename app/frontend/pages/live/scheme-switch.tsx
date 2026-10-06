@@ -59,11 +59,11 @@ interface SchemeSwitchProps {
   className?: string
 }
 
-/** The schemes as rows of three cells, each cell one row high; it sits in the settings panel. */
+/** The schemes as rows of three cells, each cell one row high and a third of the row wide; it sits in the Look section of the settings. */
 export default function SchemeSwitch({ scheme, onSchemeChange, className = '' }: SchemeSwitchProps) {
   return (
     <div
-      className={`grid grid-cols-[repeat(3,60px)] ${className}`}
+      className={`grid grid-cols-3 ${className}`}
       role="radiogroup"
       aria-label="Colour scheme"
       {...infoProps('Colour scheme', 'Nine sets of colours for the whole page, four dark and five light. The lit one is in use.')}
@@ -75,7 +75,7 @@ export default function SchemeSwitch({ scheme, onSchemeChange, className = '' }:
           role="radio"
           aria-checked={scheme === entry.scheme}
           onClick={() => onSchemeChange(entry.scheme)}
-          className={`al-cell h-5 w-[60px] border-b border-al-border nth-[3n]:border-r-0 ${scheme === entry.scheme ? 'al-cell--on' : ''}`}
+          className={`al-cell h-5 border-b border-al-border nth-[3n]:border-r-0 ${scheme === entry.scheme ? 'al-cell--on' : ''}`}
           data-testid={`scheme-${entry.scheme}`}
           {...infoProps(
             entry.label,

@@ -571,8 +571,8 @@ describe('sharing in the parity matrix', () => {
   const toolsAt = (where: RegExp) => rows.filter((row) => where.test(row.where)).flatMap((row) => row.tools)
 
   it('has a row for what each sharing control does', () => {
-    expect(toolsAt(/Settings menu, Your name/)).toEqual(['set_account_name'])
-    expect(new Set(toolsAt(/Settings menu, Invitations/))).toEqual(new Set(['invite_person']))
+    expect(toolsAt(/Settings, Account, Your name/)).toEqual(['set_account_name'])
+    expect(new Set(toolsAt(/Settings, Account, Invitations/))).toEqual(new Set(['invite_person']))
     expect(new Set(toolsAt(/Share on a row/))).toEqual(new Set(['share_session']))
     expect(toolsAt(/Shared with you, Copy/)).toEqual(['copy_shared_session'])
     expect(toolsAt(/Shared with you, Remove/)).toEqual(['share_session'])

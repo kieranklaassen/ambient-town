@@ -1035,11 +1035,11 @@ function LinkMenuCell({ link, menu }: { link: LinkCell; menu: LinkMenu | undefin
               menu.onConfigure()
             }}
             className="al-tab w-full gap-1"
-            title="Opens the settings, where the rest of Link is"
+            title="Opens the settings at Link, where the rest of it is"
             data-testid="link-menu-configure"
             {...infoProps(
               'Configure Link',
-              'Opens the settings, where the rest of Link is: its two switches again, and where audio from the session comes in.',
+              'Opens the settings at their Link section, where the rest of Link is: its two switches again, and where audio from the session comes in.',
             )}
           >
             <Tick on={false} />

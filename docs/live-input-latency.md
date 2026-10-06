@@ -31,7 +31,7 @@ live-mix unified plan, unit U27 (requirements R15 partial, R16).
 Settings, Audio (`pages/live/audio-settings.tsx`, `use-audio-output.ts`,
 `audio/audio-output.ts`):
 
-- **Out** lists the outputs the browser offers (`enumerateDevices`,
+- **Output** lists the outputs the browser offers (`enumerateDevices`,
   `audiooutput`). Picking one moves what is playing at once
   (`AudioContext.setSinkId`), and the next start opens the context on it, so
   it runs at that device's own sample rate. A chosen device that is unplugged
@@ -39,12 +39,12 @@ Settings, Audio (`pages/live/audio-settings.tsx`, `use-audio-output.ts`,
   A browser shows device names only after the microphone has been allowed
   once ("Show device names"); the desktop app shows them without asking.
   Safari and Firefox cannot choose an output and play to the system's.
-- **In** is the same input picker as the Mic tab. In the desktop app with
+- **Input** is the same input picker as the Mic tab. In the desktop app with
   Link on it also lists the channels other Link programs send, after the
   hardware inputs (`Link: Main (Live)`); a loopback driver such as BlackHole
   is a hardware input here like any other. See "Link Audio in" in
   `docs/link.md`.
-- **Buf** is the buffer the output device is asked for: `Min` (one render
+- **Buffer** is the buffer the output device is asked for: `Min` (one render
   quantum, 128 frames, where the device gives it), 256, 512, 1k, 2k frames.
   It is fixed when audio starts, so a change starts the app again (the
   piece is kept). The line under it reads what the device gave: rate,
@@ -192,8 +192,8 @@ The acceptance line for U27 is "monitoring playable, ~50 ms or better".
 Steps:
 
 1. `bin/dev`, open the workstation. Audio starts by itself; click once if the header asks.
-2. Settings, Audio: pick the interface under **Out** and **In**, leave
-   **Buf** on Min. Power on **Live input** and allow the microphone. The
+2. Settings, Audio: pick the interface under **Output** and **Input**, leave
+   **Buffer** on Min. Power on **Live input** and allow the microphone. The
    readout shows Base / Output / Input.
 3. Either put the speakers within reach of the microphone, or on an audio
    interface run a loopback cable (output → input). Press **Measure round
