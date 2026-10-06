@@ -4,6 +4,7 @@
 // need none (reading, painting, making sounds, which are rendered offline)
 // run as they do in a browser before Start audio.
 
+import { PROMPT_SHAPES, makePrompt, shapeNamed, type PromptKind } from '@/audio/prompts'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -452,6 +453,21 @@ export interface TestHost extends AgentHost {
   }
 }
 
+/** A prompt as the page reports it, in C major on the key's own chord at 120 beats a minute. */
+function describeTestPrompt(kind: PromptKind, index: number, shown: boolean): AgentPageState['prompt'] {
+  const prompt = makePrompt(kind, index, { root: 0, scale: 'major' }, 0)
+  return {
+    shown,
+    kind,
+    name: prompt.name,
+    words: prompt.words,
+    notes: prompt.notes.map((one) => ({ note: one.note, atSec: one.atBeat * 0.5, durationSec: one.beats * 0.5 })),
+    lengthSec: prompt.beats * 0.5,
+    degree: 0,
+    atSec: 0,
+  }
+}
+
 export function createTestHost(options: TestHostOptions = {}): TestHost {
   const arrangement = new Arrangement()
   const made = new MadeLibrary(options.storage ?? null)
@@ -662,6 +678,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     keep: { state: 'idle', source: 'played', heldSec: 0, sections: [] },
     record: { mode: 'sing', running: [] },
     freeze: { held: false, latch: false, heldSec: 0, note: null },
+    prompt: describeTestPrompt('chord', 0, false),
     answer: { on: false, phase: null, round: 0, from: 'key', beats: 4, lengthSec: 2, lead: false, note: null },
     grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
@@ -1793,6 +1810,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (page.grains.sound === null) return false
       page.grains = { ...page.grains, sounding: false }
       page.instrumentId = 'grain-synth'
+      return true
+    },
+    // Play this as the page has it, in the tests' key (C major) on its own chord; Another takes the next shape.
+    setPrompt: (change) => {
+      log.push(`prompt ${JSON.stringify(change)}`)
+      const kind = change.kind ?? page.prompt.kind
+      let index = kind === page.prompt.kind ? shapeNamed(kind, page.prompt.name) : 0
+      if (change.shape !== undefined) {
+        index = shapeNamed(kind, change.shape)
+        if (index < 0) return false
+      } else if (change.another) index = (index + 1) % PROMPT_SHAPES[kind].length
+      page.prompt = describeTestPrompt(kind, index, true)
+      page.record = { ...page.record, mode: 'play' }
       return true
     },
     // Answer with nothing sounding behind it: switched on it is in the call of its first round, and one answer counts as played.

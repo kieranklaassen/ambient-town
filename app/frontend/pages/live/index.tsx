@@ -27,7 +27,7 @@ import { findDesktopAgent } from '@/agent/desktop'
 import { generateAndKeep } from '@/agent/tools/generating'
 import { fillSketchWith } from '@/agent/tools/sketches'
 import { GENERATED_KIND_LABELS } from '@/audio/generated-sounds'
-import { beatSecAt, clampBpm, loopLengthAt } from '@/audio/tempo'
+import { BEAT_SEC, beatSecAt, clampBpm, loopLengthAt } from '@/audio/tempo'
 import CommandPalette from './command-palette'
 import { palettePlaces, type PaletteAsk } from './palette'
 import { usePaletteCommands } from './use-palette-commands'
@@ -305,6 +305,7 @@ import { singGridSec, useSing } from './use-sing'
 import { useFreeze } from './use-freeze'
 import { useGrains } from './use-grains'
 import { useAnswer } from './use-answer'
+import { usePrompt } from './use-prompt'
 import { createMarksStore } from './record-marks'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
@@ -2032,6 +2033,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }, [selected, brushSample])
   // What the ways of recording mark on the field: the room for an answer, notes to play.
   const [recordMarks] = useState(createMarksStore)
+  const [promptMarks] = useState(createMarksStore)
+  const fieldMarks = useMemo(() => [recordMarks, promptMarks], [recordMarks, promptMarks])
   // Answer the piece: a call sounds, then as long again is left for an answer.
   const answerChord = chords.tools.playing && chords.tools.step >= 0 ? chords.tools.step : chords.tools.hold
   const answer = useAnswer({
@@ -2056,6 +2059,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setRecordModeId(mode)
     storeRecordMode(browserStorage(), mode)
   }, [])
+  // Play this: a chord, a pattern or a phrase to play, shown while its cell is the one picked.
+  const prompt = usePrompt({
+    engineRef,
+    storage: browserStorage(),
+    scale,
+    chord: () => (answerChord === null ? null : (chordSetup.degrees[answerChord] ?? null)),
+    shown: recordModeId === 'play',
+    marks: promptMarks,
+  })
   // The ways that are at work now, shown or not.
   const recordRunning = useMemo(() => {
     const running: RecordModeId[] = []
@@ -4282,6 +4294,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return freeze.heldSec()
       },
     },
+    prompt: {
+      shown: recordModeId === 'play',
+      kind: prompt.kind,
+      name: prompt.prompt.name,
+      words: prompt.prompt.words,
+      notes: prompt.prompt.notes.map((one) => ({ note: one.note, atSec: one.atBeat * BEAT_SEC, durationSec: one.beats * BEAT_SEC })),
+      lengthSec: prompt.prompt.beats * BEAT_SEC,
+      degree: prompt.degree,
+      atSec: prompt.atSec,
+    },
     answer: {
       on: answer.on,
       phase: answer.phase,
@@ -4583,6 +4605,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       }
     },
     keepAnswer: answer.keepAnswer,
+    setPrompt: (change) => {
+      showChain('input')
+      showRecordMode('play')
+      if (change.shape !== undefined) return prompt.pick(change.shape, change.kind)
+      if (change.kind !== undefined) prompt.setKind(change.kind)
+      if (change.another) prompt.another()
+      return true
+    },
     grainsAsInstrument: grains.makeInstrument,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
@@ -5494,7 +5524,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onPaintEnd={endPaint}
           recording={recording.strokes}
           played={keep.ghosts}
-          marks={recordMarks}
+          marks={fieldMarks}
           onKeepPlayed={keepGhost}
           proposals={proposed}
           onProposalKeep={(id) => keepProposals([id])}
@@ -5855,6 +5885,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onScaleChange: (next) => arrangement.setKey(next),
             latched,
             computerKeys,
+            shown: recordModeId === 'play' ? prompt.keys : undefined,
           }}
           chords={chords.tools}
           surface={surface}
@@ -5922,6 +5953,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onLatchChange: freeze.setLatch,
               onKeep: () => void freeze.keepFrozen(),
               onNoteDismiss: freeze.clearNote,
+            },
+            play: {
+              prompt: prompt.prompt,
+              keyName: chordKeyName(scale),
+              chordName: answerChord === null ? null : (chordNames(chordSetup, scale).find((_, slot) => chordSetup.degrees[slot] === prompt.degree)?.label ?? null),
+              keeping: keep.state === 'keeping',
+              onKindChange: prompt.setKind,
+              onAnother: prompt.another,
+              onKeep: () => void keepNow(),
             },
             answer: {
               on: answer.on,

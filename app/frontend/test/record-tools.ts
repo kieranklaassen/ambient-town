@@ -8,6 +8,8 @@ import type { RecordTools } from '@/pages/live/record-panel'
 import type { AnswerTools } from '@/pages/live/record-answer'
 import type { FreezeTools } from '@/pages/live/record-freeze'
 import type { GrainsTools } from '@/pages/live/record-grains'
+import type { PlayThisTools } from '@/pages/live/record-play'
+import { makePrompt } from '@/audio/prompts'
 import type { SingTools } from '@/pages/live/record-sing'
 
 export function singTools(change: Partial<SingTools> = {}): SingTools {
@@ -99,6 +101,19 @@ export function answerTools(change: Partial<AnswerTools> = {}): AnswerTools {
   }
 }
 
+export function playTools(change: Partial<PlayThisTools> = {}): PlayThisTools {
+  return {
+    prompt: makePrompt('chord', 0, { root: 2, scale: 'minor' }, 0),
+    keyName: 'D minor',
+    chordName: null,
+    keeping: false,
+    onKindChange: vi.fn(),
+    onAnother: vi.fn(),
+    onKeep: vi.fn(),
+    ...change,
+  }
+}
+
 /** The panel showing `mode`, every way at rest unless `change` says otherwise. */
 export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordTools> = {}): RecordTools {
   return {
@@ -109,6 +124,7 @@ export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordT
     freeze: freezeTools(),
     grains: grainsTools(),
     answer: answerTools(),
+    play: playTools(),
     ...change,
   }
 }

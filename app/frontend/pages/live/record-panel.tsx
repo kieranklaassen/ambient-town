@@ -7,6 +7,7 @@ import { RECORD_CELLS_PER_ROW, RECORD_MODES, recordMode, type RecordModeId } fro
 import AnswerBody, { type AnswerTools } from './record-answer'
 import FreezeBody, { type FreezeTools } from './record-freeze'
 import GrainsBody, { type GrainsTools } from './record-grains'
+import PlayThisBody, { type PlayThisTools } from './record-play'
 import SingBody, { type SingTools } from './record-sing'
 
 /** The Record panel, as the page holds it: the mode that is shown, and each mode's own tools. */
@@ -19,6 +20,7 @@ export interface RecordTools {
   freeze: FreezeTools
   grains: GrainsTools
   answer: AnswerTools
+  play: PlayThisTools
 }
 
 interface RecordPanelProps {
@@ -44,6 +46,7 @@ const RECORD_BODIES: Record<RecordModeId, (props: RecordBodyProps) => ReactNode>
   freeze: ({ enabled, record }) => <FreezeBody enabled={enabled} freeze={record.freeze} />,
   grains: ({ enabled, record }) => <GrainsBody enabled={enabled} grains={record.grains} />,
   answer: ({ enabled, record }) => <AnswerBody enabled={enabled} answer={record.answer} />,
+  play: ({ enabled, record }) => <PlayThisBody enabled={enabled} play={record.play} />,
 }
 
 /** How wide the panel is: fifteen cells of the grid, three to a mode cell. */
@@ -78,7 +81,6 @@ export default function RecordPanel({ enabled, instrument, narrow = false, recor
   const tight = useSyncExternalStore(watchTight, isTight, () => false)
   const picker = narrow || tight
   const shown = recordMode(mode)
-  const cellPx = RECORD_PANEL_PX / RECORD_CELLS_PER_ROW
   const said = (id: RecordModeId) =>
     infoText(
       recordMode(id).info,
@@ -126,7 +128,7 @@ export default function RecordPanel({ enabled, instrument, narrow = false, recor
                 title={one.title}
                 onClick={() => onModeChange(one.id)}
                 className={`al-cell h-5 ${one.id === mode ? 'al-cell--on' : ''}`}
-                style={{ flex: `0 0 ${cellPx}px` }}
+                style={{ flex: `0 0 ${100 / RECORD_CELLS_PER_ROW}%` }}
                 data-testid={`record-mode-${one.id}`}
                 data-running={running.includes(one.id) ? '' : undefined}
                 {...infoProps(one.label, said(one.id))}

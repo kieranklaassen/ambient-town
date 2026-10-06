@@ -41,6 +41,8 @@ interface KeyboardProps {
   lock?: ScaleLock | null
   /** Notes the latch is holding; each one's own key stays lit. */
   latched?: readonly number[]
+  /** Notes a prompt suggests (`use-prompt.ts`): each one's key is marked. A mark is not a press: nothing sounds. */
+  shown?: readonly number[]
 }
 
 /**
@@ -74,6 +76,7 @@ export default function Keyboard({
   compact = false,
   lock = null,
   latched = [],
+  shown = [],
 }: KeyboardProps) {
   const heldBySource = useRef<Map<string, number>>(new Map())
   const [octaveOffset, setOctaveOffset] = useState(0)
@@ -182,6 +185,8 @@ export default function Keyboard({
         // lock moves onto it. That key lets go of it even if the scale has
         // since moved away.
         const lit = latched.includes(sounding)
+        // The key that plays a suggested note, once: the note's own key, not one the lock moves onto it.
+        const marked = shown.includes(plays) && plays === sounding
         const sourceId = `pointer:${key}`
         return (
           <button
@@ -191,6 +196,7 @@ export default function Keyboard({
             title={keyboardNoteLabel(plays)}
             data-note={plays}
             data-latched={lit ? '' : undefined}
+            data-shown={marked ? '' : undefined}
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId)
               press(sourceId, sounding)
@@ -200,7 +206,7 @@ export default function Keyboard({
             onPointerLeave={() => release(sourceId)}
             // A finger held on a key is the note, however it drifts: the chain does not scroll under it.
             // A key the scale lock moves is held back, and so is every key before audio starts. Under a finger a black key is held back without showing what lies under it (`al-key--black`).
-            className={`al-key flex touch-none flex-col items-center justify-end rounded-[1px] border border-al-border pb-1 text-[10px] transition-colors select-none disabled:opacity-40 ${black ? 'al-key--black' : ''} ${plays === sounding ? '' : 'al-key--moved opacity-60'} ${keySizeClass(black, compact, lit)}`}
+            className={`al-key flex touch-none flex-col items-center justify-end rounded-[1px] border border-al-border pb-1 text-[10px] transition-colors select-none disabled:opacity-40 ${black ? 'al-key--black' : ''} ${marked ? 'al-key--shown' : ''} ${plays === sounding ? '' : 'al-key--moved opacity-60'} ${keySizeClass(black, compact, lit)}`}
             {...infoProps(
               keyboardNoteLabel(lit ? sounding : plays),
               infoText(
@@ -211,6 +217,7 @@ export default function Keyboard({
                     : plays === sounding
                       ? `Plays ${keyboardNoteLabel(plays)} on the instrument while it is held down, or with Latch on until it is pressed again.`
                       : `Plays ${keyboardNoteLabel(plays)}: ${keyboardNoteLabel(sounding)} is not in the scale, and the scale lock moves this key to the nearest note that is.`,
+                marked && 'Marked: Play this, in the Record panel of the Mic chain, suggests this note. It is a suggestion; nothing checks it.',
                 computerKeys && keysLine(key.toUpperCase()),
               ),
             )}

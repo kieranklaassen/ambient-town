@@ -602,7 +602,7 @@ interface TimelineProps {
    * and listened for where it is drawn, and does not render the timeline again.
    */
   /** What a way of recording marks on the field while it is at work: a stretch left empty, notes to play. */
-  marks?: ReadableValue<FieldMarks>
+  marks?: readonly ReadableValue<FieldMarks>[]
   played?: ReadableValue<readonly KeepGhostStroke[]>
   /** A section of what was played was pressed: keep it. */
   onKeepPlayed?: (section: number, from: KeepChannel) => void
@@ -2866,7 +2866,7 @@ export default function Timeline({
                       onKeep={onKeepPlayed}
                     />
                   )}
-                  {pxPerSec > 0 && marks && <RecordMarks marks={marks} pxPerSec={pxPerSec} />}
+                  {pxPerSec > 0 && marks?.map((one, index) => <RecordMarks key={index} marks={one} pxPerSec={pxPerSec} />)}
                   {pxPerSec > 0 &&
                     proposals.map((proposal) => (
                       <ProposedStroke

@@ -2,10 +2,11 @@
 // back. Sing's tools are with the live input's (`io.ts`); the panel's mode
 // cells and the ways that came after it are here.
 
+import { PROMPT_KINDS, PROMPT_SHAPES, type PromptKind } from '@/audio/prompts'
 import { RECORD_MODES, RECORD_MODE_IDS, recordMode, type RecordModeId } from '@/pages/live/record-modes'
 
 import type { AgentHost } from '../host'
-import { NO_ARGUMENTS, boolean, choice, fail, integer, number, object, round, type AgentTool } from '../tool'
+import { NO_ARGUMENTS, boolean, choice, fail, integer, number, object, round, string, type AgentTool } from '../tool'
 import { findSound, needEngine } from './shared'
 import { describeStroke } from './strokes'
 
@@ -61,6 +62,22 @@ function describeAnswer(host: AgentHost) {
     lengthSec: round(answer.lengthSec, 2),
     lead: answer.lead,
     ...(answer.note ? { note: answer.note } : {}),
+  }
+}
+
+function describePrompt(host: AgentHost) {
+  const { prompt } = host.state()
+  return {
+    // Its notes are on the field and on the keys only while Play this is the way shown.
+    shown: prompt.shown,
+    kind: prompt.kind,
+    name: prompt.name,
+    words: prompt.words,
+    lengthSec: round(prompt.lengthSec, 2),
+    notes: prompt.notes.map((one) => ({ note: one.note, atSec: round(one.atSec, 3), durSec: round(one.durationSec, 3) })),
+    // Where on the loop its ghost notes begin.
+    onFieldAtSec: round(prompt.atSec, 2),
+    shapes: PROMPT_SHAPES[prompt.kind].map((shape) => shape.name),
   }
 }
 
@@ -235,6 +252,29 @@ export const recordTools: AgentTool[] = [
       await host.settle()
       if (!outcome.kept) fail(outcome.reason)
       return { ...describeKept(host, outcome), ...describeAnswer(host) }
+    },
+  },
+  {
+    name: 'show_prompt',
+    title: 'Show something to play',
+    description:
+      'Play this, in the Record panel beside Input: shows the person something small to play, made by rule from the piece\'s key and the chord that sounds now (the key\'s own chord when none plays). kind picks a chord to hold, a pattern to repeat or a phrase to play; another true draws a different shape of that kind by lot; shape picks one by its name (shapes lists the names of the kind shown). Any of them brings the panel up on Play this, and the prompt is then drawn on a stave in the panel, as ghost notes on the field at the playhead, and as marked keys on the keyboard, with one line of words. It reports the prompt: its name, its words, and its notes (note numbers, each with where it lies and how long it lasts, in seconds), all on the keys from C3 to E♭4 and in the key. It is a suggestion: nothing plays it, nothing listens for it and nothing is scored. You can play it yourself with play_notes from the notes reported. What the person plays is kept by keep_played, as anything played is. Without arguments it only reports the prompt as it stands. The kind and the shape are kept in the browser, not in the piece.',
+    area: 'input',
+    input: object({
+      kind: choice('What kind of thing to play.', PROMPT_KINDS),
+      another: boolean('Draw a different shape of the kind by lot.'),
+      shape: string('A shape by its name, of the kind given or the kind shown: "Still water".'),
+    }),
+    run: async (args: { kind?: PromptKind; another?: boolean; shape?: string }, host) => {
+      if (args.kind !== undefined || args.another || args.shape !== undefined) {
+        const found = host.setPrompt({ kind: args.kind, another: args.another, shape: args.shape })
+        if (!found) {
+          const kind = args.kind ?? host.state().prompt.kind
+          fail(`No ${kind} is called "${args.shape}". The ${kind}s are: ${PROMPT_SHAPES[kind].map((shape) => shape.name).join(', ')}.`)
+        }
+      }
+      await host.settle()
+      return describePrompt(host)
     },
   },
 ]

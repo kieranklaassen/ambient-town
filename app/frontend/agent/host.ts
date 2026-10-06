@@ -381,6 +381,23 @@ export interface AgentPageState {
    */
   freeze: { held: boolean; latch: boolean; heldSec: number; note: string | null }
   /**
+   * Play this, in the Record panel: whether it is the way shown (its notes
+   * are then on the field and on the keys), the kind and the shape by name,
+   * its line of words, its notes with where each lies in seconds, its
+   * length, the chord it was made on as a degree of the key, and where on
+   * the loop its ghost notes begin.
+   */
+  prompt: {
+    shown: boolean
+    kind: 'chord' | 'pattern' | 'phrase'
+    name: string
+    words: string
+    notes: readonly { note: number; atSec: number; durationSec: number }[]
+    lengthSec: number
+    degree: number
+    atSec: number
+  }
+  /**
    * Answer, in the Record panel: whether it runs, which half of the round it
    * is in (null while off), the round from 1, where the call comes from, its
    * length in beats and in seconds, whether the answer leads, and why it
@@ -875,6 +892,11 @@ export interface AgentHost {
   keepGrains(): Promise<KeepOutcome>
   /** Instrument in the Record panel, Grains: the open sound under the keys as the Grain instrument. Answers whether it was done. */
   grainsAsInstrument(): Promise<boolean>
+  /**
+   * Play this: shows it, and picks a kind, another shape of the kind by lot,
+   * or a shape by name. Answers false when no shape has that name.
+   */
+  setPrompt(change: { kind?: 'chord' | 'pattern' | 'phrase'; another?: boolean; shape?: string }): boolean
   /** Answer: switches it on or off, and sets where the call comes from, its length in beats and whether the answer leads. */
   setAnswer(change: { on?: boolean; from?: 'key' | 'stroke'; beats?: 2 | 4 | 8; lead?: boolean }): Promise<void>
   /** Keep in the Record panel, Answer: what was played in answer, as takes with their strokes. */

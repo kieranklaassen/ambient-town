@@ -142,7 +142,7 @@ describe('the mode cells', () => {
     expect(RECORD_PANEL_PX % 20).toBe(0)
     expect((RECORD_PANEL_PX / RECORD_CELLS_PER_ROW) % 20).toBe(0)
     render(<RecordPanel enabled instrument="Glass Pad" record={recordWith(tools())} />)
-    expect(screen.getByTestId('record-mode-sing').style.flex).toBe(`0 0 ${RECORD_PANEL_PX / RECORD_CELLS_PER_ROW}px`)
+    expect(screen.getByTestId('record-mode-sing').style.flex).toBe(`0 0 ${100 / RECORD_CELLS_PER_ROW}%`)
   })
 
   it('remembers the way that was shown, and falls back to the first for one it does not know', () => {

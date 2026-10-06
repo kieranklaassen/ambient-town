@@ -36,7 +36,7 @@ const NOTE_FILL = 0.9
 /** The lowest note a call's chord may stand on: G3. A call sits in the middle of the keys. */
 const CALL_FLOOR = 55
 
-const stepsOf = (lock: ScaleLock) => SCALES.find((entry) => entry.id === lock.scale)?.steps ?? SCALES[0].steps
+const stepsOf = (lock: ScaleLock): readonly number[] => SCALES.find((entry) => entry.id === lock.scale)?.steps ?? SCALES[0].steps
 
 /** The note `degree` scale steps above the key's root at or over `CALL_FLOOR`; past the scale's end it goes on an octave up. */
 export function scaleNote(lock: ScaleLock, degree: number): number {

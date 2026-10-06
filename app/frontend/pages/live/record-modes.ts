@@ -40,6 +40,12 @@ export const RECORD_MODES = [
     title: 'Answer the piece: a short call sounds, then as long again is left for you',
     info: 'A short call sounds, made from the key and the chord that sounds or lifted from a stroke, and then the same length is left empty for your answer, round after round. Keep keeps what you played, without the call.',
   },
+  {
+    id: 'play',
+    label: 'Play this',
+    title: 'Play this: a chord, a pattern or a phrase to play, in the key of the piece',
+    info: 'Shows something small to play, made from the key and the chord that sounds: a chord, a pattern or a phrase, on a stave, as ghost notes on the field and as marked keys. It is a suggestion: nothing is scored. Keep keeps what you played.',
+  },
 ] as const satisfies readonly RecordMode[]
 
 export type RecordModeId = (typeof RECORD_MODES)[number]['id']

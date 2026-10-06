@@ -681,6 +681,7 @@ export default function DeviceStrip({
                 computerKeys={play.computerKeys}
                 lock={play.scaleOn ? play.scale : null}
                 latched={play.latched}
+                shown={play.shown}
               />
             </DeviceFrame>
             <DeviceFrame

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-297 things a person can do: 285 an agent can do too, through 172 tools, and 12 only a person can.
+301 things a person can do: 289 an agent can do too, through 173 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -775,6 +775,10 @@ message.
 | Let the answer just played become the next call | Device strip, Mic chain, Record: Answer, Lead | `answer_piece` | lead. It takes the notes of the keys, with the call from the key. |
 | Keep what was played in answer, without the call | Device strip, Mic chain, Record: Answer, Keep | `keep_answer` | Takes of the keys and the live input with their strokes; one undo step. Answer is switched off first. |
 | See where the round is and the room for the answer on the field, and read why it did not start | Device strip, Mic chain, Record: Answer, the round under the cells; the marked stretch on the field at the playhead; the note | `answer_piece` | Without arguments answer_piece reports the round, which half it is in (phase) and the note. |
+| See something to play: a chord, a pattern or a phrase in the key, on the chord that sounds | Device strip, Mic chain, Record: Play this, Chord, Pattern, Phrase | `show_prompt` | kind. The prompt is made by rule; the tool reports its name, its line of words and its notes. Nothing is scored. |
+| Ask for another prompt of the same kind | Device strip, Mic chain, Record: Play this, Another | `show_prompt` | another, by lot; or shape, by name, which the person has no control for. |
+| Read the prompt on a stave, as ghost notes on the field and as marked keys, with its line of words | Device strip, Mic chain, Record: Play this, the stave and the line under it; the field at the playhead; the keyboard in the Keys chain | `show_prompt` | Without arguments show_prompt reports the prompt as it stands and whether it is shown. The marks show only while Play this is the way picked. |
+| Keep what was played to a prompt | Device strip, Mic chain, Record: Play this, Keep | `keep_played` | The ordinary Keep of what was played: the prompt is not in it. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1033,6 +1037,7 @@ message.
 | `keep_grains` | Keep what the grains played | needs audio |
 | `answer_piece` | Call, and leave room for an answer |  |
 | `keep_answer` | Keep what was played in answer | needs audio |
+| `show_prompt` | Show something to play |  |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |

@@ -173,3 +173,37 @@ describe('answer_piece and keep_answer', () => {
     expect(result.on).toBe(false)
   })
 })
+
+describe('show_prompt', () => {
+  it('reports the prompt as it stands, without showing it', async () => {
+    const host = createTestHost()
+    const result = await call(host, 'show_prompt')
+    expect(result).toMatchObject({ shown: false, kind: 'chord', name: 'Still water', lengthSec: 2 })
+    expect(result.words).toMatch(/Three notes/)
+    expect(result.notes).toEqual([
+      { note: 48, atSec: 0, durSec: 2 },
+      { note: 52, atSec: 0, durSec: 2 },
+      { note: 55, atSec: 0, durSec: 2 },
+    ])
+    expect(result.shapes.length).toBeGreaterThanOrEqual(12)
+    expect(host.state().record.mode).toBe('sing')
+  })
+
+  it('picks a kind, another of it, and a shape by name, and shows the panel', async () => {
+    const host = createTestHost()
+    const pattern = await call(host, 'show_prompt', { kind: 'pattern' })
+    expect(pattern).toMatchObject({ shown: true, kind: 'pattern', name: 'Steady rain' })
+    expect(host.state().record.mode).toBe('play')
+    const next = await call(host, 'show_prompt', { another: true })
+    expect(next.kind).toBe('pattern')
+    expect(next.name).not.toBe('Steady rain')
+    const named = await call(host, 'show_prompt', { kind: 'phrase', shape: 'paper boat' })
+    expect(named.name).toBe('Paper boat')
+  })
+
+  it('refuses a name no shape has, and lists the ones there are', async () => {
+    const refused = await refusal(createTestHost(), 'show_prompt', { kind: 'chord', shape: 'Thunder' })
+    expect(refused).toMatch(/No chord is called "Thunder"/)
+    expect(refused).toMatch(/Still water/)
+  })
+})
