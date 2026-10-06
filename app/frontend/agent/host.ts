@@ -8,6 +8,7 @@
 // reads the state back.
 
 import type { PlayedAgain } from '@/audio/instrument-zones'
+import type { PullMoment } from '@/pages/live/use-pull-instrument'
 import type { LastNote, MadeOutcome, SampledKey } from '@/pages/live/use-sample-instrument'
 import type {
   ControlSource,
@@ -505,6 +506,23 @@ export interface AgentPageState {
     standOut: number
     moments: readonly { id: number; atMs: number; durationSec: number; byDb: number }[]
     hearing: number | null
+    note: string | null
+  }
+  /**
+   * Pull instrument: the sound that is open in its window (null when it is
+   * shut), the notes and hits found in it in the order they sound (a hit has
+   * no key), which are kept and the key each kept one lands on, the key hits
+   * start from, the moment being heard, the name the instrument will have,
+   * the sample memory what is kept takes, and why it last did nothing.
+   */
+  pull: {
+    sound: { soundId: number; name: string; durationSec: number } | null
+    moments: readonly PullMoment[]
+    hitsFrom: number
+    hearing: number | null
+    name: string
+    usedBytes: number
+    budgetBytes: number
     note: string | null
   }
   /**
@@ -1023,6 +1041,19 @@ export interface AgentHost {
   setShadow(change: { on?: boolean; after?: number; kind?: ShadowKind }): Promise<void>
   /** Keep in the Record panel, Tape: the pass of the reel that was heard, or the line, its shadow or both. */
   keepTape(what?: TapeKeeps): Promise<KeepOutcome>
+  /** Pull instrument: opens a sound in its window and finds the notes and hits in it. Answers whether it is open. */
+  openPull(soundId: number): Promise<boolean>
+  /** Pull instrument: shuts the window; nothing is made. */
+  closePull(): void
+  /**
+   * Pull instrument: keeps moments or lets them go (by id), keeps every
+   * note or none, sets the key hits start from and the name, and hears a
+   * moment (null stops). Answers false when a moment named is not there or
+   * does not fit.
+   */
+  setPull(change: { keep?: readonly number[]; letGo?: readonly number[]; keepAllNotes?: boolean; keepNone?: boolean; hitsFrom?: number; name?: string; hear?: number | null }): Promise<boolean>
+  /** Make instrument in the Pull window: what is kept becomes an instrument in the library and under the keys, and the window shuts. */
+  makePulled(): Promise<MadeOutcome>
   /**
    * Instrument in the Record panel. `on` true listens for notes over a live
    * input that is already on (it never opens the microphone for an agent);

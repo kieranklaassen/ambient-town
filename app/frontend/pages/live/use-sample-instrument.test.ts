@@ -59,9 +59,10 @@ function rig({ input = true }: { input?: boolean } = {}) {
   const made = new MadeLibrary(storage)
   const loadMadeInstrument = vi.fn(async (_id: string): Promise<string | null> => null)
   const ensureInput = vi.fn(async () => input)
+  const engineRef = { current: engine as unknown as LiveEngine }
   const hook = renderHook(() =>
     useSampleInstrument({
-      engineRef: { current: engine as unknown as LiveEngine },
+      engineRef,
       started: true,
       storage,
       ensureInput,

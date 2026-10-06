@@ -152,3 +152,39 @@ describe('sample_instrument', () => {
     expect(await refusal(host, 'sample_instrument', { dropLast: true })).toBe('No note has been caught, so there is none to let go.')
   })
 })
+
+describe('pull_instrument', () => {
+  it('reports the window shut, and needs audio to open a sound', async () => {
+    const idle = createTestHost()
+    expect(await call(idle, 'pull_instrument')).toEqual({ open: false })
+    const soundId = idle.state().sounds[0]!.id
+    expect(await refusal(idle, 'pull_instrument', { soundId })).toBe(AUDIO_OFF)
+    expect(await refusal(idle, 'pull_instrument', { keepAllNotes: true })).toBe('No sound is open in Pull instrument: give a soundId to open one.')
+  })
+
+  it('opens a sound, keeps notes and a hit, and makes the instrument', async () => {
+    const host = createTestHost({ engine })
+    const sound = host.state().sounds[0]!
+    const opened = await call(host, 'pull_instrument', { soundId: sound.id })
+    expect(opened).toMatchObject({ open: true, sound: { soundId: sound.id, name: sound.name }, notes: 3, hits: 1, kept: 0, hitsFrom: { key: 24, name: 'C1' } })
+    expect(opened.moments.map((one: Row) => one.is)).toEqual(['C2', 'hit', 'C3', 'C3'])
+    expect(await refusal(host, 'pull_instrument', { keep: [9] })).toBe('No moment has the id 9: the moments are 1, 2, 3, 4.')
+    const kept = await call(host, 'pull_instrument', { keepAllNotes: true, keep: [2], hitsFrom: 36, name: 'Low strings' })
+    expect(kept.kept).toBe(4)
+    // C2 has key 36: the hit goes on the next.
+    expect(kept.moments[1]).toMatchObject({ is: 'hit', kept: true, landsOn: { key: 37, name: 'C♯2' } })
+    expect((await call(host, 'pull_instrument', { letGo: [4], hear: 1 })).hearing).toBe(1)
+    const made = await call(host, 'pull_instrument', { make: true })
+    expect(made.made).toMatchObject({ name: 'Low strings', from: 'pulled', zones: 3 })
+    expect(made.playing).toMatchObject({ name: 'Low strings', here: true })
+    expect(await call(host, 'pull_instrument')).toEqual({ open: false })
+  })
+
+  it('fails to make with nothing kept, and shuts without making anything', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'pull_instrument', { soundId: host.state().sounds[0]!.id })
+    expect(await refusal(host, 'pull_instrument', { make: true })).toMatch(/Nothing is kept yet/)
+    expect(await call(host, 'pull_instrument', { close: true })).toEqual({ open: false })
+    expect(host.made.snapshot.instruments).toEqual([])
+  })
+})

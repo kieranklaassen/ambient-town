@@ -307,6 +307,8 @@ import { readRecordMode, storeRecordMode, type RecordModeId } from './record-mod
 import { singGridSec, useSing } from './use-sing'
 import { useFreeze } from './use-freeze'
 import CleanWindow from './clean-window'
+import PullWindow from './pull-window'
+import { usePullInstrument } from './use-pull-instrument'
 import { useClean } from './use-clean'
 import { useGrains } from './use-grains'
 import { useOpenWindow } from './use-open-window'
@@ -2185,6 +2187,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     made,
     loadMadeInstrument: (id) => loadMadeInstrument(id),
   })
+  // Pull instrument: a recording opened in a window with its notes and hits found, to keep some and make an instrument of them.
+  const pull = usePullInstrument({
+    engineRef,
+    started,
+    load: async (soundId) => {
+      const url = sampleUrl(soundId)
+      return url ? ((await ensureSampleLoaded(soundId, url)) ?? null) : null
+    },
+    keep,
+    made,
+    loadMadeInstrument: (id) => loadMadeInstrument(id),
+  })
   // The ways that are at work now, shown or not.
   const recordRunning = useMemo(() => {
     const running: RecordModeId[] = []
@@ -3354,7 +3368,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
-  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || uploadOpen || clean.sound !== null
+  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || uploadOpen || clean.sound !== null || pull.sound !== null
 
   // Key Map and MIDI Map: in either mode a click picks a control, and the
   // next key or controller move is given to it.
@@ -3617,6 +3631,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         }
         if (clean.sound !== null) {
           clean.close()
+          return
+        }
+        if (pull.sound !== null) {
+          pull.close()
           return
         }
         if (sessionPanel !== null) {
@@ -4505,6 +4523,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       skipped: sampling.skipped,
       note: sampling.note,
     },
+    pull: {
+      sound: pull.sound ? { soundId: pull.sound.soundId, name: pull.sound.name, durationSec: pull.sound.durationSec } : null,
+      moments: pull.moments,
+      hitsFrom: pull.hitsFrom,
+      hearing: pull.hearing,
+      name: pull.name,
+      usedBytes: pull.usedBytes,
+      budgetBytes: pull.budgetBytes,
+      note: pull.note,
+    },
     openWindow: {
       listening: openWindow.listening,
       sinceMs: openWindow.sinceMs,
@@ -4831,6 +4859,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       }
     },
     keepTape: reel.keepTape,
+    openPull: async (soundId) => pull.open(soundId, library.get(soundId)?.name ?? `Sound ${soundId}`),
+    closePull: pull.close,
+    setPull: async (change) => {
+      let done = true
+      if (change.hitsFrom !== undefined) pull.setHitsFrom(change.hitsFrom)
+      if (change.name !== undefined) pull.setName(change.name)
+      if (change.keepAllNotes) pull.keepAll(true)
+      if (change.keepNone) pull.keepAll(false)
+      for (const id of change.keep ?? []) done = pull.keepMoment(id, true) && done
+      for (const id of change.letGo ?? []) done = pull.keepMoment(id, false) && done
+      if (change.hear !== undefined) done = pull.hear(change.hear) && done
+      return done
+    },
+    makePulled: pull.make,
     sampleInstrument: async (change) => {
       let done = true
       let madeNow: Awaited<ReturnType<typeof sampling.stop>> | null = null
@@ -5350,6 +5392,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         data-lm-theme={scheme}
       >
         <Head title="Ambient Town" />
+        <PullWindow
+          enabled={started}
+          pull={{
+            sound: pull.sound,
+            moments: pull.moments,
+            hitsFrom: pull.hitsFrom,
+            armed: pull.armed,
+            hearing: pull.hearing,
+            name: pull.name,
+            making: pull.making,
+            usedBytes: pull.usedBytes,
+            budgetBytes: pull.budgetBytes,
+            note: pull.note,
+            onPress: pull.press,
+            onKeepAll: (kept) => void pull.keepAll(kept),
+            onHitsFromChange: pull.setHitsFrom,
+            onNameChange: pull.setName,
+            onMake: () => void pull.make(),
+            onClose: pull.close,
+          }}
+        />
         <CleanWindow
           enabled={started}
           clean={{
@@ -5650,6 +5713,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onDeleteTake={remoteSounds ? undefined : deleteTake}
           onSaveTake={remoteSounds ? undefined : (take) => void saveTake(take)}
           onClean={remoteSounds ? undefined : (sample) => void clean.open(sample.id, sample.name)}
+          onPull={remoteSounds ? undefined : (sample) => void pull.open(sample.id, sample.name)}
           presets={
             <>
             <MadeInstrumentRows

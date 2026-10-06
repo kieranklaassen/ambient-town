@@ -6,8 +6,10 @@ import { GUIDE_HI_KEY, GUIDE_LO_KEY, LAYER_GAP_DB, PLAYED_AGAIN, ROUND_ROBIN_MAX
 import { INSTRUMENT_NAME_MAX, instrumentBytes, instrumentName, keyName, megabytes, type MadeInstrument } from '@/audio/made-instruments'
 
 import type { AgentHost } from '../host'
-import { NO_ARGUMENTS, boolean, choice, fail, integer, object, round, string, type AgentTool } from '../tool'
-import { needEngine } from './shared'
+import { PULL_HITS_FROM, PULL_MAX_SEC, momentName } from '@/pages/live/use-pull-instrument'
+
+import { NO_ARGUMENTS, boolean, choice, fail, integer, list, object, round, string, type AgentTool } from '../tool'
+import { findSound, needEngine } from './shared'
 
 /** One instrument of the library as an agent is told of it. */
 export function describeInstrument(instrument: MadeInstrument) {
@@ -77,6 +79,37 @@ export function describeSampling(host: AgentHost) {
   }
 }
 
+/** Pull instrument's window, as an agent is told of it. */
+export function describePull(host: AgentHost) {
+  const { pull } = host.state()
+  if (!pull.sound) return { open: false as const, ...(pull.note ? { note: pull.note } : {}) }
+  const kept = pull.moments.filter((moment) => moment.kept)
+  return {
+    open: true as const,
+    sound: { soundId: pull.sound.soundId, name: pull.sound.name, durationSec: round(pull.sound.durationSec, 2) },
+    // In the order they sound. is: a key's name for a note, "hit" for a sound without a steady pitch. landsOn: the key a kept moment plays on.
+    moments: pull.moments.map((moment) => ({
+      id: moment.id,
+      is: momentName(moment),
+      ...(moment.key === null ? {} : { key: moment.key, cents: moment.cents }),
+      fromSec: round(moment.fromSec, 2),
+      toSec: round(moment.toSec, 2),
+      levelDb: round(moment.levelDb, 1),
+      kept: moment.kept,
+      ...(moment.kept && moment.landsOn !== null ? { landsOn: { key: moment.landsOn, name: keyName(moment.landsOn) } } : {}),
+    })),
+    notes: pull.moments.filter((moment) => moment.key !== null).length,
+    hits: pull.moments.filter((moment) => moment.key === null).length,
+    kept: kept.length,
+    hitsFrom: { key: pull.hitsFrom, name: keyName(pull.hitsFrom) },
+    name: pull.name,
+    memoryUsed: megabytes(pull.usedBytes),
+    memoryBudget: megabytes(pull.budgetBytes),
+    hearing: pull.hearing,
+    ...(pull.note ? { note: pull.note } : {}),
+  }
+}
+
 const INSTRUMENT = string('The instrument, by its id or its name (list_instruments has both).')
 
 export const instrumentTools: AgentTool[] = [
@@ -113,6 +146,59 @@ export const instrumentTools: AgentTool[] = [
         ...describeSampling(host),
         ...(outcome.made?.made ? { made: describeInstrument(outcome.made.instrument), ...(outcome.made.notLoaded ? { notUnderTheKeys: outcome.made.notLoaded } : {}), ...describeInstruments(host) } : {}),
       }
+    },
+  },
+  {
+    name: 'pull_instrument',
+    title: 'Pull an instrument out of a recording',
+    description:
+      `Pull instrument, the ♪ cell on a sound's row under Made, Local and Takes: a recording is opened in a window as a wave with every note and every hit in it found, marked and named, a note by its key and a sound without a steady pitch as a hit. soundId opens a sound (any sound list_sounds lists, up to ${PULL_MAX_SEC} s) and finds them; close true shuts the window, making nothing. keep and letGo take moments' ids: a kept note lands on its key, tuned to it, and a kept hit on a key of its own, the first on hitsFrom (a MIDI note, C1 = 24 to begin with) and the next on the keys above, at its own pitch whatever the key. keepAllNotes true keeps every note; keepNone true lets all go. Two kept notes of one key take turns (round robin), or are a soft and a loud velocity layer when more than ${LAYER_GAP_DB} dB apart. hear plays a moment by its id beside the piece (0 stops): by hand a press hears a moment and the next press keeps it. name is what the instrument will be called (else the sound's name and "instrument"). make true makes an instrument of what is kept: it goes into the library (list_instruments) and under the keys, its sounds become one take, each note reaches halfway to its neighbours, and the window shuts. Without arguments it reports the window. The recording itself is never changed. You cannot hear the moments; the person does. Fails when a moment named is not there, when what is kept would not fit the Zone Sampler, or when make is asked with nothing kept.`,
+    area: 'devices',
+    input: object({
+      soundId: integer('Open this sound in the window.'),
+      close: boolean('Shut the window without making anything.'),
+      keep: list('Moments to keep, by id.', integer('A moment\'s id.', { minimum: 1 })),
+      letGo: list('Kept moments to let go, by id.', integer('A moment\'s id.', { minimum: 1 })),
+      keepAllNotes: boolean('Keep every note that was found.'),
+      keepNone: boolean('Let every kept moment go.'),
+      hitsFrom: integer('The key the first kept hit goes on, as a MIDI note.', { minimum: PULL_HITS_FROM.min, maximum: PULL_HITS_FROM.max }),
+      name: string('The name the instrument will have.', { maxLength: INSTRUMENT_NAME_MAX }),
+      hear: integer('Play the moment with this id; 0 stops what plays.', { minimum: 0 }),
+      make: boolean('Make an instrument of what is kept, and put it under the keys.'),
+    }),
+    run: async (args: { soundId?: number; close?: boolean; keep?: number[]; letGo?: number[]; keepAllNotes?: boolean; keepNone?: boolean; hitsFrom?: number; name?: string; hear?: number; make?: boolean }, host) => {
+      if (Object.values(args).every((value) => value === undefined)) return describePull(host)
+      if (args.close) {
+        host.closePull()
+        await host.settle()
+        return describePull(host)
+      }
+      if (args.soundId !== undefined) {
+        needEngine(host)
+        const sound = findSound(host, args.soundId)
+        if (!(await host.openPull(sound.id))) fail(host.state().pull.note ?? `"${sound.name}" could not be opened.`)
+        await host.settle()
+      }
+      const { pull } = host.state()
+      const changes = args.keep !== undefined || args.letGo !== undefined || args.keepAllNotes !== undefined || args.keepNone !== undefined || args.hitsFrom !== undefined || args.name !== undefined || args.hear !== undefined
+      if ((changes || args.make) && !pull.sound) fail('No sound is open in Pull instrument: give a soundId to open one.')
+      const named = [...(args.keep ?? []), ...(args.letGo ?? []), ...(args.hear ? [args.hear] : [])]
+      const missing = named.filter((id) => !pull.moments.some((moment) => moment.id === id))
+      if (missing.length > 0) fail(`No moment has the id ${missing.join(', ')}: the moments are ${pull.moments.map((moment) => moment.id).join(', ') || 'none'}.`)
+      if (args.hear !== undefined && args.hear > 0) needEngine(host)
+      if (changes) {
+        const done = await host.setPull({ keep: args.keep, letGo: args.letGo, keepAllNotes: args.keepAllNotes, keepNone: args.keepNone, hitsFrom: args.hitsFrom, name: args.name, hear: args.hear === undefined ? undefined : args.hear === 0 ? null : args.hear })
+        await host.settle()
+        if (!done) fail(`Pull instrument did not take that: ${host.state().pull.note ?? 'what was asked could not be done'}`)
+      }
+      if (args.make) {
+        needEngine(host)
+        const outcome = await host.makePulled()
+        await host.settle()
+        if (!outcome.made) fail(outcome.reason)
+        return { made: describeInstrument(outcome.instrument), ...(outcome.notLoaded ? { notUnderTheKeys: outcome.notLoaded } : {}), ...describeInstruments(host) }
+      }
+      return describePull(host)
     },
   },
   {

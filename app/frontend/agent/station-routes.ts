@@ -301,6 +301,8 @@ const INPUT = {
   clean_sound: refuse('keep'),
   set_clean: refuse('keep'),
   keep_cleaned: refuse('keep'),
+  // Pull instrument reads a sound this station has decoded, and makes an instrument in this station's library.
+  pull_instrument: refuse('keep'),
   // Instrument listens to this station's own input, and makes an instrument in this station's library.
   sample_instrument: refuse('keep'),
   // The open window listens to this station's own input and keeps its takes here.

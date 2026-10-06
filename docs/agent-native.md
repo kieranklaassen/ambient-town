@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-341 things a person can do: 329 an agent can do too, through 187 tools, and 12 only a person can.
+347 things a person can do: 335 an agent can do too, through 188 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -819,6 +819,12 @@ message.
 | Let the last note caught go | Device strip, Mic chain, Record: Instrument, × beside the last note | `sample_instrument` | dropLast true; dropKey lets every take of one key go. |
 | Name the instrument that is being sampled | Device strip, Mic chain, Record: Instrument, Name | `sample_instrument` | name. Left empty it is called Instrument, with a number. |
 | See the keys sampled, how far each reaches, and the sample memory used | Device strip, Mic chain, Record: Instrument, the keyboard and the Memory line | `sample_instrument` | Without arguments it reports them, with the last note and the sounds without a pitch that were let go. |
+| Open a recording to pull an instrument out of: find and name its notes and hits | Browser: the ♪ cell on a sound's row under Made, Local and Takes | `pull_instrument` | soundId. Up to 600 s. A note is named for its key; a sound without a steady pitch is a hit. |
+| Hear a moment, then keep it or let it go | Pull window: a press on a marked moment hears it, the next press keeps it | `pull_instrument` | hear plays one by its id, 0 stops; keep and letGo take ids. |
+| Keep every note at once, or none | Pull window: Keep all notes, None | `pull_instrument` | keepAllNotes true, keepNone true. Hits are kept one by one. |
+| Choose the key the kept hits start from | Pull window: Hits from | `pull_instrument` | hitsFrom, a MIDI note; C1 (24) to begin with. One key a hit, upward. |
+| Name the instrument and make it from what is kept | Pull window: Name, Make instrument | `pull_instrument` | name; make true. It goes into the library and under the keys; its sounds are one take. |
+| Close Pull instrument without making anything, zoom its wave, and read what was found | Pull window: Close, Esc or the dimmed page; 1×, 4×, 16×; the readout | `pull_instrument` | close true. Without arguments it reports the moments, what is kept and the memory it takes. The zoom is the eye's alone. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1017,6 +1023,7 @@ message.
 | `scan_plugins` | Scan for plug-ins |  |
 | `stop_plugin_scan` | Stop the plug-in scan |  |
 | `set_plugin_buffer` | Set the plug-in buffer |  |
+| `pull_instrument` | Pull an instrument out of a recording |  |
 | `list_instruments` | List the made instruments | reads only |
 | `load_instrument` | Play a made instrument under the keys | needs audio |
 | `rename_instrument` | Rename a made instrument |  |

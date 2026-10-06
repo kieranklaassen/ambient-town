@@ -198,6 +198,8 @@ The **open window**, the small cell after Keep and its picker in the header, lea
 
 **Clean**, the scissors cell on a sound's row in the browser and a cell on a selected stroke, opens the sound in a window with its sudden loud parts ringed: a slammed door, a cough, a knock. A press cuts a part, its edges drag, a press elsewhere cuts a part that was not found, and what is left is closed up or filled over a crossfade. Hear before and after; Keep makes a cleaned copy under Takes and leaves the sound as it was. It finds loud and sudden, not voices (`docs/clean.md`).
 
+**Pull instrument**, the ♪ cell on a sound's row under Made, Local and Takes, opens a recording in a window with every note and hit in it marked and named. A press hears a moment and the next press keeps it; kept notes land on their keys and kept hits on keys of their own from C1 up, and Make instrument makes an instrument of them (`docs/pull-instrument.md`).
+
 **Your instruments**, at the head of the browser's Presets, are instruments of your own making: a name, a map of zones over the keys and the sounds they play, kept in your library and played through the Zone Sampler (48 voices, 61 MB of sample memory). A piece names the one it plays and carries its recipe; its sounds are one take. A piece whose instrument is not here still opens, plays the Zone Sampler's own tones and says so (`docs/made-instruments.md`).
 
 ### MIDI keyboards
