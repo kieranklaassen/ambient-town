@@ -729,9 +729,38 @@
     opacity: 0.45;
   }
 
+  /*
+    One that takes no room at rest either, so the name beside it keeps its
+    own. Under the pointer, or with the focus in its row, it opens to a cell
+    of the grid and the row's tempo figure makes way for it: the name is as
+    wide as it was.
+  */
+  .al-on-hover--folds {
+    inline-size: 0;
+    padding-inline: 0;
+    border-inline-start-width: 0;
+    overflow: hidden;
+  }
+
+  .group:is(:hover, :has(:focus-visible)) .al-on-hover--folds {
+    inline-size: 20px;
+    padding-inline: 4px;
+    border-inline-start-width: 1px;
+  }
+
+  .group:is(:hover, :has(:focus-visible)):has(.al-on-hover--folds) .al-list__aside--yields {
+    display: none;
+  }
+
   @media (hover: none) {
     .al-on-hover {
       opacity: 1;
+    }
+
+    .al-on-hover--folds {
+      inline-size: 20px;
+      padding-inline: 4px;
+      border-inline-start-width: 1px;
     }
 
     .al-cell.al-on-hover:disabled {
