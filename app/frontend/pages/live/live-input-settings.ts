@@ -234,6 +234,15 @@ export function singRefusal(reason: string | null, place: MicrophonePlace = micr
 }
 
 /**
+ * Why a way of recording that needs the live input did nothing, when the
+ * input could not be opened for it: `needs` says what it wanted the input
+ * for, `again` the press to make once the input can be had.
+ */
+export function modeInputRefusal(needs: string, again: string, reason: string | null, place: MicrophonePlace = microphonePlace()): string {
+  return `${needs} ${reason ?? 'It could not be opened.'} ${inputAdvice(reason, place, again)}`
+}
+
+/**
  * How a Link Audio channel that was asked for as the input stands, as Link
  * says it, or with no plug-in host connected to ask (`no-host`).
  */

@@ -160,9 +160,17 @@ export interface KeepHow {
    * What is kept was made elsewhere and is handed in here, in place of what
    * the buffers hold: a record mode's own voice (`record-voice.ts`). Each
    * lands as a take with its strokes like a section of the keys, under
-   * `label`; the buffers and their ghosts are left as they are.
+   * `label`; the buffers and their ghosts are left as they are. One that
+   * names itself (`label`) is called that; one with `lay` false is a take
+   * with no stroke, under Takes, and the last such becomes the brush.
    */
-  bring?: () => Promise<readonly KeptPhrase[]>
+  bring?: () => Promise<readonly BroughtPhrase[]>
+}
+
+/** A phrase handed to Keep ready-made: it may name itself, and may be a take with no stroke. */
+export interface BroughtPhrase extends KeptPhrase {
+  label?: string
+  lay?: boolean
 }
 
 /** A stroke or a ghost that has been laid, as the search for a line reads it. */
@@ -551,7 +559,7 @@ export function useKeep(options: UseKeepOptions) {
       if (!rolling) return refuse('Audio has not started yet.', true)
       // The live input's own buffer, once the input has been on while Keep listens to it.
       const beside = keepChannels(kept).includes('input') ? inputBufferRef.current : null
-      let cut: { phrase: KeptPhrase | null; from: KeepChannel }[]
+      let cut: { phrase: BroughtPhrase | null; from: KeepChannel }[]
       if (how?.bring) {
         // Made by a voice of its own: it lands as the keys' playing does, whatever Keep listens to.
         cut = (await how.bring()).map((phrase) => ({ phrase, from: 'keys' as const }))
@@ -574,11 +582,11 @@ export function useKeep(options: UseKeepOptions) {
       if (gone) return gone
       const phrases = cut
         .filter(
-          (one): one is { phrase: KeptPhrase; from: KeepChannel } =>
+          (one): one is { phrase: BroughtPhrase; from: KeepChannel } =>
             one.phrase !== null && worthKeeping(one.phrase.durationSec, one.phrase.audio),
         )
         .flatMap((one) => {
-          const shaped = how?.shape ? how.shape(one.phrase, one.from) : one.phrase
+          const shaped: BroughtPhrase | null = how?.shape ? how.shape(one.phrase, one.from) : one.phrase
           return shaped ? [{ phrase: shaped, from: one.from }] : []
         })
       if (phrases.length === 0) {
@@ -602,7 +610,7 @@ export function useKeep(options: UseKeepOptions) {
       for (const { phrase, from: channel } of phrases) {
         const sampleId = nextTakeSampleId(takeIds.current)
         takeIds.current.add(sampleId)
-        const name = `${how?.label?.(channel) ?? KEEP_SOURCE_LABELS[channel]} ${takeNumber(sampleId) ?? ''}`.trim()
+        const name = `${phrase.label ?? how?.label?.(channel) ?? KEEP_SOURCE_LABELS[channel]} ${takeNumber(sampleId) ?? ''}`.trim()
         const url = takeUrl(sampleId)
         // The engine holds the take as it is stored. A stroke off the middle is panned by one law
         // for one channel and another for two: held as it was heard, it would sound here unlike
@@ -632,7 +640,7 @@ export function useKeep(options: UseKeepOptions) {
           loaded,
         )
         let strokes: SampleRegion[] = []
-        if (keepLands(channel)) {
+        if (keepLands(channel) && phrase.lay !== false) {
           ensureSound(sampleId, name, url)
           // The line its ghost was drawn on: laid against the field and the
           // sections before it, but over what it was finally cut to, which a

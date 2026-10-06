@@ -73,6 +73,9 @@ import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
 import type { RecordModeId } from '@/pages/live/record-modes'
+import type { ModeSource } from '@/audio/live-engine'
+import type { ShadowKind } from '@/audio/shadow'
+import type { TapeKeeps } from '@/pages/live/use-reel'
 import type { SingHeard, SingMode } from '@/pages/live/use-sing'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 import type { ChooseResult, StationRole } from '@/station/roster'
@@ -431,6 +434,31 @@ export interface AgentPageState {
     pitch: number
     spot: number | null
     heldSec: number
+    note: string | null
+  }
+  /**
+   * Tape, in the Record panel: whether the reel records or plays, the reel
+   * (its length at normal speed in seconds, and whether it was recorded
+   * fast; null while empty), what it records from, the speed the hand asks
+   * for (below 0 is backwards), Wobble, and Shadow inside it: whether it is
+   * on, After in seconds and how it comes back. keeps is what its Keep
+   * keeps; passSec and lineSec are how many seconds of the reel's pass and
+   * of the line under the shadow are in hand for it.
+   */
+  tape: {
+    recording: boolean
+    playing: boolean
+    reel: { durationSec: number; fast: boolean } | null
+    from: ModeSource
+    fast: boolean
+    speed: number
+    wobble: number
+    shadow: boolean
+    after: number
+    kind: ShadowKind
+    keeps: TapeKeeps
+    passSec: number
+    lineSec: number
     note: string | null
   }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
@@ -901,6 +929,24 @@ export interface AgentHost {
   setAnswer(change: { on?: boolean; from?: 'key' | 'stroke'; beats?: 2 | 4 | 8; lead?: boolean }): Promise<void>
   /** Keep in the Record panel, Answer: what was played in answer, as takes with their strokes. */
   keepAnswer(): Promise<KeepOutcome>
+  /**
+   * Tape: records onto the reel or ends the recording, plays the reel or
+   * stops it, and sets where it records from, Fast, the speed (below 0 is
+   * backwards), Wobble and what Keep keeps.
+   */
+  setTape(change: {
+    record?: boolean
+    play?: boolean
+    from?: ModeSource
+    fast?: boolean
+    speed?: number
+    wobble?: number
+    keeps?: TapeKeeps
+  }): Promise<void>
+  /** Shadow, inside Tape: switches it, and sets After (seconds) and how the shadow comes back. */
+  setShadow(change: { on?: boolean; after?: number; kind?: ShadowKind }): Promise<void>
+  /** Keep in the Record panel, Tape: the pass of the reel that was heard, or the line, its shadow or both. */
+  keepTape(what?: TapeKeeps): Promise<KeepOutcome>
   /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
   setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */

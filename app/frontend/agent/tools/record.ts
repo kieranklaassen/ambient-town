@@ -82,7 +82,7 @@ function describePrompt(host: AgentHost) {
 }
 
 /** What a Keep of a record mode made, as the caller is told of it. */
-function describeKept(host: AgentHost, outcome: Extract<Awaited<ReturnType<AgentHost['keepFrozen']>>, { kept: true }>) {
+export function describeKept(host: AgentHost, outcome: Extract<Awaited<ReturnType<AgentHost['keepFrozen']>>, { kept: true }>) {
   return {
     kept: outcome.takes.map((take) => ({
       soundId: take.soundId,

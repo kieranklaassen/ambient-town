@@ -681,6 +681,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     prompt: describeTestPrompt('chord', 0, false),
     answer: { on: false, phase: null, round: 0, from: 'key', beats: 4, lengthSec: 2, lead: false, note: null },
     grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, note: null },
+    tape: { recording: false, playing: false, reel: null, from: 'keys', fast: false, speed: 1, wobble: 0, shadow: false, after: 4, kind: 'half', keeps: 'reel', passSec: 0, lineSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
@@ -1854,6 +1855,56 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const name = `Answer ${takeNumber(soundId)}`
       takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: page.answer.lengthSec })
       return { kept: true, takes: [{ soundId, name, durationSec: page.answer.lengthSec, strokes: [], notes: 0 }] }
+    },
+    // Tape with nothing sounding behind it: a recording that is ended is a reel of two seconds, and a reel that has played has two seconds in hand.
+    setTape: async (change) => {
+      log.push(`tape ${JSON.stringify(change)}`)
+      const { record, play, ...rest } = change
+      const set = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
+      let next = { ...page.tape, ...set, note: null as string | null }
+      if (record === true) next = { ...next, recording: true, playing: false }
+      else if (record === false && next.recording) next = { ...next, recording: false, reel: { durationSec: next.fast ? 4 : 2, fast: next.fast } }
+      if (play === true && next.reel === null) next = { ...next, note: 'The reel is empty: press Rec, play or sing, and press it again.' }
+      else if (play === true) next = { ...next, playing: true, passSec: 2 }
+      else if (play === false) next = { ...next, playing: false }
+      page.tape = next
+      const running = page.record.running.filter((mode) => mode !== 'tape')
+      page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(record || play ? { mode: 'tape' as const } : {}) }
+    },
+    // Shadow with nothing sounding behind it: switched on, two seconds of a line count as played.
+    setShadow: async (change) => {
+      log.push(`shadow ${JSON.stringify(change)}`)
+      let next = { ...page.tape, note: null as string | null }
+      if (change.after !== undefined) next = { ...next, after: change.after }
+      if (change.kind !== undefined) next = { ...next, kind: change.kind }
+      if (change.on === true && next.from === 'piece') next = { ...next, note: 'Shadow follows what is played: set From to Input or Keys, then switch Shadow on again.' }
+      else if (change.on === true) next = { ...next, shadow: true, lineSec: 2, keeps: next.keeps === 'reel' ? 'both' : next.keeps }
+      else if (change.on === false) next = { ...next, shadow: false }
+      page.tape = next
+      const running = page.record.running.filter((mode) => mode !== 'tape')
+      page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(change.on ? { mode: 'tape' as const } : {}) }
+    },
+    keepTape: async (what = page.tape.keeps) => {
+      log.push(`keep tape ${what}`)
+      const inHand = what === 'reel' ? page.tape.passSec : page.tape.lineSec
+      if (inHand === 0) {
+        const reason =
+          what === 'reel'
+            ? page.tape.reel
+              ? 'Nothing was played from the reel: press Play, move the speed if you like, then Keep.'
+              : 'The reel is empty: press Rec, play or sing, and press it again.'
+            : 'Nothing was played under the shadow: switch Shadow on, play, then Keep.'
+        page.tape = { ...page.tape, note: reason }
+        return { kept: false, reason }
+      }
+      const kept = (what === 'reel' ? ['Tape'] : what === 'both' ? ['Line', 'Shadow'] : [what === 'line' ? 'Line' : 'Shadow']).map((label) => {
+        const soundId = nextTakeSampleId(takes.map((take) => take.id))
+        const name = `${label} ${takeNumber(soundId)}`
+        takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: inHand })
+        return { soundId, name, durationSec: inHand, strokes: [], notes: 0 }
+      })
+      page.tape = what === 'reel' ? { ...page.tape, playing: false, passSec: 0 } : { ...page.tape, lineSec: 0 }
+      return { kept: true, takes: kept }
     },
     // Sing with no microphone behind it: the switch opens the input, as the page's does, and hears nothing.
     setSing: async (change) => {

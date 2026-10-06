@@ -186,6 +186,7 @@ import { knownLook, knownSample, type SoundLook, type SoundReader } from './soun
 import { LIMITER_LIFT_METER } from './strip-tools'
 import { StrokeEdits } from './stroke-edits'
 import { RecordVoice } from './record-voice'
+import { ReelPlayer, type ReelPlayerOptions } from './reel-player'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 import { BEAT_SEC } from './tempo'
 import { ToneStage } from './tone-stage'
@@ -208,6 +209,13 @@ export const RECORD_VOICES = {
   grains: 'grain-synth',
 } as const
 export type RecordVoiceKind = keyof typeof RECORD_VOICES
+
+/** What a record mode's own ear may listen to: the live input as takes hear it, the keys as they are heard, or the piece's own output. */
+export type ModeSource = 'input' | 'keys' | 'piece'
+/** The ears the record modes have of their own: Tape's reel, the shadow of what is played, and the open window. */
+export type ModeEar = 'reel' | 'shadow' | 'window'
+/** The heads that play a reel: Tape's, the one a hand scrubs with, and the one that returns a shadow. */
+export type ReelHead = 'tape' | 'scrub'
 
 /** Frames in a chunk of the sing capture: about a hundredth of a second, so a sung note is known soon after it settles. */
 export const SING_CHUNK_FRAMES = 512
@@ -540,6 +548,11 @@ export class LiveEngine {
   private singRecorderValue: TakeRecorder | null = null
   // The record modes' own voices, made on first use: none of them is in the arrangement.
   private readonly recordVoices = new Map<RecordVoiceKind, Promise<RecordVoice>>()
+  // The record modes' own ears, made on first use, and what each listens to now.
+  private readonly modeEars = new Map<ModeEar, { recorder: TakeRecorder; source: ModeSource | null; tapped: boolean }>()
+  private readonly modeEarsMaking = new Map<ModeEar, Promise<TakeRecorder>>()
+  // The heads that play a reel, made on first use.
+  private readonly reelHeads = new Map<ReelHead, Promise<ReelPlayer>>()
   // The voice a call is played on, by the instrument it is a copy of.
   private callVoiceValue: { key: string; voice: Promise<NoteDevice | null> } | null = null
   // True while the keep capture is one of the master's taps: the master hands out copies of its output itself.
@@ -853,6 +866,7 @@ export class LiveEngine {
     this.settleStandIns()
     // A track that was rebuilt has a strip the keep buffer is not listening to yet.
     this.tapKeep()
+    this.tapModeEars()
     // An instrument that was not there a moment ago (picked, undone back to) has not heard of the brush.
     const instrument = this.synth.device
     if (instrument !== this.fedInstrument) {
@@ -2077,6 +2091,79 @@ export class LiveEngine {
     }
   }
 
+  // The record modes' own ears and reel heads -----------------------------------------
+
+  /**
+   * An ear of a record mode: a capture of its own, a tap that is never in
+   * the path that is heard. It listens to nothing until `setModeSource`
+   * points it, and follows the live input when a device is swapped. Made on
+   * first use and kept; nothing of it is saved.
+   */
+  modeEar(name: ModeEar, devices: TakeRecorderOptions = {}): Promise<TakeRecorder> {
+    const made = this.modeEarsMaking.get(name)
+    if (made) return made
+    const making = TakeRecorder.create(this.context, devices).then((recorder) => {
+      this.modeEars.set(name, { recorder, source: null, tapped: false })
+      return recorder
+    })
+    this.modeEarsMaking.set(name, making)
+    // One that did not load is tried again on the next press.
+    making.catch(() => this.modeEarsMaking.delete(name))
+    return making
+  }
+
+  /** Points an ear at the live input, the keys or the piece's output, or at nothing. */
+  setModeSource(name: ModeEar, source: ModeSource | null): void {
+    const ear = this.modeEars.get(name)
+    if (!ear) return
+    ear.source = source
+    this.tapModeEar(ear)
+  }
+
+  private tapModeEars(): void {
+    for (const ear of this.modeEars.values()) this.tapModeEar(ear)
+  }
+
+  private tapModeEar(ear: { recorder: TakeRecorder; source: ModeSource | null; tapped: boolean }): void {
+    const { recorder, source } = ear
+    if (ear.tapped && source !== 'piece') {
+      this.engine.master.removeTap(recorder.node)
+      ear.tapped = false
+    }
+    if (source === 'piece') {
+      // After the room and the master's own effects: the master hands out copies of that.
+      recorder.disconnect()
+      if (!ear.tapped) this.engine.master.addTap(recorder.node)
+      ear.tapped = true
+      return
+    }
+    const format = this.inputFormat
+    const node =
+      source === 'keys'
+        ? this.synth.strip.fader
+        : source === 'input' && format
+          ? this.recordWetValue
+            ? this.input.strip.fader
+            : format.output
+          : null
+    if (node) recorder.connect(node)
+    else recorder.disconnect()
+  }
+
+  /**
+   * A head that plays a reel (`reel-player.ts`), straight into the master so
+   * it is heard with the piece. Made on first use and kept; nothing of it
+   * is saved.
+   */
+  reelHead(name: ReelHead, devices: ReelPlayerOptions = {}): Promise<ReelPlayer> {
+    const made = this.reelHeads.get(name)
+    if (made) return made
+    const making = ReelPlayer.create(this.context, this.engine.master.input, devices)
+    this.reelHeads.set(name, making)
+    making.catch(() => this.reelHeads.delete(name))
+    return making
+  }
+
   /** What Keep listens to. */
   get keepSource(): KeepSource {
     return this.keepSourceValue
@@ -2347,6 +2434,7 @@ export class LiveEngine {
     // The input's keep buffer hears it the way takes do.
     this.tapKeepInput()
     this.tapSing()
+    this.tapModeEars()
     const recorder = this.takeRecorder
     if (!recorder) return
     const format = this.inputFormat
@@ -2542,6 +2630,14 @@ export class LiveEngine {
     this.singRecorderValue?.dispose()
     for (const voice of this.recordVoices.values()) void voice.then((made) => made.dispose()).catch(() => {})
     this.recordVoices.clear()
+    for (const ear of this.modeEars.values()) {
+      if (ear.tapped) this.engine.master.removeTap(ear.recorder.node)
+      ear.recorder.dispose()
+    }
+    this.modeEars.clear()
+    this.modeEarsMaking.clear()
+    for (const head of this.reelHeads.values()) void head.then((made) => made.dispose()).catch(() => {})
+    this.reelHeads.clear()
     void this.callVoiceValue?.voice.then((voice) => voice?.dispose())
     this.callVoiceValue = null
     if (this.keepTapped && this.keepRecorder) this.engine.master.removeTap(this.keepRecorder.node)

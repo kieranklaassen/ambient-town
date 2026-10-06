@@ -297,7 +297,7 @@ import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
 import { useSketchFill } from './use-sketch-fill'
 import { useFindAsk } from './use-find-ask'
-import { recordRefusal, singRefusal } from './live-input-settings'
+import { modeInputRefusal, recordRefusal, singRefusal } from './live-input-settings'
 import { useLiveInput } from './use-live-input'
 import { useKeep, type KeepChannel } from './use-keep'
 import { readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
@@ -306,6 +306,7 @@ import { useFreeze } from './use-freeze'
 import { useGrains } from './use-grains'
 import { useAnswer } from './use-answer'
 import { usePrompt } from './use-prompt'
+import { useReel } from './use-reel'
 import { createMarksStore } from './record-marks'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
@@ -2068,6 +2069,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     shown: recordModeId === 'play',
     marks: promptMarks,
   })
+  // Tape: a reel recorded from the input, the keys or the piece, played at a speed the hand moves; and Shadow inside it.
+  const reel = useReel({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    ensureInput: async () => {
+      if (input.captureRef.current.enabled) return true
+      return input.ensure()
+    },
+    inputRefusal: (needs, again) => modeInputRefusal(needs, again, input.refusal()),
+    keep,
+  })
   // The ways that are at work now, shown or not.
   const recordRunning = useMemo(() => {
     const running: RecordModeId[] = []
@@ -2075,8 +2088,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (freeze.held) running.push('freeze')
     if (grains.sounding) running.push('grains')
     if (answer.on) running.push('answer')
+    if (reel.recording || reel.playing || reel.shadow) running.push('tape')
     return running
-  }, [sing.on, freeze.held, grains.sounding, answer.on])
+  }, [sing.on, freeze.held, grains.sounding, answer.on, reel.recording, reel.playing, reel.shadow])
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
   // A ghost on the field was pressed: that section is the one to keep.
@@ -4332,6 +4346,29 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return grains.now().heldSec
       },
     },
+    tape: {
+      recording: reel.recording,
+      playing: reel.playing,
+      reel: reel.reel,
+      from: reel.from,
+      fast: reel.fast,
+      wobble: reel.wobble,
+      shadow: reel.shadow,
+      after: reel.after,
+      kind: reel.kind,
+      keeps: reel.keeps,
+      note: reel.note,
+      // Read as they are asked for: the speed moves under a hand and the captures count on without the page being rendered again.
+      get speed() {
+        return reel.speed.get()
+      },
+      get passSec() {
+        return reel.now().passSec
+      },
+      get lineSec() {
+        return reel.now().lineSec
+      },
+    },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -4614,6 +4651,31 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       return true
     },
     grainsAsInstrument: grains.makeInstrument,
+    setTape: async (change) => {
+      if (change.from !== undefined) reel.setFrom(change.from)
+      if (change.fast !== undefined) reel.setFast(change.fast)
+      if (change.wobble !== undefined) reel.setWobble(change.wobble)
+      if (change.keeps !== undefined) reel.setKeeps(change.keeps)
+      if (change.speed !== undefined) reel.setSpeed(change.speed)
+      if (change.record === true || change.play === true) {
+        showChain('input')
+        showRecordMode('tape')
+      }
+      if (change.record !== undefined) await reel.record(change.record)
+      if (change.play !== undefined) await reel.play(change.play)
+    },
+    setShadow: async (change) => {
+      if (change.after !== undefined) reel.setAfter(change.after)
+      if (change.kind !== undefined) reel.setKind(change.kind)
+      if (change.on !== undefined) {
+        if (change.on) {
+          showChain('input')
+          showRecordMode('tape')
+        }
+        await reel.setShadow(change.on)
+      }
+    },
+    keepTape: reel.keepTape,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
       if (take) deleteTake(take)
@@ -5982,6 +6044,37 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onLeadChange: (lead) => answer.set({ lead }),
               onKeep: () => void answer.keepAnswer(),
               onNoteDismiss: answer.clearNote,
+            },
+            tape: {
+              recording: reel.recording,
+              playing: reel.playing,
+              reel: reel.reel,
+              busy: reel.busy,
+              from: reel.from,
+              fast: reel.fast,
+              speed: reel.speed,
+              wobble: reel.wobble,
+              shadow: reel.shadow,
+              after: reel.after,
+              kind: reel.kind,
+              keeps: reel.keeps,
+              note: reel.note,
+              keeping: keep.state === 'keeping',
+              view: reel.view,
+              onRecord: (on) => void reel.record(on),
+              onPlay: (on) => void reel.play(on),
+              onSpeed: reel.setSpeed,
+              onPace: reel.setPace,
+              onReverse: reel.reverse,
+              onWobble: reel.setWobble,
+              onFromChange: reel.setFrom,
+              onFastChange: reel.setFast,
+              onShadowChange: (on) => void reel.setShadow(on),
+              onAfterChange: reel.setAfter,
+              onKindChange: reel.setKind,
+              onKeepsChange: reel.setKeeps,
+              onKeep: () => void reel.keepTape(),
+              onNoteDismiss: reel.clearNote,
             },
             grains: {
               sound: grains.sound,

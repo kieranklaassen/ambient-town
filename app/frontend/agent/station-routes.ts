@@ -296,6 +296,10 @@ const INPUT = {
   // What Play this shows is this station's own view, as the Record panel is.
   show_prompt: HERE,
   keep_answer: refuse('keep'),
+  // The reel and the shadow are this station's own engine's, of what it hears: a remote has none.
+  tape_reel: refuse('keep'),
+  shadow_playing: refuse('keep'),
+  keep_tape: refuse('keep'),
   save_take: refuse('recording'),
   delete_take: refuse('recording'),
   measure_latency: refuse('live-input'),

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-301 things a person can do: 289 an agent can do too, through 173 tools, and 12 only a person can.
+312 things a person can do: 300 an agent can do too, through 176 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -779,6 +779,17 @@ message.
 | Ask for another prompt of the same kind | Device strip, Mic chain, Record: Play this, Another | `show_prompt` | another, by lot; or shape, by name, which the person has no control for. |
 | Read the prompt on a stave, as ghost notes on the field and as marked keys, with its line of words | Device strip, Mic chain, Record: Play this, the stave and the line under it; the field at the playhead; the keyboard in the Keys chain | `show_prompt` | Without arguments show_prompt reports the prompt as it stands and whether it is shown. The marks show only while Play this is the way picked. |
 | Keep what was played to a prompt | Device strip, Mic chain, Record: Play this, Keep | `keep_played` | The ordinary Keep of what was played: the prompt is not in it. |
+| Record the live input, the keys or the piece onto a tape reel | Device strip, Mic chain, Record: Tape, Rec, and From beside it | `tape_reel` | record true until record false, at most a minute; from says what it hears. From Input it opens the live input, as Record does. The reel is the page's, not the piece's. |
+| Record fast: record with the reel running at double, so playback is slow and low | Device strip, Mic chain, Record: Tape, Fast | `tape_reel` | fast, set before recording. Kept in the browser, not in the piece. |
+| Play the reel with the piece and stop it | Device strip, Mic chain, Record: Tape, Play | `tape_reel` | play. It runs round and round, straight into the master, until play false. |
+| Drag how fast the reel runs while it plays, so the pitch follows | Device strip, Mic chain, Record: Tape, the Speed strip, by the pointer, a finger or the arrow keys | `tape_reel` | speed, from -2 to 2: 1 is its own speed, 0 stands still, below 0 is backwards. The reel glides to it. |
+| Run the reel at half, normal or double, or reverse it | Device strip, Mic chain, Record: Tape, Half, Normal, Double, Reverse | `tape_reel` | speed 0.5, 1 or 2; a speed below 0 is Reverse. |
+| Make the tape wobble: an unsteady, drifting pitch | Device strip, Mic chain, Record: Tape, Wob | `tape_reel` | wobble, 0 to 1. Kept in the browser, not in the piece. |
+| Play your shadow: what is played comes back seconds later, slower, backwards or lower | Device strip, Mic chain, Record: Tape, Shadow | `shadow_playing` | on. It follows the input or the keys, whichever Tape records from; the agent can play with play_notes. |
+| Set how many seconds later the shadow returns, and how it comes back | Device strip, Mic chain, Record: Tape, After and the list beside it | `shadow_playing` | afterSec 1 to 12; kind "half", "back" or "octave". Either begins the line afresh. Kept in the browser. |
+| Keep what the reel played, moves and all, as a take with its stroke | Device strip, Mic chain, Record: Tape, Keep (set to Reel) | `keep_tape` | what "reel". Rendered sound: the piece carries no speed. One undo step. |
+| Keep the line played under the shadow, the shadow, or both as two strokes | Device strip, Mic chain, Record: Tape, the list beside Keep (Line, Shadow, Both), then Keep | `keep_tape`, `tape_reel` | what "line", "shadow" or "both"; keeps in tape_reel sets the list. One undo step. |
+| See where the head of the reel stands and how long it is, and read why nothing was recorded, played or kept | Device strip, Mic chain, Record: Tape, the readout beside Keep, and the note that takes the controls' place | `tape_reel` | Without arguments tape_reel reports the reel, the settings, Shadow, the seconds in hand and the note. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1038,6 +1049,9 @@ message.
 | `answer_piece` | Call, and leave room for an answer |  |
 | `keep_answer` | Keep what was played in answer | needs audio |
 | `show_prompt` | Show something to play |  |
+| `tape_reel` | Record onto the tape reel and play it by hand |  |
+| `shadow_playing` | Return what is played as a shadow |  |
+| `keep_tape` | Keep what the tape or the shadow sounded | needs audio |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |

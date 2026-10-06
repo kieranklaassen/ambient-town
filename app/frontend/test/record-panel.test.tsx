@@ -13,7 +13,7 @@ import { resolveInfo } from '@kieranklaassen/live-mix/react'
 
 import { SingListener } from '@/audio/sing-listener'
 import {
-  RECORD_CELLS_PER_ROW,
+  RECORD_ROW_CELLS,
   RECORD_MODES,
   RECORD_MODE_KEY,
   readRecordMode,
@@ -138,11 +138,13 @@ describe('the mode cells', () => {
     expect(undescribedControls(container)).toEqual([])
   })
 
-  it('lays the cells five to a row on the 20px grid, in a panel a whole number of cells wide', () => {
-    expect(RECORD_PANEL_PX % 20).toBe(0)
-    expect((RECORD_PANEL_PX / RECORD_CELLS_PER_ROW) % 20).toBe(0)
+  it('lays the cells in one row on the 20px grid, in a panel as wide as they are', () => {
+    expect(RECORD_PANEL_PX).toBe(RECORD_ROW_CELLS * 20)
+    expect(RECORD_MODES.reduce((cells, mode) => cells + mode.cells, 0)).toBe(RECORD_ROW_CELLS)
     render(<RecordPanel enabled instrument="Glass Pad" record={recordWith(tools())} />)
-    expect(screen.getByTestId('record-mode-sing').style.flex).toBe(`0 0 ${100 / RECORD_CELLS_PER_ROW}%`)
+    for (const mode of RECORD_MODES) {
+      expect(screen.getByTestId(`record-mode-${mode.id}`).style.flex).toBe(`0 0 ${(mode.cells / RECORD_ROW_CELLS) * 100}%`)
+    }
   })
 
   it('remembers the way that was shown, and falls back to the first for one it does not know', () => {
