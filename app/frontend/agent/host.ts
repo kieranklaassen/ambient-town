@@ -12,6 +12,8 @@ import type { PullMoment } from '@/pages/live/use-pull-instrument'
 import type { LastNote, MadeOutcome, SampledKey } from '@/pages/live/use-sample-instrument'
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import type { ExportOutcome, ImportOutcome } from '@/pages/live/use-instrument-files'
+import type { WalkPart } from '@/audio/walk-catch'
+import type { WalkKept, WalkOutcome, WalkPhase, WalkTakeOutcome } from '@/pages/live/use-walk'
 import type {
   ControlSource,
   ControlSurface,
@@ -547,6 +549,23 @@ export interface AgentPageState {
     note: string | null
   }
   /**
+   * Walk: whether this station is a remote (Catch is a remote's), what its
+   * catch is doing, the whole seconds recorded so far, the parts sent of how
+   * many, Auto place, whether the person has opened the microphone here
+   * themselves, the last catch the main station kept, and why it last did
+   * nothing.
+   */
+  walk: {
+    remote: boolean
+    phase: WalkPhase
+    seconds: number
+    sent: { have: number; of: number } | null
+    autoPlace: boolean
+    allowed: boolean
+    last: WalkKept | null
+    note: string | null
+  }
+  /**
    * Instrument files: what the last opening or writing of one said, in plain
    * sentences a line each (null when there is nothing to say), and whether an
    * instrument that was read did not fit the memory and waits for Load less.
@@ -1049,6 +1068,10 @@ export interface AgentHost {
   setShadow(change: { on?: boolean; after?: number; kind?: ShadowKind }): Promise<void>
   /** Keep in the Record panel, Tape: the pass of the reel that was heard, or the line, its shadow or both. */
   keepTape(what?: TapeKeeps): Promise<KeepOutcome>
+  /** Walk on a remote: sets Auto place, starts a catch (never opening the microphone unasked), or ends it and sends it to the main station. */
+  walkCatch(change: { on?: boolean; autoPlace?: boolean }): Promise<WalkOutcome>
+  /** Walk on the main station: takes one part of a catch, and keeps the catch as a take when its last part is in. */
+  takeCatch(part: WalkPart): Promise<WalkTakeOutcome>
   /** Load less: the instrument file that was read and did not fit is loaded thinned until it does. */
   thinInstrument(): Promise<ImportOutcome>
   /** Puts the note of the last instrument file away, and lets an instrument that waits go. */

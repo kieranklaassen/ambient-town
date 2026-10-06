@@ -343,6 +343,10 @@ const INPUT = {
 const STATIONS = {
   get_stations: HERE,
   set_station: HERE,
+  // Walk. The catch is recorded by this station's own microphone, which a remote keeps; it plays nothing for it.
+  walk_catch: HERE,
+  // Each part of the file a remote caught is taken where the takes are kept and the sound is decoded.
+  take_catch: MAIN,
 } satisfies Record<string, ToolRow>
 
 const ROWS = {

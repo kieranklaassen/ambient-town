@@ -314,6 +314,7 @@ import { useGrains } from './use-grains'
 import { useOpenWindow } from './use-open-window'
 import { useSampleInstrument } from './use-sample-instrument'
 import { useInstrumentFiles } from './use-instrument-files'
+import { useWalk, useWalkInbox } from './use-walk'
 import { useAnswer } from './use-answer'
 import { usePrompt } from './use-prompt'
 import { useReel } from './use-reel'
@@ -2210,6 +2211,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     encodeWav,
     save: saveBlob,
   })
+  // Walk. On a remote, Catch records from this station's own microphone and sends the file to the main station;
+  // on the main station each part is taken, and the whole catch kept as a take.
+  const walkRemote = remotePresses.remote
+  const walkCall = useMemo(() => (walkRemote ? (tool: string, args: unknown) => walkRemote.commands.call(tool, args) : null), [walkRemote])
+  const walk = useWalk({ call: walkCall, mainName: remotePresses.mainName, storage: browserStorage() })
+  const walkInbox = useWalkInbox({ engineRef, keep })
   // The ways that are at work now, shown or not.
   const recordRunning = useMemo(() => {
     const running: RecordModeId[] = []
@@ -4545,6 +4552,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       note: pull.note,
     },
     instrumentFiles: { note: instrumentFiles.note, waiting: instrumentFiles.canThin },
+    walk: { remote: walk.remote, phase: walk.phase, seconds: walk.seconds, sent: walk.sent, autoPlace: walk.autoPlace, allowed: walk.allowed, last: walk.last, note: walk.note?.text ?? null },
     openWindow: {
       listening: openWindow.listening,
       sinceMs: openWindow.sinceMs,
@@ -4885,6 +4893,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       return done
     },
     makePulled: pull.make,
+    walkCatch: async (change) => {
+      if (change.autoPlace !== undefined) walk.setAutoPlace(change.autoPlace)
+      if (change.on === true) return walk.start('agent')
+      if (change.on === false) return walk.stop()
+      return { ok: true, kept: null }
+    },
+    takeCatch: walkInbox.take,
     thinInstrument: instrumentFiles.thin,
     dismissInstrumentNote: instrumentFiles.dismiss,
     exportInstrument: instrumentFiles.exportInstrument,
@@ -5673,7 +5688,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             Agent
           </button>
           {/* There when more than one station is open or this one does not play: what this station is, and the list. */}
-          <StationCell station={stationNotes} />
+          <StationCell station={stationNotes} walk={walk} />
           {/* The Rails app's own cell: the desktop app signs in under File, since its top bar has no room for one. */}
           {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
           {/* Where there is no status bar to hold it: a small screen, and focus mode, where its key still opens the panel. */}
@@ -6050,7 +6065,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           toolbar={
             // In focus mode the field has no tool row: the bar under it holds the tools it needs. What stands
             // here then is the mark on the field's corner, which opens the station list while the top bar is away.
-            layout.focus ? <StationMark station={stationNotes} /> : (
+            layout.focus ? <StationMark station={stationNotes} walk={walk} /> : (
             <>
             {offerOnField && <div className="al-field-offer">{stationOffer}</div>}
             <PaintToolbar

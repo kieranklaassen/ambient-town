@@ -204,6 +204,8 @@ The **open window**, the small cell after Keep and its picker in the header, lea
 
 **Instrument files**: Open files and Folder, at the head of Your instruments, open an `.sfz` or a `.dspreset` file together with its samples as an instrument of your own, and say in plain words what the file asks for that is not played and which samples were not picked. One that needs more than the sample memory is not loaded until Load less thins it. The sfz and dsp cells on an instrument's row write it out as either kind with its samples, in one zip. No other instrument format is read (`docs/instrument-files.md`).
 
+**Walk**: on a phone that is a remote, Catch in the station list records from the phone's own microphone and sends each catch to the station that plays, where it lands as a take, and with Auto place on as a stroke at the playhead. A catch is a file of at most 30 seconds, sent in parts over the stations' line; nothing is stored on the server (`docs/walk.md`).
+
 ### MIDI keyboards
 
 **Connect MIDI** in the MIDI block of the Keys channel, once: after that every keyboard that is plugged in plays the instrument, by how hard its keys are hit, and the block connects by itself on the next visit. The picker can narrow it to one input. The sustain pedal holds notes. The mod wheel, pitch bend and any knob or fader can be mapped to a control with **Map**; pitch bend does not bend notes yet. More in `docs/midi-mapping.md`.

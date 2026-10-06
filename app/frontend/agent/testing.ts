@@ -33,6 +33,8 @@ import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/l
 import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
 import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, type MadeInstrument } from '@/audio/made-instruments'
 import { IMPORT_NOTHING_WAITS } from '@/pages/live/use-instrument-files'
+import { WALK_AGENT_MIC, WALK_MAIN_NO_AUDIO, WALK_NOT_RECORDING, WALK_NOT_REMOTE } from '@/pages/live/use-walk'
+import { WalkInbox } from '@/audio/walk-catch'
 import { PULL_NOTHING_KEPT, PULL_NO_MOMENT, PULL_NO_SOUND, type PullMoment } from '@/pages/live/use-pull-instrument'
 import { SAMPLE_COVERED, SAMPLE_NOTHING, type MadeOutcome } from '@/pages/live/use-sample-instrument'
 import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
@@ -496,6 +498,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let chainBusy = false
   const library = options.library ?? []
   const takes = options.takes ?? []
+  const walkInbox = new WalkInbox()
   // The chord a click on the panel chose for edits, as `useChords` keeps it.
   let picked: number | null = null
   // Who is signed in and the saved session on the field, and the arrangement's
@@ -691,6 +694,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     openWindow: { listening: false, sinceMs: null, heardSec: 0, standOut: 12, moments: [], hearing: null, note: null },
     pull: { sound: null, moments: [], hitsFrom: HITS_FIRST_KEY, hearing: null, name: '', usedBytes: 0, budgetBytes: ZONE_BUDGET_BYTES, note: null },
     instrumentFiles: { note: null, waiting: false },
+    walk: { remote: false, phase: 'idle', seconds: 0, sent: null, autoPlace: false, allowed: false, last: null, note: null },
     sampling: { recording: false, again: 'replace', name: '', keys: [], last: null, asked: null, usedBytes: 0, budgetBytes: ZONE_BUDGET_BYTES, skipped: 0, note: null },
     clean: { sound: null, parts: [], join: 'close', fade: 30, afterSec: 0, hearing: null, note: null },
     tape: { recording: false, playing: false, reel: null, from: 'keys', fast: false, speed: 1, wobble: 0, shadow: false, after: 4, kind: 'half', keeps: 'reel', passSec: 0, lineSec: 0, note: null },
@@ -1600,6 +1604,38 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (page.madeInstrument.named?.id === id) return 'This piece plays it: pick another instrument first, then delete it.'
       log.push(`delete instrument ${id}`)
       return made.removeInstrument(id) ? null : 'That instrument is not in the library.'
+    },
+    // Walk with no microphone: on a station made a remote (`page.walk.remote`) a catch that ends is three seconds, kept by a main station that is not there.
+    walkCatch: async (change) => {
+      log.push(`walk ${JSON.stringify(change)}`)
+      const refuse = (reason: string) => {
+        page.walk = { ...page.walk, note: reason }
+        return { ok: false as const, reason }
+      }
+      if (change.autoPlace !== undefined) page.walk = { ...page.walk, autoPlace: change.autoPlace }
+      if (change.on === undefined) return { ok: true, kept: null }
+      if (!page.walk.remote) return refuse(WALK_NOT_REMOTE)
+      if (change.on) {
+        if (!page.walk.allowed) return refuse(WALK_AGENT_MIC)
+        page.walk = { ...page.walk, phase: 'recording', seconds: 0, note: null }
+        return { ok: true, kept: null }
+      }
+      if (page.walk.phase !== 'recording') return refuse(WALK_NOT_RECORDING)
+      const kept = { soundId: nextTakeSampleId(takes.map((one) => one.id)), name: 'Walk 1', durationSec: 3, placed: page.walk.autoPlace }
+      page.walk = { ...page.walk, phase: 'idle', last: kept, note: null }
+      return { ok: true, kept }
+    },
+    // The main station's side: parts are put together as on the page, and a whole catch is a take a second a 10,000 bytes long; none is decoded.
+    takeCatch: async (part) => {
+      log.push(`take catch ${part.catchId} ${part.part}/${part.parts}`)
+      const taken = walkInbox.take(part, Date.now())
+      if (taken.state !== 'whole') return taken
+      if (!engine) return { state: 'refused', reason: WALK_MAIN_NO_AUDIO }
+      const soundId = nextTakeSampleId(takes.map((one) => one.id))
+      const name = `${taken.name ?? 'Walk'} ${takes.length + 1}`
+      const durationSec = Math.max(0.1, taken.bytes.length / 10_000)
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+      return { state: 'kept', kept: { soundId, name, durationSec, placed: taken.autoPlace } }
     },
     // No file is ever picked here; a test sets `page.instrumentFiles.waiting` to stand for one that did not fit.
     thinInstrument: async () => {

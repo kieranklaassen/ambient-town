@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-350 things a person can do: 338 an agent can do too, through 190 tools, and 12 only a person can.
+352 things a person can do: 340 an agent can do too, through 192 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -509,6 +509,8 @@ message.
 | See which station this one is, whether it is in control mode, and where what is done on it is heard | Top bar, the station cell; on a remote, the mark in the corner of the field | `get_state`, `get_stations` | get_state has it under station, with a hint for the situation the station is in. |
 | Answer the offer a station gets when another one already plays: Control mode, or Play here | Top bar, the note that asks when this station opens beside a main station | `set_station` | The answer is the person's: the agent gives it once they have said which. |
 | Enter control mode: make this station a silent remote of the main station | Top bar, the station cell, Control mode; Find | `set_station` | With mode "control". This station's own piece is put aside. Refused in a sentence when no other station plays; on a main station that has remotes the agent is told to ask first. |
+| Walk: catch a sound with a remote's own microphone and have it land on the main station as a take | On a remote (a phone in control mode): the station cell, or the mark on the field's corner in focus mode, Walk: Catch, pressed to start and again to send | `walk_catch`, `take_catch` | on true and false. At most 30 s and 3 MB a catch. The agent's on true is taken only after the person has pressed Catch once themselves: it never opens the microphone. take_catch is the main station's side, called with each part of the file. |
+| Walk: have each catch laid as a stroke at the main station's playhead | On a remote: the station list, Walk, Auto place | `walk_catch` | autoPlace. Off, a catch is a take under Takes on the main station, and the brush there. Kept in the browser. |
 | Leave control mode and play here again, on this station's own piece | Top bar, the station cell, Play here; Find | `set_station` | With mode "alone". The piece comes back as it was put aside. |
 | Read on a remote what is done on the main station, what is done here, and what is switched off until Play here | A station in control mode: the panes and cells that are switched off, and the line each says when pressed | `get_state` | On a remote every tool is sent to the main station, run on this station against the piece it follows, or refused in a sentence that names the main station. A hint of get_state says so, and its sound, transport, history and unsaved changes are the main station's. |
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Top bar, the CPU cell at its right end (the CPU and RAM cell in the menu on a small screen); a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
@@ -1069,6 +1071,8 @@ message.
 | Tool | What it does | |
 | --- | --- | --- |
 | `sample_instrument` | Sample an instrument played into the input |  |
+| `walk_catch` | Catch a sound with a remote's microphone |  |
+| `take_catch` | Take a part of a catch from a remote |  |
 | `set_live_input` | Live input on or off | needs audio |
 | `get_live_input` | Read the live input | reads only |
 | `set_input_source` | Choose the input device and how takes are recorded |  |

@@ -8,6 +8,7 @@ import { onToolActivity, type ToolActivity } from '@/agent/run'
 import type { ToolOutcome } from '@/agent/tool'
 import { agentTool } from '@/agent/tools'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
+import { WALK_PART_BYTES, walkParts } from '@/audio/walk-catch'
 import { ACK_WAIT_MS, HELD_AGAIN_MS, PRESS_LIFE_MS } from './commands'
 import { createTestPages, type TestPages, type TestMainPage, type TestRemotePage } from './page-testing'
 import { testStroke } from './piece-testing'
@@ -270,6 +271,27 @@ describe('a press that arrives late', () => {
     await settle(5100)
     expect(main.host.log).toContain('note on 60')
     expect(answered.value).toMatchObject({ ok: true })
+  })
+
+  it('is run all the same when it carries part of a catch: a file\'s part starts nothing sounding', async () => {
+    const { main, remote } = await pair()
+    const file = Uint8Array.from({ length: WALK_PART_BYTES + 400 }, (_, index) => (index * 7) & 255)
+    const parts = walkParts(file, { catchId: 'w1', mime: 'audio/webm', autoPlace: true })
+    stations.line.set({ delayMs: 5000 })
+    const first = watch(remote.commands.call('take_catch', parts[0]))
+    stations.line.set({ delayMs: 0 })
+    await settle(5100)
+    expect(result(first.value)).toEqual({ partsIn: 1, parts: 2 })
+    stations.line.set({ delayMs: 5000 })
+    const second = watch(remote.commands.call('take_catch', parts[1]))
+    stations.line.set({ delayMs: 0 })
+    await settle(5100)
+    // The whole catch is a take on the main station, and the remote is told which.
+    expect(result(second.value)).toMatchObject({ kept: { name: 'Walk 1', placed: true } })
+    expect(main.host.log).toEqual(expect.arrayContaining(['take catch w1 1/2', 'take catch w1 2/2']))
+    expect(main.host.state().sounds.some((sound) => sound.source === 'take' && sound.name === 'Walk 1')).toBe(true)
+    // A part is a thirtieth of what the line carries in one message.
+    expect(JSON.stringify(parts[0]).length).toBeLessThan((4 * 1024 * 1024) / 30)
   })
 
   it('is run all the same when all it does is let go', async () => {
