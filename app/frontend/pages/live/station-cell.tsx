@@ -17,6 +17,8 @@ import {
   stationRow,
 } from './station-words'
 import { controlTarget, type StationNotes } from './use-station-notes'
+import type { Walk } from './use-walk'
+import { WALK, walkAutoPlaceInfo, walkCatchInfo, walkCatchLabel } from './walk-words'
 
 /** The panel's width in px: a whole number of 20px cells, and narrower than a phone held upright. */
 const LIST_WIDTH = 260
@@ -32,7 +34,58 @@ function listed(snapshot: StationSnapshot) {
  * stations that are open, each with what it does, then the switch between
  * Control mode and Play here, and how this station's own line stands.
  */
-function StationList({ station }: { station: StationNotes }) {
+/**
+ * Walk, on a remote: Catch records from this station's own microphone and
+ * sends what it caught to the main station as a take; Auto place has each
+ * laid at the playhead there. Under a finger its cells are 40px tall.
+ */
+function WalkCells({ walk, main }: { walk: Walk; main: string | null }) {
+  const busy = walk.phase === 'opening' || walk.phase === 'sending'
+  return (
+    <>
+      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim" {...infoProps(WALK.heading, WALK.info)}>
+        {WALK.label}
+      </p>
+      <div className="al-bar flex h-5 border-b border-al-border pointer-coarse:h-[41px]" data-testid="walk">
+        <button
+          type="button"
+          disabled={busy}
+          aria-pressed={walk.phase === 'recording'}
+          onClick={() => void walk.press()}
+          className={`al-cell flex-1 ${walk.phase === 'recording' ? 'al-cell--on' : ''}`}
+          data-testid="walk-catch"
+          data-phase={walk.phase}
+          {...infoProps(WALK.catch, walkCatchInfo(walk.phase, main))}
+        >
+          {walkCatchLabel(walk.phase, walk.clock, walk.sent)}
+        </button>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={walk.autoPlace}
+          onClick={() => walk.setAutoPlace(!walk.autoPlace)}
+          className={`al-cell w-24 border-r-0 ${walk.autoPlace ? 'al-cell--on' : ''}`}
+          data-testid="walk-auto-place"
+          {...infoProps(WALK.autoPlace, walkAutoPlaceInfo(walk.autoPlace, main))}
+        >
+          {WALK.autoPlace}
+        </button>
+      </div>
+      {walk.note && (
+        <p
+          className={`border-b border-al-border px-1.5 py-0.5 text-[10px] leading-4 ${walk.note.error ? 'text-al-danger' : 'text-al-muted'}`}
+          role="status"
+          data-testid="walk-note"
+          {...infoProps(WALK.heading, WALK.noteInfo)}
+        >
+          {walk.note.text}
+        </p>
+      )}
+    </>
+  )
+}
+
+function StationList({ station, walk }: { station: StationNotes; walk?: Walk }) {
   const { snapshot, role, main } = station
   if (!snapshot || !role) return null
   const inControl = inControlMode(snapshot.role)
@@ -120,6 +173,7 @@ function StationList({ station }: { station: StationNotes }) {
           {PLAY_HERE}
         </button>
       </div>
+      {inControl && walk?.remote && <WalkCells walk={walk} main={main} />}
       <p
         className="flex min-h-5 items-center px-1.5 text-[10px] text-al-muted"
         role="status"
@@ -139,7 +193,7 @@ function StationList({ station }: { station: StationNotes }) {
  * more than one station is open or this one does not play; a station that
  * plays alone has nothing to list.
  */
-export default function StationCell({ station }: { station: StationNotes }) {
+export default function StationCell({ station, walk }: { station: StationNotes; walk?: Walk }) {
   const [open, setOpen] = useState(false)
   if (!station.cell || !station.role) return null
   const cell = stationCell(station.role, station.main)
@@ -156,7 +210,7 @@ export default function StationCell({ station }: { station: StationNotes }) {
       cellProps={{ 'data-role': station.snapshot?.role }}
       info={infoProps(cell.heading, cell.info)}
     >
-      <StationList station={station} />
+      <StationList station={station} walk={walk} />
     </HeaderPanel>
   )
 }
@@ -168,7 +222,7 @@ export default function StationCell({ station }: { station: StationNotes }) {
  * is a remote. Under a finger it is 40px each way. The hand's bar gains no
  * cell for it.
  */
-export function StationMark({ station }: { station: StationNotes }) {
+export function StationMark({ station, walk }: { station: StationNotes; walk?: Walk }) {
   const [open, setOpen] = useState(false)
   if (!station.cell || !station.role) return null
   const cell = stationCell(station.role, station.main)
@@ -194,7 +248,7 @@ export function StationMark({ station }: { station: StationNotes }) {
         cellProps={{ 'aria-label': STATION_LIST, 'data-role': station.snapshot?.role }}
         info={infoProps(cell.heading, cell.info)}
       >
-        <StationList station={station} />
+        <StationList station={station} walk={walk} />
       </HeaderPanel>
     </div>
   )

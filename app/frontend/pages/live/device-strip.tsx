@@ -141,6 +141,8 @@ interface DeviceStripProps {
   instrumentId: string
   instrumentLoadingId: string | null
   instrumentError: string | null
+  /** The made instrument the piece plays: what to say of it under the instrument, and whether it is missing here. Null where it plays none. */
+  madeInstrument?: { line: string; missing: boolean } | null
   onInstrumentChange: (id: string, params?: Readonly<Record<string, number>>) => void
   /** Hearing an instrument's preset before it is loaded, from the instrument picker. */
   presetPreview?: PresetPreview | null
@@ -341,6 +343,7 @@ export default function DeviceStrip({
   instrumentId,
   instrumentLoadingId,
   instrumentError,
+  madeInstrument = null,
   onInstrumentChange,
   presetPreview = null,
   effectPreview = null,
@@ -734,6 +737,7 @@ export default function DeviceStrip({
                 instrumentId={instrumentId}
                 loadingId={instrumentLoadingId}
                 error={instrumentError}
+                made={madeInstrument}
                 onInstrumentChange={onInstrumentChange}
                 // A scan changes what the registry offers; the list is read again.
                 pluginCount={pluginCount}

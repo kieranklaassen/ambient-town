@@ -138,6 +138,38 @@ that folder until it is allowed under System Settings, Privacy & Security,
 Full Disk Access. `docs/watched-folder.md` has the rest, and what has not
 been tried on a real Mac.
 
+## Instruments of your own, and Walk
+
+The record modes that make an instrument work in the Mac app as in a browser
+(`docs/sample-instrument.md`, `docs/pull-instrument.md`,
+`docs/instrument-files.md`, `docs/made-instruments.md`). What differs:
+
+- **Folders.** **Folder**, at the head of Your instruments, shows the
+  system's folder panel and is handed the folder whole, so an `.sfz` or a
+  `.dspreset` file that lives in a folder with its samples opens in one
+  pick. It is the page's own file input, not the Local tab's Open folder:
+  Local lists audio files only and would leave the instrument file out.
+  Pull instrument works on a sound of the Local tab or of the watched
+  folder like any other. An export is one zip, saved where the system's
+  save panel says.
+- **Plug-ins.** A made instrument plays through the Zone Sampler, the
+  app's own device, so it is carried by a session file and by the account
+  like any piece, with the take that holds its sounds. A plug-in instrument
+  is not one of these: Instrument samples what comes in at the live input,
+  not what a plug-in plays, and no plug-in's own sample library is read.
+  Plug-in effects on the input are in what Instrument catches only where
+  the Input tab says **Rec: with FX**; plug-in effects on the Keys chain
+  shape a made instrument as they shape any other.
+- **The library** is the app's own: instruments made in a browser are not
+  in the Mac app until a piece that plays one is opened there.
+- **Walk.** The Mac app is a station like any other: as the main station
+  it takes a phone's catches (`docs/walk.md`); whether its Chromium decodes
+  the MP4 a Safari records has not been tried. As a remote it has Catch itself, on the
+  Mac's default input.
+
+None of this has been run in the Mac app: the shell's tests do not open an
+instrument file, sample, pull or catch.
+
 ## Ableton Push
 
 The app gives the page MIDI with sysex and the USB device of an Ableton Push
@@ -380,6 +412,7 @@ A Mac runner is a machine without a screen anyone looks at, a sound card or
 anything plugged in. Not checked anywhere yet: the app on a real Mac, the folder Voice Memos records into (where it is, whether its files carry their titles, what the Mac asks before letting the app read it), the Mac's own Save and Open
 dialogs and a double click on a session file in the Finder, the account against the deployed server, a shared piece against that server or with a second person, a station's socket held to that server through its proxy, the
 Mac's question about an unsigned download, sound out of a real audio device,
+the instruments of your own (sampling one, pulling one out of a recording, an instrument file opened from a folder or exported) and Walk with a real phone,
 plug-in editor windows on a real desktop, commercial plug-ins such as
 ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, Link with Ableton Live or across two
 machines, and a Push (the

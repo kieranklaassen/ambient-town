@@ -114,6 +114,7 @@ import {
   brushTracksOf,
   channelOf,
   createArrangementScore,
+  madeInstrumentOf,
   mergedInto,
   mixUpgradeOps,
   sampleSourceId,
@@ -126,6 +127,7 @@ import {
   type SoundSpec,
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
+import type { MadeInstrumentRef } from '@/audio/made-instruments'
 import { variantOf, variantSoundSampleId, variantUrl } from '@/audio/factory-sounds'
 import { withCurrentIds } from '@/audio/device-ids'
 import {
@@ -932,6 +934,8 @@ export interface ArrangementSnapshot {
   start: PieceStart | null
   /** What there is to perform the piece with: its scenes and cues, and how they are played (`perform.ts`). */
   perform: PerformSet
+  /** The made instrument the keys play, as the piece names it; null where it plays none. */
+  instrument: MadeInstrumentRef | null
   /** Where the workstation's own knobs and faders stand: the master reverb, the Master, the keys, all painted sound, the live input. */
   controls: LiveControlValues
   canUndo: boolean
@@ -982,6 +986,21 @@ class MetaEntry<T> {
       this.value = this.read(json)
     }
     this.json = json
+    return this.value
+  }
+}
+
+/** A small value read off the whole score, the same object for as long as it reads the same. */
+class ScoreEntry<T extends object> {
+  private value: T | null = null
+
+  constructor(private readonly read: (score: Score) => T | null) {}
+
+  of(score: Score): T | null {
+    const next = this.read(score)
+    if (next === null || this.value === null || !sameJson(next as unknown as JsonValue, this.value as unknown as JsonValue)) {
+      this.value = next
+    }
     return this.value
   }
 }
@@ -1155,6 +1174,7 @@ export class Arrangement {
   private readonly chordsEntry = new MetaEntry(CHORDS_META, chordsFromJson)
   private readonly markersEntry = new MetaEntry(MARKERS_META, markersFromJson)
   private readonly performEntry = new MetaEntry(PERFORM_META_KEY, normalisePerformSet)
+  private readonly instrumentEntry = new ScoreEntry(madeInstrumentOf)
 
   constructor(score: Score = createArrangementScore()) {
     // A piece saved while a device went by another id opens on the id of today (`audio/device-ids.ts`),
@@ -1234,6 +1254,7 @@ export class Arrangement {
       vibe: this.vibeEntry.of(score),
       start: this.startEntry.of(score),
       perform: this.performEntry.of(score),
+      instrument: this.instrumentEntry.of(score),
       bars: barsOf(score),
       controls: previous && sameControls(previous.controls, controls) ? previous.controls : controls,
       canUndo,
@@ -1257,6 +1278,7 @@ export class Arrangement {
       previous.vibe === next.vibe &&
       previous.start === next.start &&
       previous.perform === next.perform &&
+      previous.instrument === next.instrument &&
       previous.bars === next.bars &&
       previous.controls === next.controls &&
       previous.canUndo === canUndo &&

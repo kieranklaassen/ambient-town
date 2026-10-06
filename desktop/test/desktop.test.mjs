@@ -1062,6 +1062,8 @@ describe(
     const keyLine = () => page.getByTestId('agent-key-status')
     const openSettings = async () => {
       if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      // The settings are a window of sections: the key's rows are under Agent.
+      await page.getByTestId('settings-section-agent').click()
       await keyLine().waitFor()
     }
     const closeSettings = async () => {
@@ -1823,6 +1825,8 @@ describe(
     }
     const settings = async () => {
       if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      // The settings are a window of sections: the watched folder is under Files.
+      await page.getByTestId('settings-section-files').click()
       await page.getByTestId('watched-folder-status').waitFor()
     }
     const open = async () => {
@@ -2847,6 +2851,8 @@ describe(
     const accountLine = () => page.getByTestId('agent-key-account')
     const openSettings = async () => {
       if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      // The settings are a window of sections: the key's rows are under Agent.
+      await page.getByTestId('settings-section-agent').click()
       await keyLine().waitFor()
     }
     const closeSettings = async () => {

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-330 things a person can do: 318 an agent can do too, through 182 tools, and 12 only a person can.
+352 things a person can do: 340 an agent can do too, through 192 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -509,6 +509,8 @@ message.
 | See which station this one is, whether it is in control mode, and where what is done on it is heard | Top bar, the station cell; on a remote, the mark in the corner of the field | `get_state`, `get_stations` | get_state has it under station, with a hint for the situation the station is in. |
 | Answer the offer a station gets when another one already plays: Control mode, or Play here | Top bar, the note that asks when this station opens beside a main station | `set_station` | The answer is the person's: the agent gives it once they have said which. |
 | Enter control mode: make this station a silent remote of the main station | Top bar, the station cell, Control mode; Find | `set_station` | With mode "control". This station's own piece is put aside. Refused in a sentence when no other station plays; on a main station that has remotes the agent is told to ask first. |
+| Walk: catch a sound with a remote's own microphone and have it land on the main station as a take | On a remote (a phone in control mode): the station cell, or the mark on the field's corner in focus mode, Walk: Catch, pressed to start and again to send | `walk_catch`, `take_catch` | on true and false. At most 30 s and 3 MB a catch. The agent's on true is taken only after the person has pressed Catch once themselves: it never opens the microphone. take_catch is the main station's side, called with each part of the file. |
+| Walk: have each catch laid as a stroke at the main station's playhead | On a remote: the station list, Walk, Auto place | `walk_catch` | autoPlace. Off, a catch is a take under Takes on the main station, and the brush there. Kept in the browser. |
 | Leave control mode and play here again, on this station's own piece | Top bar, the station cell, Play here; Find | `set_station` | With mode "alone". The piece comes back as it was put aside. |
 | Read on a remote what is done on the main station, what is done here, and what is switched off until Play here | A station in control mode: the panes and cells that are switched off, and the line each says when pressed | `get_state` | On a remote every tool is sent to the main station, run on this station against the piece it follows, or refused in a sentence that names the main station. A hint of get_state says so, and its sound, transport, history and unsaved changes are the main station's. |
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Top bar, the CPU cell at its right end (the CPU and RAM cell in the menu on a small screen); a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
@@ -669,6 +671,13 @@ message.
 | Load another instrument on one of its presets in one go | Instrument picker, a preset row under In other instruments | `set_instrument`, `set_instrument_params` | One edit for the person: the instrument starts on the preset. Two calls for the agent: the instrument, then the preset. |
 | Hear an instrument's preset before loading it | Instrument picker, a preset row's play cell | `audition_instrument_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Turn the instrument's knobs | Instrument panel | `set_instrument_params` |  |
+| See the instruments of your own making, and which one the piece plays | Browser, Presets: Your instruments; the line under the instrument in the Keys chain | `list_instruments` | The line says how much of the Zone Sampler's memory the instrument takes, or that the piece names one that is not here. |
+| Play a made instrument under the keys | Browser, Presets: a row of Your instruments | `load_instrument` | By id or name. The piece names it from then on, and is saved with it. One undo step. |
+| Rename a made instrument | Browser, Presets: the pencil on its row | `rename_instrument` |  |
+| Open an instrument file as an instrument of your own: an .sfz or a .dspreset with its samples | Browser, Presets, Your instruments: Open files, or Folder for a whole folder | `import_instrument` | A browser shows its file picker only to a person. import_instrument reports what the opening said. No other instrument format is read. |
+| Load less of an instrument file that did not fit the sample memory, or put its note away | Browser, Presets, Your instruments: Load less and × on the note | `import_instrument` | loadLess true thins it until it fits: mono, one round robin take, one velocity layer, every other key. dismiss true. |
+| Export a made instrument as an SFZ or a .dspreset file with its samples | Browser, Presets: the sfz and dsp cells on its row | `export_instrument` | One zip in the person's downloads: the instrument file and each sound as a WAV. Nothing goes to a server. |
+| Delete a made instrument | Browser, Presets: the cross on its row; on a touch screen pressed twice | `delete_instrument` | Gone for good; its take stays under Takes. The one the piece plays cannot go. |
 | Add an effect to the instrument, a sound, the input or the master, as it starts or on one of its presets | Add effect cell at the end of a chain; a row of its picker, return or a double-click; a preset name pressed beside the list | `add_effect` | add_effect takes the preset by name. |
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
@@ -808,6 +817,19 @@ message.
 | Keep a moment as a take | Header, the window cell: Keep on a moment | `keep_moment` | id. A take under Takes, in hand as the brush; no stroke is laid. |
 | Hand all the moments to Grains | Header, the window cell: All to Grains | `keep_moment` | toGrains true: one take of them all, which Grains opens. |
 | Let a moment go, or all of them | Header, the window cell: × on a moment, and Clear | `open_window` | drop with an id, or clear true. Nothing brings them back. |
+| Sample an instrument: play its notes into the live input and have each caught and laid over the keys | Device strip, Mic chain, Record: Instrument, Record | `sample_instrument` | on true. The person's press opens the live input if it is off; the agent's works only over an input that is already on, and never opens the microphone. |
+| Stop, and make an instrument of the notes caught | Device strip, Mic chain, Record: Instrument, Stop | `sample_instrument` | on false. It is put in the library and under the keys; its sounds are one take. |
+| Choose what a key played again does: replace, or take turns | Device strip, Mic chain, Record: Instrument, Replace and Take turns | `sample_instrument` | playedAgain "replace" or "round-robin". Soft and loud takes of a key are velocity layers either way. Kept in the browser. |
+| Ask for the key that would be the most use to play next, and hear it rung | Device strip, Mic chain, Record: Instrument, Next key | `sample_instrument` | nextKey true. Octaves first, then fifths, then the widest gap. Nothing is asked for otherwise. |
+| Let the last note caught go | Device strip, Mic chain, Record: Instrument, × beside the last note | `sample_instrument` | dropLast true; dropKey lets every take of one key go. |
+| Name the instrument that is being sampled | Device strip, Mic chain, Record: Instrument, Name | `sample_instrument` | name. Left empty it is called Instrument, with a number. |
+| See the keys sampled, how far each reaches, and the sample memory used | Device strip, Mic chain, Record: Instrument, the keyboard and the Memory line | `sample_instrument` | Without arguments it reports them, with the last note and the sounds without a pitch that were let go. |
+| Open a recording to pull an instrument out of: find and name its notes and hits | Browser: the ♪ cell on a sound's row under Made, Local and Takes | `pull_instrument` | soundId. Up to 600 s. A note is named for its key; a sound without a steady pitch is a hit. |
+| Hear a moment, then keep it or let it go | Pull window: a press on a marked moment hears it, the next press keeps it | `pull_instrument` | hear plays one by its id, 0 stops; keep and letGo take ids. |
+| Keep every note at once, or none | Pull window: Keep all notes, None | `pull_instrument` | keepAllNotes true, keepNone true. Hits are kept one by one. |
+| Choose the key the kept hits start from | Pull window: Hits from | `pull_instrument` | hitsFrom, a MIDI note; C1 (24) to begin with. One key a hit, upward. |
+| Name the instrument and make it from what is kept | Pull window: Name, Make instrument | `pull_instrument` | name; make true. It goes into the library and under the keys; its sounds are one take. |
+| Close Pull instrument without making anything, zoom its wave, and read what was found | Pull window: Close, Esc or the dimmed page; 1×, 4×, 16×; the readout | `pull_instrument` | close true. Without arguments it reports the moments, what is kept and the memory it takes. The zoom is the eye's alone. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1006,6 +1028,13 @@ message.
 | `scan_plugins` | Scan for plug-ins |  |
 | `stop_plugin_scan` | Stop the plug-in scan |  |
 | `set_plugin_buffer` | Set the plug-in buffer |  |
+| `pull_instrument` | Pull an instrument out of a recording |  |
+| `import_instrument` | Load less of an opened instrument file |  |
+| `export_instrument` | Export a made instrument as SFZ or .dspreset |  |
+| `list_instruments` | List the made instruments | reads only |
+| `load_instrument` | Play a made instrument under the keys | needs audio |
+| `rename_instrument` | Rename a made instrument |  |
+| `delete_instrument` | Delete a made instrument | cannot be undone |
 
 ### Playing
 
@@ -1041,6 +1070,9 @@ message.
 
 | Tool | What it does | |
 | --- | --- | --- |
+| `sample_instrument` | Sample an instrument played into the input |  |
+| `walk_catch` | Catch a sound with a remote's microphone |  |
+| `take_catch` | Take a part of a catch from a remote |  |
 | `set_live_input` | Live input on or off | needs audio |
 | `get_live_input` | Read the live input | reads only |
 | `set_input_source` | Choose the input device and how takes are recorded |  |

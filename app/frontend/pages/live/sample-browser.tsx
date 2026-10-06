@@ -210,6 +210,8 @@ interface SampleBrowserProps extends PreviewModeProps {
   onSaveTake?: (take: SampleItem) => void
   /** Opens a sound in Clean, to cut its sudden loud parts out of a copy: the cell on its row. Left out, no row has one. */
   onClean?: (sample: SampleItem) => void
+  /** Opens a sound in Pull instrument, to make an instrument of the notes and hits in it: the cell on its row under Made, Local and Takes. Left out, no row has one. */
+  onPull?: (sample: SampleItem) => void
   /** False when the browser keeps takes only until the page closes. */
   takesPersistent?: boolean
   /** The preset, chain and effect lists, shown in place of the samples under their tabs. */
@@ -310,7 +312,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ remote = null, samples, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ remote = null, samples, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -572,6 +574,9 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
           {onClean && !fault && (
             <button type="button" disabled={!enabled} onClick={(event) => { event.stopPropagation(); onClean(sample) }} aria-label={`Clean ${sample.name}`} title="Clean: find the sudden loud parts of this sound and cut them out of a copy" className="al-cell w-5 border-l border-r-0 al-on-hover" data-testid="sample-clean" {...infoProps('Clean', !enabled ? 'Waits for the audio engine: until it runs no sound can be opened.' : 'Opens this sound in a window with its sudden loud parts ringed: a slammed door, a cough, a knock. Press the ones to take out, hear it before and after, and Keep makes a cleaned copy under Takes. This sound is never changed. It finds what is loud and sudden; it cannot tell a voice from another sound.')}>✂︎</button>
           )}
+          {onPull && !fault && (tab === 'made' || tab === 'local' || tab === 'takes') && (
+            <button type="button" disabled={!enabled} onClick={(event) => { event.stopPropagation(); onPull(sample) }} aria-label={`Pull instrument out of ${sample.name}`} title="Pull instrument: find the notes and hits in this sound and make an instrument of them" className="al-cell w-5 border-l border-r-0 al-on-hover" data-testid="sample-pull" {...infoProps('Pull instrument', !enabled ? 'Waits for the audio engine: until it runs no sound can be opened.' : 'Opens this sound in a window with every note and hit in it marked and named. Press one to hear it and again to keep it; the kept notes land on their keys, the kept hits on keys of their own, and Make instrument makes an instrument of them. This sound is never changed.')}>♪</button>
+          )}
           {tab === 'made' && generate?.generated.has(sample.id) && (
             <button type="button" disabled={generate.busy !== null} title="Another: a new sound of this kind on the same chord, in its place. Its strokes play the new one." onClick={(event) => { event.stopPropagation(); generate.onAnother(sample) }} aria-label={`Another in place of ${sample.name}`} className={`al-cell w-5 border-l border-r-0 ${generate.busy === sample.id ? 'al-cell--on' : 'al-on-hover'}`} data-testid="made-another" {...infoProps('Another', generate.busy !== null ? 'Held while a sound is being made.' : 'Makes another sound of the same kind on the same chord, from a new seed, and puts it in the place of this one. Strokes painted with this one play the new one.')}>↻</button>
           )}
@@ -603,7 +608,7 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
     const { described, kind, bpm, durationSec } = describe(sample)
     const isBrush = brushSampleId === sample.id
     const colour = isBrush || !inPiece || inPiece.has(sample.id) ? brushColours.get(sample.id) : undefined
-    const shows = [sample.name, sample.url, playingSampleId === sample.id, readingSampleId === sample.id, isBrush, colour, kind, bpm, durationSec, described?.description, sampleFaults.get(sample.id), enabled, previewMode, filter, starred.has(sampleKey(sample.id, sample.name)), onLayAcross !== undefined, onOpenChain !== undefined, onClean !== undefined].join('\u0001')
+    const shows = [sample.name, sample.url, playingSampleId === sample.id, readingSampleId === sample.id, isBrush, colour, kind, bpm, durationSec, described?.description, sampleFaults.get(sample.id), enabled, previewMode, filter, starred.has(sampleKey(sample.id, sample.name)), onLayAcross !== undefined, onOpenChain !== undefined, onClean !== undefined, onPull !== undefined].join('\u0001')
     return <SteadyRow key={sample.id} shows={shows} draw={() => row(sample)} />
   }
 

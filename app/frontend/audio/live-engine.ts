@@ -114,6 +114,10 @@ import {
   registerStockWasmDevices,
   type PlateReverb,
   type WasmDeviceOptions,
+  type ZoneMap,
+  type ZonePlan,
+  type ZonePlanOptions,
+  type ZoneSample,
 } from '@kieranklaassen/live-mix/dsp'
 
 import {
@@ -126,6 +130,7 @@ import {
   LOOP_LENGTH_SEC,
   MASTER_LIMITER,
   SCHEDULE_LOOKAHEAD_SEC,
+  INSTRUMENT_META,
   SYNTH_TRACK,
   addedEffectIndex,
   brushLaneId,
@@ -142,6 +147,7 @@ import {
   soundStrip,
   upgradeOps,
 } from './arrangement-score'
+import { ZONE_INSTRUMENT, type MadeInstrumentRef } from './made-instruments'
 import {
   SINE_DESCRIPTOR,
   auditionSeconds,
@@ -210,10 +216,26 @@ export const RECORD_VOICES = {
 } as const
 export type RecordVoiceKind = keyof typeof RECORD_VOICES
 
+/**
+ * A made instrument as the Zone Sampler is handed it (`audio/made-instruments.ts`).
+ * `load` is null where the piece names an instrument that cannot be had here:
+ * the device then keeps the tones it starts with, and the brush is not put
+ * in the instrument's place.
+ */
+export interface ZoneInstrument {
+  id: string
+  load: { map: ZoneMap; samples: Readonly<Record<string, ZoneSample | undefined>> } | null
+}
+
+/** A device that takes zones: the library's `WasmDevice.loadZones`. */
+type ZoneDevice = NoteDevice & {
+  loadZones?: (map: ZoneMap, samples: Readonly<Record<string, ZoneSample | undefined>>, options?: ZonePlanOptions) => ZonePlan
+}
+
 /** What a record mode's own ear may listen to: the live input as takes hear it, the keys as they are heard, or the piece's own output. */
 export type ModeSource = 'input' | 'keys' | 'piece'
-/** The ears the record modes have of their own: Tape's reel, the shadow of what is played, and the open window. */
-export type ModeEar = 'reel' | 'shadow' | 'window'
+/** The ears the record modes have of their own: Tape's reel, the shadow of what is played, the open window, and the one that samples an instrument. */
+export type ModeEar = 'reel' | 'shadow' | 'window' | 'instrument'
 /** The heads that play a reel: Tape's, the one a hand scrubs with, and the one that returns a shadow. */
 export type ReelHead = 'tape' | 'scrub'
 
@@ -515,6 +537,10 @@ export class LiveEngine {
   private instrumentSampleId: number | null = null
   // The instrument that was last handed the brush's sound, so a new one gets it too.
   private fedInstrument: NoteDevice | null = null
+  // The made instrument the Zone Sampler plays, the device that was last handed it, and how that load went.
+  private zoneInstrumentValue: ZoneInstrument | null = null
+  private zonesFed: { device: NoteDevice; zones: ZoneInstrument } | null = null
+  private zonePlanValue: ZonePlan | null = null
   // `notesDelivered` calls waiting for a sine core's answer, by the id each sent.
   private readonly syncs = new Map<
     number,
@@ -1206,8 +1232,87 @@ export class LiveEngine {
     this.feedInstrument()
   }
 
+  /** The made instrument the Zone Sampler is to play, or null for none. */
+  get zoneInstrument(): ZoneInstrument | null {
+    return this.zoneInstrumentValue
+  }
+
+  /**
+   * How the last load of a made instrument went: whether it fits the
+   * device's sample memory, how much of it is used, and what was left out to
+   * make it fit. Null while no made instrument is loaded.
+   */
+  get zonePlan(): ZonePlan | null {
+    return this.zonePlanValue
+  }
+
+  /**
+   * The made instrument the Zone Sampler plays: its zones and sounds are
+   * handed to the device now if it is under the keys, and again to any Zone
+   * Sampler that comes onto the synth track later. One too large for the
+   * device's memory loads thinned (stereo to mono, one take of a round robin,
+   * one velocity layer, every other key), and the plan says what was left
+   * out. Null lets go of it: the brush is the sample instrument's sound again.
+   */
+  setZoneInstrument(zones: ZoneInstrument | null): ZonePlan | null {
+    // Another instrument, or none: how the one before loaded says nothing of it.
+    if (zones !== this.zoneInstrumentValue) this.zonePlanValue = null
+    this.zoneInstrumentValue = zones
+    this.feedInstrument()
+    return this.zonePlanValue
+  }
+
+  /**
+   * Puts a made instrument under the keys: a Zone Sampler of its own on the
+   * synth track, and the piece's word of which instrument it plays, as one
+   * edit of the arrangement and one undo step. The device is always a new
+   * one, so an undo back to another instrument, or to none, never leaves this
+   * one's sounds in it. The audio follows through `setZoneInstrument`.
+   */
+  async playMadeInstrument(
+    instrument: MadeInstrumentRef,
+    params: Readonly<Record<string, number>> = {},
+    author?: Author,
+  ): Promise<boolean> {
+    const pick = ++this.instrumentPick
+    await this.proveInstrument(ZONE_INSTRUMENT)
+    if (pick !== this.instrumentPick) return false
+    const playing = instrumentOf(this.document.score)
+    if (!playing) return false
+    const label = `Play ${instrument.name}`
+    const applied = this.write(
+      {
+        type: 'batch',
+        label,
+        ops: [
+          {
+            type: 'device.replace',
+            id: playing.id,
+            device: { id: freshDeviceId(this.document.score, ZONE_INSTRUMENT), deviceId: ZONE_INSTRUMENT, params: { ...params }, bypass: false },
+          },
+          { type: 'score.setMeta', patch: { [INSTRUMENT_META]: { id: instrument.id, name: instrument.name } } },
+        ],
+      },
+      label,
+      author,
+    )
+    if (!applied) return false
+    await this.instrumentLoaded()
+    return true
+  }
+
   /** Call when a sample finishes decoding or the instrument changes: the instrument may be waiting for the sound. */
   private feedInstrument(): void {
+    const zones = this.zoneInstrumentValue
+    if (zones && this.instrumentId === ZONE_INSTRUMENT) {
+      const zoned = this.synth.device as ZoneDevice
+      // Handed over once a device: a load fades what is sounding and copies every sound again.
+      if (this.zonesFed?.device === zoned && this.zonesFed.zones === zones) return
+      this.zonesFed = { device: zoned, zones }
+      this.zonePlanValue = zones.load && zoned.loadZones ? zoned.loadZones(zones.load.map, zones.load.samples, { overBudget: 'thin' }) : null
+      return
+    }
+    this.zonesFed = null
     if (this.instrumentSampleId === null || !this.sampleInstruments.has(this.instrumentId)) return
     const loaded = this.sample(this.instrumentSampleId)
     const device = this.synth.device as NoteDevice & {
@@ -2017,7 +2122,8 @@ export class LiveEngine {
   async callVoice(): Promise<NoteDevice> {
     const playing = instrumentOf(this.renderer.rendered ?? this.document.score)
     const id = playing?.deviceId ?? BUILT_IN_INSTRUMENT
-    const key = `${id} ${JSON.stringify(playing?.params ?? {})}`
+    // A made instrument is part of what the voice is: another one is another voice.
+    const key = `${id} ${JSON.stringify(playing?.params ?? {})} ${id === ZONE_INSTRUMENT ? (this.zoneInstrumentValue?.id ?? '') : ''}`
     if (this.callVoiceValue?.key !== key) {
       const before = this.callVoiceValue
       void before?.voice.then((voice) => voice?.dispose())
@@ -2038,7 +2144,11 @@ export class LiveEngine {
           const sampled = device as NoteDevice & {
             loadSample?: (channels: readonly Float32Array[], sampleRate: number) => void
           }
-          if (loaded && sampled.loadSample && this.sampleInstruments.has(id)) {
+          const zones = this.zoneInstrumentValue
+          if (zones && id === ZONE_INSTRUMENT) {
+            // A made instrument: the call's voice plays it too.
+            if (zones.load) (device as ZoneDevice).loadZones?.(zones.load.map, zones.load.samples, { overBudget: 'thin' })
+          } else if (loaded && sampled.loadSample && this.sampleInstruments.has(id)) {
             const buffer = loaded.buffer
             sampled.loadSample(
               Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, index) => buffer.getChannelData(index)),

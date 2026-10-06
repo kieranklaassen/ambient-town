@@ -85,7 +85,9 @@ import {
   useStationNotes,
   type StationNotes,
 } from '@/pages/live/use-station-notes'
+import { useWalk, type Walk, type WalkMedia } from '@/pages/live/use-walk'
 import { createValueStore, useValue } from '@/pages/live/value-store'
+import { WALK, walkAutoPlaceInfo, walkCatchInfo } from '@/pages/live/walk-words'
 import { testStroke } from '@/station/piece-testing'
 import { ROSTER_WAIT_MS } from '@/station/roster'
 import { Station, type StationLine, type StationOptions } from '@/station/station'
@@ -170,6 +172,8 @@ interface Opening {
   overField?: boolean
   /** The page is in focus mode: the field alone, with the hand's bar and the notes on its foot. */
   focus?: boolean
+  /** How the page records a catch: a stand-in for a phone's microphone. */
+  media?: WalkMedia
 }
 
 /** A page as its hooks are put together in `index.tsx`, with what the tests read off it. */
@@ -184,6 +188,7 @@ interface OpenPage {
     say: (line: string) => void
     /** Find's commands. */
     commands: PaletteCommand[]
+    walk: Walk
   }
   /** What a key, a command of Find or a cell did on the page, in the order it was done: each by its name. */
   did: string[]
@@ -365,7 +370,7 @@ describe('a page among stations', () => {
     return { station, arrangement: host.arrangement, host }
   }
 
-  function open({ id, local = memoryStorage(), overField = false, focus = false }: Opening = {}): OpenPage {
+  function open({ id, local = memoryStorage(), overField = false, focus = false, media }: Opening = {}): OpenPage {
     const session = memoryStorage()
     if (id) session.setItem(STATION_PAGE_KEY, JSON.stringify({ id, claimedAt: null, seenAt: null, choice: null }))
     const made = new MadeLibrary()
@@ -433,7 +438,11 @@ describe('a page among stations', () => {
         onStation: station.station ? notes.choose : undefined,
         refused: (id) => notes.refused(findRoute(id)),
       })
-      page.now = { arrangement, station, notes, say: passing.say, commands }
+      // Walk, as the page has it: Catch calls the main station through the remote's own commands.
+      const walkRemote = station.snapshot?.remote ?? null
+      const walkCall = useMemo(() => (walkRemote ? (tool: string, args: unknown) => walkRemote.commands.call(tool, args) : null), [walkRemote])
+      const walk = useWalk({ call: walkCall, mainName: notes.main, storage: local, media: media ?? null })
+      page.now = { arrangement, station, notes, say: passing.say, commands, walk }
       const [panel, setPanel] = useState<ComponentProps<typeof SessionControls>['panel']>(null)
       // What the hand's bar says of the last press.
       const [handSay, setHandSay] = useState<string | null>(null)
@@ -449,7 +458,7 @@ describe('a page among stations', () => {
             <Timeline
               {...field}
               // As on the page: the field has no tool row in focus mode, and the mark stands in its place.
-              toolbar={<StationMark station={notes} />}
+              toolbar={<StationMark station={notes} walk={walk} />}
               footer={
                 <>
                   <SwitchedOffContext value={notes.off}>
@@ -494,7 +503,7 @@ describe('a page among stations', () => {
                     menu={false}
                     remote={notes.session}
                   />
-                  <StationCell station={notes} />
+                  <StationCell station={notes} walk={walk} />
                 </header>
                 <div data-testid="notes">{row}</div>
                 <MixView
@@ -964,6 +973,102 @@ describe('a page among stations', () => {
       expect(screen.getByTestId('station-offer')).toBeTruthy()
       expect(screen.getByTestId('station-cell-panel')).toBeTruthy()
       expect(undescribedControls(document.body)).toEqual([])
+    })
+  })
+
+  describe('Walk on a remote', () => {
+    /** A phone's microphone: its recorder hands over 200 KB when it is stopped. */
+    function microphone() {
+      const state = { open: false }
+      const file = Uint8Array.from({ length: 200_000 }, (_, index) => (index * 11) & 255)
+      const media: WalkMedia = {
+        record: async () => {
+          state.open = true
+          return {
+            mime: 'audio/webm;codecs=opus',
+            stop: async () => {
+              state.open = false
+              return file
+            },
+            cancel: () => void (state.open = false),
+          }
+        },
+      }
+      return { media, state }
+    }
+    const press = async (testId: string) => {
+      fireEvent.click(screen.getByTestId(testId))
+      await settle()
+    }
+
+    it('is not in the list of a station that plays', async () => {
+      const a = open({ id: 'a', media: microphone().media })
+      await decided()
+      otherStation('b', 'iPhone')
+      await decided()
+      expect(a.now.walk.remote).toBe(false)
+      fireEvent.click(screen.getByTestId('station-cell'))
+      expect(screen.queryByTestId('walk')).toBeNull()
+    })
+
+    it('has Catch and Auto place in the list, each with its words in the info view', async () => {
+      await remoteOf({ media: microphone().media })
+      fireEvent.click(screen.getByTestId('station-cell'))
+      expect(screen.getByTestId('walk-catch').textContent).toBe('Catch')
+      expect(infoOf('walk-catch')).toEqual({ title: WALK.catch, text: walkCatchInfo('idle', MAIN) })
+      expect(screen.getByTestId('walk-auto-place').getAttribute('aria-checked')).toBe('false')
+      expect(infoOf('walk-auto-place')).toEqual({ title: WALK.autoPlace, text: walkAutoPlaceInfo(false, MAIN) })
+      expect(undescribedControls(document.body)).toEqual([])
+    })
+
+    it('records at a press, and at the next the main station has the catch as a take', async () => {
+      const { media, state } = microphone()
+      const { a, b } = await remoteOf({ media })
+      fireEvent.click(screen.getByTestId('station-cell'))
+      await press('walk-auto-place')
+      expect(screen.getByTestId('walk-auto-place').getAttribute('aria-checked')).toBe('true')
+      await press('walk-catch')
+      expect(state.open).toBe(true)
+      expect(screen.getByTestId('walk-catch').textContent).toBe('Stop 0:00')
+      expect(screen.getByTestId('walk-catch').getAttribute('aria-pressed')).toBe('true')
+      expect(infoOf('walk-catch')).toEqual({ title: WALK.catch, text: walkCatchInfo('recording', MAIN) })
+      expect(undescribedControls(document.body)).toEqual([])
+      await settle(3000)
+      expect(screen.getByTestId('walk-catch').textContent).toBe('Stop 0:03')
+      await press('walk-catch')
+      await settle(1000)
+      // The microphone is closed; the file crossed the line in three parts and is a take there.
+      expect(state.open).toBe(false)
+      expect(a.host.log.filter((line) => line.startsWith('take catch')).map((line) => line.split(' ').pop())).toEqual(['1/3', '2/3', '3/3'])
+      const take = a.host.state().sounds.find((sound) => sound.source === 'take')
+      expect(take).toMatchObject({ name: 'Walk 1' })
+      expect(b.now.walk.last).toMatchObject({ soundId: take!.id, name: 'Walk 1', placed: true })
+      expect(screen.getByTestId('walk-catch').textContent).toBe('Catch')
+      expect(screen.getByTestId('walk-note').textContent).toBe(`${MAIN} has it: Walk 1, 20.0 s, laid at the playhead.`)
+      expect(undescribedControls(document.body)).toEqual([])
+    })
+
+    it('is in the mark\'s list in focus mode, under a finger', async () => {
+      await remoteOf({ focus: true, media: microphone().media })
+      fireEvent.click(screen.getByTestId('station-mark'))
+      expect(screen.getByTestId('walk').className).toContain('pointer-coarse:h-\[41px\]')
+      expect(screen.getByTestId('walk-catch').textContent).toBe('Catch')
+      expect(undescribedControls(document.body)).toEqual([])
+    })
+
+    it('says so when the main station goes while the catch is sent', async () => {
+      const { media } = microphone()
+      const { b } = await remoteOf({ media })
+      fireEvent.click(screen.getByTestId('station-cell'))
+      await press('walk-catch')
+      line.cut('a')
+      line.gone('a')
+      await press('walk-catch')
+      await settle(12_000)
+      expect(b.now.walk.phase).toBe('idle')
+      expect(b.now.walk.last).toBeNull()
+      expect(b.now.walk.note).toMatchObject({ error: true, text: expect.stringMatching(/^The catch did not reach /) })
+      expect(screen.getByTestId('walk-note').textContent).toBe(b.now.walk.note!.text)
     })
   })
 

@@ -7,6 +7,13 @@
 // screen now. A tool that changes something waits for `settle()` before it
 // reads the state back.
 
+import type { PlayedAgain } from '@/audio/instrument-zones'
+import type { PullMoment } from '@/pages/live/use-pull-instrument'
+import type { LastNote, MadeOutcome, SampledKey } from '@/pages/live/use-sample-instrument'
+import type { InstrumentFormat } from '@/audio/instrument-files'
+import type { ExportOutcome, ImportOutcome } from '@/pages/live/use-instrument-files'
+import type { WalkPart } from '@/audio/walk-catch'
+import type { WalkKept, WalkOutcome, WalkPhase, WalkTakeOutcome } from '@/pages/live/use-walk'
 import type {
   ControlSource,
   ControlSurface,
@@ -75,6 +82,7 @@ import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } fro
 import type { RecordModeId } from '@/pages/live/record-modes'
 import type { ModeSource } from '@/audio/live-engine'
 import type { CleanJoin } from '@/audio/clean'
+import type { MadeInstrumentState } from '@/pages/live/use-made-instrument'
 import type { ShadowKind } from '@/audio/shadow'
 import type { TapeKeeps } from '@/pages/live/use-reel'
 import type { SingHeard, SingMode } from '@/pages/live/use-sing'
@@ -269,6 +277,13 @@ export interface AgentPageState {
   instrumentId: string
   instrumentLoadingId: string | null
   instrumentError: string | null
+  /**
+   * The made instrument the piece plays through the Zone Sampler
+   * (`use-made-instrument.ts`): which one it names, why it does not play here
+   * when it does not, how much of the sampler's memory it takes, and what was
+   * left out to make it fit. The library's instruments are `made.snapshot.instruments`.
+   */
+  madeInstrument: MadeInstrumentState
   controls: LiveControlValues
   latch: boolean
   scaleOn: boolean
@@ -497,6 +512,65 @@ export interface AgentPageState {
     hearing: number | null
     note: string | null
   }
+  /**
+   * Pull instrument: the sound that is open in its window (null when it is
+   * shut), the notes and hits found in it in the order they sound (a hit has
+   * no key), which are kept and the key each kept one lands on, the key hits
+   * start from, the moment being heard, the name the instrument will have,
+   * the sample memory what is kept takes, and why it last did nothing.
+   */
+  pull: {
+    sound: { soundId: number; name: string; durationSec: number } | null
+    moments: readonly PullMoment[]
+    hitsFrom: number
+    hearing: number | null
+    name: string
+    usedBytes: number
+    budgetBytes: number
+    note: string | null
+  }
+  /**
+   * Instrument in the Record panel: whether the live input is being listened
+   * to for notes, what a key played again does, the name the instrument will
+   * have, the keys sampled so far with how far each reaches, the last note
+   * caught, the key Next key asked for, the sample memory used and to be had,
+   * the sounds without a pitch that were let go, and why it last did nothing.
+   */
+  sampling: {
+    recording: boolean
+    again: PlayedAgain
+    name: string
+    keys: readonly SampledKey[]
+    last: LastNote | null
+    asked: number | null
+    usedBytes: number
+    budgetBytes: number
+    skipped: number
+    note: string | null
+  }
+  /**
+   * Walk: whether this station is a remote (Catch is a remote's), what its
+   * catch is doing, the whole seconds recorded so far, the parts sent of how
+   * many, Auto place, whether the person has opened the microphone here
+   * themselves, the last catch the main station kept, and why it last did
+   * nothing.
+   */
+  walk: {
+    remote: boolean
+    phase: WalkPhase
+    seconds: number
+    sent: { have: number; of: number } | null
+    autoPlace: boolean
+    allowed: boolean
+    last: WalkKept | null
+    note: string | null
+  }
+  /**
+   * Instrument files: what the last opening or writing of one said, in plain
+   * sentences a line each (null when there is nothing to say), and whether an
+   * instrument that was read did not fit the memory and waits for Load less.
+   */
+  instrumentFiles: { note: string | null; waiting: boolean }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
   takesInUse: ReadonlySet<number>
   /** False when this browser keeps takes only until the page closes. */
@@ -866,6 +940,10 @@ export interface AgentHost {
   showChannel(channel: DeviceChannel): void
   // These three are the agent's own edits of the arrangement: the page makes them in the agent's name.
   changeInstrument(deviceId: string): Promise<void>
+  /** Puts a made instrument of the library under the keys, in the agent's name. Answers why it could not, or null. */
+  loadMadeInstrument(id: string): Promise<string | null>
+  /** Deletes a made instrument from the library; its take stays. Answers why it cannot go, or null. */
+  deleteMadeInstrument(id: string): string | null
   loadPreset(preset: PresetPatch): Promise<void>
   /** False when the load did not start: the page loads one chain at a time, and another is still loading. */
   loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<boolean>
@@ -990,6 +1068,39 @@ export interface AgentHost {
   setShadow(change: { on?: boolean; after?: number; kind?: ShadowKind }): Promise<void>
   /** Keep in the Record panel, Tape: the pass of the reel that was heard, or the line, its shadow or both. */
   keepTape(what?: TapeKeeps): Promise<KeepOutcome>
+  /** Walk on a remote: sets Auto place, starts a catch (never opening the microphone unasked), or ends it and sends it to the main station. */
+  walkCatch(change: { on?: boolean; autoPlace?: boolean }): Promise<WalkOutcome>
+  /** Walk on the main station: takes one part of a catch, and keeps the catch as a take when its last part is in. */
+  takeCatch(part: WalkPart): Promise<WalkTakeOutcome>
+  /** Load less: the instrument file that was read and did not fit is loaded thinned until it does. */
+  thinInstrument(): Promise<ImportOutcome>
+  /** Puts the note of the last instrument file away, and lets an instrument that waits go. */
+  dismissInstrumentNote(): void
+  /** Writes a made instrument as an `.sfz` or `.dspreset` file with its samples, one zip in the person's downloads. */
+  exportInstrument(id: string, format: InstrumentFormat): Promise<ExportOutcome>
+  /** Pull instrument: opens a sound in its window and finds the notes and hits in it. Answers whether it is open. */
+  openPull(soundId: number): Promise<boolean>
+  /** Pull instrument: shuts the window; nothing is made. */
+  closePull(): void
+  /**
+   * Pull instrument: keeps moments or lets them go (by id), keeps every
+   * note or none, sets the key hits start from and the name, and hears a
+   * moment (null stops). Answers false when a moment named is not there or
+   * does not fit.
+   */
+  setPull(change: { keep?: readonly number[]; letGo?: readonly number[]; keepAllNotes?: boolean; keepNone?: boolean; hitsFrom?: number; name?: string; hear?: number | null }): Promise<boolean>
+  /** Make instrument in the Pull window: what is kept becomes an instrument in the library and under the keys, and the window shuts. */
+  makePulled(): Promise<MadeOutcome>
+  /**
+   * Instrument in the Record panel. `on` true listens for notes over a live
+   * input that is already on (it never opens the microphone for an agent);
+   * false stops and makes an instrument of what was caught. The rest set
+   * what a key played again does and the name, ask for the next useful key
+   * (which rings), and let the last note or every take of a key go.
+   * `done` is false when what was asked could not be done; `made` is what
+   * Stop made; `asked` the key that was asked for.
+   */
+  sampleInstrument(change: { on?: boolean; again?: PlayedAgain; name?: string; next?: boolean; dropLast?: boolean; dropKey?: number }): Promise<{ done: boolean; made: MadeOutcome | null; asked: number | null }>
   /**
    * The open window: opens it over a live input that is already on (it never
    * opens the microphone for an agent) or shuts it, sets how far a sound

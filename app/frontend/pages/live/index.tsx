@@ -127,7 +127,10 @@ import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
 import { revokeLocalSampleUrls } from './local-folder'
+import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
 import { MadeLibrary, followOtherTabs, madeSampleItem } from './made-library'
+import MadeInstrumentRows from './made-instrument-rows'
+import { madeInstrumentLine, useMadeInstrument } from './use-made-instrument'
 import MapOverlay from './map-overlay'
 import MapPanel from './map-panel'
 import {
@@ -304,9 +307,14 @@ import { readRecordMode, storeRecordMode, type RecordModeId } from './record-mod
 import { singGridSec, useSing } from './use-sing'
 import { useFreeze } from './use-freeze'
 import CleanWindow from './clean-window'
+import PullWindow from './pull-window'
+import { usePullInstrument } from './use-pull-instrument'
 import { useClean } from './use-clean'
 import { useGrains } from './use-grains'
 import { useOpenWindow } from './use-open-window'
+import { useSampleInstrument } from './use-sample-instrument'
+import { useInstrumentFiles } from './use-instrument-files'
+import { useWalk, useWalkInbox } from './use-walk'
 import { useAnswer } from './use-answer'
 import { usePrompt } from './use-prompt'
 import { useReel } from './use-reel'
@@ -487,6 +495,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     vibe,
     start,
     perform: performSet,
+    instrument: namedInstrument,
     controls,
     canUndo,
     canRedo,
@@ -532,8 +541,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // What has been recorded from the live input, kept in this browser. The
   // takes the piece, its cues and the made sounds name hold their numbers, audio or not.
   const namedTakes = useMemo(
-    () => takesNamed(sounds, madeLibrary.sounds, performSet.cues),
-    [sounds, madeLibrary.sounds, performSet.cues],
+    () => [...new Set([...takesNamed(sounds, madeLibrary.sounds, performSet.cues), ...madeLibrary.instruments.map((instrument) => instrument.take)])],
+    [sounds, madeLibrary.sounds, madeLibrary.instruments, performSet.cues],
   )
   const takes = useTakes(namedTakes)
   // Signing in, and the sessions saved to the account: the one on the field
@@ -1629,6 +1638,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     revokeLocalSampleUrls(localSamplesRef.current)
   }, [])
 
+  // The made instrument the piece names: found in the library, read from its take and handed to the
+  // Zone Sampler. One that is not here leaves the piece open and the keys on the device's own tones.
+  const madeInstrument = useMadeInstrument({
+    engineRef,
+    started,
+    rendered,
+    instrumentId,
+    named: namedInstrument,
+    instruments: madeLibrary.instruments,
+    takeAudio: takes.audio,
+  })
+
   // The mix has a strip for each sound with strokes on the field. Their tracks
   // are made from the document, so a strip shows once the engine has caught up.
   // A sound merged into another's channel has no strip: it is listed on that one's.
@@ -1818,6 +1839,41 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     } finally {
       if (latest()) setInstrumentLoadingId(null)
     }
+  }
+
+  /**
+   * Puts a made instrument of the library under the keys: one undo step. Answers what went
+   * wrong in a sentence, or null when it plays.
+   */
+  async function loadMadeInstrument(id: string, author?: Author): Promise<string | null> {
+    const engine = engineRef.current
+    if (!engine) return 'Audio has not started yet: click anywhere on the page once, then try again.'
+    const instrument = made.instrument(id)
+    if (!instrument) return 'That instrument is not in the library.'
+    const latest = instrumentPicks.take()
+    factory.preview.stop()
+    setInstrumentLoadingId(ZONE_INSTRUMENT)
+    setInstrumentError(null)
+    try {
+      // Envelope times an imported file set for the whole instrument are where its Attack and Release start.
+      const params: Record<string, number> = {}
+      if (instrument.attackSec !== undefined) params.attack = Math.min(8, Math.max(0.001, instrument.attackSec))
+      if (instrument.releaseSec !== undefined) params.release = Math.min(12, Math.max(0.01, instrument.releaseSec))
+      if (await engine.playMadeInstrument({ id: instrument.id, name: instrument.name }, params, author)) factory.clearPreset()
+      return null
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      if (latest()) setInstrumentError(reason)
+      return reason
+    } finally {
+      if (latest()) setInstrumentLoadingId(null)
+    }
+  }
+
+  /** Deletes a made instrument from the library; its take stays under Takes. Answers why it cannot go, or null. */
+  function deleteMadeInstrument(id: string): string | null {
+    if (namedInstrument?.id === id) return 'This piece plays it: pick another instrument first, then delete it.'
+    return made.removeInstrument(id) ? null : 'That instrument is not in the library.'
   }
 
   // Every sound with a stroke on the field gets decoded once there is an
@@ -2119,6 +2175,48 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       void grains.open(soundId, name)
     },
   })
+  // Instrument: notes played into the live input are caught and laid over the keys, and Stop makes an instrument of them.
+  const sampling = useSampleInstrument({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    ensureInput: async () => {
+      if (input.captureRef.current.enabled) return true
+      return input.ensure()
+    },
+    inputRefusal: (needs, again) => modeInputRefusal(needs, again, input.refusal()),
+    keep,
+    made,
+    loadMadeInstrument: (id) => loadMadeInstrument(id),
+  })
+  // Pull instrument: a recording opened in a window with its notes and hits found, to keep some and make an instrument of them.
+  const pull = usePullInstrument({
+    engineRef,
+    started,
+    load: async (soundId) => {
+      const url = sampleUrl(soundId)
+      return url ? ((await ensureSampleLoaded(soundId, url)) ?? null) : null
+    },
+    keep,
+    made,
+    loadMadeInstrument: (id) => loadMadeInstrument(id),
+  })
+  // Instruments in and out as files: an .sfz or .dspreset with its samples.
+  const instrumentFiles = useInstrumentFiles({
+    engineRef,
+    keep,
+    made,
+    loadMadeInstrument: (id) => loadMadeInstrument(id),
+    takeAudio: (sampleId) => takes.audio(sampleId),
+    encodeWav,
+    save: saveBlob,
+  })
+  // Walk. On a remote, Catch records from this station's own microphone and sends the file to the main station;
+  // on the main station each part is taken, and the whole catch kept as a take.
+  const walkRemote = remotePresses.remote
+  const walkCall = useMemo(() => (walkRemote ? (tool: string, args: unknown) => walkRemote.commands.call(tool, args) : null), [walkRemote])
+  const walk = useWalk({ call: walkCall, mainName: remotePresses.mainName, storage: browserStorage() })
+  const walkInbox = useWalkInbox({ engineRef, keep })
   // The ways that are at work now, shown or not.
   const recordRunning = useMemo(() => {
     const running: RecordModeId[] = []
@@ -2127,8 +2225,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (grains.sounding) running.push('grains')
     if (answer.on) running.push('answer')
     if (reel.recording || reel.playing || reel.shadow) running.push('tape')
+    if (sampling.recording) running.push('instrument')
     return running
-  }, [sing.on, freeze.held, grains.sounding, answer.on, reel.recording, reel.playing, reel.shadow])
+  }, [sing.on, freeze.held, grains.sounding, answer.on, reel.recording, reel.playing, reel.shadow, sampling.recording])
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
   // A ghost on the field was pressed: that section is the one to keep.
@@ -2146,15 +2245,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     )
   }
 
-  // Takes that cannot be deleted now: on the field, or what a made sound is made from.
+  // Takes that cannot be deleted now: on the field, what a made sound is made from, or the sounds of a made instrument.
   const takesInUse = useMemo(() => {
     const used = new Set<number>()
     for (const sound of sounds) if (sound.strokes > 0 && isTakeSampleId(sound.sampleId)) used.add(sound.sampleId)
     for (const sound of madeLibrary.sounds) {
       if (sound.source !== null && isTakeSampleId(sound.source)) used.add(sound.source)
     }
+    for (const instrument of madeLibrary.instruments) used.add(instrument.take)
     return used
-  }, [sounds, madeLibrary.sounds])
+  }, [sounds, madeLibrary.sounds, madeLibrary.instruments])
 
   function deleteTake(take: SampleItem) {
     if (takesInUse.has(take.id)) return
@@ -3286,7 +3386,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
-  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || uploadOpen || clean.sound !== null
+  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || uploadOpen || clean.sound !== null || pull.sound !== null
 
   // Key Map and MIDI Map: in either mode a click picks a control, and the
   // next key or controller move is given to it.
@@ -3549,6 +3649,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         }
         if (clean.sound !== null) {
           clean.close()
+          return
+        }
+        if (pull.sound !== null) {
+          pull.close()
           return
         }
         if (sessionPanel !== null) {
@@ -4267,6 +4371,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     instrumentId,
     instrumentLoadingId,
     instrumentError,
+    madeInstrument,
     // Read off the arrangement, so a tool that has just turned one sees where it now stands.
     get controls() {
       return arrangement.snapshot.controls
@@ -4424,6 +4529,30 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       hearing: clean.hearing,
       note: clean.note,
     },
+    sampling: {
+      recording: sampling.recording,
+      again: sampling.again,
+      name: sampling.name,
+      keys: sampling.keys,
+      last: sampling.last,
+      asked: sampling.asked,
+      usedBytes: sampling.usedBytes,
+      budgetBytes: sampling.budgetBytes,
+      skipped: sampling.skipped,
+      note: sampling.note,
+    },
+    pull: {
+      sound: pull.sound ? { soundId: pull.sound.soundId, name: pull.sound.name, durationSec: pull.sound.durationSec } : null,
+      moments: pull.moments,
+      hitsFrom: pull.hitsFrom,
+      hearing: pull.hearing,
+      name: pull.name,
+      usedBytes: pull.usedBytes,
+      budgetBytes: pull.budgetBytes,
+      note: pull.note,
+    },
+    instrumentFiles: { note: instrumentFiles.note, waiting: instrumentFiles.canThin },
+    walk: { remote: walk.remote, phase: walk.phase, seconds: walk.seconds, sent: walk.sent, autoPlace: walk.autoPlace, allowed: walk.allowed, last: walk.last, note: walk.note?.text ?? null },
     openWindow: {
       listening: openWindow.listening,
       sinceMs: openWindow.sinceMs,
@@ -4601,6 +4730,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // A channel is shown as a chain: the mix gives way to it, and a folded bar opens.
     showChannel: showChain,
     changeInstrument: (id) => changeInstrument(id, AGENT_AUTHOR),
+    loadMadeInstrument: (id) => loadMadeInstrument(id, AGENT_AUTHOR),
+    deleteMadeInstrument,
     loadPreset: (preset) => factory.loadPreset(preset, AGENT_AUTHOR),
     loadChain: (chain, channel, sound) => factory.loadChain(chain, { channel, sound }, AGENT_AUTHOR),
     previewPreset: factory.previewPreset,
@@ -4748,6 +4879,51 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       }
     },
     keepTape: reel.keepTape,
+    openPull: async (soundId) => pull.open(soundId, library.get(soundId)?.name ?? `Sound ${soundId}`),
+    closePull: pull.close,
+    setPull: async (change) => {
+      let done = true
+      if (change.hitsFrom !== undefined) pull.setHitsFrom(change.hitsFrom)
+      if (change.name !== undefined) pull.setName(change.name)
+      if (change.keepAllNotes) pull.keepAll(true)
+      if (change.keepNone) pull.keepAll(false)
+      for (const id of change.keep ?? []) done = pull.keepMoment(id, true) && done
+      for (const id of change.letGo ?? []) done = pull.keepMoment(id, false) && done
+      if (change.hear !== undefined) done = pull.hear(change.hear) && done
+      return done
+    },
+    makePulled: pull.make,
+    walkCatch: async (change) => {
+      if (change.autoPlace !== undefined) walk.setAutoPlace(change.autoPlace)
+      if (change.on === true) return walk.start('agent')
+      if (change.on === false) return walk.stop()
+      return { ok: true, kept: null }
+    },
+    takeCatch: walkInbox.take,
+    thinInstrument: instrumentFiles.thin,
+    dismissInstrumentNote: instrumentFiles.dismiss,
+    exportInstrument: instrumentFiles.exportInstrument,
+    sampleInstrument: async (change) => {
+      let done = true
+      let madeNow: Awaited<ReturnType<typeof sampling.stop>> | null = null
+      let asked: number | null = null
+      if (change.again !== undefined) sampling.setAgain(change.again)
+      if (change.name !== undefined) sampling.setName(change.name)
+      if (change.on === true) {
+        showChain('input')
+        showRecordMode('instrument')
+        // An agent listens only to an input the person has already opened: it does not open the microphone.
+        done = (await sampling.record(false)) && done
+      }
+      if (change.dropLast) done = sampling.drop() && done
+      if (change.dropKey !== undefined) done = sampling.drop(change.dropKey) && done
+      if (change.next) asked = sampling.ringNext()
+      if (change.on === false) {
+        madeNow = await sampling.stop()
+        done = madeNow.made && done
+      }
+      return { done, made: madeNow, asked }
+    },
     setOpenWindow: async (change) => {
       let done = true
       if (change.standOut !== undefined) openWindow.setStandOut(change.standOut)
@@ -5246,6 +5422,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         data-lm-theme={scheme}
       >
         <Head title="Ambient Town" />
+        <PullWindow
+          enabled={started}
+          pull={{
+            sound: pull.sound,
+            moments: pull.moments,
+            hitsFrom: pull.hitsFrom,
+            armed: pull.armed,
+            hearing: pull.hearing,
+            name: pull.name,
+            making: pull.making,
+            usedBytes: pull.usedBytes,
+            budgetBytes: pull.budgetBytes,
+            note: pull.note,
+            onPress: pull.press,
+            onKeepAll: (kept) => void pull.keepAll(kept),
+            onHitsFromChange: pull.setHitsFrom,
+            onNameChange: pull.setName,
+            onMake: () => void pull.make(),
+            onClose: pull.close,
+          }}
+        />
         <CleanWindow
           enabled={started}
           clean={{
@@ -5491,7 +5688,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             Agent
           </button>
           {/* There when more than one station is open or this one does not play: what this station is, and the list. */}
-          <StationCell station={stationNotes} />
+          <StationCell station={stationNotes} walk={walk} />
           {/* The Rails app's own cell: the desktop app signs in under File, since its top bar has no room for one. */}
           {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
           {/* Where there is no status bar to hold it: a small screen, and focus mode, where its key still opens the panel. */}
@@ -5546,7 +5743,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onDeleteTake={remoteSounds ? undefined : deleteTake}
           onSaveTake={remoteSounds ? undefined : (take) => void saveTake(take)}
           onClean={remoteSounds ? undefined : (sample) => void clean.open(sample.id, sample.name)}
+          onPull={remoteSounds ? undefined : (sample) => void pull.open(sample.id, sample.name)}
           presets={
+            <>
+            <MadeInstrumentRows
+              enabled={started}
+              instruments={madeLibrary.instruments}
+              playingId={madeInstrument.named?.id ?? null}
+              onLoad={(id) => void loadMadeInstrument(id)}
+              onRename={(id, name) => void made.renameInstrument(id, name)}
+              onDelete={remoteSounds ? undefined : (id) => void deleteMadeInstrument(id)}
+              onExport={remoteSounds ? undefined : (id, format) => void instrumentFiles.exportInstrument(id, format)}
+              onImport={remoteSounds ? undefined : (files) => void instrumentFiles.importFiles(files)}
+              note={instrumentFiles.note}
+              onThin={instrumentFiles.canThin ? () => void instrumentFiles.thin() : null}
+              onDismissNote={instrumentFiles.dismiss}
+            />
             <PresetBrowser
               enabled={started}
               canLoad={instrumentLoadingId === null}
@@ -5564,6 +5776,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />
+            </>
           }
           chains={
             <ChainBrowser
@@ -5852,7 +6065,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           toolbar={
             // In focus mode the field has no tool row: the bar under it holds the tools it needs. What stands
             // here then is the mark on the field's corner, which opens the station list while the top bar is away.
-            layout.focus ? <StationMark station={stationNotes} /> : (
+            layout.focus ? <StationMark station={stationNotes} walk={walk} /> : (
             <>
             {offerOnField && <div className="al-field-offer">{stationOffer}</div>}
             <PaintToolbar
@@ -6011,6 +6224,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           instrumentId={instrumentId}
           instrumentLoadingId={instrumentLoadingId}
           instrumentError={instrumentError}
+          madeInstrument={madeInstrument.named ? { line: madeInstrumentLine(madeInstrument) ?? '', missing: madeInstrument.missing !== null } : null}
           onInstrumentChange={(id, params) => void changeInstrument(id, undefined, params)}
           presetPreview={{
             playingId: factory.preview.previewingId,
@@ -6191,6 +6405,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onLeadChange: (lead) => answer.set({ lead }),
               onKeep: () => void answer.keepAnswer(),
               onNoteDismiss: answer.clearNote,
+            },
+            instrument: {
+              recording: sampling.recording,
+              busy: sampling.busy,
+              again: sampling.again,
+              name: sampling.name,
+              keys: sampling.keys,
+              last: sampling.last,
+              asked: sampling.asked,
+              usedBytes: sampling.usedBytes,
+              budgetBytes: sampling.budgetBytes,
+              skipped: sampling.skipped,
+              note: sampling.note,
+              onRecord: () => void sampling.record(),
+              onStop: () => void sampling.stop(),
+              onAgainChange: sampling.setAgain,
+              onNameChange: sampling.setName,
+              onNext: () => void sampling.ringNext(),
+              onDropLast: () => void sampling.drop(),
+              onNoteDismiss: sampling.clearNote,
             },
             tape: {
               recording: reel.recording,

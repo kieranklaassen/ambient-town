@@ -73,6 +73,7 @@ import {
   brushTracksOf,
   createArrangementScore,
   instrumentOf,
+  madeInstrumentOf,
   masterLimiterOf,
   soundOps,
 } from './arrangement-score'
@@ -4360,5 +4361,105 @@ describe('the Space dial of a performance', () => {
     // Put away, it is moved by nothing.
     live.toneStage.set(0.9)
     expect(live.toneStage.tone).toBe(0.2)
+  })
+})
+
+describe('LiveEngine made instruments', () => {
+  const ZONES = 'zone-sampler'
+  const plan = { ok: true as const, zones: [], samples: ['c3'], mono: false, bytes: 400, budgetBytes: 64_000_000, thinned: [], missing: [], problems: [] }
+
+  /** The Zone Sampler with no module behind it: each one made remembers what it was loaded with. */
+  function registerZoneSampler(live: LiveEngine, ctx: MockAudioContext) {
+    const made: { loadZones: ReturnType<typeof vi.fn>; loadSample: ReturnType<typeof vi.fn> }[] = []
+    if (live.engine.devices.has(ZONES)) live.engine.devices.unregister(ZONES)
+    live.engine.devices.register({
+      id: ZONES,
+      name: 'Zone Sampler',
+      kind: 'wasm',
+      category: 'instrument',
+      version: 1,
+      params: { attack: { id: 0, name: 'Attack', min: 0.001, max: 8, default: 0.003, taper: 'linear', unit: 's' } },
+      create: async () => {
+        const instrument = fakeInstrument(ctx, ZONES, [])
+        const device = { ...instrument.device, loadZones: vi.fn(() => plan) }
+        made.push(device)
+        return device
+      },
+    })
+    return made
+  }
+
+  const zones = (id = 'felt') => ({
+    id,
+    load: { map: { name: 'Felt', zones: [{ sample: 'c3', rootKey: 48 }] }, samples: { c3: { channels: [new Float32Array(100)], sampleRate: 48000 } } },
+  })
+
+  it('puts a made instrument under the keys as one undo step, and the piece names it', async () => {
+    const { ctx, live } = await build(new Set([ZONES]))
+    registerZoneSampler(live, ctx)
+    expect(madeInstrumentOf(live.document.score)).toBeNull()
+    expect(await live.playMadeInstrument({ id: 'felt', name: 'Felt' }, { attack: 0.5 })).toBe(true)
+    expect(live.instrumentId).toBe(ZONES)
+    expect(instrumentOf(live.document.score)).toMatchObject({ deviceId: ZONES, params: { attack: 0.5 } })
+    expect(live.document.score.meta?.instrument).toEqual({ id: 'felt', name: 'Felt' })
+    expect(madeInstrumentOf(live.document.score)).toEqual({ id: 'felt', name: 'Felt' })
+    // One step back: the instrument that was there, and no made instrument named.
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(madeInstrumentOf(live.document.score)).toBeNull()
+    expect(live.document.canUndo).toBe(false)
+  })
+
+  it('hands the Zone Sampler its zones once, and again to one that comes onto the track later', async () => {
+    const { ctx, live } = await build(new Set([ZONES]))
+    const made = registerZoneSampler(live, ctx)
+    const felt = zones()
+    // Handed over before the instrument is there: it waits for it.
+    expect(live.setZoneInstrument(felt)).toBeNull()
+    await live.playMadeInstrument({ id: 'felt', name: 'Felt' })
+    await live.whenRendered()
+    const first = made.at(-1)!
+    expect(first.loadZones).toHaveBeenCalledTimes(1)
+    expect(first.loadZones).toHaveBeenCalledWith(felt.load.map, felt.load.samples, { overBudget: 'thin' })
+    expect(live.zonePlan).toBe(plan)
+    // The same instrument again changes nothing: a load would fade what is sounding.
+    expect(live.setZoneInstrument(felt)).toBe(plan)
+    expect(first.loadZones).toHaveBeenCalledTimes(1)
+    // Another made instrument is a Zone Sampler of its own, which is handed its own zones.
+    const glass = zones('glass')
+    live.setZoneInstrument(glass)
+    expect(first.loadZones).toHaveBeenCalledTimes(2)
+    await live.playMadeInstrument({ id: 'glass', name: 'Glass' })
+    await live.whenRendered()
+    expect(made.at(-1)).not.toBe(first)
+    expect(made.at(-1)!.loadZones).toHaveBeenCalledWith(glass.load.map, glass.load.samples, { overBudget: 'thin' })
+  })
+
+  it('does not put the brush in the place of a made instrument, also one that is missing here', async () => {
+    const { ctx, live } = await build(new Set([ZONES]))
+    const made = registerZoneSampler(live, ctx)
+    await live.loadSample(7, new ArrayBuffer(2))
+    live.setInstrumentSample(7)
+    // Named by the piece, not in this library: nothing is loaded, and the device keeps its own tones.
+    live.setZoneInstrument({ id: 'felt', load: null })
+    await live.playMadeInstrument({ id: 'felt', name: 'Felt' })
+    await live.whenRendered()
+    expect(made.at(-1)!.loadZones).not.toHaveBeenCalled()
+    expect(made.at(-1)!.loadSample).not.toHaveBeenCalled()
+    expect(live.zonePlan).toBeNull()
+    // Let go of: the Zone Sampler plays the brush, as a sample instrument does.
+    live.setZoneInstrument(null)
+    expect(made.at(-1)!.loadSample).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives a bounce the made instrument with its sounds', async () => {
+    const { ctx, live } = await build(new Set([ZONES]))
+    registerZoneSampler(live, ctx)
+    const felt = zones()
+    live.setZoneInstrument(felt)
+    await live.playMadeInstrument({ id: 'felt', name: 'Felt' })
+    await live.whenRendered()
+    expect(captureMix(live).instrument.zones).toBe(felt)
   })
 })

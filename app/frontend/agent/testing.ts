@@ -30,6 +30,14 @@ import {
   createLiveControlSurface,
 } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
+import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, type MadeInstrument } from '@/audio/made-instruments'
+import { IMPORT_NOTHING_WAITS } from '@/pages/live/use-instrument-files'
+import { WALK_AGENT_MIC, WALK_MAIN_NO_AUDIO, WALK_NOT_RECORDING, WALK_NOT_REMOTE } from '@/pages/live/use-walk'
+import { WalkInbox } from '@/audio/walk-catch'
+import { PULL_NOTHING_KEPT, PULL_NO_MOMENT, PULL_NO_SOUND, type PullMoment } from '@/pages/live/use-pull-instrument'
+import { SAMPLE_COVERED, SAMPLE_NOTHING, type MadeOutcome } from '@/pages/live/use-sample-instrument'
+import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
 import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
@@ -490,6 +498,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let chainBusy = false
   const library = options.library ?? []
   const takes = options.takes ?? []
+  const walkInbox = new WalkInbox()
   // The chord a click on the panel chose for edits, as `useChords` keeps it.
   let picked: number | null = null
   // Who is signed in and the saved session on the field, and the arrangement's
@@ -618,6 +627,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     instrumentId: BUILT_IN_INSTRUMENT,
     instrumentLoadingId: null,
     instrumentError: null,
+    madeInstrument: NO_MADE_INSTRUMENT,
     // The workstation's own controls are the arrangement's, as on the page.
     get controls() {
       return arrangement.snapshot.controls
@@ -682,6 +692,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     answer: { on: false, phase: null, round: 0, from: 'key', beats: 4, lengthSec: 2, lead: false, note: null },
     grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, scrub: false, scrubSec: 0, note: null },
     openWindow: { listening: false, sinceMs: null, heardSec: 0, standOut: 12, moments: [], hearing: null, note: null },
+    pull: { sound: null, moments: [], hitsFrom: HITS_FIRST_KEY, hearing: null, name: '', usedBytes: 0, budgetBytes: ZONE_BUDGET_BYTES, note: null },
+    instrumentFiles: { note: null, waiting: false },
+    walk: { remote: false, phase: 'idle', seconds: 0, sent: null, autoPlace: false, allowed: false, last: null, note: null },
+    sampling: { recording: false, again: 'replace', name: '', keys: [], last: null, asked: null, usedBytes: 0, budgetBytes: ZONE_BUDGET_BYTES, skipped: 0, note: null },
     clean: { sound: null, parts: [], join: 'close', fade: 30, afterSec: 0, hearing: null, note: null },
     tape: { recording: false, playing: false, reel: null, from: 'keys', fast: false, speed: 1, wobble: 0, shadow: false, after: 4, kind: 'half', keeps: 'reel', passSec: 0, lineSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
@@ -1575,6 +1589,92 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         page.instrumentError = error instanceof Error ? error.message : String(error)
       }
     },
+    // With no audio behind it: the piece names the instrument, and the Zone Sampler is under the keys.
+    loadMadeInstrument: async (id) => {
+      const instrument = made.instrument(id)
+      if (!instrument) return 'That instrument is not in the library.'
+      log.push(`load instrument ${instrument.name}`)
+      page.instrumentError = null
+      page.instrumentId = ZONE_INSTRUMENT
+      const usedBytes = instrumentBytes(instrument.sounds)
+      page.madeInstrument = { ...NO_MADE_INSTRUMENT, named: { id, name: instrument.name }, instrument, usedBytes }
+      return null
+    },
+    deleteMadeInstrument: (id) => {
+      if (page.madeInstrument.named?.id === id) return 'This piece plays it: pick another instrument first, then delete it.'
+      log.push(`delete instrument ${id}`)
+      return made.removeInstrument(id) ? null : 'That instrument is not in the library.'
+    },
+    // Walk with no microphone: on a station made a remote (`page.walk.remote`) a catch that ends is three seconds, kept by a main station that is not there.
+    walkCatch: async (change) => {
+      log.push(`walk ${JSON.stringify(change)}`)
+      const refuse = (reason: string) => {
+        page.walk = { ...page.walk, note: reason }
+        return { ok: false as const, reason }
+      }
+      if (change.autoPlace !== undefined) page.walk = { ...page.walk, autoPlace: change.autoPlace }
+      if (change.on === undefined) return { ok: true, kept: null }
+      if (!page.walk.remote) return refuse(WALK_NOT_REMOTE)
+      if (change.on) {
+        if (!page.walk.allowed) return refuse(WALK_AGENT_MIC)
+        page.walk = { ...page.walk, phase: 'recording', seconds: 0, note: null }
+        return { ok: true, kept: null }
+      }
+      if (page.walk.phase !== 'recording') return refuse(WALK_NOT_RECORDING)
+      const kept = { soundId: nextTakeSampleId(takes.map((one) => one.id)), name: 'Walk 1', durationSec: 3, placed: page.walk.autoPlace }
+      page.walk = { ...page.walk, phase: 'idle', last: kept, note: null }
+      return { ok: true, kept }
+    },
+    // The main station's side: parts are put together as on the page, and a whole catch is a take a second a 10,000 bytes long; none is decoded.
+    takeCatch: async (part) => {
+      log.push(`take catch ${part.catchId} ${part.part}/${part.parts}`)
+      const taken = walkInbox.take(part, Date.now())
+      if (taken.state !== 'whole') return taken
+      if (!engine) return { state: 'refused', reason: WALK_MAIN_NO_AUDIO }
+      const soundId = nextTakeSampleId(takes.map((one) => one.id))
+      const name = `${taken.name ?? 'Walk'} ${takes.length + 1}`
+      const durationSec = Math.max(0.1, taken.bytes.length / 10_000)
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+      return { state: 'kept', kept: { soundId, name, durationSec, placed: taken.autoPlace } }
+    },
+    // No file is ever picked here; a test sets `page.instrumentFiles.waiting` to stand for one that did not fit.
+    thinInstrument: async () => {
+      log.push('thin instrument')
+      if (!page.instrumentFiles.waiting) {
+        page.instrumentFiles = { note: IMPORT_NOTHING_WAITS, waiting: false }
+        return { instrument: null, report: [IMPORT_NOTHING_WAITS], overBudget: false }
+      }
+      const take = nextTakeSampleId(takes.map((one) => one.id))
+      const called = made.freeInstrumentName('Opened')
+      takes.push({ id: take, name: called, url: takeUrl(take), durationSec: 1 })
+      const instrument: MadeInstrument = {
+        kind: 'instrument',
+        id: `imported-${take}`,
+        name: called,
+        from: 'imported',
+        take,
+        sounds: [{ name: 'c3.wav', start: 0, frames: 48000, channels: 1 }],
+        zones: [{ sample: 'c3.wav', rootKey: 48, loKey: 0, hiKey: 127 }],
+        createdAt: 0,
+      }
+      made.saveInstrument(instrument)
+      const report = [`Opened “${instrument.name}”.`, 'To fit 61.0 MB it was loaded with stereo folded to mono.']
+      page.instrumentFiles = { note: report.join('\n'), waiting: false }
+      return { instrument, report, overBudget: false }
+    },
+    dismissInstrumentNote: () => {
+      log.push('dismiss instrument note')
+      page.instrumentFiles = { note: null, waiting: false }
+    },
+    exportInstrument: async (id, format) => {
+      log.push(`export instrument ${id} ${format}`)
+      const instrument = made.instrument(id)
+      if (!instrument) return { saved: null, report: ['That instrument is not in the library.'] }
+      const saved = `${instrument.name} ${format}.zip`
+      const report = [`“${instrument.name}” was written as ${saved}.`]
+      page.instrumentFiles = { note: report.join('\n'), waiting: false }
+      return { saved, report }
+    },
     loadPreset: async (preset) => {
       page.patchError = null
       try {
@@ -1906,6 +2006,148 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.tape = next
       const running = page.record.running.filter((mode) => mode !== 'tape')
       page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(change.on ? { mode: 'tape' as const } : {}) }
+    },
+    // Pull instrument with no sound behind it: a sound that opens has C2, a hit, C3 and a softer C3 in it, a second each.
+    openPull: async (soundId) => {
+      log.push(`open pull ${soundId}`)
+      const found = sounds().find((sound) => sound.id === soundId)
+      if (!found) {
+        page.pull = { ...page.pull, note: PULL_NO_SOUND }
+        return false
+      }
+      const moment = (id: number, key: number | null, levelDb: number): PullMoment => ({ id, fromSec: id * 1.5 - 1, toSec: id * 1.5, key, cents: 0, levelDb, kept: false, landsOn: key })
+      page.pull = { ...page.pull, sound: { soundId, name: found.name, durationSec: found.durationSec ?? 8 }, moments: [moment(1, 36, -10), moment(2, null, -8), moment(3, 48, -10), moment(4, 48, -24)], hearing: null, name: '', usedBytes: 0, note: null }
+      return true
+    },
+    closePull: () => {
+      log.push('close pull')
+      page.pull = { ...page.pull, sound: null, moments: [], hearing: null, usedBytes: 0, note: null }
+    },
+    setPull: async (change) => {
+      log.push(`pull ${JSON.stringify(change)}`)
+      let done = true
+      let next = { ...page.pull, note: null as string | null }
+      const has = (id: number) => next.moments.some((moment) => moment.id === id)
+      const keep = (ids: readonly number[], kept: boolean) => {
+        if (!ids.every(has)) {
+          done = false
+          next = { ...next, note: PULL_NO_MOMENT }
+        }
+        next = { ...next, moments: next.moments.map((moment) => (ids.includes(moment.id) ? { ...moment, kept } : moment)) }
+      }
+      if (change.hitsFrom !== undefined) next = { ...next, hitsFrom: change.hitsFrom }
+      if (change.name !== undefined) next = { ...next, name: change.name }
+      if (change.keepAllNotes) keep(next.moments.filter((moment) => moment.key !== null).map((moment) => moment.id), true)
+      if (change.keepNone) keep(next.moments.map((moment) => moment.id), false)
+      if (change.keep) keep(change.keep, true)
+      if (change.letGo) keep(change.letGo, false)
+      if (change.hear !== undefined) {
+        if (change.hear !== null && !has(change.hear)) {
+          done = false
+          next = { ...next, note: PULL_NO_MOMENT }
+        } else next = { ...next, hearing: change.hear }
+      }
+      // Where each kept hit lands, and what is kept takes: a second of mono each.
+      const kept = next.moments.filter((moment) => moment.kept)
+      const keys = hitKeys(kept.filter((moment) => moment.key === null).length, kept.flatMap((moment) => (moment.key === null ? [] : [moment.key])), next.hitsFrom)
+      let hit = 0
+      next = { ...next, usedBytes: kept.length * 48000 * 4, moments: next.moments.map((moment) => (moment.key !== null ? moment : { ...moment, landsOn: moment.kept ? (keys[hit++] ?? null) : null })) }
+      page.pull = next
+      return done
+    },
+    makePulled: async () => {
+      log.push('make pulled')
+      const open = page.pull.sound
+      const kept = page.pull.moments.filter((moment) => moment.kept && moment.landsOn !== null)
+      const refuse = (reason: string): MadeOutcome => {
+        page.pull = { ...page.pull, note: reason }
+        return { made: false, reason }
+      }
+      if (!open) return refuse(PULL_NO_SOUND)
+      if (kept.length === 0) return refuse(PULL_NOTHING_KEPT)
+      const take = nextTakeSampleId(takes.map((one) => one.id))
+      const name = made.freeInstrumentName(page.pull.name || `${open.name} instrument`)
+      takes.push({ id: take, name, url: takeUrl(take), durationSec: kept.length })
+      const called = (moment: PullMoment) => `${moment.key === null ? 'hit ' : ''}${keyName(moment.landsOn!)} ${moment.id}`
+      const instrument: MadeInstrument = {
+        kind: 'instrument',
+        id: `pulled-${take}`,
+        name,
+        from: 'pulled',
+        take,
+        sounds: kept.map((moment, index) => ({ name: called(moment), start: index * 48000, frames: 48000, channels: 1 as const })),
+        zones: kept.map((moment) => ({ sample: called(moment), rootKey: moment.landsOn!, ...(moment.key === null ? { loKey: moment.landsOn!, hiKey: moment.landsOn!, pitchTrack: 0 } : {}) })),
+        createdAt: 0,
+      }
+      made.saveInstrument(instrument)
+      page.pull = { ...page.pull, sound: null, moments: [], hearing: null, usedBytes: 0, name: '', note: null }
+      const refused = await host.loadMadeInstrument(instrument.id)
+      return { made: true, instrument, notLoaded: refused }
+    },
+    // Instrument with nobody playing: recording, it has caught C2, C3 and C4, a second each; Stop makes an instrument of them.
+    sampleInstrument: async (change) => {
+      log.push(`sample instrument ${JSON.stringify(change)}`)
+      let next = { ...page.sampling, note: null as string | null }
+      let done = true
+      let madeNow: MadeOutcome | null = null
+      let asked: number | null = null
+      const sampled = (keys: readonly number[]) => keyReach(keys).map((one) => ({ key: one.key, name: keyName(one.key), takes: 1, layers: 1, lo: one.lo, hi: one.hi }))
+      const lastOf = (keys: readonly { key: number }[]) => {
+        const key = keys[keys.length - 1]?.key
+        return key === undefined ? null : { id: keys.length, key, name: keyName(key), cents: 0, durationSec: 1, levelDb: -12 }
+      }
+      if (change.again !== undefined) next = { ...next, again: change.again }
+      if (change.name !== undefined) next = { ...next, name: change.name }
+      if (change.on === true && !next.recording) {
+        if (!page.input.enabled) {
+          next = { ...next, note: 'Instrument listens to the live input for notes. It is off.' }
+          done = false
+        } else {
+          const keys = sampled([36, 48, 60])
+          next = { ...next, recording: true, keys, last: lastOf(keys), asked: null, usedBytes: keys.length * 48000 * 4, skipped: 0 }
+          page.record = { mode: 'instrument', running: [...page.record.running.filter((mode) => mode !== 'instrument'), 'instrument'] }
+        }
+      }
+      const without = (keep: (key: number) => boolean) => {
+        const keys = sampled(next.keys.map((one) => one.key).filter(keep))
+        if (keys.length === next.keys.length) done = false
+        next = { ...next, keys, last: lastOf(keys), usedBytes: keys.length * 48000 * 4 }
+      }
+      if (change.dropLast) without((key) => key !== next.last?.key)
+      if (change.dropKey !== undefined) without((key) => key !== change.dropKey)
+      if (change.next) {
+        asked = nextUsefulKey(next.keys.map((one) => one.key))
+        next = { ...next, asked, note: asked === null ? SAMPLE_COVERED : null }
+      }
+      if (change.on === false) {
+        page.record = { ...page.record, running: page.record.running.filter((mode) => mode !== 'instrument') }
+        if (next.keys.length === 0) {
+          next = { ...next, recording: false, note: SAMPLE_NOTHING }
+          madeNow = { made: false, reason: SAMPLE_NOTHING }
+          done = false
+        } else {
+          const take = nextTakeSampleId(takes.map((one) => one.id))
+          const name = made.freeInstrumentName(next.name || 'Instrument')
+          takes.push({ id: take, name, url: takeUrl(take), durationSec: next.keys.length })
+          const instrument: MadeInstrument = {
+            kind: 'instrument',
+            id: `sampled-${take}`,
+            name,
+            from: 'played',
+            take,
+            sounds: next.keys.map((one, index) => ({ name: one.name, start: index * 48000, frames: 48000, channels: 1 as const })),
+            zones: next.keys.map((one) => ({ sample: one.name, rootKey: one.key, loKey: one.lo, hiKey: one.hi })),
+            createdAt: 0,
+          }
+          made.saveInstrument(instrument)
+          page.sampling = next
+          const refused = await host.loadMadeInstrument(instrument.id)
+          madeNow = { made: true, instrument, notLoaded: refused }
+          next = { ...next, recording: false, keys: [], last: null, asked: null, usedBytes: 0, name: '', note: refused }
+        }
+      }
+      page.sampling = next
+      return { done, made: madeNow, asked }
     },
     // The open window with no room behind it: opened, it has heard a minute and two things stood out, at half past two.
     setOpenWindow: async (change) => {

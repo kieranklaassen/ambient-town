@@ -219,6 +219,11 @@ const MIX = {
   show_channel: HERE,
   set_instrument: refuse('chain'),
   set_instrument_params: refuse('chain'),
+  // Made instruments are in the library of the station that plays, with the takes that hold their sounds.
+  list_instruments: MAIN,
+  load_instrument: refuse('chain'),
+  rename_instrument: refuse('chain'),
+  delete_instrument: refuse('chain'),
   // Auditions: heard on the main station, on the instrument or the sound it has.
   audition_instrument_preset: MAIN,
   audition_effect_preset: MAIN,
@@ -296,6 +301,13 @@ const INPUT = {
   clean_sound: refuse('keep'),
   set_clean: refuse('keep'),
   keep_cleaned: refuse('keep'),
+  // Pull instrument reads a sound this station has decoded, and makes an instrument in this station's library.
+  pull_instrument: refuse('keep'),
+  // An instrument file is opened into this station's own library, and written from a take this station holds, to its own downloads.
+  import_instrument: refuse('keep'),
+  export_instrument: refuse('recording'),
+  // Instrument listens to this station's own input, and makes an instrument in this station's library.
+  sample_instrument: refuse('keep'),
   // The open window listens to this station's own input and keeps its takes here.
   open_window: refuse('keep'),
   keep_moment: refuse('keep'),
@@ -331,6 +343,10 @@ const INPUT = {
 const STATIONS = {
   get_stations: HERE,
   set_station: HERE,
+  // Walk. The catch is recorded by this station's own microphone, which a remote keeps; it plays nothing for it.
+  walk_catch: HERE,
+  // Each part of the file a remote caught is taken where the takes are kept and the sound is decoded.
+  take_catch: MAIN,
 } satisfies Record<string, ToolRow>
 
 const ROWS = {

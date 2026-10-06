@@ -34,8 +34,10 @@ import {
   brushTrimId,
   channelGroupName,
   isArrangementScore,
+  madeInstrumentOf,
   sampleSourceId,
 } from '@/audio/arrangement-score'
+import { isMadeInstrument, type MadeInstrument } from '@/audio/made-instruments'
 import { isMadeSampleId, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeUrl } from '@/audio/takes'
@@ -164,7 +166,8 @@ export interface SessionDraft {
   revision?: number
   name: string
   score: unknown
-  made: readonly MadeSound[]
+  /** The recipes of the made sounds it uses, and after them the made instrument it plays, when it plays one. */
+  made: readonly (MadeSound | MadeInstrument)[]
   takes: readonly SavedTake[]
   /** What it says of the audio files it carries; left out for a server that keeps none. */
   files?: readonly SavedSoundFile[]
@@ -582,6 +585,31 @@ export function madeSoundsIn(score: Score, made: MadeLibrary): MadeSound[] {
 }
 
 /**
+ * The made instrument a score plays, as this browser's library has it: what
+ * a saved piece carries of it, so that it plays in a browser that has never
+ * seen it. None where the piece names none, or names one that is not here
+ * (the piece then goes on naming it, and says so where it is opened).
+ */
+export function madeInstrumentsIn(score: Score, made: MadeLibrary): MadeInstrument[] {
+  const named = madeInstrumentOf(score)
+  const instrument = named ? made.instrument(named.id) : undefined
+  return instrument ? [instrument] : []
+}
+
+/**
+ * Brings the made instruments a saved session carries into this browser's
+ * library, each with its take under the id that take has here (`moved`, from
+ * `fetchTakes`). One the library already has, by its id, stays as it is here:
+ * an instrument is made once and only its name ever changes.
+ */
+export function adoptMadeInstruments(recipes: readonly unknown[], made: MadeLibrary, moved: ReadonlyMap<number, number> = new Map()): void {
+  for (const recipe of recipes) {
+    if (!isMadeInstrument(recipe) || made.instrument(recipe.id)) continue
+    made.saveInstrument({ ...recipe, take: moved.get(recipe.take) ?? recipe.take })
+  }
+}
+
+/**
  * The score with some of its sounds under other sample ids. A sound's id is
  * in the names of everything the score keeps for it (its source, its track,
  * the trim on that track and the level lane), so each of those is renamed,
@@ -715,6 +743,8 @@ export function takesIn(score: Score, made: MadeLibrary): number[] {
   for (const sound of madeSoundsIn(score, made)) {
     if (sound.source !== null && isTakeSampleId(sound.source)) takes.add(sound.source)
   }
+  // The made instrument it plays keeps its sounds in one take.
+  for (const instrument of madeInstrumentsIn(score, made)) takes.add(instrument.take)
   return [...takes]
 }
 
@@ -735,6 +765,7 @@ export function takesNamedBy(saved: Pick<SavedSession, 'score' | 'made'>): numbe
   }
   for (const recipe of saved.made) {
     if (isMadeSound(recipe) && recipe.source !== null && isTakeSampleId(recipe.source)) takes.add(recipe.source)
+    if (isMadeInstrument(recipe)) takes.add(recipe.take)
   }
   return [...takes]
 }
@@ -910,7 +941,11 @@ export function packSession(
   takes: readonly SavedTake[] = [],
 ): Pick<SessionDraft, 'score' | 'made' | 'takes'> {
   const score = parseScore(serialized)
-  return { score: JSON.parse(serialized) as unknown, made: madeSoundsIn(score, made), takes }
+  return {
+    score: JSON.parse(serialized) as unknown,
+    made: [...madeSoundsIn(score, made), ...madeInstrumentsIn(score, made)],
+    takes,
+  }
 }
 
 /**
@@ -932,6 +967,8 @@ export function unpackSession(
   } catch {
     throw new Error('This saved session cannot be read by this version of the app.')
   }
+  // The made instrument it plays, when it carries one. A piece that names one it does not carry opens as it is.
+  adoptMadeInstruments(saved.made, made, moved)
   return score
 }
 

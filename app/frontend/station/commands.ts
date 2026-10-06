@@ -84,6 +84,15 @@ function letsGo(tool: string, args: unknown): boolean {
   return tool === 'note_off' || tool === 'stop_audition' || (tool === 'set_tape_speed' && field(args, 'speed') === 1)
 }
 
+/**
+ * Whether a call carries part of a file (a catch a remote recorded, Walk):
+ * it starts nothing sounding, so it is run however late it arrives, where a
+ * press that old would be refused.
+ */
+function carries(tool: string): boolean {
+  return tool === 'take_catch'
+}
+
 /** Notes what a call takes hold of on the main station, or lets go of there. Both sides keep the same account. */
 function note(holding: Holding, tool: string, args: unknown): void {
   switch (tool) {
@@ -199,7 +208,7 @@ export class MainCommands {
     // A press that old is not what the person at the remote is waiting for any more. A letting go is, and
     // so is what an agent called: it waits for its answer and has pressed nothing else since.
     const late = typeof call.pressedAt === 'number' && this.now() - call.pressedAt > PRESS_LIFE_MS
-    if (late && call.by !== 'agent' && !letsGo(tool, args)) {
+    if (late && call.by !== 'agent' && !letsGo(tool, args) && !carries(tool)) {
       this.answer(from, id, refused(`${tool} reached the main station more than ${PRESS_LIFE_MS / 1000} seconds after it was pressed, too late for a press: it was not run. Press again.`))
       return
     }

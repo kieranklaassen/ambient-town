@@ -222,7 +222,7 @@ describe('checkPatch', () => {
 
 describe('playsSample', () => {
   it('is true for the instruments that play a loaded sound, and only for them', () => {
-    expect([...SAMPLE_DEVICE_IDS].sort()).toEqual(['grain-synth', 'sampler'])
+    expect([...SAMPLE_DEVICE_IDS].sort()).toEqual(['grain-synth', 'sampler', 'zone-sampler'])
     for (const deviceId of SAMPLE_DEVICE_IDS) expect(playsSample({ instrument: { deviceId } })).toBe(true)
     expect(playsSample({ instrument: { deviceId: BUILT_IN_INSTRUMENT } })).toBe(false)
     expect(playsSample({ instrument: { deviceId: 'string-machine' } })).toBe(false)

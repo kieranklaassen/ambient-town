@@ -143,6 +143,23 @@ export default function HeaderPanel({
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
   }, [open, onOpenChange])
 
+  // A control of the panel that is held while it works (the open window's switch, while the input is asked
+  // for) loses the focus it had: the browser hands it to the page's body, and a key pressed then never passes
+  // through the panel. Escape still shuts the panel from there. Focus anywhere else is that thing's own.
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return
+      const active = document.activeElement
+      if (active && active !== document.body && active !== document.documentElement) return
+      event.preventDefault()
+      event.stopPropagation()
+      onOpenChange(false)
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [open, onOpenChange])
+
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     // Return held down comes again and again, and the browser presses the button in focus for each one. The
     // focus goes into the panel as it opens and into each thing it shows after that, so a Return held a moment

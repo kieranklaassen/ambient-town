@@ -82,6 +82,40 @@ describe('HeaderPanel', () => {
     expect(screen.queryByTestId('cell-panel')).toBeNull()
   })
 
+  it('shuts on Escape when the focus has gone to the body: a button of the panel that is held while it works loses it', () => {
+    windowWithBarAt(0)
+    render(<Bar />)
+    const cell = screen.getByTestId('cell')
+    fireEvent.click(cell)
+    const inside = screen.getByText('In the panel') as HTMLButtonElement
+    expect(document.activeElement).toBe(inside)
+    // What a browser does when the button in focus is disabled.
+    inside.blur()
+    expect(document.activeElement).toBe(document.body)
+    fireEvent.keyDown(document.body, { key: 'Escape', isComposing: true })
+    expect(screen.queryByTestId('cell-panel')).not.toBeNull()
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false)
+    expect(screen.queryByTestId('cell-panel')).toBeNull()
+    expect(document.activeElement).toBe(cell)
+    // Shut, it takes no Escape from the page.
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(true)
+  })
+
+  it('leaves an Escape pressed with the focus on something outside it to that thing', () => {
+    windowWithBarAt(0)
+    render(
+      <>
+        <Bar />
+        <input data-testid="elsewhere" />
+      </>,
+    )
+    fireEvent.click(screen.getByTestId('cell'))
+    const elsewhere = screen.getByTestId('elsewhere')
+    elsewhere.focus()
+    expect(fireEvent.keyDown(elsewhere, { key: 'Escape' })).toBe(true)
+    expect(screen.queryByTestId('cell-panel')).not.toBeNull()
+  })
+
   it('lets Return held down press no button in it: it is still the press that opened the panel, or that brought the next thing into it', () => {
     windowWithBarAt(0)
     render(<Bar />)
