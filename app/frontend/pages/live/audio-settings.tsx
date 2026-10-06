@@ -13,6 +13,7 @@ import {
 import { formatMs, type ContextLatency } from '@/audio/latency'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
 import { linkEntryInfo } from './live-input-settings'
+import { secondInputDevices } from './second-input'
 import type { InputDevice } from './use-live-input'
 import { useSwitchedOff } from './use-station-notes'
 
@@ -46,6 +47,17 @@ export interface AudioSettings {
     /** The device asked for; null takes the browser's first. A Link channel's input id is one. */
     deviceId: string | null
     onDeviceChange: (deviceId: string | null) => void
+    /** A second device beside the first; left out where there is no way to have one. */
+    second?: {
+      /** Switched on: it plays in whenever the input is on. */
+      on: boolean
+      /** The device asked for; null takes the first other one there is. */
+      deviceId: string | null
+      /** The device the first input is on, as the browser names it: never offered as the second. */
+      firstDeviceId: string | null
+      /** Switches it on for a device (null: the first other one there is), or off. */
+      onChange: (choice: { on: false } | { on: true; deviceId: string | null }) => void
+    }
   }
   buffer: BufferChoice
   /** The buffer audio was started with. */
@@ -165,6 +177,10 @@ export function audioNotes(audio: AudioSettings): { key: string; text: string; i
   return notes
 }
 
+/** The second input's picker: no second device, or the first other one there is. */
+const SECOND_OFF = 'off'
+const SECOND_ANY = ''
+
 const LABEL_CELL = 'flex w-[50px] shrink-0 items-center border-r border-al-border px-1.5 text-al-dim'
 
 /**
@@ -206,6 +222,13 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
             ? 'Entries that start with Link are channels another program sends over Ableton Link.'
             : 'Names show once the browser has been allowed the microphone.',
         ),
+  )
+  const second = input.second
+  const secondOffered = second ? secondInputDevices(input.devices, second.firstDeviceId) : []
+  const secondValue = !second?.on ? SECOND_OFF : (second.deviceId ?? SECOND_ANY)
+  const secondInfo = infoProps(
+    'Second input device',
+    'A second device that plays in at the same time as the first, on the same Mic channel: a microphone on its own lead beside an audio interface, say. Off is one device, as before. Any other device takes the first one listed that the first input is not on. The same choice as the 2nd cell and its panel in the Mic tab, where its channels and level are.',
   )
   const bufferRowInfo = infoProps(
     'Buffer',
@@ -285,6 +308,36 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
           ))}
         </select>
       </div>
+      {second && (
+        <div className="al-bar flex h-5 border-b border-al-border">
+          <span className={LABEL_CELL} {...secondInfo}>
+            Input 2
+          </span>
+          <select
+            aria-label="Second input device"
+            value={secondValue}
+            disabled={off !== null}
+            onChange={(event) => {
+              const value = event.target.value
+              second.onChange(value === SECOND_OFF ? { on: false } : { on: true, deviceId: value === SECOND_ANY ? null : value })
+            }}
+            className="al-field min-w-0 flex-1"
+            data-testid="audio-second-input-select"
+            {...secondInfo}
+          >
+            <option value={SECOND_OFF}>Off</option>
+            <option value={SECOND_ANY}>Any other device</option>
+            {second.on && second.deviceId !== null && !secondOffered.some((device) => device.id === second.deviceId) && (
+              <option value={second.deviceId}>Chosen input</option>
+            )}
+            {secondOffered.map((device) => (
+              <option key={device.id} value={device.id}>
+                {device.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Buffer">
         <span className={LABEL_CELL} {...bufferRowInfo}>
           Buffer

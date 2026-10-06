@@ -32,6 +32,7 @@ import {
 } from '@/pages/live/export-settings'
 import { LAYER_FADES_DB, type LayerFadeDb } from '@/pages/live/layer-fade'
 import { LINK_INPUT_REFUSALS } from '@/pages/live/live-input-settings'
+import { SECOND_INPUT_GAIN_MAX, secondInputDevices } from '@/pages/live/second-input'
 import { KEEP_SOURCES, keepLands, type KeepSource } from '@/pages/live/use-keep'
 import { SING_MODES, type SingMode } from '@/pages/live/use-sing'
 
@@ -79,6 +80,30 @@ function describeLinkInput(host: AgentHost) {
   }
 }
 
+/** What a second input is set to when no device is named: the first other one there is. */
+const ANY_SECOND_DEVICE = 'any'
+
+/**
+ * The second device of the live input. `state` is there while it is on:
+ * `playing` once its sound comes in, `opening` while the browser opens it,
+ * `refused` with the reason in `error`, `waiting` with what for.
+ */
+function describeSecondInput(host: AgentHost) {
+  const { second } = host.state().input
+  return {
+    on: second.on,
+    deviceId: second.deviceId ?? ANY_SECOND_DEVICE,
+    channels: second.mode,
+    level: round(second.gain, 3),
+    ...(second.on
+      ? { state: second.enabled ? 'playing' : second.busy ? 'opening' : second.error ? 'refused' : 'waiting' }
+      : {}),
+    ...(second.enabled ? { device: second.deviceLabel } : {}),
+    ...(second.on && second.error ? { error: second.error } : {}),
+    ...(second.on && second.notice ? { waitingFor: second.notice } : {}),
+  }
+}
+
 function describeInput(host: AgentHost) {
   const state = host.state()
   const round3 = (value: number | null | undefined) => (value == null ? null : round(value * 1000, 1))
@@ -95,6 +120,7 @@ function describeInput(host: AgentHost) {
       ...(state.input.linkOffers.includes(id) ? { announced: true } : {}),
     })),
     ...describeLinkInput(host),
+    second: describeSecondInput(host),
     channels: state.input.mode,
     monitor: state.controls['input.monitor'] >= 0.5,
     level: round(state.controls['input.level'], 3),
@@ -290,7 +316,7 @@ export const ioTools: AgentTool[] = [
     name: 'get_live_input',
     title: 'Read the live input',
     description:
-'The live input as its panel shows it: on or off, the device and the devices there are to choose from, which channels are used, monitoring, level and pan, how takes are recorded (with the input\'s effects or not, how far earlier layers fade each pass, how far a take is moved earlier to sit where it was played), and the latency figures (the audio context\'s own, and the measured round trip once measure_latency has run). In the desktop app with Ableton Link on (set_link), the audio channels other Link programs send (Ableton Live 12.4 or later, for one) are listed after the hardware inputs, marked kind "link" with the channel and the program that sends it. One marked announced has just appeared, and the top bar offers it to the person with a press that does what set_input_source and then set_live_input do. While the input is set to one, link says how it stands (playing, opening, waiting and what for, or off) and delayMs how far behind its sender it plays, and its takes are movedEarlierBy "link": placed by the beat Link carries, exactly, with nothing measured.',
+'The live input as its panel shows it: on or off, the device and the devices there are to choose from, which channels are used, monitoring, level and pan, how takes are recorded (with the input\'s effects or not, how far earlier layers fade each pass, how far a take is moved earlier to sit where it was played), and the latency figures (the audio context\'s own, and the measured round trip once measure_latency has run). In the desktop app with Ableton Link on (set_link), the audio channels other Link programs send (Ableton Live 12.4 or later, for one) are listed after the hardware inputs, marked kind "link" with the channel and the program that sends it. One marked announced has just appeared, and the top bar offers it to the person with a press that does what set_input_source and then set_live_input do. While the input is set to one, link says how it stands (playing, opening, waiting and what for, or off) and delayMs how far behind its sender it plays, and its takes are movedEarlierBy "link": placed by the beat Link carries, exactly, with nothing measured. second is a second device playing in beside the first on the same channel (set_second_input): whether it is on, its device, channels and own level, and how it stands.',
     area: 'input',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -325,6 +351,38 @@ export const ioTools: AgentTool[] = [
       if (args.channels !== undefined) host.setInputMode(args.channels)
       if (args.recordWithEffects !== undefined) host.setRecordWet(args.recordWithEffects)
       if (args.layerFadeDb !== undefined) host.setLayerFade(args.layerFadeDb)
+      await host.settle()
+      return describeInput(host)
+    },
+  },
+  {
+    name: 'set_second_input',
+    title: 'A second input device beside the first',
+    description:
+      `A second device playing in at the same time as the first, on the same Mic channel ("input"): a microphone on its own lead beside an audio interface, say. Give only what should change. on true has it play in whenever the live input is on; this never opens a microphone by itself, so with the input off it waits (state "waiting"), and set_live_input opens both. on false takes it out. deviceId picks it from the devices get_live_input lists ("any" is the first one listed that the first input is not on); it is never a Link channel, and never the device the first input is on, since the same sound twice is only louder. channels are the second device's own, as set_input_source's are the first's. level is its own, 0 to ${SECOND_INPUT_GAIN_MAX} (1 is as it comes in): how it sits against the first device before the two meet. From there both go through the channel's effects, level, pan and monitor switch, and Record, Keep and Sing hear both. What it costs: two devices keep time by two clocks, so the one that is not also the output can drop a moment of sound now and then, and the two arrive a few milliseconds apart; takes are placed by the first device's latency. Chrome and the desktop app can do it; Safari plays one device at a time, and says so in error. It is the person's machine's, kept in the browser: not saved with the piece, and undo does not touch it. get_live_input reports it as second.`,
+    area: 'input',
+    input: object({
+      on: boolean('A second device plays in whenever the live input is on.'),
+      deviceId: string('A deviceId from get_live_input, or "any".'),
+      channels: choice('Which of the second device\'s channels are used.', INPUT_MODES),
+      level: number('The second device\'s own level; 1 is as it comes in.', { minimum: 0, maximum: SECOND_INPUT_GAIN_MAX }),
+    }),
+    run: async (args: { on?: boolean; deviceId?: string; channels?: InputMode; level?: number }, host) => {
+      const { input } = host.state()
+      if (args.deviceId !== undefined && args.deviceId !== ANY_SECOND_DEVICE) {
+        if (parseLinkInputId(args.deviceId)) fail('A Link channel cannot be the second input: it comes in as the first (set_input_source), and a device can be second beside it.')
+        const listed = input.devices.find((device) => device.id === args.deviceId && !device.link)
+        if (!listed) fail(`There is no input device "${args.deviceId}". get_live_input lists the ones there are; "${ANY_SECOND_DEVICE}" takes the first other one.`)
+        if (!secondInputDevices(input.devices, input.second.firstDeviceId).some((device) => device.id === args.deviceId)) {
+          fail(`"${listed.label}" is the device the first input is on. Pick another, or "${ANY_SECOND_DEVICE}".`)
+        }
+      }
+      host.setSecondInput({
+        ...(args.on !== undefined ? { on: args.on } : {}),
+        ...(args.deviceId !== undefined ? { deviceId: args.deviceId === ANY_SECOND_DEVICE ? null : args.deviceId } : {}),
+        ...(args.channels !== undefined ? { mode: args.channels } : {}),
+        ...(args.level !== undefined ? { gain: args.level } : {}),
+      })
       await host.settle()
       return describeInput(host)
     },

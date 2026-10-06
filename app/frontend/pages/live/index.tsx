@@ -302,6 +302,8 @@ import { useSketchFill } from './use-sketch-fill'
 import { useFindAsk } from './use-find-ask'
 import { modeInputRefusal, recordRefusal, singRefusal } from './live-input-settings'
 import { useLiveInput } from './use-live-input'
+import { useSecondInput } from './use-second-input'
+import type { SecondInputSource } from './second-input-controls'
 import { useKeep, type KeepChannel } from './use-keep'
 import { readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
 import { singGridSec, useSing } from './use-sing'
@@ -1198,6 +1200,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     outputId: audioOutput.activeId,
     link: { sync: link, channels: linkChannels, hosted: pluginHost !== null },
   })
+  // A second device beside the first, opened and closed with it: two captures on the one Mic channel.
+  const secondInput = useSecondInput({
+    engineRef,
+    storage: browserStorage(),
+    first: { enabled: input.capture.enabled, deviceId: input.capture.deviceId },
+    devices: input.devices,
+    refreshDevices: input.refreshDevices,
+  })
   // A channel that appears on Link is said in the top bar too, with a press that takes it as the input.
   const linkOffers = useLinkOffers(linkChannels, input.capture.kind === 'link' ? input.capture.deviceId : null)
   const linkOfferIds = useMemo(() => linkOffers.showing.map(linkInputId), [linkOffers.showing])
@@ -1942,6 +1952,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [input.capture, input.deviceId, controls],
   )
 
+  // The second device, as its panel in the Mic tab and its row in the settings take it.
+  const secondSource: SecondInputSource = {
+    on: secondInput.on,
+    onOnChange: secondInput.setOn,
+    devices: input.devices,
+    deviceId: secondInput.deviceId,
+    onDeviceChange: secondInput.setDevice,
+    firstDeviceId: input.capture.deviceId,
+    mode: secondInput.mode,
+    onModeChange: secondInput.setMode,
+    gain: secondInput.gain,
+    onGainChange: secondInput.setGain,
+    capture: secondInput.capture,
+    readLevel: () => engineRef.current?.secondInputLevel() ?? 0,
+  }
+
   // Recording the live input ---------------------------------------------------
 
   const recording = useLiveRecording({
@@ -1952,7 +1978,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       if (input.captureRef.current.enabled) return true
       // Record opens the input: show it, so its level and monitor are in reach.
       setDeviceChannel('input')
-      return input.ensure()
+      const on = await input.ensure()
+      // A second device is opened with the first: the take waits for it, so it does not begin on one of the two.
+      if (on) await secondInput.whenIn()
+      return on
     },
     inputRefusal: () => recordRefusal(input.refusal()),
     latencySec: () => input.compensationRef.current.sec,
@@ -4406,6 +4435,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       // A browser tab has no plug-in host to hear Link through; the desktop app's may not be able to receive.
       linkInputs: linkInputsHere(pluginHost !== null, linkPresence),
       linkOffers: linkOfferIds,
+      second: {
+        on: secondInput.on,
+        deviceId: secondInput.deviceId,
+        mode: secondInput.mode,
+        gain: secondInput.gain,
+        enabled: secondInput.capture.enabled,
+        busy: secondInput.capture.busy,
+        error: secondInput.capture.error,
+        notice: secondInput.capture.notice,
+        deviceLabel: secondInput.capture.deviceLabel,
+        firstDeviceId: input.capture.deviceId,
+      },
     },
     output: {
       supported: audioOutput.supported,
@@ -4769,6 +4810,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setOutputDevice: audioOutput.setDevice,
     setOutputBuffer: audioOutput.storeBuffer,
     setInputMode: input.setMode,
+    setSecondInput: (change) => {
+      if (change.deviceId !== undefined) secondInput.setDevice(change.deviceId)
+      if (change.mode !== undefined) secondInput.setMode(change.mode)
+      if (change.gain !== undefined) secondInput.setGain(change.gain)
+      if (change.on !== undefined) secondInput.setOn(change.on)
+    },
     setRecordWet: input.setRecordWet,
     setLayerFade: input.setLayerFadeDb,
     startRecording: recording.start,
@@ -5369,7 +5416,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onDeviceChange: (deviceId) => void audioOutput.setDevice(deviceId),
           onShowNames: () => void audioOutput.showNames().then(input.refreshDevices),
         },
-        input: { devices: input.devices, deviceId: input.deviceId, onDeviceChange: input.setDevice },
+        input: {
+          devices: input.devices,
+          deviceId: input.deviceId,
+          onDeviceChange: input.setDevice,
+          second: {
+            on: secondInput.on,
+            deviceId: secondInput.deviceId,
+            firstDeviceId: input.capture.deviceId,
+            onChange: (choice) => {
+              if (choice.on) secondInput.setDevice(choice.deviceId)
+              secondInput.setOn(choice.on)
+            },
+          },
+        },
         buffer: audioOutput.buffer,
         runningBuffer: audioOutput.runningBuffer,
         onBufferChange: audioOutput.setBuffer,
@@ -6342,6 +6402,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               compensation: input.compensation,
               readLevel: () => engineRef.current?.liveInputLevel() ?? 0,
             },
+            second: secondSource,
           }}
           record={{
             mode: recordModeId,

@@ -169,7 +169,7 @@ import {
 import { decodeAudioFile } from './audio-file'
 import { FoundLevel, type ListeningLimiter } from './found-level'
 import { preferPlaybackSession } from './audio-session'
-import { InputFormat, type InputMode } from './input-format'
+import { INPUT_MODE_RAMP_SEC, InputFormat, type InputMode } from './input-format'
 import { KEEP_SECTION_GAP_SEC } from './keep-plan'
 import { KeepBuffer, type KeepBufferOptions } from './keep-buffer'
 import { describeContextLatency, type ContextLatency } from './latency'
@@ -391,6 +391,40 @@ export function liveInputConstraints(deviceId: string | null = null, echoCancell
   return { audio, video: false }
 }
 
+/** The most a second input device is turned up by, as a ratio: twice, about 6 dB. */
+export const SECOND_INPUT_GAIN_MAX = 2
+
+/** A second device's own level, held to what its knob can ask for; anything that is no number is 1, as it comes in. */
+export function secondInputGain(gain: number): number {
+  return Number.isFinite(gain) ? Math.min(SECOND_INPUT_GAIN_MAX, Math.max(0, gain)) : 1
+}
+
+/** An analyser a side of a pair. */
+interface InputMeter {
+  splitter: ChannelSplitterNode
+  sides: AnalyserNode[]
+}
+
+/** A second device playing in beside the first. */
+interface SecondInput {
+  stream: MediaStream
+  format: InputFormat
+  /** Its own level, after its channels and before it meets the first device. */
+  trim: GainNode
+  meter: InputMeter | null
+}
+
+/** The highest sample in the window either side holds now, 0..1. */
+function peakOf(sides: readonly AnalyserNode[]): number {
+  let peak = 0
+  for (const side of sides) {
+    const window = new Float32Array(side.fftSize)
+    side.getFloatTimeDomainData(window)
+    for (const sample of window) peak = Math.max(peak, Math.abs(sample))
+  }
+  return Math.min(1, peak)
+}
+
 /** A stroke whose start is at least this far ahead is played by the scheduler without help. */
 export const STROKE_LEAD_SEC = 0.25
 /** How long after a stroke's start it can be added without being started this time round. */
@@ -562,8 +596,11 @@ export class LiveEngine {
   private inputNode: AudioNode | null = null
   private inputFormat: InputFormat | null = null
   private inputModeValue: InputMode = 'stereo'
-  // An analyser a side: one analyser folds its input down to a single channel, and a source on one side reads at half.
-  private inputMeter: { splitter: ChannelSplitterNode; sides: AnalyserNode[] } | null = null
+  // Where the devices of the live input meet, each after its own channels: the input as it comes in.
+  private inputJoin: GainNode | null = null
+  // A second device playing in beside the first: its capture, its channels, its own level and its meter.
+  private second: SecondInput | null = null
+  private inputMeter: InputMeter | null = null
   private takeRecorder: TakeRecorder | null = null
   private loopRecorderValue: LoopRecorder | null = null
   // Takes are recorded after the input's effects and level unless asked for dry.
@@ -1907,24 +1944,77 @@ export class LiveEngine {
   liveInputLevel(): number {
     const format = this.inputFormat
     if (!format) return 0
-    if (!this.inputMeter) {
-      const splitter = this.context.createChannelSplitter(2)
-      format.output.connect(splitter)
-      const sides = [0, 1].map((side) => {
-        const analyser = this.context.createAnalyser()
-        analyser.fftSize = 1024
-        splitter.connect(analyser, side)
-        return analyser
-      })
-      this.inputMeter = { splitter, sides }
-    }
-    let peak = 0
-    for (const side of this.inputMeter.sides) {
-      const window = new Float32Array(side.fftSize)
-      side.getFloatTimeDomainData(window)
-      for (const sample of window) peak = Math.max(peak, Math.abs(sample))
-    }
-    return Math.min(1, peak)
+    this.inputMeter ??= this.meterOf(format.output)
+    return peakOf(this.inputMeter.sides)
+  }
+
+  /** An analyser a side on a pair: one analyser folds its input down to a single channel, and a source on one side reads at half. */
+  private meterOf(pair: AudioNode): InputMeter {
+    const splitter = this.context.createChannelSplitter(2)
+    pair.connect(splitter)
+    const sides = [0, 1].map((side) => {
+      const analyser = this.context.createAnalyser()
+      analyser.fftSize = 1024
+      splitter.connect(analyser, side)
+      return analyser
+    })
+    return { splitter, sides }
+  }
+
+  // A second device ------------------------------------------------------------
+
+  /**
+   * Plays a second captured stream in beside the first, on the same input
+   * track: through channels of its own (`mode`) and a level of its own
+   * (`gain`), then where the first goes, so the input's effects, level and
+   * monitor switch are over both and whatever records the input hears both.
+   * A second call replaces the stream. The first device is not touched, and
+   * neither needs the other to play.
+   */
+  enableSecondInput(stream: MediaStream, mode: InputMode = 'stereo', gain = 1): void {
+    this.dropSecondInput()
+    const format = new InputFormat(this.context, this.context.createMediaStreamSource(stream), mode)
+    const trim = this.context.createGain()
+    trim.gain.value = secondInputGain(gain)
+    format.output.connect(trim)
+    this.second = { stream, format, trim, meter: null }
+    this.joinInput(trim)
+    this.tapInput()
+  }
+
+  /** Takes the second device out and releases its capture; the first plays on. */
+  disableSecondInput(): void {
+    if (!this.second) return
+    this.dropSecondInput()
+    this.leaveInput()
+    this.tapInput()
+  }
+
+  /** The second device's stream, or null: tells a device that went away from one that was replaced. */
+  get secondInputStream(): MediaStream | null {
+    return this.second?.stream ?? null
+  }
+
+  /** Which of the second device's channels play: as `setLiveInputMode`, for it alone. */
+  setSecondInputMode(mode: InputMode): void {
+    this.second?.format.setMode(mode)
+  }
+
+  /** The second device's own level, 0 to `SECOND_INPUT_GAIN_MAX`: how it sits against the first. It ramps, so no click. */
+  setSecondInputGain(gain: number): void {
+    this.second?.trim.gain.setTargetAtTime(secondInputGain(gain), this.context.currentTime, INPUT_MODE_RAMP_SEC)
+  }
+
+  /**
+   * The highest sample the second device is sending right now, 0..1, after
+   * its channels and its own level and before it meets the first. 0 while
+   * there is none.
+   */
+  secondInputLevel(): number {
+    const second = this.second
+    if (!second) return 0
+    second.meter ??= this.meterOf(second.trim)
+    return peakOf(second.meter.sides)
   }
 
   // Recording the live input ---------------------------------------------------
@@ -2065,8 +2155,8 @@ export class LiveEngine {
   private tapSing(): void {
     const recorder = this.singRecorderValue
     if (!recorder) return
-    const format = this.inputFormat
-    if (format) recorder.connect(format.output)
+    const dry = this.inputDry
+    if (dry) recorder.connect(dry)
     else recorder.disconnect()
   }
 
@@ -2104,8 +2194,8 @@ export class LiveEngine {
    * and level, and the live input as it comes in while it is on.
    */
   freezeSources(): AudioNode[] {
-    const format = this.inputFormat
-    return format ? [this.synth.strip.fader, format.output] : [this.synth.strip.fader]
+    const dry = this.inputDry
+    return dry ? [this.synth.strip.fader, dry] : [this.synth.strip.fader]
   }
 
   /** Where the playhead is at a time on the audio clock, and the loop it runs in (null where it does not come round). */
@@ -2254,14 +2344,14 @@ export class LiveEngine {
       ear.tapped = true
       return
     }
-    const format = this.inputFormat
+    const dry = this.inputDry
     const node =
       source === 'keys'
         ? this.synth.strip.fader
-        : source === 'input' && format
+        : source === 'input' && dry
           ? this.recordWetValue
             ? this.input.strip.fader
-            : format.output
+            : dry
           : null
     if (node) recorder.connect(node)
     else recorder.disconnect()
@@ -2328,9 +2418,9 @@ export class LiveEngine {
   private tapKeepInput(): void {
     const recorder = this.keepInputRecorder
     if (!recorder) return
-    const format = this.inputFormat
-    if (!this.hearsInput || !format) recorder.disconnect()
-    else recorder.connect(this.recordWetValue ? this.input.strip.fader : format.output)
+    const dry = this.inputDry
+    if (!this.hearsInput || !dry) recorder.disconnect()
+    else recorder.connect(this.recordWetValue ? this.input.strip.fader : dry)
   }
 
   /** Points the keep capture at its channel, as that channel stands in the graph now. */
@@ -2554,22 +2644,46 @@ export class LiveEngine {
     this.tapModeEars()
     const recorder = this.takeRecorder
     if (!recorder) return
-    const format = this.inputFormat
-    if (!format) recorder.disconnect()
-    else recorder.connect(this.recordWetValue ? this.input.strip.fader : format.output)
+    const dry = this.inputDry
+    if (!dry) recorder.disconnect()
+    else recorder.connect(this.recordWetValue ? this.input.strip.fader : dry)
+  }
+
+  /**
+   * The live input as it comes in, ahead of its effects, level and monitor
+   * switch: its devices, each through its own channels, where they meet.
+   * Null while no device plays in.
+   */
+  private get inputDry(): AudioNode | null {
+    return this.inputFormat || this.second ? this.inputJoin : null
   }
 
   /** Puts a source where the live input goes: the input format, then the input track, with the recorders on it. */
   private routeInput(source: AudioNode, mode: InputMode): void {
     this.inputModeValue = mode
     this.inputFormat = new InputFormat(this.context, source, mode)
-    this.input.attach(this.inputFormat.output)
+    this.joinInput(this.inputFormat.output)
     this.tapInput()
   }
 
-  private dropInput(): void {
+  /** Brings a device's pair to where the input's devices meet, which the input track plays. */
+  private joinInput(pair: AudioNode): void {
+    const join = (this.inputJoin ??= this.context.createGain())
+    pair.connect(join)
+    if (this.input.source !== join) this.input.attach(join)
+  }
+
+  /** Takes the input off its track once no device is left playing in. */
+  private leaveInput(): void {
+    if (this.inputFormat || this.second) return
     // An engine taken down before this one (a render that fails lets go of its own) took the input's strip with it.
     if (!this.renderer.isDisposed) this.input.detach()
+    // The track unwired the meeting point from all that listened to it: the next device meets at a new one,
+    // which whatever records the input is pointed at afresh.
+    this.inputJoin = null
+  }
+
+  private dropInput(): void {
     this.inputMeter?.splitter.disconnect()
     this.inputMeter = null
     // The format lets go of its source, which is all a node of somebody else's needs.
@@ -2577,6 +2691,17 @@ export class LiveEngine {
     this.inputFormat = null
     this.inputNode = null
     this.stopInputStream()
+    this.leaveInput()
+  }
+
+  private dropSecondInput(): void {
+    const second = this.second
+    if (!second) return
+    this.second = null
+    second.meter?.splitter.disconnect()
+    second.trim.disconnect()
+    second.format.dispose()
+    for (const track of second.stream.getTracks()) track.stop()
   }
 
   /** What the context reports about its own buffering. */
@@ -2622,7 +2747,8 @@ export class LiveEngine {
   measureRoundTripLatency(
     options: Omit<MeasureRoundTripOptions, 'context' | 'input'> = {},
   ): Promise<RoundTripMeasurement> {
-    const source = this.input.source
+    // The first device alone: a second one hears the chirps too, at a delay of its own.
+    const source = this.inputFormat?.output
     if (!source) return Promise.reject(new Error('Enable the live input before measuring'))
     return measureRoundTrip({ context: this.context, input: source, ...options })
   }
@@ -2765,6 +2891,7 @@ export class LiveEngine {
     this.standInHeads = null
     for (const { track } of this.standInTails.values()) track.dispose()
     this.standInTails.clear()
+    this.dropSecondInput()
     this.dropInput()
     this.stopPreview()
     this.dropSampleEnd()
