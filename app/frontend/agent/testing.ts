@@ -681,6 +681,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     prompt: describeTestPrompt('chord', 0, false),
     answer: { on: false, phase: null, round: 0, from: 'key', beats: 4, lengthSec: 2, lead: false, note: null },
     grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, scrub: false, scrubSec: 0, note: null },
+    openWindow: { listening: false, sinceMs: null, heardSec: 0, standOut: 12, moments: [], hearing: null, note: null },
     clean: { sound: null, parts: [], join: 'close', fade: 30, afterSec: 0, hearing: null, note: null },
     tape: { recording: false, playing: false, reel: null, from: 'keys', fast: false, speed: 1, wobble: 0, shadow: false, after: 4, kind: 'half', keeps: 'reel', passSec: 0, lineSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
@@ -1905,6 +1906,64 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.tape = next
       const running = page.record.running.filter((mode) => mode !== 'tape')
       page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(change.on ? { mode: 'tape' as const } : {}) }
+    },
+    // The open window with no room behind it: opened, it has heard a minute and two things stood out, at half past two.
+    setOpenWindow: async (change) => {
+      log.push(`open window ${JSON.stringify(change)}`)
+      let next = { ...page.openWindow, note: null as string | null }
+      let done = true
+      if (change.standOut !== undefined) next = { ...next, standOut: change.standOut }
+      if (change.on === true && !next.listening) {
+        if (!page.input.enabled) {
+          next = { ...next, note: 'The open window listens to the live input. It is off.' }
+          done = false
+        } else {
+          const sinceMs = new Date(2026, 0, 5, 14, 30, 0).getTime()
+          const from = Math.max(0, ...next.moments.map((moment) => moment.id))
+          next = {
+            ...next,
+            listening: true,
+            sinceMs,
+            heardSec: 60,
+            moments: [...next.moments, { id: from + 1, atMs: sinceMs + 12000, durationSec: 1.5, byDb: 18 }, { id: from + 2, atMs: sinceMs + 41000, durationSec: 2.5, byDb: 14 }],
+          }
+        }
+      }
+      if (change.on === false) next = { ...next, listening: false, sinceMs: null, heardSec: 0 }
+      if (change.drop !== undefined) {
+        if (!next.moments.some((moment) => moment.id === change.drop)) done = false
+        next = { ...next, moments: next.moments.filter((moment) => moment.id !== change.drop) }
+      }
+      if (change.clear) next = { ...next, moments: [], hearing: null }
+      if (change.hear !== undefined) {
+        if (change.hear !== null && !next.moments.some((moment) => moment.id === change.hear)) done = false
+        else next = { ...next, hearing: change.hear }
+      }
+      page.openWindow = next
+      return done
+    },
+    keepMoment: async (what) => {
+      log.push(`keep moment ${JSON.stringify(what)}`)
+      const refuse = (reason: string) => {
+        page.openWindow = { ...page.openWindow, note: reason }
+        return { kept: false as const, reason }
+      }
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      if (what.toGrains) {
+        if (page.openWindow.moments.length === 0) return refuse('Nothing has stood out yet: leave the window open a while.')
+        const name = `Moments ${takeNumber(soundId)}`
+        const durationSec = page.openWindow.moments.reduce((sum, moment) => sum + moment.durationSec, 0)
+        takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+        page.grains = { ...page.grains, sound: { soundId, name, durationSec }, spot: null, sounding: false, note: null }
+        page.record = { ...page.record, mode: 'grains' }
+        return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
+      }
+      const moment = page.openWindow.moments.find((one) => one.id === what.id)
+      if (!moment) return refuse('That moment is no longer held.')
+      const name = `Moment ${takeNumber(soundId)}`
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: moment.durationSec })
+      page.openWindow = { ...page.openWindow, moments: page.openWindow.moments.filter((one) => one !== moment), note: null }
+      return { kept: true, takes: [{ soundId, name, durationSec: moment.durationSec, strokes: [], notes: 0 }] }
     },
     // Clean with no sound behind it: a sound that opens has two parts found, a fifth and a half of the way in, each a tenth of a second.
     openClean: async (what) => {

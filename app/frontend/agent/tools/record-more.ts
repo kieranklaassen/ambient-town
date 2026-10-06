@@ -2,11 +2,13 @@
 // its Shadow, Scrub inside Grains, Clean on a sound, and the open window
 // beside Keep. The panel's mode cells and its first ways are in `record.ts`.
 
+import { WINDOW_MOMENTS_MAX, WINDOW_MOMENT_MAX_SEC, WINDOW_STAND_OUT_DB } from '@/audio/window-listen'
 import { CLEAN_FADE_MS, CLEAN_JOINS, CLEAN_MAX_SEC, type CleanJoin } from '@/audio/clean'
 import { REEL_MAX_SEC, REEL_SPEED_MAX } from '@/audio/reel'
 import { SHADOW_AFTER, SHADOW_KINDS, type ShadowKind } from '@/audio/shadow'
 import type { ModeSource } from '@/audio/live-engine'
 import { SCRUB_PASS_MAX_SEC } from '@/pages/live/use-grains'
+import { clockTime } from '@/pages/live/use-open-window'
 import { TAPE_KEEPS, TAPE_SOURCES, type TapeKeeps } from '@/pages/live/use-reel'
 
 import type { AgentHost } from '../host'
@@ -251,4 +253,82 @@ const cleanTools: AgentTool[] = [
   },
 ]
 
-export const recordMoreTools: AgentTool[] = [...tapeTools, ...scrubTools, ...cleanTools]
+function describeWindow(host: AgentHost) {
+  const { openWindow } = host.state()
+  return {
+    listening: openWindow.listening,
+    // By the clock on the person's computer.
+    since: openWindow.sinceMs === null ? null : clockTime(openWindow.sinceMs),
+    listenedSec: round(openWindow.heardSec, 0),
+    standOutDb: openWindow.standOut,
+    // Oldest first. at is when it happened, by the clock; byDb how far it stood above the room at its loudest.
+    moments: openWindow.moments.map((moment) => ({ id: moment.id, at: clockTime(moment.atMs), durationSec: round(moment.durationSec, 2), byDb: round(moment.byDb, 1) })),
+    holdsAtMost: { moments: WINDOW_MOMENTS_MAX, secondsEach: WINDOW_MOMENT_MAX_SEC },
+    hearing: openWindow.hearing,
+    ...(openWindow.note ? { note: openWindow.note } : {}),
+  }
+}
+
+const windowTools: AgentTool[] = [
+  {
+    name: 'open_window',
+    title: 'Leave the input listening for what stands out',
+    description:
+      `The open window, the cell beside Keep in the header: the live input is left listening for as long as it is on, and only what stood out from the room's steady level is kept, as short moments, each with the time it happened by the clock. on true opens it, but only over a live input that is already on: this never opens the microphone, which is the person's to switch on (set_live_input, or their press on the window's own switch); on false shuts it, and the moments stay. standOutDb is how far above the steady level a sound must rise, ${WINDOW_STAND_OUT_DB.min} to ${WINDOW_STAND_OUT_DB.max} decibels; the steady level is followed slowly, so a sound that stays becomes the room. At most ${WINDOW_MOMENTS_MAX} moments of at most ${WINDOW_MOMENT_MAX_SEC} seconds are held; past that the one that stood out least is let go, and everything else it hears is let go as it passes. hear plays a moment by its id beside the piece (hear 0 stops); drop lets one go; clear true lets all go. Without arguments it only reports: whether it listens and since when, and the moments. Nothing leaves the person's computer and nothing is in the piece until keep_moment. A browser may put a tab in the background to sleep, and it then hears nothing: the Mac app suits long listening best. You cannot hear the moments; the person does. standOutDb is kept in the browser.`,
+    area: 'input',
+    input: object({
+      on: boolean('Open the window over a live input that is already on (true), or shut it (false).'),
+      standOutDb: number('How far above the room a sound must rise to be kept, in decibels.', { minimum: WINDOW_STAND_OUT_DB.min, maximum: WINDOW_STAND_OUT_DB.max }),
+      hear: integer('Play the moment with this id; 0 stops what plays.', { minimum: 0 }),
+      drop: integer('Let the moment with this id go.', { minimum: 1 }),
+      clear: boolean('Let every moment go.'),
+    }),
+    run: async (args: { on?: boolean; standOutDb?: number; hear?: number; drop?: number; clear?: boolean }, host) => {
+      const state = host.state()
+      if (args.on === true) {
+        needEngine(host)
+        if (!state.input.enabled && !state.openWindow.listening) {
+          fail('The live input is off, and the open window does not open the microphone for you: ask the person to open the window themselves, or switch the input on with set_live_input if they asked for that, then try again.')
+        }
+      }
+      if (args.hear !== undefined && args.hear > 0) needEngine(host)
+      const named = [args.hear, args.drop].filter((id): id is number => id !== undefined && id > 0)
+      const missing = named.filter((id) => !state.openWindow.moments.some((moment) => moment.id === id))
+      if (missing.length > 0) fail(`No moment has the id ${missing.join(', ')}: the moments are ${state.openWindow.moments.map((moment) => moment.id).join(', ') || 'none'}.`)
+      if (Object.values(args).some((value) => value !== undefined)) {
+        const done = await host.setOpenWindow({
+          on: args.on,
+          standOut: args.standOutDb,
+          hear: args.hear === undefined ? undefined : args.hear === 0 ? null : args.hear,
+          drop: args.drop,
+          clear: args.clear,
+        })
+        await host.settle()
+        if (!done) fail(`The window did not take that: ${host.state().openWindow.note ?? 'what was asked could not be done'}`)
+      }
+      return describeWindow(host)
+    },
+  },
+  {
+    name: 'keep_moment',
+    title: 'Keep a moment the open window heard',
+    description:
+      'Keeps what the open window heard (open_window lists the moments). id keeps that moment as a take of its own ("Moment 4"), listed under Takes and put in hand as the brush; it then leaves the list. toGrains true joins every moment, oldest first with a short gap between, into one take ("Moments 5") and opens it in Grains in the Record panel, to play grains from or scrub (play_grains, scrub_grains); the list stays. No stroke is laid either way: paint with the take to put it in the piece. Fails when there is no such moment, or none at all.',
+    area: 'input',
+    input: object({
+      id: integer('The moment to keep.', { minimum: 1 }),
+      toGrains: boolean('Join all the moments into one take and open it in Grains.'),
+    }),
+    needsAudio: true,
+    run: async (args: { id?: number; toGrains?: boolean }, host) => {
+      needEngine(host)
+      if ((args.id === undefined) === (args.toGrains !== true)) fail('Give the id of a moment to keep, or toGrains true for all of them, not both.')
+      const outcome = await host.keepMoment({ id: args.id, toGrains: args.toGrains })
+      await host.settle()
+      if (!outcome.kept) fail(outcome.reason)
+      return { ...describeKept(host, outcome), ...describeWindow(host), ...(args.toGrains ? { grains: describeGrains(host) } : {}) }
+    },
+  },
+]
+
+export const recordMoreTools: AgentTool[] = [...tapeTools, ...scrubTools, ...cleanTools, ...windowTools]

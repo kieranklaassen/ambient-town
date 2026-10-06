@@ -306,6 +306,7 @@ import { useFreeze } from './use-freeze'
 import CleanWindow from './clean-window'
 import { useClean } from './use-clean'
 import { useGrains } from './use-grains'
+import { useOpenWindow } from './use-open-window'
 import { useAnswer } from './use-answer'
 import { usePrompt } from './use-prompt'
 import { useReel } from './use-reel'
@@ -2099,6 +2100,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
     inputRefusal: (needs, again) => modeInputRefusal(needs, again, input.refusal()),
     keep,
+  })
+  // The open window: the live input left listening, of which only what stood out from the room is kept.
+  const openWindow = useOpenWindow({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    ensureInput: async () => {
+      if (input.captureRef.current.enabled) return true
+      return input.ensure()
+    },
+    inputRefusal: (needs, again) => modeInputRefusal(needs, again, input.refusal()),
+    keep,
+    toGrains: (soundId, name) => {
+      // The Record panel, with Grains shown: the Mic chain has it.
+      showChain('input')
+      showRecordMode('grains')
+      void grains.open(soundId, name)
+    },
   })
   // The ways that are at work now, shown or not.
   const recordRunning = useMemo(() => {
@@ -4405,6 +4424,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       hearing: clean.hearing,
       note: clean.note,
     },
+    openWindow: {
+      listening: openWindow.listening,
+      sinceMs: openWindow.sinceMs,
+      moments: openWindow.moments,
+      standOut: openWindow.standOut,
+      hearing: openWindow.hearing,
+      note: openWindow.note,
+      get heardSec() {
+        return openWindow.heardSec()
+      },
+    },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -4718,6 +4748,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       }
     },
     keepTape: reel.keepTape,
+    setOpenWindow: async (change) => {
+      let done = true
+      if (change.standOut !== undefined) openWindow.setStandOut(change.standOut)
+      // An agent listens only to an input the person has already opened: it does not open the microphone.
+      if (change.on === true) done = (await openWindow.setListening(true, false)) && done
+      if (change.on === false) await openWindow.setListening(false)
+      if (change.drop !== undefined) done = openWindow.drop(change.drop) && done
+      if (change.clear) openWindow.clear()
+      if (change.hear !== undefined) done = openWindow.hear(change.hear) && done
+      return done
+    },
+    keepMoment: (what) => (what.toGrains ? openWindow.allToGrains() : openWindow.keepMoment(what.id ?? -1)),
     openClean: async (what) => {
       const soundId = what.soundId ?? grainsOpenable?.soundId
       if (soundId === undefined) return false
@@ -5334,6 +5376,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onShowInput={showInput}
             keep={{ state: keep.state, source: keep.source, heldSec: keep.heldSec }}
             keepEnabled={started}
+            openWindow={
+              remoteSounds
+                ? undefined
+                : {
+                    listening: openWindow.listening,
+                    sinceMs: openWindow.sinceMs,
+                    moments: openWindow.moments,
+                    standOut: openWindow.standOut,
+                    hearing: openWindow.hearing,
+                    busy: openWindow.busy,
+                    keeping: keep.state === 'keeping',
+                    note: openWindow.note,
+                    onListeningChange: (on) => void openWindow.setListening(on),
+                    onStandOutChange: openWindow.setStandOut,
+                    onHear: (id) => void openWindow.hear(id),
+                    onKeep: (id) => void openWindow.keepMoment(id),
+                    onDrop: (id) => void openWindow.drop(id),
+                    onToGrains: () => void openWindow.allToGrains(),
+                    onClear: openWindow.clear,
+                  }
+            }
             onKeep={() => void keep.keep()}
             onKeepSourceChange={keep.setSource}
             // Follow and the zoom close the row over the field; in a small screen's menu they stay with the transport.

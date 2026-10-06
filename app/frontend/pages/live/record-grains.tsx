@@ -274,7 +274,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
           aria-pressed={hold}
           title="Hold: grains go on sounding after the press is let go"
           onClick={() => onHoldChange(!hold)}
-          className={`al-cell w-[60px] ${hold ? 'al-cell--on' : ''}`}
+          className={`al-cell w-10 ${hold ? 'al-cell--on' : ''}`}
           data-testid="grains-hold"
           {...infoProps(
             'Hold',
@@ -290,7 +290,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
           aria-pressed={scrub}
           title="Scrub: drag across the wave and hear the sound under the hand"
           onClick={() => onScrubChange(!scrub)}
-          className={`al-cell w-[60px] ${scrub ? 'al-cell--on' : ''}`}
+          className={`al-cell w-[50px] ${scrub ? 'al-cell--on' : ''}`}
           data-testid="grains-scrub"
           {...infoProps(
             'Scrub',
@@ -325,7 +325,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
           disabled={!enabled || sound === null}
           title="Play the open sound from the keys, as the Grain instrument on this spot and these settings"
           onClick={onInstrument}
-          className="al-cell w-[100px] border-r-0"
+          className="al-cell w-20 border-r-0"
           data-testid="grains-instrument"
           {...infoProps(
             'Instrument',

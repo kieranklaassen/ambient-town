@@ -296,6 +296,9 @@ const INPUT = {
   clean_sound: refuse('keep'),
   set_clean: refuse('keep'),
   keep_cleaned: refuse('keep'),
+  // The open window listens to this station's own input and keeps its takes here.
+  open_window: refuse('keep'),
+  keep_moment: refuse('keep'),
   // The call sounds on this station's own engine, and the answer is what its Keep holds: a remote has neither.
   answer_piece: refuse('keep'),
   // What Play this shows is this station's own view, as the Record panel is.

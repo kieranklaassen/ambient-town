@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-324 things a person can do: 312 an agent can do too, through 180 tools, and 12 only a person can.
+330 things a person can do: 318 an agent can do too, through 182 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -802,6 +802,12 @@ message.
 | Hear a sound before and after cleaning | Clean window: Hear before, Hear after | `set_clean` | hear "before", "after" or "stop". From a little ahead of the first cut, beside the piece. |
 | Keep the cleaned copy as a take; the original stays as it is | Clean window: Keep | `keep_cleaned` | A take named after the sound, under Takes and in hand. No stroke is laid or changed. |
 | Close Clean without keeping, zoom its wave, and read what was found | Clean window: Close, Esc or the dimmed page; 1×, 4×, 16×; the readout beside Keep | `clean_sound` | close true. Without arguments it reports the parts, how many are cut and how long the copy would be. The zoom is the eye's alone. |
+| Open the window: leave the input listening and keep only what stood out | Header, the window cell beside Keep and its picker: the switch at the top of its panel | `open_window` | on. The person's press opens the live input if it is off; the agent's works only over an input that is already on, and never opens the microphone. The cell is lit while it listens. Nothing leaves the computer. |
+| Set how far a sound must stand out from the room to be kept | Header, the window cell: Stand out by | `open_window` | standOutDb, 6 to 30. Kept in the browser. |
+| See what stood out, each with its clock time, and hear one | Header, the window cell: the list of moments, and the play cell on each | `open_window` | Without arguments it lists them; hear plays one by its id, hear 0 stops. At most 30 moments of at most 6 s. |
+| Keep a moment as a take | Header, the window cell: Keep on a moment | `keep_moment` | id. A take under Takes, in hand as the brush; no stroke is laid. |
+| Hand all the moments to Grains | Header, the window cell: All to Grains | `keep_moment` | toGrains true: one take of them all, which Grains opens. |
+| Let a moment go, or all of them | Header, the window cell: × on a moment, and Clear | `open_window` | drop with an id, or clear true. Nothing brings them back. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1068,6 +1074,8 @@ message.
 | `clean_sound` | Open a sound to clean loud parts out of |  |
 | `set_clean` | Cut loud parts and set how they are joined |  |
 | `keep_cleaned` | Keep the cleaned copy as a take | needs audio |
+| `open_window` | Leave the input listening for what stands out |  |
+| `keep_moment` | Keep a moment the open window heard | needs audio |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |

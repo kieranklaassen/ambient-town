@@ -481,6 +481,22 @@ export interface AgentPageState {
     hearing: 'before' | 'after' | null
     note: string | null
   }
+  /**
+   * The open window beside Keep: whether the live input is being listened
+   * to, since when by the clock (milliseconds since 1970), how long it has
+   * listened, how far a sound must stand out in decibels, the moments that
+   * stood out (oldest first, each with when it happened), the one being
+   * heard, and why it last did nothing.
+   */
+  openWindow: {
+    listening: boolean
+    sinceMs: number | null
+    heardSec: number
+    standOut: number
+    moments: readonly { id: number; atMs: number; durationSec: number; byDb: number }[]
+    hearing: number | null
+    note: string | null
+  }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
   takesInUse: ReadonlySet<number>
   /** False when this browser keeps takes only until the page closes. */
@@ -974,6 +990,15 @@ export interface AgentHost {
   setShadow(change: { on?: boolean; after?: number; kind?: ShadowKind }): Promise<void>
   /** Keep in the Record panel, Tape: the pass of the reel that was heard, or the line, its shadow or both. */
   keepTape(what?: TapeKeeps): Promise<KeepOutcome>
+  /**
+   * The open window: opens it over a live input that is already on (it never
+   * opens the microphone for an agent) or shuts it, sets how far a sound
+   * must stand out, hears a moment (null stops), lets one go, or lets all go.
+   * Answers false when what was asked could not be done.
+   */
+  setOpenWindow(change: { on?: boolean; standOut?: number; hear?: number | null; drop?: number; clear?: boolean }): Promise<boolean>
+  /** The open window: keeps one moment as a take, or with `toGrains` joins them all into one take that Grains opens. */
+  keepMoment(what: { id?: number; toGrains?: boolean }): Promise<KeepOutcome>
   /**
    * Clean: opens a sound in its window (the one Grains' Open would open when
    * none is named) and finds its sudden loud parts. Answers whether it is open.

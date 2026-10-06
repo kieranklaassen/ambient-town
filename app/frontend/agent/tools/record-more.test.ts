@@ -180,3 +180,65 @@ describe('clean_sound, set_clean and keep_cleaned', () => {
   })
 })
 
+describe('open_window and keep_moment', () => {
+  it('reports the window shut, and does not open the microphone for an agent', async () => {
+    const idle = createTestHost()
+    expect(await call(idle, 'open_window')).toEqual({
+      listening: false,
+      since: null,
+      listenedSec: 0,
+      standOutDb: 12,
+      moments: [],
+      holdsAtMost: { moments: 30, secondsEach: 6 },
+      hearing: null,
+    })
+    expect(await refusal(idle, 'open_window', { on: true })).toBe(AUDIO_OFF)
+    const host = createTestHost({ engine })
+    expect(await refusal(host, 'open_window', { on: true })).toMatch(/does not open the microphone for you/)
+    expect(host.state().input.enabled).toBe(false)
+    expect(host.log.some((line) => line.startsWith('open window'))).toBe(false)
+    // How far a sound must stand out is set without it.
+    expect(await call(host, 'open_window', { standOutDb: 20 })).toMatchObject({ standOutDb: 20, listening: false })
+    expect(await refusal(host, 'open_window', { standOutDb: 2 })).toContain('standOutDb')
+  })
+
+  it('opens over an input that is on, lists what stood out by the clock, hears and lets go', async () => {
+    const host = createTestHost({ engine })
+    // The person has the live input on.
+    host.page.input = { ...host.page.input, enabled: true }
+    const opened = await call(host, 'open_window', { on: true })
+    expect(opened).toMatchObject({ listening: true, since: '14:30:00', listenedSec: 60 })
+    expect(opened.moments).toEqual([
+      { id: 1, at: '14:30:12', durationSec: 1.5, byDb: 18 },
+      { id: 2, at: '14:30:41', durationSec: 2.5, byDb: 14 },
+    ])
+    expect((await call(host, 'open_window', { hear: 2 })).hearing).toBe(2)
+    expect((await call(host, 'open_window', { hear: 0 })).hearing).toBeNull()
+    expect(await refusal(host, 'open_window', { hear: 9 })).toMatch(/No moment has the id 9: the moments are 1, 2/)
+    expect((await call(host, 'open_window', { drop: 1 })).moments.map((moment: Row) => moment.id)).toEqual([2])
+    // Shut, what stood out stays.
+    expect(await call(host, 'open_window', { on: false })).toMatchObject({ listening: false, since: null, moments: [{ id: 2 }] })
+    expect((await call(host, 'open_window', { clear: true })).moments).toEqual([])
+  })
+
+  it('keeps a moment as a take, or hands them all to Grains', async () => {
+    const host = createTestHost({ engine })
+    expect(await refusal(host, 'keep_moment')).toMatch(/not both/)
+    expect(await refusal(host, 'keep_moment', { id: 1, toGrains: true })).toMatch(/not both/)
+    expect(await refusal(host, 'keep_moment', { toGrains: true })).toMatch(/Nothing has stood out yet/)
+    expect(await refusal(host, 'keep_moment', { id: 1 })).toMatch(/no longer held/)
+    // The person has the live input on.
+    host.page.input = { ...host.page.input, enabled: true }
+    await call(host, 'open_window', { on: true })
+    const kept = await call(host, 'keep_moment', { id: 1 })
+    expect(kept.kept[0].name).toMatch(/^Moment \d+$/)
+    expect(kept.moments.map((moment: Row) => moment.id)).toEqual([2])
+    const all = await call(host, 'keep_moment', { toGrains: true })
+    expect(all.kept[0].name).toMatch(/^Moments \d+$/)
+    expect(all.grains.sound.name).toBe(all.kept[0].name)
+    expect(all.moments).toHaveLength(1)
+    expect(host.state().record.mode).toBe('grains')
+    expect(await refusal(createTestHost(), 'keep_moment', { id: 1 })).toBe(AUDIO_OFF)
+  })
+})
+
