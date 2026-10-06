@@ -2,12 +2,11 @@ import { useRef, useState } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import type { InstrumentFormat } from '@/audio/instrument-files'
 import { INSTRUMENT_NAME_MAX, instrumentSummary, type MadeInstrument } from '@/audio/made-instruments'
 import { LOADED_ROW } from './browser-list'
 import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
 
-/** The file kinds an instrument can be written as: each a text file with its samples beside it, in one zip. */
-export type InstrumentFormat = 'sfz' | 'dspreset'
 
 export interface MadeInstrumentRowsProps {
   /** Audio has started. */

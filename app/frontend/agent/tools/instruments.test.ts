@@ -188,3 +188,29 @@ describe('pull_instrument', () => {
     expect(host.made.snapshot.instruments).toEqual([])
   })
 })
+
+describe('instrument files', () => {
+  it('reports what the last opening said, loads less of one that waits, and puts the note away', async () => {
+    const host = createTestHost({ engine })
+    expect(await call(host, 'import_instrument')).toEqual({ said: [], waitsForLoadLess: false })
+    expect(await refusal(host, 'import_instrument', { loadLess: true })).toMatch(/^No instrument is waiting to be loaded thinned/)
+    host.page.instrumentFiles = { note: 'It needs 91.6 MB of sample memory.\nLoad less loads it thinned.', waiting: true }
+    expect(await call(host, 'import_instrument')).toEqual({ said: ['It needs 91.6 MB of sample memory.', 'Load less loads it thinned.'], waitsForLoadLess: true })
+    const opened = await call(host, 'import_instrument', { loadLess: true })
+    expect(opened.opened).toMatchObject({ name: 'Opened', from: 'imported' })
+    expect(opened.said[1]).toMatch(/stereo folded to mono/)
+    expect(opened.instruments.map((one: Row) => one.name)).toContain('Opened')
+    expect(await call(host, 'import_instrument', { dismiss: true })).toEqual({ said: [], waitsForLoadLess: false })
+    expect(await refusal(createTestHost(), 'import_instrument', { loadLess: true })).toBe(AUDIO_OFF)
+  })
+
+  it('exports a made instrument as either file kind, and no other', async () => {
+    const host = createTestHost({ engine })
+    host.made.saveInstrument(FELT)
+    expect(await call(host, 'export_instrument', { instrument: 'felt', format: 'sfz' })).toEqual({ saved: 'Felt sfz.zip', where: "The person's downloads", said: ['“Felt” was written as Felt sfz.zip.'] })
+    expect((await call(host, 'export_instrument', { instrument: FELT.id, format: 'dspreset' })).saved).toBe('Felt dspreset.zip')
+    expect(host.log).toContain(`export instrument ${FELT.id} dspreset`)
+    expect(await refusal(host, 'export_instrument', { instrument: 'Felt', format: 'exs' })).toMatch(/format/)
+    expect(await refusal(host, 'export_instrument', { instrument: 'Nobody', format: 'sfz' })).toMatch(/No made instrument has the id or name "Nobody"/)
+  })
+})

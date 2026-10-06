@@ -117,7 +117,15 @@ export interface InstrumentMaker {
  * Makes an instrument of sounds and zones: its sounds become one take, its
  * recipe goes into the library, and it is put under the keys.
  */
-export async function makeInstrument(laid: LaidInstrument, name: string, from: InstrumentOrigin, maker: InstrumentMaker, now: () => number = Date.now): Promise<MadeOutcome> {
+export async function makeInstrument(
+  laid: LaidInstrument,
+  name: string,
+  from: InstrumentOrigin,
+  maker: InstrumentMaker,
+  now: () => number = Date.now,
+  /** Envelope times an imported file set for the whole instrument. */
+  hints: Pick<MadeInstrument, 'attackSec' | 'releaseSec'> = {},
+): Promise<MadeOutcome> {
   const called = maker.made.freeInstrumentName(instrumentName(name) || 'Instrument')
   const frames = laid.audio.channels[0]?.length ?? 0
   const outcome: KeepOutcome = await maker.keep.keep(undefined, undefined, {
@@ -127,7 +135,18 @@ export async function makeInstrument(laid: LaidInstrument, name: string, from: I
   if (!outcome.kept) return { made: false, reason: outcome.reason }
   const take = outcome.takes[0]?.soundId
   if (take === undefined || !isTakeSampleId(take)) return { made: false, reason: 'The recording of the instrument\'s sounds could not be kept, so no instrument was made.' }
-  const instrument: MadeInstrument = { kind: 'instrument', id: newInstrumentId(), name: called, from, take, sounds: laid.sounds, zones: laid.zones, createdAt: now() }
+  const instrument: MadeInstrument = {
+    kind: 'instrument',
+    id: newInstrumentId(),
+    name: called,
+    from,
+    take,
+    sounds: laid.sounds,
+    zones: laid.zones,
+    ...(hints.attackSec !== undefined ? { attackSec: hints.attackSec } : {}),
+    ...(hints.releaseSec !== undefined ? { releaseSec: hints.releaseSec } : {}),
+    createdAt: now(),
+  }
   maker.made.saveInstrument(instrument)
   const refused = await maker.loadMadeInstrument(instrument.id)
   return { made: true, instrument, notLoaded: refused ? `“${called}” is in your instruments, and was not put under the keys: ${refused}` : null }

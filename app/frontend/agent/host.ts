@@ -10,6 +10,8 @@
 import type { PlayedAgain } from '@/audio/instrument-zones'
 import type { PullMoment } from '@/pages/live/use-pull-instrument'
 import type { LastNote, MadeOutcome, SampledKey } from '@/pages/live/use-sample-instrument'
+import type { InstrumentFormat } from '@/audio/instrument-files'
+import type { ExportOutcome, ImportOutcome } from '@/pages/live/use-instrument-files'
 import type {
   ControlSource,
   ControlSurface,
@@ -544,6 +546,12 @@ export interface AgentPageState {
     skipped: number
     note: string | null
   }
+  /**
+   * Instrument files: what the last opening or writing of one said, in plain
+   * sentences a line each (null when there is nothing to say), and whether an
+   * instrument that was read did not fit the memory and waits for Load less.
+   */
+  instrumentFiles: { note: string | null; waiting: boolean }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
   takesInUse: ReadonlySet<number>
   /** False when this browser keeps takes only until the page closes. */
@@ -1041,6 +1049,12 @@ export interface AgentHost {
   setShadow(change: { on?: boolean; after?: number; kind?: ShadowKind }): Promise<void>
   /** Keep in the Record panel, Tape: the pass of the reel that was heard, or the line, its shadow or both. */
   keepTape(what?: TapeKeeps): Promise<KeepOutcome>
+  /** Load less: the instrument file that was read and did not fit is loaded thinned until it does. */
+  thinInstrument(): Promise<ImportOutcome>
+  /** Puts the note of the last instrument file away, and lets an instrument that waits go. */
+  dismissInstrumentNote(): void
+  /** Writes a made instrument as an `.sfz` or `.dspreset` file with its samples, one zip in the person's downloads. */
+  exportInstrument(id: string, format: InstrumentFormat): Promise<ExportOutcome>
   /** Pull instrument: opens a sound in its window and finds the notes and hits in it. Answers whether it is open. */
   openPull(soundId: number): Promise<boolean>
   /** Pull instrument: shuts the window; nothing is made. */

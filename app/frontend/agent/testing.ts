@@ -32,6 +32,7 @@ import {
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
 import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, type MadeInstrument } from '@/audio/made-instruments'
+import { IMPORT_NOTHING_WAITS } from '@/pages/live/use-instrument-files'
 import { PULL_NOTHING_KEPT, PULL_NO_MOMENT, PULL_NO_SOUND, type PullMoment } from '@/pages/live/use-pull-instrument'
 import { SAMPLE_COVERED, SAMPLE_NOTHING, type MadeOutcome } from '@/pages/live/use-sample-instrument'
 import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
@@ -689,6 +690,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, scrub: false, scrubSec: 0, note: null },
     openWindow: { listening: false, sinceMs: null, heardSec: 0, standOut: 12, moments: [], hearing: null, note: null },
     pull: { sound: null, moments: [], hitsFrom: HITS_FIRST_KEY, hearing: null, name: '', usedBytes: 0, budgetBytes: ZONE_BUDGET_BYTES, note: null },
+    instrumentFiles: { note: null, waiting: false },
     sampling: { recording: false, again: 'replace', name: '', keys: [], last: null, asked: null, usedBytes: 0, budgetBytes: ZONE_BUDGET_BYTES, skipped: 0, note: null },
     clean: { sound: null, parts: [], join: 'close', fade: 30, afterSec: 0, hearing: null, note: null },
     tape: { recording: false, playing: false, reel: null, from: 'keys', fast: false, speed: 1, wobble: 0, shadow: false, after: 4, kind: 'half', keeps: 'reel', passSec: 0, lineSec: 0, note: null },
@@ -1598,6 +1600,44 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (page.madeInstrument.named?.id === id) return 'This piece plays it: pick another instrument first, then delete it.'
       log.push(`delete instrument ${id}`)
       return made.removeInstrument(id) ? null : 'That instrument is not in the library.'
+    },
+    // No file is ever picked here; a test sets `page.instrumentFiles.waiting` to stand for one that did not fit.
+    thinInstrument: async () => {
+      log.push('thin instrument')
+      if (!page.instrumentFiles.waiting) {
+        page.instrumentFiles = { note: IMPORT_NOTHING_WAITS, waiting: false }
+        return { instrument: null, report: [IMPORT_NOTHING_WAITS], overBudget: false }
+      }
+      const take = nextTakeSampleId(takes.map((one) => one.id))
+      const called = made.freeInstrumentName('Opened')
+      takes.push({ id: take, name: called, url: takeUrl(take), durationSec: 1 })
+      const instrument: MadeInstrument = {
+        kind: 'instrument',
+        id: `imported-${take}`,
+        name: called,
+        from: 'imported',
+        take,
+        sounds: [{ name: 'c3.wav', start: 0, frames: 48000, channels: 1 }],
+        zones: [{ sample: 'c3.wav', rootKey: 48, loKey: 0, hiKey: 127 }],
+        createdAt: 0,
+      }
+      made.saveInstrument(instrument)
+      const report = [`Opened “${instrument.name}”.`, 'To fit 61.0 MB it was loaded with stereo folded to mono.']
+      page.instrumentFiles = { note: report.join('\n'), waiting: false }
+      return { instrument, report, overBudget: false }
+    },
+    dismissInstrumentNote: () => {
+      log.push('dismiss instrument note')
+      page.instrumentFiles = { note: null, waiting: false }
+    },
+    exportInstrument: async (id, format) => {
+      log.push(`export instrument ${id} ${format}`)
+      const instrument = made.instrument(id)
+      if (!instrument) return { saved: null, report: ['That instrument is not in the library.'] }
+      const saved = `${instrument.name} ${format}.zip`
+      const report = [`“${instrument.name}” was written as ${saved}.`]
+      page.instrumentFiles = { note: report.join('\n'), waiting: false }
+      return { saved, report }
     },
     loadPreset: async (preset) => {
       page.patchError = null

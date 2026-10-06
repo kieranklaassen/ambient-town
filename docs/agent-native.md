@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-347 things a person can do: 335 an agent can do too, through 188 tools, and 12 only a person can.
+350 things a person can do: 338 an agent can do too, through 190 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -672,6 +672,9 @@ message.
 | See the instruments of your own making, and which one the piece plays | Browser, Presets: Your instruments; the line under the instrument in the Keys chain | `list_instruments` | The line says how much of the Zone Sampler's memory the instrument takes, or that the piece names one that is not here. |
 | Play a made instrument under the keys | Browser, Presets: a row of Your instruments | `load_instrument` | By id or name. The piece names it from then on, and is saved with it. One undo step. |
 | Rename a made instrument | Browser, Presets: the pencil on its row | `rename_instrument` |  |
+| Open an instrument file as an instrument of your own: an .sfz or a .dspreset with its samples | Browser, Presets, Your instruments: Open files, or Folder for a whole folder | `import_instrument` | A browser shows its file picker only to a person. import_instrument reports what the opening said. No other instrument format is read. |
+| Load less of an instrument file that did not fit the sample memory, or put its note away | Browser, Presets, Your instruments: Load less and × on the note | `import_instrument` | loadLess true thins it until it fits: mono, one round robin take, one velocity layer, every other key. dismiss true. |
+| Export a made instrument as an SFZ or a .dspreset file with its samples | Browser, Presets: the sfz and dsp cells on its row | `export_instrument` | One zip in the person's downloads: the instrument file and each sound as a WAV. Nothing goes to a server. |
 | Delete a made instrument | Browser, Presets: the cross on its row; on a touch screen pressed twice | `delete_instrument` | Gone for good; its take stays under Takes. The one the piece plays cannot go. |
 | Add an effect to the instrument, a sound, the input or the master, as it starts or on one of its presets | Add effect cell at the end of a chain; a row of its picker, return or a double-click; a preset name pressed beside the list | `add_effect` | add_effect takes the preset by name. |
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
@@ -1024,6 +1027,8 @@ message.
 | `stop_plugin_scan` | Stop the plug-in scan |  |
 | `set_plugin_buffer` | Set the plug-in buffer |  |
 | `pull_instrument` | Pull an instrument out of a recording |  |
+| `import_instrument` | Load less of an opened instrument file |  |
+| `export_instrument` | Export a made instrument as SFZ or .dspreset |  |
 | `list_instruments` | List the made instruments | reads only |
 | `load_instrument` | Play a made instrument under the keys | needs audio |
 | `rename_instrument` | Rename a made instrument |  |

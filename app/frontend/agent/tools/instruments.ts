@@ -2,6 +2,7 @@
 // and played through the Zone Sampler (`audio/made-instruments.ts`). The tools
 // that list, load, rename and delete them.
 
+import { INSTRUMENT_FORMATS, type InstrumentFormat } from '@/audio/instrument-files'
 import { GUIDE_HI_KEY, GUIDE_LO_KEY, LAYER_GAP_DB, PLAYED_AGAIN, ROUND_ROBIN_MAX, type PlayedAgain } from '@/audio/instrument-zones'
 import { INSTRUMENT_NAME_MAX, instrumentBytes, instrumentName, keyName, megabytes, type MadeInstrument } from '@/audio/made-instruments'
 
@@ -199,6 +200,50 @@ export const instrumentTools: AgentTool[] = [
         return { made: describeInstrument(outcome.instrument), ...(outcome.notLoaded ? { notUnderTheKeys: outcome.notLoaded } : {}), ...describeInstruments(host) }
       }
       return describePull(host)
+    },
+  },
+  {
+    name: 'import_instrument',
+    title: 'Load less of an opened instrument file',
+    description:
+      'Instrument files, at the head of Presets, Your instruments: Open files and Folder open an .sfz or a .dspreset file together with the samples it names as a made instrument, which goes into the library and under the keys. Choosing the files is the person\'s: a browser shows its file picker only to them, so this tool cannot open one. What it does is the rest: without arguments it reports what the last opening or export said (what the file asks for that is not played, samples that were not picked, what did not fit), and whether an instrument waits because it needs more than the Zone Sampler\'s sample memory. loadLess true loads that one thinned until it fits, in this order: stereo folded to mono, one take of each round robin, one velocity layer, every other sampled key; the keys left out play the nearest one kept. dismiss true puts the note away and lets a waiting instrument go. No other instrument format is read. Fails when loadLess is asked and nothing waits.',
+    area: 'devices',
+    input: object({
+      loadLess: boolean('Load the instrument that did not fit, thinned until it does.'),
+      dismiss: boolean('Put the note away; an instrument that waits is let go.'),
+    }),
+    run: async (args: { loadLess?: boolean; dismiss?: boolean }, host) => {
+      const told = () => {
+        const { instrumentFiles } = host.state()
+        return { said: instrumentFiles.note ? instrumentFiles.note.split('\n') : [], waitsForLoadLess: instrumentFiles.waiting }
+      }
+      if (args.dismiss) {
+        host.dismissInstrumentNote()
+        await host.settle()
+        return told()
+      }
+      if (!args.loadLess) return told()
+      needEngine(host)
+      if (!host.state().instrumentFiles.waiting) fail('No instrument is waiting to be loaded thinned: the person opens one with Open files or Folder under Presets, Your instruments.')
+      const outcome = await host.thinInstrument()
+      await host.settle()
+      if (!outcome.instrument) fail(outcome.report.join(' '))
+      return { opened: describeInstrument(outcome.instrument), said: outcome.report, ...describeInstruments(host) }
+    },
+  },
+  {
+    name: 'export_instrument',
+    title: 'Export a made instrument as SFZ or .dspreset',
+    description:
+      'Writes a made instrument out as a file other samplers read, with its samples: the sfz and dsp cells on its row under Presets, Your instruments. format "sfz" writes an .sfz text file, "dspreset" a .dspreset one; either comes with every sound as a WAV file under samples/, all in one zip handed to the person\'s downloads. Nothing goes to a server. said lists what the format could not hold. Fails when there is no such instrument, or when the take that holds its sounds is not in this browser.',
+    area: 'devices',
+    input: object({ instrument: INSTRUMENT, format: choice('The kind of instrument file to write.', INSTRUMENT_FORMATS) }, ['instrument', 'format']),
+    run: async (args: { instrument: string; format: InstrumentFormat }, host) => {
+      const instrument = findInstrument(host, args.instrument)
+      const outcome = await host.exportInstrument(instrument.id, args.format)
+      await host.settle()
+      if (!outcome.saved) fail(outcome.report.join(' '))
+      return { saved: outcome.saved, where: "The person's downloads", said: outcome.report }
     },
   },
   {

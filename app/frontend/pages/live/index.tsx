@@ -313,6 +313,7 @@ import { useClean } from './use-clean'
 import { useGrains } from './use-grains'
 import { useOpenWindow } from './use-open-window'
 import { useSampleInstrument } from './use-sample-instrument'
+import { useInstrumentFiles } from './use-instrument-files'
 import { useAnswer } from './use-answer'
 import { usePrompt } from './use-prompt'
 import { useReel } from './use-reel'
@@ -2198,6 +2199,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     keep,
     made,
     loadMadeInstrument: (id) => loadMadeInstrument(id),
+  })
+  // Instruments in and out as files: an .sfz or .dspreset with its samples.
+  const instrumentFiles = useInstrumentFiles({
+    engineRef,
+    keep,
+    made,
+    loadMadeInstrument: (id) => loadMadeInstrument(id),
+    takeAudio: (sampleId) => takes.audio(sampleId),
+    encodeWav,
+    save: saveBlob,
   })
   // The ways that are at work now, shown or not.
   const recordRunning = useMemo(() => {
@@ -4533,6 +4544,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       budgetBytes: pull.budgetBytes,
       note: pull.note,
     },
+    instrumentFiles: { note: instrumentFiles.note, waiting: instrumentFiles.canThin },
     openWindow: {
       listening: openWindow.listening,
       sinceMs: openWindow.sinceMs,
@@ -4873,6 +4885,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       return done
     },
     makePulled: pull.make,
+    thinInstrument: instrumentFiles.thin,
+    dismissInstrumentNote: instrumentFiles.dismiss,
+    exportInstrument: instrumentFiles.exportInstrument,
     sampleInstrument: async (change) => {
       let done = true
       let madeNow: Awaited<ReturnType<typeof sampling.stop>> | null = null
@@ -5723,6 +5738,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onLoad={(id) => void loadMadeInstrument(id)}
               onRename={(id, name) => void made.renameInstrument(id, name)}
               onDelete={remoteSounds ? undefined : (id) => void deleteMadeInstrument(id)}
+              onExport={remoteSounds ? undefined : (id, format) => void instrumentFiles.exportInstrument(id, format)}
+              onImport={remoteSounds ? undefined : (files) => void instrumentFiles.importFiles(files)}
+              note={instrumentFiles.note}
+              onThin={instrumentFiles.canThin ? () => void instrumentFiles.thin() : null}
+              onDismissNote={instrumentFiles.dismiss}
             />
             <PresetBrowser
               enabled={started}

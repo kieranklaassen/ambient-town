@@ -202,6 +202,8 @@ The **open window**, the small cell after Keep and its picker in the header, lea
 
 **Your instruments**, at the head of the browser's Presets, are instruments of your own making: a name, a map of zones over the keys and the sounds they play, kept in your library and played through the Zone Sampler (48 voices, 61 MB of sample memory). A piece names the one it plays and carries its recipe; its sounds are one take. A piece whose instrument is not here still opens, plays the Zone Sampler's own tones and says so (`docs/made-instruments.md`).
 
+**Instrument files**: Open files and Folder, at the head of Your instruments, open an `.sfz` or a `.dspreset` file together with its samples as an instrument of your own, and say in plain words what the file asks for that is not played and which samples were not picked. One that needs more than the sample memory is not loaded until Load less thins it. The sfz and dsp cells on an instrument's row write it out as either kind with its samples, in one zip. No other instrument format is read (`docs/instrument-files.md`).
+
 ### MIDI keyboards
 
 **Connect MIDI** in the MIDI block of the Keys channel, once: after that every keyboard that is plugged in plays the instrument, by how hard its keys are hit, and the block connects by itself on the next visit. The picker can narrow it to one input. The sustain pedal holds notes. The mod wheel, pitch bend and any knob or fader can be mapped to a control with **Map**; pitch bend does not bend notes yet. More in `docs/midi-mapping.md`.
