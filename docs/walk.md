@@ -55,8 +55,8 @@ What follows from it:
   answers that it does not run `take_catch` for another station, and the
   phone says so; nothing is lost but that catch.
 - **The main station must be able to decode what the phone records.**
-  Chrome and the Mac app read both kinds. A browser that cannot says so,
-  and the phone shows the sentence.
+  Chrome reads both kinds; a browser that cannot read one says so, and
+  the phone shows the sentence.
 - **Audio must have started on the main station**, since its engine does
   the decoding.
 - **A part is never too late.** A press on a remote that takes more than a
