@@ -304,6 +304,8 @@ import { readRecordMode, storeRecordMode, type RecordModeId } from './record-mod
 import { singGridSec, useSing } from './use-sing'
 import { useFreeze } from './use-freeze'
 import { useGrains } from './use-grains'
+import { useAnswer } from './use-answer'
+import { createMarksStore } from './record-marks'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { decodeSoundFile } from './session-audio-files'
@@ -881,14 +883,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Grains takes a key for its pitch while its grains sound: such a key does not play the instrument.
   const grainKey = useRef<((note: number) => boolean) | null>(null)
   const grainKeysDown = useRef(new Set<number>())
+  // Answer hears what is played while its answer has the floor; the keys that are down, by the note each plays.
+  const answerHeard = useRef<((note: number, down: boolean) => void) | null>(null)
+  const keysDown = useRef(new Map<number, number>())
   const [noteRouter] = useState(
     () =>
       new NoteRouter({
         noteOn: (noteId, frequency, gain, share) => {
-          if (grainKey.current?.(Math.round(69 + 12 * Math.log2(frequency / 440)))) {
+          const played = Math.round(69 + 12 * Math.log2(frequency / 440))
+          if (grainKey.current?.(played)) {
             grainKeysDown.current.add(noteId)
             return
           }
+          answerHeard.current?.(played, true)
+          keysDown.current.set(noteId, played)
           // On a remote the key goes down on the main station, at that instrument's own level unless it came with one.
           if (remotePresses.noteOn(noteId, gain)) return
           const engine = engineRef.current
@@ -897,6 +905,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         noteOff: (noteId) => {
           // A key that set the pitch of the grains played nothing: there is nothing to let go.
           if (grainKeysDown.current.delete(noteId)) return
+          const played = keysDown.current.get(noteId)
+          if (played !== undefined) {
+            keysDown.current.delete(noteId)
+            answerHeard.current?.(played, false)
+          }
           // A key that went down on the main station comes up there.
           if (!remotePresses.noteOff(noteId)) engineRef.current?.noteOff(noteId)
         },
@@ -2017,6 +2030,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
     return brushSample ? { soundId: brushSample.id, name: brushSample.name, at: undefined } : null
   }, [selected, brushSample])
+  // What the ways of recording mark on the field: the room for an answer, notes to play.
+  const [recordMarks] = useState(createMarksStore)
+  // Answer the piece: a call sounds, then as long again is left for an answer.
+  const answerChord = chords.tools.playing && chords.tools.step >= 0 ? chords.tools.step : chords.tools.hold
+  const answer = useAnswer({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    scale: () => scale,
+    chord: () => (answerChord === null ? null : (chordSetup.degrees[answerChord] ?? null)),
+    stroke: () =>
+      selected ? { sampleId: selected.sampleId, name: selected.name, offsetSec: selected.offsetSec, durationSec: selected.durationSec } : null,
+    load: async (soundId) => {
+      const url = sampleUrl(soundId)
+      return url ? ((await ensureSampleLoaded(soundId, url)) ?? null) : null
+    },
+    marks: recordMarks,
+    keep,
+  })
+  answerHeard.current = answer.heard
   // The Record panel shows one way of recording at a time; which one is remembered in the browser.
   const [recordModeId, setRecordModeId] = useState<RecordModeId>(() => readRecordMode(browserStorage()))
   const showRecordMode = useCallback((mode: RecordModeId) => {
@@ -2029,8 +2062,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (sing.on) running.push('sing')
     if (freeze.held) running.push('freeze')
     if (grains.sounding) running.push('grains')
+    if (answer.on) running.push('answer')
     return running
-  }, [sing.on, freeze.held, grains.sounding])
+  }, [sing.on, freeze.held, grains.sounding, answer.on])
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
   // A ghost on the field was pressed: that section is the one to keep.
@@ -4248,6 +4282,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return freeze.heldSec()
       },
     },
+    answer: {
+      on: answer.on,
+      phase: answer.phase,
+      round: answer.round,
+      from: answer.from,
+      beats: answer.beats,
+      lengthSec: answer.lengthSec,
+      lead: answer.lead,
+      note: answer.note,
+    },
     grains: {
       sound: grains.sound ? { soundId: grains.sound.soundId, name: grains.sound.name, durationSec: grains.sound.durationSec } : null,
       openable: grainsOpenable ? { soundId: grainsOpenable.soundId, name: grainsOpenable.name } : null,
@@ -4526,6 +4570,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       }
     },
     keepGrains: grains.keepGrains,
+    setAnswer: async (change) => {
+      const { on, ...rest } = change
+      const set = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
+      if (Object.keys(set).length > 0) answer.set(set)
+      if (on !== undefined) {
+        if (on) {
+          showChain('input')
+          showRecordMode('answer')
+        }
+        answer.setOn(on)
+      }
+    },
+    keepAnswer: answer.keepAnswer,
     grainsAsInstrument: grains.makeInstrument,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
@@ -5437,6 +5494,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onPaintEnd={endPaint}
           recording={recording.strokes}
           played={keep.ghosts}
+          marks={recordMarks}
           onKeepPlayed={keepGhost}
           proposals={proposed}
           onProposalKeep={(id) => keepProposals([id])}
@@ -5864,6 +5922,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onLatchChange: freeze.setLatch,
               onKeep: () => void freeze.keepFrozen(),
               onNoteDismiss: freeze.clearNote,
+            },
+            answer: {
+              on: answer.on,
+              phase: answer.phase,
+              round: answer.round,
+              from: answer.from,
+              beats: answer.beats,
+              lead: answer.lead,
+              note: answer.note,
+              keeping: keep.state === 'keeping',
+              keyName: chordKeyName(scale),
+              chordName: answerChord === null ? null : (chordNames(chordSetup, scale)[answerChord]?.label ?? null),
+              strokeName: selected?.name ?? null,
+              view: answer.view,
+              onChange: answer.setOn,
+              onFromChange: (from) => answer.set({ from }),
+              onBeatsChange: (beats) => answer.set({ beats }),
+              onLeadChange: (lead) => answer.set({ lead }),
+              onKeep: () => void answer.keepAnswer(),
+              onNoteDismiss: answer.clearNote,
             },
             grains: {
               sound: grains.sound,

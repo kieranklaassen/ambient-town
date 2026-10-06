@@ -140,3 +140,36 @@ describe('open_grains, play_grains and keep_grains', () => {
     expect(result.instrument).toBe('grain-synth')
   })
 })
+
+describe('answer_piece and keep_answer', () => {
+  it('starts calling, on the settings it is given, and reports the round', async () => {
+    const host = createTestHost({ engine })
+    const result = await call(host, 'answer_piece', { on: true, beats: 8, lead: true })
+    expect(result).toMatchObject({ on: true, phase: 'call', round: 1, from: 'key', beats: 8, lead: true })
+    expect(result.lengthSec).toBe(4)
+    expect(host.state().record).toMatchObject({ mode: 'answer', running: ['answer'] })
+    const stopped = await call(host, 'answer_piece', { on: false })
+    expect(stopped.on).toBe(false)
+    expect(stopped.phase).toBeUndefined()
+  })
+
+  it('refuses a call from a stroke with none selected, in the panel\'s words', async () => {
+    const host = createTestHost({ engine })
+    expect(await refusal(host, 'answer_piece', { on: true, from: 'stroke' })).toMatch(/No stroke is selected/)
+  })
+
+  it('only reports without arguments, and needs no audio for that', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'answer_piece')).toEqual({ on: false, from: 'key', beats: 4, lengthSec: 2, lead: false })
+    expect(await refusal(host, 'answer_piece', { on: true })).toBe(AUDIO_OFF)
+  })
+
+  it('keeps what was played in answer, and refuses when nothing was', async () => {
+    const host = createTestHost({ engine })
+    expect(await refusal(host, 'keep_answer')).toMatch(/Nothing was played in answer/)
+    await call(host, 'answer_piece', { on: true })
+    const result = await call(host, 'keep_answer')
+    expect(result.kept[0].name).toMatch(/^Answer \d+$/)
+    expect(result.on).toBe(false)
+  })
+})

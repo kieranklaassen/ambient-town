@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-291 things a person can do: 279 an agent can do too, through 170 tools, and 12 only a person can.
+297 things a person can do: 285 an agent can do too, through 172 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -769,6 +769,12 @@ message.
 | Keep what the grains played as a take with its stroke | Device strip, Mic chain, Record: Grains, Keep | `keep_grains` | From the first press to where it died away, at most one pass of the loop. One undo step. |
 | Make the open sound the instrument, as grains from the spot | Device strip, Mic chain, Record: Grains, Instrument | `keep_grains` | as "instrument": the Grain instrument under the keys on this spot, Size, Spray and Density, and the sound becomes the sound in hand. |
 | See the wave, the spot and the grains drawn, and read why nothing opened, played or was kept | Device strip, Mic chain, Record: Grains, the wave under the cells, and the note that takes its place | `play_grains` | Without arguments play_grains reports the open sound, the spot, the settings, how many seconds are in hand and the note. |
+| Have a short call sound and room left to answer it, round after round | Device strip, Mic chain, Record: Answer, the switch | `answer_piece` | on. The answer is the person's, on the keys or into the live input; the agent can answer with play_notes. Nothing is scored. |
+| Choose where the call comes from: the key and the chord that sounds, or the selected stroke | Device strip, Mic chain, Record: Answer, Key, Stroke | `answer_piece` | from. A call from a stroke needs one selected (select_stroke). Kept in the browser, not in the piece. |
+| Set how long the call and the room for the answer are | Device strip, Mic chain, Record: Answer, the three length cells, in seconds | `answer_piece` | beats: 2, 4 or 8, reported in seconds too (lengthSec). Heard from the next round. |
+| Let the answer just played become the next call | Device strip, Mic chain, Record: Answer, Lead | `answer_piece` | lead. It takes the notes of the keys, with the call from the key. |
+| Keep what was played in answer, without the call | Device strip, Mic chain, Record: Answer, Keep | `keep_answer` | Takes of the keys and the live input with their strokes; one undo step. Answer is switched off first. |
+| See where the round is and the room for the answer on the field, and read why it did not start | Device strip, Mic chain, Record: Answer, the round under the cells; the marked stretch on the field at the playhead; the note | `answer_piece` | Without arguments answer_piece reports the round, which half it is in (phase) and the note. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1025,6 +1031,8 @@ message.
 | `open_grains` | Open a sound as a wave for grains | needs audio |
 | `play_grains` | Play grains from a spot of the open sound |  |
 | `keep_grains` | Keep what the grains played | needs audio |
+| `answer_piece` | Call, and leave room for an answer |  |
+| `keep_answer` | Keep what was played in answer | needs audio |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |

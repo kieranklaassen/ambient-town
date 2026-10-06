@@ -381,6 +381,22 @@ export interface AgentPageState {
    */
   freeze: { held: boolean; latch: boolean; heldSec: number; note: string | null }
   /**
+   * Answer, in the Record panel: whether it runs, which half of the round it
+   * is in (null while off), the round from 1, where the call comes from, its
+   * length in beats and in seconds, whether the answer leads, and why it
+   * last did nothing.
+   */
+  answer: {
+    on: boolean
+    phase: 'call' | 'answer' | null
+    round: number
+    from: 'key' | 'stroke'
+    beats: number
+    lengthSec: number
+    lead: boolean
+    note: string | null
+  }
+  /**
    * Grains, in the Record panel: the sound that is open as the wave, what
    * Open would open now, whether grains sound, the settings, the pitch the
    * keys last set (a note number), the spot (0 to 1 through the sound; null
@@ -859,6 +875,10 @@ export interface AgentHost {
   keepGrains(): Promise<KeepOutcome>
   /** Instrument in the Record panel, Grains: the open sound under the keys as the Grain instrument. Answers whether it was done. */
   grainsAsInstrument(): Promise<boolean>
+  /** Answer: switches it on or off, and sets where the call comes from, its length in beats and whether the answer leads. */
+  setAnswer(change: { on?: boolean; from?: 'key' | 'stroke'; beats?: 2 | 4 | 8; lead?: boolean }): Promise<void>
+  /** Keep in the Record panel, Answer: what was played in answer, as takes with their strokes. */
+  keepAnswer(): Promise<KeepOutcome>
   /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
   setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */

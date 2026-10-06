@@ -50,6 +50,20 @@ function describeGrains(host: AgentHost) {
   }
 }
 
+function describeAnswer(host: AgentHost) {
+  const { answer } = host.state()
+  return {
+    on: answer.on,
+    // 'call' while the call sounds, 'answer' while the room for the answer is open.
+    ...(answer.phase ? { phase: answer.phase, round: answer.round } : {}),
+    from: answer.from,
+    beats: answer.beats,
+    lengthSec: round(answer.lengthSec, 2),
+    lead: answer.lead,
+    ...(answer.note ? { note: answer.note } : {}),
+  }
+}
+
 /** What a Keep of a record mode made, as the caller is told of it. */
 function describeKept(host: AgentHost, outcome: Extract<Awaited<ReturnType<AgentHost['keepFrozen']>>, { kept: true }>) {
   return {
@@ -184,6 +198,43 @@ export const recordTools: AgentTool[] = [
       await host.settle()
       if (!outcome.kept) fail(outcome.reason)
       return { ...describeKept(host, outcome), ...describeGrains(host) }
+    },
+  },
+  {
+    name: 'answer_piece',
+    title: 'Call, and leave room for an answer',
+    description:
+      'Answer the piece, in the Record panel beside Input: a short call sounds, then the same length is left empty for an answer, round after round until on false. from "key" makes the call by rule from the piece\'s key and the chord that sounds now (the notes of that chord, in one of six shapes, another each round; the key\'s own chord when no chord plays), on a second copy of the instrument under the keys; from "stroke" lifts it from the selected stroke (select_stroke): its sound from where the stroke begins in it. beats is the length of the call and of the room after it: 2, 4 or 8 beats, which lengthSec gives in seconds at the piece\'s tempo. lead true makes the notes answered on the keys the next call (with from "key"). The answer is whatever is played while phase is "answer": by the person on the keys or into the live input, or by you with play_notes. Nothing is scored and there is no right answer. The call goes straight into the master and is in no take; nothing of it is in the piece. The room for the answer is marked on the field at the playhead. Without arguments it only reports: whether it runs, the round and its phase, the settings and the note that says why it did not start. You cannot hear the call; the person does. from, beats and lead are kept in the browser, not in the piece.',
+    area: 'input',
+    input: object({
+      on: boolean('Start calling (true) or stop (false).'),
+      from: choice('Where the call comes from.', ['key', 'stroke']),
+      beats: choice('How long the call is, and the room for the answer, in beats.', [2, 4, 8]),
+      lead: boolean('The answer played on the keys becomes the next call (true), or every call is made afresh (false).'),
+    }),
+    run: async (args: { on?: boolean; from?: 'key' | 'stroke'; beats?: 2 | 4 | 8; lead?: boolean }, host) => {
+      if (args.on === true) needEngine(host)
+      if (Object.values(args).some((value) => value !== undefined)) await host.setAnswer(args)
+      await host.settle()
+      const { answer } = host.state()
+      if (args.on === true && !answer.on) fail(`Answer did not start: ${answer.note ?? 'the switch did not take'}`)
+      return describeAnswer(host)
+    },
+  },
+  {
+    name: 'keep_answer',
+    title: 'Keep what was played in answer',
+    description:
+      'Keeps what was played in answer to the calls of answer_piece: Keep in the Record panel, Answer. Answer is switched off first. What the keys and the live input hold lands as takes ("Answer 3") with their strokes where they were played, as keep_played lays them; the call is in none of them. While the timeline runs only what lies where an answer had the floor is kept; with the timeline standing still, all that was played since. One undo step. Fails when nothing was played in answer.',
+    area: 'input',
+    input: NO_ARGUMENTS,
+    needsAudio: true,
+    run: async (_args: Record<string, never>, host) => {
+      needEngine(host)
+      const outcome = await host.keepAnswer()
+      await host.settle()
+      if (!outcome.kept) fail(outcome.reason)
+      return { ...describeKept(host, outcome), ...describeAnswer(host) }
     },
   },
 ]

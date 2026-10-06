@@ -1175,6 +1175,28 @@
     pointer-events: none;
   }
 
+  /* What a way of recording marks on the field: a stretch left empty for an answer, notes to play. */
+  .al-record-gap {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    bottom: 0;
+    border-inline: 1px dashed var(--lm-text);
+    background: color-mix(in srgb, var(--lm-accent) 8%, transparent);
+    pointer-events: none;
+  }
+
+  .al-record-note {
+    position: absolute;
+    z-index: 2;
+    block-size: 4px;
+    margin-block-start: -2px;
+    border-radius: 2px;
+    outline: 1px dashed var(--lm-text);
+    background: color-mix(in srgb, var(--lm-accent) 35%, transparent);
+    pointer-events: none;
+  }
+
   .al-keep-ghost[data-newest='true'] {
     outline-color: var(--lm-text);
   }

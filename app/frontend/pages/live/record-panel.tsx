@@ -4,6 +4,7 @@ import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react
 
 import { LIST_FRAME } from './instrument-rack'
 import { RECORD_CELLS_PER_ROW, RECORD_MODES, recordMode, type RecordModeId } from './record-modes'
+import AnswerBody, { type AnswerTools } from './record-answer'
 import FreezeBody, { type FreezeTools } from './record-freeze'
 import GrainsBody, { type GrainsTools } from './record-grains'
 import SingBody, { type SingTools } from './record-sing'
@@ -17,6 +18,7 @@ export interface RecordTools {
   sing: SingTools
   freeze: FreezeTools
   grains: GrainsTools
+  answer: AnswerTools
 }
 
 interface RecordPanelProps {
@@ -41,6 +43,7 @@ const RECORD_BODIES: Record<RecordModeId, (props: RecordBodyProps) => ReactNode>
   sing: ({ enabled, instrument, record }) => <SingBody enabled={enabled} instrument={instrument} sing={record.sing} />,
   freeze: ({ enabled, record }) => <FreezeBody enabled={enabled} freeze={record.freeze} />,
   grains: ({ enabled, record }) => <GrainsBody enabled={enabled} grains={record.grains} />,
+  answer: ({ enabled, record }) => <AnswerBody enabled={enabled} answer={record.answer} />,
 }
 
 /** How wide the panel is: fifteen cells of the grid, three to a mode cell. */

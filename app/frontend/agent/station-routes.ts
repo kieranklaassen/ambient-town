@@ -291,6 +291,9 @@ const INPUT = {
   open_grains: refuse('keep'),
   play_grains: refuse('keep'),
   keep_grains: refuse('keep'),
+  // The call sounds on this station's own engine, and the answer is what its Keep holds: a remote has neither.
+  answer_piece: refuse('keep'),
+  keep_answer: refuse('keep'),
   save_take: refuse('recording'),
   delete_take: refuse('recording'),
   measure_latency: refuse('live-input'),

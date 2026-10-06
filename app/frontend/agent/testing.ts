@@ -488,6 +488,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     ended: null,
   }
   let savedMark = 0
+  // Answer has run since the last Keep of it.
+  let answered = false
   const accounts = createTestAccount(options.account ?? 'sam@example.com')
   // The account's name as the page knows it: the one it was signed in with, until the server keeps another.
   let named = accounts.people.me.name
@@ -660,6 +662,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     keep: { state: 'idle', source: 'played', heldSec: 0, sections: [] },
     record: { mode: 'sing', running: [] },
     freeze: { held: false, latch: false, heldSec: 0, note: null },
+    answer: { on: false, phase: null, round: 0, from: 'key', beats: 4, lengthSec: 2, lead: false, note: null },
     grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
@@ -1791,6 +1794,36 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.grains = { ...page.grains, sounding: false }
       page.instrumentId = 'grain-synth'
       return true
+    },
+    // Answer with nothing sounding behind it: switched on it is in the call of its first round, and one answer counts as played.
+    setAnswer: async (change) => {
+      log.push(`answer ${JSON.stringify(change)}`)
+      const { on, ...rest } = change
+      const set = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
+      let next = { ...page.answer, ...set }
+      next = { ...next, lengthSec: next.beats * 0.5 }
+      if (on === true && next.from === 'stroke' && page.selectedId === null) {
+        next = { ...next, note: 'No stroke is selected to call from: select one on the field, or call from the key.' }
+      } else if (on === true) next = { ...next, on: true, phase: 'call', round: 1, note: null }
+      else if (on === false) next = { ...next, on: false, phase: null }
+      page.answer = next
+      answered = answered || next.on
+      page.record = { ...page.record, running: next.on ? ['answer'] : [], ...(on ? { mode: 'answer' as const } : {}) }
+    },
+    keepAnswer: async () => {
+      log.push('keep answer')
+      page.answer = { ...page.answer, on: false, phase: null }
+      page.record = { ...page.record, running: [] }
+      if (!answered) {
+        const reason = 'Nothing was played in answer: switch Answer on, play after the call, then Keep.'
+        page.answer = { ...page.answer, note: reason }
+        return { kept: false, reason }
+      }
+      answered = false
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      const name = `Answer ${takeNumber(soundId)}`
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: page.answer.lengthSec })
+      return { kept: true, takes: [{ soundId, name, durationSec: page.answer.lengthSec, strokes: [], notes: 0 }] }
     },
     // Sing with no microphone behind it: the switch opens the input, as the page's does, and hears nothing.
     setSing: async (change) => {

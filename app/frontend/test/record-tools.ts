@@ -5,6 +5,7 @@ import { vi } from 'vitest'
 
 import type { RecordModeId } from '@/pages/live/record-modes'
 import type { RecordTools } from '@/pages/live/record-panel'
+import type { AnswerTools } from '@/pages/live/record-answer'
 import type { FreezeTools } from '@/pages/live/record-freeze'
 import type { GrainsTools } from '@/pages/live/record-grains'
 import type { SingTools } from '@/pages/live/record-sing'
@@ -74,6 +75,30 @@ export function grainsTools(change: Partial<GrainsTools> = {}): GrainsTools {
   }
 }
 
+export function answerTools(change: Partial<AnswerTools> = {}): AnswerTools {
+  return {
+    on: false,
+    phase: null,
+    round: 0,
+    from: 'key',
+    beats: 4,
+    lead: false,
+    note: null,
+    keeping: false,
+    keyName: 'D minor',
+    chordName: null,
+    strokeName: null,
+    view: { read: () => null },
+    onChange: vi.fn(),
+    onFromChange: vi.fn(),
+    onBeatsChange: vi.fn(),
+    onLeadChange: vi.fn(),
+    onKeep: vi.fn(),
+    onNoteDismiss: vi.fn(),
+    ...change,
+  }
+}
+
 /** The panel showing `mode`, every way at rest unless `change` says otherwise. */
 export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordTools> = {}): RecordTools {
   return {
@@ -83,6 +108,7 @@ export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordT
     sing: singTools(),
     freeze: freezeTools(),
     grains: grainsTools(),
+    answer: answerTools(),
     ...change,
   }
 }

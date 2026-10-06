@@ -34,6 +34,12 @@ export const RECORD_MODES = [
     title: 'Grains: open a sound as a wave and play grains from a spot of it',
     info: 'Open any sound as a wave and press a spot of it: small grains of the sound play from there, for as long as you press. The keys set their pitch. Keep makes what was heard a take, or the sound becomes the instrument.',
   },
+  {
+    id: 'answer',
+    label: 'Answer',
+    title: 'Answer the piece: a short call sounds, then as long again is left for you',
+    info: 'A short call sounds, made from the key and the chord that sounds or lifted from a stroke, and then the same length is left empty for your answer, round after round. Keep keeps what you played, without the call.',
+  },
 ] as const satisfies readonly RecordMode[]
 
 export type RecordModeId = (typeof RECORD_MODES)[number]['id']
