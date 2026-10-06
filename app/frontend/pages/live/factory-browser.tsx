@@ -271,6 +271,21 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
             </option>
           ))}
         </select>
+        {/* On one pack the list is a hundred of thousands, and the field alone does not say so: the way back to all of them is a cell, with their count. */}
+        {value !== ALL_PACKS && (
+          <button
+            type="button"
+            onClick={() => onChange(ALL_PACKS)}
+            className="al-cell shrink-0 border-l border-r-0 px-1.5"
+            data-testid={`${noun}-pack-all`}
+            {...infoProps(
+              'All packs',
+              `The list holds ${chosen ? `one pack's ${plural}` : `the factory ${plural} alone`}. A press shows every ${noun} again${waiting ? '' : `, ${bankCount + packCount} in all`}.`,
+            )}
+          >
+            All{waiting ? '' : ` ${bankCount + packCount}`}
+          </button>
+        )}
       </div>
       {chosen && (
         <p

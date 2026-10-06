@@ -1309,6 +1309,24 @@ describe('the packs in the Presets list', () => {
     expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(FACTORY_ONLY)
   })
 
+  it('offers every preset again in one press while the list is on one pack or on the factory ones', () => {
+    window.localStorage.removeItem(PACK_CHOICE_STORAGE_KEY)
+    render(browser)
+    const every = PRESETS.length + packPresets().length
+    expect(screen.queryByTestId('preset-pack-all')).toBeNull()
+
+    choose(PACKS[0].id)
+    expect(screen.getByTestId('preset-pack-all').textContent).toBe(`All ${every}`)
+    fireEvent.click(screen.getByTestId('preset-pack-all'))
+    expect(chosen().value).toBe(ALL_PACKS)
+    expect(searchBox().placeholder).toBe(`Search ${every} sounds`)
+    expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(ALL_PACKS)
+    expect(screen.queryByTestId('preset-pack-all')).toBeNull()
+
+    choose(FACTORY_ONLY)
+    expect(resolveInfo(screen.getByTestId('preset-pack-all'))?.text).toContain(`${every} in all`)
+  })
+
   it('goes back to every pack when the stored choice is a pack the library no longer has', () => {
     window.localStorage.setItem(PACK_CHOICE_STORAGE_KEY, 'a-pack-that-was')
     render(browser)
