@@ -96,3 +96,59 @@ describe('load_instrument, rename_instrument and delete_instrument', () => {
     expect(deleted.instruments.map((one: Row) => one.name)).toEqual(['Felt'])
   })
 })
+
+describe('sample_instrument', () => {
+  it('reports an empty panel, and does not open the microphone for an agent', async () => {
+    const host = createTestHost()
+    host.attach(engine)
+    expect(await call(host, 'sample_instrument')).toEqual({
+      recording: false,
+      playedAgain: 'replace',
+      name: '',
+      sampledKeys: [],
+      lastNote: null,
+      askedFor: null,
+      memoryUsed: '0.0 MB',
+      memoryBudget: '61.0 MB',
+      unpitchedLetGo: 0,
+    })
+    expect(await refusal(host, 'sample_instrument', { on: true })).toMatch(/does not open the microphone for you/)
+    expect(host.log.some((line) => line.startsWith('sample instrument'))).toBe(false)
+  })
+
+  it('needs audio to listen', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'sample_instrument', { on: true })).toBe(AUDIO_OFF)
+  })
+
+  it('listens over an input that is on, names the next useful key, lets a key go, and makes the instrument on stop', async () => {
+    const host = createTestHost()
+    host.attach(engine)
+    // The person has the live input on.
+    host.page.input = { ...host.page.input, enabled: true }
+    const listening = await call(host, 'sample_instrument', { on: true, playedAgain: 'round-robin', name: 'Felt' })
+    expect(listening).toMatchObject({ recording: true, playedAgain: 'round-robin', name: 'Felt' })
+    expect(listening.sampledKeys).toEqual([
+      { key: 36, name: 'C2', takes: 1, velocityLayers: 1, reaches: ['C-1', 'F♯2'] },
+      { key: 48, name: 'C3', takes: 1, velocityLayers: 1, reaches: ['G2', 'F♯3'] },
+      { key: 60, name: 'C4', takes: 1, velocityLayers: 1, reaches: ['G3', 'G9'] },
+    ])
+    expect(host.state().record).toEqual({ mode: 'instrument', running: ['instrument'] })
+    expect((await call(host, 'sample_instrument', { nextKey: true })).askedFor).toEqual({ key: 72, name: 'C5' })
+    expect(await refusal(host, 'sample_instrument', { dropKey: 50 })).toBe('D3 (50) is not sampled: the sampled keys are C2 (36), C3 (48), C4 (60).')
+    expect((await call(host, 'sample_instrument', { dropKey: 48 })).sampledKeys.map((one: Row) => one.name)).toEqual(['C2', 'C4'])
+    const made = await call(host, 'sample_instrument', { on: false })
+    expect(made.recording).toBe(false)
+    expect(made.made).toMatchObject({ name: 'Felt', from: 'played', zones: 2, sampledKeys: ['C2', 'C4'] })
+    expect(made.playing).toMatchObject({ name: 'Felt', here: true })
+    expect(made.instruments.map((one: Row) => one.name)).toEqual(['Felt'])
+    expect(host.state().record.running).toEqual([])
+  })
+
+  it('fails on stop when nothing was caught, and on dropping a note when there is none', async () => {
+    const host = createTestHost()
+    host.attach(engine)
+    expect(await refusal(host, 'sample_instrument', { on: false })).toMatch(/No note was heard/)
+    expect(await refusal(host, 'sample_instrument', { dropLast: true })).toBe('No note has been caught, so there is none to let go.')
+  })
+})

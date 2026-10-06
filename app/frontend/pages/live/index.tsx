@@ -310,6 +310,7 @@ import CleanWindow from './clean-window'
 import { useClean } from './use-clean'
 import { useGrains } from './use-grains'
 import { useOpenWindow } from './use-open-window'
+import { useSampleInstrument } from './use-sample-instrument'
 import { useAnswer } from './use-answer'
 import { usePrompt } from './use-prompt'
 import { useReel } from './use-reel'
@@ -2170,6 +2171,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       void grains.open(soundId, name)
     },
   })
+  // Instrument: notes played into the live input are caught and laid over the keys, and Stop makes an instrument of them.
+  const sampling = useSampleInstrument({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    ensureInput: async () => {
+      if (input.captureRef.current.enabled) return true
+      return input.ensure()
+    },
+    inputRefusal: (needs, again) => modeInputRefusal(needs, again, input.refusal()),
+    keep,
+    made,
+    loadMadeInstrument: (id) => loadMadeInstrument(id),
+  })
   // The ways that are at work now, shown or not.
   const recordRunning = useMemo(() => {
     const running: RecordModeId[] = []
@@ -2178,8 +2193,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (grains.sounding) running.push('grains')
     if (answer.on) running.push('answer')
     if (reel.recording || reel.playing || reel.shadow) running.push('tape')
+    if (sampling.recording) running.push('instrument')
     return running
-  }, [sing.on, freeze.held, grains.sounding, answer.on, reel.recording, reel.playing, reel.shadow])
+  }, [sing.on, freeze.held, grains.sounding, answer.on, reel.recording, reel.playing, reel.shadow, sampling.recording])
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
   // A ghost on the field was pressed: that section is the one to keep.
@@ -4477,6 +4493,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       hearing: clean.hearing,
       note: clean.note,
     },
+    sampling: {
+      recording: sampling.recording,
+      again: sampling.again,
+      name: sampling.name,
+      keys: sampling.keys,
+      last: sampling.last,
+      asked: sampling.asked,
+      usedBytes: sampling.usedBytes,
+      budgetBytes: sampling.budgetBytes,
+      skipped: sampling.skipped,
+      note: sampling.note,
+    },
     openWindow: {
       listening: openWindow.listening,
       sinceMs: openWindow.sinceMs,
@@ -4803,6 +4831,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       }
     },
     keepTape: reel.keepTape,
+    sampleInstrument: async (change) => {
+      let done = true
+      let madeNow: Awaited<ReturnType<typeof sampling.stop>> | null = null
+      let asked: number | null = null
+      if (change.again !== undefined) sampling.setAgain(change.again)
+      if (change.name !== undefined) sampling.setName(change.name)
+      if (change.on === true) {
+        showChain('input')
+        showRecordMode('instrument')
+        // An agent listens only to an input the person has already opened: it does not open the microphone.
+        done = (await sampling.record(false)) && done
+      }
+      if (change.dropLast) done = sampling.drop() && done
+      if (change.dropKey !== undefined) done = sampling.drop(change.dropKey) && done
+      if (change.next) asked = sampling.ringNext()
+      if (change.on === false) {
+        madeNow = await sampling.stop()
+        done = madeNow.made && done
+      }
+      return { done, made: madeNow, asked }
+    },
     setOpenWindow: async (change) => {
       let done = true
       if (change.standOut !== undefined) openWindow.setStandOut(change.standOut)
@@ -6257,6 +6306,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onLeadChange: (lead) => answer.set({ lead }),
               onKeep: () => void answer.keepAnswer(),
               onNoteDismiss: answer.clearNote,
+            },
+            instrument: {
+              recording: sampling.recording,
+              busy: sampling.busy,
+              again: sampling.again,
+              name: sampling.name,
+              keys: sampling.keys,
+              last: sampling.last,
+              asked: sampling.asked,
+              usedBytes: sampling.usedBytes,
+              budgetBytes: sampling.budgetBytes,
+              skipped: sampling.skipped,
+              note: sampling.note,
+              onRecord: () => void sampling.record(),
+              onStop: () => void sampling.stop(),
+              onAgainChange: sampling.setAgain,
+              onNameChange: sampling.setName,
+              onNext: () => void sampling.ringNext(),
+              onDropLast: () => void sampling.drop(),
+              onNoteDismiss: sampling.clearNote,
             },
             tape: {
               recording: reel.recording,

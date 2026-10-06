@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-334 things a person can do: 322 an agent can do too, through 186 tools, and 12 only a person can.
+341 things a person can do: 329 an agent can do too, through 187 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -812,6 +812,13 @@ message.
 | Keep a moment as a take | Header, the window cell: Keep on a moment | `keep_moment` | id. A take under Takes, in hand as the brush; no stroke is laid. |
 | Hand all the moments to Grains | Header, the window cell: All to Grains | `keep_moment` | toGrains true: one take of them all, which Grains opens. |
 | Let a moment go, or all of them | Header, the window cell: × on a moment, and Clear | `open_window` | drop with an id, or clear true. Nothing brings them back. |
+| Sample an instrument: play its notes into the live input and have each caught and laid over the keys | Device strip, Mic chain, Record: Instrument, Record | `sample_instrument` | on true. The person's press opens the live input if it is off; the agent's works only over an input that is already on, and never opens the microphone. |
+| Stop, and make an instrument of the notes caught | Device strip, Mic chain, Record: Instrument, Stop | `sample_instrument` | on false. It is put in the library and under the keys; its sounds are one take. |
+| Choose what a key played again does: replace, or take turns | Device strip, Mic chain, Record: Instrument, Replace and Take turns | `sample_instrument` | playedAgain "replace" or "round-robin". Soft and loud takes of a key are velocity layers either way. Kept in the browser. |
+| Ask for the key that would be the most use to play next, and hear it rung | Device strip, Mic chain, Record: Instrument, Next key | `sample_instrument` | nextKey true. Octaves first, then fifths, then the widest gap. Nothing is asked for otherwise. |
+| Let the last note caught go | Device strip, Mic chain, Record: Instrument, × beside the last note | `sample_instrument` | dropLast true; dropKey lets every take of one key go. |
+| Name the instrument that is being sampled | Device strip, Mic chain, Record: Instrument, Name | `sample_instrument` | name. Left empty it is called Instrument, with a number. |
+| See the keys sampled, how far each reaches, and the sample memory used | Device strip, Mic chain, Record: Instrument, the keyboard and the Memory line | `sample_instrument` | Without arguments it reports them, with the last note and the sounds without a pitch that were let go. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1049,6 +1056,7 @@ message.
 
 | Tool | What it does | |
 | --- | --- | --- |
+| `sample_instrument` | Sample an instrument played into the input |  |
 | `set_live_input` | Live input on or off | needs audio |
 | `get_live_input` | Read the live input | reads only |
 | `set_input_source` | Choose the input device and how takes are recorded |  |

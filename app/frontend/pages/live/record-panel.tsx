@@ -7,6 +7,7 @@ import { RECORD_MODES, RECORD_ROW_CELLS, recordMode, type RecordModeId } from '.
 import AnswerBody, { type AnswerTools } from './record-answer'
 import FreezeBody, { type FreezeTools } from './record-freeze'
 import GrainsBody, { type GrainsTools } from './record-grains'
+import InstrumentBody, { type InstrumentTools } from './record-instrument'
 import PlayThisBody, { type PlayThisTools } from './record-play'
 import SingBody, { type SingTools } from './record-sing'
 import TapeBody, { type TapeTools } from './record-tape'
@@ -23,6 +24,7 @@ export interface RecordTools {
   answer: AnswerTools
   play: PlayThisTools
   tape: TapeTools
+  instrument: InstrumentTools
 }
 
 interface RecordPanelProps {
@@ -50,6 +52,7 @@ const RECORD_BODIES: Record<RecordModeId, (props: RecordBodyProps) => ReactNode>
   answer: ({ enabled, record }) => <AnswerBody enabled={enabled} answer={record.answer} />,
   play: ({ enabled, record }) => <PlayThisBody enabled={enabled} play={record.play} />,
   tape: ({ enabled, record }) => <TapeBody enabled={enabled} tape={record.tape} />,
+  instrument: ({ enabled, record }) => <InstrumentBody enabled={enabled} instrument={record.instrument} />,
 }
 
 /** How wide the panel is: its mode cells side by side, each a whole number of the grid's cells. */
@@ -61,7 +64,7 @@ export const RECORD_PANEL_TIGHT_PX = 220
  * Record, the effects, Out) does not fit beside the mix with the panel at
  * its full width, so the panel gives way.
  */
-export const RECORD_TIGHT_QUERY = '(max-width: 1365px)'
+export const RECORD_TIGHT_QUERY = '(max-width: 1439px)'
 
 function watchTight(changed: () => void): () => void {
   if (typeof window === 'undefined' || !window.matchMedia) return () => {}

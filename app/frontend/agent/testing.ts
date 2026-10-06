@@ -30,7 +30,9 @@ import {
   createLiveControlSurface,
 } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
-import { ZONE_INSTRUMENT, instrumentBytes } from '@/audio/made-instruments'
+import { keyReach, nextUsefulKey } from '@/audio/instrument-zones'
+import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, type MadeInstrument } from '@/audio/made-instruments'
+import { SAMPLE_COVERED, SAMPLE_NOTHING, type MadeOutcome } from '@/pages/live/use-sample-instrument'
 import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
@@ -685,6 +687,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     answer: { on: false, phase: null, round: 0, from: 'key', beats: 4, lengthSec: 2, lead: false, note: null },
     grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, scrub: false, scrubSec: 0, note: null },
     openWindow: { listening: false, sinceMs: null, heardSec: 0, standOut: 12, moments: [], hearing: null, note: null },
+    sampling: { recording: false, again: 'replace', name: '', keys: [], last: null, asked: null, usedBytes: 0, budgetBytes: ZONE_BUDGET_BYTES, skipped: 0, note: null },
     clean: { sound: null, parts: [], join: 'close', fade: 30, afterSec: 0, hearing: null, note: null },
     tape: { recording: false, playing: false, reel: null, from: 'keys', fast: false, speed: 1, wobble: 0, shadow: false, after: 4, kind: 'half', keeps: 'reel', passSec: 0, lineSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
@@ -1925,6 +1928,71 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.tape = next
       const running = page.record.running.filter((mode) => mode !== 'tape')
       page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(change.on ? { mode: 'tape' as const } : {}) }
+    },
+    // Instrument with nobody playing: recording, it has caught C2, C3 and C4, a second each; Stop makes an instrument of them.
+    sampleInstrument: async (change) => {
+      log.push(`sample instrument ${JSON.stringify(change)}`)
+      let next = { ...page.sampling, note: null as string | null }
+      let done = true
+      let madeNow: MadeOutcome | null = null
+      let asked: number | null = null
+      const sampled = (keys: readonly number[]) => keyReach(keys).map((one) => ({ key: one.key, name: keyName(one.key), takes: 1, layers: 1, lo: one.lo, hi: one.hi }))
+      const lastOf = (keys: readonly { key: number }[]) => {
+        const key = keys[keys.length - 1]?.key
+        return key === undefined ? null : { id: keys.length, key, name: keyName(key), cents: 0, durationSec: 1, levelDb: -12 }
+      }
+      if (change.again !== undefined) next = { ...next, again: change.again }
+      if (change.name !== undefined) next = { ...next, name: change.name }
+      if (change.on === true && !next.recording) {
+        if (!page.input.enabled) {
+          next = { ...next, note: 'Instrument listens to the live input for notes. It is off.' }
+          done = false
+        } else {
+          const keys = sampled([36, 48, 60])
+          next = { ...next, recording: true, keys, last: lastOf(keys), asked: null, usedBytes: keys.length * 48000 * 4, skipped: 0 }
+          page.record = { mode: 'instrument', running: [...page.record.running.filter((mode) => mode !== 'instrument'), 'instrument'] }
+        }
+      }
+      const without = (keep: (key: number) => boolean) => {
+        const keys = sampled(next.keys.map((one) => one.key).filter(keep))
+        if (keys.length === next.keys.length) done = false
+        next = { ...next, keys, last: lastOf(keys), usedBytes: keys.length * 48000 * 4 }
+      }
+      if (change.dropLast) without((key) => key !== next.last?.key)
+      if (change.dropKey !== undefined) without((key) => key !== change.dropKey)
+      if (change.next) {
+        asked = nextUsefulKey(next.keys.map((one) => one.key))
+        next = { ...next, asked, note: asked === null ? SAMPLE_COVERED : null }
+      }
+      if (change.on === false) {
+        page.record = { ...page.record, running: page.record.running.filter((mode) => mode !== 'instrument') }
+        if (next.keys.length === 0) {
+          next = { ...next, recording: false, note: SAMPLE_NOTHING }
+          madeNow = { made: false, reason: SAMPLE_NOTHING }
+          done = false
+        } else {
+          const take = nextTakeSampleId(takes.map((one) => one.id))
+          const name = made.freeInstrumentName(next.name || 'Instrument')
+          takes.push({ id: take, name, url: takeUrl(take), durationSec: next.keys.length })
+          const instrument: MadeInstrument = {
+            kind: 'instrument',
+            id: `sampled-${take}`,
+            name,
+            from: 'played',
+            take,
+            sounds: next.keys.map((one, index) => ({ name: one.name, start: index * 48000, frames: 48000, channels: 1 as const })),
+            zones: next.keys.map((one) => ({ sample: one.name, rootKey: one.key, loKey: one.lo, hiKey: one.hi })),
+            createdAt: 0,
+          }
+          made.saveInstrument(instrument)
+          page.sampling = next
+          const refused = await host.loadMadeInstrument(instrument.id)
+          madeNow = { made: true, instrument, notLoaded: refused }
+          next = { ...next, recording: false, keys: [], last: null, asked: null, usedBytes: 0, name: '', note: refused }
+        }
+      }
+      page.sampling = next
+      return { done, made: madeNow, asked }
     },
     // The open window with no room behind it: opened, it has heard a minute and two things stood out, at half past two.
     setOpenWindow: async (change) => {

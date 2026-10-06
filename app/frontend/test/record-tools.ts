@@ -3,6 +3,7 @@
 
 import { vi } from 'vitest'
 
+import type { InstrumentTools } from '@/pages/live/record-instrument'
 import type { RecordModeId } from '@/pages/live/record-modes'
 import type { RecordTools } from '@/pages/live/record-panel'
 import type { AnswerTools } from '@/pages/live/record-answer'
@@ -153,6 +154,30 @@ export function tapeTools(change: Partial<TapeTools> = {}): TapeTools {
   }
 }
 
+export function instrumentTools(change: Partial<InstrumentTools> = {}): InstrumentTools {
+  return {
+    recording: false,
+    busy: false,
+    again: 'replace',
+    name: '',
+    keys: [],
+    last: null,
+    asked: null,
+    usedBytes: 0,
+    budgetBytes: 64_000_000,
+    skipped: 0,
+    note: null,
+    onRecord: vi.fn(),
+    onStop: vi.fn(),
+    onAgainChange: vi.fn(),
+    onNameChange: vi.fn(),
+    onNext: vi.fn(),
+    onDropLast: vi.fn(),
+    onNoteDismiss: vi.fn(),
+    ...change,
+  }
+}
+
 /** The panel showing `mode`, every way at rest unless `change` says otherwise. */
 export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordTools> = {}): RecordTools {
   return {
@@ -165,6 +190,7 @@ export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordT
     answer: answerTools(),
     play: playTools(),
     tape: tapeTools(),
+    instrument: instrumentTools(),
     ...change,
   }
 }

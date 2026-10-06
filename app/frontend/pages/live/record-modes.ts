@@ -60,6 +60,13 @@ export const RECORD_MODES = [
     title: 'Tape: record onto a reel and move its speed by hand; Shadow returns what you play',
     info: 'Record the live input, the keys or the piece onto a reel, and move its speed by hand while it plays: pitch follows speed, as on a machine. Shadow, inside it, brings back what you play a few seconds later, made over. Keep makes what was heard a take.',
   },
+  {
+    id: 'instrument',
+    label: 'Instrument',
+    cells: 3,
+    title: 'Instrument: play notes into the live input and they become an instrument of your own',
+    info: 'Play the notes of an instrument one at a time into the live input. Each is caught, named for its key and laid over the keyboard, and Stop makes an instrument of them in your library and puts it under the keys.',
+  },
 ] as const satisfies readonly RecordMode[]
 
 export type RecordModeId = (typeof RECORD_MODES)[number]['id']

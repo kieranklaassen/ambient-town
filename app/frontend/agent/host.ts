@@ -7,6 +7,8 @@
 // screen now. A tool that changes something waits for `settle()` before it
 // reads the state back.
 
+import type { PlayedAgain } from '@/audio/instrument-zones'
+import type { LastNote, MadeOutcome, SampledKey } from '@/pages/live/use-sample-instrument'
 import type {
   ControlSource,
   ControlSurface,
@@ -503,6 +505,25 @@ export interface AgentPageState {
     standOut: number
     moments: readonly { id: number; atMs: number; durationSec: number; byDb: number }[]
     hearing: number | null
+    note: string | null
+  }
+  /**
+   * Instrument in the Record panel: whether the live input is being listened
+   * to for notes, what a key played again does, the name the instrument will
+   * have, the keys sampled so far with how far each reaches, the last note
+   * caught, the key Next key asked for, the sample memory used and to be had,
+   * the sounds without a pitch that were let go, and why it last did nothing.
+   */
+  sampling: {
+    recording: boolean
+    again: PlayedAgain
+    name: string
+    keys: readonly SampledKey[]
+    last: LastNote | null
+    asked: number | null
+    usedBytes: number
+    budgetBytes: number
+    skipped: number
     note: string | null
   }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
@@ -1002,6 +1023,16 @@ export interface AgentHost {
   setShadow(change: { on?: boolean; after?: number; kind?: ShadowKind }): Promise<void>
   /** Keep in the Record panel, Tape: the pass of the reel that was heard, or the line, its shadow or both. */
   keepTape(what?: TapeKeeps): Promise<KeepOutcome>
+  /**
+   * Instrument in the Record panel. `on` true listens for notes over a live
+   * input that is already on (it never opens the microphone for an agent);
+   * false stops and makes an instrument of what was caught. The rest set
+   * what a key played again does and the name, ask for the next useful key
+   * (which rings), and let the last note or every take of a key go.
+   * `done` is false when what was asked could not be done; `made` is what
+   * Stop made; `asked` the key that was asked for.
+   */
+  sampleInstrument(change: { on?: boolean; again?: PlayedAgain; name?: string; next?: boolean; dropLast?: boolean; dropKey?: number }): Promise<{ done: boolean; made: MadeOutcome | null; asked: number | null }>
   /**
    * The open window: opens it over a live input that is already on (it never
    * opens the microphone for an agent) or shuts it, sets how far a sound
