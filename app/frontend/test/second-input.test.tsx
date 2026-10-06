@@ -59,7 +59,7 @@ function fakeEngine() {
     get secondInputStream() {
       return stream
     },
-    enableSecondInput: vi.fn((next: MediaStream, _mode: string, _gain: number) => {
+    enableSecondInput: vi.fn((next: MediaStream, _mode: string, _gain: number, _voiceOver: boolean) => {
       stream = next
     }),
     disableSecondInput: vi.fn(() => {
@@ -67,6 +67,7 @@ function fakeEngine() {
     }),
     setSecondInputMode: vi.fn(),
     setSecondInputGain: vi.fn(),
+    setSecondInputVoiceOver: vi.fn(),
   }
 }
 
@@ -148,9 +149,9 @@ describe('the second input', () => {
     expect(second().capture.busy).toBe(true)
     await asked[0]!.open()
     expect(playing()).toBe('interface')
-    expect(engine.enableSecondInput).toHaveBeenCalledWith(expect.anything(), 'left', 0.5)
+    expect(engine.enableSecondInput).toHaveBeenCalledWith(expect.anything(), 'left', 0.5, false)
     expect(second().capture).toMatchObject({ enabled: true, busy: false, deviceLabel: 'Device interface', deviceId: 'interface', channelCount: 2 })
-    expect(remembered()).toEqual({ on: true, deviceId: null, mode: 'left', gain: 0.5 })
+    expect(remembered()).toEqual({ on: true, deviceId: null, mode: 'left', gain: 0.5, voiceOver: false })
   })
 
   it('is on again on the next visit, on the device that was picked', async () => {
@@ -159,7 +160,7 @@ describe('the second input', () => {
     const { engine, second } = openHook({ enabled: true, deviceId: 'usb-mic' }, kept)
     expect(asked.map((ask) => ask.deviceId)).toEqual(['built-in'])
     await asked[0]!.open()
-    expect(engine.enableSecondInput).toHaveBeenCalledWith(expect.anything(), 'mono', 1.5)
+    expect(engine.enableSecondInput).toHaveBeenCalledWith(expect.anything(), 'mono', 1.5, false)
     expect(second()).toMatchObject({ on: true, deviceId: 'built-in', mode: 'mono', gain: 1.5 })
   })
 
@@ -210,6 +211,28 @@ describe('the second input', () => {
     expect(engine.setSecondInputGain).toHaveBeenCalledWith(2)
     expect(asked).toHaveLength(1)
     expect(remembered()).toMatchObject({ mode: 'right', gain: 2 })
+  })
+
+  it('is a voice over when asked: at once as it plays, and from the start the next time it is opened', async () => {
+    const { asked } = browserWithSlowDevices()
+    const { engine, second, remembered, hook } = openHook()
+    act(() => second().setOn(true))
+    await asked[0]!.open()
+    expect(second().voiceOver).toBe(false)
+    act(() => second().setVoiceOver(true))
+    // The same capture, sent another way: nothing is opened again.
+    expect(engine.setSecondInputVoiceOver).toHaveBeenCalledWith(true)
+    expect(asked).toHaveLength(1)
+    expect(second().voiceOver).toBe(true)
+    expect(remembered()).toMatchObject({ on: true, voiceOver: true })
+    // The input off and on again: it comes back as the voice over it was.
+    hook.rerender({ first: { enabled: false, deviceId: null }, devices: DEVICES })
+    hook.rerender({ first: { enabled: true, deviceId: 'usb-mic' }, devices: DEVICES })
+    await asked[1]!.open()
+    expect(engine.enableSecondInput).toHaveBeenLastCalledWith(expect.anything(), 'stereo', 1, true)
+    act(() => second().setVoiceOver(false))
+    expect(engine.setSecondInputVoiceOver).toHaveBeenLastCalledWith(false)
+    expect(remembered()).toMatchObject({ voiceOver: false })
   })
 
   it('does not follow the first input around: the device that plays stays, with none asked for', async () => {
@@ -323,6 +346,8 @@ function source(over: Partial<SecondInputSource> = {}): SecondInputSource {
     onModeChange: vi.fn(),
     gain: 1,
     onGainChange: vi.fn(),
+    voiceOver: false,
+    onVoiceOverChange: vi.fn(),
     capture: { ...IDLE_SECOND_CAPTURE, enabled: true, deviceLabel: 'Audio interface', deviceId: 'interface', channelCount: 2 },
     readLevel: () => 0,
     ...over,
@@ -395,6 +420,36 @@ describe('the second input’s panel', () => {
     fireEvent.click(power)
     expect(second.onOnChange).toHaveBeenCalledWith(false)
     expect(undescribedControls(container)).toEqual([])
+  })
+})
+
+describe('the second input as a voice over', () => {
+  it('has a cell that sends it past the effects, and says which way it goes', () => {
+    const through = source()
+    const { container, rerender } = render(<SecondInputControls enabled second={through} />)
+    const cell = screen.getByTestId('second-input-voice-over')
+    expect(cell.textContent).toBe('Voice over')
+    expect(cell.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByTestId('second-input-route').textContent).toBe('Through this channel')
+    expect(resolveInfo(cell)?.text).toContain('past the master’s reverb')
+    expect(resolveInfo(cell)?.text).toContain('into the master’s limiter alone')
+    fireEvent.click(cell)
+    expect(through.onVoiceOverChange).toHaveBeenCalledWith(true)
+
+    const past = source({ voiceOver: true })
+    rerender(<SecondInputControls enabled second={past} />)
+    expect(cell.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('second-input-route').textContent).toBe('Dry, into the limiter')
+    // Its Level is then the only thing that sets how loud it is.
+    expect(resolveInfo(screen.getByTestId('second-input-gain'))?.text).toContain('How loud the voice over is over the music')
+    fireEvent.click(cell)
+    expect(past.onVoiceOverChange).toHaveBeenCalledWith(false)
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('cannot be pressed before audio has started', () => {
+    render(<SecondInputControls enabled={false} second={source()} />)
+    expect((screen.getByTestId('second-input-voice-over') as HTMLButtonElement).disabled).toBe(true)
   })
 })
 

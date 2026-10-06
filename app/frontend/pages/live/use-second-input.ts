@@ -63,8 +63,9 @@ interface UseSecondInputOptions {
 /**
  * A second device on the live input. Switched on, it is opened whenever the
  * first input is on and closed with it, so the input's power switch and
- * Record cover both; it never opens a microphone by itself. What is chosen
- * is kept for the next visit.
+ * Record cover both; it never opens a microphone by itself. As a voice over
+ * it is opened and closed the same way, and goes past the channel. What is
+ * chosen is kept for the next visit.
  *
  * One capture is open at a time: a device picked while another is being
  * opened is the one that plays in, and the other is let go of when the
@@ -118,7 +119,12 @@ export function useSecondInput({ engineRef, storage, first, devices, refreshDevi
           return
         }
         try {
-          engine.enableSecondInput(stream, settingsRef.current.mode, settingsRef.current.gain)
+          engine.enableSecondInput(
+            stream,
+            settingsRef.current.mode,
+            settingsRef.current.gain,
+            settingsRef.current.voiceOver,
+          )
         } catch (error) {
           // The engine could not take it: the device is let go of, so that none stays open with nothing listening to it.
           for (const track of stream.getTracks()) track.stop()
@@ -209,6 +215,14 @@ export function useSecondInput({ engineRef, storage, first, devices, refreshDevi
     [change, engineRef],
   )
 
+  const setVoiceOver = useCallback(
+    (voiceOver: boolean) => {
+      change({ voiceOver })
+      engineRef.current?.setSecondInputVoiceOver(voiceOver)
+    },
+    [change, engineRef],
+  )
+
   return {
     /** Switched on: a second device plays in whenever the input is on. */
     on: settings.on,
@@ -216,11 +230,14 @@ export function useSecondInput({ engineRef, storage, first, devices, refreshDevi
     deviceId: settings.deviceId,
     mode: settings.mode,
     gain: settings.gain,
+    /** A voice over: past the channel's effects and the master's, into the master's limiter alone. */
+    voiceOver: settings.voiceOver,
     capture,
     setOn,
     setDevice,
     setMode,
     setGain,
+    setVoiceOver,
     whenIn,
   }
 }

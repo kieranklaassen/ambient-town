@@ -95,6 +95,7 @@ function describeSecondInput(host: AgentHost) {
     deviceId: second.deviceId ?? ANY_SECOND_DEVICE,
     channels: second.mode,
     level: round(second.gain, 3),
+    voiceOver: second.voiceOver,
     ...(second.on
       ? { state: second.enabled ? 'playing' : second.busy ? 'opening' : second.error ? 'refused' : 'waiting' }
       : {}),
@@ -359,15 +360,19 @@ export const ioTools: AgentTool[] = [
     name: 'set_second_input',
     title: 'A second input device beside the first',
     description:
-      `A second device playing in at the same time as the first, on the same Mic channel ("input"): a microphone on its own lead beside an audio interface, say. Give only what should change. on true has it play in whenever the live input is on; this never opens a microphone by itself, so with the input off it waits (state "waiting"), and set_live_input opens both. on false takes it out. deviceId picks it from the devices get_live_input lists ("any" is the first one listed that the first input is not on); it is never a Link channel, and never the device the first input is on, since the same sound twice is only louder. channels are the second device's own, as set_input_source's are the first's. level is its own, 0 to ${SECOND_INPUT_GAIN_MAX} (1 is as it comes in): how it sits against the first device before the two meet. From there both go through the channel's effects, level, pan and monitor switch, and Record, Keep and Sing hear both. What it costs: two devices keep time by two clocks, so the one that is not also the output can drop a moment of sound now and then, and the two arrive a few milliseconds apart; takes are placed by the first device's latency. Chrome and the desktop app can do it; Safari plays one device at a time, and says so in error. It is the person's machine's, kept in the browser: not saved with the piece, and undo does not touch it. get_live_input reports it as second.`,
+      `A second device playing in at the same time as the first, on the same Mic channel ("input"): a microphone on its own lead beside an audio interface, say. Give only what should change. on true has it play in whenever the live input is on; this never opens a microphone by itself, so with the input off it waits (state "waiting"), and set_live_input opens both. on false takes it out. deviceId picks it from the devices get_live_input lists ("any" is the first one listed that the first input is not on); it is never a Link channel, and never the device the first input is on, since the same sound twice is only louder. channels are the second device's own, as set_input_source's are the first's. level is its own, 0 to ${SECOND_INPUT_GAIN_MAX} (1 is as it comes in): how it sits against the first device before the two meet. From there both go through the channel's effects, level, pan and monitor switch, and Record, Keep and Sing hear both. voiceOver true sends it another way, for a microphone to speak over the music: past the Mic channel's effects, level, pan and monitor switch and past the master's reverb, vibe, Tone and effects, into the master's limiter alone (straight to the output when the limiter was taken off). It is then heard whether monitor is on or not, only its level sets how loud, and it is in no take of the input: Record, Keep and Sing hear the first device alone, while what records the whole output after the limiter (Tape from the piece, the master over Link) has it. What it costs: two devices keep time by two clocks, so the one that is not also the output can drop a moment of sound now and then, and the two arrive a few milliseconds apart; takes are placed by the first device's latency. Chrome and the desktop app can do it; Safari plays one device at a time, and says so in error. It is the person's machine's, kept in the browser: not saved with the piece, and undo does not touch it. get_live_input reports it as second.`,
     area: 'input',
     input: object({
       on: boolean('A second device plays in whenever the live input is on.'),
       deviceId: string('A deviceId from get_live_input, or "any".'),
       channels: choice('Which of the second device\'s channels are used.', INPUT_MODES),
       level: number('The second device\'s own level; 1 is as it comes in.', { minimum: 0, maximum: SECOND_INPUT_GAIN_MAX }),
+      voiceOver: boolean('A voice over: dry, past the channel\'s effects and the master\'s reverb, into the limiter alone.'),
     }),
-    run: async (args: { on?: boolean; deviceId?: string; channels?: InputMode; level?: number }, host) => {
+    run: async (
+      args: { on?: boolean; deviceId?: string; channels?: InputMode; level?: number; voiceOver?: boolean },
+      host,
+    ) => {
       const { input } = host.state()
       if (args.deviceId !== undefined && args.deviceId !== ANY_SECOND_DEVICE) {
         if (parseLinkInputId(args.deviceId)) fail('A Link channel cannot be the second input: it comes in as the first (set_input_source), and a device can be second beside it.')
@@ -382,6 +387,7 @@ export const ioTools: AgentTool[] = [
         ...(args.deviceId !== undefined ? { deviceId: args.deviceId === ANY_SECOND_DEVICE ? null : args.deviceId } : {}),
         ...(args.channels !== undefined ? { mode: args.channels } : {}),
         ...(args.level !== undefined ? { gain: args.level } : {}),
+        ...(args.voiceOver !== undefined ? { voiceOver: args.voiceOver } : {}),
       })
       await host.settle()
       return describeInput(host)

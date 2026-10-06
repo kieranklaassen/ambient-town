@@ -2226,6 +2226,76 @@ describe('LiveEngine live input', () => {
     expect(ctx.streamSources[4].reaches(node)).toBe(true)
   })
 
+  it('plays the second device as a voice over: past the channel and the master’s effects, into its limiter', async () => {
+    const { ctx, live } = await build()
+    withChannelNodes(ctx)
+    live.enableLiveInput(mockStream().stream)
+    const strip = live.input.gainNode as unknown as MockAudioNode
+    const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS]
+    expect(limiter.id).toBe(MASTER_LIMITER)
+    const limiterIn = limiter.input as unknown as MockAudioNode
+
+    live.enableSecondInput(mockStream().stream, 'stereo', 0.25, true)
+    const trim = ctx.gains.find((gain) => gain.gain.value === 0.25)!
+    // Two ways on from its own level: one to where the first device is, one to the limiter.
+    const toLimiter = ctx.gains.find((gain) => trim.isConnectedTo(gain) && gain.isConnectedTo(limiterIn))!
+    const toChannel = ctx.gains.find((gain) => trim.isConnectedTo(gain) && gain !== toLimiter)!
+    expect(toChannel.reaches(strip)).toBe(true)
+    // As a voice over the way to the channel is shut and the way to the limiter open.
+    expect(toChannel.gain.value).toBe(0)
+    expect(toLimiter.gain.value).toBe(1)
+    // That way meets nothing of the channel's and nothing on the master ahead of the limiter.
+    expect(toLimiter.reaches(strip)).toBe(false)
+    for (const pinned of [live.plate, live.vibeStage, live.toneStage]) {
+      expect(toLimiter.reaches(pinned.input as unknown as MockAudioNode)).toBe(false)
+    }
+    expect(toLimiter.reaches(ctx.destination)).toBe(true)
+    // The first device goes where it went.
+    expect(ctx.streamSources[0].reaches(toLimiter)).toBe(false)
+
+    // Back to the channel, and to a voice over again: the two ways cross over, and nothing is wired afresh.
+    ctx.currentTime = 3
+    live.setSecondInputVoiceOver(false)
+    expect(toChannel.gain.lastEvent('setTargetAtTime')?.args).toEqual([1, 3, 0.005])
+    expect(toLimiter.gain.lastEvent('setTargetAtTime')?.args).toEqual([0, 3, 0.005])
+    live.setSecondInputVoiceOver(true)
+    expect(toChannel.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0)
+    expect(toLimiter.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(1)
+
+    // The limiter taken off the master: straight to the master's way out. Put back: into it again.
+    const out = live.engine.master.destinationNode as unknown as MockAudioNode
+    live.engine.master.removeInsert(limiter)
+    expect(toLimiter.isConnectedTo(limiterIn)).toBe(false)
+    expect(toLimiter.isConnectedTo(out)).toBe(true)
+    live.engine.master.addInsert(limiter)
+    expect(toLimiter.isConnectedTo(limiterIn)).toBe(true)
+    expect(toLimiter.isConnectedTo(out)).toBe(false)
+
+    live.disableSecondInput()
+    expect(toLimiter.isConnectedTo(limiterIn)).toBe(false)
+    expect(trim.reaches(ctx.destination)).toBe(false)
+    // With no second device a change of the master's chain has nothing to place.
+    live.engine.master.removeInsert(limiter)
+    live.engine.master.addInsert(limiter)
+  })
+
+  it('sends a second device through the channel unless it is a voice over', async () => {
+    const { ctx, live } = await build()
+    withChannelNodes(ctx)
+    live.enableLiveInput(mockStream().stream)
+    const limiterIn = live.engine.master.inserts[MASTER_PINNED_INSERTS].input as unknown as MockAudioNode
+    live.enableSecondInput(mockStream().stream, 'stereo', 0.25)
+    const trim = ctx.gains.find((gain) => gain.gain.value === 0.25)!
+    const toLimiter = ctx.gains.find((gain) => trim.isConnectedTo(gain) && gain.isConnectedTo(limiterIn))!
+    const toChannel = ctx.gains.find((gain) => trim.isConnectedTo(gain) && gain !== toLimiter)!
+    expect(toChannel.gain.value).toBe(1)
+    expect(toLimiter.gain.value).toBe(0)
+    // Nothing to switch while no second device plays.
+    live.disableSecondInput()
+    live.setSecondInputVoiceOver(true)
+    expect(toLimiter.gain.lastEvent('setTargetAtTime')).toBeUndefined()
+  })
+
   it('releases the second device with the engine, and times a round trip on the first alone', async () => {
     const { live } = await build()
     const second = mockStream()
