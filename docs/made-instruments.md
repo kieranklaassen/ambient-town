@@ -86,8 +86,12 @@ thins it until it fits (`docs/instrument-files.md`).
   the Zone Sampler, so it puts its plain sine under the keys, as it does for
   any instrument it does not know, and it passes over the recipe in `made`.
   The notes, strokes and everything else are whole. If that build saves the
-  piece again, the save names the sine and no longer the made instrument;
-  the instrument stays in the library of the machine that made it.
+  piece again, the save keeps `instrument` in the score's meta, while the
+  recipe in `made` and the Zone Sampler go: the keys' device is the sine.
+  This build then reads the piece as playing no made instrument, since the
+  name counts only while the Zone Sampler is under the keys, and
+  `list_instruments` answers `playing: null`. The instrument stays in the
+  library of the machine that made it.
 
 ## Other formats
 
