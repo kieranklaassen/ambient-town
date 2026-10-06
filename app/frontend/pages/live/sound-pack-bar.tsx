@@ -103,6 +103,21 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
             </option>
           ))}
         </select>
+        {/* As the Presets' Pack bar: on one pack, or on the bank alone, the way back to every sound is a cell with their count. */}
+        {value !== ALL_SOUND_PACKS && (
+          <button
+            type="button"
+            onClick={() => onChange(ALL_SOUND_PACKS)}
+            className="al-cell shrink-0 border-l border-r-0 px-1.5"
+            data-testid="sound-pack-all"
+            {...infoProps(
+              'All packs',
+              `The list holds ${chosen ? "one pack's sounds" : 'the factory bank alone'}. A press shows every factory sound again${waiting ? '' : `, ${bankCount + packCount} in all`}.`,
+            )}
+          >
+            All{waiting ? '' : ` ${bankCount + packCount}`}
+          </button>
+        )}
       </div>
       {chosen && (
         <p

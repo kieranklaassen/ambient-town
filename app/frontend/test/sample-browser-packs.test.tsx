@@ -113,6 +113,15 @@ describe('the Pack bar of the Factory tab', () => {
     expect(names().sort()).toEqual(BANK.map((item) => item.name).sort())
     expect(screen.queryByTestId('sound-pack-note')).toBeNull()
 
+    // On one pack or the bank alone, a cell with the whole count goes back to every sound.
+    expect(screen.getByTestId('sound-pack-all').textContent).toBe(`All ${EVERY.length}`)
+    expect(undescribedControls(container)).toEqual([])
+    fireEvent.click(screen.getByTestId('sound-pack-all'))
+    expect(bar().value).toBe(ALL_SOUND_PACKS)
+    expect(screen.queryByTestId('sound-pack-all')).toBeNull()
+    expect(screen.getByTestId('sample-filter').getAttribute('placeholder')).toBe(`Search ${EVERY.length} samples`)
+
+    choose(ATTIC.id)
     choose(ALL_SOUND_PACKS)
     expect(screen.getByTestId('sample-filter').getAttribute('placeholder')).toBe(`Search ${EVERY.length} samples`)
   })
