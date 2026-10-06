@@ -675,6 +675,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         deviceId: null,
         mode: 'stereo',
         gain: 1,
+        voiceOver: false,
         enabled: false,
         busy: false,
         error: null,

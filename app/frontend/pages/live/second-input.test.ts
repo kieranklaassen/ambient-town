@@ -34,21 +34,24 @@ const LISTED = [DEFAULT, USB, INTERFACE, BUILT_IN, LINK]
 describe('the second input, kept between visits', () => {
   it('is off, on any other device, as it comes in, until something is chosen', () => {
     expect(readSecondInput(null)).toEqual(DEFAULT_SECOND_INPUT)
-    expect(readSecondInput(storage())).toEqual({ on: false, deviceId: null, mode: 'stereo', gain: 1 })
+    expect(readSecondInput(storage())).toEqual({ on: false, deviceId: null, mode: 'stereo', gain: 1, voiceOver: false })
   })
 
   it('reads back what was stored', () => {
     const kept = storage()
-    storeSecondInput(kept, { on: true, deviceId: 'interface', mode: 'left', gain: 0.5 })
-    expect(readSecondInput(kept)).toEqual({ on: true, deviceId: 'interface', mode: 'left', gain: 0.5 })
+    storeSecondInput(kept, { on: true, deviceId: 'interface', mode: 'left', gain: 0.5, voiceOver: true })
+    expect(readSecondInput(kept)).toEqual({ on: true, deviceId: 'interface', mode: 'left', gain: 0.5, voiceOver: true })
+    // One kept before there was a voice over is not one.
+    kept.setItem(SECOND_INPUT_SETTINGS_KEY, JSON.stringify({ on: true, deviceId: 'interface', mode: 'left', gain: 0.5 }))
+    expect(readSecondInput(kept).voiceOver).toBe(false)
   })
 
   it('takes nothing from a store that holds something else', () => {
     expect(readSecondInput(storage({ [SECOND_INPUT_SETTINGS_KEY]: 'not json' }))).toEqual(DEFAULT_SECOND_INPUT)
     expect(readSecondInput(storage({ [SECOND_INPUT_SETTINGS_KEY]: 'null' }))).toEqual(DEFAULT_SECOND_INPUT)
     expect(
-      readSecondInput(storage({ [SECOND_INPUT_SETTINGS_KEY]: JSON.stringify({ on: 'yes', deviceId: 7, mode: 'both', gain: 40 }) })),
-    ).toEqual({ on: false, deviceId: null, mode: 'stereo', gain: SECOND_INPUT_GAIN_MAX })
+      readSecondInput(storage({ [SECOND_INPUT_SETTINGS_KEY]: JSON.stringify({ on: 'yes', deviceId: 7, mode: 'both', gain: 40, voiceOver: 'yes' }) })),
+    ).toEqual({ on: false, deviceId: null, mode: 'stereo', gain: SECOND_INPUT_GAIN_MAX, voiceOver: false })
   })
 })
 

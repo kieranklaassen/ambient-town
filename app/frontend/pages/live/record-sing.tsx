@@ -15,6 +15,8 @@ export interface SingTools {
   on: boolean
   /** The live input is being opened for it. */
   busy: boolean
+  /** A second input device is playing in: Sing listens to that one alone. */
+  second?: boolean
   mode: SingMode
   snap: boolean
   /** Voice: Keep keeps the voice itself too. */
@@ -185,6 +187,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
   const {
     on,
     busy,
+    second = false,
     mode,
     snap,
     voice,
@@ -245,9 +248,14 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
               'Sing',
               !enabled
                 ? 'Waits for the audio engine: until it runs there is no input to listen to.'
-                : on
-                  ? 'On: the live input is listened to, and what is sung into it is drawn below. A press stops the listening and lets go of a note that sounds; the input stays on.'
-                  : 'Listens to the live input for what you sing into it. It opens the input if it is off, as Record does, and the first time the browser asks for the microphone. With speakers the instrument is heard by the microphone too: headphones keep it out. On a phone or a tablet the microphone is asked for with echo cancelling, which takes most of the speaker out of it.',
+                : infoText(
+                    on
+                      ? 'On: the live input is listened to, and what is sung into it is drawn below. A press stops the listening and lets go of a note that sounds; the input stays on.'
+                      : 'Listens to the live input for what you sing into it. It opens the input if it is off, as Record does, and the first time the browser asks for the microphone. With speakers the instrument is heard by the microphone too: headphones keep it out. On a phone or a tablet the microphone is asked for with echo cancelling, which takes most of the speaker out of it.',
+                    second
+                      ? 'A second input device is playing in, so Sing listens to that one alone, as it comes in: the voice’s microphone, and not the instrument on the first.'
+                      : 'With a second input device on (2nd, on the Live input panel), Sing listens to that one alone.',
+                  ),
             )}
           >
             Sing
@@ -264,7 +272,17 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                 : 'Sing is off: nothing is listened to.',
             )}
           >
-            {busy ? 'Opening the input' : on ? (hits ? 'Boom, ka, tss' : 'Hum, sing or whistle') : 'Off'}
+            {busy
+              ? 'Opening the input'
+              : on
+                ? second
+                  ? hits
+                    ? 'Boom, ka, tss · 2nd input'
+                    : 'Sing into the 2nd input'
+                  : hits
+                    ? 'Boom, ka, tss'
+                    : 'Hum, sing or whistle'
+                : 'Off'}
           </span>
           {finger && keepCell}
         </div>

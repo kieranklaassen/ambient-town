@@ -4,8 +4,11 @@
 // Two devices play in at once on the one input channel: a microphone on its
 // own lead beside an audio interface, say. Each is a capture of its own, with
 // channels and a level of its own, and both go through the channel's effects,
-// level and monitor switch. Like the first device, the second belongs to the
-// machine: it is kept in this browser and is no part of a piece.
+// level and monitor switch. Or the second is a voice over: it goes past the
+// channel and past the master's reverb, vibe and effects, into the master's
+// limiter alone, to be spoken dry over the music. Like the first device, the
+// second belongs to the machine: it is kept in this browser and is no part of
+// a piece.
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
@@ -22,6 +25,8 @@ export interface SecondInputSettings {
   mode: InputMode
   /** Its own level, 0 to `SECOND_INPUT_GAIN_MAX`: how it sits against the first device. */
   gain: number
+  /** A voice over: past the channel's effects and the master's, into the master's limiter alone. */
+  voiceOver: boolean
 }
 
 export const DEFAULT_SECOND_INPUT: SecondInputSettings = {
@@ -29,6 +34,7 @@ export const DEFAULT_SECOND_INPUT: SecondInputSettings = {
   deviceId: null,
   mode: 'stereo',
   gain: 1,
+  voiceOver: false,
 }
 
 export { SECOND_INPUT_GAIN_MAX }
@@ -44,6 +50,7 @@ export function readSecondInput(storage: StorageLike | null): SecondInputSetting
       deviceId: typeof stored.deviceId === 'string' && stored.deviceId ? stored.deviceId : null,
       mode: isInputMode(stored.mode) ? stored.mode : DEFAULT_SECOND_INPUT.mode,
       gain: typeof stored.gain === 'number' ? secondInputGain(stored.gain) : DEFAULT_SECOND_INPUT.gain,
+      voiceOver: stored.voiceOver === true,
     }
   } catch {
     return DEFAULT_SECOND_INPUT

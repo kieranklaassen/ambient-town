@@ -351,6 +351,8 @@ export interface AgentPageState {
       mode: InputMode
       /** Its own level, 0 to `SECOND_INPUT_GAIN_MAX`. */
       gain: number
+      /** A voice over: past the Mic channel's effects and the master's, into the master's limiter alone. */
+      voiceOver: boolean
       /** Its sound is coming in. */
       enabled: boolean
       busy: boolean
@@ -1015,8 +1017,14 @@ export interface AgentHost {
   /** Opens this device instead (null: the browser's first); the choice is kept for the next visit. */
   setInputDevice(deviceId: string | null): void
   setInputMode(mode: InputMode): void
-  /** A second device beside the first: on or off, which (null: the first other one there is), its channels, its own level. Kept for the next visit. */
-  setSecondInput(change: { on?: boolean; deviceId?: string | null; mode?: InputMode; gain?: number }): void
+  /** A second device beside the first: on or off, which (null: the first other one there is), its channels, its own level, and whether it is a voice over past the effects. Kept for the next visit. */
+  setSecondInput(change: {
+    on?: boolean
+    deviceId?: string | null
+    mode?: InputMode
+    gain?: number
+    voiceOver?: boolean
+  }): void
   /** Moves the sound to this output (null: the system's own); false when the browser would not. Kept for the next visit. */
   setOutputDevice(deviceId: string | null): Promise<boolean>
   /** Keeps a buffer for the next time the app starts. It does not start the app again: that ends the agent's turn. */

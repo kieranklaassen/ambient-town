@@ -23,6 +23,9 @@ export interface SecondInputSource {
   /** Its own level, 0 to `SECOND_INPUT_GAIN_MAX`. */
   gain: number
   onGainChange: (gain: number) => void
+  /** A voice over: past this channel's effects and the master's, into the master's limiter alone. */
+  voiceOver: boolean
+  onVoiceOverChange: (voiceOver: boolean) => void
   capture: SecondCapture
   /** The level it is sending right now, 0..1, after its own level; read every frame while it plays. */
   readLevel: () => number
@@ -52,10 +55,15 @@ const METER = {
   testId: 'second-input-meter',
 }
 
+/** Where the second device's sound goes, said beside the Voice over cell. */
+const ROUTE_THROUGH_CHANNEL = 'Through this channel'
+const ROUTE_PAST_EFFECTS = 'Dry, into the limiter'
+
 /**
  * The second device of the live input: a panel beside the first, shown while
  * a second input is switched on. Its sound joins the first device's ahead of
- * the channel's effects, level and monitor switch.
+ * the channel's effects, level and monitor switch; as a voice over it goes
+ * past them and past the master's reverb, into the master's limiter.
  */
 export default function SecondInputControls({ enabled, second }: SecondInputControlsProps) {
   const { capture } = second
@@ -79,7 +87,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
       powered={second.on}
       disabled={!enabled}
       onPowerChange={second.onOnChange}
-      info="A second device playing in at the same time as the first, on the same channel: a microphone on its own lead beside an audio interface, say. It has its own channels and its own level, and then goes through the effects, level and monitor switch of this channel with the first, so both are heard together and both are in whatever is recorded. It is kept in this browser, not in the piece."
+      info="A second device playing in at the same time as the first, on the same channel: a microphone on its own lead beside an audio interface, say. It has its own channels and its own level, and then goes through the effects, level and monitor switch of this channel with the first, so both are heard together and both are in whatever is recorded. Sing listens to this device alone while it plays: it is taken as the voice’s microphone. Voice over sends it past all of that and past the master’s reverb instead, to speak dry over the music. It is kept in this browser, not in the piece."
       powerInfo="Takes the second device out and shuts this panel. The 2nd cell beside the first input's device brings it back, set as it was."
       data-testid="device-second-input"
     >
@@ -138,6 +146,35 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
           <div className="al-bar flex h-5 shrink-0 border-b border-al-border">
             <InputMeter active={playing} readLevel={second.readLevel} naming={METER} />
           </div>
+          <div className="al-bar flex h-5 shrink-0 border-b border-al-border">
+            <button
+              type="button"
+              aria-pressed={second.voiceOver}
+              disabled={!enabled}
+              onClick={() => second.onVoiceOverChange(!second.voiceOver)}
+              title="Play this device dry over the music, past the reverb"
+              className={`al-cell w-[72px] ${second.voiceOver ? 'al-cell--on' : ''}`}
+              data-testid="second-input-voice-over"
+              {...infoProps(
+                'Voice over',
+                'Plays the second device dry over the music: past the effects, level, pan and monitor switch of this channel, and past the master’s reverb, vibe, Tone and effects, into the master’s limiter alone. So a voice stays out of the reverb while the instrument on the first device is in it. It is heard whether Monitor is on or not, its Level here is how loud it is, and it is in no take of the input: Record and Keep hear the first device only. Sing still listens to it. What records the whole output has it: Tape set to Piece, and the master sent over Link. Off, the second device goes through this channel with the first.',
+              )}
+            >
+              Voice over
+            </button>
+            <span
+              className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-dim"
+              data-testid="second-input-route"
+              {...infoProps(
+                'Where the second device goes',
+                second.voiceOver
+                  ? 'The second device is a voice over: it skips this channel and everything on the master but its limiter. With the limiter taken off the master it goes straight to the output.'
+                  : 'The second device meets the first ahead of this channel’s effects, and goes where the first goes.',
+              )}
+            >
+              {second.voiceOver ? ROUTE_PAST_EFFECTS : ROUTE_THROUGH_CHANNEL}
+            </span>
+          </div>
           <p
             className={`overflow-hidden px-1.5 text-[10px] leading-4 ${trouble ? 'text-al-danger' : capture.enabled ? 'text-al-dim' : 'text-al-muted'}`}
             role="status"
@@ -169,7 +206,11 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
             unit="ratio"
             size={28}
             disabled={!enabled}
-            info="How loud the second device is against the first, before the two meet: 1 is as it comes in. The channel’s own Level, on the first panel, is over both. It is kept in this browser, not in the piece."
+            info={
+              second.voiceOver
+                ? 'How loud the voice over is over the music: 1 is as it comes in. Nothing else turns it up or down but the master’s limiter. It is kept in this browser, not in the piece.'
+                : 'How loud the second device is against the first, before the two meet: 1 is as it comes in. The channel’s own Level, on the first panel, is over both. It is kept in this browser, not in the piece.'
+            }
             onChange={second.onGainChange}
             data-testid="second-input-gain"
           />

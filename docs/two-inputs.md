@@ -25,11 +25,13 @@ together and both are in whatever is recorded.
   - the line under the meter: the device that is playing, or why none is.
   - **Level**, 0 to 2, 1 as it comes in: how loud this device is against
     the first.
+  - **Voice over**: sends this device past the effects, for a microphone
+    to speak dry over the music (below).
   - the panel's power switch takes the second device out, as 2nd does.
 - **Settings, Audio, Input 2**: the same choice in one list (Off, Any other
   device, or a device by name).
 - An agent has `set_second_input` (on, deviceId or `"any"`, channels,
-  level) and reads it back as `second` in `get_live_input`.
+  level, voiceOver) and reads it back as `second` in `get_live_input`.
 
 ## What each device has, and what they share
 
@@ -38,22 +40,75 @@ together and both are in whatever is recorded.
 | Device, channels, meter | its own | its own |
 | Level against the other | (the measure: as it comes in) | **Level**, 0 to 2 |
 | Effects, Level, Pan, Monitor | the Mic channel's, over both | the same |
-| Record, Keep, Sing and the other recording modes | hear both | hear both |
+| Record, Keep and the other recording modes | hear both | hear both |
+| Sing | not heard while a second device plays | heard alone |
 | Measure (the round trip) | this device alone | not measured |
 
 The two meet ahead of the channel's effects (`LiveEngine.inputJoin`), so
 there is one Mic channel as before, with one chain. A take recorded with
 effects or without holds both devices, at the levels they had against each
-other. Whatever else listens to the input as it comes in (Keep, Sing, the
-other modes of the Record panel) is tapped at the same place; that those
-hear both is read from the code and the engine's tests, and Record's take
-is what was measured in the built app.
+other. Whatever else listens to the input as it comes in (Keep, the other
+modes of the Record panel) is tapped at the same place; that those hear
+both is read from the code and the engine's tests, and Record's take is
+what was measured in the built app.
+
+**Sing is the exception: it listens to the second device alone** for as
+long as one plays in. The second device is taken as the voice's
+microphone, so a line is sung into it while an instrument plays on the
+first, and the instrument is not sung along with. Sing hears it as it
+comes in (after its channels, ahead of its own Level), a voice over or
+not, and goes back to the first device when the second is switched off or
+unplugged. Its status line says "Sing into the 2nd input" then, and
+**+ Voice** keeps the second device's sound as the voice. The notes are
+still placed by the first device's latency.
 
 The second device follows the first: it is opened when the input comes on
 and closed when it goes off, so the input's power switch and Record cover
 both, and switching it on never opens a microphone by itself. Record waits
 for it, for up to two seconds, so that a take does not begin on one device
 of the two.
+
+## Voice over
+
+With **Voice over** on, the second device does not go through the Mic
+channel at all. It goes into the master's limiter and nowhere else:
+
+```
+first device ─→ Mic channel (effects, Level, Pan, Monitor) ─→ master fader ─→ plate reverb ─→ vibe's medium ─→ Tone ─→ master's effects ─┐
+second device, as a voice over ─→ its channels ─→ its Level ───────────────────────────────────────────────────────────────────────────┴→ limiter ─→ out
+```
+
+So a voice stays out of the reverb while the instrument on the first
+device is in it. What follows from where it goes in:
+
+- Nothing of the Mic channel touches it: not its effects, Level or Pan,
+  and not **Monitor**. A voice over is heard whenever it is on; its own
+  power switch and Level are what turn it off and down.
+- Nothing on the master touches it but the limiter: not the master's
+  fader, the reverb, a vibe's medium, the Tone dial of a performance, or
+  an EQ, compressor or other effect on the master.
+- The limiter is over it as over the mix: it holds the voice and the music
+  together under its ceiling, and its Auto gain turns a quiet voice up as
+  it does a quiet mix (a voice alone, with nothing else sounding, came up
+  by 8 dB within six seconds in the check). With the limiter taken off the
+  master the voice goes straight to the output.
+- It is in no take of the input. Record, Keep and the other modes of the
+  Record panel, listening to the input, hear the first device alone. Sing
+  still listens to it: a voice over can be sung into melody. What records the output after the limiter has it: Tape set to
+  Piece, Keep set to the whole mix while the limiter's Auto gain is off
+  (with it on, Keep takes the mix as it goes into the limiter, where the
+  voice is not), and the master sent over Link. That part is read from the
+  code; the take of the input is what was measured.
+- It is the second device that can be a voice over, not the first: takes
+  are placed by the first device, so the instrument's interface belongs
+  there and the voice's microphone beside it.
+
+The switch is a crossfade of five milliseconds between the two ways
+(`LiveEngine.setSecondInputVoiceOver`), on one capture: nothing is opened
+again and nothing clicks. The way in follows the master's chain
+(`pastMasterEffects`): when a piece is loaded or the chain is edited the
+voice is pointed at the limiter that is there then. It is kept in the
+browser with the rest (`voiceOver`).
 
 ## What it costs
 
@@ -102,6 +157,8 @@ and undo does not touch it.
 - **A channel of its own for the second device**, with its own effects,
   pan, mixer strip and takes. That is a second input channel in the piece,
   which changes what a saved piece carries; it is a larger step than this.
+  So a voice over has no EQ or compressor of its own: it is dry, with a
+  level.
 - **More than two devices.**
 - A Link channel as the second input: it comes in as the first, and a
   device can be second beside it (from the code; not run).
@@ -162,9 +219,33 @@ sound was still at the output half a second later, in one run of
 seventeen. Monitor is the channel's mute, after the place the two devices
 meet, and this change does not touch it; the cause was not found.
 
+**Voice over:** `voice.mjs` in the same folder, 38 checks, all passing.
+With the limiter off, the voice over came out at exactly the level it came
+in at (0.2000 for a tone of 0.2) while the first device was under the
+master's fader (0.1600), and stayed there to within 0.01 dB through each
+of: the Mic channel's Level at a quarter and Pan hard left, an effect on
+the Mic channel taking 12 dB off, Monitor off, the master's fader halved,
+the plate at 0.8, and a vibe's medium. Half a second after the second
+device stopped, 1 dB less of it was still ringing in the plate when it
+went through the channel, and nothing (−96 dB) as a voice over. With the
+limiter on, a voice twice as loud and pushed 12 dB further peaked at
+0.912, under the ceiling. A take recorded meanwhile held the first device
+and nothing of the voice (−164 dB). The first device read the same to
+0.01 dB in every 20 ms across the switch, and the voice was never quieter
+than on the quieter of its two ways.
+
+**Sing:** `sing.mjs`, 15 checks, all passing. The first made device hums
+a D and the second an A, so the note Sing hears names the device: a D with
+one device, an A from the moment the second plays in (as a voice over too,
+and with its Level at nothing), a D again when the second is switched off
+or unplugged while Sing listens.
+
 ## What nobody has tried
 
 Two real devices: everything above is made microphones in one computer.
+A voice over was not heard either: that it sounds dry beside a wet
+instrument, and how the limiter's Auto gain treats speech with pauses in
+it, is for ears.
 Whether the two of them open together on a Mac (the browser side says
 yes), how often the device that is not the output drops a moment, how far
 apart the two arrive, and how any of it sounds, only two devices and a

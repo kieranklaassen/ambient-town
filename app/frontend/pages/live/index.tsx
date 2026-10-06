@@ -1964,6 +1964,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onModeChange: secondInput.setMode,
     gain: secondInput.gain,
     onGainChange: secondInput.setGain,
+    voiceOver: secondInput.voiceOver,
+    onVoiceOverChange: secondInput.setVoiceOver,
     capture: secondInput.capture,
     readLevel: () => engineRef.current?.secondInputLevel() ?? 0,
   }
@@ -4440,6 +4442,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         deviceId: secondInput.deviceId,
         mode: secondInput.mode,
         gain: secondInput.gain,
+        voiceOver: secondInput.voiceOver,
         enabled: secondInput.capture.enabled,
         busy: secondInput.capture.busy,
         error: secondInput.capture.error,
@@ -4814,6 +4817,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       if (change.deviceId !== undefined) secondInput.setDevice(change.deviceId)
       if (change.mode !== undefined) secondInput.setMode(change.mode)
       if (change.gain !== undefined) secondInput.setGain(change.gain)
+      if (change.voiceOver !== undefined) secondInput.setVoiceOver(change.voiceOver)
       if (change.on !== undefined) secondInput.setOn(change.on)
     },
     setRecordWet: input.setRecordWet,
@@ -6411,6 +6415,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             sing: {
             on: sing.on,
             busy: sing.busy,
+            second: secondInput.capture.enabled,
             mode: sing.mode,
             snap: sing.snap,
             voice: sing.voice,

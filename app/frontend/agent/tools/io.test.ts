@@ -314,7 +314,7 @@ describe('get_live_input', () => {
       device: null,
       deviceId: null,
       devices: [],
-      second: { on: false, deviceId: 'any', channels: 'stereo', level: 1 },
+      second: { on: false, deviceId: 'any', channels: 'stereo', level: 1, voiceOver: false },
       channels: 'stereo',
       monitor: true,
       level: 1,
@@ -482,7 +482,7 @@ describe('set_live_input', () => {
       device: 'Built-in Microphone',
       deviceId: null,
       devices: [],
-      second: { on: false, deviceId: 'any', channels: 'stereo', level: 1 },
+      second: { on: false, deviceId: 'any', channels: 'stereo', level: 1, voiceOver: false },
       channels: 'stereo',
       monitor: true,
       level: 1,
@@ -762,7 +762,7 @@ describe('set_second_input', () => {
     const host = hostOnUsb()
     const input = await call(host, 'set_second_input', { on: true })
     // It is the page that opens it: here nothing has, so it is waited for.
-    expect(input.second).toEqual({ on: true, deviceId: 'any', channels: 'stereo', level: 1, state: 'waiting' })
+    expect(input.second).toEqual({ on: true, deviceId: 'any', channels: 'stereo', level: 1, voiceOver: false, state: 'waiting' })
     expect(host.page.input.second).toMatchObject({ on: true, deviceId: null })
   })
 
@@ -777,7 +777,11 @@ describe('set_second_input', () => {
     expect((await call(host, 'set_second_input', { level: 1.5 })).second).toMatchObject({ on: true, deviceId: 'rack', channels: 'left', level: 1.5 })
     expect((await call(host, 'set_second_input', { deviceId: 'any' })).second.deviceId).toBe('any')
     expect(host.page.input.second.deviceId).toBeNull()
-    expect((await call(host, 'set_second_input', { on: false })).second).toEqual({ on: false, deviceId: 'any', channels: 'left', level: 1.5 })
+    expect((await call(host, 'set_second_input', { on: false })).second).toEqual({ on: false, deviceId: 'any', channels: 'left', level: 1.5, voiceOver: false })
+    // A voice over: the same device, sent past the effects.
+    expect((await call(host, 'set_second_input', { on: true, voiceOver: true })).second).toMatchObject({ on: true, voiceOver: true, level: 1.5 })
+    expect(host.page.input.second.voiceOver).toBe(true)
+    expect((await call(host, 'set_second_input', { voiceOver: false })).second.voiceOver).toBe(false)
   })
 
   it('says how it stands while it is on: the device it plays from, or why not', async () => {
@@ -791,6 +795,7 @@ describe('set_second_input', () => {
       deviceId: 'any',
       channels: 'stereo',
       level: 1,
+      voiceOver: false,
       state: 'playing',
       device: 'Audio interface',
     })
@@ -1468,7 +1473,12 @@ describe('set_sing and keep_sung', () => {
       },
     }
     const result = await call(host, 'set_sing')
-    expect(result).toMatchObject({ on: false, mode: 'voice', snap: true, keepVoice: false, keepFrom: 'played' })
+    expect(result).toMatchObject({ on: false, mode: 'voice', snap: true, keepVoice: false, keepFrom: 'played', listensTo: 'live input' })
+    // A second device playing in is the voice's microphone: Sing listens to that one.
+    host.page.input = { ...host.page.input, second: { ...host.page.input.second, on: true, enabled: true } }
+    expect((await call(host, 'set_sing')).listensTo).toBe('second input')
+    host.page.input = { ...host.page.input, second: { ...host.page.input.second, enabled: false } }
+    expect((await call(host, 'set_sing')).listensTo).toBe('live input')
     expect(result.heard).toEqual({
       notes: [
         { note: 60, name: 'C4', agoSec: 3.21, durationSec: 0.5 },

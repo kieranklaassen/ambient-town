@@ -409,8 +409,14 @@ interface InputMeter {
 interface SecondInput {
   stream: MediaStream
   format: InputFormat
-  /** Its own level, after its channels and before it meets the first device. */
+  /** Its own level, after its channels and before it goes either way. */
   trim: GainNode
+  /** The way to where it meets the first device: open unless it is a voice over. */
+  toChannel: GainNode
+  /** The way past the channel and everything on the master but its limiter: open while it is a voice over. */
+  toLimiter: GainNode
+  /** Where `toLimiter` goes in now: the master's limiter as it stands, or with none the master's way out. */
+  limiterIn: AudioNode | null
   meter: InputMeter | null
 }
 
@@ -657,6 +663,7 @@ export class LiveEngine {
   private readonly foundLevel: FoundLevel
   private readonly stopFollowingPlugins: () => void
   private readonly stopFollowingTransport: () => void
+  private readonly stopFollowingMaster: () => void
   // The vibe the graph was last told to be, and the room waiting for it to rest.
   private vibeValue: VibeSetting = NO_VIBE
   private vibeRoomTimer: ReturnType<typeof setTimeout> | null = null
@@ -721,6 +728,10 @@ export class LiveEngine {
     // Play and a jump both enter everything under the playhead as it now is:
     // edits from before them have nothing left to be entered for.
     this.runPassValue = engine.transport.anchor?.iteration ?? null
+    // A voice over goes in at the master's limiter, which is another device once the chain is edited or a piece is loaded.
+    this.stopFollowingMaster = engine.master.onChange((change) => {
+      if (change.kind === 'inserts') this.placeVoiceOver()
+    })
     this.stopFollowingTransport = engine.transport.onChange((change) => {
       if (change.reason === 'start' || change.reason === 'seek') this.forgetStrokeEdits()
       if (change.reason === 'start') this.foundLevel.played()
@@ -1970,15 +1981,27 @@ export class LiveEngine {
    * monitor switch are over both and whatever records the input hears both.
    * A second call replaces the stream. The first device is not touched, and
    * neither needs the other to play.
+   *
+   * As a voice over (`voiceOver`) it goes another way: past the input's
+   * effects, level and monitor switch and past everything on the master but
+   * its limiter, so it is heard dry over the mix, whether Monitor is on or
+   * not, and is in nothing that records the input.
    */
-  enableSecondInput(stream: MediaStream, mode: InputMode = 'stereo', gain = 1): void {
+  enableSecondInput(stream: MediaStream, mode: InputMode = 'stereo', gain = 1, voiceOver = false): void {
     this.dropSecondInput()
     const format = new InputFormat(this.context, this.context.createMediaStreamSource(stream), mode)
     const trim = this.context.createGain()
     trim.gain.value = secondInputGain(gain)
     format.output.connect(trim)
-    this.second = { stream, format, trim, meter: null }
-    this.joinInput(trim)
+    const toChannel = this.context.createGain()
+    toChannel.gain.value = voiceOver ? 0 : 1
+    const toLimiter = this.context.createGain()
+    toLimiter.gain.value = voiceOver ? 1 : 0
+    trim.connect(toChannel)
+    trim.connect(toLimiter)
+    this.second = { stream, format, trim, toChannel, toLimiter, limiterIn: null, meter: null }
+    this.joinInput(toChannel)
+    this.placeVoiceOver()
     this.tapInput()
   }
 
@@ -2003,6 +2026,20 @@ export class LiveEngine {
   /** The second device's own level, 0 to `SECOND_INPUT_GAIN_MAX`: how it sits against the first. It ramps, so no click. */
   setSecondInputGain(gain: number): void {
     this.second?.trim.gain.setTargetAtTime(secondInputGain(gain), this.context.currentTime, INPUT_MODE_RAMP_SEC)
+  }
+
+  /**
+   * Whether the second device is a voice over: played past the input's
+   * channel and the master's reverb, vibe and effects, into the master's
+   * limiter, in place of beside the first device. The two ways cross over a
+   * few milliseconds, so the switch does not click.
+   */
+  setSecondInputVoiceOver(voiceOver: boolean): void {
+    const second = this.second
+    if (!second) return
+    const now = this.context.currentTime
+    second.toChannel.gain.setTargetAtTime(voiceOver ? 0 : 1, now, INPUT_MODE_RAMP_SEC)
+    second.toLimiter.gain.setTargetAtTime(voiceOver ? 1 : 0, now, INPUT_MODE_RAMP_SEC)
   }
 
   /**
@@ -2131,7 +2168,8 @@ export class LiveEngine {
    * A capture of the live input for what is sung into it (`sing-listener.ts`):
    * one channel, as the input comes in, ahead of its effects, level and
    * monitor switch, in chunks short enough to follow a voice by. It follows
-   * the input when a device is swapped. Made on first use and kept; it hears
+   * the input when a device is swapped, and goes over to the second device
+   * for as long as one plays in. Made on first use and kept; it hears
    * nothing until it is started.
    */
   async singRecorder(devices: TakeRecorderOptions = {}): Promise<TakeRecorder> {
@@ -2151,12 +2189,18 @@ export class LiveEngine {
     return recorder
   }
 
-  /** Points the sing capture at the input as it comes in, or at nothing. */
+  /**
+   * Points the sing capture at the voice, or at nothing. While a second
+   * device plays in that is the voice's microphone, and Sing hears it alone,
+   * as it comes in: after its channels and ahead of its own level, a voice
+   * over or not, so an instrument on the first device is not sung along
+   * with. With no second device, the input as it comes in.
+   */
   private tapSing(): void {
     const recorder = this.singRecorderValue
     if (!recorder) return
-    const dry = this.inputDry
-    if (dry) recorder.connect(dry)
+    const voice = this.second?.format.output ?? this.inputDry
+    if (voice) recorder.connect(voice)
     else recorder.disconnect()
   }
 
@@ -2700,8 +2744,35 @@ export class LiveEngine {
     this.second = null
     second.meter?.splitter.disconnect()
     second.trim.disconnect()
+    second.toChannel.disconnect()
+    second.toLimiter.disconnect()
     second.format.dispose()
     for (const track of second.stream.getTracks()) track.stop()
+  }
+
+  /** Points the second device's way past the effects at the master's limiter as the chain now stands. */
+  private placeVoiceOver(): void {
+    const second = this.second
+    if (!second) return
+    const into = this.pastMasterEffects()
+    if (second.limiterIn === into) return
+    second.toLimiter.disconnect()
+    second.toLimiter.connect(into)
+    second.limiterIn = into
+  }
+
+  /**
+   * Where sound goes in to pass everything on the master but its limiter:
+   * the plate, the vibe's medium, the Tone filter and the effects added to
+   * it all come first. The last limiter there; with none (the person took
+   * it off) the master's way out, so a voice over is heard all the same.
+   */
+  private pastMasterEffects(): AudioNode {
+    const inserts = this.engine.master.inserts
+    for (let index = inserts.length - 1; index >= MASTER_PINNED_INSERTS; index -= 1) {
+      if (inserts[index].id === MASTER_LIMITER) return inserts[index].input
+    }
+    return this.engine.master.destinationNode
   }
 
   /** What the context reports about its own buffering. */
@@ -2903,6 +2974,7 @@ export class LiveEngine {
     this.dropVibeRoomTimer()
     this.stopFollowingPlugins()
     this.stopFollowingTransport()
+    this.stopFollowingMaster()
     this.renderListeners.clear()
     this.arbiter.dispose()
     // The audition core is no track's, so the engine does not take it down;
