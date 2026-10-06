@@ -799,13 +799,13 @@ export const EARLY = {
   title: 'Early, on purpose',
   paragraphs: [
     'Ambient Town is early, and this page would rather say so. Nearly all of it has been measured by machines more than it has been played by people.',
-    'Some of it waits for the real thing: a Push on the desk, Live on the same network, a Pencil in a hand, a model sitting down at the agent pane. Those parts are marked, and so is what is built and not yet on the site.',
+    'Some of it waits for the real thing: a Push on the desk, a keyboard plugged in, a Pencil in a hand, a model sitting down at the agent pane. Those parts are marked, and so is what needs the Mac app, an account or a key of your own.',
     'Accounts are few, and each is made by hand for one person. With an invite you play without one: your piece stays in your browser and in the files you save.',
     'That is what the invites are for. People who will play it, and say what is wrong.',
   ],
 }
 
-/** Where it is going, beyond what the parts mark Soon and Next. None of this is on the site yet, and the page says so. */
+/** Where it is going. None of this is on the site yet, and the page says so. */
 export const NEXT = {
   title: 'Not here yet',
   items: [
