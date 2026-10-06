@@ -71,6 +71,8 @@ interface PaintToolbarProps {
   onMuteSelected: () => void;
   onReverseSelected: () => void;
   onDuplicateSelected: () => void;
+  /** Opens the selected stroke's sound in Clean; left out, the bar has no such cell. */
+  onCleanSelected?: () => void;
   onDeleteSelected: () => void;
   onClearAutomation: () => void;
   /** Fade lengths of the selected stroke, in seconds. */
@@ -827,6 +829,7 @@ export default function PaintToolbar({
   onMuteSelected,
   onReverseSelected,
   onDuplicateSelected,
+  onCleanSelected,
   onDeleteSelected,
   onClearAutomation,
   onFadeInSelected,
@@ -1305,6 +1308,21 @@ export default function PaintToolbar({
         >
           Duplicate
         </button>
+        {onCleanSelected && (
+          <button
+            type="button"
+            onClick={onCleanSelected}
+            title="Clean: find the sudden loud parts of this stroke's sound and cut them out of a copy"
+            className="al-cell w-10"
+            data-testid="clean-stroke"
+            {...infoProps(
+              "Clean",
+              "Opens the sound of the selected stroke in a window with its sudden loud parts ringed: a slammed door, a cough, a knock. Press the ones to take out, and Keep makes a cleaned copy under Takes, in hand as the brush. The stroke and its sound stay as they are. It finds what is loud and sudden; it cannot tell a voice from another sound.",
+            )}
+          >
+            Clean
+          </button>
+        )}
         {selected.automation.length > 0 && (
           <button
             type="button"

@@ -680,7 +680,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     freeze: { held: false, latch: false, heldSec: 0, note: null },
     prompt: describeTestPrompt('chord', 0, false),
     answer: { on: false, phase: null, round: 0, from: 'key', beats: 4, lengthSec: 2, lead: false, note: null },
-    grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, note: null },
+    grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, scrub: false, scrubSec: 0, note: null },
+    openWindow: { listening: false, sinceMs: null, heardSec: 0, standOut: 12, moments: [], hearing: null, note: null },
+    clean: { sound: null, parts: [], join: 'close', fade: 30, afterSec: 0, hearing: null, note: null },
+    tape: { recording: false, playing: false, reel: null, from: 'keys', fast: false, speed: 1, wobble: 0, shadow: false, after: 4, kind: 'half', keeps: 'reel', passSec: 0, lineSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
@@ -1790,10 +1793,31 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.grains = next
       page.record = { ...page.record, running: next.sounding ? ['grains'] : [], ...(on ? { mode: 'grains' as const } : {}) }
     },
+    // A drag counts as its own length heard.
+    scrubGrains: async (change) => {
+      log.push(`scrub grains ${JSON.stringify(change)}`)
+      if (change.on !== undefined) page.grains = { ...page.grains, scrub: change.on, sounding: false, ...(change.on ? {} : { scrubSec: 0 }) }
+      if (change.from === undefined || change.to === undefined) return true
+      if (page.grains.sound === null) {
+        page.grains = { ...page.grains, note: 'No sound is open: pick one in the browser or select a stroke, then Open.' }
+        return false
+      }
+      page.grains = { ...page.grains, scrub: true, spot: change.to, scrubSec: change.from === change.to ? 0 : (change.seconds ?? 2), note: null }
+      page.record = { ...page.record, mode: 'grains' }
+      return true
+    },
     keepGrains: async () => {
       log.push('keep grains')
+      if (page.grains.scrubSec > 0) {
+        const soundId = nextTakeSampleId(takes.map((take) => take.id))
+        const name = `Scrub ${takeNumber(soundId)}`
+        const durationSec = page.grains.scrubSec
+        takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+        page.grains = { ...page.grains, scrubSec: 0 }
+        return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
+      }
       if (page.grains.heldSec === 0) {
-        const reason = 'Nothing was played: open a sound, press a spot on it, then Keep.'
+        const reason = page.grains.scrub ? 'Nothing was scrubbed: drag across the wave, then Keep.' : 'Nothing was played: open a sound, press a spot on it, then Keep.'
         page.grains = { ...page.grains, note: reason }
         return { kept: false, reason }
       }
@@ -1854,6 +1878,178 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const name = `Answer ${takeNumber(soundId)}`
       takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: page.answer.lengthSec })
       return { kept: true, takes: [{ soundId, name, durationSec: page.answer.lengthSec, strokes: [], notes: 0 }] }
+    },
+    // Tape with nothing sounding behind it: a recording that is ended is a reel of two seconds, and a reel that has played has two seconds in hand.
+    setTape: async (change) => {
+      log.push(`tape ${JSON.stringify(change)}`)
+      const { record, play, ...rest } = change
+      const set = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
+      let next = { ...page.tape, ...set, note: null as string | null }
+      if (record === true) next = { ...next, recording: true, playing: false }
+      else if (record === false && next.recording) next = { ...next, recording: false, reel: { durationSec: next.fast ? 4 : 2, fast: next.fast } }
+      if (play === true && next.reel === null) next = { ...next, note: 'The reel is empty: press Rec, play or sing, and press it again.' }
+      else if (play === true) next = { ...next, playing: true, passSec: 2 }
+      else if (play === false) next = { ...next, playing: false }
+      page.tape = next
+      const running = page.record.running.filter((mode) => mode !== 'tape')
+      page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(record || play ? { mode: 'tape' as const } : {}) }
+    },
+    // Shadow with nothing sounding behind it: switched on, two seconds of a line count as played.
+    setShadow: async (change) => {
+      log.push(`shadow ${JSON.stringify(change)}`)
+      let next = { ...page.tape, note: null as string | null }
+      if (change.after !== undefined) next = { ...next, after: change.after }
+      if (change.kind !== undefined) next = { ...next, kind: change.kind }
+      if (change.on === true && next.from === 'piece') next = { ...next, note: 'Shadow follows what is played: set From to Input or Keys, then switch Shadow on again.' }
+      else if (change.on === true) next = { ...next, shadow: true, lineSec: 2, keeps: next.keeps === 'reel' ? 'both' : next.keeps }
+      else if (change.on === false) next = { ...next, shadow: false }
+      page.tape = next
+      const running = page.record.running.filter((mode) => mode !== 'tape')
+      page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(change.on ? { mode: 'tape' as const } : {}) }
+    },
+    // The open window with no room behind it: opened, it has heard a minute and two things stood out, at half past two.
+    setOpenWindow: async (change) => {
+      log.push(`open window ${JSON.stringify(change)}`)
+      let next = { ...page.openWindow, note: null as string | null }
+      let done = true
+      if (change.standOut !== undefined) next = { ...next, standOut: change.standOut }
+      if (change.on === true && !next.listening) {
+        if (!page.input.enabled) {
+          next = { ...next, note: 'The open window listens to the live input. It is off.' }
+          done = false
+        } else {
+          const sinceMs = new Date(2026, 0, 5, 14, 30, 0).getTime()
+          const from = Math.max(0, ...next.moments.map((moment) => moment.id))
+          next = {
+            ...next,
+            listening: true,
+            sinceMs,
+            heardSec: 60,
+            moments: [...next.moments, { id: from + 1, atMs: sinceMs + 12000, durationSec: 1.5, byDb: 18 }, { id: from + 2, atMs: sinceMs + 41000, durationSec: 2.5, byDb: 14 }],
+          }
+        }
+      }
+      if (change.on === false) next = { ...next, listening: false, sinceMs: null, heardSec: 0 }
+      if (change.drop !== undefined) {
+        if (!next.moments.some((moment) => moment.id === change.drop)) done = false
+        next = { ...next, moments: next.moments.filter((moment) => moment.id !== change.drop) }
+      }
+      if (change.clear) next = { ...next, moments: [], hearing: null }
+      if (change.hear !== undefined) {
+        if (change.hear !== null && !next.moments.some((moment) => moment.id === change.hear)) done = false
+        else next = { ...next, hearing: change.hear }
+      }
+      page.openWindow = next
+      return done
+    },
+    keepMoment: async (what) => {
+      log.push(`keep moment ${JSON.stringify(what)}`)
+      const refuse = (reason: string) => {
+        page.openWindow = { ...page.openWindow, note: reason }
+        return { kept: false as const, reason }
+      }
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      if (what.toGrains) {
+        if (page.openWindow.moments.length === 0) return refuse('Nothing has stood out yet: leave the window open a while.')
+        const name = `Moments ${takeNumber(soundId)}`
+        const durationSec = page.openWindow.moments.reduce((sum, moment) => sum + moment.durationSec, 0)
+        takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+        page.grains = { ...page.grains, sound: { soundId, name, durationSec }, spot: null, sounding: false, note: null }
+        page.record = { ...page.record, mode: 'grains' }
+        return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
+      }
+      const moment = page.openWindow.moments.find((one) => one.id === what.id)
+      if (!moment) return refuse('That moment is no longer held.')
+      const name = `Moment ${takeNumber(soundId)}`
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: moment.durationSec })
+      page.openWindow = { ...page.openWindow, moments: page.openWindow.moments.filter((one) => one !== moment), note: null }
+      return { kept: true, takes: [{ soundId, name, durationSec: moment.durationSec, strokes: [], notes: 0 }] }
+    },
+    // Clean with no sound behind it: a sound that opens has two parts found, a fifth and a half of the way in, each a tenth of a second.
+    openClean: async (what) => {
+      log.push(`open clean ${JSON.stringify(what)}`)
+      const soundId = what.soundId ?? page.grains.openable?.soundId
+      const found = soundId === undefined ? undefined : sounds().find((sound) => sound.id === soundId)
+      if (!found) {
+        page.clean = { ...page.clean, note: 'No sound is open to clean: press Clean on a sound\'s row or on a selected stroke.' }
+        return false
+      }
+      const durationSec = found.durationSec ?? 4
+      page.clean = {
+        ...page.clean,
+        sound: { soundId: found.id, name: found.name, durationSec },
+        parts: [0.2, 0.5].map((share, index) => ({ id: index + 1, fromSec: durationSec * share, toSec: durationSec * share + 0.1, cut: false, found: true })),
+        afterSec: durationSec,
+        hearing: null,
+        note: null,
+      }
+      return true
+    },
+    closeClean: () => {
+      log.push('close clean')
+      page.clean = { ...page.clean, sound: null, parts: [], afterSec: 0, hearing: null, note: null }
+    },
+    setClean: async (change) => {
+      log.push(`clean ${JSON.stringify(change)}`)
+      const open = page.clean.sound
+      if (!open) return false
+      let parts = [...page.clean.parts]
+      const named = [...(change.cut ?? []), ...(change.restore ?? []), ...(change.edges ? [change.edges.id] : [])]
+      if (named.some((id) => !parts.some((part) => part.id === id))) return false
+      parts = parts.map((part) => (change.cut?.includes(part.id) ? { ...part, cut: true } : part))
+      parts = parts.flatMap((part) => (change.restore?.includes(part.id) ? (part.found ? [{ ...part, cut: false }] : []) : [part]))
+      if (change.edges) parts = parts.map((part) => (part.id === change.edges!.id ? { ...part, fromSec: change.edges!.fromSec, toSec: change.edges!.toSec } : part))
+      if (change.add) parts = [...parts, { id: Math.max(0, ...parts.map((part) => part.id)) + 1, ...change.add, cut: true, found: false }].sort((a, b) => a.fromSec - b.fromSec)
+      const join = change.join ?? page.clean.join
+      const gone = join === 'fill' ? 0 : parts.filter((part) => part.cut).reduce((sum, part) => sum + part.toSec - part.fromSec, 0)
+      page.clean = {
+        ...page.clean,
+        parts,
+        join,
+        fade: change.fade ?? page.clean.fade,
+        afterSec: open.durationSec - gone,
+        hearing: change.hear === undefined ? null : change.hear === 'stop' ? null : change.hear,
+        note: null,
+      }
+      return true
+    },
+    keepCleaned: async () => {
+      log.push('keep cleaned')
+      const open = page.clean.sound
+      const refuse = (reason: string) => {
+        page.clean = { ...page.clean, note: reason }
+        return { kept: false as const, reason }
+      }
+      if (!open) return refuse('No sound is open to clean: press Clean on a sound\'s row or on a selected stroke.')
+      if (!page.clean.parts.some((part) => part.cut)) return refuse('Nothing is cut yet: press a ringed part, or anywhere on the wave, then Keep.')
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      const name = `${open.name} clean ${takeNumber(soundId)}`
+      const durationSec = page.clean.afterSec
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+      page.clean = { ...page.clean, sound: null, parts: [], afterSec: 0, hearing: null, note: null }
+      return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
+    },
+    keepTape: async (what = page.tape.keeps) => {
+      log.push(`keep tape ${what}`)
+      const inHand = what === 'reel' ? page.tape.passSec : page.tape.lineSec
+      if (inHand === 0) {
+        const reason =
+          what === 'reel'
+            ? page.tape.reel
+              ? 'Nothing was played from the reel: press Play, move the speed if you like, then Keep.'
+              : 'The reel is empty: press Rec, play or sing, and press it again.'
+            : 'Nothing was played under the shadow: switch Shadow on, play, then Keep.'
+        page.tape = { ...page.tape, note: reason }
+        return { kept: false, reason }
+      }
+      const kept = (what === 'reel' ? ['Tape'] : what === 'both' ? ['Line', 'Shadow'] : [what === 'line' ? 'Line' : 'Shadow']).map((label) => {
+        const soundId = nextTakeSampleId(takes.map((take) => take.id))
+        const name = `${label} ${takeNumber(soundId)}`
+        takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: inHand })
+        return { soundId, name, durationSec: inHand, strokes: [], notes: 0 }
+      })
+      page.tape = what === 'reel' ? { ...page.tape, playing: false, passSec: 0 } : { ...page.tape, lineSec: 0 }
+      return { kept: true, takes: kept }
     },
     // Sing with no microphone behind it: the switch opens the input, as the page's does, and hears nothing.
     setSing: async (change) => {

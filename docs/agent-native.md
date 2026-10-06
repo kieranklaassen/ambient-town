@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-301 things a person can do: 289 an agent can do too, through 173 tools, and 12 only a person can.
+330 things a person can do: 318 an agent can do too, through 182 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -766,6 +766,9 @@ message.
 | Keep grains sounding after the press is let go | Device strip, Mic chain, Record: Grains, Hold | `play_grains` | hold. Kept in the browser, not in the piece. |
 | Set how long grains are, how far they scatter and how many overlap | Device strip, Mic chain, Record: Grains, Size, Spray, Dens | `play_grains` | size in milliseconds, spray 0 to 1, density 1 to 16. Heard at once. Kept in the browser, not in the piece. |
 | Set the pitch of the grains from the keys | Any key or MIDI note while grains sound; the readout in Record: Grains | `play_grains` | pitch, a note number: 60 is the sound at its own pitch. While grains sound a key is theirs and does not play the instrument. |
+| Scrub: switch the wave to a reel dragged under the hand | Device strip, Mic chain, Record: Grains, Scrub | `scrub_grains` | on. With it on a press plays no grains. Kept in the browser, not in the piece. |
+| Drag across the wave and hear the sound under the hand, either way | Device strip, Mic chain, Record: Grains, the wave with Scrub on, by a mouse, a trackpad or a finger, or the arrow keys | `scrub_grains` | from and to, 0 to 1 through the sound, and seconds: one drag at a steady pace. A hand may go as it likes. |
+| Keep the last drag across the wave as a take with its stroke | Device strip, Mic chain, Record: Grains, Keep with Scrub on | `keep_grains` | What was heard under the hand, rendered again along the same path. One undo step. |
 | Keep what the grains played as a take with its stroke | Device strip, Mic chain, Record: Grains, Keep | `keep_grains` | From the first press to where it died away, at most one pass of the loop. One undo step. |
 | Make the open sound the instrument, as grains from the spot | Device strip, Mic chain, Record: Grains, Instrument | `keep_grains` | as "instrument": the Grain instrument under the keys on this spot, Size, Spray and Density, and the sound becomes the sound in hand. |
 | See the wave, the spot and the grains drawn, and read why nothing opened, played or was kept | Device strip, Mic chain, Record: Grains, the wave under the cells, and the note that takes its place | `play_grains` | Without arguments play_grains reports the open sound, the spot, the settings, how many seconds are in hand and the note. |
@@ -779,6 +782,32 @@ message.
 | Ask for another prompt of the same kind | Device strip, Mic chain, Record: Play this, Another | `show_prompt` | another, by lot; or shape, by name, which the person has no control for. |
 | Read the prompt on a stave, as ghost notes on the field and as marked keys, with its line of words | Device strip, Mic chain, Record: Play this, the stave and the line under it; the field at the playhead; the keyboard in the Keys chain | `show_prompt` | Without arguments show_prompt reports the prompt as it stands and whether it is shown. The marks show only while Play this is the way picked. |
 | Keep what was played to a prompt | Device strip, Mic chain, Record: Play this, Keep | `keep_played` | The ordinary Keep of what was played: the prompt is not in it. |
+| Record the live input, the keys or the piece onto a tape reel | Device strip, Mic chain, Record: Tape, Rec, and From beside it | `tape_reel` | record true until record false, at most a minute; from says what it hears. From Input it opens the live input, as Record does. The reel is the page's, not the piece's. |
+| Record fast: record with the reel running at double, so playback is slow and low | Device strip, Mic chain, Record: Tape, Fast | `tape_reel` | fast, set before recording. Kept in the browser, not in the piece. |
+| Play the reel with the piece and stop it | Device strip, Mic chain, Record: Tape, Play | `tape_reel` | play. It runs round and round, straight into the master, until play false. |
+| Drag how fast the reel runs while it plays, so the pitch follows | Device strip, Mic chain, Record: Tape, the Speed strip, by the pointer, a finger or the arrow keys | `tape_reel` | speed, from -2 to 2: 1 is its own speed, 0 stands still, below 0 is backwards. The reel glides to it. |
+| Run the reel at half, normal or double, or reverse it | Device strip, Mic chain, Record: Tape, Half, Normal, Double, Reverse | `tape_reel` | speed 0.5, 1 or 2; a speed below 0 is Reverse. |
+| Make the tape wobble: an unsteady, drifting pitch | Device strip, Mic chain, Record: Tape, Wob | `tape_reel` | wobble, 0 to 1. Kept in the browser, not in the piece. |
+| Play your shadow: what is played comes back seconds later, slower, backwards or lower | Device strip, Mic chain, Record: Tape, Shadow | `shadow_playing` | on. It follows the input or the keys, whichever Tape records from; the agent can play with play_notes. |
+| Set how many seconds later the shadow returns, and how it comes back | Device strip, Mic chain, Record: Tape, After and the list beside it | `shadow_playing` | afterSec 1 to 12; kind "half", "back" or "octave". Either begins the line afresh. Kept in the browser. |
+| Keep what the reel played, moves and all, as a take with its stroke | Device strip, Mic chain, Record: Tape, Keep (set to Reel) | `keep_tape` | what "reel". Rendered sound: the piece carries no speed. One undo step. |
+| Keep the line played under the shadow, the shadow, or both as two strokes | Device strip, Mic chain, Record: Tape, the list beside Keep (Line, Shadow, Both), then Keep | `keep_tape`, `tape_reel` | what "line", "shadow" or "both"; keeps in tape_reel sets the list. One undo step. |
+| See where the head of the reel stands and how long it is, and read why nothing was recorded, played or kept | Device strip, Mic chain, Record: Tape, the readout beside Keep, and the note that takes the controls' place | `tape_reel` | Without arguments tape_reel reports the reel, the settings, Shadow, the seconds in hand and the note. |
+| Open a sound to clean: find its sudden loud parts and ring them | Browser: the Clean cell on a sound's row (Factory, Made, Library, Local, Takes); Paint bar: Clean on the selected stroke | `clean_sound` | soundId, or inHand true for the selected stroke's sound, else the sound in hand. It finds loud and sudden, not voices. Up to 600 s. |
+| Cut a ringed loud part out of the copy, or put it back | Clean window: a press on a ring | `set_clean` | cut and restore take the parts' ids, which clean_sound reports. |
+| Mark and cut a part that was not found | Clean window: a press on the wave where no ring is | `set_clean` | add, fromSec to toSec. A press by hand marks a quarter of a second. |
+| Drag the edges of a part to take in more or less | Clean window: the bar at either side of a ring, by the pointer or the arrow keys | `set_clean` | edges: id, fromSec, toSec. |
+| Choose how a cut is joined: closed up, or filled | Clean window: Join | `set_clean` | join "close" shortens the copy; "fill" keeps its length. Kept in the browser. |
+| Set the crossfade length at a join | Clean window: Fade | `set_clean` | fadeMs, 2 to 500. Kept in the browser. |
+| Hear a sound before and after cleaning | Clean window: Hear before, Hear after | `set_clean` | hear "before", "after" or "stop". From a little ahead of the first cut, beside the piece. |
+| Keep the cleaned copy as a take; the original stays as it is | Clean window: Keep | `keep_cleaned` | A take named after the sound, under Takes and in hand. No stroke is laid or changed. |
+| Close Clean without keeping, zoom its wave, and read what was found | Clean window: Close, Esc or the dimmed page; 1×, 4×, 16×; the readout beside Keep | `clean_sound` | close true. Without arguments it reports the parts, how many are cut and how long the copy would be. The zoom is the eye's alone. |
+| Open the window: leave the input listening and keep only what stood out | Header, the window cell beside Keep and its picker: the switch at the top of its panel | `open_window` | on. The person's press opens the live input if it is off; the agent's works only over an input that is already on, and never opens the microphone. The cell is lit while it listens. Nothing leaves the computer. |
+| Set how far a sound must stand out from the room to be kept | Header, the window cell: Stand out by | `open_window` | standOutDb, 6 to 30. Kept in the browser. |
+| See what stood out, each with its clock time, and hear one | Header, the window cell: the list of moments, and the play cell on each | `open_window` | Without arguments it lists them; hear plays one by its id, hear 0 stops. At most 30 moments of at most 6 s. |
+| Keep a moment as a take | Header, the window cell: Keep on a moment | `keep_moment` | id. A take under Takes, in hand as the brush; no stroke is laid. |
+| Hand all the moments to Grains | Header, the window cell: All to Grains | `keep_moment` | toGrains true: one take of them all, which Grains opens. |
+| Let a moment go, or all of them | Header, the window cell: × on a moment, and Clear | `open_window` | drop with an id, or clear true. Nothing brings them back. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1038,6 +1067,15 @@ message.
 | `answer_piece` | Call, and leave room for an answer |  |
 | `keep_answer` | Keep what was played in answer | needs audio |
 | `show_prompt` | Show something to play |  |
+| `tape_reel` | Record onto the tape reel and play it by hand |  |
+| `shadow_playing` | Return what is played as a shadow |  |
+| `keep_tape` | Keep what the tape or the shadow sounded | needs audio |
+| `scrub_grains` | Scrub across the open sound by hand |  |
+| `clean_sound` | Open a sound to clean loud parts out of |  |
+| `set_clean` | Cut loud parts and set how they are joined |  |
+| `keep_cleaned` | Keep the cleaned copy as a take | needs audio |
+| `open_window` | Leave the input listening for what stands out |  |
+| `keep_moment` | Keep a moment the open window heard | needs audio |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |

@@ -6,7 +6,7 @@ import RecordNote from './record-mode-note'
 import { grainMarkPaths, grainMarks, grainWavePath } from '@/audio/grain-picture'
 import { keyboardNoteLabel } from './keymap'
 import { NUMBER_DRAG_INFO } from './number-drag'
-import { RECORD_BAR, RECORD_GAP } from './record-sing'
+import { RECORD_BAR } from './record-sing'
 import { secondsShort } from './time-text'
 import { GRAIN_HOME_NOTE, GRAIN_RANGES, type GrainSound, type GrainView } from './use-grains'
 
@@ -26,6 +26,8 @@ export interface GrainsTools {
   spray: number
   density: number
   hold: boolean
+  /** The wave is scrubbed: the sound is heard under the hand, and no grains play. */
+  scrub: boolean
   /** Why nothing was opened, played or kept; null when there is nothing to say. */
   note: string | null
   /** A Keep is waiting for a sound to die away, or landing. */
@@ -38,6 +40,7 @@ export interface GrainsTools {
   onMove: (at: number) => void
   onRelease: () => void
   onHoldChange: (hold: boolean) => void
+  onScrubChange: (scrub: boolean) => void
   onSet: (name: 'size' | 'spray' | 'density', value: number) => void
   onKeep: () => void
   onInstrument: () => void
@@ -156,6 +159,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
     spray,
     density,
     hold,
+    scrub,
     note,
     keeping,
     view,
@@ -164,6 +168,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
     onMove,
     onRelease,
     onHoldChange,
+    onScrubChange,
     onSet,
     onKeep,
     onInstrument,
@@ -269,7 +274,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
           aria-pressed={hold}
           title="Hold: grains go on sounding after the press is let go"
           onClick={() => onHoldChange(!hold)}
-          className={`al-cell w-[60px] ${hold ? 'al-cell--on' : ''}`}
+          className={`al-cell w-10 ${hold ? 'al-cell--on' : ''}`}
           data-testid="grains-hold"
           {...infoProps(
             'Hold',
@@ -280,7 +285,22 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
         >
           Hold
         </button>
-        <span className={RECORD_GAP} />
+        <button
+          type="button"
+          aria-pressed={scrub}
+          title="Scrub: drag across the wave and hear the sound under the hand"
+          onClick={() => onScrubChange(!scrub)}
+          className={`al-cell w-[50px] ${scrub ? 'al-cell--on' : ''}`}
+          data-testid="grains-scrub"
+          {...infoProps(
+            'Scrub',
+            scrub
+              ? 'On: dragging across the wave plays the sound under the hand, forwards or backwards and as fast as the hand goes, and it is silent while the hand is still. No grains play. Keep keeps the last drag as a take. Off gives the wave back to the grains.'
+              : 'Off: a press on the wave plays grains. On, dragging across the wave plays the sound itself under the hand, like a reel pulled past a head, and Keep keeps that drag as a take.',
+          )}
+        >
+          Scrub
+        </button>
         <button
           type="button"
           disabled={!enabled || keeping}
@@ -291,8 +311,10 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
           {...infoProps(
             'Keep what was heard',
             infoText(
-              'Lays what the grains just played on the field: a take of the sound itself, from the first press to where it died away, at most one pass of the loop long. One undo step.',
-              'Presses with less than two seconds between them are one phrase. Grains that still sound are let go first.',
+              scrub
+                ? 'Lays the last drag across the wave on the field: a take of what was heard under the hand, from where it began to move to where it stopped, at most one pass of the loop long. One undo step.'
+                : 'Lays what the grains just played on the field: a take of the sound itself, from the first press to where it died away, at most one pass of the loop long. One undo step.',
+              scrub ? 'A new drag takes the place of the one before it.' : 'Presses with less than two seconds between them are one phrase. Grains that still sound are let go first.',
             ),
           )}
         >
@@ -303,7 +325,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
           disabled={!enabled || sound === null}
           title="Play the open sound from the keys, as the Grain instrument on this spot and these settings"
           onClick={onInstrument}
-          className="al-cell w-[100px] border-r-0"
+          className="al-cell w-20 border-r-0"
           data-testid="grains-instrument"
           {...infoProps(
             'Instrument',
@@ -343,9 +365,15 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
           onBlur={lift}
           data-testid="grains-wave"
           data-sounding={sounding}
+          data-scrub={scrub}
           {...infoProps(
             'The wave',
-            sound
+            sound && scrub
+              ? infoText(
+                  'The open sound from its start on the left to its end on the right. Scrub is on: press and drag, and the sound is heard under the hand, forwards to the right and backwards to the left, at the speed of the hand. Held still it is silent. The line is where it is read.',
+                  'A mouse, a trackpad or a finger drags it. With the wave in focus the left and right arrows move through it a step at a time.',
+                )
+              : sound
               ? infoText(
                   'The open sound from its start on the left to its end on the right. Press a spot and grains play from there, drawn as they sound; drag and they follow. The line is the spot.',
                   hold ? 'Hold is on: they go on after the press is let go.' : 'They sound while it is pressed.',

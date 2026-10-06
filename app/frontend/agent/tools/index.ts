@@ -11,6 +11,7 @@ import { generatingTools } from './generating'
 import { handTools } from './hand'
 import { ioTools } from './io'
 import { recordTools } from './record'
+import { recordMoreTools } from './record-more'
 import { makingTools } from './making'
 import { mappingTools } from './mapping'
 import { markerTools } from './markers'
@@ -50,6 +51,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...performTools,
   ...ioTools,
   ...recordTools,
+  ...recordMoreTools,
   ...soundcloudTools,
   ...mappingTools,
   ...pushTools,

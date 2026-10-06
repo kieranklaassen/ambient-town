@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
-import type { NoteDevice } from '@kieranklaassen/live-mix'
+import type { NoteDevice, PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { grainWave, type GrainCloud } from '@/audio/grain-picture'
 import type { LiveEngine, LoadedSample } from '@/audio/live-engine'
 import { midiToFrequency } from '@/audio/midi'
+import { REEL_BLOCK, REEL_MAX_SEC, REEL_STILL, movingBlocks, renderReelPath, type ReelPass } from '@/audio/reel'
+import type { ReelPlayer } from '@/audio/reel-player'
 import { voicePhraseKept, type RecordVoice } from '@/audio/record-voice'
 import type { Keep, KeepOutcome } from './use-keep'
 
@@ -21,6 +23,13 @@ import type { Keep, KeepOutcome } from './use-keep'
 // outside the arrangement: nothing of it is in the piece. Keep makes what
 // was heard a take; Instrument puts the same device under the keys, on the
 // same spot and settings, which is the arrangement's ordinary instrument.
+//
+// Scrub, a switch here, makes the wave a reel under the hand instead: a head
+// (`reel-player.ts`) follows the pointer across the sound, forwards or
+// backwards at the hand's own speed, and is silent while the hand is still.
+//
+//   the open sound ──→ head (follows the hand) ──→ master
+//                        └→ the path of the head ──→ Keep reads it again offline
 
 /** The key that plays the sound at its own pitch. */
 export const GRAIN_HOME_NOTE = 60
@@ -39,6 +48,8 @@ export interface GrainSettings {
   density: number
   /** A press goes on sounding after it is let go. */
   hold: boolean
+  /** The wave is scrubbed: the sound is heard under the hand as it is dragged, and no grains play. */
+  scrub: boolean
 }
 
 export const GRAIN_RANGES = {
@@ -47,7 +58,7 @@ export const GRAIN_RANGES = {
   density: { min: 1, max: 16, step: 1 },
 } as const
 
-export const DEFAULT_GRAINS: GrainSettings = { size: 180, spray: 0.15, density: 8, hold: false }
+export const DEFAULT_GRAINS: GrainSettings = { size: 180, spray: 0.15, density: 8, hold: false, scrub: false }
 export const GRAINS_KEY = 'ambient-live.grains'
 
 const within = (value: unknown, range: { min: number; max: number }, otherwise: number): number =>
@@ -57,12 +68,13 @@ export function readGrains(storage: Pick<Storage, 'getItem'> | null): GrainSetti
   try {
     const stored: unknown = JSON.parse(storage?.getItem(GRAINS_KEY) ?? 'null')
     if (typeof stored !== 'object' || stored === null) return DEFAULT_GRAINS
-    const { size, spray, density, hold } = stored as Partial<Record<keyof GrainSettings, unknown>>
+    const { size, spray, density, hold, scrub } = stored as Partial<Record<keyof GrainSettings, unknown>>
     return {
       size: within(size, GRAIN_RANGES.size, DEFAULT_GRAINS.size),
       spray: within(spray, GRAIN_RANGES.spray, DEFAULT_GRAINS.spray),
       density: within(density, GRAIN_RANGES.density, DEFAULT_GRAINS.density),
       hold: typeof hold === 'boolean' ? hold : DEFAULT_GRAINS.hold,
+      scrub: typeof scrub === 'boolean' ? scrub : DEFAULT_GRAINS.scrub,
     }
   } catch {
     return DEFAULT_GRAINS
@@ -129,6 +141,11 @@ interface UseGrainsOptions {
 }
 
 export const GRAINS_NOTHING = 'Nothing was played: open a sound, press a spot on it, then Keep.'
+export const SCRUB_NOTHING = 'Nothing was scrubbed: drag across the wave, then Keep.'
+/** How often a pass made for the agent moves the hand. */
+export const SCRUB_STEP_MS = 15
+/** The longest pass the agent may ask for, in seconds. */
+export const SCRUB_PASS_MAX_SEC = 30
 export const GRAINS_NO_SOUND = 'No sound is open: pick one in the browser or select a stroke, then Open.'
 
 export function useGrains(options: UseGrainsOptions) {
@@ -155,6 +172,36 @@ export function useGrains(options: UseGrainsOptions) {
   const place = useRef<{ positionSec: number; loopSec: number | null } | null>(null)
   // Counts the opens: a slower, older one does not land last.
   const opens = useRef(0)
+  // Scrub: the open sound as the head reads it, the head, and the pass in hand.
+  const reelRef = useRef<{ soundId: number; audio: PlanarAudio } | null>(null)
+  const headRef = useRef<{ engine: LiveEngine; head: ReelPlayer; soundId: number | null } | null>(null)
+  const scrubbing = useRef(false)
+  // Counts the passes: a pass that ends after the next began is not the one in hand.
+  const passes = useRef(0)
+  const scrubStart = useRef<{ place: { positionSec: number; loopSec: number | null }; frame: number } | null>(null)
+  const scrubPass = useRef<{ pass: ReelPass; audio: PlanarAudio; place: { positionSec: number; loopSec: number | null }; frame: number } | null>(null)
+  const scrubTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  /** The head that follows the hand, with the open sound on it; null when there is none to be had. */
+  const headOf = useCallback(
+    async (engine: LiveEngine): Promise<ReelPlayer | null> => {
+      let held = headRef.current
+      if (held?.engine !== engine) {
+        const head = await engine.reelHead('scrub')
+        if (engineRef.current !== engine) return null
+        held = headRef.current?.engine === engine ? headRef.current : { engine, head, soundId: null }
+        headRef.current = held
+      }
+      const reel = reelRef.current
+      if (!reel) return null
+      if (held.soundId !== reel.soundId) {
+        held.head.load(reel.audio, false)
+        held.soundId = reel.soundId
+      }
+      return held.head
+    },
+    [engineRef],
+  )
 
   const voiceOf = useCallback(
     async (engine: LiveEngine) => {
@@ -170,6 +217,19 @@ export function useGrains(options: UseGrainsOptions) {
     [engineRef],
   )
 
+  const store = useCallback(
+    (next: GrainSettings) => {
+      settingsRef.current = next
+      setSettings(next)
+      try {
+        storage?.setItem(GRAINS_KEY, JSON.stringify(next))
+      } catch {
+        // Full or blocked storage: the choice holds for this visit.
+      }
+    },
+    [storage],
+  )
+
   const setSounding = useCallback((on: boolean) => {
     soundingRef.current = on
     setSoundingState(on)
@@ -178,6 +238,18 @@ export function useGrains(options: UseGrainsOptions) {
   /** Lets the cloud go: it rings out and is silent. */
   const stop = useCallback(() => {
     pressed.current = false
+    if (scrubTimer.current !== null) clearTimeout(scrubTimer.current)
+    scrubTimer.current = null
+    if (scrubbing.current) {
+      scrubbing.current = false
+      const mine = passes.current
+      const head = headRef.current?.head
+      const start = scrubStart.current
+      const reel = reelRef.current
+      void head?.stop().then((pass) => {
+        if (pass && start && reel && mine === passes.current) scrubPass.current = { pass, audio: reel.audio, ...start }
+      })
+    }
     const now = voiceRef.current
     if (now && soundingRef.current) {
       now.voice.device.noteOff(GRAIN_NOTE_ID)
@@ -219,6 +291,10 @@ export function useGrains(options: UseGrainsOptions) {
         }
         held.voice.device.loadSample(channels, buffer.sampleRate)
         held.soundId = soundId
+        // The same sound for the head that scrubs it: its own copy is made when it is first scrubbed.
+        reelRef.current = { soundId, audio: { sampleRate: buffer.sampleRate, channels } }
+        scrubPass.current = null
+        if (settingsRef.current.scrub) void headOf(engine)
         spot.current = at === undefined ? null : Math.min(1, Math.max(0, at))
         if (spot.current !== null) held.voice.device.setParam('position', spot.current)
         const next = { soundId, name, durationSec: loaded.durationSec, wave: grainWave(channels) }
@@ -232,7 +308,7 @@ export function useGrains(options: UseGrainsOptions) {
         if (mine === opens.current) setBusy(false)
       }
     },
-    [engineRef, stop, voiceOf],
+    [engineRef, headOf, stop, voiceOf],
   )
 
   /** Starts the one note the cloud is, at the pitch the keys last set. */
@@ -258,6 +334,20 @@ export function useGrains(options: UseGrainsOptions) {
       setNote(null)
       pressed.current = true
       spot.current = Math.min(1, Math.max(0, at))
+      if (settingsRef.current.scrub) {
+        // A new pass: the head is put where the hand came down, and follows it from there.
+        const mine = ++passes.current
+        scrubbing.current = true
+        scrubPass.current = null
+        scrubStart.current = { place: held.engine.placeAt(held.engine.context.currentTime), frame: Math.round(held.engine.context.currentTime * held.engine.context.sampleRate) }
+        setSounding(true)
+        void headOf(held.engine).then((head) => {
+          if (!head || mine !== passes.current || !scrubbing.current) return
+          const frames = head.frames
+          head.follow((spot.current ?? 0) * frames, REEL_MAX_SEC)
+        })
+        return true
+      }
       held.voice.device.setParam('position', spot.current)
       if (!soundingRef.current) {
         strike(held)
@@ -265,7 +355,7 @@ export function useGrains(options: UseGrainsOptions) {
       }
       return true
     },
-    [setSounding, strike],
+    [headOf, setSounding, strike],
   )
 
   /** The pressed spot moves: the grains follow. */
@@ -273,26 +363,80 @@ export function useGrains(options: UseGrainsOptions) {
     const held = voiceRef.current
     if (!held || !pressed.current) return
     spot.current = Math.min(1, Math.max(0, at))
+    if (scrubbing.current) {
+      const head = headRef.current?.head
+      if (head?.playing) head.set({ target: spot.current * head.frames })
+      return
+    }
     held.voice.device.setParam('position', spot.current)
   }, [])
+
+  const pressRef = useRef(press)
+  pressRef.current = press
+  const moveRef = useRef(move)
+  moveRef.current = move
 
   /** The press is let go: the grains ring out, unless Hold keeps them. */
   const release = useCallback(() => {
     pressed.current = false
-    if (!settingsRef.current.hold) stop()
+    // A scrub is over when the hand comes up, Hold or not.
+    if (scrubbing.current || !settingsRef.current.hold) stop()
   }, [stop])
 
-  const store = useCallback(
-    (next: GrainSettings) => {
-      settingsRef.current = next
-      setSettings(next)
-      try {
-        storage?.setItem(GRAINS_KEY, JSON.stringify(next))
-      } catch {
-        // Full or blocked storage: the choice holds for this visit.
-      }
+  /** Scrub: the wave is a reel under the hand, and no grains play. Either way lets go of what sounds. */
+  const setScrub = useCallback(
+    (scrub: boolean) => {
+      stop()
+      store({ ...settingsRef.current, scrub })
+      const engine = engineRef.current
+      if (scrub && engine && reelRef.current) void headOf(engine)
     },
-    [storage],
+    [engineRef, headOf, stop, store],
+  )
+
+  /**
+   * One pass of the hand, made for the agent: from one spot to another (0 to
+   * 1 through the sound) in so many seconds, at a steady speed. Answers once
+   * the pass is over, with whether it was made.
+   */
+  const scrubAcross = useCallback(
+    (from: number, to: number, seconds: number): Promise<boolean> => {
+      if (!settingsRef.current.scrub) store({ ...settingsRef.current, scrub: true })
+      stop()
+      const sec = Math.min(SCRUB_PASS_MAX_SEC, Math.max(0.05, seconds))
+      return new Promise((done) => {
+        const engine = engineRef.current
+        const began = engine?.context.currentTime ?? 0
+        const finish = () => {
+          scrubTimer.current = null
+          const mine = passes.current
+          const head = headRef.current?.head
+          const start = scrubStart.current
+          const reel = reelRef.current
+          pressed.current = false
+          scrubbing.current = false
+          setSounding(false)
+          if (!head) return done(false)
+          void head.stop().then((pass) => {
+            if (pass && start && reel && mine === passes.current) scrubPass.current = { pass, audio: reel.audio, ...start }
+            done(pass !== null)
+          })
+        }
+        const step = () => {
+          const share = engine ? Math.min(1, (engine.context.currentTime - began) / sec) : 1
+          moveRef.current(from + (to - from) * share)
+          if (share >= 1 || !scrubbing.current) {
+            // One more moment for the head to arrive where the hand stopped.
+            scrubTimer.current = setTimeout(finish, 60)
+            return
+          }
+          scrubTimer.current = setTimeout(step, SCRUB_STEP_MS)
+        }
+        if (!engine || !pressRef.current(from)) return done(false)
+        scrubTimer.current = setTimeout(step, SCRUB_STEP_MS)
+      })
+    },
+    [engineRef, setSounding, stop, store],
   )
 
   const setHold = useCallback(
@@ -323,7 +467,8 @@ export function useGrains(options: UseGrainsOptions) {
    */
   const key = useCallback(
     (noteNumber: number): boolean => {
-      if (soundRef.current === null) return false
+      // While the wave is scrubbed a key is the instrument's, as ever.
+      if (soundRef.current === null || scrubbing.current) return false
       pitchRef.current = noteNumber
       setPitchState(noteNumber)
       const held = voiceRef.current
@@ -337,7 +482,7 @@ export function useGrains(options: UseGrainsOptions) {
   )
 
   /** Whether a key played now would be the grains': they sound. */
-  const takesKeys = useCallback(() => soundingRef.current && soundRef.current !== null, [])
+  const takesKeys = useCallback(() => soundingRef.current && !scrubbing.current && soundRef.current !== null, [])
 
   /**
    * Keeps what was heard: the grains are let go first, their ring is waited
@@ -349,7 +494,41 @@ export function useGrains(options: UseGrainsOptions) {
       setNote(reason)
       return { kept: false, reason }
     }
-    if (!now || !now.voice.capture.holding) return refuse(soundRef.current ? GRAINS_NOTHING : GRAINS_NO_SOUND)
+    // A pass of the hand is kept first: it is what was heard last with Scrub on.
+    if (scrubbing.current || scrubPass.current) {
+      setNote(null)
+      const head = headRef.current?.head
+      const start = scrubStart.current
+      const reel = reelRef.current
+      const outcome = await optionsRef.current.keep.keep(undefined, undefined, {
+        bring: async () => {
+          if (scrubbing.current && head && start && reel) {
+            pressed.current = false
+            scrubbing.current = false
+            setSounding(false)
+            const pass = await head.stop()
+            if (pass) scrubPass.current = { pass, audio: reel.audio, ...start }
+          }
+          const held = scrubPass.current
+          if (!held) return []
+          const moved = movingBlocks(held.pass.positions, REEL_STILL)
+          if (!moved) return []
+          const rate = held.audio.sampleRate
+          const channels = renderReelPath(held.audio.channels, held.pass.positions, false, 2, moved.from, moved.to)
+          const fromFrame = held.pass.frame + moved.from * REEL_BLOCK
+          const durationSec = (channels[0]?.length ?? 0) / rate
+          scrubPass.current = null
+          return [{ ...voicePhraseKept({ audio: { sampleRate: rate, channels }, fromFrame, durationSec }, held.place.positionSec + Math.max(0, fromFrame - held.frame) / rate, held.place.loopSec), label: 'Scrub' }]
+        },
+        label: () => 'Scrub',
+        nothing: () => SCRUB_NOTHING,
+      })
+      if (!outcome.kept) setNote(outcome.reason)
+      return outcome
+    }
+    if (!now || !now.voice.capture.holding) {
+      return refuse(!soundRef.current ? GRAINS_NO_SOUND : settingsRef.current.scrub ? SCRUB_NOTHING : GRAINS_NOTHING)
+    }
     setNote(null)
     stop()
     const at = place.current
@@ -363,7 +542,7 @@ export function useGrains(options: UseGrainsOptions) {
     })
     if (!outcome.kept) setNote(outcome.reason)
     return outcome
-  }, [stop])
+  }, [setSounding, stop])
 
   /** Puts the open sound under the keys as the Grain instrument, on the spot and settings it has here. */
   const makeInstrument = useCallback(async (): Promise<boolean> => {
@@ -387,6 +566,10 @@ export function useGrains(options: UseGrainsOptions) {
   useEffect(() => {
     if (started) return
     voiceRef.current = null
+    headRef.current = null
+    reelRef.current = null
+    scrubPass.current = null
+    scrubbing.current = false
     pressed.current = false
     soundingRef.current = false
     setSoundingState(false)
@@ -402,6 +585,11 @@ export function useGrains(options: UseGrainsOptions) {
         const held = voiceRef.current
         const open = soundRef.current
         const at = spot.current
+        if (scrubbing.current && open) {
+          // The line is the head, which runs a little behind the hand.
+          const head = headRef.current?.head
+          return { cloud: null, sec: 0, spot: head?.playing && head.frames > 0 ? Math.min(1, Math.max(0, head.head / head.frames)) : at }
+        }
         if (!held || !open || at === null || !soundingRef.current) return { cloud: null, sec: 0, spot: at }
         const { size, density, spray } = settingsRef.current
         return {
@@ -423,7 +611,20 @@ export function useGrains(options: UseGrainsOptions) {
 
   /** Where the spot is now, and how much is in hand for Keep: read as they are asked for. */
   const now = useCallback(
-    () => ({ spot: spot.current, heldSec: voiceRef.current?.voice.capture.heldSec ?? 0 }),
+    () => {
+      const pass = scrubPass.current
+      const moved = pass ? movingBlocks(pass.pass.positions, REEL_STILL) : null
+      return {
+        spot: spot.current,
+        heldSec: voiceRef.current?.voice.capture.heldSec ?? 0,
+        /** How long the pass of the hand in hand is, in seconds; while one is being made, how long so far. */
+        scrubSec: scrubbing.current
+          ? (headRef.current?.head.heldSec ?? 0)
+          : pass && moved
+            ? ((moved.to - moved.from) * REEL_BLOCK) / pass.audio.sampleRate
+            : 0,
+      }
+    },
     [],
   )
 
@@ -441,6 +642,8 @@ export function useGrains(options: UseGrainsOptions) {
     release,
     stop,
     setHold,
+    setScrub,
+    scrubAcross,
     set,
     key,
     takesKeys,

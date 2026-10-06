@@ -297,15 +297,19 @@ import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
 import { useSketchFill } from './use-sketch-fill'
 import { useFindAsk } from './use-find-ask'
-import { recordRefusal, singRefusal } from './live-input-settings'
+import { modeInputRefusal, recordRefusal, singRefusal } from './live-input-settings'
 import { useLiveInput } from './use-live-input'
 import { useKeep, type KeepChannel } from './use-keep'
 import { readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
 import { singGridSec, useSing } from './use-sing'
 import { useFreeze } from './use-freeze'
+import CleanWindow from './clean-window'
+import { useClean } from './use-clean'
 import { useGrains } from './use-grains'
+import { useOpenWindow } from './use-open-window'
 import { useAnswer } from './use-answer'
 import { usePrompt } from './use-prompt'
+import { useReel } from './use-reel'
 import { createMarksStore } from './record-marks'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
@@ -2022,6 +2026,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     keep,
   })
   grainKey.current = grains.key
+  // Clean: a sound opened in a window with its sudden loud parts found, to cut and keep as a copy.
+  const clean = useClean({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    load: async (soundId) => {
+      const url = sampleUrl(soundId)
+      return url ? ((await ensureSampleLoaded(soundId, url)) ?? null) : null
+    },
+    keep,
+  })
+  const keepCleaned = async () => {
+    const outcome = await clean.keepCleaned()
+    // Kept: the window has done what it was opened for.
+    if (outcome.kept) clean.close()
+    return outcome
+  }
   // What Open would open: the selected stroke's sound, with the spot where the stroke begins in it, else the sound in hand.
   const grainsOpenable = useMemo(() => {
     if (selected) {
@@ -2068,6 +2089,36 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     shown: recordModeId === 'play',
     marks: promptMarks,
   })
+  // Tape: a reel recorded from the input, the keys or the piece, played at a speed the hand moves; and Shadow inside it.
+  const reel = useReel({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    ensureInput: async () => {
+      if (input.captureRef.current.enabled) return true
+      return input.ensure()
+    },
+    inputRefusal: (needs, again) => modeInputRefusal(needs, again, input.refusal()),
+    keep,
+  })
+  // The open window: the live input left listening, of which only what stood out from the room is kept.
+  const openWindow = useOpenWindow({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    ensureInput: async () => {
+      if (input.captureRef.current.enabled) return true
+      return input.ensure()
+    },
+    inputRefusal: (needs, again) => modeInputRefusal(needs, again, input.refusal()),
+    keep,
+    toGrains: (soundId, name) => {
+      // The Record panel, with Grains shown: the Mic chain has it.
+      showChain('input')
+      showRecordMode('grains')
+      void grains.open(soundId, name)
+    },
+  })
   // The ways that are at work now, shown or not.
   const recordRunning = useMemo(() => {
     const running: RecordModeId[] = []
@@ -2075,8 +2126,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (freeze.held) running.push('freeze')
     if (grains.sounding) running.push('grains')
     if (answer.on) running.push('answer')
+    if (reel.recording || reel.playing || reel.shadow) running.push('tape')
     return running
-  }, [sing.on, freeze.held, grains.sounding, answer.on])
+  }, [sing.on, freeze.held, grains.sounding, answer.on, reel.recording, reel.playing, reel.shadow])
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
   // A ghost on the field was pressed: that section is the one to keep.
@@ -3234,7 +3286,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
-  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || uploadOpen
+  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || uploadOpen || clean.sound !== null
 
   // Key Map and MIDI Map: in either mode a click picks a control, and the
   // next key or controller move is given to it.
@@ -3493,6 +3545,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       case 'overlay.dismiss':
         if (paletteOpen) {
           setPaletteOpen(false)
+          return
+        }
+        if (clean.sound !== null) {
+          clean.close()
           return
         }
         if (sessionPanel !== null) {
@@ -4319,6 +4375,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       openable: grainsOpenable ? { soundId: grainsOpenable.soundId, name: grainsOpenable.name } : null,
       sounding: grains.sounding,
       hold: grains.hold,
+      scrub: grains.scrub,
+      get scrubSec() {
+        return grains.now().scrubSec
+      },
       size: grains.size,
       spray: grains.spray,
       density: grains.density,
@@ -4330,6 +4390,49 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       },
       get heldSec() {
         return grains.now().heldSec
+      },
+    },
+    tape: {
+      recording: reel.recording,
+      playing: reel.playing,
+      reel: reel.reel,
+      from: reel.from,
+      fast: reel.fast,
+      wobble: reel.wobble,
+      shadow: reel.shadow,
+      after: reel.after,
+      kind: reel.kind,
+      keeps: reel.keeps,
+      note: reel.note,
+      // Read as they are asked for: the speed moves under a hand and the captures count on without the page being rendered again.
+      get speed() {
+        return reel.speed.get()
+      },
+      get passSec() {
+        return reel.now().passSec
+      },
+      get lineSec() {
+        return reel.now().lineSec
+      },
+    },
+    clean: {
+      sound: clean.sound ? { soundId: clean.sound.soundId, name: clean.sound.name, durationSec: clean.sound.durationSec } : null,
+      parts: clean.parts,
+      join: clean.join,
+      fade: clean.fade,
+      afterSec: clean.afterSec,
+      hearing: clean.hearing,
+      note: clean.note,
+    },
+    openWindow: {
+      listening: openWindow.listening,
+      sinceMs: openWindow.sinceMs,
+      moments: openWindow.moments,
+      standOut: openWindow.standOut,
+      hearing: openWindow.hearing,
+      note: openWindow.note,
+      get heardSec() {
+        return openWindow.heardSec()
       },
     },
     takesInUse,
@@ -4591,6 +4694,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         grains.press(change.at ?? grains.now().spot ?? 0.5)
       }
     },
+    scrubGrains: async (change) => {
+      if (change.on !== undefined) grains.setScrub(change.on)
+      if (change.from === undefined || change.to === undefined) return true
+      showRecordMode('grains')
+      return grains.scrubAcross(change.from, change.to, change.seconds ?? 2)
+    },
     keepGrains: grains.keepGrains,
     setAnswer: async (change) => {
       const { on, ...rest } = change
@@ -4614,6 +4723,62 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       return true
     },
     grainsAsInstrument: grains.makeInstrument,
+    setTape: async (change) => {
+      if (change.from !== undefined) reel.setFrom(change.from)
+      if (change.fast !== undefined) reel.setFast(change.fast)
+      if (change.wobble !== undefined) reel.setWobble(change.wobble)
+      if (change.keeps !== undefined) reel.setKeeps(change.keeps)
+      if (change.speed !== undefined) reel.setSpeed(change.speed)
+      if (change.record === true || change.play === true) {
+        showChain('input')
+        showRecordMode('tape')
+      }
+      if (change.record !== undefined) await reel.record(change.record)
+      if (change.play !== undefined) await reel.play(change.play)
+    },
+    setShadow: async (change) => {
+      if (change.after !== undefined) reel.setAfter(change.after)
+      if (change.kind !== undefined) reel.setKind(change.kind)
+      if (change.on !== undefined) {
+        if (change.on) {
+          showChain('input')
+          showRecordMode('tape')
+        }
+        await reel.setShadow(change.on)
+      }
+    },
+    keepTape: reel.keepTape,
+    setOpenWindow: async (change) => {
+      let done = true
+      if (change.standOut !== undefined) openWindow.setStandOut(change.standOut)
+      // An agent listens only to an input the person has already opened: it does not open the microphone.
+      if (change.on === true) done = (await openWindow.setListening(true, false)) && done
+      if (change.on === false) await openWindow.setListening(false)
+      if (change.drop !== undefined) done = openWindow.drop(change.drop) && done
+      if (change.clear) openWindow.clear()
+      if (change.hear !== undefined) done = openWindow.hear(change.hear) && done
+      return done
+    },
+    keepMoment: (what) => (what.toGrains ? openWindow.allToGrains() : openWindow.keepMoment(what.id ?? -1)),
+    openClean: async (what) => {
+      const soundId = what.soundId ?? grainsOpenable?.soundId
+      if (soundId === undefined) return false
+      const name = library.get(soundId)?.name ?? (soundId === grainsOpenable?.soundId ? grainsOpenable.name : `Sound ${soundId}`)
+      return clean.open(soundId, name)
+    },
+    closeClean: clean.close,
+    setClean: async (change) => {
+      let done = true
+      for (const id of change.cut ?? []) done = clean.setCut(id, true) && done
+      for (const id of change.restore ?? []) done = clean.setCut(id, false) && done
+      if (change.edges) done = clean.setEdges(change.edges.id, change.edges.fromSec, change.edges.toSec) && done
+      if (change.add) done = clean.add(change.add.fromSec, change.add.toSec) !== null && done
+      if (change.join !== undefined) clean.setJoin(change.join)
+      if (change.fade !== undefined) clean.setFade(change.fade)
+      if (change.hear !== undefined) done = clean.hear(change.hear === 'stop' ? null : change.hear) && done
+      return done
+    },
+    keepCleaned,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
       if (take) deleteTake(take)
@@ -5081,6 +5246,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         data-lm-theme={scheme}
       >
         <Head title="Ambient Town" />
+        <CleanWindow
+          enabled={started}
+          clean={{
+            sound: clean.sound,
+            parts: clean.parts,
+            join: clean.join,
+            fade: clean.fade,
+            afterSec: clean.afterSec,
+            hearing: clean.hearing,
+            keeping: clean.keeping,
+            note: clean.note,
+            onToggle: clean.toggle,
+            onEdges: clean.setEdges,
+            onAdd: (sec) => void clean.add(sec),
+            onJoinChange: clean.setJoin,
+            onFadeChange: clean.setFade,
+            onHear: (what) => void clean.hear(what),
+            onKeep: () => void keepCleaned(),
+            onClose: clean.close,
+          }}
+        />
         <ShortcutOverlay
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
@@ -5190,6 +5376,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onShowInput={showInput}
             keep={{ state: keep.state, source: keep.source, heldSec: keep.heldSec }}
             keepEnabled={started}
+            openWindow={
+              remoteSounds
+                ? undefined
+                : {
+                    listening: openWindow.listening,
+                    sinceMs: openWindow.sinceMs,
+                    moments: openWindow.moments,
+                    standOut: openWindow.standOut,
+                    hearing: openWindow.hearing,
+                    busy: openWindow.busy,
+                    keeping: keep.state === 'keeping',
+                    note: openWindow.note,
+                    onListeningChange: (on) => void openWindow.setListening(on),
+                    onStandOutChange: openWindow.setStandOut,
+                    onHear: (id) => void openWindow.hear(id),
+                    onKeep: (id) => void openWindow.keepMoment(id),
+                    onDrop: (id) => void openWindow.drop(id),
+                    onToGrains: () => void openWindow.allToGrains(),
+                    onClear: openWindow.clear,
+                  }
+            }
             onKeep={() => void keep.keep()}
             onKeepSourceChange={keep.setSource}
             // Follow and the zoom close the row over the field; in a small screen's menu they stay with the transport.
@@ -5338,6 +5545,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           takesPersistent={takes.persistent}
           onDeleteTake={remoteSounds ? undefined : deleteTake}
           onSaveTake={remoteSounds ? undefined : (take) => void saveTake(take)}
+          onClean={remoteSounds ? undefined : (sample) => void clean.open(sample.id, sample.name)}
           presets={
             <PresetBrowser
               enabled={started}
@@ -5662,6 +5870,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onMuteSelected={() => selected && changeClip({ ...selected, muted: !selected.muted })}
               onReverseSelected={() => selected && changeClip(reverseClip(selected))}
               onDuplicateSelected={duplicateSelected}
+              onCleanSelected={remoteSounds ? undefined : () => selected && void clean.open(selected.sampleId, selected.name)}
               onDeleteSelected={() => selected && removeClip(selected.id)}
               onClearAutomation={() => selected && changeClip({ ...selected, automation: [] })}
               onFadeInSelected={(sec) => selected && changeClip(setFadeIn(selected, sec))}
@@ -5983,6 +6192,37 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onKeep: () => void answer.keepAnswer(),
               onNoteDismiss: answer.clearNote,
             },
+            tape: {
+              recording: reel.recording,
+              playing: reel.playing,
+              reel: reel.reel,
+              busy: reel.busy,
+              from: reel.from,
+              fast: reel.fast,
+              speed: reel.speed,
+              wobble: reel.wobble,
+              shadow: reel.shadow,
+              after: reel.after,
+              kind: reel.kind,
+              keeps: reel.keeps,
+              note: reel.note,
+              keeping: keep.state === 'keeping',
+              view: reel.view,
+              onRecord: (on) => void reel.record(on),
+              onPlay: (on) => void reel.play(on),
+              onSpeed: reel.setSpeed,
+              onPace: reel.setPace,
+              onReverse: reel.reverse,
+              onWobble: reel.setWobble,
+              onFromChange: reel.setFrom,
+              onFastChange: reel.setFast,
+              onShadowChange: (on) => void reel.setShadow(on),
+              onAfterChange: reel.setAfter,
+              onKindChange: reel.setKind,
+              onKeepsChange: reel.setKeeps,
+              onKeep: () => void reel.keepTape(),
+              onNoteDismiss: reel.clearNote,
+            },
             grains: {
               sound: grains.sound,
               openable: grainsOpenable?.name ?? null,
@@ -5993,6 +6233,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               spray: grains.spray,
               density: grains.density,
               hold: grains.hold,
+              scrub: grains.scrub,
               note: grains.note,
               keeping: keep.state === 'keeping',
               view: grains.view,
@@ -6003,6 +6244,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onMove: grains.move,
               onRelease: grains.release,
               onHoldChange: grains.setHold,
+              onScrubChange: grains.setScrub,
               onSet: grains.set,
               onKeep: () => void grains.keepGrains(),
               onInstrument: () => void grains.makeInstrument(),

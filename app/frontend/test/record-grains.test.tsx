@@ -38,6 +38,8 @@ describe('Grains in the Record panel', () => {
       grainsTools({ openable: 'Rain on tin' }),
       grainsTools({ sound, openable: 'Rain on tin', sounding: true, hold: true, pitch: 67 }),
       grainsTools({ sound, busy: true, keeping: true, pitch: 53 }),
+      grainsTools({ sound, scrub: true, sounding: true }),
+      grainsTools({ scrub: true }),
       grainsTools({ note: 'No sound is open.' }),
     ]) {
       const { container, unmount } = panel(grains)
@@ -137,6 +139,33 @@ describe('Grains in the Record panel', () => {
     expect(text('grains-hold')).toContain('On:')
   })
 
+  it('switches Scrub, and with it on the wave and Keep say what a drag does', () => {
+    const off = grainsTools({ sound })
+    const first = panel(off)
+    expect(screen.getByTestId('grains-scrub').getAttribute('aria-pressed')).toBe('false')
+    expect(text('grains-scrub')).toContain('plays grains')
+    fireEvent.click(screen.getByTestId('grains-scrub'))
+    expect(off.onScrubChange).toHaveBeenLastCalledWith(true)
+    first.unmount()
+    const on = grainsTools({ sound, scrub: true })
+    panel(on)
+    expect(screen.getByTestId('grains-scrub').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('grains-wave').getAttribute('data-scrub')).toBe('true')
+    expect(text('grains-wave')).toContain('heard under the hand')
+    expect(text('grains-wave')).toContain('a finger')
+    expect(text('grains-keep')).toContain('last drag')
+    fireEvent.click(screen.getByTestId('grains-scrub'))
+    expect(on.onScrubChange).toHaveBeenLastCalledWith(false)
+    // The drag is the same press, move and release the grains have.
+    const element = wave()
+    fireEvent.pointerDown(element, { button: 0, pointerId: 1, clientX: 50 })
+    fireEvent.pointerMove(element, { pointerId: 1, clientX: 150 })
+    fireEvent.pointerUp(element, { pointerId: 1 })
+    expect(on.onPress).toHaveBeenLastCalledWith(0.25)
+    expect(on.onMove).toHaveBeenLastCalledWith(0.75)
+    expect(on.onRelease).toHaveBeenCalledTimes(1)
+  })
+
   it('sets Size, Spray and Density as they are typed, within their ranges', () => {
     const grains = grainsTools({ sound })
     panel(grains)
@@ -182,9 +211,11 @@ describe('Grains in the Record panel', () => {
 describe('what Grains is set to', () => {
   it('reads what the browser kept, within the ranges, and falls back on what it ships with', () => {
     expect(readGrains(null)).toEqual(DEFAULT_GRAINS)
-    expect(DEFAULT_GRAINS).toEqual({ size: 180, spray: 0.15, density: 8, hold: false })
+    expect(DEFAULT_GRAINS).toEqual({ size: 180, spray: 0.15, density: 8, hold: false, scrub: false })
     const stored = (value: string) => readGrains({ getItem: (key) => (key === GRAINS_KEY ? value : null) })
-    expect(stored('{"size":5000,"spray":-1,"density":4,"hold":true}')).toEqual({ size: GRAIN_RANGES.size.max, spray: 0, density: 4, hold: true })
+    expect(stored('{"size":5000,"spray":-1,"density":4,"hold":true}')).toEqual({ size: GRAIN_RANGES.size.max, spray: 0, density: 4, hold: true, scrub: false })
+    expect(stored('{"scrub":true}')).toEqual({ ...DEFAULT_GRAINS, scrub: true })
+    expect(stored('{"scrub":"yes"}')).toEqual(DEFAULT_GRAINS)
     expect(stored('not json')).toEqual(DEFAULT_GRAINS)
     expect(stored('{"size":"big"}')).toEqual(DEFAULT_GRAINS)
   })

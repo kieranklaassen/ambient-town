@@ -291,11 +291,23 @@ const INPUT = {
   open_grains: refuse('keep'),
   play_grains: refuse('keep'),
   keep_grains: refuse('keep'),
+  scrub_grains: refuse('keep'),
+  // Clean reads a sound this station has decoded, and keeps a take here.
+  clean_sound: refuse('keep'),
+  set_clean: refuse('keep'),
+  keep_cleaned: refuse('keep'),
+  // The open window listens to this station's own input and keeps its takes here.
+  open_window: refuse('keep'),
+  keep_moment: refuse('keep'),
   // The call sounds on this station's own engine, and the answer is what its Keep holds: a remote has neither.
   answer_piece: refuse('keep'),
   // What Play this shows is this station's own view, as the Record panel is.
   show_prompt: HERE,
   keep_answer: refuse('keep'),
+  // The reel and the shadow are this station's own engine's, of what it hears: a remote has none.
+  tape_reel: refuse('keep'),
+  shadow_playing: refuse('keep'),
+  keep_tape: refuse('keep'),
   save_take: refuse('recording'),
   delete_take: refuse('recording'),
   measure_latency: refuse('live-input'),

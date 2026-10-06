@@ -5,6 +5,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import type { LinkAudioState } from '@/audio/link-sync'
 import { tapeLabel, tapeReach } from '@/audio/tape'
 import HeaderPanel from './header-panel'
+import OpenWindowCell, { type OpenWindowTools } from './open-window'
 import { keyLine } from './info-keys'
 import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, bpmLabel, loopLengthAt } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
@@ -91,6 +92,8 @@ interface TransportProps {
   keepEnabled?: boolean
   onKeep?: () => void
   onKeepSourceChange?: (source: KeepSource) => void
+  /** The open window beside Keep: the input left listening, and what stood out; left out, the bar has no such cell. */
+  openWindow?: OpenWindowTools
   /** Whether the timeline keeps the playhead in view; left out, the bar has no follow button. */
   follow?: FollowState
   onFollowToggle?: () => void
@@ -358,6 +361,7 @@ export default function Transport({
   keepEnabled = false,
   onKeep,
   onKeepSourceChange,
+  openWindow,
   follow,
   onFollowToggle,
   zoom,
@@ -541,6 +545,7 @@ export default function Transport({
               </option>
             ))}
           </select>
+          {openWindow && <OpenWindowCell enabled={keepEnabled} tools={openWindow} />}
         </>
       )}
       <button

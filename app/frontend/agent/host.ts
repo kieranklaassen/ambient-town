@@ -73,6 +73,10 @@ import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
 import type { RecordModeId } from '@/pages/live/record-modes'
+import type { ModeSource } from '@/audio/live-engine'
+import type { CleanJoin } from '@/audio/clean'
+import type { ShadowKind } from '@/audio/shadow'
+import type { TapeKeeps } from '@/pages/live/use-reel'
 import type { SingHeard, SingMode } from '@/pages/live/use-sing'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 import type { ChooseResult, StationRole } from '@/station/roster'
@@ -418,7 +422,8 @@ export interface AgentPageState {
    * Open would open now, whether grains sound, the settings, the pitch the
    * keys last set (a note number), the spot (0 to 1 through the sound; null
    * before one is pressed), how many seconds are in hand for Keep, and why
-   * it last did nothing.
+   * it last did nothing. With `scrub` the wave is dragged and heard under
+   * the hand in place of grains, and `scrubSec` is the drag in hand.
    */
   grains: {
     sound: { soundId: number; name: string; durationSec: number } | null
@@ -431,6 +436,65 @@ export interface AgentPageState {
     pitch: number
     spot: number | null
     heldSec: number
+    scrub: boolean
+    scrubSec: number
+    note: string | null
+  }
+  /**
+   * Tape, in the Record panel: whether the reel records or plays, the reel
+   * (its length at normal speed in seconds, and whether it was recorded
+   * fast; null while empty), what it records from, the speed the hand asks
+   * for (below 0 is backwards), Wobble, and Shadow inside it: whether it is
+   * on, After in seconds and how it comes back. keeps is what its Keep
+   * keeps; passSec and lineSec are how many seconds of the reel's pass and
+   * of the line under the shadow are in hand for it.
+   */
+  tape: {
+    recording: boolean
+    playing: boolean
+    reel: { durationSec: number; fast: boolean } | null
+    from: ModeSource
+    fast: boolean
+    speed: number
+    wobble: number
+    shadow: boolean
+    after: number
+    kind: ShadowKind
+    keeps: TapeKeeps
+    passSec: number
+    lineSec: number
+    note: string | null
+  }
+  /**
+   * Clean, the window a sound is opened in to have its sudden loud parts
+   * cut: the sound that is open (null with the window shut), its parts in
+   * order (found or made by hand, cut or left in), how the cuts are joined,
+   * the crossfade in milliseconds, how long the copy would be, what is
+   * being heard, and why it last did nothing.
+   */
+  clean: {
+    sound: { soundId: number; name: string; durationSec: number } | null
+    parts: readonly { id: number; fromSec: number; toSec: number; cut: boolean; found: boolean }[]
+    join: CleanJoin
+    fade: number
+    afterSec: number
+    hearing: 'before' | 'after' | null
+    note: string | null
+  }
+  /**
+   * The open window beside Keep: whether the live input is being listened
+   * to, since when by the clock (milliseconds since 1970), how long it has
+   * listened, how far a sound must stand out in decibels, the moments that
+   * stood out (oldest first, each with when it happened), the one being
+   * heard, and why it last did nothing.
+   */
+  openWindow: {
+    listening: boolean
+    sinceMs: number | null
+    heardSec: number
+    standOut: number
+    moments: readonly { id: number; atMs: number; durationSec: number; byDb: number }[]
+    hearing: number | null
     note: string | null
   }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
@@ -888,7 +952,14 @@ export interface AgentHost {
     density?: number
     pitch?: number
   }): Promise<void>
-  /** Keep in the Record panel, Grains: what the grains played, as a take with its stroke. */
+  /**
+   * Scrub in the Record panel, Grains: switches it (on), and with `from` and
+   * `to` (0 to 1 through the open sound) makes one drag across the wave in
+   * `seconds`, heard as it goes. Answers once the drag is over, with whether
+   * what was asked was done.
+   */
+  scrubGrains(change: { on?: boolean; from?: number; to?: number; seconds?: number }): Promise<boolean>
+  /** Keep in the Record panel, Grains: what the grains played, or with Scrub the last drag, as a take with its stroke. */
   keepGrains(): Promise<KeepOutcome>
   /** Instrument in the Record panel, Grains: the open sound under the keys as the Grain instrument. Answers whether it was done. */
   grainsAsInstrument(): Promise<boolean>
@@ -901,6 +972,56 @@ export interface AgentHost {
   setAnswer(change: { on?: boolean; from?: 'key' | 'stroke'; beats?: 2 | 4 | 8; lead?: boolean }): Promise<void>
   /** Keep in the Record panel, Answer: what was played in answer, as takes with their strokes. */
   keepAnswer(): Promise<KeepOutcome>
+  /**
+   * Tape: records onto the reel or ends the recording, plays the reel or
+   * stops it, and sets where it records from, Fast, the speed (below 0 is
+   * backwards), Wobble and what Keep keeps.
+   */
+  setTape(change: {
+    record?: boolean
+    play?: boolean
+    from?: ModeSource
+    fast?: boolean
+    speed?: number
+    wobble?: number
+    keeps?: TapeKeeps
+  }): Promise<void>
+  /** Shadow, inside Tape: switches it, and sets After (seconds) and how the shadow comes back. */
+  setShadow(change: { on?: boolean; after?: number; kind?: ShadowKind }): Promise<void>
+  /** Keep in the Record panel, Tape: the pass of the reel that was heard, or the line, its shadow or both. */
+  keepTape(what?: TapeKeeps): Promise<KeepOutcome>
+  /**
+   * The open window: opens it over a live input that is already on (it never
+   * opens the microphone for an agent) or shuts it, sets how far a sound
+   * must stand out, hears a moment (null stops), lets one go, or lets all go.
+   * Answers false when what was asked could not be done.
+   */
+  setOpenWindow(change: { on?: boolean; standOut?: number; hear?: number | null; drop?: number; clear?: boolean }): Promise<boolean>
+  /** The open window: keeps one moment as a take, or with `toGrains` joins them all into one take that Grains opens. */
+  keepMoment(what: { id?: number; toGrains?: boolean }): Promise<KeepOutcome>
+  /**
+   * Clean: opens a sound in its window (the one Grains' Open would open when
+   * none is named) and finds its sudden loud parts. Answers whether it is open.
+   */
+  openClean(what: { soundId?: number }): Promise<boolean>
+  /** Clean: shuts the window; nothing is kept. */
+  closeClean(): void
+  /**
+   * Clean: cuts parts or puts them back (by id), marks a part by hand, moves
+   * a part's edges, sets how the cuts are joined and the crossfade, and
+   * plays the sound before or after. Answers false when a part named is not there.
+   */
+  setClean(change: {
+    cut?: readonly number[]
+    restore?: readonly number[]
+    add?: { fromSec: number; toSec: number }
+    edges?: { id: number; fromSec: number; toSec: number }
+    join?: CleanJoin
+    fade?: number
+    hear?: 'before' | 'after' | 'stop'
+  }): Promise<boolean>
+  /** Keep in the Clean window: the cleaned copy as a take of its own. The window shuts once it is kept. */
+  keepCleaned(): Promise<KeepOutcome>
   /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
   setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */

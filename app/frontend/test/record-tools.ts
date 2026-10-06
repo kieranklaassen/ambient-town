@@ -11,6 +11,8 @@ import type { GrainsTools } from '@/pages/live/record-grains'
 import type { PlayThisTools } from '@/pages/live/record-play'
 import { makePrompt } from '@/audio/prompts'
 import type { SingTools } from '@/pages/live/record-sing'
+import type { TapeTools } from '@/pages/live/record-tape'
+import { createValueStore } from '@/pages/live/value-store'
 
 export function singTools(change: Partial<SingTools> = {}): SingTools {
   return {
@@ -61,6 +63,7 @@ export function grainsTools(change: Partial<GrainsTools> = {}): GrainsTools {
     spray: 0.15,
     density: 8,
     hold: false,
+    scrub: false,
     note: null,
     keeping: false,
     view: { read: () => ({ cloud: null, sec: 0, spot: null }) },
@@ -69,6 +72,7 @@ export function grainsTools(change: Partial<GrainsTools> = {}): GrainsTools {
     onMove: vi.fn(),
     onRelease: vi.fn(),
     onHoldChange: vi.fn(),
+    onScrubChange: vi.fn(),
     onSet: vi.fn(),
     onKeep: vi.fn(),
     onInstrument: vi.fn(),
@@ -114,6 +118,41 @@ export function playTools(change: Partial<PlayThisTools> = {}): PlayThisTools {
   }
 }
 
+export function tapeTools(change: Partial<TapeTools> = {}): TapeTools {
+  return {
+    recording: false,
+    playing: false,
+    reel: null,
+    busy: false,
+    from: 'keys',
+    fast: false,
+    speed: createValueStore(1),
+    wobble: 0,
+    shadow: false,
+    after: 4,
+    kind: 'half',
+    keeps: 'reel',
+    note: null,
+    keeping: false,
+    view: { read: () => ({ reelSec: 0, headSec: 0, recordingSec: 0 }) },
+    onRecord: vi.fn(),
+    onPlay: vi.fn(),
+    onSpeed: vi.fn(),
+    onPace: vi.fn(),
+    onReverse: vi.fn(),
+    onWobble: vi.fn(),
+    onFromChange: vi.fn(),
+    onFastChange: vi.fn(),
+    onShadowChange: vi.fn(),
+    onAfterChange: vi.fn(),
+    onKindChange: vi.fn(),
+    onKeepsChange: vi.fn(),
+    onKeep: vi.fn(),
+    onNoteDismiss: vi.fn(),
+    ...change,
+  }
+}
+
 /** The panel showing `mode`, every way at rest unless `change` says otherwise. */
 export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordTools> = {}): RecordTools {
   return {
@@ -125,6 +164,7 @@ export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordT
     grains: grainsTools(),
     answer: answerTools(),
     play: playTools(),
+    tape: tapeTools(),
     ...change,
   }
 }

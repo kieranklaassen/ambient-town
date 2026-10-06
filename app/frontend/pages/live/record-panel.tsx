@@ -3,12 +3,13 @@ import { useSyncExternalStore, type ReactNode } from 'react'
 import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { LIST_FRAME } from './instrument-rack'
-import { RECORD_CELLS_PER_ROW, RECORD_MODES, recordMode, type RecordModeId } from './record-modes'
+import { RECORD_MODES, RECORD_ROW_CELLS, recordMode, type RecordModeId } from './record-modes'
 import AnswerBody, { type AnswerTools } from './record-answer'
 import FreezeBody, { type FreezeTools } from './record-freeze'
 import GrainsBody, { type GrainsTools } from './record-grains'
 import PlayThisBody, { type PlayThisTools } from './record-play'
 import SingBody, { type SingTools } from './record-sing'
+import TapeBody, { type TapeTools } from './record-tape'
 
 /** The Record panel, as the page holds it: the mode that is shown, and each mode's own tools. */
 export interface RecordTools {
@@ -21,6 +22,7 @@ export interface RecordTools {
   grains: GrainsTools
   answer: AnswerTools
   play: PlayThisTools
+  tape: TapeTools
 }
 
 interface RecordPanelProps {
@@ -47,10 +49,11 @@ const RECORD_BODIES: Record<RecordModeId, (props: RecordBodyProps) => ReactNode>
   grains: ({ enabled, record }) => <GrainsBody enabled={enabled} grains={record.grains} />,
   answer: ({ enabled, record }) => <AnswerBody enabled={enabled} answer={record.answer} />,
   play: ({ enabled, record }) => <PlayThisBody enabled={enabled} play={record.play} />,
+  tape: ({ enabled, record }) => <TapeBody enabled={enabled} tape={record.tape} />,
 }
 
-/** How wide the panel is: fifteen cells of the grid, three to a mode cell. */
-export const RECORD_PANEL_PX = 300
+/** How wide the panel is: its mode cells side by side, each a whole number of the grid's cells. */
+export const RECORD_PANEL_PX = RECORD_ROW_CELLS * 20
 /** How wide it is where the page is tight: eleven cells of the grid, with the mode cells as one picker. */
 export const RECORD_PANEL_TIGHT_PX = 220
 /**
@@ -70,8 +73,8 @@ const isTight = () => (typeof window !== 'undefined' && window.matchMedia ? wind
 
 /**
  * Record, in the chain of the live input beside Input: ways of recording
- * that give something back. A row of mode cells, five to a row (one picker on
- * a narrow screen), and under it the controls of the mode that is picked.
+ * that give something back. A row of mode cells (one picker on a narrow
+ * screen), and under it the controls of the mode that is picked.
  * Picking a mode only shows it: a mode that is doing something goes on, with
  * a mark on its cell.
  */
@@ -128,7 +131,7 @@ export default function RecordPanel({ enabled, instrument, narrow = false, recor
                 title={one.title}
                 onClick={() => onModeChange(one.id)}
                 className={`al-cell h-5 ${one.id === mode ? 'al-cell--on' : ''}`}
-                style={{ flex: `0 0 ${100 / RECORD_CELLS_PER_ROW}%` }}
+                style={{ flex: `0 0 ${(one.cells / RECORD_ROW_CELLS) * 100}%` }}
                 data-testid={`record-mode-${one.id}`}
                 data-running={running.includes(one.id) ? '' : undefined}
                 {...infoProps(one.label, said(one.id))}
