@@ -338,6 +338,30 @@ export interface AgentPageState {
      * input, until it is taken, put away or gone.
      */
     linkOffers: readonly string[]
+    /**
+     * A second device playing in beside the first, on the same channel. It
+     * is this machine's, kept in the browser: not part of the piece, and no
+     * undo step.
+     */
+    second: {
+      /** Switched on: it plays in whenever the input is on. */
+      on: boolean
+      /** The device asked for; null takes the first other one there is. */
+      deviceId: string | null
+      mode: InputMode
+      /** Its own level, 0 to `SECOND_INPUT_GAIN_MAX`. */
+      gain: number
+      /** Its sound is coming in. */
+      enabled: boolean
+      busy: boolean
+      /** Why it could not be opened. */
+      error: string | null
+      /** Why it is on and not playing, when nothing was refused. */
+      notice: string | null
+      deviceLabel: string | null
+      /** The device the first input is on, as the browser names it: never the second's. */
+      firstDeviceId: string | null
+    }
   }
   /**
    * Where the sound goes out and the buffer its device is asked for. They are
@@ -991,6 +1015,8 @@ export interface AgentHost {
   /** Opens this device instead (null: the browser's first); the choice is kept for the next visit. */
   setInputDevice(deviceId: string | null): void
   setInputMode(mode: InputMode): void
+  /** A second device beside the first: on or off, which (null: the first other one there is), its channels, its own level. Kept for the next visit. */
+  setSecondInput(change: { on?: boolean; deviceId?: string | null; mode?: InputMode; gain?: number }): void
   /** Moves the sound to this output (null: the system's own); false when the browser would not. Kept for the next visit. */
   setOutputDevice(deviceId: string | null): Promise<boolean>
   /** Keeps a buffer for the next time the app starts. It does not start the app again: that ends the agent's turn. */

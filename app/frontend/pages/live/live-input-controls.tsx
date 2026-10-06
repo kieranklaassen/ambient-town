@@ -9,6 +9,7 @@ import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
+import type { SecondInputSource } from './second-input-controls'
 import type { InputDevice } from './use-live-input'
 import { useSwitchedOff } from './use-station-notes'
 
@@ -74,6 +75,8 @@ export interface LiveInputControlsProps {
   onMeasure: () => void
   /** Left out, the panel shows the input as the browser gave it, with nothing to choose. */
   source?: LiveInputSource
+  /** A second device beside this one; left out where there is no way to have one. */
+  second?: SecondInputSource
 }
 
 /** What the device strip passes down: everything but whether audio has started. */
@@ -138,8 +141,31 @@ function roundTripText(measurement: RoundTripMeasurement | null): string {
   return formatMs(measurement.roundTripSec)
 }
 
-/** The input's level, drawn straight to the bar each frame so the panel does not re-render for it. */
-function InputMeter({ active, readLevel }: { active: boolean; readLevel: () => number }) {
+/** What a meter says of itself, where it is not the first device's. */
+interface InputMeterNaming {
+  label: string
+  title: string
+  info: string
+  testId: string
+}
+
+const FIRST_METER: InputMeterNaming = {
+  label: 'Input level',
+  title: 'What the device is sending, before the effects, the level and the monitor switch',
+  info: `What the device is sending, before the effects, the level and the monitor switch, so it moves with Monitor off. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip.`,
+  testId: 'live-input-meter',
+}
+
+/** An input's level, drawn straight to the bar each frame so the panel does not re-render for it. */
+export function InputMeter({
+  active,
+  readLevel,
+  naming = FIRST_METER,
+}: {
+  active: boolean
+  readLevel: () => number
+  naming?: InputMeterNaming
+}) {
   const fillRef = useRef<HTMLDivElement>(null)
   const readRef = useRef(readLevel)
   readRef.current = readLevel
@@ -170,16 +196,10 @@ function InputMeter({ active, readLevel }: { active: boolean; readLevel: () => n
     <div
       className="al-input-meter"
       role="meter"
-      aria-label="Input level"
-      title="What the device is sending, before the effects, the level and the monitor switch"
-      data-testid="live-input-meter"
-      {...infoProps(
-        'Input level',
-        infoText(
-          `What the device is sending, before the effects, the level and the monitor switch, so it moves with Monitor off. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip.`,
-          !active && 'Still while the input is off.',
-        ),
-      )}
+      aria-label={naming.label}
+      title={naming.title}
+      data-testid={naming.testId}
+      {...infoProps(naming.label, infoText(naming.info, !active && 'Still while the input is off.'))}
     >
       <div ref={fillRef} className="al-input-meter__fill" data-hot="false" />
     </div>
@@ -200,6 +220,7 @@ export default function LiveInputControls({
   onPanChange,
   onMeasure,
   source,
+  second,
 }: LiveInputControlsProps) {
   // What the power switch says while there is no audio: on a remote, where the live input is taken.
   const waits = useSwitchedOff('live-input')?.info ?? 'Works once audio has started.'
@@ -335,6 +356,33 @@ export default function LiveInputControls({
                     </option>
                   ))}
                 </select>
+                {second && (
+                  <button
+                    type="button"
+                    aria-pressed={second.on}
+                    disabled={!enabled}
+                    onClick={() => second.onOnChange(!second.on)}
+                    title={
+                      second.on
+                        ? 'A second device plays in beside this one. Click to take it out.'
+                        : 'Play a second device in beside this one, at the same time'
+                    }
+                    className={`al-cell w-9 shrink-0 border-l border-r-0 px-0 ${second.on ? 'al-cell--on' : ''}`}
+                    data-testid="live-input-second"
+                    {...infoProps(
+                      second.on ? 'Second input: on' : 'Second input',
+                      infoText(
+                        'Plays a second device in at the same time as this one: a microphone on its own lead beside an audio interface, say. Both go through the effects, level and monitor switch of this channel, and both are in whatever is recorded.',
+                        second.on
+                          ? 'Its panel is beside this one, with its device, its channels and a level of its own. This takes it out again.'
+                          : 'Its panel opens beside this one. Two devices run on two clocks: see the panel for what that costs.',
+                        !enabled && waits,
+                      ),
+                    )}
+                  >
+                    2nd
+                  </button>
+                )}
               </div>
               <div
                 className="al-bar flex h-5 shrink-0 border-b border-al-border"

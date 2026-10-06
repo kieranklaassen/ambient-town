@@ -277,6 +277,7 @@ const INPUT = {
   set_live_input: refuse('live-input'),
   get_live_input: MAIN,
   set_input_source: refuse('live-input'),
+  set_second_input: refuse('live-input'),
   // Reading is sent on: a remote has no audio going out, so there is nothing of its own to read.
   get_audio_output: MAIN,
   set_audio_output: refuse('audio'),

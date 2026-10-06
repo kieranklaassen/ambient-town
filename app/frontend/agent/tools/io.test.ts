@@ -314,6 +314,7 @@ describe('get_live_input', () => {
       device: null,
       deviceId: null,
       devices: [],
+      second: { on: false, deviceId: 'any', channels: 'stereo', level: 1 },
       channels: 'stereo',
       monitor: true,
       level: 1,
@@ -481,6 +482,7 @@ describe('set_live_input', () => {
       device: 'Built-in Microphone',
       deviceId: null,
       devices: [],
+      second: { on: false, deviceId: 'any', channels: 'stereo', level: 1 },
       channels: 'stereo',
       monitor: true,
       level: 1,
@@ -739,6 +741,88 @@ describe('set_audio_output', () => {
       return false
     }
     expect(await refusal(host, 'set_audio_output', { deviceId: 'interface' })).toContain('NotAllowedError')
+  })
+})
+
+describe('set_second_input', () => {
+  const devices = [
+    { id: 'default', label: 'Default - USB microphone', groupId: 'usb' },
+    { id: 'usb', label: 'USB microphone', groupId: 'usb' },
+    { id: 'rack', label: 'Audio interface', groupId: 'rack' },
+    { id: 'link:Live/Main', label: 'Link: Main (Live)', link: { name: 'Main', peerName: 'Live' } },
+  ]
+  /** The first input open on the system's choice, which is the USB microphone. */
+  function hostOnUsb() {
+    const host = createTestHost()
+    host.page.input = { ...host.page.input, enabled: true, devices, second: { ...host.page.input.second, firstDeviceId: 'default' } }
+    return host
+  }
+
+  it('switches a second device on, on the first other one there is, and answers with the input as it then is', async () => {
+    const host = hostOnUsb()
+    const input = await call(host, 'set_second_input', { on: true })
+    // It is the page that opens it: here nothing has, so it is waited for.
+    expect(input.second).toEqual({ on: true, deviceId: 'any', channels: 'stereo', level: 1, state: 'waiting' })
+    expect(host.page.input.second).toMatchObject({ on: true, deviceId: null })
+  })
+
+  it('picks its device, its channels and its own level, and changes only what is given', async () => {
+    const host = hostOnUsb()
+    expect((await call(host, 'set_second_input', { on: true, deviceId: 'rack', channels: 'left', level: 0.5 })).second).toMatchObject({
+      on: true,
+      deviceId: 'rack',
+      channels: 'left',
+      level: 0.5,
+    })
+    expect((await call(host, 'set_second_input', { level: 1.5 })).second).toMatchObject({ on: true, deviceId: 'rack', channels: 'left', level: 1.5 })
+    expect((await call(host, 'set_second_input', { deviceId: 'any' })).second.deviceId).toBe('any')
+    expect(host.page.input.second.deviceId).toBeNull()
+    expect((await call(host, 'set_second_input', { on: false })).second).toEqual({ on: false, deviceId: 'any', channels: 'left', level: 1.5 })
+  })
+
+  it('says how it stands while it is on: the device it plays from, or why not', async () => {
+    const host = hostOnUsb()
+    host.page.input = {
+      ...host.page.input,
+      second: { ...host.page.input.second, on: true, enabled: true, deviceLabel: 'Audio interface' },
+    }
+    expect((await call(host, 'get_live_input')).second).toEqual({
+      on: true,
+      deviceId: 'any',
+      channels: 'stereo',
+      level: 1,
+      state: 'playing',
+      device: 'Audio interface',
+    })
+    host.page.input = {
+      ...host.page.input,
+      second: { ...host.page.input.second, enabled: false, deviceLabel: null, error: 'The microphone is in use elsewhere or could not be started.' },
+    }
+    expect((await call(host, 'get_live_input')).second).toMatchObject({ state: 'refused', error: 'The microphone is in use elsewhere or could not be started.' })
+    host.page.input = {
+      ...host.page.input,
+      second: { ...host.page.input.second, error: null, notice: 'Plays in once the input is on.' },
+    }
+    expect((await call(host, 'get_live_input')).second).toMatchObject({ state: 'waiting', waitingFor: 'Plays in once the input is on.' })
+    host.page.input = { ...host.page.input, second: { ...host.page.input.second, notice: null, busy: true } }
+    expect((await call(host, 'get_live_input')).second.state).toBe('opening')
+  })
+
+  it('refuses the device the first input is on, under whichever of its names, and changes nothing', async () => {
+    const host = hostOnUsb()
+    // The USB microphone is what the system's choice stands for: the same device as the first.
+    expect(await refusal(host, 'set_second_input', { on: true, deviceId: 'usb' })).toContain('"USB microphone" is the device the first input is on')
+    expect(await refusal(host, 'set_second_input', { deviceId: 'default' })).toContain('is the device the first input is on')
+    expect(host.page.input.second).toMatchObject({ on: false, deviceId: null })
+  })
+
+  it('refuses a device that is not listed, a Link channel, and a level its knob does not have', async () => {
+    const host = hostOnUsb()
+    expect(await refusal(host, 'set_second_input', { deviceId: 'gone' })).toContain('There is no input device "gone"')
+    expect(await refusal(host, 'set_second_input', { deviceId: 'link:Live/Main' })).toContain('A Link channel cannot be the second input')
+    expect(await refusal(host, 'set_second_input', { level: 3 })).toContain('level')
+    expect(await refusal(host, 'set_second_input', { channels: 'both' })).toContain('channels')
+    expect(host.page.input.second).toMatchObject({ on: false, deviceId: null, mode: 'stereo', gain: 1 })
   })
 })
 

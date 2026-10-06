@@ -670,6 +670,18 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       linkDelaySec: null,
       linkInputs: 'absent',
       linkOffers: [],
+      second: {
+        on: false,
+        deviceId: null,
+        mode: 'stereo',
+        gain: 1,
+        enabled: false,
+        busy: false,
+        error: null,
+        notice: null,
+        deviceLabel: null,
+        firstDeviceId: null,
+      },
     },
     output: {
       supported: true,
@@ -1777,6 +1789,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setInputMode: (mode) => {
       page.input = { ...page.input, mode }
+    },
+    setSecondInput: (change) => {
+      page.input = { ...page.input, second: { ...page.input.second, ...change } }
     },
     setOutputDevice: async (deviceId) => {
       const label = page.output.devices.find((device) => device.id === deviceId)?.label ?? null

@@ -111,6 +111,8 @@ import {
   type LiveEngine,
   liveInputConstraints,
   performedMix,
+  SECOND_INPUT_GAIN_MAX,
+  secondInputGain,
   SINE_KEY_GAIN,
   STROKE_LEAD_SEC,
   STROKE_PASSED_SEC,
@@ -2100,6 +2102,138 @@ describe('LiveEngine live input', () => {
     // Unwired, and left to whoever made it: nothing of the node's own was disconnected.
     expect(output.reaches(ctx.destination)).toBe(false)
     expect(ctx.streamSources[1].reaches(ctx.destination)).toBe(true)
+  })
+
+  it('plays a second device in beside the first, on the same track', async () => {
+    const { ctx, live } = await build()
+    withChannelNodes(ctx)
+    const first = mockStream()
+    const second = mockStream()
+    live.enableLiveInput(first.stream)
+    const strip = live.input.gainNode
+    expect(live.secondInputStream).toBeNull()
+
+    live.enableSecondInput(second.stream, 'left', 0.5)
+    expect(live.secondInputStream).toBe(second.stream)
+    expect(ctx.streamSources).toHaveLength(2)
+    // Both reach the mix through the one input track, which was not attached again for the second.
+    expect(live.input.gainNode).toBe(strip)
+    for (const source of ctx.streamSources) {
+      expect(source.reaches(strip as unknown as MockAudioNode)).toBe(true)
+      expect(source.reaches(ctx.destination)).toBe(true)
+    }
+    // Nothing of the first was let go of.
+    expect(first.stopped).toEqual([])
+
+    live.disableSecondInput()
+    expect(second.stopped).toEqual(['mic'])
+    expect(live.secondInputStream).toBeNull()
+    expect(ctx.streamSources[1].reaches(ctx.destination)).toBe(false)
+    // The first plays on, on the track as it stood.
+    expect(first.stopped).toEqual([])
+    expect(live.input.gainNode).toBe(strip)
+    expect(ctx.streamSources[0].reaches(ctx.destination)).toBe(true)
+  })
+
+  it('keeps the second device playing while the first is swapped, and the input on while either plays', async () => {
+    const { ctx, live } = await build()
+    const second = mockStream()
+    live.enableLiveInput(mockStream().stream)
+    live.enableSecondInput(second.stream)
+    const strip = live.input.gainNode
+    live.enableLiveInput(mockStream().stream)
+    // The first's old path is gone, the new one is in, and the track was not taken off for it.
+    expect(ctx.streamSources[0].reaches(ctx.destination)).toBe(false)
+    expect(ctx.streamSources[2].reaches(ctx.destination)).toBe(true)
+    expect(ctx.streamSources[1].reaches(ctx.destination)).toBe(true)
+    expect(live.input.gainNode).toBe(strip)
+    expect(second.stopped).toEqual([])
+
+    live.disableLiveInput()
+    expect(live.liveInputEnabled).toBe(true)
+    expect(ctx.streamSources[1].reaches(ctx.destination)).toBe(true)
+    live.disableSecondInput()
+    expect(live.liveInputEnabled).toBe(false)
+    expect(second.stopped).toEqual(['mic'])
+  })
+
+  it('gives the second device a level and a meter of its own', async () => {
+    const { ctx, live } = await build()
+    withChannelNodes(ctx)
+    expect(live.secondInputLevel()).toBe(0)
+    live.enableLiveInput(mockStream().stream)
+    live.enableSecondInput(mockStream().stream, 'stereo', 0.25)
+    const trim = ctx.gains.find((gain) => gain.gain.value === 0.25)!
+    expect(ctx.streamSources[1].reaches(trim)).toBe(true)
+    expect(ctx.streamSources[0].reaches(trim)).toBe(false)
+    ctx.currentTime = 2
+    live.setSecondInputGain(1.5)
+    expect(trim.gain.lastEvent('setTargetAtTime')?.args).toEqual([1.5, 2, 0.005])
+    // Never past what its knob can ask for.
+    live.setSecondInputGain(9)
+    expect(trim.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(SECOND_INPUT_GAIN_MAX)
+    expect(secondInputGain(-1)).toBe(0)
+    expect(secondInputGain(Number.NaN)).toBe(1)
+
+    const analysers = ctx.analysers.length
+    expect(live.secondInputLevel()).toBe(0)
+    expect(ctx.analysers).toHaveLength(analysers + 2)
+    const [left, right] = ctx.analysers.slice(analysers)
+    // After its own level, and not the first device's sound.
+    expect(trim.reaches(left)).toBe(true)
+    expect(ctx.streamSources[0].reaches(left)).toBe(false)
+    right.level = 0.6
+    expect(live.secondInputLevel()).toBeCloseTo(0.6, 6)
+    // The first device's meter does not read the second.
+    live.liveInputLevel()
+    const firstMeter = ctx.analysers[analysers + 2]
+    expect(ctx.streamSources[0].reaches(firstMeter)).toBe(true)
+    expect(ctx.streamSources[1].reaches(firstMeter)).toBe(false)
+    live.disableSecondInput()
+    expect(live.secondInputLevel()).toBe(0)
+    expect(trim.reaches(left)).toBe(false)
+  })
+
+  it('records both devices as they come in, and each for as long as it plays', async () => {
+    const { ctx, live } = await build()
+    await live.loopRecorder({ latencySec: () => 0.02, onLayer: () => {} }, { createNode: mockNodeFactory })
+    const node = ctx.workletNodes.find((worklet) => worklet.name === TAKE_RECORDER_PROCESSOR_NAME)!
+    live.setRecordWet(false)
+    live.enableLiveInput(mockStream().stream)
+    live.enableSecondInput(mockStream().stream)
+    expect(ctx.streamSources[0].reaches(node)).toBe(true)
+    expect(ctx.streamSources[1].reaches(node)).toBe(true)
+    // Another first device: the second is still heard, with the new one.
+    live.enableLiveInput(mockStream().stream)
+    expect(ctx.streamSources[0].reaches(node)).toBe(false)
+    expect(ctx.streamSources[1].reaches(node)).toBe(true)
+    expect(ctx.streamSources[2].reaches(node)).toBe(true)
+    live.disableSecondInput()
+    expect(ctx.streamSources[1].reaches(node)).toBe(false)
+    expect(ctx.streamSources[2].reaches(node)).toBe(true)
+    // With effects, both go through the one fader.
+    live.enableSecondInput(mockStream().stream)
+    live.setRecordWet(true)
+    const fader = live.input.strip.fader as unknown as MockAudioNode
+    expect(fader.isConnectedTo(node)).toBe(true)
+    expect(ctx.streamSources[3].reaches(fader)).toBe(true)
+    // Both gone, and then one back: what records is pointed at it again.
+    live.setRecordWet(false)
+    live.disableLiveInput()
+    live.disableSecondInput()
+    expect(ctx.streamSources[3].reaches(node)).toBe(false)
+    live.enableSecondInput(mockStream().stream)
+    expect(ctx.streamSources[4].reaches(node)).toBe(true)
+  })
+
+  it('releases the second device with the engine, and times a round trip on the first alone', async () => {
+    const { live } = await build()
+    const second = mockStream()
+    live.enableSecondInput(second.stream)
+    // The chirps are timed through the first device: a second one hears them at a delay of its own.
+    await expect(live.measureRoundTripLatency()).rejects.toThrow(/Enable the live input/)
+    await live.close()
+    expect(second.stopped).toEqual(['mic'])
   })
 
   it('says how long the master’s chain holds the sound back', async () => {

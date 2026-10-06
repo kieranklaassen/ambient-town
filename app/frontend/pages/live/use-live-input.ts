@@ -82,6 +82,12 @@ export interface InputDevice {
   id: string
   label: string
   /**
+   * What the browser groups the device under, where it says: two entries of
+   * one piece of hardware (the system's default beside the device it stands
+   * for) share it, which is how a second input stays off the first's device.
+   */
+  groupId?: string
+  /**
    * Set for a Link Audio channel another program sends, which is listed
    * after the browser's own inputs: the names it is known by.
    */
@@ -141,6 +147,7 @@ export function inputDevices(listed: readonly MediaDeviceInfo[]): InputDevice[] 
   return inputs.map((device, index) => ({
     id: device.deviceId,
     label: device.label || `Input ${index + 1}`,
+    ...(device.groupId ? { groupId: device.groupId } : {}),
   }))
 }
 

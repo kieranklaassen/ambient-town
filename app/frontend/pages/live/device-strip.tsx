@@ -16,6 +16,7 @@ import type { PresetPreview } from './instrument-picker'
 import InstrumentRack, { CHAIN_PANEL, LIST_FRAME, instrumentChoices } from './instrument-rack'
 import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputPanelProps } from './live-input-controls'
+import SecondInputControls from './second-input-controls'
 import MidiControls from './midi-controls'
 import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
 import MixView, { MixSide, type MixProps } from './mixer'
@@ -779,6 +780,12 @@ export default function DeviceStrip({
               <div className="w-[420px] shrink-0 [&>*]:h-full">
                 <LiveInputControls enabled={enabled} {...liveInput} />
               </div>
+              {liveInput.second?.on && (
+                // Beside the first, with no arrow between them: the two play in side by side and meet before the effects.
+                <div className="w-[262px] shrink-0 [&>*]:h-full">
+                  <SecondInputControls enabled={enabled} second={liveInput.second} />
+                </div>
+              )}
               <Flow kind="audio" />
               {record && (
                 <>
