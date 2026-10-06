@@ -101,7 +101,7 @@ describe('list_devices', () => {
 
     // The instruments that play another sound say so; nothing here is a hosted plug-in.
     const sampled = devices.filter((device: Result) => device.playsSample).map((device: Result) => device.deviceId)
-    expect(sampled.sort()).toEqual(['grain-synth', 'sampler'])
+    expect(sampled.sort()).toEqual(['grain-synth', 'sampler', 'zone-sampler'])
     expect(devices.filter((device: Result) => device.plugin || device.unavailable)).toEqual([])
   })
 

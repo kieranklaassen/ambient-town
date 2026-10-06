@@ -218,6 +218,7 @@ export const INSTRUMENTS = [
   'Wavetable',
   'West Coast',
   'Zither',
+  'Zone Sampler',
 ]
 
 /** The effects under the kinds the picker lists them by. */
@@ -256,7 +257,7 @@ export const COUNTS = {
   /** What a pack holds of each kind: sounds, presets and effect chains. */
   inAPack: 100,
   /** Presets in the bank: an instrument with its settings and its effects. */
-  bankPresets: 684,
+  bankPresets: 704,
   /** Effect chains in the bank. */
   bankChains: 218,
   /** The presets the effects have between them. */

@@ -122,6 +122,11 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
       case 'meters':
         // The library's meter-readback message; the sine core has no readings to report.
         break
+      case 'zones-begin':
+      case 'zone-sample':
+      case 'zones':
+        // The library's zone-device messages; the sine core holds no instrument of zones.
+        break
       case 'dispose':
         this.running = false
         this.release()
