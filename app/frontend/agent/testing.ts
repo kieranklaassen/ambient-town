@@ -658,6 +658,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     recording: { state: 'idle', error: null },
     keep: { state: 'idle', source: 'played', heldSec: 0, sections: [] },
+    sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
       const isTake = (sampleId: number | null) => takes.some((take) => take.id === sampleId)
@@ -1713,6 +1714,40 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setKeepSource: (source) => {
       page.keep = { state: 'idle', source, heldSec: 0, sections: [] }
+    },
+    // Sing with no microphone behind it: the switch opens the input, as the page's does, and hears nothing.
+    setSing: async (change) => {
+      log.push(`sing ${JSON.stringify(change)}`)
+      const { on, ...rest } = change
+      let note = page.sing.note
+      if (on === true) {
+        await host.enableLiveInput()
+        // The tests' input opens unless the page was given a reason it cannot.
+        note = page.input.error ? `Sing listens to the live input. ${page.input.error}` : null
+      }
+      const set = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
+      page.sing = { ...page.sing, ...set, on: on === undefined ? page.sing.on : on && note === null, note }
+    },
+    // Keep in the Record panel: the sections of the channel the mode makes, named as the page names them.
+    keepSung: async () => {
+      log.push('keep sung')
+      const hits = page.sing.mode === 'hits'
+      const channel = hits ? 'input' : 'keys'
+      const wanted = page.keep.sections.filter(
+        (held) => held.from === channel || (!hits && page.sing.voice && held.from === 'input'),
+      )
+      if (wanted.length === 0) {
+        return { kept: false, reason: hits ? 'No hits were heard in the last 32 seconds.' : 'Nothing was sung into notes in the last 32 seconds.' }
+      }
+      const kept = wanted.map((section) => {
+        const soundId = nextTakeSampleId(takes.map((take) => take.id))
+        const name = `${hits ? 'Hits' : section.from === 'input' ? 'Input' : 'Keys'} ${takeNumber(soundId)}`
+        takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: section.durationSec })
+        return { soundId, name, durationSec: section.durationSec, strokes: [], notes: hits ? 0 : section.notes }
+      })
+      const left = page.keep.sections.filter((held) => !wanted.includes(held))
+      page.keep = { ...page.keep, heldSec: left.reduce((total, held) => total + held.durationSec, 0), sections: left }
+      return { kept: true, takes: kept }
     },
     deleteTake: (sampleId) => {
       const at = takes.findIndex((take) => take.id === sampleId)

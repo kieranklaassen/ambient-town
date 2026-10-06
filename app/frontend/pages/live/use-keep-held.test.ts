@@ -38,6 +38,7 @@ async function keeping({
   strokes = [] as readonly SampleRegion[],
   inputOn = false,
   recording = false,
+  earlierSec = undefined as ((from: string) => number) | undefined,
 } = {}) {
   let onGhost: OnGhost = () => {}
   let onInputGhost: OnGhost | null = null
@@ -91,6 +92,7 @@ async function keeping({
         ensureSound: vi.fn(),
         onTake,
         pickBrush: vi.fn(),
+        earlierSec,
       })
     },
     { initialProps: { strokes, inputOn, recording } },
@@ -401,5 +403,76 @@ describe('what the engine holds of a kept take', () => {
     const held = engine.adoptSample.mock.calls[0][1] as { channels: Float32Array[] }
     expect(held.channels).toHaveLength(2)
     expect(held).toBe(onTake.mock.calls[0][1])
+  })
+})
+
+describe('a Keep that is not the plain one', () => {
+  it('keeps only the channels it names', async () => {
+    const { hook, buffer, inputBuffer, commit } = await keeping({ source: 'played', inputOn: true })
+    await act(async () => {
+      await hook.result.current.keep(undefined, undefined, { only: ['input'] })
+    })
+    expect(buffer.keepAll).not.toHaveBeenCalled()
+    expect(inputBuffer.keepAll).toHaveBeenCalledTimes(1)
+    expect((commit.mock.calls[0]![0] as SampleRegion[]).map((stroke) => stroke.name)).toEqual(['Input 1'])
+    await act(async () => {
+      await hook.result.current.keep(undefined, undefined, { only: ['keys'] })
+    })
+    expect(buffer.keepAll).toHaveBeenCalledTimes(1)
+    expect(inputBuffer.keepAll).toHaveBeenCalledTimes(1)
+  })
+
+  it('makes of a section what it is told to, under the name it is given, and drops one there is nothing to make of', async () => {
+    const { hook, engine, commit } = await keeping({ source: 'played', inputOn: true })
+    let outcome: Awaited<ReturnType<typeof hook.result.current.keep>> | undefined
+    await act(async () => {
+      outcome = await hook.result.current.keep(undefined, undefined, {
+        shape: (phrase, from) =>
+          from === 'keys'
+            ? null
+            : {
+                ...phrase,
+                audio: { sampleRate: 48000, channels: [new Float32Array(9600).fill(0.25)] },
+                durationSec: 0.2,
+                layers: [{ startSec: 3.5, durationSec: 0.2, offsetSec: 0, fadeInSec: 0, fadeOutSec: 0 }],
+              },
+        label: () => 'Hits',
+      })
+    })
+    expect(outcome).toMatchObject({ kept: true, takes: [{ name: 'Hits 1', durationSec: 0.2 }] })
+    expect(engine.adoptSample).toHaveBeenCalledTimes(1)
+    const [stroke] = commit.mock.calls[0]![0] as SampleRegion[]
+    expect(stroke).toMatchObject({ name: 'Hits 1', startSec: 3.5, durationSec: 0.2 })
+  })
+
+  it('says what it was told to say when nothing is left to keep', async () => {
+    const { hook, commit } = await keeping({ source: 'played' })
+    let outcome: Awaited<ReturnType<typeof hook.result.current.keep>> | undefined
+    await act(async () => {
+      outcome = await hook.result.current.keep(undefined, undefined, {
+        shape: () => null,
+        nothing: (window) => `No hits were heard in the last ${window} seconds.`,
+      })
+    })
+    expect(outcome).toEqual({ kept: false, reason: 'No hits were heard in the last 32 seconds.' })
+    expect(commit).not.toHaveBeenCalled()
+    expect(hook.result.current.note?.text).toBe('No hits were heard in the last 32 seconds.')
+  })
+
+  it('lands a channel earlier than it sounded where the page says so, and no further than the start of the field', async () => {
+    const early = await keeping({ source: 'played', inputOn: true, earlierSec: (from) => (from === 'keys' ? 0.09 : 0) })
+    await act(async () => {
+      await early.hook.result.current.keep()
+    })
+    const strokes = early.commit.mock.calls[0]![0] as SampleRegion[]
+    expect(strokes.map((stroke) => [stroke.name, +stroke.startSec.toFixed(3)])).toEqual([
+      ['Keys 1', 3.91],
+      ['Input 2', 4],
+    ])
+    const far = await keeping({ source: 'keys', earlierSec: () => 9 })
+    await act(async () => {
+      await far.hook.result.current.keep()
+    })
+    expect((far.commit.mock.calls[0]![0] as SampleRegion[])[0]!.startSec).toBe(0)
   })
 })

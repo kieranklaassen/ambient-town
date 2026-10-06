@@ -199,6 +199,9 @@ import {
   type VibeSetting,
 } from './vibes'
 
+/** Frames in a chunk of the sing capture: about a hundredth of a second, so a sung note is known soon after it settles. */
+export const SING_CHUNK_FRAMES = 512
+
 export type { LoadedSample }
 export { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, SCHEDULE_LOOKAHEAD_SEC, brushTrackName }
 
@@ -520,6 +523,8 @@ export class LiveEngine {
   private keepInputBufferValue: KeepBuffer | null = null
   // A take is being recorded: the buffer that listens to the input hears nothing.
   private keepInputHeld = false
+  // Listens to the input for what is sung into it: a capture of its own, in small chunks.
+  private singRecorderValue: TakeRecorder | null = null
   // True while the keep capture is one of the master's taps: the master hands out copies of its output itself.
   private keepTapped = false
   // Layers playing their first repetition in place of their strokes, by take;
@@ -1889,6 +1894,39 @@ export class LiveEngine {
     return this.keepInputBufferValue
   }
 
+  /**
+   * A capture of the live input for what is sung into it (`sing-listener.ts`):
+   * one channel, as the input comes in, ahead of its effects, level and
+   * monitor switch, in chunks short enough to follow a voice by. It follows
+   * the input when a device is swapped. Made on first use and kept; it hears
+   * nothing until it is started.
+   */
+  async singRecorder(devices: TakeRecorderOptions = {}): Promise<TakeRecorder> {
+    if (this.singRecorderValue) return this.singRecorderValue
+    const recorder = await TakeRecorder.create(this.context, {
+      channelCount: 1,
+      chunkFrames: SING_CHUNK_FRAMES,
+      ...devices,
+    })
+    // Another call got there while the worklet loaded.
+    if (this.singRecorderValue) {
+      recorder.dispose()
+      return this.singRecorderValue
+    }
+    this.singRecorderValue = recorder
+    this.tapSing()
+    return recorder
+  }
+
+  /** Points the sing capture at the input as it comes in, or at nothing. */
+  private tapSing(): void {
+    const recorder = this.singRecorderValue
+    if (!recorder) return
+    const format = this.inputFormat
+    if (format) recorder.connect(format.output)
+    else recorder.disconnect()
+  }
+
   /** What Keep listens to. */
   get keepSource(): KeepSource {
     return this.keepSourceValue
@@ -2158,6 +2196,7 @@ export class LiveEngine {
   private tapInput(): void {
     // The input's keep buffer hears it the way takes do.
     this.tapKeepInput()
+    this.tapSing()
     const recorder = this.takeRecorder
     if (!recorder) return
     const format = this.inputFormat
@@ -2350,6 +2389,7 @@ export class LiveEngine {
     this.keepBufferValue?.dispose()
     this.keepInputBufferValue?.dispose()
     this.keepInputRecorder?.dispose()
+    this.singRecorderValue?.dispose()
     if (this.keepTapped && this.keepRecorder) this.engine.master.removeTap(this.keepRecorder.node)
     this.keepRecorder?.dispose()
     for (const { bridge } of this.standIns.values()) bridge.stop()
