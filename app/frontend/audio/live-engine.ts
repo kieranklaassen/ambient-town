@@ -2168,7 +2168,8 @@ export class LiveEngine {
    * A capture of the live input for what is sung into it (`sing-listener.ts`):
    * one channel, as the input comes in, ahead of its effects, level and
    * monitor switch, in chunks short enough to follow a voice by. It follows
-   * the input when a device is swapped. Made on first use and kept; it hears
+   * the input when a device is swapped, and goes over to the second device
+   * for as long as one plays in. Made on first use and kept; it hears
    * nothing until it is started.
    */
   async singRecorder(devices: TakeRecorderOptions = {}): Promise<TakeRecorder> {
@@ -2188,12 +2189,18 @@ export class LiveEngine {
     return recorder
   }
 
-  /** Points the sing capture at the input as it comes in, or at nothing. */
+  /**
+   * Points the sing capture at the voice, or at nothing. While a second
+   * device plays in that is the voice's microphone, and Sing hears it alone,
+   * as it comes in: after its channels and ahead of its own level, a voice
+   * over or not, so an instrument on the first device is not sung along
+   * with. With no second device, the input as it comes in.
+   */
   private tapSing(): void {
     const recorder = this.singRecorderValue
     if (!recorder) return
-    const dry = this.inputDry
-    if (dry) recorder.connect(dry)
+    const voice = this.second?.format.output ?? this.inputDry
+    if (voice) recorder.connect(voice)
     else recorder.disconnect()
   }
 

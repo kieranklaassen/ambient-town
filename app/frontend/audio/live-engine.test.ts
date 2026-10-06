@@ -2296,6 +2296,40 @@ describe('LiveEngine live input', () => {
     expect(toLimiter.gain.lastEvent('setTargetAtTime')).toBeUndefined()
   })
 
+  it('has Sing listen to the second device alone while one plays in, and to the input again without it', async () => {
+    const { ctx, live } = await build()
+    withChannelNodes(ctx)
+    const sing = (await live.singRecorder({ createNode: mockNodeFactory })).node as unknown as MockAudioNode
+    live.enableLiveInput(mockStream().stream)
+    expect(ctx.streamSources[0].reaches(sing)).toBe(true)
+
+    // The voice's microphone: Sing goes over to it, ahead of its own level, and lets go of the first device.
+    live.enableSecondInput(mockStream().stream, 'left', 0.25)
+    const trim = ctx.gains.find((gain) => gain.gain.value === 0.25)!
+    expect(ctx.streamSources[1].reaches(sing)).toBe(true)
+    expect(ctx.streamSources[0].reaches(sing)).toBe(false)
+    expect(trim.reaches(sing)).toBe(false)
+    // A voice over or not: it is the same microphone either way.
+    live.setSecondInputVoiceOver(true)
+    expect(ctx.streamSources[1].reaches(sing)).toBe(true)
+    // The first device swapped under it: still the second.
+    live.enableLiveInput(mockStream().stream)
+    expect(ctx.streamSources[1].reaches(sing)).toBe(true)
+    expect(ctx.streamSources[2].reaches(sing)).toBe(false)
+    // Another second device: that one.
+    live.enableSecondInput(mockStream().stream)
+    expect(ctx.streamSources[1].reaches(sing)).toBe(false)
+    expect(ctx.streamSources[3].reaches(sing)).toBe(true)
+
+    // The second gone: the input as it comes in again.
+    live.disableSecondInput()
+    expect(ctx.streamSources[3].reaches(sing)).toBe(false)
+    expect(ctx.streamSources[2].reaches(sing)).toBe(true)
+    // And with no device at all, nothing.
+    live.disableLiveInput()
+    expect(ctx.streamSources[2].reaches(sing)).toBe(false)
+  })
+
   it('releases the second device with the engine, and times a round trip on the first alone', async () => {
     const { live } = await build()
     const second = mockStream()

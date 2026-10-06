@@ -40,16 +40,27 @@ together and both are in whatever is recorded.
 | Device, channels, meter | its own | its own |
 | Level against the other | (the measure: as it comes in) | **Level**, 0 to 2 |
 | Effects, Level, Pan, Monitor | the Mic channel's, over both | the same |
-| Record, Keep, Sing and the other recording modes | hear both | hear both |
+| Record, Keep and the other recording modes | hear both | hear both |
+| Sing | not heard while a second device plays | heard alone |
 | Measure (the round trip) | this device alone | not measured |
 
 The two meet ahead of the channel's effects (`LiveEngine.inputJoin`), so
 there is one Mic channel as before, with one chain. A take recorded with
 effects or without holds both devices, at the levels they had against each
-other. Whatever else listens to the input as it comes in (Keep, Sing, the
-other modes of the Record panel) is tapped at the same place; that those
-hear both is read from the code and the engine's tests, and Record's take
-is what was measured in the built app.
+other. Whatever else listens to the input as it comes in (Keep, the other
+modes of the Record panel) is tapped at the same place; that those hear
+both is read from the code and the engine's tests, and Record's take is
+what was measured in the built app.
+
+**Sing is the exception: it listens to the second device alone** for as
+long as one plays in. The second device is taken as the voice's
+microphone, so a line is sung into it while an instrument plays on the
+first, and the instrument is not sung along with. Sing hears it as it
+comes in (after its channels, ahead of its own Level), a voice over or
+not, and goes back to the first device when the second is switched off or
+unplugged. Its status line says "Sing into the 2nd input" then, and
+**+ Voice** keeps the second device's sound as the voice. The notes are
+still placed by the first device's latency.
 
 The second device follows the first: it is opened when the input comes on
 and closed when it goes off, so the input's power switch and Record cover
@@ -81,9 +92,9 @@ device is in it. What follows from where it goes in:
   it does a quiet mix (a voice alone, with nothing else sounding, came up
   by 8 dB within six seconds in the check). With the limiter taken off the
   master the voice goes straight to the output.
-- It is in no take of the input. Record, Keep, Sing and the other modes
-  of the Record panel, listening to the input, hear the first device
-  alone. What records the output after the limiter has it: Tape set to
+- It is in no take of the input. Record, Keep and the other modes of the
+  Record panel, listening to the input, hear the first device alone. Sing
+  still listens to it: a voice over can be sung into melody. What records the output after the limiter has it: Tape set to
   Piece, Keep set to the whole mix while the limiter's Auto gain is off
   (with it on, Keep takes the mix as it goes into the limiter, where the
   voice is not), and the master sent over Link. That part is read from the
@@ -222,6 +233,12 @@ limiter on, a voice twice as loud and pushed 12 dB further peaked at
 and nothing of the voice (−164 dB). The first device read the same to
 0.01 dB in every 20 ms across the switch, and the voice was never quieter
 than on the quieter of its two ways.
+
+**Sing:** `sing.mjs`, 15 checks, all passing. The first made device hums
+a D and the second an A, so the note Sing hears names the device: a D with
+one device, an A from the moment the second plays in (as a voice over too,
+and with its Level at nothing), a D again when the second is switched off
+or unplugged while Sing listens.
 
 ## What nobody has tried
 

@@ -87,7 +87,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
       powered={second.on}
       disabled={!enabled}
       onPowerChange={second.onOnChange}
-      info="A second device playing in at the same time as the first, on the same channel: a microphone on its own lead beside an audio interface, say. It has its own channels and its own level, and then goes through the effects, level and monitor switch of this channel with the first, so both are heard together and both are in whatever is recorded. Voice over sends it past all of that and past the master’s reverb instead, to speak dry over the music. It is kept in this browser, not in the piece."
+      info="A second device playing in at the same time as the first, on the same channel: a microphone on its own lead beside an audio interface, say. It has its own channels and its own level, and then goes through the effects, level and monitor switch of this channel with the first, so both are heard together and both are in whatever is recorded. Sing listens to this device alone while it plays: it is taken as the voice’s microphone. Voice over sends it past all of that and past the master’s reverb instead, to speak dry over the music. It is kept in this browser, not in the piece."
       powerInfo="Takes the second device out and shuts this panel. The 2nd cell beside the first input's device brings it back, set as it was."
       data-testid="device-second-input"
     >
@@ -157,7 +157,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
               data-testid="second-input-voice-over"
               {...infoProps(
                 'Voice over',
-                'Plays the second device dry over the music: past the effects, level, pan and monitor switch of this channel, and past the master’s reverb, vibe, Tone and effects, into the master’s limiter alone. So a voice stays out of the reverb while the instrument on the first device is in it. It is heard whether Monitor is on or not, its Level here is how loud it is, and it is in no take of the input: Record, Keep and Sing hear the first device only. What records the whole output has it: Tape set to Piece, and the master sent over Link. Off, the second device goes through this channel with the first.',
+                'Plays the second device dry over the music: past the effects, level, pan and monitor switch of this channel, and past the master’s reverb, vibe, Tone and effects, into the master’s limiter alone. So a voice stays out of the reverb while the instrument on the first device is in it. It is heard whether Monitor is on or not, its Level here is how loud it is, and it is in no take of the input: Record and Keep hear the first device only. Sing still listens to it. What records the whole output has it: Tape set to Piece, and the master sent over Link. Off, the second device goes through this channel with the first.',
               )}
             >
               Voice over

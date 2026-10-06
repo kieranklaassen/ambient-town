@@ -1473,7 +1473,12 @@ describe('set_sing and keep_sung', () => {
       },
     }
     const result = await call(host, 'set_sing')
-    expect(result).toMatchObject({ on: false, mode: 'voice', snap: true, keepVoice: false, keepFrom: 'played' })
+    expect(result).toMatchObject({ on: false, mode: 'voice', snap: true, keepVoice: false, keepFrom: 'played', listensTo: 'live input' })
+    // A second device playing in is the voice's microphone: Sing listens to that one.
+    host.page.input = { ...host.page.input, second: { ...host.page.input.second, on: true, enabled: true } }
+    expect((await call(host, 'set_sing')).listensTo).toBe('second input')
+    host.page.input = { ...host.page.input, second: { ...host.page.input.second, enabled: false } }
+    expect((await call(host, 'set_sing')).listensTo).toBe('live input')
     expect(result.heard).toEqual({
       notes: [
         { note: 60, name: 'C4', agoSec: 3.21, durationSec: 0.5 },

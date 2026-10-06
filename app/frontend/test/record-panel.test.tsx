@@ -97,6 +97,21 @@ describe('the Record panel', () => {
     expect(record.onNoteDismiss).toHaveBeenCalledTimes(1)
   })
 
+  it('says it listens to the second input device while one plays in', () => {
+    const one = panel(tools({ on: true }))
+    expect(screen.getByTestId('sing-status').textContent).toBe('Hum, sing or whistle')
+    expect(text('sing-on')).toContain('With a second input device on')
+    one.unmount()
+    const two = panel(tools({ on: true, second: true }))
+    expect(screen.getByTestId('sing-status').textContent).toBe('Sing into the 2nd input')
+    expect(text('sing-on')).toContain('Sing listens to that one alone')
+    expect(text('sing-on')).toContain('not the instrument on the first')
+    expect(undescribedControls(two.container)).toEqual([])
+    two.unmount()
+    panel(tools({ on: true, second: true, mode: 'hits' }))
+    expect(screen.getByTestId('sing-status').textContent).toBe('Boom, ka, tss · 2nd input')
+  })
+
   it('waits for audio, and for a Keep that is landing', () => {
     panel(tools({ keeping: true }), false)
     expect((screen.getByTestId('sing-on') as HTMLButtonElement).disabled).toBe(true)

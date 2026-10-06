@@ -6415,6 +6415,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             sing: {
             on: sing.on,
             busy: sing.busy,
+            second: secondInput.capture.enabled,
             mode: sing.mode,
             snap: sing.snap,
             voice: sing.voice,
