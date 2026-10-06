@@ -224,7 +224,7 @@ import {
   storeZoom,
   type FollowState,
 } from './timeline-view'
-import SettingsMenu from './settings-menu'
+import SettingsMenu, { type SettingsSection } from './settings-menu'
 import { playOnceRead, soundTrack, trackSound, type MoveOptions } from './perform'
 import PerformDeck, { type CueLook } from './perform-deck'
 import { cueSampleId } from './perform-view'
@@ -679,6 +679,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Find: the list of everything the app does, over the field.
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  /** The section the settings were last asked to open at; a new object each time, so the same one can be asked for again. */
+  const [settingsAt, setSettingsAt] = useState<{ section: SettingsSection } | null>(null)
   // What the header's CPU and memory cell reads; the agent's tool reads the same figures.
   const [performanceOpen, setPerformanceOpen] = useState(false)
   const [performanceMonitor] = useState(
@@ -1303,7 +1305,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             named: linkState.named,
             onStartStopSyncChange: (on) => void changeLink({ startStopSync: on }),
             onAudioChange: (on) => void changeLink({ audio: on }),
-            onConfigure: () => setSettingsOpen(true),
+            onConfigure: () => {
+              setSettingsAt({ section: 'link' })
+              setSettingsOpen(true)
+            },
           }
         : undefined,
     [link, linkState.startStopSync, linkState.audio, linkState.audioError, linkState.named, changeLink],
@@ -4783,6 +4788,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     <SettingsMenu
       open={settingsOpen}
       onOpenChange={setSettingsOpen}
+      openAt={settingsAt}
       scheme={scheme}
       onSchemeChange={changeScheme}
       onShortcuts={() => setShortcutsOpen(true)}

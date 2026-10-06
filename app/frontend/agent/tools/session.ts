@@ -113,7 +113,7 @@ export function describePerformance(reading: PerformanceReading) {
 export const START_AUDIO_TIMEOUT_MS = 6_000
 const START_AUDIO_POLL_MS = 50
 
-/** The local bridge as the settings panel shows it: the switch, where it stands, and the lines that connect an agent. */
+/** The local bridge as the settings show it: the switch, where it stands, and the lines that connect an agent. */
 export function describeOutsideAgent(host: AgentHost) {
   const { on, status, agents, commands, desktop } = host.state().outsideAgent
   return {
@@ -128,7 +128,7 @@ export function describeOutsideAgent(host: AgentHost) {
   }
 }
 
-/** Where a key was found, in the words the settings panel uses. */
+/** Where a key was found, in the words the settings use. */
 const KEY_FOUND: Record<KeySource, string> = {
   given: 'the person gave it to the app (Use key on clipboard)',
   environment: 'ANTHROPIC_API_KEY, set where the app was started',
@@ -154,7 +154,7 @@ function accountKeyNote(key: AccountKeyStatus): string {
 }
 
 /**
- * The agent's key as the settings panel shows it: in the desktop app where the
+ * The agent's key as the settings show it: in the desktop app where the
  * app found its own, on the site whose key the signed-in account's agent asks
  * with. Never the key: where it came from and how it ends.
  */
@@ -200,7 +200,7 @@ const MODEL_FROM: Record<ModelFrom, string> = {
   default: 'the one the app asks when none is picked',
 }
 
-/** The model the desktop app's agent asks, and the ones there are to pick from, as the settings panel shows them. */
+/** The model the desktop app's agent asks, and the ones there are to pick from, as the settings show them. */
 export function describeAgentModel(host: AgentHost) {
   const key = host.state().agentKey
   if (key === null) return { desktop: false, note: NO_MODEL_HERE }
@@ -692,7 +692,7 @@ export const sessionTools: AgentTool[] = [
         fail('The page can be drawn larger only on a touch screen, where it is the whole tab or scales itself: not on a desktop, and not inside a page that leaves it no way to. Nothing was changed.')
       }
       if (args.displaySize !== undefined && args.displaySize > 100 && host.state().displaySize.restarts) {
-        fail('Inside another page, the app starts again to be drawn larger, and that would end this conversation. Ask the person to pick the size in the Settings menu, under Size. Nothing was changed.')
+        fail('Inside another page, the app starts again to be drawn larger, and that would end this conversation. Ask the person to pick the size in the settings, under Look. Nothing was changed.')
       }
       if (args.browserMode !== undefined || args.browserTab !== undefined) {
         host.showBrowser({
@@ -787,7 +787,7 @@ export const sessionTools: AgentTool[] = [
     name: 'set_outside_agent',
     title: 'Let an outside agent in',
     description:
-      'Switches the way in for an agent that is not in the app, such as Claude Code or Codex in a terminal: Outside agent in the settings panel. On, the page looks for the bridge on this machine (the desktop app runs it; in a browser the person starts it with "npm run bridge") and an agent that has it as an MCP server gets every tool here. The answer says where the bridge stands, which agents have come over it, and the lines to run once in a terminal so Claude Code or Codex finds it: read them out to the person when they ask how to connect. Off shuts it; an agent that came in over the bridge shuts itself out with that.',
+      'Switches the way in for an agent that is not in the app, such as Claude Code or Codex in a terminal: Outside agent in the settings, under Agent. On, the page looks for the bridge on this machine (the desktop app runs it; in a browser the person starts it with "npm run bridge") and an agent that has it as an MCP server gets every tool here. The answer says where the bridge stands, which agents have come over it, and the lines to run once in a terminal so Claude Code or Codex finds it: read them out to the person when they ask how to connect. Off shuts it; an agent that came in over the bridge shuts itself out with that.',
     area: 'session',
     input: object({ on: boolean('Look for the bridge (true) or shut it (false). Left out, the answer only reports.') }),
     run: async (args: { on?: boolean }, host) => {
@@ -800,7 +800,7 @@ export const sessionTools: AgentTool[] = [
     name: 'set_agent_key',
     title: 'Find the agent window\'s key',
     description:
-      'The API key the agent asks its model with: Agent key in the settings panel. In the desktop app the app looks for one on the person\'s computer so that nothing has to be set up: ANTHROPIC_API_KEY where the app was started and in their login shell, then the env of Claude Code\'s settings; a key the person gave the app comes first. automatic switches that looking on (true) or off (false); lookAgain looks once more, for after the person has set a key somewhere. With neither, the answer only reports: whether there is a key (available), where it came from (source, found), how it ends (hint: its last four characters and never more), the model it asks, and what was seen and left alone (passed: "login" is a Claude Code login, which is for Claude Code only and is never used; "gateway" a key for a gateway; "admin" an admin key). On the site, signed in, the answer says under account whose key the agent asks with: the account\'s own, which the server keeps encrypted (source "account", with how it ends), or the server\'s (source "server"); in the desktop app, signed in, account says whether the account keeps one (kept). No tool reads the key or is handed one: pasting a key for the account to keep, giving the app one from the clipboard, sending the app\'s key to the account, and having either forget its key, are the person\'s own presses in Settings. Anywhere but the desktop app automatic and lookAgain change nothing and the answer says where the key is instead.',
+      'The API key the agent asks its model with: Agent key in the settings, under Agent. In the desktop app the app looks for one on the person\'s computer so that nothing has to be set up: ANTHROPIC_API_KEY where the app was started and in their login shell, then the env of Claude Code\'s settings; a key the person gave the app comes first. automatic switches that looking on (true) or off (false); lookAgain looks once more, for after the person has set a key somewhere. With neither, the answer only reports: whether there is a key (available), where it came from (source, found), how it ends (hint: its last four characters and never more), the model it asks, and what was seen and left alone (passed: "login" is a Claude Code login, which is for Claude Code only and is never used; "gateway" a key for a gateway; "admin" an admin key). On the site, signed in, the answer says under account whose key the agent asks with: the account\'s own, which the server keeps encrypted (source "account", with how it ends), or the server\'s (source "server"); in the desktop app, signed in, account says whether the account keeps one (kept). No tool reads the key or is handed one: pasting a key for the account to keep, giving the app one from the clipboard, sending the app\'s key to the account, and having either forget its key, are the person\'s own presses in Settings. Anywhere but the desktop app automatic and lookAgain change nothing and the answer says where the key is instead.',
     area: 'session',
     input: object({
       automatic: boolean('Have the app look for a key on this computer (true), or look nowhere and use only a key the person gave it (false).'),
@@ -819,7 +819,7 @@ export const sessionTools: AgentTool[] = [
     name: 'set_agent_model',
     title: 'Pick the agent\'s model',
     description:
-      'The model the agent window of the desktop app and Make in the browser ask: Model, under Agent key in the settings panel. model is the id of one of the models the answer lists (models: each with its id, its name and how it stands beside the others). The next message goes to it and a conversation under way carries on, this one included, so pick another only when the person asks for it. With no model the answer only reports: the one in use (model) and where that came from (modelFrom: "chosen" in Settings, "environment" for AMBIENT_LIVE_AGENT_MODEL, "default" for neither). Anywhere but the desktop app this changes nothing and says where the model is set instead.',
+      'The model the agent window of the desktop app and Make in the browser ask: Model, under Agent key in the Agent section of the settings. model is the id of one of the models the answer lists (models: each with its id, its name and how it stands beside the others). The next message goes to it and a conversation under way carries on, this one included, so pick another only when the person asks for it. With no model the answer only reports: the one in use (model) and where that came from (modelFrom: "chosen" in Settings, "environment" for AMBIENT_LIVE_AGENT_MODEL, "default" for neither). Anywhere but the desktop app this changes nothing and says where the model is set instead.',
     area: 'session',
     input: object({ model: string('The id of the model to ask, as the answer lists them: claude-opus-5-5, say.') }),
     run: async (args: { model?: string }, host) => {

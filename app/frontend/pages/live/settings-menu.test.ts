@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { panelFit, panelFocusStep, panelPlace } from './settings-menu'
+import { panelFit, panelFocusStep, panelPlace, sectionStep, settingsSections } from './settings-menu'
 
 describe('panelPlace', () => {
   it('hangs the panel under the cell with their right edges together', () => {
@@ -66,5 +66,48 @@ describe('panelFocusStep', () => {
 
   it('moves nothing in a panel with no rows', () => {
     expect(panelFocusStep('Tab', false, -1, 0)).toBeNull()
+  })
+})
+
+describe('settingsSections', () => {
+  it('lists Look, Agent and General anywhere, and the rest where there is something to show in them', () => {
+    expect(settingsSections({ audio: false, link: false, files: false, account: false })).toEqual(['look', 'agent', 'general'])
+    // A browser tab on the site, signed in.
+    expect(settingsSections({ audio: true, link: false, files: false, account: true })).toEqual([
+      'look',
+      'audio',
+      'agent',
+      'account',
+      'general',
+    ])
+    // The desktop app, signed in: every section, in the sidebar's order.
+    expect(settingsSections({ audio: true, link: true, files: true, account: true })).toEqual([
+      'look',
+      'audio',
+      'link',
+      'files',
+      'agent',
+      'account',
+      'general',
+    ])
+  })
+})
+
+describe('sectionStep', () => {
+  it('goes down and up the sidebar and round its ends', () => {
+    expect(sectionStep('ArrowDown', 0, 4)).toBe(1)
+    expect(sectionStep('ArrowDown', 3, 4)).toBe(0)
+    expect(sectionStep('ArrowUp', 0, 4)).toBe(3)
+    expect(sectionStep('ArrowUp', 2, 4)).toBe(1)
+  })
+
+  it('goes to the two ends with Home and End', () => {
+    expect(sectionStep('Home', 2, 4)).toBe(0)
+    expect(sectionStep('End', 0, 4)).toBe(3)
+  })
+
+  it('leaves every other key to the rows, and has nowhere to go with no sections', () => {
+    for (const key of ['ArrowLeft', 'ArrowRight', 'Tab', 'Enter', 'a']) expect(sectionStep(key, 1, 4), key).toBeNull()
+    expect(sectionStep('ArrowDown', 0, 0)).toBeNull()
   })
 })

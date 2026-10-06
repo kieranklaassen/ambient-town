@@ -314,7 +314,8 @@ describe('SettingsMenu', () => {
     const { toggle } = setup()
     toggle.focus()
     fireEvent.click(toggle)
-    expect(document.activeElement).toBe(screen.getByTestId('scheme-graphite'))
+    // The sidebar's row of the section that shows.
+    expect(document.activeElement).toBe(screen.getByTestId('settings-section-look'))
 
     // The page closes it, as Escape does through the keymap.
     fireEvent.click(screen.getByTestId('close-from-page'))
@@ -329,6 +330,10 @@ describe('SettingsMenu', () => {
     const press = (key: string, shiftKey = false) =>
       fireEvent.keyDown(document.activeElement ?? panel, { key, shiftKey })
 
+    // From the section's row in the sidebar, Tab goes into its rows.
+    expect(document.activeElement).toBe(screen.getByTestId('settings-section-look'))
+    press('Tab')
+    expect(document.activeElement).toBe(screen.getByTestId('scheme-graphite'))
     press('Tab')
     expect(document.activeElement).toBe(screen.getByTestId('scheme-paper'))
     press('ArrowRight')
@@ -338,20 +343,112 @@ describe('SettingsMenu', () => {
       press('ArrowRight')
       expect(document.activeElement).toBe(screen.getByTestId(`scheme-${scheme}`))
     }
+    // After the section's last row comes Close, and no row of a section that does not show.
     press('ArrowDown')
-    expect(document.activeElement).toBe(screen.getByTestId('settings-shortcuts'))
+    expect(document.activeElement).toBe(screen.getByTestId('settings-close'))
+    // Past Close comes the section's row in the sidebar again, and no other section's.
     press('Tab')
-    expect(document.activeElement).toBe(screen.getByTestId('outside-agent-off'))
-    press('Tab')
-    expect(document.activeElement).toBe(screen.getByTestId('outside-agent-on'))
-    press('Tab')
-    press('Tab')
-    expect(document.activeElement).toBe(screen.getByTestId('sign-out'))
-    // Past the last row comes the first.
-    press('Tab')
-    expect(document.activeElement).toBe(screen.getByTestId('scheme-graphite'))
+    expect(document.activeElement).toBe(screen.getByTestId('settings-section-look'))
     press('Tab', true)
+    expect(document.activeElement).toBe(screen.getByTestId('settings-close'))
+    press('Tab', true)
+    expect(document.activeElement).toBe(screen.getByTestId('scheme-mist'))
+  })
+
+  it('lists its sections down the left, shows the rows of one, and goes from one to the next with the arrows', () => {
+    const { toggle } = setup()
+    fireEvent.click(toggle)
+    const sections = within(screen.getByRole('tablist', { name: 'Settings sections' })).getAllByRole('tab')
+    // In a browser tab with someone signed in: no Audio handed in, no Link and no watched folder.
+    expect(sections.map((tab) => tab.textContent)).toEqual(['Look', 'Agent', 'Account', 'General'])
+    expect(sections.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false', 'false'])
+    const shown = () => screen.getAllByRole('tabpanel').map((pane) => pane.getAttribute('data-testid'))
+    expect(shown()).toEqual(['settings-pane-look'])
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(sections[0].id)
+
+    // Down goes to the next section and shows it; the keys stay on the sidebar.
+    fireEvent.keyDown(sections[0], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(sections[1])
+    expect(sections[1].getAttribute('aria-selected')).toBe('true')
+    expect(shown()).toEqual(['settings-pane-agent'])
+    // Up from the first goes to the last, End and Home to the two ends.
+    fireEvent.keyDown(sections[1], { key: 'ArrowUp' })
+    fireEvent.keyDown(sections[0], { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(sections[3])
+    expect(shown()).toEqual(['settings-pane-general'])
+    fireEvent.keyDown(sections[3], { key: 'Home' })
+    expect(shown()).toEqual(['settings-pane-look'])
+    fireEvent.keyDown(sections[0], { key: 'End' })
+    expect(shown()).toEqual(['settings-pane-general'])
+
+    // A press picks one, and Tab walks that one's rows.
+    fireEvent.click(sections[2])
+    expect(shown()).toEqual(['settings-pane-account'])
+    sections[2].focus()
+    fireEvent.keyDown(sections[2], { key: 'Tab' })
     expect(document.activeElement).toBe(screen.getByTestId('sign-out'))
+    // Only the picked section's row can be tabbed to.
+    expect(sections.map((tab) => tab.tabIndex)).toEqual([-1, -1, 0, -1])
+  })
+
+  it('keeps the section it was left on, and Close shuts it', () => {
+    const { toggle } = setup()
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByTestId('settings-section-general'))
+    fireEvent.click(screen.getByTestId('settings-close'))
+    expect(screen.queryByTestId('settings-panel')).toBeNull()
+    expect(document.activeElement).toBe(toggle)
+
+    fireEvent.click(toggle)
+    expect(screen.getByTestId('settings-section-general').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(screen.getByTestId('settings-section-general'))
+  })
+
+  it('has no Account section with nobody signed in', () => {
+    const { toggle } = setup({ account: null })
+    fireEvent.click(toggle)
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Look', 'Agent', 'General'])
+  })
+
+  it('opens at the section it is asked for, each time it is asked, and shows the first when the one that showed has gone', () => {
+    const base = {
+      onOpenChange: () => {},
+      scheme: 'graphite' as const,
+      onSchemeChange: () => {},
+      onShortcuts: () => {},
+      outsideAgent: { on: false, status: 'off' as const, agents: [], commands: null, desktop: false, note: null, setOn: () => {} },
+      canClear: true,
+      onClear: () => {},
+      onSignOut: () => {},
+    }
+    const picked = () => screen.getAllByRole('tab').find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent
+    const { rerender } = render(
+      <main data-lm-theme="graphite">
+        <SettingsMenu {...base} open account="kieran@example.com" openAt={{ section: 'account' }} />
+      </main>,
+    )
+    expect(picked()).toBe('Account')
+    expect(screen.getByRole('tabpanel').getAttribute('data-testid')).toBe('settings-pane-account')
+
+    // Another section is looked at, and the same one is asked for again: a new asking, so it shows again.
+    fireEvent.click(screen.getByTestId('settings-section-general'))
+    expect(picked()).toBe('General')
+    rerender(
+      <main data-lm-theme="graphite">
+        <SettingsMenu {...base} open account="kieran@example.com" openAt={{ section: 'account' }} />
+      </main>,
+    )
+    expect(picked()).toBe('Account')
+
+    // Signed out, Account is no section any more: the first one shows.
+    rerender(
+      <main data-lm-theme="graphite">
+        <SettingsMenu {...base} open account={null} openAt={null} />
+      </main>,
+    )
+    expect(screen.queryByTestId('settings-section-account')).toBeNull()
+    expect(picked()).toBe('Look')
+    expect(screen.getByRole('tabpanel').getAttribute('data-testid')).toBe('settings-pane-look')
   })
 
   it('skips Clear field while there is nothing to clear', () => {
@@ -362,9 +459,11 @@ describe('SettingsMenu', () => {
     fireEvent.click(clear)
     expect(onClear).not.toHaveBeenCalled()
 
-    screen.getByTestId('outside-agent-on').focus()
+    // Keyboard shortcuts is the row before it in General; the row after is Close.
+    fireEvent.click(screen.getByTestId('settings-section-general'))
+    screen.getByTestId('settings-shortcuts').focus()
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(screen.getByTestId('sign-out'))
+    expect(document.activeElement).toBe(screen.getByTestId('settings-close'))
   })
 
   it('offers Sign out only to someone signed in, and says who that is', () => {
@@ -373,13 +472,11 @@ describe('SettingsMenu', () => {
     expect(screen.getByTestId('sign-out').textContent).toBe('Sign outkieran@example.com')
     cleanup()
 
-    // Signed out, or the static build: Clear field is the last row.
+    // Signed out, or the static build: there is no Account section to hold it.
     const { toggle } = setup({ account: null })
     fireEvent.click(toggle)
     expect(screen.queryByTestId('sign-out')).toBeNull()
-    screen.getByTestId('clear-field').focus()
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
-    expect(document.activeElement).toBe(screen.getByTestId('scheme-graphite'))
+    expect(screen.queryByTestId('settings-section-account')).toBeNull()
   })
 
   it('closes on a press outside it, and not on one inside', () => {
@@ -548,11 +645,12 @@ describe('SettingsMenu, the Mac app', () => {
   it('is a row Tab and the arrows stop on', () => {
     const { toggle } = setup({ desktopApp: DOWNLOAD })
     fireEvent.click(toggle)
+    fireEvent.click(screen.getByTestId('settings-section-general'))
     screen.getByTestId('settings-shortcuts').focus()
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
     expect(document.activeElement).toBe(row())
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(screen.getByTestId('outside-agent-off'))
+    expect(document.activeElement).toBe(screen.getByTestId('clear-field'))
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab', shiftKey: true })
     expect(document.activeElement).toBe(row())
   })
@@ -653,6 +751,7 @@ describe('SettingsMenu, outside agent', () => {
   it('is off in a browser until switched on, and stays open while it is', () => {
     const { toggle, onOutsideAgent } = setup()
     fireEvent.click(toggle)
+    fireEvent.click(screen.getByTestId('settings-section-agent'))
     const group = screen.getByRole('radiogroup', { name: 'Outside agent' })
     expect(within(group).getAllByRole('radio')).toHaveLength(2)
     expect(screen.getByTestId('outside-agent-off').getAttribute('aria-checked')).toBe('true')
@@ -724,6 +823,7 @@ describe('SettingsMenu, agent key', () => {
   it('says where the key in use came from, and only how it ends', () => {
     const { toggle } = setup({ agentKey: { status: SHELL_KEY } })
     fireEvent.click(toggle)
+    fireEvent.click(screen.getByTestId('settings-section-agent'))
     const group = screen.getByRole('radiogroup', { name: 'Agent key' })
     expect(within(group).getAllByRole('radio').map((cell) => cell.textContent)).toEqual(['Automatic', 'Off'])
     expect(screen.getByTestId('agent-key-automatic').getAttribute('aria-checked')).toBe('true')

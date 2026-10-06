@@ -343,6 +343,8 @@ describe('the Audio rows in the settings panel', () => {
     const settings = panel(audio())
     const out = within(settings).getByTestId('audio-output-select')
     const into = within(settings).getByTestId('audio-input-select')
+    // The window walks the rows of the section that shows, so Audio is picked first.
+    fireEvent.click(within(settings).getByTestId('settings-section-audio'))
     out.focus()
     // An arrow in the list picks a device: the panel does not take it for a step to the next row.
     expect(fireEvent.keyDown(out, { key: 'ArrowDown' })).toBe(true)
