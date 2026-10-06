@@ -365,7 +365,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
           )}
         </div>
       </div>
-      <RecordNote note={note} testId="grains-note" closes="Shuts this note. The next press tries again." onDismiss={onNoteDismiss} />
+      <RecordNote note={note} testId="grains-note" closes="Shuts this note and shows the controls it stands over again. The next press tries again." onDismiss={onNoteDismiss} />
     </>
   )
 }

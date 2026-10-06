@@ -17,7 +17,7 @@ entry in `pages/live/record-modes.ts` and files of its own.
 On a page 1365 px wide or narrower the panel gives way so that the Mic chain
 fits beside the mix at 1280: it is 220 px wide in place of 300, and its mode
 cells are the one picker. A note that says why a way did nothing stands over
-all of that way's controls under the cells, so it is read whole
+all of that way's controls under the cells until its Close cell shuts it, so it is read whole
 (`record-mode-note.tsx`; `layout-check.mjs` with the project's files
 measures both).
 

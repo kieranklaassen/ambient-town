@@ -211,7 +211,7 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
         <span className="shrink-0 text-al-dim">Holds</span>
         <span className="min-w-0 truncate">{listens}</span>
       </p>
-      <RecordNote note={note} testId="freeze-note" closes="Shuts this note. The next press on Freeze or Keep tries again." onDismiss={onNoteDismiss} />
+      <RecordNote note={note} testId="freeze-note" closes="Shuts this note and shows the controls it stands over again. The next press on Freeze or Keep tries again." onDismiss={onNoteDismiss} />
     </>
   )
 }

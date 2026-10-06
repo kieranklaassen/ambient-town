@@ -254,7 +254,7 @@ export default function AnswerBody({ enabled, answer }: { enabled: boolean; answ
         <span className="shrink-0 text-al-dim">Calls</span>
         <span className="min-w-0 truncate">{calls}</span>
       </p>
-      <RecordNote note={note} testId="answer-note" closes="Shuts this note. The next press on Answer or Keep tries again." onDismiss={onNoteDismiss} />
+      <RecordNote note={note} testId="answer-note" closes="Shuts this note and shows the controls it stands over again. The next press on Answer or Keep tries again." onDismiss={onNoteDismiss} />
     </>
   )
 }

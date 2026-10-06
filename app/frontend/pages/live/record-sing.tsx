@@ -349,7 +349,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
           <span className="shrink-0 text-al-dim">Plays</span>
           <span className="min-w-0 truncate">{plays}</span>
         </p>
-      <RecordNote note={note} testId="sing-note" closes="Shuts this note. The next press on Sing or Keep tries again." onDismiss={onNoteDismiss} />
+      <RecordNote note={note} testId="sing-note" closes="Shuts this note and shows the controls it stands over again. The next press on Sing or Keep tries again." onDismiss={onNoteDismiss} />
     </>
   )
 }

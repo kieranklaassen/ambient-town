@@ -56,7 +56,7 @@ An agent has `freeze_moment` (`hold` true holds until `hold` false) and
 ## What was checked
 
 Unit tests beside each module, and a headless run on the built app
-(`freeze-check.mjs` with the project's files, 39 checks): a note held by the
+(`freeze-check.mjs` with the project's files, 41 checks): a note held by the
 agent's hold, the pointer, Space and the latch still sounded at its own
 pitch seconds after its key came up, no quieter two seconds on; let go it
 died away; kept, the stroke lay where the hold began and played the held
