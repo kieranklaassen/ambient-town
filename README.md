@@ -191,7 +191,9 @@ The **Record** panel of the device strip, beside Input, holds ways of recording 
 - **Play this** shows something small to play, made from the key and the chord that sounds: a chord, a pattern or a phrase, on a stave, as ghost notes on the field and as marked keys, with one line of words. Nothing is scored (`docs/play-this.md`).
 - **Tape** is a reel: record onto it from the live input, the keys or the piece's own output, play it with the piece and drag its speed while it plays, so the pitch follows the speed; half, normal, double, reverse, wobble and recording fast (`docs/tape-reel.md`). **Shadow**, inside it, brings what is played back a few seconds later at half speed, backwards or an octave down (`docs/shadow.md`).
 
-Each has a **Keep** of its own that makes what it made a take and a stroke. An agent has `set_record_mode` for the cells, and for the ways `set_sing` and `keep_sung`, `freeze_moment` and `keep_frozen`, `open_grains`, `play_grains`, `scrub_grains` and `keep_grains`, `answer_piece` and `keep_answer`, `show_prompt`, and `tape_reel`, `shadow_playing` and `keep_tape`.
+Each has a **Keep** of its own that makes what it made a take and a stroke. An agent has `set_record_mode` for the cells, and for the ways `set_sing` and `keep_sung`, `freeze_moment` and `keep_frozen`, `open_grains`, `play_grains`, `scrub_grains` and `keep_grains`, `answer_piece` and `keep_answer`, `show_prompt`, `tape_reel`, `shadow_playing` and `keep_tape`, and for Clean `clean_sound`, `set_clean` and `keep_cleaned`.
+
+**Clean**, the scissors cell on a sound's row in the browser and a cell on a selected stroke, opens the sound in a window with its sudden loud parts ringed: a slammed door, a cough, a knock. A press cuts a part, its edges drag, a press elsewhere cuts a part that was not found, and what is left is closed up or filled over a crossfade. Hear before and after; Keep makes a cleaned copy under Takes and leaves the sound as it was. It finds loud and sudden, not voices (`docs/clean.md`).
 
 ### MIDI keyboards
 

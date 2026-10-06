@@ -292,6 +292,10 @@ const INPUT = {
   play_grains: refuse('keep'),
   keep_grains: refuse('keep'),
   scrub_grains: refuse('keep'),
+  // Clean reads a sound this station has decoded, and keeps a take here.
+  clean_sound: refuse('keep'),
+  set_clean: refuse('keep'),
+  keep_cleaned: refuse('keep'),
   // The call sounds on this station's own engine, and the answer is what its Keep holds: a remote has neither.
   answer_piece: refuse('keep'),
   // What Play this shows is this station's own view, as the Record panel is.

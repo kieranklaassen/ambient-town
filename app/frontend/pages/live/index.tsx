@@ -303,6 +303,8 @@ import { useKeep, type KeepChannel } from './use-keep'
 import { readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
 import { singGridSec, useSing } from './use-sing'
 import { useFreeze } from './use-freeze'
+import CleanWindow from './clean-window'
+import { useClean } from './use-clean'
 import { useGrains } from './use-grains'
 import { useAnswer } from './use-answer'
 import { usePrompt } from './use-prompt'
@@ -2023,6 +2025,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     keep,
   })
   grainKey.current = grains.key
+  // Clean: a sound opened in a window with its sudden loud parts found, to cut and keep as a copy.
+  const clean = useClean({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    load: async (soundId) => {
+      const url = sampleUrl(soundId)
+      return url ? ((await ensureSampleLoaded(soundId, url)) ?? null) : null
+    },
+    keep,
+  })
+  const keepCleaned = async () => {
+    const outcome = await clean.keepCleaned()
+    // Kept: the window has done what it was opened for.
+    if (outcome.kept) clean.close()
+    return outcome
+  }
   // What Open would open: the selected stroke's sound, with the spot where the stroke begins in it, else the sound in hand.
   const grainsOpenable = useMemo(() => {
     if (selected) {
@@ -3248,7 +3267,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
-  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || uploadOpen
+  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || uploadOpen || clean.sound !== null
 
   // Key Map and MIDI Map: in either mode a click picks a control, and the
   // next key or controller move is given to it.
@@ -3507,6 +3526,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       case 'overlay.dismiss':
         if (paletteOpen) {
           setPaletteOpen(false)
+          return
+        }
+        if (clean.sound !== null) {
+          clean.close()
           return
         }
         if (sessionPanel !== null) {
@@ -4373,6 +4396,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return reel.now().lineSec
       },
     },
+    clean: {
+      sound: clean.sound ? { soundId: clean.sound.soundId, name: clean.sound.name, durationSec: clean.sound.durationSec } : null,
+      parts: clean.parts,
+      join: clean.join,
+      fade: clean.fade,
+      afterSec: clean.afterSec,
+      hearing: clean.hearing,
+      note: clean.note,
+    },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -4686,6 +4718,25 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       }
     },
     keepTape: reel.keepTape,
+    openClean: async (what) => {
+      const soundId = what.soundId ?? grainsOpenable?.soundId
+      if (soundId === undefined) return false
+      const name = library.get(soundId)?.name ?? (soundId === grainsOpenable?.soundId ? grainsOpenable.name : `Sound ${soundId}`)
+      return clean.open(soundId, name)
+    },
+    closeClean: clean.close,
+    setClean: async (change) => {
+      let done = true
+      for (const id of change.cut ?? []) done = clean.setCut(id, true) && done
+      for (const id of change.restore ?? []) done = clean.setCut(id, false) && done
+      if (change.edges) done = clean.setEdges(change.edges.id, change.edges.fromSec, change.edges.toSec) && done
+      if (change.add) done = clean.add(change.add.fromSec, change.add.toSec) !== null && done
+      if (change.join !== undefined) clean.setJoin(change.join)
+      if (change.fade !== undefined) clean.setFade(change.fade)
+      if (change.hear !== undefined) done = clean.hear(change.hear === 'stop' ? null : change.hear) && done
+      return done
+    },
+    keepCleaned,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
       if (take) deleteTake(take)
@@ -5153,6 +5204,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         data-lm-theme={scheme}
       >
         <Head title="Ambient Town" />
+        <CleanWindow
+          enabled={started}
+          clean={{
+            sound: clean.sound,
+            parts: clean.parts,
+            join: clean.join,
+            fade: clean.fade,
+            afterSec: clean.afterSec,
+            hearing: clean.hearing,
+            keeping: clean.keeping,
+            note: clean.note,
+            onToggle: clean.toggle,
+            onEdges: clean.setEdges,
+            onAdd: (sec) => void clean.add(sec),
+            onJoinChange: clean.setJoin,
+            onFadeChange: clean.setFade,
+            onHear: (what) => void clean.hear(what),
+            onKeep: () => void keepCleaned(),
+            onClose: clean.close,
+          }}
+        />
         <ShortcutOverlay
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
@@ -5410,6 +5482,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           takesPersistent={takes.persistent}
           onDeleteTake={remoteSounds ? undefined : deleteTake}
           onSaveTake={remoteSounds ? undefined : (take) => void saveTake(take)}
+          onClean={remoteSounds ? undefined : (sample) => void clean.open(sample.id, sample.name)}
           presets={
             <PresetBrowser
               enabled={started}
@@ -5734,6 +5807,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onMuteSelected={() => selected && changeClip({ ...selected, muted: !selected.muted })}
               onReverseSelected={() => selected && changeClip(reverseClip(selected))}
               onDuplicateSelected={duplicateSelected}
+              onCleanSelected={remoteSounds ? undefined : () => selected && void clean.open(selected.sampleId, selected.name)}
               onDeleteSelected={() => selected && removeClip(selected.id)}
               onClearAutomation={() => selected && changeClip({ ...selected, automation: [] })}
               onFadeInSelected={(sec) => selected && changeClip(setFadeIn(selected, sec))}

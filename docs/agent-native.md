@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-315 things a person can do: 303 an agent can do too, through 177 tools, and 12 only a person can.
+324 things a person can do: 312 an agent can do too, through 180 tools, and 12 only a person can.
 
 <!-- summary:end -->
 
@@ -793,6 +793,15 @@ message.
 | Keep what the reel played, moves and all, as a take with its stroke | Device strip, Mic chain, Record: Tape, Keep (set to Reel) | `keep_tape` | what "reel". Rendered sound: the piece carries no speed. One undo step. |
 | Keep the line played under the shadow, the shadow, or both as two strokes | Device strip, Mic chain, Record: Tape, the list beside Keep (Line, Shadow, Both), then Keep | `keep_tape`, `tape_reel` | what "line", "shadow" or "both"; keeps in tape_reel sets the list. One undo step. |
 | See where the head of the reel stands and how long it is, and read why nothing was recorded, played or kept | Device strip, Mic chain, Record: Tape, the readout beside Keep, and the note that takes the controls' place | `tape_reel` | Without arguments tape_reel reports the reel, the settings, Shadow, the seconds in hand and the note. |
+| Open a sound to clean: find its sudden loud parts and ring them | Browser: the Clean cell on a sound's row (Factory, Made, Library, Local, Takes); Paint bar: Clean on the selected stroke | `clean_sound` | soundId, or inHand true for the selected stroke's sound, else the sound in hand. It finds loud and sudden, not voices. Up to 600 s. |
+| Cut a ringed loud part out of the copy, or put it back | Clean window: a press on a ring | `set_clean` | cut and restore take the parts' ids, which clean_sound reports. |
+| Mark and cut a part that was not found | Clean window: a press on the wave where no ring is | `set_clean` | add, fromSec to toSec. A press by hand marks a quarter of a second. |
+| Drag the edges of a part to take in more or less | Clean window: the bar at either side of a ring, by the pointer or the arrow keys | `set_clean` | edges: id, fromSec, toSec. |
+| Choose how a cut is joined: closed up, or filled | Clean window: Join | `set_clean` | join "close" shortens the copy; "fill" keeps its length. Kept in the browser. |
+| Set the crossfade length at a join | Clean window: Fade | `set_clean` | fadeMs, 2 to 500. Kept in the browser. |
+| Hear a sound before and after cleaning | Clean window: Hear before, Hear after | `set_clean` | hear "before", "after" or "stop". From a little ahead of the first cut, beside the piece. |
+| Keep the cleaned copy as a take; the original stays as it is | Clean window: Keep | `keep_cleaned` | A take named after the sound, under Takes and in hand. No stroke is laid or changed. |
+| Close Clean without keeping, zoom its wave, and read what was found | Clean window: Close, Esc or the dimmed page; 1×, 4×, 16×; the readout beside Keep | `clean_sound` | close true. Without arguments it reports the parts, how many are cut and how long the copy would be. The zoom is the eye's alone. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -1056,6 +1065,9 @@ message.
 | `shadow_playing` | Return what is played as a shadow |  |
 | `keep_tape` | Keep what the tape or the shadow sounded | needs audio |
 | `scrub_grains` | Scrub across the open sound by hand |  |
+| `clean_sound` | Open a sound to clean loud parts out of |  |
+| `set_clean` | Cut loud parts and set how they are joined |  |
+| `keep_cleaned` | Keep the cleaned copy as a take | needs audio |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |

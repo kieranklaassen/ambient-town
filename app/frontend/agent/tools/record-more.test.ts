@@ -126,3 +126,57 @@ describe('scrub_grains', () => {
     expect(await call(host, 'scrub_grains', { on: false })).toMatchObject({ scrub: false })
   })
 })
+
+describe('clean_sound, set_clean and keep_cleaned', () => {
+  it('opens a sound with its loud parts found, none of them cut, and closes', async () => {
+    const idle = createTestHost()
+    expect(await call(idle, 'clean_sound')).toEqual({ open: false })
+    expect(await refusal(idle, 'clean_sound', { soundId: 1 })).toBe(AUDIO_OFF)
+    const host = createTestHost({ engine })
+    const [first] = host.state().sounds
+    expect(await refusal(host, 'clean_sound', { inHand: true })).toMatch(/Nothing is in hand/)
+    expect(await refusal(host, 'clean_sound', { soundId: 987654 })).toBeTruthy()
+    const opened = await call(host, 'clean_sound', { soundId: first!.id })
+    expect(opened).toMatchObject({ open: true, sound: { soundId: first!.id }, join: 'close', fadeMs: 30, hearing: null })
+    expect(opened.parts).toHaveLength(2)
+    expect(opened.parts.every((part: Row) => part.found && !part.cut)).toBe(true)
+    expect(await refusal(host, 'clean_sound', { soundId: first!.id, close: true })).toMatch(/not both/)
+    expect(await call(host, 'clean_sound', { close: true })).toEqual({ open: false })
+  })
+
+  it('cuts, restores, marks by hand, moves edges, joins and hears', async () => {
+    const host = createTestHost({ engine })
+    expect(await refusal(host, 'set_clean', { cut: [1] })).toMatch(/No sound is open/)
+    expect(await call(host, 'set_clean')).toEqual({ open: false })
+    const [first] = host.state().sounds
+    const opened = await call(host, 'clean_sound', { soundId: first!.id })
+    const long = opened.sound.durationSec
+    expect(await refusal(host, 'set_clean', { cut: [9] })).toMatch(/No part has the id 9: the parts are 1, 2/)
+    const cut = await call(host, 'set_clean', { cut: [1] })
+    expect(cut.parts[0]).toMatchObject({ id: 1, cut: true })
+    expect(cut.afterSec).toBeCloseTo(long - 0.1, 2)
+    expect((await call(host, 'set_clean', { join: 'fill', fadeMs: 80 })).afterSec).toBe(long)
+    const added = await call(host, 'set_clean', { add: { fromSec: 0.01, toSec: 0.05 } })
+    expect(added.parts[0]).toMatchObject({ fromSec: 0.01, toSec: 0.05, cut: true, found: false })
+    expect((await call(host, 'set_clean', { restore: [added.parts[0].id] })).parts).toHaveLength(2)
+    expect((await call(host, 'set_clean', { edges: { id: 2, fromSec: 0.3, toSec: 0.6 } })).parts.find((part: Row) => part.id === 2)).toMatchObject({ fromSec: 0.3, toSec: 0.6 })
+    expect(await refusal(host, 'set_clean', { add: { fromSec: 2, toSec: 1 } })).toMatch(/later toSec/)
+    expect(await refusal(host, 'set_clean', { fadeMs: 9000 })).toContain('fadeMs')
+    expect((await call(host, 'set_clean', { hear: 'after' })).hearing).toBe('after')
+    expect((await call(host, 'set_clean', { hear: 'stop' })).hearing).toBeNull()
+  })
+
+  it('keeps the cleaned copy as a take named after the sound, and shuts the window', async () => {
+    const host = createTestHost({ engine })
+    expect(await refusal(host, 'keep_cleaned')).toMatch(/No sound is open/)
+    const [first] = host.state().sounds
+    await call(host, 'clean_sound', { soundId: first!.id })
+    expect(await refusal(host, 'keep_cleaned')).toMatch(/Nothing is cut yet/)
+    await call(host, 'set_clean', { cut: [2] })
+    const kept = await call(host, 'keep_cleaned')
+    expect(kept.kept[0].name).toBe(`${first!.name} clean ${kept.kept[0].name.split(' ').at(-1)}`)
+    expect(kept.open).toBe(false)
+    expect(await refusal(createTestHost(), 'keep_cleaned')).toBe(AUDIO_OFF)
+  })
+})
+

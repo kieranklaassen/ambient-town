@@ -681,6 +681,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     prompt: describeTestPrompt('chord', 0, false),
     answer: { on: false, phase: null, round: 0, from: 'key', beats: 4, lengthSec: 2, lead: false, note: null },
     grains: { sound: null, openable: null, sounding: false, hold: false, size: 180, spray: 0.15, density: 8, pitch: 60, spot: null, heldSec: 0, scrub: false, scrubSec: 0, note: null },
+    clean: { sound: null, parts: [], join: 'close', fade: 30, afterSec: 0, hearing: null, note: null },
     tape: { recording: false, playing: false, reel: null, from: 'keys', fast: false, speed: 1, wobble: 0, shadow: false, after: 4, kind: 'half', keeps: 'reel', passSec: 0, lineSec: 0, note: null },
     sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
@@ -1904,6 +1905,70 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.tape = next
       const running = page.record.running.filter((mode) => mode !== 'tape')
       page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(change.on ? { mode: 'tape' as const } : {}) }
+    },
+    // Clean with no sound behind it: a sound that opens has two parts found, a fifth and a half of the way in, each a tenth of a second.
+    openClean: async (what) => {
+      log.push(`open clean ${JSON.stringify(what)}`)
+      const soundId = what.soundId ?? page.grains.openable?.soundId
+      const found = soundId === undefined ? undefined : sounds().find((sound) => sound.id === soundId)
+      if (!found) {
+        page.clean = { ...page.clean, note: 'No sound is open to clean: press Clean on a sound\'s row or on a selected stroke.' }
+        return false
+      }
+      const durationSec = found.durationSec ?? 4
+      page.clean = {
+        ...page.clean,
+        sound: { soundId: found.id, name: found.name, durationSec },
+        parts: [0.2, 0.5].map((share, index) => ({ id: index + 1, fromSec: durationSec * share, toSec: durationSec * share + 0.1, cut: false, found: true })),
+        afterSec: durationSec,
+        hearing: null,
+        note: null,
+      }
+      return true
+    },
+    closeClean: () => {
+      log.push('close clean')
+      page.clean = { ...page.clean, sound: null, parts: [], afterSec: 0, hearing: null, note: null }
+    },
+    setClean: async (change) => {
+      log.push(`clean ${JSON.stringify(change)}`)
+      const open = page.clean.sound
+      if (!open) return false
+      let parts = [...page.clean.parts]
+      const named = [...(change.cut ?? []), ...(change.restore ?? []), ...(change.edges ? [change.edges.id] : [])]
+      if (named.some((id) => !parts.some((part) => part.id === id))) return false
+      parts = parts.map((part) => (change.cut?.includes(part.id) ? { ...part, cut: true } : part))
+      parts = parts.flatMap((part) => (change.restore?.includes(part.id) ? (part.found ? [{ ...part, cut: false }] : []) : [part]))
+      if (change.edges) parts = parts.map((part) => (part.id === change.edges!.id ? { ...part, fromSec: change.edges!.fromSec, toSec: change.edges!.toSec } : part))
+      if (change.add) parts = [...parts, { id: Math.max(0, ...parts.map((part) => part.id)) + 1, ...change.add, cut: true, found: false }].sort((a, b) => a.fromSec - b.fromSec)
+      const join = change.join ?? page.clean.join
+      const gone = join === 'fill' ? 0 : parts.filter((part) => part.cut).reduce((sum, part) => sum + part.toSec - part.fromSec, 0)
+      page.clean = {
+        ...page.clean,
+        parts,
+        join,
+        fade: change.fade ?? page.clean.fade,
+        afterSec: open.durationSec - gone,
+        hearing: change.hear === undefined ? null : change.hear === 'stop' ? null : change.hear,
+        note: null,
+      }
+      return true
+    },
+    keepCleaned: async () => {
+      log.push('keep cleaned')
+      const open = page.clean.sound
+      const refuse = (reason: string) => {
+        page.clean = { ...page.clean, note: reason }
+        return { kept: false as const, reason }
+      }
+      if (!open) return refuse('No sound is open to clean: press Clean on a sound\'s row or on a selected stroke.')
+      if (!page.clean.parts.some((part) => part.cut)) return refuse('Nothing is cut yet: press a ringed part, or anywhere on the wave, then Keep.')
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      const name = `${open.name} clean ${takeNumber(soundId)}`
+      const durationSec = page.clean.afterSec
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
+      page.clean = { ...page.clean, sound: null, parts: [], afterSec: 0, hearing: null, note: null }
+      return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
     },
     keepTape: async (what = page.tape.keeps) => {
       log.push(`keep tape ${what}`)

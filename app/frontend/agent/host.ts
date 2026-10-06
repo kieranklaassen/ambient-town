@@ -74,6 +74,7 @@ import type { InputDevice } from '@/pages/live/use-live-input'
 import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
 import type { RecordModeId } from '@/pages/live/record-modes'
 import type { ModeSource } from '@/audio/live-engine'
+import type { CleanJoin } from '@/audio/clean'
 import type { ShadowKind } from '@/audio/shadow'
 import type { TapeKeeps } from '@/pages/live/use-reel'
 import type { SingHeard, SingMode } from '@/pages/live/use-sing'
@@ -462,6 +463,22 @@ export interface AgentPageState {
     keeps: TapeKeeps
     passSec: number
     lineSec: number
+    note: string | null
+  }
+  /**
+   * Clean, the window a sound is opened in to have its sudden loud parts
+   * cut: the sound that is open (null with the window shut), its parts in
+   * order (found or made by hand, cut or left in), how the cuts are joined,
+   * the crossfade in milliseconds, how long the copy would be, what is
+   * being heard, and why it last did nothing.
+   */
+  clean: {
+    sound: { soundId: number; name: string; durationSec: number } | null
+    parts: readonly { id: number; fromSec: number; toSec: number; cut: boolean; found: boolean }[]
+    join: CleanJoin
+    fade: number
+    afterSec: number
+    hearing: 'before' | 'after' | null
     note: string | null
   }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
@@ -957,6 +974,29 @@ export interface AgentHost {
   setShadow(change: { on?: boolean; after?: number; kind?: ShadowKind }): Promise<void>
   /** Keep in the Record panel, Tape: the pass of the reel that was heard, or the line, its shadow or both. */
   keepTape(what?: TapeKeeps): Promise<KeepOutcome>
+  /**
+   * Clean: opens a sound in its window (the one Grains' Open would open when
+   * none is named) and finds its sudden loud parts. Answers whether it is open.
+   */
+  openClean(what: { soundId?: number }): Promise<boolean>
+  /** Clean: shuts the window; nothing is kept. */
+  closeClean(): void
+  /**
+   * Clean: cuts parts or puts them back (by id), marks a part by hand, moves
+   * a part's edges, sets how the cuts are joined and the crossfade, and
+   * plays the sound before or after. Answers false when a part named is not there.
+   */
+  setClean(change: {
+    cut?: readonly number[]
+    restore?: readonly number[]
+    add?: { fromSec: number; toSec: number }
+    edges?: { id: number; fromSec: number; toSec: number }
+    join?: CleanJoin
+    fade?: number
+    hear?: 'before' | 'after' | 'stop'
+  }): Promise<boolean>
+  /** Keep in the Clean window: the cleaned copy as a take of its own. The window shuts once it is kept. */
+  keepCleaned(): Promise<KeepOutcome>
   /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
   setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */

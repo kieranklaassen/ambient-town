@@ -2,6 +2,7 @@
 // its Shadow, Scrub inside Grains, Clean on a sound, and the open window
 // beside Keep. The panel's mode cells and its first ways are in `record.ts`.
 
+import { CLEAN_FADE_MS, CLEAN_JOINS, CLEAN_MAX_SEC, type CleanJoin } from '@/audio/clean'
 import { REEL_MAX_SEC, REEL_SPEED_MAX } from '@/audio/reel'
 import { SHADOW_AFTER, SHADOW_KINDS, type ShadowKind } from '@/audio/shadow'
 import type { ModeSource } from '@/audio/live-engine'
@@ -9,9 +10,9 @@ import { SCRUB_PASS_MAX_SEC } from '@/pages/live/use-grains'
 import { TAPE_KEEPS, TAPE_SOURCES, type TapeKeeps } from '@/pages/live/use-reel'
 
 import type { AgentHost } from '../host'
-import { boolean, choice, fail, number, object, round, type AgentTool } from '../tool'
+import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, type AgentTool } from '../tool'
 import { describeGrains, describeKept } from './record'
-import { needEngine } from './shared'
+import { findSound, needEngine } from './shared'
 
 function describeTape(host: AgentHost) {
   const { tape } = host.state()
@@ -135,4 +136,119 @@ const scrubTools: AgentTool[] = [
   },
 ]
 
-export const recordMoreTools: AgentTool[] = [...tapeTools, ...scrubTools]
+function describeClean(host: AgentHost) {
+  const { clean } = host.state()
+  if (!clean.sound) return { open: false, ...(clean.note ? { note: clean.note } : {}) }
+  return {
+    open: true,
+    sound: { ...clean.sound, durationSec: round(clean.sound.durationSec, 2) },
+    // In order. found false is one marked by hand; cut true is out of the copy.
+    parts: clean.parts.map((part) => ({ id: part.id, fromSec: round(part.fromSec, 3), toSec: round(part.toSec, 3), cut: part.cut, found: part.found })),
+    join: clean.join,
+    fadeMs: clean.fade,
+    // How long the cleaned copy would be.
+    afterSec: round(clean.afterSec, 2),
+    hearing: clean.hearing,
+    ...(clean.note ? { note: clean.note } : {}),
+  }
+}
+
+const cleanTools: AgentTool[] = [
+  {
+    name: 'clean_sound',
+    title: 'Open a sound to clean loud parts out of',
+    description:
+      `Clean: opens a sound in a window as a wave and finds its sudden loud parts, the kind a slammed door, a cough or a knock leaves in a recording: stretches where the level jumps well above what is steady around them and is soon over. It is the Clean cell on a sound's row in the browser and on the selected stroke. soundId names the sound (list_sounds; a stroke's sound is its soundId in list_strokes); inHand true opens what the cell on a stroke would: the selected stroke's sound, else the sound in hand. It reports the parts found, each with an id and its seconds; none of them is cut until set_clean cuts it. It finds loud and sudden and nothing else: it cannot tell a voice from any other sound, and a quiet voice is not found. A sound that is loud all along has no parts. close true shuts the window and keeps nothing. Sounds of up to ${CLEAN_MAX_SEC} seconds open. Without arguments it only reports what is open. The sound itself is never changed: keep_cleaned makes a copy. Nothing of this is in the piece.`,
+    area: 'input',
+    input: object({
+      soundId: integer('The sound to open.'),
+      inHand: boolean('Open the selected stroke\'s sound, else the sound in hand.'),
+      close: boolean('Shut the window without keeping anything.'),
+    }),
+    run: async (args: { soundId?: number; inHand?: boolean; close?: boolean }, host) => {
+      const opens = args.soundId !== undefined || args.inHand === true
+      if (args.close === true) {
+        if (opens) fail('Open a sound or close the window, not both.')
+        host.closeClean()
+        await host.settle()
+        return describeClean(host)
+      }
+      if (opens) {
+        needEngine(host)
+        if (args.soundId !== undefined) findSound(host, args.soundId)
+        else if (!host.state().grains.openable) fail('Nothing is in hand to open: give a soundId, or set_brush or select a stroke first.')
+        const opened = await host.openClean({ soundId: args.soundId })
+        await host.settle()
+        if (!opened) fail(`Nothing was opened: ${host.state().clean.note ?? 'the sound could not be read'}`)
+      }
+      return describeClean(host)
+    },
+  },
+  {
+    name: 'set_clean',
+    title: 'Cut loud parts and set how they are joined',
+    description:
+      `Clean, with a sound open (clean_sound): cut lists the ids of parts to cut out of the copy, restore the ids to put back (a part marked by hand goes when it is restored). add marks a stretch that was not found, fromSec to toSec, and cuts it. edges moves the start and end of one part, to take in all of a loud sound or to spare what lies beside it. join is how what is left is joined: "close" moves what comes after up to what came before, so the copy is shorter; "fill" keeps the length and fills each cut with the sound either side of it, turned round so it carries on without a step. fadeMs is the crossfade at each join, ${CLEAN_FADE_MS.min} to ${CLEAN_FADE_MS.max} milliseconds. hear "before" plays the sound as it is and "after" the cleaned copy, both from a little ahead of the first cut, beside the piece; "stop" stops it. You cannot hear either; the person does. It reports the parts, the join and how long the copy would be. join and fadeMs are kept in the browser; nothing is in the piece.`,
+    area: 'input',
+    input: object({
+      cut: list('The ids of the parts to cut.', integer('A part\'s id.')),
+      restore: list('The ids of the parts to put back.', integer('A part\'s id.')),
+      add: object({ fromSec: number('Where the stretch begins, in seconds.', { minimum: 0 }), toSec: number('Where it ends, in seconds.', { minimum: 0 }) }, ['fromSec', 'toSec']),
+      edges: object(
+        { id: integer('The part.'), fromSec: number('Where it begins, in seconds.', { minimum: 0 }), toSec: number('Where it ends, in seconds.', { minimum: 0 }) },
+        ['id', 'fromSec', 'toSec'],
+      ),
+      join: choice('How what is left is joined where a part was cut.', CLEAN_JOINS),
+      fadeMs: number('The crossfade at a join, in milliseconds.', { minimum: CLEAN_FADE_MS.min, maximum: CLEAN_FADE_MS.max }),
+      hear: choice('Play the sound as it is, the cleaned copy, or stop.', ['before', 'after', 'stop']),
+    }),
+    run: async (
+      args: {
+        cut?: number[]
+        restore?: number[]
+        add?: { fromSec: number; toSec: number }
+        edges?: { id: number; fromSec: number; toSec: number }
+        join?: CleanJoin
+        fadeMs?: number
+        hear?: 'before' | 'after' | 'stop'
+      },
+      host,
+    ) => {
+      const { clean } = host.state()
+      const acts = Object.values(args).some((value) => value !== undefined)
+      if (acts && !clean.sound) fail('No sound is open to clean: open one with clean_sound first.')
+      if (args.hear === 'before' || args.hear === 'after') needEngine(host)
+      const span = args.add ?? args.edges
+      if (span && clean.sound && (span.toSec <= span.fromSec || span.fromSec >= clean.sound.durationSec)) {
+        fail(`A part runs from fromSec to a later toSec inside the sound, which is ${round(clean.sound.durationSec, 2)} seconds long.`)
+      }
+      const named = [...(args.cut ?? []), ...(args.restore ?? []), ...(args.edges ? [args.edges.id] : [])]
+      const missing = named.filter((id) => !clean.parts.some((part) => part.id === id))
+      if (missing.length > 0) fail(`No part has the id ${missing.join(', ')}: the parts are ${clean.parts.map((part) => part.id).join(', ') || 'none'}.`)
+      if (acts) {
+        const done = await host.setClean({ cut: args.cut, restore: args.restore, add: args.add, edges: args.edges, join: args.join, fade: args.fadeMs, hear: args.hear })
+        await host.settle()
+        if (!done) fail(`Clean did not take that: ${host.state().clean.note ?? 'a part named is not there'}`)
+      }
+      return describeClean(host)
+    },
+  },
+  {
+    name: 'keep_cleaned',
+    title: 'Keep the cleaned copy as a take',
+    description:
+      'Keep in the Clean window: the open sound with its cut parts out and joined becomes a take of its own, named after the sound ("Rain clean 4"), listed under Takes and put in hand as the brush. The sound that was opened, and every stroke painted with it, stays as it is: to use the copy in a stroke\'s place, paint or replace with the new take. The window shuts. No stroke is laid, so there is nothing for undo to take back; delete_take removes the copy. Fails when nothing is cut.',
+    area: 'input',
+    input: NO_ARGUMENTS,
+    needsAudio: true,
+    run: async (_args: Record<string, never>, host) => {
+      needEngine(host)
+      const outcome = await host.keepCleaned()
+      await host.settle()
+      if (!outcome.kept) fail(outcome.reason)
+      return { ...describeKept(host, outcome), ...describeClean(host) }
+    },
+  },
+]
+
+export const recordMoreTools: AgentTool[] = [...tapeTools, ...scrubTools, ...cleanTools]
