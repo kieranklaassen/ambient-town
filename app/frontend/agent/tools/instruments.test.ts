@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { LiveEngine } from '@/audio/live-engine'
 import type { MadeInstrument } from '@/audio/made-instruments'
+import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
 import { takeSampleId } from '@/audio/takes'
 
 import { runTool } from '../run'
@@ -178,6 +179,25 @@ describe('pull_instrument', () => {
     expect(made.made).toMatchObject({ name: 'Low strings', from: 'pulled', zones: 3 })
     expect(made.playing).toMatchObject({ name: 'Low strings', here: true })
     expect(await call(host, 'pull_instrument')).toEqual({ open: false })
+  })
+
+  it('names the instrument that plays when the page names it a moment after the load answers', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'pull_instrument', { soundId: host.state().sounds[0]!.id })
+    await call(host, 'pull_instrument', { keepAllNotes: true, name: 'Late strings' })
+    // As the page: the load answers at once, and what plays is named once its sounds are read from the take.
+    const load = host.loadMadeInstrument
+    host.loadMadeInstrument = async (id) => {
+      const refused = await load(id)
+      const landed = host.page.madeInstrument
+      host.page.madeInstrument = NO_MADE_INSTRUMENT
+      setTimeout(() => (host.page.madeInstrument = landed), 150)
+      return refused
+    }
+    const made = await call(host, 'pull_instrument', { make: true })
+    expect(made.playing).toMatchObject({ id: made.made.id, name: 'Late strings', here: true })
+    expect(made.playing.loading).toBeUndefined()
+    expect((await call(host, 'list_instruments')).playing).toEqual(made.playing)
   })
 
   it('fails to make with nothing kept, and shuts without making anything', async () => {

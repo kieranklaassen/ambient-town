@@ -48,6 +48,27 @@ export function describeInstruments(host: AgentHost) {
   }
 }
 
+/** How long an answer waits for an instrument that was put under the keys to be read from its take. */
+const LANDS_WITHIN_MS = 4000
+
+/**
+ * The made instruments once the one just put under the keys has landed. The
+ * page names what plays only when the instrument's sounds have been read
+ * from its take and handed to the Zone Sampler, a moment after the load
+ * itself answers: this waits for that, so `playing` is the one that plays.
+ * One that has still not landed is named as on its way, never as null.
+ */
+async function describeLanded(host: AgentHost, instrument: MadeInstrument) {
+  const until = Date.now() + LANDS_WITHIN_MS
+  while (host.state().madeInstrument.named?.id !== instrument.id && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    await host.settle()
+  }
+  const described = describeInstruments(host)
+  if (described.playing?.id === instrument.id) return described
+  return { ...described, playing: { id: instrument.id, name: instrument.name, loading: true as const } }
+}
+
 /** The instrument an id or a name names; fails with the ones there are. */
 export function findInstrument(host: AgentHost, wanted: string): MadeInstrument {
   const { instruments } = host.made.snapshot
@@ -145,7 +166,7 @@ export const instrumentTools: AgentTool[] = [
       if (!outcome.done) fail(`Instrument did not take that: ${host.state().sampling.note ?? 'what was asked could not be done'}`)
       return {
         ...describeSampling(host),
-        ...(outcome.made?.made ? { made: describeInstrument(outcome.made.instrument), ...(outcome.made.notLoaded ? { notUnderTheKeys: outcome.made.notLoaded } : {}), ...describeInstruments(host) } : {}),
+        ...(outcome.made?.made ? { made: describeInstrument(outcome.made.instrument), ...(outcome.made.notLoaded ? { notUnderTheKeys: outcome.made.notLoaded } : {}), ...(outcome.made.notLoaded ? describeInstruments(host) : await describeLanded(host, outcome.made.instrument)) } : {}),
       }
     },
   },
@@ -153,7 +174,7 @@ export const instrumentTools: AgentTool[] = [
     name: 'pull_instrument',
     title: 'Pull an instrument out of a recording',
     description:
-      `Pull instrument, the ♪ cell on a sound's row under Made, Local and Takes: a recording is opened in a window as a wave with every note and every hit in it found, marked and named, a note by its key and a sound without a steady pitch as a hit. soundId opens a sound (any sound list_sounds lists, up to ${PULL_MAX_SEC} s) and finds them; close true shuts the window, making nothing. keep and letGo take moments' ids: a kept note lands on its key, tuned to it, and a kept hit on a key of its own, the first on hitsFrom (a MIDI note, C1 = 24 to begin with) and the next on the keys above, at its own pitch whatever the key. keepAllNotes true keeps every note; keepNone true lets all go. Two kept notes of one key take turns (round robin), or are a soft and a loud velocity layer when more than ${LAYER_GAP_DB} dB apart. hear plays a moment by its id beside the piece (0 stops): by hand a press hears a moment and the next press keeps it. name is what the instrument will be called (else the sound's name and "instrument"). make true makes an instrument of what is kept: it goes into the library (list_instruments) and under the keys, its sounds become one take, each note reaches halfway to its neighbours, and the window shuts. Without arguments it reports the window. The recording itself is never changed. You cannot hear the moments; the person does. Fails when a moment named is not there, when what is kept would not fit the Zone Sampler, or when make is asked with nothing kept.`,
+      `Pull instrument, the ♪ cell on a sound's row under Made, Local and Takes: a recording is opened in a window as a wave with every note and every hit in it found, marked and named, a note by its key and a sound without a steady pitch as a hit. soundId opens a sound (any sound list_sounds lists, up to ${PULL_MAX_SEC} s) and finds them; close true shuts the window, making nothing. keep and letGo take moments' ids: a kept note lands on its key, tuned to it, and a kept hit on a key of its own, the first on hitsFrom (a MIDI note, C1 = 24 to begin with) and the next on the keys above, at its own pitch whatever the key. keepAllNotes true keeps every note; keepNone true lets all go. Two kept notes of one key take turns (round robin), or are a soft and a loud velocity layer when more than ${LAYER_GAP_DB} dB apart. hear plays a moment by its id beside the piece (0 stops): by hand a press hears a moment and the next press keeps it. name is what the instrument will be called (else the sound's name and "instrument"). make true makes an instrument of what is kept: it goes into the library (list_instruments) and under the keys, its sounds become one take, each note reaches halfway to its neighbours, and the window shuts; the answer waits until it plays and names it as playing (loading true there: its sounds were still being read from the take, and list_instruments says when it plays). Without arguments it reports the window. The recording itself is never changed. You cannot hear the moments; the person does. Fails when a moment named is not there, when what is kept would not fit the Zone Sampler, or when make is asked with nothing kept.`,
     area: 'devices',
     input: object({
       soundId: integer('Open this sound in the window.'),
@@ -197,7 +218,7 @@ export const instrumentTools: AgentTool[] = [
         const outcome = await host.makePulled()
         await host.settle()
         if (!outcome.made) fail(outcome.reason)
-        return { made: describeInstrument(outcome.instrument), ...(outcome.notLoaded ? { notUnderTheKeys: outcome.notLoaded } : {}), ...describeInstruments(host) }
+        return { made: describeInstrument(outcome.instrument), ...(outcome.notLoaded ? { notUnderTheKeys: outcome.notLoaded } : {}), ...(outcome.notLoaded ? describeInstruments(host) : await describeLanded(host, outcome.instrument)) }
       }
       return describePull(host)
     },
@@ -269,7 +290,7 @@ export const instrumentTools: AgentTool[] = [
       const refused = await host.loadMadeInstrument(instrument.id)
       await host.settle()
       if (refused) fail(`"${instrument.name}" was not loaded: ${refused}`)
-      return { loaded: instrument.name, ...describeInstruments(host) }
+      return { loaded: instrument.name, ...(await describeLanded(host, instrument)) }
     },
   },
   {
