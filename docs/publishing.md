@@ -186,7 +186,7 @@ The name is the owner's own choice. Each of the others is a pick the owner has n
 | The name, the Square, and its address, `/square` | `PLACE` in `app/frontend/lib/place.ts` for the page's side; `PublicPiecesController::TITLE` and the path of the `scope` in `config/routes.rb` for the server's. Everything else is named for what it is. The address is free to change until a first piece is published. After that the old path has to go on leading to the new one, so that no piece's address stops working: that redirect is not written, and comes with the change. The town game on the landing page has a scene called Square, so that page carries the word twice. |
 | The limits: 20 pieces, 250 MB, 60 MB a piece | The constants at the head of `app/models/published_piece.rb`. |
 | Anyone listens while early access is on | The two lines of `PublicPiecesController` that let it stand in front of early access and of sign-in (`allow_without_early_access`, `allow_unauthenticated_access`). Without them the code and the sign-in stand in front of the Square, as they do on a site that is the owner's alone. |
-| Which side the Upload panel opens on before a choice is made | `useDestination` in `app/frontend/pages/live/soundcloud/soundcloud-panel.tsx`. |
+| Which side the Upload panel opens on before a choice is made | `useDestination` in `app/frontend/pages/live/upload-destination.tsx`. |
 | Publishing is never an agent's | The agent's host is handed the publish state without its `publish` (`app/frontend/agent/host.ts`), and the matrix has a person-only row for it (`app/frontend/agent/coverage.ts`). |
 | A piece is shown under the account's current name | `PublishedPiece#public_summary` reads the name as it is now. Keeping the name a piece was published under would take a column. |
 | Accounts stay by invitation | Not this work's ([sharing.md](sharing.md)). The calls not to build an owner's take-down control, reporting, a deeper check of the audio and a cap on the whole Square rest on it. |
@@ -202,7 +202,7 @@ The name is the owner's own choice. Each of the others is a pick the owner has n
 | The player | `app/frontend/pages/public-pieces/playback.ts`, `player.tsx`, `wave.tsx` |
 | Rendering on the server | `app/frontend/ssr/render.tsx`, `ssr.tsx` |
 | The name and the address | `app/frontend/lib/place.ts` |
-| The page's side of publishing | `app/frontend/pages/live/publish/server.ts`, `use-publish.ts`, `publish-panel.tsx`; the switch is in `soundcloud/soundcloud-panel.tsx` |
+| The page's side of publishing | `app/frontend/pages/live/publish/server.ts`, `use-publish.ts`, `publish-panel.tsx`; the switch is in `upload-destination.tsx` beside the two folders |
 | The wave | `app/frontend/audio/envelope.ts`, measured once from the audio an export encodes (`export-job.ts`) |
 | The agent's tools | `app/frontend/agent/tools/publish.ts`, `coverage.ts`, `station-routes.ts` |
 | The landing page's link and line | `app/frontend/pages/welcome/show.tsx`, `copy.ts` |
