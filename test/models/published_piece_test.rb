@@ -285,6 +285,27 @@ class PublishedPieceTest < ActiveSupport::TestCase
     assert_equal [ "The server's disk has no room for a piece of that size. Try again later." ], piece.errors.full_messages
   end
 
+  test "the floor is counted to the byte: one byte short is refused, the exact sum is taken" do
+    with_free_bytes(PublishedPiece.headroom + MP3.bytesize - 1) do
+      piece = announce
+
+      assert_not piece.persisted?
+      assert piece.disk_full?
+    end
+
+    with_free_bytes(PublishedPiece.headroom + MP3.bytesize) { assert announce.persisted? }
+  end
+
+  test "the disk's free space is read in bytes, as df reports the folder's disk" do
+    reported = Integer(IO.popen([ "df", "-Pk", @root.to_s ], &:read).lines.last.split[3]) * 1024
+    free = PublishedPiece.free_bytes
+
+    assert_kind_of Integer, free
+    assert_equal 0, free % 1024
+    # Other tests write to the same disk between the two reads.
+    assert_in_delta reported, free, 256.megabytes
+  end
+
   test "where the disk's free space cannot be read, the piece is taken" do
     PublishedPiece.headroom = 1.exabyte
     PublishedPiece.root = @root.join("a-file").tap { |file| FileUtils.touch file }.join("published")
@@ -486,6 +507,15 @@ class PublishedPieceTest < ActiveSupport::TestCase
     end
 
     # A piece that was announced and has none of its audio yet, or the piece that was refused.
+    # The disk's free space as a test says it, for one block.
+    def with_free_bytes(bytes)
+      held = PublishedPiece.method(:free_bytes)
+      PublishedPiece.define_singleton_method(:free_bytes) { bytes }
+      yield
+    ensure
+      PublishedPiece.define_singleton_method(:free_bytes, held)
+    end
+
     def announce(user = @user, bytes: MP3, **values)
       PublishedPiece.announce(user, form(bytes, **values))
     end

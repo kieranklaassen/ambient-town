@@ -3,8 +3,9 @@
 # what sharing a piece adds (a name, an invitation that waits and one that was accepted, a share
 # that stands, one that ended and one nobody opened, a piece last saved by the person it is
 # shared with, a copy that shares its audio with the first, an upload no piece names) and with a
-# deleted highest-id piece and user. Then it rolls the four migrations back one at a time and
-# forward again and reads, each way: row counts and highest ids, PRAGMA foreign_key_check,
+# deleted highest-id piece and user. Then it steps back past every migration that came after the
+# four, as the way back has to, rolls the four back one at a time and forward again to this
+# build's newest, and reads, each way: row counts and highest ids, PRAGMA foreign_key_check,
 # PRAGMA integrity_check, that no id counter went down, that no attachment lacks its blob or its
 # file, and at the end that the schema is db/schema.rb's and that a new user and a new piece get
 # ids nobody had before.
@@ -43,6 +44,11 @@ end
 
 def conn = ActiveRecord::Base.connection
 def context = ActiveRecord::Base.connection_pool.migration_context
+
+# Every migration this build has, oldest first, and the ones that came after the four: a schema
+# is stepped back from its newest migration, so those go first.
+def versions = context.migrations.map(&:version).sort
+def later = versions.select { |version| version > NEW.last }
 
 def tables = conn.tables.sort - %w[ schema_migrations ar_internal_metadata ]
 
@@ -91,7 +97,7 @@ begin
 
   puts "From nothing to this build's schema"
   context.migrate
-  check "the schema is at the last of the four new migrations", context.current_version == NEW.last, context.current_version.to_s
+  check "the schema is at this build's newest migration", context.current_version == versions.last, context.current_version.to_s
 
   puts "Filling it through the app's own models"
   site = User.owner
@@ -130,6 +136,13 @@ begin
   puts "  rows: #{filled[:tables].select { |_, t| t[:rows].positive? }.map { |name, t| "#{name} #{t[:rows]}" }.join(', ')}"
   before = sound("filled", filled)
 
+  later.reverse_each do |version|
+    puts "Back past #{version}, which came after the four"
+    context.rollback(1)
+    before = sound("back past #{version}", before)
+  end
+  check "the schema is at the last of the four new migrations", context.current_version == NEW.last, context.current_version.to_s
+
   NEW.reverse_each do |version|
     puts "Back past #{version}"
     context.rollback(1)
@@ -144,7 +157,7 @@ begin
   context.migrate
   ActiveRecord::Base.descendants.each(&:reset_column_information)
   before = sound("forward again", before)
-  check "the schema is at the last of the four new migrations", context.current_version == NEW.last, context.current_version.to_s
+  check "the schema is at this build's newest migration again", context.current_version == versions.last, context.current_version.to_s
   dumped = StringIO.new.tap { |io| ActiveRecord::SchemaDumper.dump(ActiveRecord::Base.connection_pool, io) }.string
   check "the schema reads as db/schema.rb does", dumped == Rails.root.join("db/schema.rb").read
 

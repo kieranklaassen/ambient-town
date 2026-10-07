@@ -393,27 +393,40 @@ the invitations and the names were never touched.
 **By code and schema: a last resort.** Only when the tables or columns
 themselves are the trouble. It loses every share, every invitation that
 waits, every account's name, who saved each piece last, and which save was
-the owner's own; the accounts, their pieces and their audio stay. In this
-order:
+the owner's own; the accounts, their pieces and their audio stay. It also
+loses every published piece: the Square's table came after these four
+migrations, and a schema is stepped back from its newest migration, so the
+Square's has to go first. In this order:
 
 1. Copy the database off the volume first (`storage/production.sqlite3`,
    with its `-wal` and `-shm` files if they are there).
-2. Pick a quiet moment: between steps 3 and 4 the newer build runs on a
-   schema it does not know, and can neither list nor save a piece.
-3. From the image that has the migrations, which is the newer one, step the
-   schema back four times:
+2. Pick a quiet moment: from step 3 the newer build runs without the
+   Square's table, and between steps 4 and 5 on a schema it does not know,
+   where it can neither list nor save a piece.
+3. Step back past every migration that came after these four. Today that is
+   the Square's one: do steps 2 and 3 of its own way back ("The Square:
+   published pieces, and the way back", below), which take every piece down
+   and then step the schema back once. `STEP=4` straight away would instead
+   drop the Square's table with its rows still in it, leave every piece's
+   audio and covers behind, and stop one migration short, with the accounts'
+   names still there.
+4. `bin/kamal app exec 'bin/rails db:version'` lists the four databases, the
+   first of them `storage/production.sqlite3`. It reads `20261005090300`
+   when the four are the newest. Then, from the image that has the
+   migrations, which is the newer one, step the schema back four times:
    `bin/kamal app exec 'bin/rails db:rollback:primary STEP=4'`
    (the task is named for the database: production has four, and the bare
-   `db:rollback` refuses there and steps nothing back).
-4. Straight after, `bin/kamal rollback <VERSION>` to the earlier build.
+   `db:rollback` refuses there and steps nothing back). The same list then
+   reads `20261005000000`.
+5. Straight after, `bin/kamal rollback <VERSION>` to the earlier build.
 
 SQLite takes a column out by building its table again, and a table built
 again would count its ids on from the highest row left, handing a deleted
 account's or piece's id to the next one. The two column migrations read the
 counter first and write it back, and `script/check-sharing-migrations.rb`
-walks all four steps back and forward with data present and reads that
-nothing else moved. Run it again when a later migration touches `users` or
-`arrangements`.
+steps back past whatever came after the four, then walks all four steps
+back and forward with data present and reads that nothing else moved. Run
+it again when a later migration touches `users` or `arrangements`.
 
 ## The Square: published pieces, and the way back
 
@@ -458,7 +471,11 @@ covers go with it.
 **By code and schema: a last resort.** Only when the table itself is the
 trouble. It loses every published piece. In this order:
 
-1. Copy the database off the volume first, as for sharing above.
+1. Copy the database off the volume first, as for sharing above, and with it
+   the folder `storage/published` and the Active Storage files beside it
+   (the two-letter folders under `storage`). Step 2 removes the pieces'
+   audio and covers, so the database's copy alone could not bring a piece
+   back.
 2. From the newer build's console, take every piece down:
 
    ```ruby
