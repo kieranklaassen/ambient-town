@@ -10,7 +10,9 @@ The instrument opens for anyone who has the address. What the server keeps is
 the owner's alone: saved sessions, the audio of the takes they use, the
 uploaded library and the agent all need the owner's sign-in, from the Sign in
 cell at the top right or the login page. A visitor can neither see nor change
-any of it: what they paint stays in their own browser.
+any of it: what they paint stays in their own browser. The one thing a
+visitor is shown is what an account published to the Square, which is there
+for anyone to hear ("The Square: published pieces, and the way back", below).
 Set `AMBIENT_OWNER_ONLY=true` in `.kamal/deploy.env` to put the login page in
 front of the instrument as well. While the site is in early access,
 `EARLY_ACCESS_PASSWORD` puts one password in front of all of it, the login
@@ -156,10 +158,15 @@ invitation (`/join`) and the sign-in page answer without it, a signed-in
 browser is let through, and a change of the password does not ask a signed-in
 browser again ("Sharing: other accounts, and the way back", below).
 
+The Square answers without that password too: its list at `/square`, each
+piece's page, its audio and its covers, all sent with no cookie
+(`docs/publishing.md`). With `AMBIENT_OWNER_ONLY=true` it is behind the
+password and the sign-in with everything else.
+
 The landing page and its form answer any browser, and whatever reads a link to
-make a preview of it. Every other page still answers a browser too old for the
-instrument with `406` (Safari before 17.2, Chrome before 120, Firefox before
-121), the code page among them.
+make a preview of it, and so do the Square's pages and files. Every other page
+still answers a browser too old for the instrument with `406` (Safari before
+17.2, Chrome before 120, Firefox before 121), the code page among them.
 
 A visitor can hear the piece in the picture, and one phrase through eight of
 the effects. Those are sound files the instrument rendered beforehand
@@ -183,15 +190,21 @@ is capped at 64 MB (`NODE_OPTIONS` in the Dockerfile); measured on a local
 production build it holds about 72 MB beside Puma's 160 MB. The image carries
 the `node` binary for it, about 118 MB, copied from the build stage.
 
-Only the landing page asks it. The page shows one of twenty pieces on the
-field of its first picture, drawn by lot for each visit, and a rendering of
-each is kept in the Rails cache: so the process is asked at most twenty times
-for each address after a deploy, and the page is then served from the cache
-in a few milliseconds. When the process is not there, or
+Only the landing page and the Square ask it. The landing page shows one of
+twenty pieces on the field of its first picture, drawn by lot for each visit,
+and a rendering of each is kept in the Rails cache: so the process is asked at
+most twenty times for each address after a deploy, and the page is then served
+from the cache in a few milliseconds. When the process is not there, or
 says nothing for two seconds, a kept rendering is still served, and where none
 is kept the page goes out as every other page does and the browser renders it:
 the front door answers 200 either way. `bin/kamal logs` shows it under
 `Inertia SSR`.
+
+The Square's list and each piece's page are rendered by the same process, and
+fall back to the browser in the same way. A rendering of one is kept for a
+day, by what the page was given: a piece that is published or taken down is a
+new rendering at once, and an address that leads nowhere answers the plain 404
+page and keeps nothing.
 
 The desktop app is not asked for it. It signs in as the owner at `/device`
 with the email address and password (File, Sign in to ambient.town…), and a
@@ -258,6 +271,14 @@ for an upload of one. It keeps none of what goes out (`buffering` in
 with their length and in parts when asked, so a download that was cut off
 carries on, and a download costs the disk the sites share nothing.
 
+What an account published to the Square is on the volume too: a row for each
+piece in the table `published_pieces`, its audio as one MP3 at
+`storage/published/<account id>/<piece id>.mp3`, beside the databases, and
+its two covers in Active Storage with the rest of `storage/`. An account
+holds 20 pieces and 250 MB of them at most, and a publish the disk has no
+room for, with 500 MB to spare, is refused before a byte of its audio is
+sent. "The Square: published pieces, and the way back", below, has the rest.
+
 ## Stations: one account open in several places
 
 Signed in on two machines, the pages find each other through the server and
@@ -311,9 +332,9 @@ account's sign-in there is refused with the reason, and one that was signed in
 before keeps its sign-in and is refused each request (403) until the site is
 opened again.
 
-### Remove an account, change its address, set a lost password
+### Remove an account, take a piece down, change an address, set a lost password
 
-All three are done on the server:
+All four are done on the server:
 
 ```bash
 bin/kamal console
@@ -322,8 +343,14 @@ bin/kamal console
 ```ruby
 # Remove an account, with its pieces, its audio and its sign-ins. Pieces it
 # shared are gone for the people they were shared with, and what was shared
-# with it is shared with it no longer.
+# with it is shared with it no longer. What it published to the Square is
+# taken down with it.
 User.find_by!(email_address: "friend@example.com").destroy
+
+# Take one piece down from the Square, whoever published it. Its page, its
+# audio and its covers go, and its address answers 404. The slug is the last
+# part of that address: https://ambient.town/square/low-tide-k3x9qa
+PublishedPiece.find_by!(slug: "low-tide-k3x9qa").destroy
 
 # Change an account's address. What it opened stays with it; a share made
 # for the old address that it never opened is ended.
@@ -388,6 +415,71 @@ walks all four steps back and forward with data present and reads that
 nothing else moved. Run it again when a later migration touches `users` or
 `arrangements`.
 
+## The Square: published pieces, and the way back
+
+A signed-in account that has a name publishes a piece from the Upload panel,
+and anyone can then open `/square` and listen to it (`docs/publishing.md`).
+Nothing is set up for it and no setting on the server is new: no variable, no
+secret, and the proxy's configuration is as it was. The table
+`published_pieces` comes with the migrations a deploy runs, with a foreign key
+to `users`. A piece's audio is one file on the volume, beside the databases,
+at `storage/published/<account id>/<piece id>.mp3`, and its two covers are in
+Active Storage.
+
+**What it costs.** An account holds at most 20 published pieces and 250 MB of
+them, and one piece is 60 MB at most. A publish that would leave the disk
+less than 500 MB free is refused before any audio is sent. The audio comes in
+through the proxy the sites share, 8 MB at a time, and goes out through
+Thruster, which sends it with its length and in parts when asked: that is how
+a player seeks. The numbers are constants at the head of
+`app/models/published_piece.rb`.
+
+**Who is shown it.** Anyone: the Square stands in front of early access and
+of sign-in. With `AMBIENT_OWNER_ONLY=true` it is behind both and opens for
+the owner alone.
+
+**Taking a piece down.** Its account does that from the panel. From the
+console the owner takes down any account's piece in one line, by the last
+part of its address ("Remove an account, take a piece down, change an
+address, set a lost password", above).
+
+### The way back
+
+**By code alone: `bin/kamal rollback <VERSION>`.** A build from before the
+Square ignores the table and the files, so nothing is undone in the database
+or on the disk, and every piece is there again when the newer build is. One
+thing differs while the older build runs: removing an account that has
+published pieces is refused by the database. The table's foreign key still
+names the account, and the older build does not know to remove the rows
+first. Remove such an account before going back, or deploy the newer build
+again and remove it there, where its published pieces, their audio and their
+covers go with it.
+
+**By code and schema: a last resort.** Only when the table itself is the
+trouble. It loses every published piece. In this order:
+
+1. Copy the database off the volume first, as for sharing above.
+2. From the newer build's console, take every piece down:
+
+   ```ruby
+   PublishedPiece.destroy_all
+   ```
+
+   That removes each piece's audio and covers with its row. Stepping the
+   schema back without it drops the rows and leaves every file and every
+   cover's attachment behind. A later step forward then hands out the same
+   ids again, so a new piece would inherit an old one's audio and covers.
+3. From the image that has the migration, which is the newer one, step the
+   schema back once:
+   `bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'`
+   (once while this is the newest migration; the task is named for the
+   database, as for sharing above).
+4. Straight after, `bin/kamal rollback <VERSION>` to the earlier build.
+
+Pick a quiet moment for it: a piece published between steps 2 and 3 is left
+behind as step 2 says, and between steps 3 and 4 the newer build runs without
+its table.
+
 ## Answers that take a while
 
 Thruster and kamal-proxy each give up on an answer after 30 seconds by
@@ -425,3 +517,8 @@ Back to a build from before pieces were shared: read "The way back" under
 "Sharing: other accounts, and the way back" first. It says what that build
 does with the accounts and shares that exist by then, and why the schema is
 left as it is.
+
+Back to a build from before the Square: read "The way back" under "The
+Square: published pieces, and the way back". That build ignores the published
+pieces and loses none, and the schema is stepped back only after every piece
+has been taken down.
