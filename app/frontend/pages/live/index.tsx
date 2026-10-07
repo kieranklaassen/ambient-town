@@ -206,8 +206,11 @@ import { droppedStroke, noRoomAcross, strokeAcross, type DraggedSample, type Sam
 import { NO_FAULTS, withoutFaults, type SampleFaults } from './sample-faults'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
+import { PublishNote } from './publish/publish-panel'
+import { railsPublishServer } from './publish/server'
+import { usePublish } from './publish/use-publish'
 import { railsSoundcloudServer } from './soundcloud/server'
-import SoundcloudPanel, { ExportUpload, SoundcloudNote } from './soundcloud/soundcloud-panel'
+import SoundcloudPanel, { ExportUpload, SoundcloudNote, useDestination } from './soundcloud/soundcloud-panel'
 import { useSoundcloud } from './soundcloud/use-soundcloud'
 import { afterPluginState, channelChoice, type KeptChain } from './channel-merge'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
@@ -435,6 +438,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [sessionFiles] = useState(findSessionFiles)
   // It also holds the SoundCloud sign-in and sends a piece there.
   const [soundcloudServer] = useState(() => (agentServer !== undefined ? railsSoundcloudServer() : null))
+  // And it keeps the pieces the account has published on the site's own public place.
+  const [publishServer] = useState(() => (agentServer !== undefined ? railsPublishServer() : null))
   // One surface for the page's life: it holds the stored mapping table (U27's
   // format-1 table included) before audio starts and binds to the engine once
   // there is one; every edit saves.
@@ -3242,44 +3247,64 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     () => (serverName !== null && serverAddress !== null ? { name: serverName, url: serverAddress } : undefined),
     [serverName, serverAddress],
   )
+  // The piece as its text is written from it: the same for an upload and for a publish.
+  const uploadPiece = {
+    sessionName: saved.current?.name ?? null,
+    key: scale,
+    chords: chordLabels,
+    instrument: deviceName(instrumentId),
+    preset:
+      loadedPreset === null
+        ? null
+        : (presetById(loadedPreset)?.name ??
+          madeLibrary.presets.find((preset) => preset.id === loadedPreset)?.name ??
+          null),
+    sounds,
+    bars,
+    bpm,
+    passes: exportPasses,
+    seed,
+    date: new Date(),
+  }
+  // The list of saved sessions is asked for: refused as this was, it shows the page signed out.
+  const uploadSignedOut = () => void saved.refresh().catch(() => {})
   const soundcloud = useSoundcloud({
     server: soundcloudServer,
     site: uploadSite,
     desktop: desktopAccountShell !== null,
     signedIn,
-    // The list of saved sessions is asked for: refused as this was, it shows the page signed out.
-    onSignedOut: () => void saved.refresh().catch(() => {}),
+    onSignedOut: uploadSignedOut,
     render: renderForUpload,
     canRender: canExport,
-    piece: {
-      sessionName: saved.current?.name ?? null,
-      key: scale,
-      chords: chordLabels,
-      instrument: deviceName(instrumentId),
-      preset:
-        loadedPreset === null
-          ? null
-          : (presetById(loadedPreset)?.name ??
-            madeLibrary.presets.find((preset) => preset.id === loadedPreset)?.name ??
-            null),
-      sounds,
-      bars,
-      bpm,
-      passes: exportPasses,
-      seed,
-      date: new Date(),
-    },
+    piece: uploadPiece,
     cover: coverPiece,
     palette: coverPalette,
   })
-  // The Upload cell's panel; the header's note about an upload shows while it is shut.
+  // The Upload cell's panel; the header's notes about an upload and a publish show while it is shut.
   const [uploadOpen, setUploadOpen] = useState(false)
+  // Which of its two destinations the panel is turned to: SoundCloud, or the site's public place.
+  const [uploadTo, chooseUploadTo] = useDestination(browserStorage(), soundcloud.connection !== null)
+  // Publishing on that place: what the account holds there, and the publish of the piece on the field, for
+  // the panel's other side and the agent's tools. It takes the text, the cover and the picked file from the
+  // SoundCloud state, which describe the piece and not where it goes. While it renders or sends, leaving the
+  // page asks first, as it does for an upload: each of the two hooks sees to its own.
+  const publish = usePublish({
+    server: publishServer,
+    site: uploadSite,
+    desktop: desktopAccountShell !== null,
+    signedIn,
+    onSignedOut: uploadSignedOut,
+    shown: uploadOpen && uploadTo === 'place',
+    render: renderForUpload,
+    canRender: canExport,
+    piece: uploadPiece,
+    cover: coverPiece,
+    soundcloud,
+  })
   // How a render for an upload will be, as the export panel is set: `WAV, one shot, 0:32 + tail`.
-  const uploadRenders = [
-    uploadFormat(exportSettings.format).toUpperCase(),
-    exportShapeWords(exportSettings.shape),
-    lengthLine(exportSettings),
-  ].join(', ')
+  // A publish is an MP3 whatever kind of file the panel says, so its side is told the rest alone.
+  const exportShape = [exportShapeWords(exportSettings.shape), lengthLine(exportSettings)].join(', ')
+  const uploadRenders = `${uploadFormat(exportSettings.format).toUpperCase()}, ${exportShape}`
 
   /** A file's Upload in the export panel: that file goes up, and the Upload panel opens on it. */
   function uploadExported(file: ExportFile, result: ExportResult) {
@@ -3757,6 +3782,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onReseed: () => arrangement.setSeed(anotherSeed(seed)),
     onExportPanel: () => setExportOpen(!exportOpen),
     onUploadPanel: () => setUploadOpen(!uploadOpen),
+    onPublishPanel: () => {
+      chooseUploadTo('place')
+      setUploadOpen(true)
+    },
     onAgent: toggleAgent,
     onStopAgent: agent.window.stop,
     onStripView: setStripView,
@@ -5212,7 +5241,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {exportNote.text}
         </p>
       )}
-      <SoundcloudNote soundcloud={soundcloud} panelOpen={uploadOpen} />
+      {/* Each note is about one side of the panel, and goes while the panel shows that side. */}
+      <SoundcloudNote soundcloud={soundcloud} panelOpen={uploadOpen && uploadTo === 'soundcloud'} />
+      <PublishNote publish={publish} panelOpen={uploadOpen && uploadTo === 'place'} />
     </>
   )
 
@@ -5332,11 +5363,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const uploadCell = (
     <SoundcloudPanel
       soundcloud={soundcloud}
+      publish={publish}
+      destination={uploadTo}
+      onDestination={chooseUploadTo}
       sessions={saved}
       open={uploadOpen}
       onOpenChange={setUploadOpen}
       soundOn={started}
       renders={uploadRenders}
+      publishRenders={exportShape}
+      renderProgress={exportProgress?.fraction ?? null}
     />
   )
   const infoCell = (

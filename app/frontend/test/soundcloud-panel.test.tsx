@@ -4,6 +4,9 @@
 // while the panel is shut. The hook is the real one, and the Rails app is
 // stood in for by a server in memory that keeps to the contract.
 //
+// The panel has two destinations, and every test here has SoundCloud chosen
+// at the switch. `publish-panel.test.tsx` has the switch and the other side.
+//
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
@@ -12,6 +15,8 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RenderedFile } from '@/pages/live/export-file'
+import type { PublishServer } from '@/pages/live/publish/server'
+import { usePublish } from '@/pages/live/publish/use-publish'
 import { ServerError, type Account } from '@/pages/live/saved-sessions'
 import type { CoverPalette, CoverPiece } from '@/pages/live/soundcloud/cover-art'
 import type {
@@ -21,7 +26,12 @@ import type {
   SoundcloudStatus,
   SoundcloudUpload,
 } from '@/pages/live/soundcloud/server'
-import SoundcloudPanel, { ExportUpload, SoundcloudNote } from '@/pages/live/soundcloud/soundcloud-panel'
+import SoundcloudPanel, {
+  DESTINATION_KEY,
+  ExportUpload,
+  SoundcloudNote,
+  useDestination,
+} from '@/pages/live/soundcloud/soundcloud-panel'
 import { pieceFacts, textFromFacts, type TextPiece, type TrackText } from '@/pages/live/soundcloud/track-text'
 import { useSoundcloud, type Soundcloud, type UploadSite } from '@/pages/live/soundcloud/use-soundcloud'
 import type { SavedSessions } from '@/pages/live/use-saved-sessions'
@@ -240,6 +250,10 @@ function fakeServer({
 
 type Fake = ReturnType<typeof fakeServer>
 
+/** The published pieces' side of the Rails app. With SoundCloud chosen at the switch, nothing here asks it. */
+const unasked = () => Promise.reject(new ServerError('Not in this test.', 500))
+const PUBLISH_SERVER: PublishServer = { list: unasked, announce: unasked, sendSlice: unasked, takeDown: unasked }
+
 /** The channel the callback page speaks on; nothing speaks on it here. */
 class Channel {
   addEventListener() {}
@@ -256,11 +270,14 @@ beforeEach(() => {
   meta.name = 'csrf-token'
   meta.content = TOKEN
   document.head.append(meta)
+  // The person chose SoundCloud at the panel's switch on an earlier visit.
+  window.localStorage.setItem(DESTINATION_KEY, 'soundcloud')
 })
 
 afterEach(() => {
   cleanup()
   document.head.querySelector('meta[name="csrf-token"]')?.remove()
+  window.localStorage.clear()
   // jsdom has no clipboard; a test that hands it one takes it back here.
   Reflect.deleteProperty(navigator, 'clipboard')
   vi.restoreAllMocks()
@@ -338,6 +355,21 @@ async function setup({
       palette: GRAPHITE,
     })
     held.soundcloud = soundcloud
+    // The panel's other side, publishing on the site's own public place, wired as the live page wires it.
+    const [destination, chooseDestination] = useDestination(window.localStorage, soundcloud.connection !== null)
+    const publish = usePublish({
+      server: fake ? PUBLISH_SERVER : null,
+      site,
+      desktop,
+      signedIn: account !== null,
+      onSignedOut: () => setAccount(null),
+      shown: panelOpen && destination === 'place',
+      render: renderPiece,
+      canRender,
+      piece: PIECE,
+      cover: COVER,
+      soundcloud,
+    })
     // The account's side of the page, as far as the panel's sign-in form uses it.
     const sessions: SavedSessions = {
       available: fake !== null,
@@ -376,11 +408,16 @@ async function setup({
           )}
           <SoundcloudPanel
             soundcloud={soundcloud}
+            publish={publish}
+            destination={destination}
+            onDestination={chooseDestination}
             sessions={sessions}
             open={panelOpen}
             onOpenChange={setPanelOpen}
             soundOn={soundOn}
             renders={RENDERS}
+            publishRenders="one shot, 0:32 + tail"
+            renderProgress={null}
           />
         </header>
       </div>

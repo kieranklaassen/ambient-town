@@ -4,13 +4,21 @@
 // page's one SoundCloud state (`use-soundcloud.ts`), which the agent's tools
 // use too, so an upload carries on when the panel is shut and the header's
 // note says where it is.
+//
+// The piece goes to one of two places, and a switch at the top of the panel
+// says which: the person's SoundCloud account, or the site's own public
+// place (`../publish/publish-panel.tsx`). The cover and the text describe
+// the piece and not where it goes, so they are the same on both sides.
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
+import { PLACE } from '@/lib/place'
 import { formatDuration, formatFileSize, saveCover } from '../export-file'
 import HeaderPanel, { PanelNote } from '../header-panel'
+import PublishPanel from '../publish/publish-panel'
+import type { Publish } from '../publish/use-publish'
 import { csrfToken } from '../saved-sessions'
 import { SignInForm, messageOf } from '../session-controls'
 import type { SavedSessions } from '../use-saved-sessions'
@@ -42,6 +50,71 @@ const PUBLIC_NOTE = 'A public track cannot be made private again from here.'
 const LINK = 'text-al-text underline decoration-al-hairline underline-offset-2 hover:text-al-accent'
 const LABEL = 'flex h-5 w-[60px] shrink-0 items-center px-1.5 text-[10px] text-al-dim'
 
+/** Where the Upload panel sends the piece: the person's SoundCloud account, or the site's public place. */
+export type Destination = 'soundcloud' | 'place'
+
+/** Where the side the person chose is remembered: in the browser, not in the piece. */
+export const DESTINATION_KEY = 'ambient-live.upload-to'
+
+const DESTINATIONS: readonly { destination: Destination; label: string; title: string; info: string }[] = [
+  {
+    destination: 'soundcloud',
+    label: 'SoundCloud',
+    title: 'SoundCloud',
+    info: 'Turns the panel to your SoundCloud account: the piece goes up there as a track, private unless you say otherwise. The cover and the text are the same on both sides.',
+  },
+  {
+    destination: 'place',
+    label: PLACE.label,
+    title: PLACE.title,
+    info: `Turns the panel to ${PLACE.name}, the public place on this site: the piece is published there for anyone to listen to. The cover and the text are the same on both sides.`,
+  },
+]
+
+/** What the cover and the text call where the piece goes, and what it is there. */
+const WORDS: Record<Destination, { where: string; piece: string }> = {
+  soundcloud: { where: 'SoundCloud', piece: 'track' },
+  place: { where: PLACE.name, piece: 'piece' },
+}
+
+function readDestination(storage: Pick<Storage, 'getItem'> | null): Destination | null {
+  try {
+    const stored = storage?.getItem(DESTINATION_KEY)
+    return stored === 'soundcloud' || stored === 'place' ? stored : null
+  } catch {
+    return null
+  }
+}
+
+function storeDestination(storage: Pick<Storage, 'setItem'> | null, destination: Destination): void {
+  try {
+    storage?.setItem(DESTINATION_KEY, destination)
+  } catch {
+    // Full or blocked storage: the choice holds for this visit.
+  }
+}
+
+/**
+ * Which side the Upload panel is on, and the way to choose one. Until the
+ * person has chosen, it is SoundCloud where an account is connected there
+ * and the site's public place otherwise; a choice is kept in the browser and
+ * holds from then on.
+ */
+export function useDestination(
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null,
+  connected: boolean,
+): [Destination, (destination: Destination) => void] {
+  const [chosen, setChosen] = useState(() => readDestination(storage))
+  const choose = useCallback(
+    (destination: Destination) => {
+      storeDestination(storage, destination)
+      setChosen(destination)
+    },
+    [storage],
+  )
+  return [chosen ?? (connected ? 'soundcloud' : 'place'), choose]
+}
+
 
 const megabytes = (bytes: number): number => Math.round(bytes / MEGABYTE)
 
@@ -69,7 +142,7 @@ function plainText({ title, description, tags }: TrackText): string {
 }
 
 /** The cover as the panel shows it, painted again whenever the scene changes. */
-function CoverCanvas({ scene }: { scene: CoverScene }) {
+function CoverCanvas({ scene, destination }: { scene: CoverScene; destination: Destination }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -96,14 +169,14 @@ function CoverCanvas({ scene }: { scene: CoverScene }) {
       data-testid="soundcloud-cover"
       {...infoProps(
         'Cover',
-        'The cover of the track, drawn from the strokes on the field where they sit in time and in the room, in the colours of the theme, with the title on it. The same piece gives the same cover.',
+        `The cover of the ${WORDS[destination].piece}, drawn from the strokes on the field where they sit in time and in the room, in the colours of the theme, with the title on it. The same piece gives the same cover.`,
       )}
     />
   )
 }
 
 /** The cover beside what can be done with it: another one, and the file. */
-function Cover({ soundcloud }: { soundcloud: Soundcloud }) {
+function Cover({ soundcloud, destination }: { soundcloud: Soundcloud; destination: Destination }) {
   const [error, setError] = useState<string | null>(null)
 
   async function download() {
@@ -117,7 +190,7 @@ function Cover({ soundcloud }: { soundcloud: Soundcloud }) {
 
   return (
     <div className="flex h-[140px] border-b border-al-border">
-      <CoverCanvas scene={soundcloud.scene} />
+      <CoverCanvas scene={soundcloud.scene} destination={destination} />
       <div className="flex min-w-0 flex-1 flex-col">
         <button
           type="button"
@@ -138,7 +211,7 @@ function Cover({ soundcloud }: { soundcloud: Soundcloud }) {
           data-testid="soundcloud-download-cover"
           {...infoProps(
             'Download cover',
-            `Saves the cover as a JPEG file, ${COVER_SIZE} pixels square, as it would go up to SoundCloud. Nothing is uploaded.`,
+            `Saves the cover as a JPEG file, ${COVER_SIZE} pixels square, as it would go up to ${WORDS[destination].where}. Nothing is uploaded.`,
           )}
         >
           Download cover
@@ -154,7 +227,16 @@ function Cover({ soundcloud }: { soundcloud: Soundcloud }) {
 }
 
 /** The tags on one line, split at the commas. */
-function TagsField({ tags, onChange }: { tags: readonly string[]; onChange: (tags: string[]) => void }) {
+function TagsField({
+  tags,
+  onChange,
+  destination,
+}: {
+  tags: readonly string[]
+  onChange: (tags: string[]) => void
+  destination: Destination
+}) {
+  const { where, piece } = WORDS[destination]
   // What is being typed, until the field is left: a comma at the end is the start of the next tag.
   const [typing, setTyping] = useState<string | null>(null)
   return (
@@ -171,15 +253,24 @@ function TagsField({ tags, onChange }: { tags: readonly string[]; onChange: (tag
       data-testid="soundcloud-tags"
       {...infoProps(
         'Tags',
-        `The tags of the track on SoundCloud, separated by commas. A tag may be several words. Up to ${TAG_COUNT_LIMIT} tags of ${TAG_LIMIT} characters each.`,
+        `The tags of the ${piece} on ${where}, separated by commas. A tag may be several words. Up to ${TAG_COUNT_LIMIT} tags of ${TAG_LIMIT} characters each.`,
       )}
     />
   )
 }
 
 /** The title, the description and the tags: the owner's to edit, each of them. */
-function TextFields({ soundcloud, focusTitle }: { soundcloud: Soundcloud; focusTitle: boolean }) {
+function TextFields({
+  soundcloud,
+  focusTitle,
+  destination,
+}: {
+  soundcloud: Soundcloud
+  focusTitle: boolean
+  destination: Destination
+}) {
   const { text, setText } = soundcloud
+  const { where, piece } = WORDS[destination]
   return (
     <>
       <div className="flex h-5 border-b border-al-border">
@@ -195,7 +286,7 @@ function TextFields({ soundcloud, focusTitle }: { soundcloud: Soundcloud; focusT
           data-testid="soundcloud-title"
           {...infoProps(
             'Title',
-            `The name of the track on SoundCloud, also set on the cover. It starts as the name of the session, or as the key and the day. Up to ${TITLE_LIMIT} characters.`,
+            `The name of the ${piece} on ${where}, also set on the cover. It starts as the name of the session, or as the key and the day. Up to ${TITLE_LIMIT} characters.`,
           )}
         />
       </div>
@@ -210,13 +301,13 @@ function TextFields({ soundcloud, focusTitle }: { soundcloud: Soundcloud; focusT
           data-testid="soundcloud-description"
           {...infoProps(
             'Description',
-            `The text under the track on SoundCloud. It starts as the facts of the piece: its key, chords, instrument, sounds, length and seed. Up to ${DESCRIPTION_LIMIT} characters.`,
+            `The text under the ${piece} on ${where}. It starts as the facts of the piece: its key, chords, instrument, sounds, length and seed. Up to ${DESCRIPTION_LIMIT} characters.`,
           )}
         />
       </div>
       <div className="flex h-5 border-b border-al-border">
         <span className={LABEL}>Tags</span>
-        <TagsField tags={text.tags} onChange={(tags) => setText({ tags })} />
+        <TagsField tags={text.tags} onChange={(tags) => setText({ tags })} destination={destination} />
       </div>
     </>
   )
@@ -231,7 +322,7 @@ function authorOf({ authors }: Soundcloud): string {
 }
 
 /** Who wrote the text, with Draft where there is a server to ask, and Copy. */
-function TextActions({ soundcloud }: { soundcloud: Soundcloud }) {
+function TextActions({ soundcloud, destination }: { soundcloud: Soundcloud; destination: Destination }) {
   const { drafting, service } = soundcloud
   const [copied, setCopied] = useState(false)
   useEffect(() => {
@@ -283,7 +374,9 @@ function TextActions({ soundcloud }: { soundcloud: Soundcloud }) {
           data-testid="soundcloud-copy"
           {...infoProps(
             'Copy',
-            'Copies the title, the description and the tags as plain text, to paste on SoundCloud or anywhere else. Nothing is uploaded.',
+            destination === 'place'
+              ? 'Copies the title, the description and the tags as plain text, to paste anywhere. Nothing is uploaded.'
+              : 'Copies the title, the description and the tags as plain text, to paste on SoundCloud or anywhere else. Nothing is uploaded.',
           )}
         >
           {copied ? 'Copied' : 'Copy'}
@@ -413,11 +506,18 @@ const SHARINGS: readonly { sharing: Sharing; label: string; info: string }[] = [
 const SENT_ELSEWHERE =
   'Sent from another tab, or from this one before it was reloaded. Nothing more goes from here: Upload starts over and takes its place.'
 
+/** What holds a press back while a piece is on its way to the site's public place: one transfer goes from a page at a time. */
+const PUBLISHING = {
+  note: `A publish to ${PLACE.name} is running.`,
+  info: `A publish to ${PLACE.name} is running, and one transfer goes from this page at a time. This waits until it has ended.`,
+}
+
 /** Why Upload cannot be pressed, or null when it can. */
-function heldBack(soundcloud: Soundcloud, soundOn: boolean): { note: string; info: string } | null {
+function heldBack(soundcloud: Soundcloud, soundOn: boolean, publishing: boolean): { note: string; info: string } | null {
   if (isRunning(soundcloud.stage)) {
     return { note: 'An upload is running.', info: 'An upload is running. This waits until it has ended.' }
   }
+  if (publishing) return PUBLISHING
   // A file that was exported is there to send, with the sound on or off.
   if (soundcloud.file !== null) return null
   if (!soundOn) {
@@ -486,16 +586,19 @@ function UploadControls({
   soundcloud,
   soundOn,
   renders,
+  publishing,
 }: {
   soundcloud: Soundcloud
   soundOn: boolean
   renders: string
+  /** A publish to the site's public place is running: nothing else is sent from the page meanwhile. */
+  publishing: boolean
 }) {
   const { stage, sharing, latest, file } = soundcloud
   const isPublic = sharing === 'public'
   // On a remote nothing is uploaded from here: the line under Upload says where a track is.
   const off = useSwitchedOff('upload')
-  const held = off ? { note: off.text, info: off.info } : heldBack(soundcloud, soundOn)
+  const held = off ? { note: off.text, info: off.info } : heldBack(soundcloud, soundOn, publishing)
   const what = file ? `Puts ${file.name}` : 'Renders the piece as Export is set and puts it'
   const elsewhere = stage.kind === 'sending' && stage.elsewhere === true
   const after = `It is never offered for download there.${elsewhere ? ' The transfer shown below makes way for it.' : ''}`
@@ -571,11 +674,14 @@ function UploadControls({
             <button
               type="button"
               onClick={() => void soundcloud.upload({ allowClipping: true })}
+              disabled={publishing}
               className="al-cell flex-1 border-r-0"
               data-testid="soundcloud-upload-anyway"
               {...infoProps(
                 'Upload anyway',
-                'Sends the file as it is, clipping and all, without rendering again. To mend it instead, lower the master and render again.',
+                publishing
+                  ? PUBLISHING.info
+                  : 'Sends the file as it is, clipping and all, without rendering again. To mend it instead, lower the master and render again.',
               )}
             >
               Upload anyway
@@ -641,11 +747,13 @@ function Service({
   sessions,
   soundOn,
   renders,
+  publishing,
 }: {
   soundcloud: Soundcloud
   sessions: SavedSessions
   soundOn: boolean
   renders: string
+  publishing: boolean
 }) {
   const { service, connection } = soundcloud
   if (soundcloud.unavailable !== null) {
@@ -723,7 +831,7 @@ function Service({
   return (
     <>
       <AccountRow soundcloud={soundcloud} connection={connection} />
-      <UploadControls soundcloud={soundcloud} soundOn={soundOn} renders={renders} />
+      <UploadControls soundcloud={soundcloud} soundOn={soundOn} renders={renders} publishing={publishing} />
     </>
   )
 }
@@ -753,7 +861,7 @@ export function ExportUpload({
         'Upload the file',
         running
           ? 'An upload to SoundCloud is running. This waits until it has ended.'
-          : 'Opens the Upload panel with this file picked to go up to SoundCloud: exactly what was exported and measured here, with the cover and the text of the piece. Nothing is sent until you press Upload there.',
+          : `Opens the Upload panel with this file picked to go up, to SoundCloud or to ${PLACE.name}: exactly what was exported and measured here, with the cover and the text of the piece. Nothing is sent until you press Upload or Publish there.`,
       )}
     >
       Upload
@@ -761,9 +869,42 @@ export function ExportUpload({
   )
 }
 
+/** The switch at the top of the panel: which of its two destinations the piece goes to. */
+function DestinationSwitch({
+  destination,
+  onDestination,
+}: {
+  destination: Destination
+  onDestination: (destination: Destination) => void
+}) {
+  return (
+    <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Where the piece goes">
+      {DESTINATIONS.map((entry) => (
+        <button
+          key={entry.destination}
+          type="button"
+          role="radio"
+          aria-checked={destination === entry.destination}
+          onClick={() => onDestination(entry.destination)}
+          className={`al-cell flex-1 last:border-r-0 ${destination === entry.destination ? 'al-cell--on' : ''}`}
+          data-testid={`destination-${entry.destination}`}
+          {...infoProps(entry.title, `${entry.info}${destination === entry.destination ? ' Chosen now.' : ''}`)}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 interface SoundcloudPanelProps {
   /** The page's SoundCloud state: everything the panel shows and changes. */
   soundcloud: Soundcloud
+  /** The page's publishing to the site's public place: what the panel's other side shows and changes. */
+  publish: Publish
+  /** Which of the two the panel is on, and what the switch at its top calls (`useDestination`). */
+  destination: Destination
+  onDestination: (destination: Destination) => void
   /** The account's side of the page: the panel asks for the sign-in with the form Save uses. */
   sessions: SavedSessions
   open: boolean
@@ -772,48 +913,82 @@ interface SoundcloudPanelProps {
   soundOn: boolean
   /** How Export is set, in a few words: what a render for an upload will be. */
   renders: string
+  /** The same without the kind of file: a publish is an MP3 whatever Export is set to. */
+  publishRenders: string
+  /** How far the export that is running has got, 0 to 1; null while none is. */
+  renderProgress: number | null
 }
 
 /**
- * The header's Upload cell and its panel. The cover and the text are there
- * in every state, since they need no SoundCloud; what stands under them is
- * decided by where the server and the account are.
+ * The header's Upload cell and its panel. The switch, the cover and the text
+ * are there in every state, since they need no SoundCloud and no account;
+ * what stands under them is the chosen destination's, decided by where the
+ * server and the account are.
  */
 export default function SoundcloudPanel({
   soundcloud,
+  publish,
+  destination,
+  onDestination,
   sessions,
   open,
   onOpenChange,
   soundOn,
   renders,
+  publishRenders,
+  renderProgress,
 }: SoundcloudPanelProps) {
   const running = isRunning(soundcloud.stage)
+  const name = destination === 'place' ? `Publish on ${PLACE.name}` : 'Upload to SoundCloud'
   return (
     <HeaderPanel
       open={open}
       onOpenChange={onOpenChange}
       label="Upload"
-      title="Upload the piece to SoundCloud, with a cover and text made from it"
+      title={`Upload the piece to SoundCloud or publish it on ${PLACE.name}, with a cover and text made from it`}
       cellClassName="w-10 border-l border-r-0 px-0 in-[.al-statusbar]:border-l-0"
-      name="Upload to SoundCloud"
+      name={name}
       width={PANEL_WIDTH}
       align="right"
       testId="soundcloud"
       info={infoProps(
         'Upload',
         soundcloud.unavailable !== null
-          ? `Opens the cover and the text made from the piece, to save and to copy. Uploading to SoundCloud is done on ${(soundcloud.site ?? HOSTED_SITE).name}, signed in to your account.`
+          ? `Opens the cover and the text made from the piece, to save and to copy. Uploading to SoundCloud is done on ${(soundcloud.site ?? HOSTED_SITE).name}, signed in to your account, and so is publishing on ${PLACE.name}.`
           : running
             ? 'An upload to SoundCloud is on its way. Opens the panel, which says where it is.'
-            : 'Opens the panel that puts the piece on your SoundCloud account: a cover drawn from the strokes, a title, a description and tags, then the upload and the link to the track.',
+            : publish.running
+              ? `A piece is on its way to ${PLACE.name}. Opens the panel, which says where it is.`
+              : `Opens the panel that puts the piece on your SoundCloud account or on ${PLACE.name}, the public place on this site: a cover drawn from the strokes, a title, a description and tags, then the upload and the link to it.`,
       )}
     >
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Upload to SoundCloud</p>
-      <Cover soundcloud={soundcloud} />
+      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">{name}</p>
+      <DestinationSwitch destination={destination} onDestination={onDestination} />
+      <Cover soundcloud={soundcloud} destination={destination} />
       {/* The sign-in is what a signed-out panel waits for, so the focus starts there and not in Title. */}
-      <TextFields soundcloud={soundcloud} focusTitle={soundcloud.unavailable !== null || soundcloud.signedIn} />
-      <TextActions soundcloud={soundcloud} />
-      <Service soundcloud={soundcloud} sessions={sessions} soundOn={soundOn} renders={renders} />
+      <TextFields
+        soundcloud={soundcloud}
+        focusTitle={soundcloud.unavailable !== null || soundcloud.signedIn}
+        destination={destination}
+      />
+      <TextActions soundcloud={soundcloud} destination={destination} />
+      {destination === 'place' ? (
+        <PublishPanel
+          publish={publish}
+          soundcloud={soundcloud}
+          sessions={sessions}
+          renders={publishRenders}
+          renderProgress={renderProgress}
+        />
+      ) : (
+        <Service
+          soundcloud={soundcloud}
+          sessions={sessions}
+          soundOn={soundOn}
+          renders={renders}
+          publishing={publish.running}
+        />
+      )}
     </HeaderPanel>
   )
 }
