@@ -1,2 +1,444 @@
-/* What the public place for published pieces adds to the landing page's stylesheet, which
-   its layout inlines first for the shared look. */
+/*
+ * What the public place for published pieces (pages/public-pieces/) adds to the landing
+ * page's stylesheet, which its layout inlines first for the shared look: the bar, the type,
+ * `.wrap`, `.cell`, `.label`, `.lead` and the themes' colours are all that one's.
+ */
+
+:root {
+  /* How tall the bar at the foot is. Every page keeps that much clear at its end. */
+  --pieces-playing: 64px;
+}
+
+/* The bar at the top. These pages have no row of parts under the name, so it stays in sight at every width. */
+
+.pieces-bar {
+  top: 0;
+}
+
+.pieces-home {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-left: auto;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  white-space: nowrap;
+  color: var(--lm-muted);
+}
+
+.pieces-home:hover {
+  color: var(--lm-text);
+}
+
+/*
+ * A page. Its end is kept clear of the bar at the foot, and of a sentence two lines long
+ * over that, so the last row is never under either.
+ */
+
+.pieces-page {
+  padding-bottom: calc(var(--pieces-playing) + 72px + env(safe-area-inset-bottom));
+}
+
+.pieces-head {
+  padding-block: clamp(32px, 5vw, 72px) clamp(24px, 3vw, 40px);
+}
+
+.pieces-head h1 {
+  margin-top: 0;
+  font-size: clamp(38px, 5.2vw, 76px);
+  line-height: 1;
+}
+
+/* The list: a row a piece. */
+
+.pieces-list {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+  list-style: none;
+}
+
+.piece-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 3fr) 40px minmax(0, 5fr) 40px 120px;
+  align-items: center;
+  gap: 0 16px;
+  padding-block: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* A cover, and where a piece has none a plain block in the theme's colour. */
+.piece-cover {
+  display: block;
+  aspect-ratio: 1;
+  background: var(--lm-accent);
+  object-fit: cover;
+}
+
+.piece-row .piece-cover {
+  width: 56px;
+  height: 56px;
+}
+
+.piece-names {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* In a row and in the bar at the foot a title and a name are cut to one line. */
+.piece-title,
+.piece-names .piece-by {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.piece-title {
+  font-size: 16px;
+  line-height: 22px;
+  text-decoration: none;
+}
+
+.piece-title:hover {
+  text-decoration: underline;
+}
+
+.piece-by {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--lm-muted);
+}
+
+.piece-length,
+.piece-date,
+.piece-times {
+  font: 12px/20px var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--lm-muted);
+}
+
+.piece-row .piece-length,
+.piece-row .piece-date {
+  text-align: right;
+}
+
+/* Play: a cell of the instrument, filled while its piece plays. */
+
+.piece-play {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--lm-hairline);
+  border-radius: 0;
+  background: none;
+  color: var(--lm-text);
+  cursor: pointer;
+}
+
+.piece-play:hover {
+  border-color: var(--lm-text);
+}
+
+.piece-play[data-state='loading'],
+.piece-play[data-state='playing'] {
+  border-color: var(--lm-accent);
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+}
+
+/* From the press until the sound comes. */
+.piece-play[data-state='loading'] .icon {
+  animation: piece-loading 0.6s ease-in-out infinite alternate;
+}
+
+@keyframes piece-loading {
+  to {
+    opacity: 0.2;
+  }
+}
+
+/*
+ * A wave (wave.tsx): the whole shape, and over it the part that has played, which the page
+ * uncovers by frame. A drag across it seeks and a drag down it scrolls the page.
+ */
+
+.wave {
+  position: relative;
+  min-width: 0;
+  height: 32px;
+  color: var(--lm-dim);
+  cursor: pointer;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.wave svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+  pointer-events: none;
+}
+
+.wave .wave-played {
+  color: var(--lm-accent);
+}
+
+/* The other pages of the list. */
+
+.pieces-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 24px;
+}
+
+/* Nothing published yet. */
+
+.pieces-none {
+  padding-block: 28px;
+  border-top: 1px solid var(--rule);
+  font-size: clamp(19px, 1.75vw, 25px);
+  line-height: 1.42;
+  color: var(--lm-muted);
+  text-wrap: pretty;
+}
+
+.pieces-none p:first-child {
+  color: var(--lm-text);
+}
+
+/* A piece's own page: its cover beside what is said of it. */
+
+.piece {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 32px clamp(32px, 5vw, 96px);
+  align-items: start;
+  padding-block: clamp(32px, 5vw, 72px) 0;
+}
+
+.piece > .piece-cover {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--lm-border);
+}
+
+/* The whole title, and whatever was written: a word longer than the line is broken, not pushed off the page. */
+.piece h1,
+.piece-about .piece-by,
+.piece-description,
+.piece-tags li {
+  overflow-wrap: anywhere;
+}
+
+.piece h1 {
+  margin-top: 0;
+  font-size: clamp(30px, 3.1vw, 46px);
+  line-height: 1.04;
+  letter-spacing: -0.018em;
+}
+
+.piece-about .piece-by {
+  margin-top: 10px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.piece-sound {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  margin-top: 28px;
+}
+
+/* The browser's own control, for a page whose script has not arrived or does not run. No `display` here: `hidden` takes it away. */
+.piece-own {
+  width: 100%;
+  margin-top: 16px;
+}
+
+.piece-about .piece-date {
+  margin-top: 20px;
+}
+
+/* The description keeps the line breaks it was written with. */
+.piece-description {
+  max-width: 40em;
+  margin-top: 24px;
+  font-size: 17px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.piece-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 20px;
+}
+
+.piece-tags li {
+  padding: 2px 8px;
+  border: 1px solid var(--lm-hairline);
+  font-size: 12px;
+  line-height: 20px;
+  letter-spacing: 0.04em;
+  color: var(--lm-muted);
+}
+
+.piece-about .cell {
+  margin-top: 28px;
+}
+
+/* The foot of the window: a sentence when there is one to say, and the bar that shows what plays. */
+
+.pieces-foot {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+}
+
+.pieces-said {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* It is in the page before it has anything to say, so a reader hears it when it does. */
+.pieces-said:empty {
+  display: none;
+}
+
+/* Across the window, with its words where `.wrap` would set them. */
+.pieces-foot > .pieces-said {
+  padding-block: 10px;
+  padding-inline: max(var(--gutter), calc(50% - 680px + var(--gutter)));
+  border-top: 1px solid var(--lm-accent);
+  background: var(--lm-raised);
+}
+
+.pieces-playing {
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--rule);
+  background: var(--lm-panel);
+}
+
+.pieces-playing-in {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 280px) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0 16px;
+  min-height: var(--pieces-playing);
+}
+
+/* A piece that cannot be played says so where its time and its wave would be. */
+.pieces-playing .pieces-said {
+  grid-column: 3 / -1;
+  color: var(--lm-danger);
+}
+
+@media (max-width: 760px) {
+  /* No room for the cover beside the words: it stands over them. */
+  .piece {
+    display: block;
+  }
+
+  .piece > .piece-cover {
+    max-width: 420px;
+    margin-bottom: 28px;
+  }
+}
+
+@media (max-width: 640px) {
+  :root {
+    --pieces-playing: 104px;
+  }
+
+  /* A row is two lines: the cover, the title and the maker with play, then the wave with the length and the date. */
+  .piece-row {
+    grid-template-columns: 48px minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'cover names names play'
+      'wave wave length date';
+    gap: 8px 12px;
+  }
+
+  .piece-row .piece-cover {
+    grid-area: cover;
+    width: 48px;
+    height: 48px;
+  }
+
+  .piece-row .piece-names {
+    grid-area: names;
+  }
+
+  /*
+   * Under a finger a title is as tall as every other control here, without taking more room:
+   * it reaches over the maker's name under it, which lets a press through.
+   */
+  .piece-names .piece-title {
+    margin-block: -9px;
+    padding-block: 9px;
+  }
+
+  .piece-names .piece-by {
+    pointer-events: none;
+  }
+
+  .piece-row .piece-play {
+    grid-area: play;
+    justify-self: end;
+  }
+
+  .piece-row .wave {
+    grid-area: wave;
+  }
+
+  .piece-row .piece-length {
+    grid-area: length;
+  }
+
+  .piece-row .piece-date {
+    grid-area: date;
+  }
+
+  /* A wave is something to press and drag on, so it is as tall as a control. */
+  .wave {
+    height: 40px;
+  }
+
+  /* The bar at the foot is two lines as well: play, the title and the time, then the wave across. */
+  .pieces-playing-in {
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    grid-template-rows: 40px minmax(40px, auto);
+    gap: 4px 12px;
+    align-content: center;
+    padding-block: 10px;
+  }
+
+  .pieces-playing .wave,
+  .pieces-playing .pieces-said {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .piece-play[data-state='loading'] .icon {
+    opacity: 0.5;
+    animation: none;
+  }
+}
