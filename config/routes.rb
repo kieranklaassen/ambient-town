@@ -60,6 +60,25 @@ Rails.application.routes.draw do
     end
   end
 
+  # What an account has published: the list with its limits, a piece announced, its audio in
+  # slices, and one taken down (PublishedPiecesController).
+  resources :published_pieces, only: %i[ index create destroy ], path: "published", param: :uid do
+    member { put :audio }
+  end
+  # The public place for published pieces, open to anyone (PublicPiecesController): the list
+  # and its older pages, a piece's page, its audio and its covers. Its name is written here,
+  # in that controller's TITLE and in app/frontend/lib/place.ts, and nowhere else.
+  scope path: "square", controller: :public_pieces, format: false do
+    get "/", action: :index, as: :public_pieces
+    get "page/:page", action: :index, as: :public_pieces_page, constraints: { page: /[1-9]\d{0,5}/ }
+    constraints slug: /[a-z0-9]+(?:-[a-z0-9]+)*/ do
+      get ":slug", action: :show, as: :public_piece
+      get ":slug/audio", action: :audio, as: :public_piece_audio
+      get ":slug/cover", action: :cover, as: :public_piece_cover
+      get ":slug/cover-small", action: :small_cover, as: :public_piece_small_cover
+    end
+  end
+
   # Redirect to localhost from 127.0.0.1 to use same IP address with Vite server
   constraints(host: "127.0.0.1") do
     get "(*path)", to: redirect { |params, req| "#{req.protocol}localhost:#{req.port}/#{params[:path]}" }
