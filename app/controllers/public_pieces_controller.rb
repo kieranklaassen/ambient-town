@@ -4,7 +4,7 @@
 # is here but what `PublishedPiece.published` finds: a piece that is still arriving, one
 # that was taken down and an address nobody was given are all answered as not there.
 class PublicPiecesController < InertiaController
-  include AccountEndpoint
+  include ServerInFront
 
   # The place's name. On this side it is written here and in the route's path
   # (config/routes.rb) and nowhere else. The page's side has app/frontend/lib/place.ts.
@@ -28,12 +28,13 @@ class PublicPiecesController < InertiaController
 
   # A page of the list, newest first. One piece more than a page holds is read, which says
   # whether an older page follows. A page past the end is not there, but for the first: with
-  # nothing published the list is there, and empty.
+  # nothing published the list is there, and empty. Of a cover the list says only whether
+  # there is one, so its attachment is read and its file's record is not.
   def index
     return redirect_to public_pieces_path if params[:page] == "1"
 
     page = params.fetch(:page, 1).to_i
-    pieces = PublishedPiece.published.newest_first.includes(:user).with_attached_cover.with_attached_cover_small
+    pieces = PublishedPiece.published.newest_first.includes(:user, :cover_attachment, :cover_small_attachment)
       .offset((page - 1) * PublishedPiece::PER_PAGE).limit(PublishedPiece::PER_PAGE + 1).to_a
     return not_there if pieces.empty? && page > 1
 
@@ -87,13 +88,6 @@ class PublicPiecesController < InertiaController
     # reader that keeps no cookies would be sent that and the token with every page and file.
     def protect_against_forgery?
       false
-    end
-
-    # AccountEndpoint is here for the way it hands a file to the server in front. What it
-    # tells a fetch that is not signed in is of no use to someone opening a page, so on a site
-    # that is the owner's alone these lead to the login page, as every other page does.
-    def request_authentication
-      Authentication.instance_method(:request_authentication).bind_call(self)
     end
 
     # A kept rendering is found by what the page was asked with, its address included, so

@@ -17,7 +17,7 @@ import {
   type Rendered,
 } from '@/audio/bounce'
 import { hasNotes, type BounceNotes } from '@/audio/bounce-notes'
-import { envelope } from '@/audio/envelope'
+import { envelopeInTurns } from '@/audio/envelope'
 import type { LiveEngine } from '@/audio/live-engine'
 import { LOSSY_PEAK_CEILING_DB, measureLoudness, type Loudness } from '@/audio/loudness'
 import { encodeMp3 } from '@/audio/mp3'
@@ -127,7 +127,7 @@ export async function runExport(
     onProgress: (fraction) => tell('measuring', fraction),
   })
   // The wave of the sound every file of this export is written from.
-  const wave = envelope(rendered.audio.channels)
+  const wave = await envelopeInTurns(rendered.audio.channels)
 
   // The sounds left silent, each under the name the piece has it by, with the reason its row in the browser gives.
   const named = rendered.silent.length > 0 ? soundsOf(score) : []

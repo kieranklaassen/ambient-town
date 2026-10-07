@@ -73,7 +73,7 @@ import {
   type SessionServer,
 } from '@/pages/live/saved-sessions'
 import { MEGABYTE, MP3_BYTES_PER_SEC, type PublishLimits, type PublishedPiece } from '@/pages/live/publish/server'
-import { publishNote } from '@/pages/live/publish/use-publish'
+import { NOTHING_TO_RENDER, NO_NAME, SIGNED_OUT, pickedMp3, publishNote } from '@/pages/live/publish/use-publish'
 import { packSessionFile, readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
 import type { SoundcloudUpload } from '@/pages/live/soundcloud/server'
@@ -1062,8 +1062,6 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const placeAddress = `https://ambient.test${PLACE.path}`
   const publishRun: TestHost['publishRun'] = { pieces: [], send: async () => {} }
   let publishesMade = 0
-  /** The exported MP3 picked to go up, which a publish sends as it is; a WAV is not used. */
-  const pickedMp3 = () => (soundcloud.file?.blob.type === EXPORT_MIME.mp3 ? soundcloud.file : null)
   /** The list as Rails answers it, which the page keeps until it reads it again. */
   const readPublished = () => {
     const pieces = [...publishRun.pieces]
@@ -1096,18 +1094,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return publishing.stage.kind === 'rendering' || publishing.stage.kind === 'sending'
     },
     get willRender() {
-      return pickedMp3() === null
+      return pickedMp3(soundcloud.file) === null
     },
     // What the hook says where Publish would be pressed, as far as a test host has it: no limit is ever reached here.
     get needs() {
       if (publishing.unavailable !== null) return publishing.unavailable
-      if (!publishing.signedIn) return `Sign in to your account to publish on ${PLACE.name}.`
-      if (publishing.limits !== null && publishing.name === null) {
-        return 'Listeners see your name beside a published piece, and your account has none yet. Give it one under Your name in Settings, then press Publish.'
-      }
-      if (pickedMp3() === null && !soundcloud.canRender) {
-        return 'There is nothing to publish yet: start the sound, then paint a stroke, hold a note or play the chords.'
-      }
+      if (!publishing.signedIn) return SIGNED_OUT
+      if (publishing.limits !== null && publishing.name === null) return NO_NAME
+      if (pickedMp3(soundcloud.file) === null && !soundcloud.canRender) return NOTHING_TO_RENDER
       return null
     },
     // As the hook does: a piece Rails no longer has was gone already, which is what was asked for.
@@ -1130,7 +1124,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     }
     // The title is the panel's at the press, whatever it is by the time the piece is there.
     const { title } = soundcloud.text
-    const file = pickedMp3()
+    const file = pickedMp3(soundcloud.file)
     let durationSec = file?.durationSec ?? 0
     if (!file) {
       publishing.stage = { kind: 'rendering' }

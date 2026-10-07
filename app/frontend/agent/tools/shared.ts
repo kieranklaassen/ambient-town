@@ -102,6 +102,21 @@ export const FOR_ANOTHER_STATION: readonly (readonly [string, string])[] = [
   [CUE_WAITS_FOR_AUDIO, 'a cue needs the audio of the main station, which is not there yet. get_state says when it is live; then call this again.'],
 ]
 
+// Waiting -------------------------------------------------------------------------
+
+/** How often a wait looks at the page again. */
+const WAIT_POLL_MS = 100
+
+/** Looks at the page until `done` says so or the time is up; true when it was done. */
+export async function waitUntil(done: () => boolean, sec: number): Promise<boolean> {
+  const deadline = Date.now() + sec * 1000
+  while (!done()) {
+    if (Date.now() >= deadline) return false
+    await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS))
+  }
+  return true
+}
+
 // The account ---------------------------------------------------------------------
 
 const NO_SERVER =

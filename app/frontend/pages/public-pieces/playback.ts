@@ -46,8 +46,11 @@ export function createPlayback() {
   let followed = false
   const listening = new Set<() => void>()
 
+  /** A word from the element that changes nothing, a `playing` after a seek, is no news to the page. */
   const set = (change: Partial<Playing>) => {
-    state = { ...state, ...change }
+    const after = { ...state, ...change }
+    if (after.piece === state.piece && after.status === state.status && after.failed === state.failed) return
+    state = after
     for (const changed of listening) changed()
   }
 

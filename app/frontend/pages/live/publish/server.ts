@@ -10,7 +10,7 @@
 
 import { MP3_BITRATE_KBPS } from '@/audio/mp3'
 import { ServerError, csrfToken, isRecord } from '../saved-sessions'
-import { WrongOffset } from '../soundcloud/server'
+import { WrongOffset, count, text, textOrNull } from '../soundcloud/server'
 import type { TrackText } from '../soundcloud/track-text'
 
 /** A megabyte, as every size of a published piece is counted and shown. */
@@ -24,7 +24,7 @@ export const MP3_BYTES_PER_SEC = (MP3_BITRATE_KBPS * 1000) / 8
 export const SMALL_COVER_SIZE = 320
 
 /** Where a piece is, as Rails has it: its audio still coming in, or public. */
-export type PieceStatus = 'receiving' | 'published'
+type PieceStatus = 'receiving' | 'published'
 
 const PIECE_STATUSES: readonly PieceStatus[] = ['receiving', 'published']
 
@@ -112,10 +112,6 @@ export interface PublishServer {
 }
 
 const PUBLISHED_PATH = '/published'
-
-const text = (value: unknown): string => (typeof value === 'string' ? value : '')
-const textOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null)
-const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
 
 function pieceFrom(value: unknown): PublishedPiece {
   const status = isRecord(value) ? PIECE_STATUSES.find((known) => known === value.status) : undefined

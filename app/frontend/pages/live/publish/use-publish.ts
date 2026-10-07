@@ -26,11 +26,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PLACE } from '@/lib/place'
 import { EXPORT_MIME, formatDuration, overFullScaleDb, type RenderedFile } from '../export-file'
 import { exportLengthSec } from '../export-settings'
-import { ServerError } from '../saved-sessions'
+import { ServerError, messageOf } from '../saved-sessions'
 import type { CoverPiece } from '../soundcloud/cover-art'
 import { WrongOffset } from '../soundcloud/server'
 import { pieceFacts, type TextPiece, type TrackText } from '../soundcloud/track-text'
-import { HOSTED_SITE, coverFile, type Soundcloud, type UploadSite } from '../soundcloud/use-soundcloud'
+import { HOSTED_SITE, coverFile, lapsed, sameData, type Soundcloud, type UploadSite } from '../soundcloud/use-soundcloud'
 import {
   MEGABYTE,
   MIN_SLICE_BYTES,
@@ -186,17 +186,26 @@ interface Sends {
   announced: boolean
 }
 
+/** What a press sends: the file `held` for it, else the picked `file`, else a render still to be made. */
+function sendsOf(held: HeldRender | null, file: RenderedFile | null): Sends {
+  return {
+    bytes: held?.bytes.size ?? file?.blob.size ?? null,
+    picked: file?.name ?? null,
+    announced: held?.transfer != null,
+  }
+}
+
 const IDLE: PublishStage = { kind: 'idle' }
 const NO_PIECES: PublishedPiece[] = []
 
-const SIGNED_OUT = `Sign in to your account to publish on ${PLACE.name}.`
-const NO_NAME =
+export const SIGNED_OUT = `Sign in to your account to publish on ${PLACE.name}.`
+export const NO_NAME =
   'Listeners see your name beside a published piece, and your account has none yet. Give it one under Your name in Settings, then press Publish.'
-const NOTHING_TO_RENDER =
+export const NOTHING_TO_RENDER =
   'There is nothing to publish yet: start the sound, then paint a stroke, hold a note or play the chords.'
 const NOT_PUBLISHED = 'The server has the whole file and did not publish it. Press Publish to try again.'
 /** Added to why a transfer stopped, when the server was not reached and the next press sends the rest. */
-export const CARRY_ON = 'Press Publish to carry on.'
+const CARRY_ON = 'Press Publish to carry on.'
 
 /**
  * What a build with no server says where Publish would be: where publishing
@@ -220,9 +229,6 @@ export function megabytes(bytes: number): string {
   return `${mb < 9.95 ? Number(mb.toFixed(1)) : Math.round(mb)} MB`
 }
 
-/** The sign-in has gone. */
-const lapsed = (error: unknown): boolean => error instanceof ServerError && error.status === 401
-
 /**
  * The server was not reached, or fell over: nothing is wrong with what was
  * sent, and it can be sent again. A disk that refused the write (507) is not
@@ -231,13 +237,8 @@ const lapsed = (error: unknown): boolean => error instanceof ServerError && erro
 const passing = (error: unknown): boolean =>
   error instanceof ServerError && (error.status === 0 || (error.status >= 500 && error.status !== 507))
 
-const sentence = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-
-/** The same plain data: an answer that says what the last one said draws nothing again. */
-const sameData = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
-
 /** The picked file when it is what a publish sends: an MP3 goes up as it is, and a WAV is not used. */
-const pickedMp3 = (file: RenderedFile | null): RenderedFile | null =>
+export const pickedMp3 = (file: RenderedFile | null): RenderedFile | null =>
   file !== null && file.blob.type === EXPORT_MIME.mp3 ? file : null
 
 /**
@@ -431,7 +432,7 @@ export function usePublish({
       const answer = await asking(() => server.list())
       if (turn === readsRef.current) takeIn(answer)
     } catch (error) {
-      if (turn === readsRef.current && !lapsed(error)) setListError(sentence(error))
+      if (turn === readsRef.current && !lapsed(error)) setListError(messageOf(error))
     }
   }, [server, asking, takeIn])
 
@@ -482,16 +483,7 @@ export function usePublish({
           readsRef.current += 1
           takeIn(account)
         }
-        const refusal = standsInTheWay(
-          account,
-          {
-            bytes: held?.bytes.size ?? file?.blob.size ?? null,
-            picked: file?.name ?? null,
-            announced: held?.transfer != null,
-          },
-          canRenderRef.current,
-          passesRef.current,
-        )
+        const refusal = standsInTheWay(account, sendsOf(held, file), canRenderRef.current, passesRef.current)
         if (refusal !== null) throw new Error(refusal)
 
         if (!held) {
@@ -584,7 +576,7 @@ export function usePublish({
           takeIn({ ...listRef.current, limits: error.limits, used: error.used })
         }
         const carriesOn = stopped !== null && passing(error)
-        show({ kind: 'failed', error: carriesOn ? `${sentence(error)} ${CARRY_ON}` : sentence(error) })
+        show({ kind: 'failed', error: carriesOn ? `${messageOf(error)} ${CARRY_ON}` : messageOf(error) })
       } finally {
         pressingRef.current = false
       }
@@ -642,19 +634,7 @@ export function usePublish({
   const carried = carriedOn(kept, file, pieceKey, false)
   const unavailable = server === null ? publishNote(site, desktop) : null
   const needs =
-    unavailable ??
-    (!signedIn
-      ? SIGNED_OUT
-      : standsInTheWay(
-          list,
-          {
-            bytes: carried?.bytes.size ?? file?.blob.size ?? null,
-            picked: file?.name ?? null,
-            announced: carried?.transfer != null,
-          },
-          canRender,
-          piece.passes,
-        ))
+    unavailable ?? (!signedIn ? SIGNED_OUT : standsInTheWay(list, sendsOf(carried, file), canRender, piece.passes))
 
   return {
     available: server !== null,

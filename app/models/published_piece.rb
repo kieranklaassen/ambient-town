@@ -36,10 +36,6 @@ class PublishedPiece < ApplicationRecord
   NAMELESS = "Publishing shows listeners your name, and your account has none yet. Give it one under Your name in Settings."
   NO_DISK_ROOM = "The server's disk has no room for a piece of that size. Try again later."
 
-  # Squished of its spaces alone, as an account's name is. What else `squish` takes out, a
-  # line break or a tab, is no part of a line and is left in to be refused.
-  ONE_LINE = ->(text) { text.gsub(/\p{Zs}+/, " ").delete_prefix(" ").delete_suffix(" ") }
-
   # Audio is a plain file beside the databases, on the one volume the server keeps. Tests
   # keep theirs elsewhere.
   mattr_accessor :root, default: Rails.root.join("storage/published")
@@ -52,10 +48,11 @@ class PublishedPiece < ApplicationRecord
   has_one_attached :cover
   has_one_attached :cover_small
 
-  # The title and the tags are shown in a line each on pages anyone opens.
-  normalizes :title, with: ONE_LINE
+  # The title and the tags are shown in a line each on pages anyone opens, squished as an
+  # account's name is.
+  normalizes :title, with: User::ONE_LINE
   # Tags that a form leaves out are no tags.
-  normalizes :tags, with: ->(tags) { Array(tags).map { |tag| tag.is_a?(String) ? ONE_LINE.call(tag) : tag } }, apply_to_nil: true
+  normalizes :tags, with: ->(tags) { Array(tags).map { |tag| tag.is_a?(String) ? User::ONE_LINE.call(tag) : tag } }, apply_to_nil: true
   # A piece may be published with no description. A form writes each line break as two
   # characters, where the panel that holds the text to the limit counted one: a break is kept
   # as the one it was.

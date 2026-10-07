@@ -13,14 +13,14 @@ import { useEffect, useState } from 'react'
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
 import { PLACE } from '@/lib/place'
-import { EXPORT_MIME, formatDuration } from '../export-file'
+import { formatDuration } from '../export-file'
 import { PanelNote } from '../header-panel'
 import { SignInForm, messageOf } from '../session-controls'
 import { isRunning, type Soundcloud } from '../soundcloud/use-soundcloud'
 import type { SavedSessions } from '../use-saved-sessions'
 import { useSwitchedOff } from '../use-station-notes'
 import type { PublishedPiece } from './server'
-import { megabytes, type Publish, type PublishStage } from './use-publish'
+import { megabytes, pickedMp3, type Publish, type PublishStage } from './use-publish'
 
 /** How long Copy says Copied. */
 const COPIED_MS = 1500
@@ -31,6 +31,9 @@ const SIGN_IN_LEAD = `Sign in to publish on ${PLACE.name}.`
 const ANYONE = 'Anyone can listen to this and save the file.'
 const NO_NAME =
   'Listeners see your name beside a published piece, and your account has none yet. Give it one in Settings, Account, Your name.'
+/** What Publish and Publish anyway say of themselves while an upload runs. */
+const WAITS_FOR_UPLOAD =
+  'An upload is running, and one transfer goes from this page at a time. This waits until it has ended.'
 
 /** What each stage of a publish is called, wherever it is shown. */
 const STAGE_WORDS: Record<PublishStage['kind'], string> = {
@@ -51,10 +54,9 @@ function stageWords(stage: PublishStage): string {
 /** How far over full scale a file is, as Export says it. */
 const clipsBy = (overDb: number): string => `${overDb.toFixed(1)} dB`
 
-/** The picked file when it is what a publish sends: an MP3 goes up as it is, and a WAV is not used. */
-function pickedMp3({ file }: Soundcloud) {
-  return file !== null && file.blob.type === EXPORT_MIME.mp3 ? file : null
-}
+/** What Open says of itself, on the piece just published and on each row of the list. */
+const opensPage = (title: string): string =>
+  `Opens the page of “${title}” on ${PLACE.name} in a new tab, as anyone sees it. This page stays as it is, and what is playing carries on.`
 
 /**
  * What a press of Publish sends: the MP3 picked for it in the export panel,
@@ -72,7 +74,7 @@ function Source({
   renders: string
   busy: boolean
 }) {
-  const file = pickedMp3(soundcloud)
+  const file = pickedMp3(soundcloud.file)
   if (!file) {
     const picked = soundcloud.file
     return (
@@ -154,10 +156,7 @@ function Address({ piece }: { piece: PublishedPiece }) {
           rel="noopener noreferrer"
           className="al-cell flex-1"
           data-testid="publish-open"
-          {...infoProps(
-            'Open',
-            `Opens the page of “${piece.title}” on ${PLACE.name} in a new tab, as anyone sees it. This page stays as it is, and what is playing carries on.`,
-          )}
+          {...infoProps('Open', opensPage(piece.title))}
         >
           Open
         </a>
@@ -249,10 +248,7 @@ function Published({ publish }: { publish: Publish }) {
                   className="al-cell w-10 border-l"
                   aria-label={`Open ${piece.title}`}
                   data-testid="published-open"
-                  {...infoProps(
-                    'Open',
-                    `Opens the page of “${piece.title}” on ${PLACE.name} in a new tab, as anyone sees it. This page stays as it is, and what is playing carries on.`,
-                  )}
+                  {...infoProps('Open', opensPage(piece.title))}
                 >
                   Open
                 </a>
@@ -280,6 +276,37 @@ function Published({ publish }: { publish: Publish }) {
       </ul>
     </>
   )
+}
+
+/**
+ * Why Publish cannot be pressed, or null when it can: the line shown under
+ * the button, where there is one, and what the button says of itself. The
+ * name is said in the line above the button.
+ */
+function heldBack({
+  off,
+  uploading,
+  running,
+  nameless,
+  needs,
+}: {
+  /** The line and the info text of Publish switched off on a remote; null on a station that plays. */
+  off: { text: string; info: string } | null
+  /** An upload to SoundCloud runs. */
+  uploading: boolean
+  /** A publish runs. */
+  running: boolean
+  /** The account has no name for listeners to see. */
+  nameless: boolean
+  /** What else stands between the page and a publish, as the page's publish state says it. */
+  needs: string | null
+}): { note: string | null; info: string } | null {
+  if (off) return { note: off.text, info: off.info }
+  if (uploading) return { note: 'An upload is running.', info: WAITS_FOR_UPLOAD }
+  if (running) return { note: 'A publish is running.', info: 'A publish is running. This waits until it has ended.' }
+  if (nameless) return { note: null, info: NO_NAME }
+  if (needs !== null) return { note: needs, info: needs }
+  return null
 }
 
 interface PublishPanelProps {
@@ -330,7 +357,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, renders, r
   if (!publish.signedIn) return <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
 
   const { stage, limits, used } = publish
-  const file = pickedMp3(soundcloud)
+  const file = pickedMp3(soundcloud.file)
   // One transfer goes from a page at a time: while an upload runs, nothing is published.
   const uploading = isRunning(soundcloud.stage)
   // The list has been read, and the account it is of has no name for listeners to see.
@@ -340,21 +367,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, renders, r
     : publish.willRender
       ? 'Renders the piece as an MP3 and puts it'
       : 'Puts the MP3 rendered for this piece'
-  // Why Publish cannot be pressed, or null when it can. The name is said in the line above the button.
-  const held: { note: string | null; info: string } | null = off
-    ? { note: off.text, info: off.info }
-    : uploading
-      ? {
-          note: 'An upload is running.',
-          info: 'An upload is running, and one transfer goes from this page at a time. This waits until it has ended.',
-        }
-      : publish.running
-        ? { note: 'A publish is running.', info: 'A publish is running. This waits until it has ended.' }
-        : nameless
-          ? { note: null, info: NO_NAME }
-          : publish.needs !== null
-            ? { note: publish.needs, info: publish.needs }
-            : null
+  const held = heldBack({ off, uploading, running: publish.running, nameless, needs: publish.needs })
 
   return (
     <>
@@ -435,7 +448,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, renders, r
               {...infoProps(
                 'Publish anyway',
                 uploading
-                  ? 'An upload is running, and one transfer goes from this page at a time. This waits until it has ended.'
+                  ? WAITS_FOR_UPLOAD
                   : `Publishes the file as it is, clipping and all, without rendering again: anyone can then listen to it on ${PLACE.name} and save it. To mend it instead, lower the master and press Publish.`,
               )}
             >

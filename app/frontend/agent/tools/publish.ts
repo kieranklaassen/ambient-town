@@ -13,12 +13,10 @@ import type { PublishedPiece } from '@/pages/live/publish/server'
 import type { AgentHost, AgentPublish } from '../host'
 import { mainStationNamed } from '../station-routes'
 import { fail, integer, object, round, string, type AgentTool } from '../tool'
-import { absoluteUrl, remoteOf } from './shared'
+import { absoluteUrl, remoteOf, waitUntil } from './shared'
 
 /** The longest get_published waits, in seconds. */
 export const PUBLISH_WAIT_MAX_SEC = 120
-/** How often a wait looks at the page again. */
-const WAIT_POLL_MS = 100
 
 const SIGNED_OUT = `Nobody is signed in, so nothing can be published on ${PLACE.name}, and there is no account whose pieces could be read or taken down. Signing in is the person's: ask them to use Sign in at the top right, or in the Upload panel.`
 const NO_NAME =
@@ -130,14 +128,7 @@ export function publishHint(host: AgentHost): string | null {
 }
 
 /** Looks at the page until no publish is running or the time is up; true when none is. */
-async function endedWithin(host: AgentHost, sec: number): Promise<boolean> {
-  const deadline = Date.now() + sec * 1000
-  while (host.publish.running) {
-    if (Date.now() >= deadline) return false
-    await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS))
-  }
-  return true
-}
+const endedWithin = (host: AgentHost, sec: number): Promise<boolean> => waitUntil(() => !host.publish.running, sec)
 
 /** The list as the server has it now: the page reads it only once the place's side of the panel was shown. */
 async function readList(host: AgentHost): Promise<void> {

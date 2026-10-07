@@ -1,10 +1,9 @@
 import { Link } from '@inertiajs/react'
-import { useEffect } from 'react'
 
 import { PLACE } from '@/lib/place'
 
 import { HOME, LIST, PAGER } from './copy'
-import { Layout } from './layout'
+import { Layout, useTitle } from './layout'
 import { clock, pagePath, type PublicPiece } from './piece'
 import { Play } from './player'
 import { Wave } from './wave'
@@ -26,10 +25,7 @@ interface IndexProps {
  * piece's own page, where the browser's own audio control plays it.
  */
 export default function Index({ title, pieces, page, older, newer }: IndexProps) {
-  // A visit inside these pages does not write the head again, so the title is set from here.
-  useEffect(() => {
-    document.title = title
-  }, [title])
+  useTitle(title)
 
   return (
     <main className="wrap pieces-page">

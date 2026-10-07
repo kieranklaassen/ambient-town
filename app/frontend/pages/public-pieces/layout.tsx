@@ -39,13 +39,20 @@ export function Layout({ children }: { children: ReactNode }) {
       {children}
       <div className="pieces-foot">
         {/* Always in the page, and empty until there is something to say, so a reader hears it when it comes. */}
-        <p className="pieces-said wrap" role="status">
+        <p className="pieces-said" role="status">
           {gone ? GONE : ''}
         </p>
         <Playing />
       </div>
     </Player>
   )
+}
+
+/** A visit inside these pages does not write the head again, so each page sets its title from here. */
+export function useTitle(title: string) {
+  useEffect(() => {
+    document.title = title
+  }, [title])
 }
 
 /**

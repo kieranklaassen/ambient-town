@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { envelope } from './envelope'
+import { envelope, envelopeInTurns } from './envelope'
 
 const SAMPLE_RATE = 48000
 
@@ -56,5 +56,37 @@ describe('envelope', () => {
     expect(wave[89]).toBe(25)
     expect(wave[90]).toBe(100)
     expect(wave[119]).toBe(100)
+  })
+
+  it('measured in turns is the same wave, and lets the page draw once a slice has run its time', async () => {
+    const frames = 2 * SAMPLE_RATE
+    const left = Float32Array.from({ length: frames }, (_, frame) => Math.sin(frame / 500) * (frame / frames))
+    const right = Float32Array.from({ length: frames }, (_, frame) => -0.3 * Math.cos(frame / 300))
+    // A clock that says 10 ms have gone by each time it is read: every third part ends a slice of 24.
+    let at = 0
+    let pauses = 0
+
+    const wave = await envelopeInTurns([left, right], {
+      now: () => (at += 10),
+      pause: async () => {
+        pauses += 1
+      },
+    })
+
+    expect(wave).toEqual(envelope([left, right]))
+    expect(pauses).toBeGreaterThan(0)
+    expect(pauses).toBeLessThan(120)
+
+    // A sound that is measured within one slice is never held up.
+    let waited = false
+    const short = await envelopeInTurns([left], {
+      now: () => 0,
+      pause: async () => {
+        waited = true
+      },
+    })
+    expect(short).toEqual(envelope([left]))
+    expect(waited).toBe(false)
+    expect(await envelopeInTurns([])).toEqual(new Array(120).fill(0))
   })
 })

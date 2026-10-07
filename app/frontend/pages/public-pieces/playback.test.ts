@@ -159,6 +159,20 @@ describe('play and pause', () => {
     sound.says('playing')
     expect(told).toBe(then)
   })
+
+  it('is told nothing by a word from the element that changes nothing', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, list)
+    sound.says('playing')
+    let told = 0
+    playback.subscribe(() => (told += 1))
+    const before = playback.playing()
+
+    // The element says it plays again after every seek and every wait for more of the file.
+    sound.says('playing')
+    expect(told).toBe(0)
+    expect(playback.playing()).toBe(before)
+  })
 })
 
 describe('seeking', () => {

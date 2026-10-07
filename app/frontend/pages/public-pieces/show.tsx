@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { PIECE } from './copy'
-import { Layout } from './layout'
+import { Layout, useTitle } from './layout'
 import { clock, type PublicPiece } from './piece'
 import { Play, usePlayback } from './player'
 import { Wave } from './wave'
@@ -30,10 +30,7 @@ export default function Show({ title, piece }: ShowProps) {
   // Played from its own page a piece is alone: nothing follows it.
   const alone = [piece]
 
-  // A visit inside these pages does not write the head again, so the title is set from here.
-  useEffect(() => {
-    document.title = title
-  }, [title])
+  useTitle(title)
 
   // A control that was started before the script arrived is taken over: the player carries
   // on from its second, playing if it was playing, and the control is paused. On a page that

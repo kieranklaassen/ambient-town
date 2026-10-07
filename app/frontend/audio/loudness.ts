@@ -35,7 +35,7 @@ export function overLossyCeiling(truePeak: number): boolean {
 /** How much is handed to the analyser at a time: a second at 48 kHz. */
 const CHUNK_FRAMES = 48000
 /** How long the analyser runs before the page gets a turn to draw. */
-const SLICE_MS = 24
+export const SLICE_MS = 24
 
 export interface LoudnessOptions {
   /** Called with how much is measured, 0 to 1. */
@@ -45,7 +45,8 @@ export interface LoudnessOptions {
   now?: () => number
 }
 
-const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+/** A turn of the event loop, in which the page draws. */
+export const turn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 /** A linear level in dB; -Infinity for none. */
 export function levelDb(level: number): number {

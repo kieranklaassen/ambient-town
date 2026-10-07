@@ -17,11 +17,10 @@ import { CARRY_ON, COVER_SKIPPED, isRunning, type TextAuthor } from '@/pages/liv
 
 import type { AgentHost, AgentSoundcloud } from '../host'
 import { boolean, choice, fail, integer, list, object, round, string, type AgentTool } from '../tool'
+import { waitUntil } from './shared'
 
 /** The longest get_soundcloud and upload_to_soundcloud wait, in seconds. */
 export const SOUNDCLOUD_WAIT_MAX_SEC = 120
-/** How often a wait looks at the page again. */
-const WAIT_POLL_MS = 100
 
 const WAIT_FOR_IT = 'get_soundcloud with waitSec waits for it.'
 const BY_HAND =
@@ -165,16 +164,6 @@ export function soundcloudHint(host: AgentHost): string | null {
   return null
 }
 
-/** Looks at the page until `done` says so or the time is up; true when it was done. */
-async function waitUntil(host: AgentHost, done: (soundcloud: AgentSoundcloud) => boolean, sec: number): Promise<boolean> {
-  const deadline = Date.now() + sec * 1000
-  while (!done(host.soundcloud)) {
-    if (Date.now() >= deadline) return false
-    await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS))
-  }
-  return true
-}
-
 /** Waits for a run to end, but no longer than `sec`; true when it ended. The run carries on either way. */
 function endedWithin(run: Promise<void>, sec: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -203,10 +192,10 @@ export const soundcloudTools: AgentTool[] = [
       const waitSec = args.waitSec ?? 0
       let waited: string | null = null
       if (waitSec > 0 && isRunning(host.soundcloud.stage)) {
-        const ended = await waitUntil(host, (soundcloud) => !isRunning(soundcloud.stage), waitSec)
+        const ended = await waitUntil(() => !isRunning(host.soundcloud.stage), waitSec)
         waited = ended ? 'the upload ended' : 'the wait ran out with the upload still running'
       } else if (waitSec > 0 && awaitsAccount(host.soundcloud)) {
-        const there = await waitUntil(host, (soundcloud) => !awaitsAccount(soundcloud), waitSec)
+        const there = await waitUntil(() => !awaitsAccount(host.soundcloud), waitSec)
         waited = there ? 'an account was connected' : 'the wait ran out with no account connected'
       }
       return { ...describeSoundcloud(host), ...(waited === null ? {} : { waited }) }
