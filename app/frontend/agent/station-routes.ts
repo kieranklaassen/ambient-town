@@ -180,6 +180,8 @@ const STROKES = {
   list_strokes: HERE,
   add_strokes: HERE,
   update_strokes: HERE,
+  // Which variant of a sound comes next is the main station's to say, and its audio is rendered there.
+  vary_strokes: MAIN,
   remove_strokes: HERE,
   duplicate_strokes: HERE,
   erase_span: HERE,
@@ -498,6 +500,7 @@ const KEYS: Readonly<Record<KeyAction, PressRow>> = {
   'stroke.delete': stands('remove_strokes'),
   'stroke.mute': stands('update_strokes'),
   'stroke.reverse': stands('update_strokes'),
+  'stroke.vary': stands('vary_strokes'),
   // The clipboard is this page's.
   'stroke.copy': 'here',
   'stroke.cut': stands('remove_strokes'),

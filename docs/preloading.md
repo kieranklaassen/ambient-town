@@ -301,6 +301,21 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
 - **A piece holds a pool, not one for every stroke.** Eight of one sound at
   one setting of Vary and 48 in all; past that a new stroke shares the
   variant fewest strokes play.
+- **Again gives a stroke that is there another one.** The V key, the Again
+  cell beside Vary and on the selected stroke's row, and `vary_strokes`: the
+  selected stroke, or with none selected the strokes the last gesture laid,
+  take the next variant of their sound after the one they play
+  (`variantAgain`), in one undo step. It looks up to 24 variants on for one
+  whose notes are not the ones the stroke plays now, so a press is heard,
+  and takes the next whatever it plays where the sound has no other notes
+  near (a single note struck once). It never gives the one the stroke
+  plays, nor one another stroke plays while the piece may hold more; in a
+  full piece the stroke shares another of its sound's. With Vary at 0 in
+  every kind it uses the amounts the stroke's own variant has, or the ones
+  Vary opens at. The audio is rendered before the stroke changes, so a
+  stroke that is sounding plays what it had until then: a press on a phrase
+  is heard at once, on a long pad after the second or so its render takes.
+  A line that passes says what the stroke plays now.
 - **Nothing is rendered for a variant no stroke took** beyond the one made
   ready ahead for the brush (and for each sound of the hand in focus mode)
   and the ones of ghosts that wait, and none at all with every kind at 0.
@@ -318,9 +333,19 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
   recording to such a build (any sample id from the first take's on), one it
   cannot find. A piece with no variant is written as it always was.
 
+Vary opens at chords 40, speed 25, pattern 50 and touch 50 (`DEFAULT_VARY`).
+It opened at 10, 10, 10 and 25 until 2026-10-07, which read on the recipes
+of all 2,600 factory sounds came to almost nothing: the notes of a stroke
+were the very notes of the sound as listed for 92 % of drone strokes, 86 %
+of pad strokes, 92 % of texture strokes, 81 % of hits and 42 % of phrases,
+and a phrase that did differ moved a note or two. At the amounts it opens at
+now those are 65, 52, 68, 59 and 6 %; a held sound has less to vary than a
+phrase, and its touch (taken up at another moment) is the rest. Amounts
+somebody set are kept as they were.
+
 Measured in the built page on a four-core cloud machine (`vary-strokes.mjs`
 beside the shared notes): thirty strokes of three sounds drawn by hand, Vary
-as it comes (chords 10, speed 10, pattern 10, touch 25), gave 24 variants,
+as it came then (chords 10, speed 10, pattern 10, touch 25), gave 24 variants,
 81 MB in the render store (3.4 MB each for sounds of 6 to 16 s) and 32 MB
 more held by the engine. From the press to the stroke standing on the field
 took 12 to 21 ms at the median, as with Vary at 0. Twelve strokes laid by

@@ -336,7 +336,7 @@ import { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
-import { keepVary, nextVariant, soundsAhead, storedVary, variantToLay } from './stroke-variants'
+import { againLine, keepVary, nextVariant, soundsAhead, storedVary, strokesVariedAgain, variantToLay } from './stroke-variants'
 import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
 import { useFocusMode } from './use-focus-mode'
@@ -391,6 +391,8 @@ const NO_WATCHED_FILES: readonly WatchedFile[] = []
 const HAND_SAY_MS = 4500
 /** How long the line that says what a tap of two or three fingers did stays. */
 const TAP_NOTE_MS = 2500
+/** How long the line that says what Again did stays: it is a sentence, where a tap's is two words. */
+const AGAIN_NOTE_MS = 4000
 
 /** What a sketch left without words gets in focus mode: the hand answers it. */
 const HAND_ANSWERS: SketchBlank = {
@@ -2785,10 +2787,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     markSamplePlaying(sampleId)
   }
 
-  // Fingers tapped the field: two undo and three redo, as in a drawing app. No
-  // key is seen pressed and the cell for it may be put away, so a line says what it did.
-  const [tapNote, setTapNote] = useState<string | null>(null)
+  // A line that says what a press with little to show for it did, and goes after a moment. Fingers tapped the
+  // field: two undo and three redo, as in a drawing app, with no key seen pressed and the cell for it maybe put
+  // away. And Again: the stroke it varied stands where it stood. Again's line is a sentence, so it stands where
+  // the status bar has its hint, and among the top bar's notes only where there is no status bar.
+  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' } | null>(null)
   const tapNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  function sayInPassing(says: string, of: 'tap' | 'again') {
+    if (tapNoteTimer.current !== null) clearTimeout(tapNoteTimer.current)
+    setTapNote({ says, of })
+    tapNoteTimer.current = setTimeout(
+      () => {
+        tapNoteTimer.current = null
+        setTapNote(null)
+      },
+      of === 'again' ? AGAIN_NOTE_MS : TAP_NOTE_MS,
+    )
+  }
   /**
    * Undo and Redo as they are pressed. On a remote the history is the main station's: the press goes
    * there, and a line says so in passing when it could not.
@@ -2799,12 +2814,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   function fingerTap(action: FingerTapAction) {
     const label = action === 'redo' ? arrangement.redoLabel : arrangement.undoLabel
     const done = action === 'redo' ? redoStep() : undoStep()
-    if (tapNoteTimer.current !== null) clearTimeout(tapNoteTimer.current)
-    setTapNote(historyLine(action, label, done))
-    tapNoteTimer.current = setTimeout(() => {
-      tapNoteTimer.current = null
-      setTapNote(null)
-    }, TAP_NOTE_MS)
+    sayInPassing(historyLine(action, label, done), 'tap')
   }
   useEffect(
     () => () => {
@@ -2818,8 +2828,102 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The stroke Any last moved on for (focus mode): taken back, the round moves back with it.
   const turnedForRef = useRef<string | null>(null)
 
+  // The strokes the last gesture laid (the brush, a drop, a throw of the hand, a sketch filled): what Again varies with no stroke selected.
+  const lastLaidRef = useRef<readonly string[]>([])
+
+  /** The strokes Again is about: the selected one, or with none selected the ones just laid that are still on the field. */
+  function strokesToVary(): SampleRegion[] {
+    if (selected) return [selected]
+    const laid = new Set(lastLaidRef.current)
+    return arrangement.strokes.filter((stroke) => laid.has(stroke.id))
+  }
+  /** The variant Again would give each of these strokes now (`variantAgain`). */
+  function variedAgain(strokes: readonly SampleRegion[]) {
+    return strokesVariedAgain(
+      arrangement.strokes,
+      strokes.map((stroke) => stroke.id),
+      arrangement.snapshot.seed,
+      varyRef.current,
+      offeredStrokes(),
+      (variant) => {
+        // One whose audio could not be made is not given to a stroke.
+        for (const attempt of failedLoadsRef.current) if (attempt.startsWith(`${variant} `)) return true
+        return false
+      },
+    )
+  }
+  // The variant Again would give the selected stroke is made ready as the stroke is selected and after each press, as
+  // the brush's next one is, so a press is heard at once. Not for the strokes just laid with none selected: a throw
+  // of the hand is five of them, and they wait the moment a render takes.
+  useEffect(() => {
+    if (!started || !selected || remotePresses.remotely()) return
+    for (const change of variedAgain([selected])) {
+      const variant = variantOf(change.variant)
+      if (variant) preloadSample(change.variant, variantUrl(selected.url, variant), 'near')
+    }
+    // Which one it is follows from the stroke, the variant it plays, the amounts and the seed; the other strokes are read as it is asked for.
+  }, [started, selected?.id, selected?.variant, vary, seed])
+  // Again takes a moment for a long sound that was not made ready: a second press meanwhile is let go, so each one is the next after the one before.
+  const varyingRef = useRef(false)
+
+  /**
+   * Again: the selected stroke, or the strokes just laid, take another variant of their sounds
+   * (`variantAgain`), in one undo step. The audio is rendered first, so a stroke that is sounding plays what
+   * it had until the other is there. A line says what it plays now, or why nothing was varied.
+   */
+  async function varyAgain() {
+    const asked = strokesToVary()
+    // On a remote which variant comes next is the main station's to say: the press goes there, by the strokes' ids.
+    if (asked.length > 0 && remotePresses.send('vary_strokes', { strokeIds: asked.map((stroke) => stroke.id) })) return
+    if (varyingRef.current) return
+    const piece = arrangement.piece
+    const varied = variedAgain(asked)
+    if (varied.length === 0) {
+      sayInPassing(againLine(asked, varied), 'again')
+      return
+    }
+    // A long sound takes a second or so to render where it was not made ready: a line says it is on its way.
+    if (varied.some((change) => !engineRef.current?.sample(change.variant))) {
+      sayInPassing(asked.length === 1 ? `Again: another "${asked[0].name}" is being made.` : 'Again: other variants are being made.', 'again')
+    }
+    varyingRef.current = true
+    try {
+      const rendered = await Promise.all(
+        varied.map(async (change) => {
+          const stroke = asked.find((each) => each.id === change.id)
+          const variant = variantOf(change.variant)
+          if (!stroke || !variant) return null
+          const url = variantUrl(stroke.url, variant)
+          try {
+            await ensureSampleLoaded(change.variant, url)
+            return change
+          } catch {
+            // One whose audio could not be made is not given to a stroke.
+            failedLoadsRef.current.add(`${change.variant} ${url}`)
+            return null
+          }
+        }),
+      )
+      // The strokes may have changed while the audio was made: only one that still plays what it played takes the other.
+      if (arrangement.piece !== piece) return
+      const taking = new Map(rendered.flatMap((change) => (change ? [[change.id, change] as const] : [])))
+      const took: typeof varied = []
+      const next = arrangement.strokes.map((stroke) => {
+        const change = taking.get(stroke.id)
+        if (!change || stroke.variant !== change.was) return stroke
+        took.push(change)
+        return { ...stroke, variant: change.variant }
+      })
+      if (took.length > 0) arrangement.commit(next, 'Vary again')
+      sayInPassing(againLine(asked, took), 'again')
+    } finally {
+      varyingRef.current = false
+    }
+  }
+
   function addClip(clip: SampleRegion) {
     lastPaintRef.current = { clipId: clip.id, before: arrangement.undoSteps }
+    lastLaidRef.current = [clip.id]
     paintingRef.current = clip.id
     ensureSound(clip.sampleId, clip.name, clip.url)
     arrangement.commit([...arrangement.strokes, varied(clip)], 'Paint stroke')
@@ -2909,6 +3013,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         [...arrangement.strokes],
       )
       arrangement.commit(laid, kept.length === 1 ? 'Keep proposed stroke' : 'Keep proposed strokes')
+      lastLaidRef.current = kept.map((proposal) => proposal.stroke.id)
     },
     [arrangement, ensureSound, proposals],
   )
@@ -2931,6 +3036,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       if (sketches.take([sketchId]).length === 0) return
       ensureSound(stroke.sampleId, stroke.name, stroke.url)
       arrangement.commit([...arrangement.strokes, varied(stroke)], 'Fill sketch')
+      lastLaidRef.current = [stroke.id]
       setSelectedId(stroke.id)
     },
     [arrangement, ensureSound, sketches],
@@ -3631,6 +3737,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       case 'stroke.reverse':
         if (selected) changeClip(reverseClip(selected))
         return
+      case 'stroke.vary':
+        void varyAgain()
+        return
       case 'stroke.duplicate':
         // With no stroke to duplicate, the loop is what is duplicated.
         if (selected) duplicateSelected()
@@ -3873,6 +3982,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     ensureSound(sample.sampleId, sample.name, sample.url)
     arrangement.commit([...arrangement.strokes, varied(region)], 'Drop sample')
     prepareVariant(sample.sampleId)
+    lastLaidRef.current = [region.id]
     setSelectedId(region.id)
     setSampleDrag(null)
   }
@@ -3914,6 +4024,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     ensureSound(sample.id, sample.name, sample.url)
     arrangement.commit([...arrangement.strokes, varied(region)], 'Lay across the piece')
     prepareVariant(sample.id)
+    lastLaidRef.current = [region.id]
     setSelectedId(region.id)
   }
 
@@ -4113,6 +4224,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       [...arrangement.strokes],
     )
     arrangement.commit(thrown, 'Scatter the hand')
+    lastLaidRef.current = laid.map((stroke) => stroke.id)
     setHandUsed(true)
     // What was made ready went to the throw: the next stroke of each sound thrown gets another, as after any stroke.
     for (const sampleId of new Set(laid.map((stroke) => stroke.sampleId))) prepareVariant(sampleId)
@@ -5073,17 +5185,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       {/* The offer, and the one station note that holds: a line that passes, or the lasting one (`useStationNotes`). */}
       {!offerOnField && stationOffer}
       <StationNoteLine station={stationNotes} />
-      {tapNote && (
+      {tapNote && (tapNote.of === 'tap' || layout.statusRows === 0) && (
         <p
           className="truncate px-1.5 text-[10px] text-al-muted"
           role="status"
-          data-testid="tap-note"
-          {...infoProps(
-            'Undo by tap',
-            'On a touch screen two fingers tapped together on the field undo, and three redo. This line says what the tap took back or brought again, and goes after a moment.',
-          )}
+          title={tapNote.says}
+          data-testid={tapNote.of === 'again' ? 'again-note' : 'tap-note'}
+          {...(tapNote.of === 'again'
+            ? infoProps(
+                'Again',
+                infoText(
+                  'Again gave a stroke another variant of its sound. This line says what the stroke plays now, or why nothing was varied, and goes after a moment.',
+                  keyLine('stroke.vary'),
+                ),
+              )
+            : infoProps(
+                'Undo by tap',
+                'On a touch screen two fingers tapped together on the field undo, and three redo. This line says what the tap took back or brought again, and goes after a moment.',
+              ))}
         >
-          {tapNote}
+          {tapNote.says}
         </p>
       )}
       {audioStatus === 'held' && (
@@ -5217,12 +5338,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   )
 
   // What the tool in hand does, or what a press would do to what is under the pointer: the status bar's line.
-  const hint = proposalHover
-    ? proposalHint(proposalHover, tool)
-    : toolHint(tool, strokeHover, {
-        hasBrush: brushSample !== null,
-        pencil: pencil && penSeen,
-      })
+  // What Again just did stands there while it passes.
+  const againSays = tapNote?.of === 'again' ? tapNote.says : null
+  const hint =
+    againSays ??
+    (proposalHover
+      ? proposalHint(proposalHover, tool)
+      : toolHint(tool, strokeHover, {
+          hasBrush: brushSample !== null,
+          pencil: pencil && penSeen,
+        }))
 
   // A cell with two places: with the piece's seed in the row over the field and,
   // on a small screen, in the top bar's menu.
@@ -6160,7 +6285,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
-              vary={{ amounts: vary, onChange: changeVary }}
+              vary={{
+                amounts: vary,
+                onChange: changeVary,
+                onAgain: () => void varyAgain(),
+                selectedVaries: selected !== null && factorySample(selected.sampleId) !== undefined,
+              }}
               age={age}
               onAgeChange={(rows) => arrangement.setAge(rows)}
               realign={{
@@ -6570,7 +6700,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onInfoViewChange={setInfoView}
             onFind={() => setPaletteOpen(true)}
             hint={hint}
-            hintIsHover={strokeHover !== null || proposalHover !== null}
+            hintIsHover={againSays === null && (strokeHover !== null || proposalHover !== null)}
             agentLine={agentLine ?? undefined}
             mixShown={mixerShown}
             onMixShownChange={showMixer}

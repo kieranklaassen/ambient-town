@@ -1847,3 +1847,61 @@ describe('the wave a stroke shows', () => {
     expect(strokePeaks(new Map(), { sampleId: 7, variant: 1_000_000_000_000_123 })).toBeNull()
   })
 })
+
+describe('Again', () => {
+  const amounts = { chords: 40, speed: 25, pattern: 50, touch: 50 }
+
+  it('stands at the end of Vary for the strokes just laid, and on the selected stroke\'s row for that stroke', () => {
+    const onAgain = vi.fn()
+    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn(), onAgain } })
+    const group = screen.getByTestId('vary-field')
+    expect(group.textContent).toBe('VaryChordsSpeedPatternTouchAgain')
+    expect(group.lastElementChild).toBe(screen.getByTestId('vary-again'))
+    expect(screen.queryByTestId('vary-stroke')).toBeNull()
+    fireEvent.click(screen.getByTestId('vary-again'))
+    expect(onAgain).toHaveBeenCalledTimes(1)
+    cleanup()
+    toolbar({ selected: stroke(), vary: { amounts, onChange: vi.fn(), onAgain, selectedVaries: true } })
+    const cell = screen.getByTestId('vary-stroke') as HTMLButtonElement
+    expect(cell.disabled).toBe(false)
+    // Beside Reverse, before Duplicate.
+    expect(cell.previousElementSibling).toBe(screen.getByTestId('reverse-stroke'))
+    fireEvent.click(cell)
+    expect(onAgain).toHaveBeenCalledTimes(2)
+  })
+
+  it('is held on a stroke whose sound does not vary, and says why', () => {
+    const onAgain = vi.fn()
+    toolbar({ selected: stroke(), vary: { amounts, onChange: vi.fn(), onAgain, selectedVaries: false } })
+    const cell = screen.getByTestId('vary-stroke') as HTMLButtonElement
+    expect(cell.disabled).toBe(true)
+    expect(cell.title).toContain('only factory sounds vary')
+    expect(infoOf('vary-stroke')?.text).toContain('only factory sounds vary')
+    fireEvent.click(cell)
+    expect(onAgain).not.toHaveBeenCalled()
+  })
+
+  it('is left out where nothing varies a stroke again', () => {
+    toolbar({ selected: stroke(), vary: { amounts, onChange: vi.fn() } })
+    expect(screen.queryByTestId('vary-stroke')).toBeNull()
+    cleanup()
+    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    expect(screen.queryByTestId('vary-again')).toBeNull()
+  })
+
+  it('says what it does and names its key in the info view, within what the view holds', () => {
+    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn(), onAgain: vi.fn() } })
+    expect(infoOf('vary-again')?.title).toBe('Again')
+    expect(infoOf('vary-again')?.text).toContain('the strokes just laid')
+    expect(infoOf('vary-again')?.text).toContain('one undo step')
+    expect(infoOf('vary-again')?.text).toContain('V')
+    expect((screen.getByTestId('vary-again') as HTMLButtonElement).title).toContain('(V)')
+    expect((infoOf('vary-again')?.text ?? '').length).toBeLessThanOrEqual(400)
+    expect(undescribedControls(document.body)).toEqual([])
+    cleanup()
+    toolbar({ selected: stroke(), vary: { amounts, onChange: vi.fn(), onAgain: vi.fn(), selectedVaries: true } })
+    expect(infoOf('vary-stroke')?.text).toContain('the selected stroke another variant of its sound')
+    expect((infoOf('vary-stroke')?.text ?? '').length).toBeLessThanOrEqual(400)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+})

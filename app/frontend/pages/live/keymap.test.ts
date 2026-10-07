@@ -67,6 +67,17 @@ describe('resolveShortcutAction', () => {
     }
     expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', metaKey: true }))).toBeNull()
     expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', ctrlKey: true }))).toBeNull()
+    // V is the app's own, Again, and no note key either. With a modifier it is not Again (Mod+V is still Paste), and with Shift nothing.
+    for (const computerKeys of [true, false]) {
+      expect(resolveShortcutAction(event({ key: 'v', code: 'KeyV', computerKeys }))).toBe('stroke.vary')
+      expect(resolveShortcutAction(event({ key: 'V', code: 'KeyV', computerKeys }))).toBe('stroke.vary')
+    }
+    expect(resolveShortcutAction(event({ key: 'v', code: 'KeyV', metaKey: true }))).not.toBe('stroke.vary')
+    expect(resolveShortcutAction(event({ key: 'v', code: 'KeyV', ctrlKey: true }))).not.toBe('stroke.vary')
+    expect(resolveShortcutAction(event({ key: 'v', code: 'KeyV', altKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'V', code: 'KeyV', shiftKey: true }))).toBeNull()
+    expect(shortcutLabel('stroke.vary')).toBe('V')
+    expect(SHORTCUT_HELP.find((help) => help.keys === 'V')).toMatchObject({ own: true })
     // The digit that used to reverse is free again.
     expect(resolveShortcutAction(event({ key: '9', code: 'Digit9' }))).toBeNull()
   })
@@ -775,6 +786,7 @@ describe('shouldPreventDefault', () => {
       'stroke.delete',
       'stroke.mute',
       'stroke.reverse',
+      'stroke.vary',
       'mixer.solo',
       'keyboard.toggle',
     ] as const) {

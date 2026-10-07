@@ -60,6 +60,7 @@ const EVERY_ACTION: Record<ShortcutAction, true> = {
   'stroke.delete': true,
   'stroke.mute': true,
   'stroke.reverse': true,
+  'stroke.vary': true,
   'stroke.duplicate': true,
   'stroke.copy': true,
   'stroke.cut': true,
