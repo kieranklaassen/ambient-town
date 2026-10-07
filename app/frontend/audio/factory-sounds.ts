@@ -250,6 +250,20 @@ export function variantChanges(sampleId: number): VariantChanges | null {
 }
 
 /**
+ * Which notes a factory sound or a variant of one plays and when, the touch
+ * left out, as one string: two variants with the same one differ by their
+ * touch alone, which is the least there is to hear. Null for a sample that is
+ * neither, or whose sound is not known.
+ */
+export function variantNotes(sampleId: number): string | null {
+  const variant = variantOf(sampleId)
+  const of = samplesById.get(variant ? FACTORY_SAMPLE_ID_BASE + variant.number : sampleId)
+  if (!of) return null
+  const played = variant ? varySound(of.sound, { ...variation(variant.seed, variant.amounts), touch: 0 }) : of.sound
+  return JSON.stringify(played.phrase.notes.map((note) => [note.atSec, note.durSec, note.note, note.gain ?? null]))
+}
+
+/**
  * The sound a `factory:` url names, if the bank has it or a pack that has
  * arrived does. For a variant's url that is the sound as the variant plays it.
  */

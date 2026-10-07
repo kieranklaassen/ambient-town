@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-362 things a person can do: 349 an agent can do too, through 195 tools, and 13 only a person can.
+363 things a person can do: 350 an agent can do too, through 196 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -661,6 +661,7 @@ message.
 | Set how far a new stroke's pace varies | Toolbar, beside the brush size: Vary, Speed | `set_brush`, `add_strokes`, `list_strokes` | vary.speed. A phrase that ends is played faster or slower, one that comes round at double or half time; the stroke stays as long. A held chord has no speed to vary. |
 | Set how much a new stroke's pattern changes | Toolbar, beside the brush size: Vary, Pattern | `set_brush`, `add_strokes`, `list_strokes` | vary.pattern. Rests spread evenly through a phrase, neighbouring notes changing places, a chord without one of its upper notes. |
 | Set how far a new stroke's touch varies | Toolbar, beside the brush size: Vary, Touch | `set_brush`, `add_strokes`, `list_strokes` | vary.touch. Each note a little harder or softer, early or late, a few cents off; a held chord taken up at another moment. With all four kinds at 0 every stroke is its sound as listed. |
+| Vary a stroke again: another variant of its sound | Again beside Vary and on the selected stroke's row; the V key | `vary_strokes` | The person's press takes the selected stroke, or with none selected the strokes just laid; the tool takes stroke ids. Each stroke plays the next variant of its sound after the one it plays, one with other notes before one that differs by its touch alone, in one undo step. Refresh a stroke that sounds the same as the last, or reroll a take until it fits. Only factory sounds vary. |
 | Paint a stroke; drop a sound on the field | Timeline drag, with a mouse, a finger or a pen; drag from browser | `add_strokes` |  |
 | Lay a sound as one stroke across the whole piece | Browser, Samples, with the list focused: Return on the picked row | `add_strokes` | startSec 0 and durationSec the loop's length (loopLengthSec in get_state), no row: it takes the first free one, as Return does. A sound shorter than the piece repeats inside the stroke. With no rows free the whole way Return lays nothing; add_strokes without a row puts the stroke in the top rows, on what is there, so look at list_strokes first. |
 | Select a stroke | Timeline click | `select_stroke` |  |
@@ -1035,6 +1036,7 @@ message.
 | `list_strokes` | List strokes | reads only |
 | `add_strokes` | Paint strokes |  |
 | `update_strokes` | Edit strokes |  |
+| `vary_strokes` | Vary strokes again |  |
 | `remove_strokes` | Delete strokes |  |
 | `duplicate_strokes` | Duplicate strokes |  |
 | `erase_span` | Erase part of the field |  |

@@ -2,7 +2,7 @@
 // commit to the arrangement, one undo step per call, exactly as a drag or a
 // key press is.
 
-import { VARY_KINDS, VARY_STEP, variantChanges, variantOf, variantUrl, type VaryAmounts } from '@/audio/factory-sounds'
+import { VARY_KINDS, VARY_STEP, factorySample, variantChanges, variantOf, variantUrl, type VaryAmounts } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clampChance, soundPasses, soundingPasses, strokeSounds } from '@/audio/passes'
 import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
@@ -16,6 +16,7 @@ import {
 } from '@/pages/live/paint-depth'
 import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, passesLeft } from '@/pages/live/stroke-age'
+import { strokesVariedAgain } from '@/pages/live/stroke-variants'
 import {
   MIN_CLIP_SEC,
   clipEndSec,
@@ -485,6 +486,67 @@ export const strokeTools: AgentTool[] = [
           const stroke = now.get(id)
           return stroke ? [describe(stroke)] : []
         }),
+      }
+    },
+  },
+  {
+    name: 'vary_strokes',
+    title: 'Vary strokes again',
+    description:
+      'Gives strokes another variant of their sound: Again in the toolbar and the V key, which act on the selected stroke or, with none selected, on the strokes just laid. For a stroke that should sound different, or a take the person does not like: ask again until one fits, and undo steps back. Each stroke takes the next variant of its sound after the one it plays, at the amounts Vary is at (set_brush, vary), and one with other notes before one that differs by its touch alone. With Vary at 0 in every kind it uses the amounts the stroke\'s own variant has, or the ones Vary opens at. The answer names each variant by its seed and amounts and says what it plays (plays: chordSteps along the scale, speed against the sound\'s, rests). Only strokes of factory sounds vary: one of a made sound, a file or a take plays as it is and is listed under unchanged with why, as is one for which a full piece has no other variant. The new audio is rendered before the strokes change, so one that is sounding does not fall silent. All strokes of one call are one undo step.',
+    area: 'strokes',
+    input: object({ strokeIds: list('The strokes to give another variant.', STROKE_ID, { minItems: 1, maxItems: 64 }) }, ['strokeIds']),
+    run: async (args: { strokeIds: string[] }, host) => {
+      // The piece this call is made on: the variants are chosen for that one.
+      const piece = host.arrangement.piece
+      const asked = [...new Set(args.strokeIds)].map((id) => findStroke(host, id))
+      const varied = strokesVariedAgain(
+        host.arrangement.strokes,
+        asked.map((stroke) => stroke.id),
+        host.arrangement.snapshot.seed,
+        host.state().vary,
+        host.proposals.snapshot.waiting.map((proposal) => proposal.stroke),
+      )
+      const given = new Map(varied.map((change) => [change.id, change]))
+      // Rendered before the strokes take them, so none falls silent in a loop that is playing.
+      await variantsRendered(
+        host,
+        asked.flatMap((stroke) => {
+          const change = given.get(stroke.id)
+          return change ? [{ variant: change.variant, url: stroke.url }] : []
+        }),
+      )
+      samePiece(host, piece, 'no stroke was varied')
+      // A stroke edited or taken off meanwhile is left as it now is.
+      const took = new Set<string>()
+      const next = host.arrangement.strokes.map((stroke) => {
+        const change = given.get(stroke.id)
+        if (!change || stroke.variant !== change.was) return stroke
+        took.add(stroke.id)
+        return { ...stroke, variant: change.variant }
+      })
+      if (took.size > 0) host.arrangement.commit(next, 'Vary again')
+      await host.settle()
+      const now = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+      const describe = describeIn(host)
+      return {
+        // In the order they were named, so the answer lines up with the call.
+        varied: asked.flatMap((stroke) => {
+          const held = took.has(stroke.id) ? now.get(stroke.id) : undefined
+          return held ? [describe(held)] : []
+        }),
+        unchanged: asked
+          .filter((stroke) => !took.has(stroke.id))
+          .map((stroke) => ({
+            strokeId: stroke.id,
+            name: stroke.name,
+            why: given.has(stroke.id)
+              ? 'It was changed or taken off the field while its variant was rendered.'
+              : factorySample(stroke.sampleId)
+                ? 'The piece holds as many variants as it may and has no other of this sound.'
+                : 'It is not of a factory sound: a made sound, a file or a take plays as it is.',
+          })),
+        ...(isHeard(host) ? {} : { note: NOTHING_SOUNDS }),
       }
     },
   },

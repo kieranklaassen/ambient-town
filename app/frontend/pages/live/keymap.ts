@@ -18,8 +18,10 @@
  * note keys A S D F G H J K L and W E T Y U O P play the instrument and Z/X
  * shift the octave; with it off, those letters are shortcuts (A automation,
  * S solo, W whole loop, F full screen). Letters that are no note key (B, M,
- * N, R) are shortcuts either way, and so is Shift+F: full screen once, focus
- * mode pressed twice (`focus-keys.ts`).
+ * N, R, V) are shortcuts either way, and so is Shift+F: full screen once,
+ * focus mode pressed twice (`focus-keys.ts`). V is the app's own, for Again:
+ * another variant of its sound for the stroke that is selected or was just
+ * laid, which Live has nothing like.
  */
 
 export type ShortcutAction =
@@ -64,6 +66,7 @@ export type ShortcutAction =
   | 'stroke.delete'
   | 'stroke.mute'
   | 'stroke.reverse'
+  | 'stroke.vary'
   | 'stroke.duplicate'
   | 'stroke.copy'
   | 'stroke.cut'
@@ -257,6 +260,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'stroke.delete': 'Delete',
   'stroke.mute': '0',
   'stroke.reverse': 'R',
+  'stroke.vary': 'V',
   'stroke.duplicate': 'Mod+D',
   'stroke.copy': 'Mod+C',
   'stroke.cut': 'Mod+X',
@@ -339,6 +343,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     entries: [
       { keys: '0', description: 'Mute or unmute the selected stroke, on the top row or the number pad' },
       { keys: 'R', description: 'Play the selected stroke backwards, or forwards again' },
+      {
+        keys: 'V',
+        description: 'Again: another variant of its sound for the selected stroke, or with none selected for the strokes just laid',
+        own: true,
+      },
       {
         keys: 'Mod+D',
         description: 'Duplicate the selected stroke; with none selected, the whole loop',
@@ -912,6 +921,9 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         return 'device.swap'
       case 'r':
         return 'stroke.reverse'
+      case 'v':
+        // The app's own: Again.
+        return 'stroke.vary'
     }
     if (event.computerKeys) {
       // Z and X shift the octave; every other letter is a note or nothing.
@@ -1014,6 +1026,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'stroke.delete':
     case 'stroke.mute':
     case 'stroke.reverse':
+    case 'stroke.vary':
     case 'mixer.solo':
     case 'control.reset':
     case 'marker.set':

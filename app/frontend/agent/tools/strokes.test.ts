@@ -1747,6 +1747,102 @@ describe('strokes that vary from their sound', () => {
     expect(await lay()).toEqual(await lay())
   })
 
+  it('vary_strokes gives strokes another variant of their sound, in one undo step, and says what each plays', async () => {
+    const { host, long, other } = await setup({ library: [{ id: 7, name: 'Rain', url: '/samples/rain.wav' }] })
+    await call(host, 'set_brush', { vary: { chords: 40, speed: 25, pattern: 50, touch: 50 } })
+    const painted = await paint(host, [
+      { soundId: long.soundId, startSec: 0, durationSec: 4 },
+      { soundId: long.soundId, startSec: 8, durationSec: 4 },
+      { soundId: other.soundId, startSec: 16, durationSec: 4 },
+      { soundId: 7, startSec: 24, durationSec: 4 },
+    ])
+    const [first, second, third, rain] = painted.map((stroke) => stroke.strokeId)
+    const before = painted.map((stroke) => stored(host, stroke.strokeId).variant)
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'vary_strokes', { strokeIds: [first, third, rain, first] })
+    // In the order they were named, each once; the file plays as it is and says why.
+    expect((result.varied as Row[]).map((stroke) => stroke.strokeId)).toEqual([first, third])
+    expect(result.unchanged).toEqual([{ strokeId: rain, name: 'Rain', why: 'It is not of a factory sound: a made sound, a file or a take plays as it is.' }])
+    for (const stroke of result.varied as Row[]) expect(stroke.variant).toMatchObject({ chords: 40, speed: 25, pattern: 50, touch: 50 })
+    expect(stored(host, first).variant).not.toBe(before[0])
+    expect(stored(host, third).variant).not.toBe(before[2])
+    // Never the one another stroke of the sound plays, and the stroke left out keeps its own.
+    expect(stored(host, first).variant).not.toBe(before[1])
+    expect(stored(host, second).variant).toBe(before[1])
+    expect(stored(host, rain).variant).toBeUndefined()
+    // One step, however many strokes: undo puts every one back.
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    expect(host.arrangement.undoLabel).toBe('Vary again')
+    await call(host, 'undo')
+    expect(painted.map((stroke) => stored(host, stroke.strokeId).variant)).toEqual(before)
+    // Asked again and again, a stroke goes on to the next: never one it had.
+    const through = new Set([before[0]])
+    for (let n = 0; n < 6; n += 1) {
+      await call(host, 'vary_strokes', { strokeIds: [first] })
+      through.add(stored(host, first).variant)
+    }
+    expect(through.size).toBe(7)
+    expect(await refusal(host, 'vary_strokes', { strokeIds: ['nothing'] })).toContain('There is no stroke "nothing"')
+    expect(await refusal(host, 'vary_strokes', { strokeIds: [] })).toContain('strokeIds')
+  })
+
+  it('vary_strokes varies a stroke laid as listed, at the amounts Vary opens at while Vary is at 0', async () => {
+    const { host, long } = await setup()
+    const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0, durationSec: 4 }])
+    expect(stroke.variant).toBeUndefined()
+    const { varied } = await call(host, 'vary_strokes', { strokeIds: [stroke.strokeId] })
+    expect(varied[0].variant).toMatchObject({ chords: 40, speed: 25, pattern: 50, touch: 50 })
+    // Nothing that only a file is: no step is taken where no stroke took a variant.
+    const steps = host.arrangement.undoSteps.length
+    host.arrangement.commit(
+      host.arrangement.strokes.map((each) => ({ ...each, sampleId: 7 })),
+      'Edit stroke',
+    )
+    const none = await call(host, 'vary_strokes', { strokeIds: [stroke.strokeId] })
+    expect(none.varied).toEqual([])
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+  })
+
+  it('vary_strokes renders the variant before the stroke takes it, and leaves a stroke changed meanwhile as it is', async () => {
+    const { host, long } = await setup()
+    await call(host, 'set_brush', { vary: { chords: 40, touch: 50 } })
+    const [stroke, second] = await paint(host, [
+      { soundId: long.soundId, startSec: 0, durationSec: 4 },
+      { soundId: long.soundId, startSec: 8, durationSec: 4 },
+    ])
+    const before = stored(host, stroke.strokeId).variant
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    let rendered = () => {}
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve
+    })
+    const asked: number[] = []
+    host.loadSample = async (id) => {
+      asked.push(id)
+      await rendering
+      return null
+    }
+    const varying = runTool(host, 'vary_strokes', { strokeIds: [stroke.strokeId, second.strokeId] }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Still what it played: the audio is not there yet.
+    expect(stored(host, stroke.strokeId).variant).toBe(before)
+    expect(asked).toHaveLength(2)
+    // Meanwhile the person takes the second stroke off.
+    host.arrangement.commit(
+      host.arrangement.strokes.filter((each) => each.id !== second.strokeId),
+      'Delete stroke',
+    )
+    rendered()
+    const outcome = await varying
+    if (!outcome.ok) throw new Error(outcome.error)
+    const result = outcome.result as Row
+    expect((result.varied as Row[]).map((each) => each.strokeId)).toEqual([stroke.strokeId])
+    expect(asked).toContain(stored(host, stroke.strokeId).variant)
+    expect(result.unchanged).toEqual([
+      { strokeId: second.strokeId, name: second.name, why: 'It was changed or taken off the field while its variant was rendered.' },
+    ])
+  })
+
   it('never takes a variant for a sound: a variant is laid, not asked for by id', async () => {
     const { host, long } = await setup()
     await call(host, 'set_brush', { vary: { touch: 30 } })

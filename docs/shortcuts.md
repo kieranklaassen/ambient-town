@@ -79,6 +79,7 @@ Live has no key for these, and leaves the keys free, bar Mod+K and M:
 | 1 2 3 4 5 | Select, paint, erase, automate, sketch |
 | Mod+drag on the field | With the Paint tool, or with Select on the open field: sketch a sound to be made, from where it starts to where it ends, up for loud and down for soft; then say what it is (docs/sketch.md). Cmd on a Mac, Ctrl elsewhere. A Mod+click sketches one bar. The Sketch tool does the same with no key held |
 | ` (the key left of 1) | Keep what was just played, on one key |
+| V | Again: the selected stroke takes another variant of its sound, the sound played once more with other notes where it has them, at the amounts Vary is at. With no stroke selected it is the strokes just laid: the one the brush painted last, or all a throw of the hand laid. Each press is the next variant and one undo step, and a line that passes says what the stroke plays now. Only factory sounds vary; a made sound, a file or a take plays as it is, and the line says so. V is no note key, so it works with the computer keyboard on or off. The Again cells beside Vary and on the selected stroke's row do the same (`docs/preloading.md`, "Variants of a factory sound") |
 | Shift+F (F too, with the computer keyboard off) | Full screen, and the window again. Pressed twice quickly: focus mode, the field alone with a hand of five sounds under it, and twice again out of it (docs/focus.md). Where the page cannot have the screen (inside another page), one press is focus mode. Live's F shows fade handles, which the app has no key for |
 | Esc, in focus mode | Puts the mixer away if M brought it up; otherwise leaves focus mode, once nothing else is open |
 | Shift+P | Perform in the bottom bar: scenes, the sounds that are in, three dials and cues (docs/perform.md). Again, and the bar shows what it showed before: the mix or a chain. In focus mode it swaps the hand for the perform bar and back. A bare P is a note while the computer keyboard is on, so the key is shifted either way |
@@ -137,7 +138,7 @@ On a remote (`docs/stations.md`) a key does what it does anywhere, on the statio
 
 ## Live keys with nothing behind them yet
 
-The app has no multiple selection and no split, so Mod+A and Mod+E do nothing. Cut, copy and paste are about one stroke; the clipboard is the app's own and is forgotten when the page is closed. Mod+R names a marker and nothing else: strokes have no names. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C and V (velocity) are free too: the computer keys play at one level. The grid has one step, a beat, so Live's keys for a narrower or wider grid (Mod+1 to Mod+5) have nothing to set.
+The app has no multiple selection and no split, so Mod+A and Mod+E do nothing. Cut, copy and paste are about one stroke; the clipboard is the app's own and is forgotten when the page is closed. Mod+R names a marker and nothing else: strokes have no names. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C (velocity) is free too, and V, Live's other velocity key, is Again here: the computer keys play at one level. The grid has one step, a beat, so Live's keys for a narrower or wider grid (Mod+1 to Mod+5) have nothing to set.
 
 ## What has not been checked
 

@@ -131,6 +131,7 @@ const SHORTCUT_COMMANDS: Record<CommandAction, CommandWords> = {
   'marker.next': { title: 'Next marker', group: MARKERS, words: 'playhead forward' },
   'stroke.mute': { title: 'Mute or unmute the selected stroke', group: EDITING },
   'stroke.reverse': { title: 'Reverse the selected stroke', group: EDITING, words: 'backwards' },
+  'stroke.vary': { title: 'Again: vary the stroke once more', group: EDITING, words: 'another variant refresh reroll different take randomize random new' },
   'stroke.duplicate': { title: 'Duplicate the selected stroke, or the loop with none', group: EDITING },
   'loop.duplicate': { title: 'Duplicate the loop', group: EDITING, words: 'double twice longer length' },
   'stroke.copy': { title: 'Copy the selected stroke', group: EDITING },

@@ -100,6 +100,14 @@ interface PaintToolbarProps {
   vary?: {
     amounts: VaryAmounts;
     onChange: (amounts: Partial<VaryAmounts>) => void;
+    /**
+     * Again: the selected stroke, or with none selected the strokes just
+     * laid, take another variant of their sounds; left out, the bar has no
+     * such cell.
+     */
+    onAgain?: () => void;
+    /** Whether the selected stroke is of a sound that varies: a made sound, a file or a take plays as it is. */
+    selectedVaries?: boolean;
   };
   /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
   age: AgeRows;
@@ -577,15 +585,63 @@ function VaryField({ kind, amount, onChange }: VaryFieldProps) {
   );
 }
 
+interface AgainCellProps {
+  /** What it varies: the stroke that is selected, or the strokes just laid. */
+  of: "selected" | "laid";
+  /** Why it is held, where it is: the selected stroke's sound is one that does not vary. */
+  held?: string;
+  onPress: () => void;
+  testId: string;
+}
+
+/** Again: another variant of its sound for the stroke that is selected, or for the strokes just laid. */
+function AgainCell({ of, held, onPress, testId }: AgainCellProps) {
+  const says =
+    of === "selected"
+      ? "Gives the selected stroke another variant of its sound: the sound played once more at the amounts Vary is at, with other notes where it has them. A line says what it plays now."
+      : "Gives the strokes just laid another variant of their sounds, at the amounts Vary is at and with other notes where a sound has them. With a stroke selected it is that one.";
+  return (
+    <button
+      type="button"
+      onClick={onPress}
+      disabled={held !== undefined}
+      title={
+        held ??
+        `Again: another variant of its sound for ${of === "selected" ? "the selected stroke" : "the strokes just laid"} (${shortcutLabel("stroke.vary")})`
+      }
+      className="al-cell w-10"
+      data-testid={testId}
+      {...infoProps(
+        "Again",
+        infoText(
+          held ?? says,
+          held === undefined
+            ? "Each press is the next variant and one undo step, so undo goes back to the one before."
+            : null,
+          keyLine("stroke.vary"),
+        ),
+      )}
+    >
+      Again
+    </button>
+  );
+}
+
+/** Why Again is held on a stroke whose sound does not vary. */
+const AGAIN_HELD =
+  "This stroke plays as it is: only factory sounds vary. A sound made here, a file or a recording has no recipe to play another way.";
+
 interface VaryFieldsProps {
   amounts: VaryAmounts;
   onChange: (amounts: Partial<VaryAmounts>) => void;
+  /** Again for the strokes just laid; left out, the row has no such cell. */
+  onAgain?: () => void;
   /** Which side their line is on: the right beside the brush, the left among the cells folded under Piece. */
   line: "left" | "right";
 }
 
 /** How far each new stroke of a factory sound is from the sound as listed, kind by kind: at 0 in all it is the sound itself. */
-function VaryFields({ amounts, onChange, line }: VaryFieldsProps) {
+function VaryFields({ amounts, onChange, onAgain, line }: VaryFieldsProps) {
   const off = useSwitchedOff("vary");
   return (
     <div
@@ -621,6 +677,7 @@ function VaryFields({ amounts, onChange, line }: VaryFieldsProps) {
           onChange={(amount) => onChange({ [kind]: amount })}
         />
       ))}
+      {onAgain && <AgainCell of="laid" onPress={onAgain} testId="vary-again" />}
     </div>
   );
 }
@@ -1040,6 +1097,7 @@ export default function PaintToolbar({
     <VaryFields
       amounts={vary.amounts}
       onChange={vary.onChange}
+      onAgain={vary.onAgain}
       line={compact ? "left" : "right"}
     />
   );
@@ -1293,6 +1351,14 @@ export default function PaintToolbar({
         >
           Reverse
         </button>
+        {vary?.onAgain && (
+          <AgainCell
+            of="selected"
+            held={vary.selectedVaries === false ? AGAIN_HELD : undefined}
+            onPress={vary.onAgain}
+            testId="vary-stroke"
+          />
+        )}
         <button
           type="button"
           onClick={onDuplicateSelected}
