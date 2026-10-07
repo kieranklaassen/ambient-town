@@ -1,6 +1,8 @@
 import { useForm, usePage } from '@inertiajs/react'
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
+import { PLACE } from '@/lib/place'
+
 import {
   EARLY,
   FIGURES,
@@ -186,6 +188,10 @@ function Bar({ inside }: { inside: boolean }) {
             </a>
           ))}
         </nav>
+        {/* The public place for published pieces. A plain link: its pages have an entry of their own. */}
+        <a className="cell cell-small" href={PLACE.path}>
+          {PLACE.label}
+        </a>
         <a className="cell cell-small" href={inside ? '/' : CODE_HERE}>
           {inside ? INVITE.open : 'Enter code'}
         </a>

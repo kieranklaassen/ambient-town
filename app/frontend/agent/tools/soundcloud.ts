@@ -4,6 +4,7 @@
 // uploads privately. Connecting and disconnecting the account, and
 // publishing a track publicly, are the person's: no tool here does either.
 
+import { PLACE } from '@/lib/place'
 import {
   DESCRIPTION_LIMIT,
   TAG_COUNT_LIMIT,
@@ -16,11 +17,10 @@ import { CARRY_ON, COVER_SKIPPED, isRunning, type TextAuthor } from '@/pages/liv
 
 import type { AgentHost, AgentSoundcloud } from '../host'
 import { boolean, choice, fail, integer, list, object, round, string, type AgentTool } from '../tool'
+import { waitUntil } from './shared'
 
 /** The longest get_soundcloud and upload_to_soundcloud wait, in seconds. */
 export const SOUNDCLOUD_WAIT_MAX_SEC = 120
-/** How often a wait looks at the page again. */
-const WAIT_POLL_MS = 100
 
 const WAIT_FOR_IT = 'get_soundcloud with waitSec waits for it.'
 const BY_HAND =
@@ -164,16 +164,6 @@ export function soundcloudHint(host: AgentHost): string | null {
   return null
 }
 
-/** Looks at the page until `done` says so or the time is up; true when it was done. */
-async function waitUntil(host: AgentHost, done: (soundcloud: AgentSoundcloud) => boolean, sec: number): Promise<boolean> {
-  const deadline = Date.now() + sec * 1000
-  while (!done(host.soundcloud)) {
-    if (Date.now() >= deadline) return false
-    await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS))
-  }
-  return true
-}
-
 /** Waits for a run to end, but no longer than `sec`; true when it ended. The run carries on either way. */
 function endedWithin(run: Promise<void>, sec: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -192,7 +182,7 @@ export const soundcloudTools: AgentTool[] = [
   {
     name: 'get_soundcloud',
     title: 'Read SoundCloud',
-    description: `The Upload panel as it stands: what would go up to the person's SoundCloud account with the piece, and where its upload is. account is the SoundCloud account that is connected; SoundCloud may not have given its username or its profile link. text is the title, the description and the tags, and writtenBy says of each whether it was written from the piece, drafted by the model, or edited; drafting is there while the model writes a draft, and draftError says why the last one gave no text. cover is the cover's variation number: no tool hands over the picture. file is the exported file picked to go up, with its size and length (set_soundcloud file picks one); null means an upload renders the piece first, as the export panel is set (get_state().export). sharing is what the panel is set to. upload is where the upload stands: its stage (idle, rendering, clipped, sending, publishing, done, failed, or interrupted, which the panel calls Cut off); sending with elsewhere is audio another tab sends, or this page did before a reload, and an upload from here takes its place; done, the track's link, sharing, length and what became of its cover; failed or interrupted, why; and canSendAgain while the server still has the file. needs is there when something on the account's side stands in the way of an upload, and says what it is and whose step it is: connecting and disconnecting the account are the person's alone. uploadsAt is there in a build that cannot upload (the desktop app, a copy with no server): the address of the site where uploading is done, for the person to open in a browser and sign in. This is also where you read the text the person would copy. With waitSec it first waits, up to ${SOUNDCLOUD_WAIT_MAX_SEC} seconds, for a running upload to end or, when no account is connected, for the person to connect one.`,
+    description: `The Upload panel as it stands: what would go up to the person's SoundCloud account with the piece, and where its upload is. The same text, cover and picked MP3 go with a publish on ${PLACE.name}, which get_published reads. account is the SoundCloud account that is connected; SoundCloud may not have given its username or its profile link. text is the title, the description and the tags, and writtenBy says of each whether it was written from the piece, drafted by the model, or edited; drafting is there while the model writes a draft, and draftError says why the last one gave no text. cover is the cover's variation number: no tool hands over the picture. file is the exported file picked to go up, with its size and length (set_soundcloud file picks one); null means an upload renders the piece first, as the export panel is set (get_state().export). sharing is what the panel is set to. upload is where the upload stands: its stage (idle, rendering, clipped, sending, publishing, done, failed, or interrupted, which the panel calls Cut off); sending with elsewhere is audio another tab sends, or this page did before a reload, and an upload from here takes its place; done, the track's link, sharing, length and what became of its cover; failed or interrupted, why; and canSendAgain while the server still has the file. needs is there when something on the account's side stands in the way of an upload, and says what it is and whose step it is: connecting and disconnecting the account are the person's alone. uploadsAt is there in a build that cannot upload (the desktop app, a copy with no server): the address of the site where uploading is done, for the person to open in a browser and sign in. This is also where you read the text the person would copy. With waitSec it first waits, up to ${SOUNDCLOUD_WAIT_MAX_SEC} seconds, for a running upload to end or, when no account is connected, for the person to connect one.`,
     area: 'input',
     input: object({
       waitSec: WAIT_SEC('Wait up to this many seconds for a running upload to end, or for the person to connect an account.'),
@@ -202,10 +192,10 @@ export const soundcloudTools: AgentTool[] = [
       const waitSec = args.waitSec ?? 0
       let waited: string | null = null
       if (waitSec > 0 && isRunning(host.soundcloud.stage)) {
-        const ended = await waitUntil(host, (soundcloud) => !isRunning(soundcloud.stage), waitSec)
+        const ended = await waitUntil(() => !isRunning(host.soundcloud.stage), waitSec)
         waited = ended ? 'the upload ended' : 'the wait ran out with the upload still running'
       } else if (waitSec > 0 && awaitsAccount(host.soundcloud)) {
-        const there = await waitUntil(host, (soundcloud) => !awaitsAccount(soundcloud), waitSec)
+        const there = await waitUntil(() => !awaitsAccount(host.soundcloud), waitSec)
         waited = there ? 'an account was connected' : 'the wait ran out with no account connected'
       }
       return { ...describeSoundcloud(host), ...(waited === null ? {} : { waited }) }
@@ -214,7 +204,7 @@ export const soundcloudTools: AgentTool[] = [
   {
     name: 'set_soundcloud',
     title: 'Set up the SoundCloud track',
-    description: `Sets what the Upload panel holds for the track; give only what should change, and with nothing it only reports. title, description and tags are the text that goes up with the track. They start as text written from the piece (its key, chords, instrument, sounds, length and seed) and follow it; a field set here is edited, and stays as it was set. draft: true presses Draft: the model the agent window uses writes all three from the facts of the piece, in place of what is there. That needs the Rails app, the person signed in and a model key on the server; otherwise this says why and the text stays. Fields given with draft are set over the draft. coverVariation picks which cover of the piece is used: 0 is its first, and every other number is another drawing of the same strokes, which is what Another steps through. saveCover: true hands the cover to the person's browser as a JPEG file, as Download cover does. file picks the audio that goes up: wav or mp3 is that file of the last export (export_audio writes them, get_state().export.last lists them), as a file's Upload in the export panel picks it, so what was exported and measured is exactly what is sent; render lets the pick go, and the upload renders the piece as the export panel is set. A pick is for one upload. sharing is who can hear the track the panel uploads next, private or public. You may set either for the person, but upload_to_soundcloud only uploads privately, and the panel goes back to private after each upload. The text and the cover work in the static build too. Returns the panel as get_soundcloud gives it.`,
+    description: `Sets what the Upload panel holds for the track; give only what should change, and with nothing it only reports. The same text, cover and picked MP3 go with a publish on ${PLACE.name} (get_published). title, description and tags are the text that goes up with the track. They start as text written from the piece (its key, chords, instrument, sounds, length and seed) and follow it; a field set here is edited, and stays as it was set. draft: true presses Draft: the model the agent window uses writes all three from the facts of the piece, in place of what is there. That needs the Rails app, the person signed in and a model key on the server; otherwise this says why and the text stays. Fields given with draft are set over the draft. coverVariation picks which cover of the piece is used: 0 is its first, and every other number is another drawing of the same strokes, which is what Another steps through. saveCover: true hands the cover to the person's browser as a JPEG file, as Download cover does. file picks the audio that goes up: wav or mp3 is that file of the last export (export_audio writes them, get_state().export.last lists them), as a file's Upload in the export panel picks it, so what was exported and measured is exactly what is sent; render lets the pick go, and the upload renders the piece as the export panel is set. A pick is for one upload. sharing is who can hear the track the panel uploads next, private or public. You may set either for the person, but upload_to_soundcloud only uploads privately, and the panel goes back to private after each upload. The text and the cover work in the static build too. Returns the panel as get_soundcloud gives it.`,
     area: 'input',
     input: object({
       title: string(`The name of the track, also set on the cover. Up to ${TITLE_LIMIT} characters.`, {
@@ -299,6 +289,10 @@ export const soundcloudTools: AgentTool[] = [
       const missing = standsInTheWay(soundcloud)
       if (missing !== null) fail(missing)
       if (isRunning(soundcloud.stage)) fail(`An upload is running, and one runs at a time. ${WAIT_FOR_IT}`)
+      // The panel holds its two buttons to one transfer from a page at a time, and so does this.
+      if (host.publish.running) {
+        fail(`A piece is being published on ${PLACE.name}, and one transfer runs at a time. get_published with waitSec waits for it.`)
+      }
       if (soundcloud.sharing === 'public') fail(NOT_PUBLICLY)
       // After a cut-off nothing goes up again, by any path, until the person has looked for the track.
       if (soundcloud.stage.kind === 'interrupted' && !args.notOnSoundcloud) fail(LOOK_FIRST)

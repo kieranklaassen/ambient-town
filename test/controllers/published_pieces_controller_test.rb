@@ -1,0 +1,412 @@
+require "test_helper"
+
+class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
+  include ActiveJob::TestHelper
+
+  # A slice of audio goes as raw bytes.
+  OCTETS = { "CONTENT_TYPE" => "application/octet-stream" }.freeze
+  # The page asks with `fetch` and says what it reads.
+  FETCHED = { "Accept" => "application/json" }.freeze
+
+  # The first four bytes are the ones the page's own encoder writes (app/frontend/audio/mp3.ts,
+  # 320 kbps). The rest are no valid text in any encoding, more than one read's worth of them.
+  MP3 = ("\xFF\xFB\xE0\x64".b + Random.new(41).bytes(49_996)).freeze
+  OTHER_MP3 = ("\xFF\xFB\xE4\x64".b + Random.new(42).bytes(29_996)).freeze
+  WAV = ("RIFF".b + Random.new(43).bytes(49_996)).freeze
+  # A picture by its first bytes, as Active Storage reads them.
+  JPEG = ("\xFF\xD8\xFF\xE0".b + Random.new(44).bytes(3_000)).freeze
+  SMALL_JPEG = ("\xFF\xD8\xFF\xE0".b + Random.new(45).bytes(1_000)).freeze
+
+  UID = "2f1c9d0a-7b6e-4c35-9a41-5d8e3b7c6f10".freeze
+  OTHER_UID = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d".freeze
+  THIRD_UID = "5e4d3c2b-1a09-4f8e-9d7c-6b5a4f3e2d1c".freeze
+
+  LIMITS = { "pieces" => 20, "bytes" => 262_144_000, "piece_bytes" => 62_914_560 }.freeze
+
+  SIGNED_OUT = "Sign in to publish a piece."
+  TOO_MANY = "Too many publishes. Wait a moment and try again."
+  NO_LENGTH = "A slice of audio is sent with its length, and is 8 MB at most."
+  TOO_MUCH = "That is more audio than this piece was announced with. Publish it again."
+  NOT_AN_MP3 = "The audio that arrived is not an MP3, so the server did not keep it. Publish the piece again."
+  GAVE_WAY = "This publish is no longer on the server: another one took its place, or it went too long without audio. " \
+    "Press Publish to send the piece again."
+  NOT_THERE = "That piece is not among your published pieces. It may have been taken down already."
+  COVER_NOT_STORED = "The server could not store the piece's cover, so the piece is not in your account. Try again."
+
+  # Each test keeps its audio in a directory of its own: the workers run side by side.
+  setup do
+    @user = users(:owner)
+    @held_root, @held_headroom = PublishedPiece.root, PublishedPiece.headroom
+    PublishedPiece.root = @root = Pathname(Dir.mktmpdir("published", Rails.root.join("tmp")))
+    sign_in_as(@user)
+  end
+
+  teardown do
+    FileUtils.rm_rf @root
+    PublishedPiece.root, PublishedPiece.headroom = @held_root, @held_headroom
+  end
+
+  test "signed out, every action says so as JSON in this feature's own words, and nothing is kept or removed" do
+    piece = publish
+    sign_out
+
+    [ -> { get published_pieces_path },
+      -> { post published_pieces_path, params: form(uid: OTHER_UID) },
+      -> { put_slice OTHER_UID, 0, MP3 },
+      -> { delete published_piece_path(UID) }
+    ].each do |ask|
+      ask.call
+
+      assert_response :unauthorized
+      assert_equal({ "error" => SIGNED_OUT }, response.parsed_body)
+    end
+
+    assert_equal [ piece ], PublishedPiece.all.to_a
+  end
+
+  test "with early access on, a browser that was not let in is told so as JSON, as at the account's other endpoints" do
+    piece = publish
+    sign_out
+
+    with_early_access do
+      [ -> { get published_pieces_path, headers: FETCHED },
+        -> { post published_pieces_path, params: form(uid: OTHER_UID), headers: FETCHED },
+        -> { put audio_published_piece_path(OTHER_UID, offset: 0), params: MP3, headers: OCTETS.merge(FETCHED) },
+        -> { delete published_piece_path(UID), headers: FETCHED }
+      ].each do |ask|
+        ask.call
+
+        assert_response :forbidden
+        assert_equal({ "error" => EarlyAccessGate::LOCKED }, response.parsed_body)
+      end
+    end
+
+    assert_equal [ piece ], PublishedPiece.all.to_a
+  end
+
+  test "a piece announced and sent in two slices is published, and the list then has it at its address with 1 of 20 used" do
+    travel_to Time.utc(2026, 10, 7, 1, 2, 3)
+
+    post published_pieces_path, params: form(cover: jpeg, cover_small: jpeg(SMALL_JPEG))
+    assert_response :created
+    piece = PublishedPiece.sole
+    announced = { "uid" => UID, "status" => "receiving", "title" => "Low tide", "duration" => 361.2, "byte_size" => 50_000,
+                  "bytes_received" => 0, "published_at" => nil, "published_on" => nil,
+                  "address" => "http://www.example.com#{public_piece_path(piece.slug)}" }
+    assert_equal announced, response.parsed_body
+    assert_equal [ @user, "Two sounds.\nRecorded at dusk.", [ "ambient", "tape loop" ], [ 0, 40, 100, 12 ] ],
+      [ piece.user, piece.description, piece.tags, piece.wave ]
+    assert_equal [ JPEG, SMALL_JPEG ], [ piece.cover.download, piece.cover_small.download ]
+
+    get published_pieces_path
+    assert_equal [ [], { "pieces" => 0, "bytes" => 0 } ], response.parsed_body.values_at("pieces", "used")
+
+    put_slice UID, 0, MP3[0, 20_000]
+    assert_response :ok
+    assert_equal announced.merge("bytes_received" => 20_000), response.parsed_body
+
+    put_slice UID, 20_000, MP3[20_000..]
+    assert_response :ok
+    published = announced.merge("status" => "published", "bytes_received" => 50_000, "published_at" => "2026-10-07T01:02:03Z",
+      "published_on" => "7 October 2026")
+    assert_equal published, response.parsed_body
+    assert_equal MP3, File.binread(piece.path)
+
+    get published_pieces_path
+    assert_response :success
+    assert_equal({ "pieces" => [ published ], "limits" => LIMITS, "used" => { "pieces" => 1, "bytes" => 50_000 },
+                   "place" => "http://www.example.com#{public_pieces_path}", "name" => "Sam" }, response.parsed_body)
+  end
+
+  test "announcing twice with one uid makes one piece, and the answer says how much of it the server holds" do
+    post published_pieces_path, params: form
+    put_slice UID, 0, MP3[0, 20_000]
+
+    assert_no_difference -> { PublishedPiece.count } do
+      post published_pieces_path, params: form(title: "Another title")
+    end
+
+    assert_response :ok
+    assert_equal [ UID, "Low tide", "receiving", 20_000 ], response.parsed_body.values_at("uid", "title", "status", "bytes_received")
+  end
+
+  test "an account that is full, and a piece that is too large, are refused with the numbers, the limits and what is used" do
+    20.times { published_row }
+
+    post published_pieces_path, params: form
+    assert_response :unprocessable_entity
+    assert_match(/20 published pieces, and 20 is the most/, response.parsed_body["error"])
+    assert_match(/Take one down/, response.parsed_body["error"])
+    assert_equal [ LIMITS, { "pieces" => 20, "bytes" => 40_000 } ], response.parsed_body.values_at("limits", "used")
+
+    post published_pieces_path, params: form(byte_size: 62_914_561)
+    assert_response :unprocessable_entity
+    assert_match(/60 MB at most/, response.parsed_body["error"])
+    assert_equal [ LIMITS, { "pieces" => 20, "bytes" => 40_000 } ], response.parsed_body.values_at("limits", "used")
+
+    assert_equal 20, PublishedPiece.count
+  end
+
+  test "an account with no name is refused in a sentence that says where the name is set, and its list says it has none" do
+    @user.update_columns(name: nil)
+
+    post published_pieces_path, params: form
+    assert_response :unprocessable_entity
+    assert_equal [ "error" ], response.parsed_body.keys
+    assert_match(/your account has none yet. Give it one under Your name in Settings/, response.parsed_body["error"])
+    assert_equal 0, PublishedPiece.count
+
+    get published_pieces_path
+    assert_nil response.parsed_body.fetch("name")
+  end
+
+  test "an announcement with something wrong in it is refused in words, naming the field" do
+    post published_pieces_path, params: form(title: " ", duration: 0)
+
+    assert_response :unprocessable_entity
+    assert_equal [ "error" ], response.parsed_body.keys
+    assert_match(/Title can't be blank/, response.parsed_body["error"])
+    assert_match(/Duration must be a length in seconds/, response.parsed_body["error"])
+    assert_equal 0, PublishedPiece.count
+  end
+
+  test "a cover that is no file is no cover" do
+    post published_pieces_path, params: form(cover: "cover.jpg", cover_small: jpeg(SMALL_JPEG))
+
+    assert_response :created
+    assert_not PublishedPiece.sole.cover.attached?
+    assert_equal SMALL_JPEG, PublishedPiece.sole.cover_small.download
+  end
+
+  test "a piece the server's disk has too little room for is refused before a byte is sent" do
+    PublishedPiece.headroom = 1.exabyte
+
+    post published_pieces_path, params: form
+
+    assert_response :insufficient_storage
+    assert_equal [ "error" ], response.parsed_body.keys
+    assert_match(/disk has no room/, response.parsed_body["error"])
+    assert_equal 0, PublishedPiece.count
+  end
+
+  test "a piece whose covers the disk would not take is not in the account, and is taken when announced again" do
+    while_the_disk_takes_no_picture do
+      post published_pieces_path, params: form(cover: jpeg, cover_small: jpeg(SMALL_JPEG))
+
+      assert_response :insufficient_storage
+      assert_equal({ "error" => COVER_NOT_STORED }, response.parsed_body)
+      assert_equal 0, PublishedPiece.count
+    end
+
+    post published_pieces_path, params: form(cover: jpeg, cover_small: jpeg(SMALL_JPEG))
+    assert_response :created
+    assert_equal JPEG, PublishedPiece.sole.cover.download
+  end
+
+  test "a slice out of step is told where to carry on, and one sent twice is taken as written" do
+    post published_pieces_path, params: form
+    put_slice UID, 0, MP3[0, 20_000]
+
+    { 30_000 => 10_000, 10_000 => 20_000 }.each do |offset, length|
+      put_slice UID, offset, MP3[offset, length]
+
+      assert_response :conflict
+      assert_equal({ "error" => "The server has 20000 bytes of this piece. Carry on from there.", "bytes_received" => 20_000 },
+        response.parsed_body)
+    end
+
+    put_slice UID, 0, MP3[0, 20_000]
+    assert_response :ok
+    assert_equal [ "receiving", 20_000 ], response.parsed_body.values_at("status", "bytes_received")
+    assert_equal MP3[0, 20_000], File.binread(PublishedPiece.sole.path)
+  end
+
+  test "a slice with no bytes, one over 8 MB and one that would pass the announced size are refused, and nothing is counted" do
+    post published_pieces_path, params: form(byte_size: 9_437_184)
+
+    put_slice UID, 0, ""
+    assert_response :unprocessable_entity
+    assert_equal({ "error" => NO_LENGTH }, response.parsed_body)
+
+    put_slice UID, 0, MP3[0, 4] + "\0".b * 8_388_605
+    assert_response :unprocessable_entity
+    assert_equal({ "error" => NO_LENGTH }, response.parsed_body)
+
+    put_slice UID, 9_437_180, MP3[0, 5]
+    assert_response :unprocessable_entity
+    assert_equal({ "error" => TOO_MUCH }, response.parsed_body)
+
+    assert_equal 0, PublishedPiece.sole.bytes_received
+    assert_not File.exist?(PublishedPiece.sole.path)
+  end
+
+  test "a new publish takes the place of the unfinished one, whose next slice is told that it gave way" do
+    kept = publish
+    post published_pieces_path, params: form(OTHER_MP3, uid: OTHER_UID)
+    put_slice OTHER_UID, 0, OTHER_MP3[0, 10_000]
+    halfway = PublishedPiece.find_by!(uid: OTHER_UID).path
+    assert File.exist?(halfway)
+
+    get published_pieces_path
+    assert_equal [ [ UID ], { "pieces" => 1, "bytes" => 50_000 } ], [ listed_uids, response.parsed_body["used"] ]
+
+    travel 1.minute
+    post published_pieces_path, params: form(uid: THIRD_UID)
+    assert_response :created
+    assert_not File.exist?(halfway)
+
+    put_slice OTHER_UID, 10_000, OTHER_MP3[10_000..]
+    assert_response :not_found
+    assert_equal({ "error" => GAVE_WAY }, response.parsed_body)
+
+    put_slice THIRD_UID, 0, MP3
+    assert_equal "published", response.parsed_body["status"]
+
+    get published_pieces_path
+    assert_equal [ [ THIRD_UID, UID ], { "pieces" => 2, "bytes" => 100_000 } ], [ listed_uids, response.parsed_body["used"] ]
+    assert_equal MP3, File.binread(kept.path)
+  end
+
+  test "a first slice that is not an MP3's is refused in a sentence, and the piece and its file are gone" do
+    post published_pieces_path, params: form(WAV)
+    path = PublishedPiece.sole.path
+
+    put_slice UID, 0, WAV[0, 20_000]
+
+    assert_response :unprocessable_entity
+    assert_equal({ "error" => NOT_AN_MP3 }, response.parsed_body)
+    assert_equal 0, PublishedPiece.count
+    assert_not File.exist?(path)
+  end
+
+  test "a slice the disk would not take is answered as audio that was not stored, and the piece is gone" do
+    post published_pieces_path, params: form
+    # As with a disk that takes nothing more: the folder the file goes in cannot be made.
+    File.write @root.join(@user.id.to_s), ""
+
+    put_slice UID, 0, MP3[0, 20_000]
+
+    assert_response :insufficient_storage
+    assert_equal({ "error" => AccountEndpoint::NOT_STORED }, response.parsed_body)
+    assert_equal 0, PublishedPiece.count
+  end
+
+  test "another account's piece is not found by its uid, for a slice or to take down, and is still as it was" do
+    sign_in_as(users(:other))
+    published = publish
+    post published_pieces_path, params: form(OTHER_MP3, uid: OTHER_UID)
+    unfinished = PublishedPiece.find_by!(uid: OTHER_UID)
+    sign_in_as(@user)
+
+    put_slice OTHER_UID, 0, OTHER_MP3
+    assert_response :not_found
+    assert_equal({ "error" => GAVE_WAY }, response.parsed_body)
+
+    [ UID, OTHER_UID ].each do |uid|
+      delete published_piece_path(uid)
+
+      assert_response :not_found
+      assert_equal({ "error" => NOT_THERE }, response.parsed_body)
+    end
+
+    assert_equal [ published, unfinished ], users(:other).published_pieces.order(:id).to_a
+    assert_equal [ "receiving", 0 ], [ unfinished.reload.status, unfinished.bytes_received ]
+    assert_not File.exist?(unfinished.path)
+    assert_equal MP3, File.binread(published.path)
+  end
+
+  test "taking a piece down removes it, its audio and its covers, and answers the list as it now stands" do
+    travel_to Time.utc(2026, 10, 7, 1, 2, 3)
+    gone = publish(cover: jpeg, cover_small: jpeg(SMALL_JPEG))
+    covers = [ gone.cover.blob, gone.cover_small.blob ]
+    travel 1.minute
+    kept = publish(OTHER_UID, OTHER_MP3)
+
+    perform_enqueued_jobs { delete published_piece_path(UID) }
+
+    assert_response :ok
+    listed = { "uid" => OTHER_UID, "status" => "published", "title" => "Low tide", "duration" => 361.2, "byte_size" => 30_000,
+               "bytes_received" => 30_000, "published_at" => "2026-10-07T01:03:03Z", "published_on" => "7 October 2026",
+               "address" => "http://www.example.com#{public_piece_path(kept.slug)}" }
+    assert_equal({ "pieces" => [ listed ], "limits" => LIMITS, "used" => { "pieces" => 1, "bytes" => 30_000 },
+                   "place" => "http://www.example.com#{public_pieces_path}", "name" => "Sam" }, response.parsed_body)
+    assert_equal [ kept ], PublishedPiece.all.to_a
+    assert_not File.exist?(gone.path)
+    assert_equal OTHER_MP3, File.binread(kept.path)
+    assert_empty ActiveStorage::Blob.where(id: covers)
+    assert_not covers.any? { |cover| cover.service.exist?(cover.key) }
+
+    delete published_piece_path(UID)
+    assert_response :not_found
+    assert_equal({ "error" => NOT_THERE }, response.parsed_body)
+  end
+
+  test "a thirty-first announcement within a minute is turned away in a sentence" do
+    with_announcements_counted do
+      30.times do
+        post published_pieces_path, params: form
+        assert_response :success
+      end
+
+      post published_pieces_path, params: form
+      assert_response :too_many_requests
+      assert_equal({ "error" => TOO_MANY }, response.parsed_body)
+    end
+  end
+
+  private
+    # What the page sends to announce a piece.
+    def form(bytes = MP3, **values)
+      { uid: UID, title: "Low tide", description: "Two sounds.\nRecorded at dusk.", tags: [ "ambient", "tape loop" ],
+        byte_size: bytes.bytesize, duration: 361.2, wave: [ 0, 40, 100, 12 ], **values }
+    end
+
+    def put_slice(uid, offset, bytes)
+      put audio_published_piece_path(uid, offset: offset), params: bytes, headers: OCTETS
+    end
+
+    # A piece anyone can hear, announced and sent whole as the page does it.
+    def publish(uid = UID, bytes = MP3, **values)
+      post published_pieces_path, params: form(bytes, uid: uid, **values)
+      put_slice uid, 0, bytes
+      assert_equal "published", response.parsed_body["status"]
+
+      PublishedPiece.find_by!(uid: uid, user: Current.user)
+    end
+
+    # A row as a finished publish leaves it, without its audio: the limits count rows.
+    def published_row(byte_size: 2_000)
+      @user.published_pieces.new(form(uid: "a-published-row-#{@made = @made.to_i + 1}", byte_size: byte_size)).tap do |piece|
+        piece.assign_attributes(bytes_received: byte_size, published_at: Time.current)
+        piece.save!(validate: false)
+      end
+    end
+
+    def listed_uids
+      response.parsed_body["pieces"].pluck("uid")
+    end
+
+    # A picture as the form carries it.
+    def jpeg(bytes = JPEG)
+      Rack::Test::UploadedFile.new(StringIO.new(bytes), "image/jpeg", original_filename: "cover.jpg")
+    end
+
+    # As with the disk full: the row is written, and the covers' bytes that follow it are not.
+    def while_the_disk_takes_no_picture
+      disk = ActiveStorage::Blob.service
+      disk.define_singleton_method(:upload) { |*, **| raise Errno::ENOSPC }
+      yield
+    ensure
+      disk.singleton_class.send(:remove_method, :upload)
+    end
+
+    # The tests keep nothing in the cache, so no announcement would be counted: here they are.
+    def with_announcements_counted
+      counting = ActiveSupport::Cache::MemoryStore.new
+      held = PublishedPiecesController.cache_store
+      held.define_singleton_method(:increment) { |*arguments, **options| counting.increment(*arguments, **options) }
+      yield
+    ensure
+      held.singleton_class.send(:remove_method, :increment)
+    end
+end

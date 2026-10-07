@@ -1,0 +1,111 @@
+// Where the Upload panel sends the piece: the person's SoundCloud account, or
+// the site's own public place. What the two destinations are, which of them
+// the panel is turned to and where that is remembered, and the switch at the
+// top of the panel that turns it. The panel
+// (`./soundcloud/soundcloud-panel.tsx`) and its other side
+// (`./publish/publish-panel.tsx`) both read from here, and this reads from
+// neither. The little the two sides say and draw alike is at the end.
+
+import { useCallback, useState } from 'react'
+
+import { infoProps } from '@kieranklaassen/live-mix/react'
+
+import { PLACE } from '@/lib/place'
+
+/** Where the Upload panel sends the piece: the person's SoundCloud account, or the site's public place. */
+export type Destination = 'soundcloud' | 'place'
+
+/** Where the side the person chose is remembered: in the browser, not in the piece. */
+export const DESTINATION_KEY = 'ambient-live.upload-to'
+
+const DESTINATIONS: readonly { destination: Destination; label: string; title: string; info: string }[] = [
+  {
+    destination: 'soundcloud',
+    label: 'SoundCloud',
+    title: 'SoundCloud',
+    info: 'Turns the panel to your SoundCloud account: the piece goes up there as a track, private unless you say otherwise. The cover and the text are the same on both sides.',
+  },
+  {
+    destination: 'place',
+    label: PLACE.label,
+    title: PLACE.title,
+    info: `Turns the panel to ${PLACE.name}, the public place on this site: the piece is published there for anyone to listen to. The cover and the text are the same on both sides.`,
+  },
+]
+
+function readDestination(storage: Pick<Storage, 'getItem'> | null): Destination | null {
+  try {
+    const stored = storage?.getItem(DESTINATION_KEY)
+    return stored === 'soundcloud' || stored === 'place' ? stored : null
+  } catch {
+    return null
+  }
+}
+
+function storeDestination(storage: Pick<Storage, 'setItem'> | null, destination: Destination): void {
+  try {
+    storage?.setItem(DESTINATION_KEY, destination)
+  } catch {
+    // Full or blocked storage: the choice holds for this visit.
+  }
+}
+
+/**
+ * Which side the Upload panel is on, and the way to choose one. Until the
+ * person has chosen, it is SoundCloud where an account is connected there
+ * and the site's public place otherwise; a choice is kept in the browser and
+ * holds from then on.
+ */
+export function useDestination(
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null,
+  connected: boolean,
+): [Destination, (destination: Destination) => void] {
+  const [chosen, setChosen] = useState(() => readDestination(storage))
+  const choose = useCallback(
+    (destination: Destination) => {
+      storeDestination(storage, destination)
+      setChosen(destination)
+    },
+    [storage],
+  )
+  return [chosen ?? (connected ? 'soundcloud' : 'place'), choose]
+}
+
+/** The switch at the top of the panel: which of its two destinations the piece goes to. */
+export function DestinationSwitch({
+  destination,
+  onDestination,
+}: {
+  destination: Destination
+  onDestination: (destination: Destination) => void
+}) {
+  return (
+    <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Where the piece goes">
+      {DESTINATIONS.map((entry) => (
+        <button
+          key={entry.destination}
+          type="button"
+          role="radio"
+          aria-checked={destination === entry.destination}
+          onClick={() => onDestination(entry.destination)}
+          className={`al-cell flex-1 last:border-r-0 ${destination === entry.destination ? 'al-cell--on' : ''}`}
+          data-testid={`destination-${entry.destination}`}
+          {...infoProps(entry.title, `${entry.info}${destination === entry.destination ? ' Chosen now.' : ''}`)}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+// What the two sides say and draw alike ----------------------------------------------
+
+/** How long Copy says Copied. */
+export const COPIED_MS = 1500
+
+/** How a link in the panel is drawn. */
+export const LINK = 'text-al-text underline decoration-al-hairline underline-offset-2 hover:text-al-accent'
+
+/** How far over full scale a file is, as Export says it. */
+export const clipsBy = (overDb: number): string => `${overDb.toFixed(1)} dB`

@@ -10,6 +10,7 @@
 // ends in the token that opens it, stays on the page. What get_state says of
 // sharing is here too, for `session.ts` to put into the state.
 
+import { PLACE } from '@/lib/place'
 import { ShareEnded, type PieceShare } from '@/pages/live/saved-sessions'
 import type { Invitation } from '@/pages/live/use-invitations'
 
@@ -197,8 +198,7 @@ export const sharingTools: AgentTool[] = [
   {
     name: 'set_account_name',
     title: 'Change your name, as others see it',
-    description:
-      'The name of the person\'s account: what other people are shown in place of its email address, on a session that is shared with them and where they read who saved one. With no argument it reads the name; null is an account that has none yet, and such an account cannot share a session. name gives it another, which everyone it shares with is shown from then on: one line of 1 to 40 characters with no @ in it, and where the server does not take it, what it said is passed on. Your name in Settings. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in.',
+    description: `The name of the person's account: what other people are shown in place of its email address, on a session that is shared with them and where they read who saved one. With no argument it reads the name; null is an account that has none yet, and such an account cannot share a session. name gives it another, which everyone it shares with is shown from then on: one line of 1 to 40 characters with no @ in it, and where the server does not take it, what it said is passed on. The name is public as well: anyone is shown it beside each piece the account has published on ${PLACE.name}, and a new name shows on all of them at once. Your name in Settings. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in.`,
     area: 'session',
     input: object({ name: string('The name other people are shown: one line, 1 to 40 characters, no @.') }),
     run: async (args: { name?: string }, host) => {

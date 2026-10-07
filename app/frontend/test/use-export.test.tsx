@@ -20,6 +20,9 @@ import { useExport } from '@/pages/live/use-export'
 
 afterEach(cleanup)
 
+/** The wave a render is measured to have: 120 heights. */
+const WAVE = Array.from({ length: 120 }, (_, point) => point % 101)
+
 /** What a render of twelve seconds leaves: one file per kind asked for. */
 function written(settings: ExportSettings): ExportResult {
   const kinds = settings.format === 'both' ? (['wav', 'mp3'] as const) : ([settings.format] as const)
@@ -31,6 +34,7 @@ function written(settings: ExportSettings): ExportResult {
     peak: 0.5,
     truePeak: 0.5,
     integratedLufs: -20,
+    wave: WAVE,
     tookMs: 100,
     at: new Date(2026, 9, 5, 7, 12),
     silentNote: null,
@@ -156,6 +160,34 @@ describe('the page’s export', () => {
     expect(save).not.toHaveBeenCalled()
     expect(page().result?.files.map((file) => file.name)).toEqual(['piece.wav'])
     expect(page().note).toBeNull()
+  })
+
+  it('renders for an upload in the format it is asked for, whatever the panel is set to', async () => {
+    const { asked, save, page } = mount()
+    // The panel is set to a WAV: what is published is an MP3 all the same.
+    let rendered: Promise<unknown> = Promise.resolve()
+    act(() => {
+      rendered = page().renderForUpload('mp3')
+    })
+    await act(async () => {
+      asked[0].done()
+      await rendered
+    })
+    expect(asked[0].settings).toEqual({ ...DEFAULT_EXPORT_SETTINGS, format: 'mp3' })
+    await expect(rendered).resolves.toMatchObject({ name: 'piece.mp3', durationSec: 12, peak: 0.5, wave: WAVE })
+    expect(save).not.toHaveBeenCalled()
+    expect(page().result?.files.map((file) => file.name)).toEqual(['piece.mp3'])
+
+    // Asked for nothing, it is the panel's own: the SoundCloud side's.
+    act(() => {
+      rendered = page().renderForUpload()
+    })
+    await act(async () => {
+      asked[1].done()
+      await rendered
+    })
+    expect(asked[1].settings).toEqual(DEFAULT_EXPORT_SETTINGS)
+    await expect(rendered).resolves.toMatchObject({ name: 'piece.wav', wave: WAVE })
   })
 
   it('tells an upload that an export is running, and keeps what an upload’s render that failed left alone', async () => {

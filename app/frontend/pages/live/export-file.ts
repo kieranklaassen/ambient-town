@@ -31,6 +31,8 @@ export interface ExportResult {
   truePeak: number
   /** Loudness of the whole file, LUFS; -Infinity when too quiet to measure. */
   integratedLufs: number
+  /** The sound as a drawn wave: 120 heights from 0 to 100, the loudest part at 100 (`audio/envelope.ts`). */
+  wave: number[]
   /**
    * How far the Master limiter's Auto gain turned the whole file up, in dB;
    * null when it is off (or the limiter is off, or not last on the master).
@@ -60,10 +62,15 @@ export interface RenderedFile {
   durationSec: number
   /** Highest sample of the render, linear; above 1 the file clips. */
   peak: number
+  /** The render as a drawn wave, as its export measured it: what a published piece is shown with. */
+  wave: number[]
 }
 
-export function renderedFile(result: Pick<ExportResult, 'durationSec' | 'peak'>, file: ExportFile): RenderedFile {
-  return { blob: file.blob, name: file.name, durationSec: result.durationSec, peak: result.peak }
+export function renderedFile(
+  result: Pick<ExportResult, 'durationSec' | 'peak' | 'wave'>,
+  file: ExportFile,
+): RenderedFile {
+  return { blob: file.blob, name: file.name, durationSec: result.durationSec, peak: result.peak, wave: result.wave }
 }
 
 const pad = (value: number): string => String(value).padStart(2, '0')

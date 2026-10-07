@@ -2500,8 +2500,16 @@ describe(
     })
 
     it('says where uploading is done, signed in as it is, and opens that site in the person’s browser', async () => {
-      // Signing in here reaches saved sessions and no more: the upload is the site's own.
+      // Signing in here reaches saved sessions and no more: the upload is the site's own, and so is
+      // publishing. With no SoundCloud account connected the panel opens turned to the site's public place.
       await page.getByTestId('soundcloud').click()
+      assert.equal(
+        await page.getByTestId('publish-unavailable').textContent(),
+        `Publishing is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there and press Publish.`,
+      )
+      assert.equal(await page.getByTestId('publish-site').getAttribute('href'), `${account.url}/square`)
+
+      await page.getByTestId('destination-soundcloud').click()
       assert.equal(
         await page.getByTestId('soundcloud-unavailable').textContent(),
         `Uploading is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there and press Upload. The cover and the text work here.`,

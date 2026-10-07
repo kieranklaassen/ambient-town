@@ -36,9 +36,11 @@ import {
   string,
   type AgentTool,
 } from '../tool'
+import { describePublishedBriefly, publishHint } from './publish'
 import {
   AUDIO_HELD,
   AUDIO_OFF,
+  absoluteUrl,
   describeDevice,
   describePieceStart,
   describeVibe,
@@ -268,15 +270,6 @@ function linkOffer(deviceId: string) {
   return { deviceId, name: channel ? linkSenderLabel(channel) : deviceId }
 }
 
-/** An address of the site in full, so it can be handed to the person as it is; as given where there is no page to read it against. */
-function absoluteUrl(url: string): string {
-  try {
-    return new URL(url, globalThis.location?.href).href
-  } catch {
-    return url
-  }
-}
-
 export function describeState(host: AgentHost) {
   const state = host.state()
   const engine = host.engine()
@@ -326,6 +319,8 @@ export function describeState(host: AgentHost) {
   }
   const uploading = soundcloudHint(host)
   if (uploading) hints.push(uploading)
+  const publishing = publishHint(host)
+  if (publishing) hints.push(publishing)
   // On a remote the session is put aside, and the state says nothing of it.
   const sharing = remote ? null : sharingHint(state.session)
   if (sharing) hints.push(sharing)
@@ -490,6 +485,8 @@ export function describeState(host: AgentHost) {
     perform: performed,
     // The Upload panel: the SoundCloud account, and where the upload is (get_soundcloud has the rest).
     soundcloud: describeSoundcloudBriefly(host),
+    // The panel's other side: where a publish to the site's public place is, and how many pieces the account has there once that was read (get_published has the rest).
+    published: describePublishedBriefly(host),
     view: {
       theme: state.scheme,
       browser: state.browser,

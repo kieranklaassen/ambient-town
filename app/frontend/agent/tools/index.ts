@@ -22,6 +22,7 @@ import { patchTools } from './patches'
 import { performTools } from './perform'
 import { playingTools } from './playing'
 import { proposalTools } from './proposals'
+import { publishTools } from './publish'
 import { pushTools } from './push'
 import { sessionTools } from './session'
 import { sharingTools } from './sharing'
@@ -57,6 +58,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...recordTools,
   ...recordMoreTools,
   ...soundcloudTools,
+  ...publishTools,
   ...mappingTools,
   ...pushTools,
 ]

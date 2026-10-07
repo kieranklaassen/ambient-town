@@ -36,6 +36,18 @@ import { mainStationNamed } from '../station-routes'
 import { boolean, choice, fail, integer, object, round, string } from '../tool'
 
 /**
+ * An address of the site in full, so it can be handed to the person as it
+ * is; as given where there is no page to read it against.
+ */
+export function absoluteUrl(url: string): string {
+  try {
+    return new URL(url, globalThis.location?.href).href
+  } catch {
+    return url
+  }
+}
+
+/**
  * Refuses a time past the end of the loop. A tool's schema can only hold the
  * longest the loop ever is (at the slowest tempo); how long it is now depends
  * on the tempo, so that is checked when the tool runs.
@@ -89,6 +101,21 @@ export const FOR_ANOTHER_STATION: readonly (readonly [string, string])[] = [
   [MOVES_UNHEARD, MOVES_UNHEARD_THERE],
   [CUE_WAITS_FOR_AUDIO, 'a cue needs the audio of the main station, which is not there yet. get_state says when it is live; then call this again.'],
 ]
+
+// Waiting -------------------------------------------------------------------------
+
+/** How often a wait looks at the page again. */
+const WAIT_POLL_MS = 100
+
+/** Looks at the page until `done` says so or the time is up; true when it was done. */
+export async function waitUntil(done: () => boolean, sec: number): Promise<boolean> {
+  const deadline = Date.now() + sec * 1000
+  while (!done()) {
+    if (Date.now() >= deadline) return false
+    await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS))
+  }
+  return true
+}
 
 // The account ---------------------------------------------------------------------
 

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<%# The layout of the public place for published pieces (PublicPiecesController). As on the
+    landing page, the head says everything a visitor, a link preview or a search engine needs
+    without the page's script, and without the process that renders the page on the server.
+    What it says is what the action set: the list's own words, or one piece's. %>
+<html lang="en" data-lm-theme="graphite">
+  <head>
+    <meta charset="utf-8">
+    <title><%= @title %></title>
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="description" content="<%= @description %>">
+    <meta name="theme-color" content="#232826">
+    <link rel="canonical" href="<%= @address %>">
+
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Ambient Town">
+    <meta property="og:title" content="<%= @title %>">
+    <meta property="og:description" content="<%= @description %>">
+    <meta property="og:url" content="<%= @address %>">
+    <%# A piece's preview shows its own cover, which the page drew and the server has not
+        measured. Anything else shows the landing page's picture, whose size is known. %>
+    <% if @cover %>
+      <meta property="og:image" content="<%= @cover %>">
+    <% else %>
+      <meta property="og:image" content="<%= request.base_url %>/welcome.jpg">
+      <meta property="og:image:width" content="1200">
+      <meta property="og:image:height" content="630">
+    <% end %>
+    <meta name="twitter:card" content="summary_large_image">
+
+    <link rel="icon" href="/icon.png" type="image/png">
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+
+    <%# The look is the landing page's, with what is new here after it. %>
+    <%= welcome_typeface_tag %>
+    <%= welcome_styles %>
+    <%= inline_stylesheet "public-pieces.css" %>
+    <%= vite_react_refresh_tag %>
+    <%= vite_client_tag %>
+    <%= vite_typescript_tag "public-pieces.tsx" %>
+    <%= inertia_ssr_head %>
+  </head>
+
+  <body>
+    <%= yield %>
+  </body>
+</html>
