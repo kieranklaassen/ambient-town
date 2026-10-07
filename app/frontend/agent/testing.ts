@@ -72,6 +72,8 @@ import {
   type SessionLink,
   type SessionServer,
 } from '@/pages/live/saved-sessions'
+import { MEGABYTE, MP3_BYTES_PER_SEC, type PublishLimits, type PublishedPiece } from '@/pages/live/publish/server'
+import { publishNote } from '@/pages/live/publish/use-publish'
 import { packSessionFile, readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
 import type { SoundcloudUpload } from '@/pages/live/soundcloud/server'
@@ -82,12 +84,14 @@ import type { Invitation, MadeInvitation } from '@/pages/live/use-invitations'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
+import { PLACE } from '@/lib/place'
 import { PushConnection } from '@/push/connection'
 
 import {
   ABSENT_LINK,
   type AgentHost,
   type AgentPageState,
+  type AgentPublish,
   type AgentSoundcloud,
   type AgentStation,
   type SoundEntry,
@@ -413,6 +417,8 @@ export interface TestHostOptions {
   files?: SessionFiles
   /** Signed in with this email: the host then has an account to save sessions to. */
   account?: string
+  /** The account has no name yet: other people are shown none, and nothing is published under it until it has one. */
+  nameless?: boolean
   /** Connected to SoundCloud as this username: a signed-in host then has an account to upload to. */
   soundcloud?: string
   engine?: LiveEngine | null
@@ -459,6 +465,23 @@ export interface TestHost extends AgentHost {
     /** What becomes of an upload Rails has: how it ends, as the fields of it that change. */
     answer: (upload: SoundcloudUpload) => Promise<Partial<SoundcloudUpload>>
   }
+  /**
+   * What stands behind the host's publishing, where the page has Rails. A
+   * test takes a piece out of `pieces` to have it gone behind the page's
+   * back, and replaces `send` to hold a publish where it is or to fail it.
+   */
+  publishRun: {
+    /** The account's published pieces as Rails has them, the newest first. The page has them once it has read the list. */
+    pieces: PublishedPiece[]
+    /** The audio of a publish on its way to Rails: resolves once Rails has all of it, and rejects with why it has not. */
+    send: () => Promise<void>
+  }
+  /**
+   * The person's press on Publish in the Upload panel, which no tool has: the
+   * piece is rendered, sent and published under the panel's title. Resolves
+   * when the publish has ended, as the page's does.
+   */
+  pressPublish(): Promise<void>
 }
 
 /** A prompt as the page reports it, in C major on the key's own chord at 120 beats a minute. */
@@ -516,6 +539,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   // Answer has run since the last Keep of it.
   let answered = false
   const accounts = createTestAccount(options.account ?? 'sam@example.com')
+  if (options.nameless) accounts.people.me.name = null
   // The account's name as the page knows it: the one it was signed in with, until the server keeps another.
   let named = accounts.people.me.name
 
@@ -1032,6 +1056,114 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
   }
 
+  // Publishing as the page's hook keeps it, with a list in the place of Rails: a press renders
+  // the piece, sends it as `publishRun` says, and the piece is then on the list with an address.
+  const publishLimits: PublishLimits = { pieces: 20, bytes: 250 * MEGABYTE, pieceBytes: 60 * MEGABYTE }
+  const placeAddress = `https://ambient.test${PLACE.path}`
+  const publishRun: TestHost['publishRun'] = { pieces: [], send: async () => {} }
+  let publishesMade = 0
+  /** The exported MP3 picked to go up, which a publish sends as it is; a WAV is not used. */
+  const pickedMp3 = () => (soundcloud.file?.blob.type === EXPORT_MIME.mp3 ? soundcloud.file : null)
+  /** The list as Rails answers it, which the page keeps until it reads it again. */
+  const readPublished = () => {
+    const pieces = [...publishRun.pieces]
+    publishing.pieces = pieces
+    publishing.limits = publishLimits
+    publishing.used = { pieces: pieces.length, bytes: pieces.reduce((sum, piece) => sum + piece.byteSize, 0) }
+    publishing.place = placeAddress
+    publishing.name = named
+    // The address of a piece that is gone is not shown as where it is.
+    const { stage } = publishing
+    if (stage.kind === 'done' && !pieces.some((piece) => piece.uid === stage.piece.uid)) publishing.stage = { kind: 'idle' }
+  }
+  const publishing: AgentPublish = {
+    available: server,
+    unavailable: server ? null : publishNote(),
+    site: server ? null : HOSTED_SITE,
+    signedIn: options.account !== undefined,
+    // Nothing of the account is known until the list is read, as on a page that never showed this side.
+    name: null,
+    limits: null,
+    used: null,
+    pieces: [],
+    place: server ? PLACE.path : `${HOSTED_SITE.url}${PLACE.path}`,
+    listError: null,
+    refresh: async () => {
+      if (server && publishing.signedIn) readPublished()
+    },
+    stage: { kind: 'idle' },
+    get running() {
+      return publishing.stage.kind === 'rendering' || publishing.stage.kind === 'sending'
+    },
+    get willRender() {
+      return pickedMp3() === null
+    },
+    // What the hook says where Publish would be pressed, as far as a test host has it: no limit is ever reached here.
+    get needs() {
+      if (publishing.unavailable !== null) return publishing.unavailable
+      if (!publishing.signedIn) return `Sign in to your account to publish on ${PLACE.name}.`
+      if (publishing.limits !== null && publishing.name === null) {
+        return 'Listeners see your name beside a published piece, and your account has none yet. Give it one under Your name in Settings, then press Publish.'
+      }
+      if (pickedMp3() === null && !soundcloud.canRender) {
+        return 'There is nothing to publish yet: start the sound, then paint a stroke, hold a note or play the chords.'
+      }
+      return null
+    },
+    // As the hook does: a piece Rails no longer has was gone already, which is what was asked for.
+    unpublish: async (uid) => {
+      if (!server) throw new Error(publishNote())
+      log.push(`take down ${uid}`)
+      publishRun.pieces = publishRun.pieces.filter((piece) => piece.uid !== uid)
+      readPublished()
+    },
+  }
+  const pressPublish = async () => {
+    if (!server || publishing.running) return
+    log.push('publish')
+    // A press that comes before the list was read reads it first.
+    if (publishing.signedIn && publishing.limits === null) readPublished()
+    const refused = publishing.needs
+    if (refused !== null) {
+      publishing.stage = { kind: 'failed', error: refused }
+      return
+    }
+    // The title is the panel's at the press, whatever it is by the time the piece is there.
+    const { title } = soundcloud.text
+    const file = pickedMp3()
+    let durationSec = file?.durationSec ?? 0
+    if (!file) {
+      publishing.stage = { kind: 'rendering' }
+      log.push('render')
+      durationSec = (await soundcloudRun.render()).durationSec
+    }
+    const byteSize = file?.blob.size ?? Math.round(durationSec * MP3_BYTES_PER_SEC)
+    publishing.stage = { kind: 'sending', sentBytes: 0, totalBytes: byteSize }
+    try {
+      await publishRun.send()
+    } catch (error) {
+      publishing.stage = { kind: 'failed', error: whyNot(error) }
+      return
+    }
+    const count = ++publishesMade
+    const piece: PublishedPiece = {
+      uid: `made-up-uid-${count}`,
+      status: 'published',
+      title,
+      durationSec,
+      byteSize,
+      bytesReceived: byteSize,
+      publishedAt: new Date(Date.UTC(2026, 9, 7, 12, 0, count)).toISOString(),
+      publishedOn: '7 October 2026',
+      address: `${placeAddress}/piece-${count}`,
+    }
+    publishRun.pieces = [piece, ...publishRun.pieces]
+    // A pick was for this one publishing.
+    if (file) soundcloud.file = null
+    publishing.stage = { kind: 'done', piece }
+    readPublished()
+  }
+
   const surface = createLiveControlSurface(() => engine, { storage, action })
   const keySurface = createLiveControlSurface(() => engine, { storage, key: KEY_MAP_STORAGE_KEY, action })
   // A controller's knob given to a dial turns it, as on the page.
@@ -1062,6 +1194,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     push: new PushConnection({ host: { page: () => host, chords: () => null }, storage: null, usb: null }),
     soundcloud,
     soundcloudRun,
+    publish: publishing,
+    publishRun,
+    pressPublish,
     station: null,
     // As the page has it: there to be asked where there is a server and somebody is signed in.
     get accountName() {

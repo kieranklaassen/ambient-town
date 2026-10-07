@@ -36,6 +36,18 @@ import { mainStationNamed } from '../station-routes'
 import { boolean, choice, fail, integer, object, round, string } from '../tool'
 
 /**
+ * An address of the site in full, so it can be handed to the person as it
+ * is; as given where there is no page to read it against.
+ */
+export function absoluteUrl(url: string): string {
+  try {
+    return new URL(url, globalThis.location?.href).href
+  } catch {
+    return url
+  }
+}
+
+/**
  * Refuses a time past the end of the loop. A tool's schema can only hold the
  * longest the loop ever is (at the slowest tempo); how long it is now depends
  * on the tempo, so that is checked when the tool runs.

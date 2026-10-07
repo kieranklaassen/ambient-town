@@ -7,9 +7,16 @@
 // agent finds a tool it was not handed: `find_tools` searches them, so a row
 // says what the person does in the words the person would use.
 //
-// Nothing is imported here: the tools read this file, not the other way round.
+// Nothing of the agent's is imported here: the tools read this file, not the
+// other way round. The one name it takes is the public place's, which is
+// written in one module for the whole page.
+
+import { PLACE } from '@/lib/place'
 
 import type { AgentTool, ToolArea } from './tool'
+
+/** The Upload panel turned to the public place: where its side's controls are. */
+const PLACE_SIDE = `Upload panel turned to ${PLACE.label}`
 
 export interface CoverageRow {
   /** What the person does, in the app's words. */
@@ -440,6 +447,14 @@ export const COVERAGE: readonly CoverageGroup[] = [
       person('Upload the piece to SoundCloud for anyone to hear', 'Upload panel, Upload publicly while Public is chosen', 'A public track cannot be made private again from here, so publishing is the person\'s own press. The agent\'s upload is always private: upload_to_soundcloud refuses while the panel is set to Public.'),
       { action: 'Send a file that clips to SoundCloud as it is', where: 'Upload panel, Upload anyway', tools: ['upload_to_soundcloud'], note: 'With allowClipping, after a call that stopped on the clip: the same file goes up, without rendering again.' },
       { action: 'Send a failed or cut-off upload again, from the file the server kept', where: 'Upload panel, Send again', tools: ['upload_to_soundcloud'], note: 'With retry, and never by itself. After a cut-off the track may already be on SoundCloud: the tool sends nothing more until the person has looked there, and is then told so with notOnSoundcloud.' },
+      { action: `See what your account has on ${PLACE.name}, how much it may hold there, and where a publish is`, where: `${PLACE_SIDE}: the counts under the text, the lines above and under Publish, and the stage under it; the note in the top bar while a publish runs`, tools: ['get_published'], note: 'The tool reads the list from the server and returns what that side of the panel shows; get_state has it in brief under published. Opening the panel is the person\'s view.' },
+      { action: 'Turn the Upload panel to one of its two destinations', where: `Upload panel, the two cells at its top; Find, Show the upload panel for ${PLACE.name}`, tools: ['get_soundcloud', 'get_published'], note: 'Which side is on screen is the person\'s view, kept in the browser. Each side is read by its own tool, whichever is shown, and the cover and the text are the same for both.' },
+      { action: `Open ${PLACE.name}, the public place where published pieces are listed for anyone to hear`, where: `${PLACE_SIDE}, Open ${PLACE.name} (in the desktop app or a copy with no server, Open ${PLACE.name} on the site that publishes)`, tools: ['get_published'], note: 'The tool\'s answer has its address as place. Opening it in a browser and listening there are the person\'s.' },
+      { action: 'Open the page of a piece you published, or copy its address', where: `${PLACE_SIDE}: Open and Copy under the address once a piece is published; Open on a row of Your published pieces`, tools: ['get_published'], note: 'The agent reads the address in the tool\'s answer where the person opens or copies it: each piece of the list has one, and so has a publish that is done.' },
+      person(`Publish the piece on ${PLACE.name} for anyone to hear`, `${PLACE_SIDE}, Publish`, 'A published piece is public under the account\'s name and takes room under its limits, so publishing is the person\'s own press: no tool publishes. get_published says what stands in the way of the press, and with waitSec waits for a publish that runs and answers with the address.'),
+      person('Publish a file that clips as it is', `${PLACE_SIDE}, Publish anyway`, 'A publish, so the person\'s own press as well. get_published says by how many dB the file clips, as clipsByDb: the agent lowers the master (set_control master.gain) for their next press of Publish, or leaves this one to them.', ['get_published']),
+      { action: 'See the pieces you have published, each with its length and the day it was published', where: `${PLACE_SIDE}, Your published pieces`, tools: ['get_published'], note: 'Each with its pieceId, title, address, length, size and date, the newest first.' },
+      { action: `Take a published piece down from ${PLACE.name}`, where: `${PLACE_SIDE}, Take down on a row of Your published pieces, which asks first; Cancel leaves it`, tools: ['unpublish_piece'], note: 'Cannot be undone; the agent is told to ask first. The piece\'s page, audio and covers are gone and its address stops working. It makes room under the limits.' },
     ],
   },
 ]

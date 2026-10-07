@@ -11,6 +11,7 @@ import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { PLACE } from '@/lib/place'
 import CommandPalette from '@/pages/live/command-palette'
 import { shortcutLabel, type ShortcutAction } from '@/pages/live/keymap'
 import {
@@ -601,6 +602,7 @@ describe('usePaletteCommands', () => {
       onReseed: vi.fn(),
       onExportPanel: vi.fn(),
       onUploadPanel: vi.fn(),
+      onPublishPanel: vi.fn(),
       onAgent: vi.fn(),
       onStopAgent: vi.fn(),
       onFocus: vi.fn(),
@@ -660,6 +662,7 @@ describe('usePaletteCommands', () => {
       'Brush size 4',
       'Show or hide the export panel',
       'Show or hide the upload panel',
+      `Show the upload panel for ${PLACE.name}`,
       'Show or hide the agent',
       'Stop the agent',
       'Focus mode on or off',
@@ -761,6 +764,7 @@ describe('the tempo, set in Find', () => {
       onReseed: nothing,
       onExportPanel: nothing,
       onUploadPanel: nothing,
+      onPublishPanel: nothing,
       onAgent: nothing,
       onFocus: nothing,
       onDeal: nothing,

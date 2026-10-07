@@ -4690,6 +4690,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     picks: pickPrefs(),
     push: push.connection,
     soundcloud,
+    // The whole hook is handed over, and the host's type leaves its press out: publishing is the person's.
+    publish,
     station: stationAgent.station,
     accountName,
     // Not the invitation that was made: its address ends in the token that opens it, and is the note's alone to show.

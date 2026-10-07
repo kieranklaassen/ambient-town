@@ -4,6 +4,7 @@
 // uploads privately. Connecting and disconnecting the account, and
 // publishing a track publicly, are the person's: no tool here does either.
 
+import { PLACE } from '@/lib/place'
 import {
   DESCRIPTION_LIMIT,
   TAG_COUNT_LIMIT,
@@ -299,6 +300,10 @@ export const soundcloudTools: AgentTool[] = [
       const missing = standsInTheWay(soundcloud)
       if (missing !== null) fail(missing)
       if (isRunning(soundcloud.stage)) fail(`An upload is running, and one runs at a time. ${WAIT_FOR_IT}`)
+      // The panel holds its two buttons to one transfer from a page at a time, and so does this.
+      if (host.publish.running) {
+        fail(`A piece is being published on ${PLACE.name}, and one transfer runs at a time. get_published with waitSec waits for it.`)
+      }
       if (soundcloud.sharing === 'public') fail(NOT_PUBLICLY)
       // After a cut-off nothing goes up again, by any path, until the person has looked for the track.
       if (soundcloud.stage.kind === 'interrupted' && !args.notOnSoundcloud) fail(LOOK_FIRST)

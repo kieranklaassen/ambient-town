@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-354 things a person can do: 342 an agent can do too, through 193 tools, and 12 only a person can.
+362 things a person can do: 349 an agent can do too, through 195 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -268,6 +268,55 @@ says nothing was lost, and with `copy` and a name it keeps the piece as a
 session of the person's own. On a station in control mode `share_session` and
 `copy_shared_session` are refused with the other session tools, and the two
 tools of the account run on that station.
+
+## The Square: what an agent may do
+
+A piece is published on the Square, the public place on the site, from the
+other side of the Upload panel ([publishing.md](publishing.md)). An agent
+reads that side and takes a piece down. It does not publish.
+
+- `get_published` reads the list from the server at each call and answers
+  with what the side shows: the Square's address (`place`), the account's
+  name as listeners see it, the limits and what is used, each published piece
+  with its `pieceId` and its address, where a publish stands (`publish`), and
+  under `needs` what stands between the page and a publish, with whose step
+  it is. With `waitSec` it waits for a publish that is running to end, and
+  then has the piece's address; with none running it answers at once.
+- `unpublish_piece` takes a piece down by the `pieceId` that `get_published`
+  gives, never by a title. It cannot be undone, and its description says to
+  ask the person first, in the words the panel asks with. A piece that was
+  already gone is answered as taken down, and the answer has the list as it
+  then stands.
+- `get_state` has `published`: the stage of a publish (`publish`), the
+  address once it is done, and how many pieces the account has of how many it
+  may (`pieces`, `limit`) once the list has been read. A hint is there only
+  while a publish runs or has failed. It points at the key and at
+  `get_published`, and never repeats a title.
+
+Four things hold whatever is asked:
+
+- No tool publishes. A published piece is public under the account's name
+  and takes room under its limits, so Publish and Publish anyway are the
+  person's own press. The host hands the tools the publish state without the
+  function that publishes (`AgentPublish` in `agent/host.ts`), so a tool that
+  reached for it would not compile. The matrix has the press as a row only a
+  person can do.
+- The title, the description, the tags, the cover and the picked file are
+  one set for both of the panel's destinations: `set_soundcloud` sets them
+  and `get_soundcloud` reads them, whichever side is shown.
+- One transfer runs from a page at a time. While a publish runs,
+  `upload_to_soundcloud` refuses and names `get_published` with `waitSec`.
+- No answer, state or hint holds an email address or picture data. A
+  `pieceId` is the id the account knows its piece by, and is not part of the
+  piece's public address.
+
+In the desktop app and in a copy with no server nothing is published:
+`get_published` answers with the site where it is done (`publishesAt`), the
+Square's address there, and `needs`. Signed out, `needs` says that signing in
+is the person's. On a station in control mode both tools run on that station,
+since what an account has published is the account's; `needs` then names the
+main station, where the piece is published from. Other people's pieces are
+not read by any tool: they are on the Square's own pages, outside the app.
 
 ## Setting up the model
 
@@ -866,6 +915,14 @@ message.
 | Upload the piece to SoundCloud for anyone to hear | Upload panel, Upload publicly while Public is chosen | Person only | A public track cannot be made private again from here, so publishing is the person's own press. The agent's upload is always private: upload_to_soundcloud refuses while the panel is set to Public. |
 | Send a file that clips to SoundCloud as it is | Upload panel, Upload anyway | `upload_to_soundcloud` | With allowClipping, after a call that stopped on the clip: the same file goes up, without rendering again. |
 | Send a failed or cut-off upload again, from the file the server kept | Upload panel, Send again | `upload_to_soundcloud` | With retry, and never by itself. After a cut-off the track may already be on SoundCloud: the tool sends nothing more until the person has looked there, and is then told so with notOnSoundcloud. |
+| See what your account has on the Square, how much it may hold there, and where a publish is | Upload panel turned to Square: the counts under the text, the lines above and under Publish, and the stage under it; the note in the top bar while a publish runs | `get_published` | The tool reads the list from the server and returns what that side of the panel shows; get_state has it in brief under published. Opening the panel is the person's view. |
+| Turn the Upload panel to one of its two destinations | Upload panel, the two cells at its top; Find, Show the upload panel for the Square | `get_soundcloud`, `get_published` | Which side is on screen is the person's view, kept in the browser. Each side is read by its own tool, whichever is shown, and the cover and the text are the same for both. |
+| Open the Square, the public place where published pieces are listed for anyone to hear | Upload panel turned to Square, Open the Square (in the desktop app or a copy with no server, Open the Square on the site that publishes) | `get_published` | The tool's answer has its address as place. Opening it in a browser and listening there are the person's. |
+| Open the page of a piece you published, or copy its address | Upload panel turned to Square: Open and Copy under the address once a piece is published; Open on a row of Your published pieces | `get_published` | The agent reads the address in the tool's answer where the person opens or copies it: each piece of the list has one, and so has a publish that is done. |
+| Publish the piece on the Square for anyone to hear | Upload panel turned to Square, Publish | Person only | A published piece is public under the account's name and takes room under its limits, so publishing is the person's own press: no tool publishes. get_published says what stands in the way of the press, and with waitSec waits for a publish that runs and answers with the address. |
+| Publish a file that clips as it is | Upload panel turned to Square, Publish anyway | `get_published` | A publish, so the person's own press as well. get_published says by how many dB the file clips, as clipsByDb: the agent lowers the master (set_control master.gain) for their next press of Publish, or leaves this one to them. |
+| See the pieces you have published, each with its length and the day it was published | Upload panel turned to Square, Your published pieces | `get_published` | Each with its pieceId, title, address, length, size and date, the newest first. |
+| Take a published piece down from the Square | Upload panel turned to Square, Take down on a row of Your published pieces, which asks first; Cancel leaves it | `unpublish_piece` | Cannot be undone; the agent is told to ask first. The piece's page, audio and covers are gone and its address stops working. It makes room under the limits. |
 
 <!-- matrix:end -->
 
@@ -1114,6 +1171,8 @@ message.
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |
+| `get_published` | Read what is published on the Square | reads only |
+| `unpublish_piece` | Take a piece down from the Square | cannot be undone |
 | `get_map` | Read the key and MIDI maps | reads only |
 | `set_map_mode` | Key or MIDI Map mode |  |
 | `map_control` | Map a key or controller |  |
