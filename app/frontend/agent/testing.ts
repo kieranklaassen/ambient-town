@@ -2393,6 +2393,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         name: file.name,
         durationSec: last.lengthSec,
         peak: last.truePeakDb !== null && last.truePeakDb > 0 ? 10 ** (last.truePeakDb / 20) : 0.5,
+        wave: [],
       }
       return true
     },

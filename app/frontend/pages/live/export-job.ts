@@ -3,6 +3,10 @@
 // of one export come from the same render, so they are the same sound. Each
 // step says how far it is, so the page can show a bar that moves the whole
 // way and not only while the render runs.
+//
+// The wave a published piece is drawn with is measured here too, once, from
+// the samples the files are written from: a file that is published later
+// has it without anything decoding the file again.
 
 import { encodeWav, type PlanarAudio } from '@kieranklaassen/live-mix'
 
@@ -13,6 +17,7 @@ import {
   type Rendered,
 } from '@/audio/bounce'
 import { hasNotes, type BounceNotes } from '@/audio/bounce-notes'
+import { envelope } from '@/audio/envelope'
 import type { LiveEngine } from '@/audio/live-engine'
 import { LOSSY_PEAK_CEILING_DB, measureLoudness, type Loudness } from '@/audio/loudness'
 import { encodeMp3 } from '@/audio/mp3'
@@ -121,6 +126,8 @@ export async function runExport(
   const loudness = await (deps.measure ?? measureLoudness)(rendered.audio, {
     onProgress: (fraction) => tell('measuring', fraction),
   })
+  // The wave of the sound every file of this export is written from.
+  const wave = envelope(rendered.audio.channels)
 
   // The sounds left silent, each under the name the piece has it by, with the reason its row in the browser gives.
   const named = rendered.silent.length > 0 ? soundsOf(score) : []
@@ -165,6 +172,7 @@ export async function runExport(
     peak: rendered.peak,
     truePeak: loudness.truePeak,
     integratedLufs: loudness.integratedLufs,
+    wave,
     autoGainDb: rendered.autoGainDb ?? null,
     tookMs: now() - started,
     at,

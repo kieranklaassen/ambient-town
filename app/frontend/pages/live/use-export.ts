@@ -52,9 +52,11 @@ export interface PageExport {
   /**
    * What Upload sends when no exported file was picked for it: an export as
    * the panel is set, kept in the panel and not saved. Where the panel says
-   * both, the WAV goes up: SoundCloud makes its own smaller copies.
+   * both, the WAV goes up: SoundCloud makes its own smaller copies. Asked
+   * for a `format`, the one file is that kind whatever the panel says: a
+   * piece is published as an MP3.
    */
-  renderForUpload: () => Promise<RenderedFile>
+  renderForUpload: (format?: 'wav' | 'mp3') => Promise<RenderedFile>
   /**
    * Another piece takes the field: what was exported, and the line about it,
    * were the one's that leaves. So is an export still rendering: its files
@@ -129,9 +131,9 @@ export function useExport({
     }
   }
 
-  async function renderForUpload(): Promise<RenderedFile> {
+  async function renderForUpload(format: 'wav' | 'mp3' = uploadFormat(panel.format)): Promise<RenderedFile> {
     if (!engineRef.current) throw new Error('The sound is off: start it to render the piece.')
-    const rendered = await produce({ ...panel, format: uploadFormat(panel.format) })
+    const rendered = await produce({ ...panel, format })
     if (!rendered) throw new Error('An export is running. Upload when it is done.')
     return renderedFile(rendered, rendered.files[0])
   }

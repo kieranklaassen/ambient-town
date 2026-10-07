@@ -319,14 +319,18 @@ function fieldsOf(text: Partial<TrackText>, wanted: (field: TextField) => boolea
   }
 }
 
-/** The scene as the file that goes up and is saved: painted off screen at full size. */
-async function coverFile(scene: CoverScene): Promise<Blob> {
+/**
+ * The scene as the file that goes up and is saved: painted off screen at
+ * full size. A published piece has the same scene a second time, `size`
+ * pixels a side, for the list it is shown in.
+ */
+export async function coverFile(scene: CoverScene, size: number = COVER_SIZE): Promise<Blob> {
   const canvas = document.createElement('canvas')
-  canvas.width = COVER_SIZE
-  canvas.height = COVER_SIZE
+  canvas.width = size
+  canvas.height = size
   const context = canvas.getContext('2d')
   if (!context) throw new Error('This browser could not draw the cover.')
-  paintCover(context, scene, COVER_SIZE)
+  paintCover(context, scene, size)
   return coverJpeg(canvas)
 }
 
