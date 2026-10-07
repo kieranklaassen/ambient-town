@@ -60,7 +60,7 @@ Three things do not exist yet. The server has no audio a stranger may fetch: eve
 
 **Limits**
 
-- R10. An account holds at most 20 published pieces and 250 MB of published audio, and one piece is at most 60 MB, which is about 26 minutes. The panel shows both counts, used and allowed, before anything is rendered.
+- R10. An account holds at most 20 published pieces and 250 MB of published audio, and one piece is at most 60 MB, which is about 26 minutes. A megabyte here is 1,048,576 bytes, as the server's other limits count it, in every size the feature checks or shows. The panel shows both counts, used and allowed, before anything is rendered.
 - R11. A publish that would pass a limit is refused with a sentence that names the numbers and says what frees room. The page refuses before rendering when the count is full or when the export's length says the piece will not fit; the server refuses whatever the page did.
 - R12. The server refuses a publish that would leave the disk it stores on with less than 500 MB free.
 - R13. The limits count published pieces, and the one being sent takes its room when it starts. An account has one unfinished publish at most: a new one takes its place. An unfinished publish that nobody has sent to for an hour is removed.
@@ -115,7 +115,7 @@ Three things do not exist yet. The server has no audio a stranger may fetch: eve
 ### Acceptance Examples
 
 - AE1. **Covers R1, R4, R10.** Given an account named Ada with 3 published pieces, when Ada publishes a 6 minute piece, then the panel ends on its address, the list shows 4 of 20, and `/square` opened in a browser with no cookie shows the piece first with "Ada" beside it.
-- AE2. **Covers R11.** Given an account with 20 published pieces, when it presses Publish, then nothing is rendered and the panel says the account holds 20 pieces and that taking one down frees room. Given an export set to 41 minutes, when it presses Publish, then nothing is rendered and the panel says the piece is about 98 MB, that a piece is 60 MB at most, and where the length is set.
+- AE2. **Covers R11.** Given an account with 20 published pieces, when it presses Publish, then nothing is rendered and the panel says the account holds 20 pieces and that taking one down frees room. Given an export set to 41 minutes, when it presses Publish, then nothing is rendered and the panel says the piece is about 94 MB, that a piece is 60 MB at most, and where the length is set.
 - AE3. **Covers R13.** Given an account with one published piece and a publish that stopped halfway, when it publishes another piece, then the halfway one's bytes are gone from the server, the published piece's audio still plays, and the account's count went up by one.
 - AE4. **Covers R19.** Given a published piece, when its audio is asked for with `Range: bytes=100-199`, then the answer is 206 with 100 bytes of `audio/mpeg`; and when the piece is taken down, the same request answers 404.
 - AE5. **Covers R21, R22.** Given early access is on, when a browser with no cookie asks for `/square?x=1`, then it is redirected to `/square`, which answers 200 with no `Set-Cookie`; and with `AMBIENT_OWNER_ONLY` set it is sent to the early access page instead.
@@ -128,7 +128,7 @@ Three things do not exist yet. The server has no audio a stranger may fetch: eve
 
 - A person who has never used the site can open the Square from the landing page and have a piece playing in two presses.
 - A person with an account gets from a piece on the field to a public address without leaving the Upload panel.
-- The landing page's own script and stylesheet are no larger than before, apart from the new link.
+- The landing page's own script and stylesheet are no larger than before, apart from the new link and its feature line.
 
 ### Scope Boundaries
 
@@ -152,18 +152,19 @@ Not built, and not planned here:
 
 - Publishing from the Mac app. Its shell cannot send a slice of raw bytes for the account yet; the same gap holds the SoundCloud upload there.
 - Folding the three sliced-upload models (`SoundcloudUpload`, `DesktopBuild`, the new one) into one shared piece of code. Left out because the other two are in use on the live site and this pull request is held.
-- A range request and a seek on the real host, through the shared proxy, in Safari on a phone and in Chrome. No session reaches the live site; the deploy rehearsal and the owner do this once it is live.
+- A seek on the real host in Safari on a phone and in Chrome. No session reaches the live site; the owner does this once it is live. The range request through the shared proxy is the deploy rehearsal's, before the merge.
 
 ### Assumptions
 
 Picks the owner has not confirmed. Each is in one place and cheap to change.
 
-- The name, the Square, and its address `/square` (KTD9). The town game's first scene has the same name.
+- The name, the Square, and its address `/square` (KTD9). The town game's first scene has the same name. The address is free to change until a first piece is published; after that, a change keeps the old path segment redirecting to the new one, so R16 holds.
 - The limits: 20 pieces, 250 MB, 60 MB a piece (constants on the model, R10).
 - Listening is open to anyone while early access is on (R14).
 - Publishing is never an agent's (R28).
 - Which side the Upload panel opens on before the person has chosen (R3).
 - A piece is published under the account's current name: a changed name changes it on every piece (R15).
+- Accounts stay by invitation, itself a pick the owner has not confirmed (the sharing plan names sign-up open to anyone with the site's code as the other way). The calls not to build an owner's take-down control, reporting, a deeper check of the audio and a cap on the whole Square rest on it.
 
 ---
 
@@ -171,21 +172,21 @@ Picks the owner has not confirmed. Each is in one place and cheap to change.
 
 ### Key Technical Decisions
 
-- KTD1. **Audio arrives in slices at byte offsets and is kept as a plain file per piece.** The model follows `DesktopBuild`: a file named by the server alone under `storage/published/`, a slice taken only where the server's count stands, the count moved with one compare-and-set update. A slice is 8 MB at most, because the proxy writes every request body over 1 MB to the shared disk and one request has thirty seconds behind Thruster. Each row removes its own files, after the delete has committed. Nothing is ever removed by folder: `SoundcloudUpload` clears an account's whole folder before each upload, and the same line here would delete every published piece of the account.
+- KTD1. **Audio arrives in slices at byte offsets and is kept as a plain file per piece.** The model follows `DesktopBuild`: a file named by the server alone under `storage/published/`, a slice taken only where the server's count stands, the count moved with one compare-and-set update. Takes and sound files go up whole in one request, which the proxy's buffering allows. Slices are chosen here because the server can refuse before any audio is sent (R11, R12), a cut-off publish carries on from the bytes held (R9), the panel has a byte count to show (R4), and the proxy that every site on the server shares holds 8 MB of a publish at a time and not 60. Each row removes its own files, after the delete has committed. Nothing is ever removed by folder: `SoundcloudUpload` clears an account's whole folder before each upload, and the same line here would delete every published piece of the account.
 - KTD2. **One table, `published_pieces`, and a row is public only once `published_at` is set.** Every public query goes through one `published` scope. The last slice's count and `published_at` are written in the same update, so no row is ever whole and unpublished.
-- KTD3. **The server checks what it can, early, and takes the page's word for the rest.** It checks on the first slice that the file begins as an MP3 does, an ID3 tag or a frame sync, and removes the row if not. The byte count is its own. The length and the wave are the page's word, held to sane bounds: the server has no audio tools, both are only shown, and the player goes by the audio element's own length once it has it.
+- KTD3. **The server checks what it can, early, and takes the page's word for the rest.** It checks on the first slice that the file begins as an MP3 does, an ID3 tag or a frame sync (a byte `FF`, then a byte whose top three bits are set), and removes the row if not. The byte count is its own. The length and the wave are the page's word, held to sane bounds: the server has no audio tools, both are only shown, and the player goes by the audio element's own length once it has it.
 - KTD4. **Public files leave through the one public controller, under the same guards as its pages.** It uses `hand_to_the_server_in_front` so Thruster sends the file with its length and ranges. Where no Thruster stands in front, the controller answers ranges itself through `Rack::Files`, so seeking works in development and in the headless check. The type is the server's own, never the upload's. Audio and covers go out inline with `X-Content-Type-Options: nosniff` and without a public cache header, so no shared cache keeps a piece past its take-down.
 - KTD5. **The Square is Inertia pages rendered on the server, with an entry, a stylesheet and a layout of their own.** The landing page's entry and stylesheet are not touched, so its weight stays. The server-side renderer in `app/frontend/ssr/ssr.tsx` resolves both lists of pages. The layout inlines the landing page's stylesheet for the shared look and adds the Square's own. Links between the landing page and the Square are plain links; links inside the Square are Inertia visits.
 - KTD6. **The player is one audio element in a persistent layout.** The layout outlives a visit between the Square's pages, which is what keeps the sound going (R18). The playhead and the elapsed time are written to the page from the element's own clock by animation frame, outside React state.
 - KTD7. **The wave is 120 whole numbers from 0 to 100, measured in the page from the rendered audio.** `runExport` measures it once from the audio it encodes and carries it on the export's result, so a picked file and a new render both have it without decoding anything again.
 - KTD8. **The limits are constants on the model, the page reads them from the server, and announcing is one transaction.** The transaction removes the account's unfinished rows, counts the published ones with the new one, and inserts. With one unfinished row an account at most, nothing needs checking again at the end.
-- KTD9. **The place's name and address are written once on each side.** Ruby: the route's path segment and a title constant on the public controller. TypeScript: one module that both the instrument and the Square's pages read. Everything else is named for what it is: `PublishedPiece`, `published_pieces`, `PublicPiecesController`, `publish/`, `public-pieces/`, `get_published`, `unpublish_piece`.
+- KTD9. **The place's name and address are written once on each side.** Ruby: the route's path segment and a title constant on the public controller. TypeScript: one module that both the instrument and the Square's pages read. Once a piece is published, a change of the path segment keeps the old one redirecting (R16). Everything else is named for what it is: `PublishedPiece`, `published_pieces`, `PublicPiecesController`, `publish/`, `public-pieces/`, `get_published`, `unpublish_piece`.
 - KTD10. **A piece's address is a slug made once: the title in plain letters, then six random characters.** It is checked free before the insert, never changes, and matches `[a-z0-9-]` only, so no suffix or stray character reaches the controller (R21).
 - KTD11. **Older pieces are found by page number.** A removed piece shifts the pages by one and breaks nothing, where a cursor on a removed piece would.
 - KTD12. **Publishing has its own hook beside `useSoundcloud`.** It reads the text, the cover's scene and the picked file from that hook and owns only what is the Square's: the limits, the list, the stage of a publish, the held render. Tools read it through the agent's host, as they read the SoundCloud hook.
 - KTD13. **The agent's side is two tools and one person-only row.** `get_published` reads, `unpublish_piece` takes down, and publish is left off the host's type so no tool can reach it. The person-only cap in the matrix test goes from 12 to 13. The switch between destinations is a view: its row names the two reading tools. Text and cover rows keep naming `set_soundcloud`, and no new tool or row uses the words SoundCloud or share, which other tests pin to other tools.
 - KTD14. **The Square's kept renderings last a day, and only real pages are rendered.** A rendering is keyed by the page's props, so a new piece or a take-down is a new key at once, and the day bounds what piles up in the cache that also holds the rate limits. An unknown slug or a page past the end answers the site's plain 404, never a rendered page, so made-up addresses keep nothing. Dates are formatted on the server, so the server's markup and the browser's agree whatever the visitor's time zone.
-- KTD15. **A piece has two covers: the one the panel draws, and a small one for the list.** The page paints the same scene a second time at 320 pixels and sends both with the announcement. A list of 24 full covers would be tens of megabytes on a phone, and the server has no image tools.
+- KTD15. **A piece has two covers: the one the panel draws, and a small one for the list.** The page paints the same scene a second time at 320 pixels and sends both with the announcement. A list of 24 full covers would be tens of megabytes on a phone. The server could make the small one (libvips is in the image), but nothing on the server decodes an uploaded picture today, and the page already draws the scene at any size.
 
 ### High-Level Technical Design
 
@@ -282,9 +283,9 @@ docs/publishing.md
 |---|---|
 | A public address serves a file it should not | One scope, a path made from ids, slug pattern in the route, tests for unfinished, taken-down and unknown pieces and for a missing file |
 | Published audio is deleted by the code that clears an unfinished upload | KTD1: by row, never by folder, with AE3 as a test |
-| Seeking fails in production because a layer strips ranges | The X-Sendfile path is the one the Mac app's download already uses; the headless check asks for a range through a real Thruster in front of the production build; the real proxy is checked after it is live (Deferred) |
+| Seeking fails in production because a layer strips ranges | The X-Sendfile path is the one the Mac app's download already uses; the headless check asks for a range through a real Thruster in front of the production build; the deploy rehearsal asks for a range through the real proxy before the merge (Definition of Done), and the owner seeks on the real host once it is live (Deferred) |
 | The first-bytes check is wrong and refuses every publish | A test feeds it the first bytes of the page's own MP3 encoder |
-| The landing page changes weight or behaviour | Separate entry, stylesheet and layout; its tests and its copy test run unchanged except for the new link |
+| The landing page changes weight or behaviour | Separate entry, stylesheet and layout; its tests and its copy test run unchanged except for the new link and its feature line |
 | The Square's pages break the renderer for the landing page | Unknown page names already throw only for that render; the two-second patience is unchanged |
 | Two tabs publish at once | One unfinished publish per account; the tab that gave way is told in a sentence and keeps its render |
 | The disk fills | Per-account limits, per-piece limit, free-disk floor, slices of 8 MB, the hourly sweep, a refused write answered as such |
@@ -336,7 +337,7 @@ docs/publishing.md
   - Two pieces with the same title get different slugs; a title with no plain letters gets a slug of random characters alone.
   - Slices sent in order publish the piece when the last byte is counted, and the file on disk is the bytes sent.
   - A slice at the wrong offset is refused and leaves the count; the same slice sent twice is counted once; a slice for a published piece is refused.
-  - A first slice that begins with neither an ID3 tag nor a frame sync destroys the row and its file; one that begins with `ID3` and one that begins with `FF FB` are taken.
+  - A first slice that begins with neither an ID3 tag nor a frame sync destroys the row and its file; one that begins with `ID3`, one that begins with `FF FB` and one that begins with `FF F3` (a half-rate MP3) are taken.
   - An account at 20 published pieces cannot announce another; one whose published bytes plus the new size pass 250 MB cannot; a piece over 60 MB or under 1 KB cannot. Each error names its numbers.
   - Covers AE3. Announcing a second piece removes the account's unfinished first one and its file, and leaves a published piece of the same account with its file.
   - Announcing the same uid again answers the same row with its bytes received.
@@ -391,6 +392,7 @@ docs/publishing.md
   - `app/controllers/public_pieces_controller.rb`
   - `app/views/layouts/public_pieces.html.erb`
   - `app/helpers/welcome_helper.rb`
+  - `app/frontend/entrypoints/public-pieces.tsx`, `app/frontend/entrypoints/public-pieces.css` (bare here, filled in U4)
   - `config/routes.rb`
   - `config/brakeman.ignore`
   - `test/controllers/public_pieces_controller_test.rb`
@@ -400,7 +402,7 @@ docs/publishing.md
   2. `index`: 24 published pieces of the asked page as public summaries, the page number, and whether older and newer pages exist. Page 1 written as `/square/page/1` redirects to `/square`. A page past the end answers the plain 404, except the first, which renders empty (R24).
   3. `show`: one published piece by slug, or the plain 404.
   4. `audio`, `cover` and the small cover: per KTD4. A missing row or a missing file answers 404. The path sent is the model's own. `config/brakeman.ignore` gets the note the Mac app's download has, with the fingerprint the scan prints.
-  5. The layout: the landing page's head with the title, description, canonical address and preview tags taken from what the action set. A piece's description falls back to a sentence that names its maker. A piece with a cover names it as the preview's picture by its absolute address, and one without names the landing page's. It loads the Square's entry and inlines both stylesheets through a helper that takes the stylesheet's name, which `welcome_styles` now calls.
+  5. The layout: the landing page's head with the title, description, canonical address and preview tags taken from what the action set. A piece's description falls back to a sentence that names its maker. A piece with a cover names it as the preview's picture by its absolute address, and one without names the landing page's. It loads the Square's entry and inlines both stylesheets through a helper that takes the stylesheet's name, which `welcome_styles` now calls. The entry and the stylesheet are created here bare (an entry over an empty list of pages, an empty stylesheet), so the layout has something to load in this unit's tests; U4 fills them.
   6. Routes under one path segment (KTD9) with `format: false`, the slug's pattern, and the page number's pattern.
 - **Patterns to follow:** `app/controllers/welcomes_controller.rb`, `app/controllers/towns_controller.rb`, `test/controllers/welcomes_controller_test.rb`, `test/controllers/towns_controller_test.rb`, the X-Sendfile test in `test/controllers/desktop_builds_controller_test.rb`, the missing-file rescue in `app/controllers/takes_controller.rb`.
 - **Test scenarios:**
@@ -433,50 +435,55 @@ docs/publishing.md
   - `app/frontend/test/public-pieces.test.tsx`
 - **Approach:**
   1. `place.ts` holds the name in its forms and the path (KTD9).
-  2. The entry mirrors the landing page's: its own list of pages, and an answer naming any other page loads that address whole. `ssr.tsx` resolves from both lists.
-  3. The layout holds the bar at the top (the Square's name, a plain link to `/` for Ambient Town), the page, and the player's bar at the foot. It is set as each page's persistent layout (KTD6). It answers a 404 from a visit inside the Square with the sentence of R33 in place and cancels the visit.
-  4. The player owns one audio element with `preload="none"`, the piece that is loaded, the rows it was started from, and play, pause, seek and next. Its state that changes by the second stays out of React state (KTD6). An error from the element becomes the sentence of R33; when it came from "next", the row after is tried, once a row, to the end of the list. Where the browser has the Media Session API the piece's title, maker and cover are given to it.
-  5. `wave.tsx` draws the values as one SVG shape with the played part over it, so the server's markup has the wave. It is a slider to assistive technology: arrow keys seek five seconds, Home and End go to the ends.
+  2. The entry mirrors the landing page's: its own list of pages, and an answer naming any other page loads that address whole. `ssr.tsx` resolves from both lists, and writes every `<` in the page data it puts in the rendered body as `\u003c`: Inertia's server render escapes only the closing slash there, so a title of `<!--<script>` would otherwise swallow the rendered page into the data element for every visitor.
+  3. The layout holds the bar at the top (the Square's name as an Inertia link to the list, on every page, and a plain link to `/` for Ambient Town), the page, and the player's bar at the foot. The foot bar appears with the first play and stays: play and pause, the playing piece's title as a link to its page, its maker, the elapsed and whole time, that piece's wave to seek on, and the sentence of R33 when it applies. The pages keep its height free at their end, so the last row is never under it. It is set as each page's persistent layout (KTD6). It answers a 404 from a visit inside the Square with the sentence of R33 in place and cancels the visit.
+  4. The player owns one audio element with `preload="none"`, the piece that is loaded, the rows it was started from, and play, pause, seek and next. Its state that changes by the second stays out of React state (KTD6). Between a press and the element's `playing` the control shows that it is loading. An error from the element becomes the sentence of R33; when it came from "next", the row after is tried, once a row, to the end of the list. Where the browser has the Media Session API the piece's title, maker and cover are given to it.
+  5. `wave.tsx` draws the values as one SVG shape with the played part over it, so the server's markup has the wave. A press or a drag on the wave of a piece that is not loaded loads it and plays from that point. Only the loaded piece's wave is a slider and a tab stop to assistive technology: arrow keys seek five seconds, Home and End go to the ends. The wave takes `touch-action: pan-y`, so a drag across it seeks and a drag down it scrolls.
   6. A row of the list: the small cover with fixed size and lazy loading, the title as a link to the piece's page and cut to one line, maker, length, date, wave, play. The piece's page: the large cover, the whole title, the description with its line breaks kept and long words wrapped, tags, Copy link. Text is rendered as text, never as markup or links. A piece with no cover shows a plain block in the theme's colour.
-  7. The piece's page is rendered with the browser's own audio control, which the page hides once its script has mounted (R23). Older, newer and newest are plain numbered links that Inertia visits.
+  7. The piece's page is rendered with the browser's own audio control, which the page hides once its script has mounted (R23). A control that was started before the mount is handed over first: the player loads that piece at the control's time, plays if the control was playing, and the control is paused, so one sound is left with one set of controls (R17). Older, newer and newest are plain numbered links that Inertia visits.
   8. Each page sets the document's title in an effect, since a visit inside the Square does not run the layout's head again.
   9. The empty state of R24.
-  10. The look follows the landing page: its bar, its type, its grid classes and its theme variables, with only what is new in `public-pieces.css`.
+  10. The look follows the landing page: its bar, its type, its grid classes and its theme variables, with only what is new in `public-pieces.css`. At 640 pixels and under a row is two lines (cover, title and maker with play; then the wave with length and date), controls are 40 pixels at least, and the foot bar keeps clear of the phone's own bar with `env(safe-area-inset-bottom)`.
 - **Execution note:** build the player's logic against a stand-in audio element first, so play, seek, next and the error path are proven without a browser.
 - **Patterns to follow:** `app/frontend/pages/welcome/show.tsx` for the bar and the classes, `app/frontend/pages/welcome/player.tsx` for a playhead moved outside React, `app/frontend/entrypoints/welcome.tsx`.
 - **Test scenarios:**
   - The list renders each piece's title, maker, length as minutes and seconds, and date, and with no pieces renders the empty state.
   - Rendered to a string as the server does, the list's markup contains the titles as links and the waves, the piece's page contains an audio control with the audio's address, and neither throws without a window.
+  - A list with a piece titled `<!--<script>`, and one whose maker's name is that, rendered through the server entry and parsed as HTML, still has the root element with the rows in it and page data that parses.
   - After mounting, the piece's page hides the browser's own audio control.
+  - A piece started on the browser's own control before mounting carries on in the player from the same second, and the control is paused.
   - Pressing play on a row sets the audio element's source to that piece's audio address and plays; pressing it again pauses; pressing another row's play moves the source.
   - Pressing at three quarters of a wave seeks to three quarters of the length; before the element knows its length the server's length is used.
   - When the element ends, the next row of the list it was started from is loaded and played; at the end of the list it stops; on a piece's page opened alone it stops.
   - An error from the element shows the sentence of R33 and leaves the other rows playable; an error on a piece reached by "next" moves on to the row after.
   - The wave answers arrow keys, Home and End.
-  - Covers AE6. A visit from the list to a piece's page keeps the same audio element and its source, and the document's title becomes the piece's.
+  - Covers AE6. A visit from the list to a piece's page keeps the same audio element and its source, and the document's title becomes the piece's. So does a visit by the Square's name in the top bar.
+  - On a piece's page with another piece playing, the foot bar's play pauses and plays the playing piece, its wave seeks it, and its title leads to that piece's page.
+  - A press at half of the wave of a row that is not loaded loads that piece and plays it from half its length; that wave is then the slider and the one before is not.
+  - Between the press and the element's `playing` the control is marked as loading.
   - A visit inside the Square that comes back 404 shows the sentence and leaves the page and the source as they were.
   - A description with markup or an address in it is shown as text, with no link.
   - A piece with no name beside it renders no "by" line.
-- **Verification:** the tests pass, the type check passes, and the landing page's built script and stylesheet are what they were but for the new link.
+- **Verification:** the tests pass, the type check passes, and the landing page's built script and stylesheet are what they were but for the new link and its feature line.
 
 ### U5. The page's side of publishing
 
 - **Goal:** The export carries the wave, and a hook publishes, lists and takes down.
 - **Requirements:** R1, R2, R4, R5, R7 to R11, R13
-- **Dependencies:** U2
+- **Dependencies:** U2, U4 (for `place.ts`)
 - **Files:**
   - `app/frontend/audio/envelope.ts`, `app/frontend/audio/envelope.test.ts`
   - `app/frontend/pages/live/export-job.ts`, `app/frontend/pages/live/export-file.ts`, `app/frontend/pages/live/use-export.ts`
   - `app/frontend/pages/live/soundcloud/use-soundcloud.ts`
   - `app/frontend/pages/live/publish/server.ts`, `app/frontend/pages/live/publish/use-publish.ts`
-  - `app/frontend/pages/live/publish/server.test.ts`, `app/frontend/pages/live/publish/use-publish.test.tsx`
+  - `app/frontend/pages/live/publish/server.test.ts`, `app/frontend/test/use-publish.test.tsx` (a component test under `pages/` fails `pages-hold-no-component-tests.test.ts`)
 - **Approach:**
   1. `envelope.ts`: 120 values per KTD7 from the rendered channels, the loudest part at 100. Silence gives zeros.
   2. `runExport` measures it once and puts it on `ExportResult`; `RenderedFile` carries it; `renderForUpload` takes the format to render, so the SoundCloud side keeps its own and publishing asks for MP3.
   3. The cover's drawing to a JPEG takes a size, so the hook makes the small cover of KTD15 from the same scene. `useSoundcloud` exports what is needed for that and nothing of its behaviour changes.
   4. `server.ts`: the list with limits, announce as a form, a slice as raw bytes, take down. Refusals become `ServerError`, a wrong offset becomes `WrongOffset`, both from the existing modules. A room refusal carries the limits it came with.
   5. `use-publish.ts` per KTD12. Its stages are idle, rendering, clipped, sending, done and failed.
-  6. Before rendering it checks the account, the name, the count, and the size the export's length gives at the MP3's bytes per second against the per-piece limit and the room last read (R7, R11).
+  6. Before rendering it checks the account, the name, the count, and the size the export's length gives at the MP3's bytes per second against the per-piece limit and the room last read (R7, R11). Sizes are worked out and shown in megabytes of 1,048,576 bytes (R10), not through the export panel's size formatter, which counts 1,000,000.
   7. It holds the render through a clip (R5) and through every refusal and failure (R9), and lets it go when the piece is published, the piece on the field changes or another file is picked. A picked MP3 is the held file; a picked WAV is not used (R2).
   8. It sends slices of 8 MB halved on failure, carries on from the server's count, and on a 404 for a slice says the sentence the server gave and announces again with the same uid on the next press.
   9. It reads the list when the Square's side is first shown, when the window comes back to the front, and after its own publish or take-down. A take-down answered 404 drops the row and reads the list.
@@ -506,13 +513,13 @@ docs/publishing.md
 - **Requirements:** R3 to R8, R10, R25, R30
 - **Dependencies:** U5
 - **Files:**
-  - `app/frontend/pages/live/publish/publish-panel.tsx`, `app/frontend/pages/live/publish/publish-panel.test.tsx`
+  - `app/frontend/pages/live/publish/publish-panel.tsx`, `app/frontend/test/publish-panel.test.tsx`
   - `app/frontend/pages/live/soundcloud/soundcloud-panel.tsx`
   - `app/frontend/pages/live/index.tsx`
   - `app/frontend/pages/live/use-palette-commands.ts`
 - **Approach:**
-  1. The switch of R3 at the top of the panel, built from the cells the panel's Private and Public switch uses. It, the cover and the text sit above the part of the panel that returns early for SoundCloud's own states (not configured, not connected), so only "no server" and "signed out" are shared by both sides. The panel's first line names the chosen destination.
-  2. The Square's side: both counts used and allowed, what will be sent with the line of R2, Publish, the stage with its progress, Publish anyway on a clip, the address with Open and Copy when done, a link to the Square, and the list with Open and Take down (R6). Open is a new tab on the absolute address. Take down asks as `SavedRow` asks before a delete.
+  1. The switch of R3 at the top of the panel, built from the cells the panel's Private and Public switch uses. It, the cover and the text sit above the part of the panel that returns early for SoundCloud's own states (not configured, not connected), so only "no server" and "signed out" are shared by both sides. The panel's first line names the chosen destination, and so does every word on the chosen side: the Upload cell that opens the panel names both, and on the Square's side the sign-in's lead and the controls shared with SoundCloud name the Square.
+  2. The Square's side: both counts used and allowed, what will be sent with the line of R2, a line above the button that reads "Anyone can listen to this and save the file. It is shown as by <the account's name>.", Publish, the stage with its progress, Publish anyway on a clip, the address with Open and Copy when done, a link to the Square, and the list with Open and Take down (R6). Open is a new tab on the absolute address. Take down asks as `SavedRow` asks before a delete.
   3. The stage words are the Square's own: Rendering, Sending, Published. SoundCloud's stay as they are.
   4. The header's note for a running, finished or failed publish follows `SoundcloudNote`.
   5. The live page makes the publish server where it makes the SoundCloud one, calls the hook beside `useSoundcloud`, turns each side's button off while the other side runs (R4), and counts a running publish among what makes leaving the page ask.
@@ -530,6 +537,8 @@ docs/publishing.md
   - While sending, the progress shows and Publish is disabled; done shows the address and Copy puts it on the clipboard.
   - While a SoundCloud upload runs, Publish is disabled and its info text says why; while a publish runs, Upload is.
   - Take down asks, and only after the yes calls the hook; the row then leaves the list.
+  - With the Square chosen, no text in the panel says SoundCloud but the switch, signed in and signed out.
+  - The line above Publish names the account's name.
   - `undescribedControls` of the panel on either side is empty.
   - The Find command opens the panel with the Square chosen.
 - **Verification:** the tests pass, and the panel's existing tests pass with SoundCloud chosen.
@@ -577,9 +586,9 @@ docs/publishing.md
   - `app/frontend/pages/welcome/show.tsx`, `app/frontend/pages/welcome/copy.ts`, `app/frontend/test/welcome-copy.test.ts`
   - `docs/publishing.md`, `docs/soundcloud.md`, `README.md`, `DEPLOYING.md`
 - **Approach:**
-  1. A plain link to the Square in the landing page's bar, and a feature line marked Account and Untried in `copy.ts`, with the copy test told of it.
+  1. A plain link to the Square in the landing page's bar, as a second small cell in the bar's name row before the door and outside the "On this page" list, so it shows at 390 pixels, and a feature line marked Account and Untried in `copy.ts`, with the copy test told of it.
   2. `docs/publishing.md`: what a person does, the limits and where they are set, the addresses, what the server stores and where, what is checked and what is not, the agents' part, what is not built, what is left as it is (anyone can save the file, an open page of a gone piece stays until reloaded, an owner-only site's addresses open for the owner alone), and what was measured and never heard.
-  3. `DEPLOYING.md`: the new table and the `storage/published` folder on the volume, that no setting is new, that an older build ignores the table and the files, that rolling the schema back drops every published piece's row and leaves its files to be removed by hand, and the console line that takes a piece down beside the one that removes an account.
+  3. `DEPLOYING.md`: the new table and the `storage/published` folder on the volume, that no setting is new, that an older build ignores the table and the files, that before the schema is stepped back `PublishedPiece.destroy_all` is run from the newer build's console (stepping back drops the rows and leaves each file and cover attachment behind, and a later step forward hands out the same ids again, so a new piece would inherit an old one's audio and covers), and the console line that takes a piece down beside the one that removes an account.
   4. The headless check of the Verification Contract.
 - **Test scenarios:**
   - The landing page's copy test passes with the new line and its marks, and the page renders a link whose address is the Square's.
@@ -601,6 +610,7 @@ docs/publishing.md
 | Builds | `bin/rails assets:precompile` in production mode, which builds the page's bundles and the server-side bundle, and `npm run standalone` | the Square's entry and the renderer build, and the static build still builds |
 | Headless browser, development server | Playwright with Chromium, signed in as the owner by auto-login | publish a short piece from the panel, read its address, open `/square` in a context with no cookies, play, seek, move to the piece's page with the sound going, take it down and see 404 |
 | Headless browser, production build behind Thruster | the same context with no cookies | the page arrives rendered, the audio answers 206 to a range with its type and no compression, no cookie is set |
+| Headless browser, a phone | a 390 pixel wide context with touch, on the development server | the landing page's link to the Square shows, a row is two lines with nothing cut or scrolling sideways, a tap plays, a drag on the wave seeks, the foot bar covers no row |
 | Weight | compare the landing page's built script and stylesheet before and after | Success Criteria |
 
 Cloud sessions run Ruby 3.3.6 where the repository pins 3.4.2, and say so with their results. Nothing is heard by a session: what plays is measured by the audio element's clock and the bytes fetched.
@@ -612,7 +622,7 @@ Cloud sessions run Ruby 3.3.6 where the repository pins 3.4.2, and say so with t
 - Every requirement R1 to R33 is true on the branch, and each unit's tests and verification pass.
 - Every gate of the Verification Contract was run on the final head and its result is in the pull request, with what was not checked said plainly.
 - `db/schema.rb` differs by one new table only, and no server setting is new.
-- The landing page's script and stylesheet weigh what they did, apart from the new link.
+- The landing page's script and stylesheet weigh what they did, apart from the new link and its feature line.
 - No code from an approach that was tried and dropped is left in the diff.
 - `docs/publishing.md` exists, `docs/agent-native.md` is regenerated, and `DEPLOYING.md` says what a way back loses.
 - The pull request is a draft, says it is held and why, lists the Assumptions for the owner, names what only the owner can try (listening, a first real publish, the name), and asks the deploy rehearsal for a range request on the audio through the real proxy.
