@@ -9,6 +9,7 @@
 
 import { PLACE } from '@/lib/place'
 import type { PublishedPiece } from '@/pages/live/publish/server'
+import { isRunning } from '@/pages/live/soundcloud/use-soundcloud'
 
 import type { AgentHost, AgentPublish } from '../host'
 import { mainStationNamed } from '../station-routes'
@@ -39,6 +40,10 @@ function standsInTheWay(host: AgentHost): string | null {
   if (remote) {
     return `This station is in control mode and shows the piece of ${mainStationNamed(remote.main)}: a piece is published from there, where it sounds, by the person's own press on Publish in its Upload panel. Play here (set_station with mode "alone") brings this station's own piece back, which is then published from here. What the account has published is the account's: it is read and taken down on any station.`
   }
+  // The panel holds its two buttons to one transfer from a page at a time, and says so where Publish is.
+  if (isRunning(host.soundcloud.stage)) {
+    return 'An upload to SoundCloud is running, and one transfer goes from the page at a time: the person can press Publish once it has ended. get_soundcloud with waitSec waits for it.'
+  }
   if (publish.limits === null && publish.listError !== null) {
     return `What the account has on ${PLACE.name} could not be read: ${publish.listError} Call get_published again to read it.`
   }
@@ -59,11 +64,17 @@ function describePiece(piece: PublishedPiece) {
   }
 }
 
-/** What the account has on the place and may hold there, once the list has been read; nothing until then. */
+/**
+ * What the account has on the place and may hold there, once the list has
+ * been read; nothing until then. With listError the last read failed, and
+ * the rest is as the page read it before.
+ */
 function describeAccount(publish: AgentPublish) {
-  const { limits, used } = publish
-  if (limits === null || used === null) return {}
+  const { limits, used, listError } = publish
+  const failed = listError === null ? {} : { listError }
+  if (limits === null || used === null) return failed
   return {
+    ...failed,
     name: publish.name,
     limits: { pieces: limits.pieces, bytes: limits.bytes, pieceBytes: limits.pieceBytes },
     used: { pieces: used.pieces, bytes: used.bytes },
@@ -140,7 +151,7 @@ export const publishTools: AgentTool[] = [
   {
     name: 'get_published',
     title: `Read what is published on ${PLACE.name}`,
-    description: `What the account has on ${PLACE.name}, the public place on this site where anyone can listen to published pieces, and where a publish is: the side of the Upload panel that is turned to ${PLACE.label}. place is the address of ${PLACE.name}, for the person to open. The rest of the account's is read from the server at each call, signed in: name is the account's name as listeners see it beside a piece (null is an account that has none, and nothing is published under it until set_account_name gives it one); limits is how many pieces the account may hold there, how many bytes in all and how many in one piece, and used is how much of that it holds (the panel says megabytes of 1,048,576 bytes); pieces is what it has published, the newest first, each with its pieceId, its title, its address (the piece's own page, which anyone who has it can open), lengthSec, bytes, and when it was published (publishedOn in words, publishedAt as a time). publish is where a publish stands: its stage (idle, rendering, clipped, sending, done or failed); sending, sentBytes of totalBytes; clipped, clipsByDb, and nothing was sent; done, the piece's pieceId, title and address; failed, why. willRender is true when a press of Publish renders the piece as an MP3 first, as the export panel is otherwise set, and false when it sends the MP3 picked in the export panel or the render kept from a press that stopped. needs is there when something stands between the page and a publish, and says what it is and whose step it is; without it everything is ready for the press. Publishing is never yours: no tool publishes, because a published piece is public under the account's name and takes room under its limits. The person presses Publish in the Upload panel (Publish anyway for a file that clips), and you say what is ready and read the address back. A piece goes up under the title, description, tags and cover the Upload panel shows, the same for both of its destinations. In a build that cannot publish (the desktop app, a copy with no server) publishesAt is the address of the site where it is done. With waitSec it first waits, up to ${PUBLISH_WAIT_MAX_SEC} seconds, for a publish that is running to end; with none running it answers at once.`,
+    description: `What the account has on ${PLACE.name}, the public place on this site where anyone can listen to published pieces, and where a publish is: the side of the Upload panel that is turned to ${PLACE.label}. place is the address of ${PLACE.name}, for the person to open. The rest of the account's is read from the server at each call, signed in: name is the account's name as listeners see it beside a piece (null is an account that has none, and nothing is published under it until set_account_name gives it one); limits is how many pieces the account may hold there, how many bytes in all and how many in one piece, and used is how much of that it holds (the panel says megabytes of 1,048,576 bytes); pieces is what it has published, the newest first, each with its pieceId, its title, its address (the piece's own page, which anyone who has it can open), lengthSec, bytes, and when it was published (publishedOn in words, publishedAt as a time). listError is there when this call could not read the list, and says why: name, limits, used and pieces are then as the page last read them, and are left out when it never has. publish is where a publish stands: its stage (idle, rendering, clipped, sending, done or failed); sending, sentBytes of totalBytes; clipped, clipsByDb, and nothing was sent; done, the piece's pieceId, title and address; failed, why. willRender is true when a press of Publish renders the piece as an MP3 first, as the export panel is otherwise set, and false when it sends the MP3 picked in the export panel or the render kept from a press that stopped. needs is there when something stands between the page and a publish, and says what it is and whose step it is; without it everything is ready for the press. Publishing is never yours: no tool publishes, because a published piece is public under the account's name and takes room under its limits. The person presses Publish in the Upload panel (Publish anyway for a file that clips), and you say what is ready and read the address back. A piece goes up under the title, description, tags and cover the Upload panel shows, the same for both of its destinations: the Upload panel's own tools read and set them and pick the MP3 that is sent, whichever side is shown. In a build that cannot publish (the desktop app, a copy with no server) publishesAt is the address of the site where it is done. With waitSec it first waits, up to ${PUBLISH_WAIT_MAX_SEC} seconds, for a publish that is running to end; with none running it answers at once.`,
     area: 'input',
     input: object({
       waitSec: integer('Wait up to this many seconds for a running publish to end.', {
@@ -163,7 +174,7 @@ export const publishTools: AgentTool[] = [
   {
     name: 'unpublish_piece',
     title: `Take a piece down from ${PLACE.name}`,
-    description: `Takes a piece the account has published off ${PLACE.name}: Take down, on its row under Your published pieces in the Upload panel. pieceId is the piece's id as get_published lists it, never its title. Ask the person first, as the panel asks them: the piece comes off ${PLACE.name}, and its address stops working. Its page, its audio and its covers are gone from the server at once, for everyone who has the address. It cannot be undone: published again, which is the person's own press, the piece has a new address. A piece that was already gone counts as taken down. It makes room under the account's limits. Returns what was taken down, and name, limits, used and pieces as get_published gives them, as they then stand. Needs the Rails app and the person signed in; it works on a station in control mode too, since the list is the account's.`,
+    description: `Takes a piece the account has published off ${PLACE.name}: Take down, on its row under Your published pieces in the Upload panel. pieceId is the piece's id as get_published lists it, never its title. Ask the person first, as the panel asks them: the piece comes off ${PLACE.name}, and its address stops working. Its page, its audio and its covers are gone from the server at once, for everyone who has the address. It cannot be undone: published again, which is the person's own press, the piece has a new address. A piece that was already gone counts as taken down. It makes room under the account's limits. Returns what was taken down, and name, limits, used and pieces as get_published gives them, as they then stand, with listError when the list could not be read after it. Needs the Rails app and the person signed in; it works on a station in control mode too, since the list is the account's.`,
     area: 'input',
     input: object(
       { pieceId: string('The published piece, as get_published gives it under pieces.', { minLength: 1, maxLength: 64 }) },
@@ -185,7 +196,8 @@ export const publishTools: AgentTool[] = [
       }
       if (!piece) {
         const { limits, listError } = host.publish
-        if (limits === null) {
+        // A list that could not be read now is no word on whether the piece is there.
+        if (limits === null || listError !== null) {
           fail(
             `What the account has on ${PLACE.name} could not be read${listError === null ? '.' : `: ${listError}`} Nothing was taken down: call again in a moment.`,
           )

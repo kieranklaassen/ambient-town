@@ -281,7 +281,9 @@ reads that side and takes a piece down. It does not publish.
   with its `pieceId` and its address, where a publish stands (`publish`), and
   under `needs` what stands between the page and a publish, with whose step
   it is. With `waitSec` it waits for a publish that is running to end, and
-  then has the piece's address; with none running it answers at once.
+  then has the piece's address; with none running it answers at once. When
+  a call cannot read the list, the answer has `listError` with why, and what
+  it has of the account is as the page last read it.
 - `unpublish_piece` takes a piece down by the `pieceId` that `get_published`
   gives, never by a title. It cannot be undone, and its description says to
   ask the person first, in the words the panel asks with. A piece that was
@@ -306,6 +308,8 @@ Four things hold whatever is asked:
   and `get_soundcloud` reads them, whichever side is shown.
 - One transfer runs from a page at a time. While a publish runs,
   `upload_to_soundcloud` refuses and names `get_published` with `waitSec`.
+  While an upload runs, `needs` in `get_published` says so and names
+  `get_soundcloud` with `waitSec`.
 - No answer, state or hint holds an email address or picture data. A
   `pieceId` is the id the account knows its piece by, and is not part of the
   piece's public address.
@@ -569,7 +573,7 @@ message.
 | Pick the model the desktop app's agent window and Make ask | Settings, Agent, Agent key, Model (desktop app) | `set_agent_model` | The next message goes to the model picked; the choice is kept on the computer, beside the key. |
 | See whose API key the agent on the site asks its model with: your account's own or the server's | Settings, Agent, Agent key (the site, signed in); the agent window, where neither has one | `set_agent_key` | The answer says under account whose key it is and how the account's own ends, never the key. In the desktop app, signed in, it says whether the account keeps one. |
 | Give your account an API key of your own for the agent on the site, or the desktop app one from the clipboard; send the app's key to your account; have either forget its key | Settings, Agent, Agent key: the field and Keep, Forget key (the site, signed in); Use key on clipboard, Send key to account, Forget given key, Forget account’s key (desktop app); the agent window, where the site has no key | Person only | A key is a credential, the person's to give and to take away, as a login is. No tool is handed a key or reads one. The site keeps the account's key encrypted and never sends it back. |
-| See and change the name other people see of you | Settings, Account, Your name: the field and Save name | `set_account_name` | Other people are shown the name, never the email address. An account with no name cannot share a piece. |
+| See and change the name other people see of you | Settings, Account, Your name: the field and Save name | `set_account_name` | Other people are shown the name, never the email address, and anyone is shown it beside each piece the account has published on the Square. An account with no name cannot share a piece. |
 | Invite someone by their email address | Settings, Account, Invitations: the field and Invite (the site's owner) | `invite_person` | The agent makes the invitation and is told to ask first. Its address is shown once, in a note in the top bar, and is in no tool's answer: copying it and sending it on are the person's. The screen holds one address at a time, so while a note is up an invitation for another address is refused. |
 | Copy an invitation's address and send it to the person invited; put the note that shows it away | Top bar, the note that shows an invitation's address once: Copy, and × to put it away | Person only | The address ends in the token that opens the invitation, so whoever has it can make the account: it is in no tool's answer, and no mail goes out. Copying it and sending it on are the person's, and so is putting the note away, since nothing gives the address again. invite_person makes the invitation and says that the note is there. |
 | See your invitations, and cancel one that waits | Settings, Account, Invitations: the list, and Cancel on a row (the site's owner) | `invite_person` | Each as a hint of the address it was made for, and whether it waits, was accepted or ran out: one that waits with when it runs out, one that was accepted with the name of the account it made. |

@@ -468,11 +468,14 @@ export interface TestHost extends AgentHost {
   /**
    * What stands behind the host's publishing, where the page has Rails. A
    * test takes a piece out of `pieces` to have it gone behind the page's
-   * back, and replaces `send` to hold a publish where it is or to fail it.
+   * back, replaces `read` to have a read of the list fail, and replaces
+   * `send` to hold a publish where it is or to fail it.
    */
   publishRun: {
     /** The account's published pieces as Rails has them, the newest first. The page has them once it has read the list. */
     pieces: PublishedPiece[]
+    /** A read of the list on its way to Rails: resolves once Rails has answered, and rejects with why it has not. */
+    read: () => Promise<void>
     /** The audio of a publish on its way to Rails: resolves once Rails has all of it, and rejects with why it has not. */
     send: () => Promise<void>
   }
@@ -1060,7 +1063,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   // the piece, sends it as `publishRun` says, and the piece is then on the list with an address.
   const publishLimits: PublishLimits = { pieces: 20, bytes: 250 * MEGABYTE, pieceBytes: 60 * MEGABYTE }
   const placeAddress = `https://ambient.test${PLACE.path}`
-  const publishRun: TestHost['publishRun'] = { pieces: [], send: async () => {} }
+  const publishRun: TestHost['publishRun'] = { pieces: [], read: async () => {}, send: async () => {} }
   let publishesMade = 0
   /** The list as Rails answers it, which the page keeps until it reads it again. */
   const readPublished = () => {
@@ -1070,6 +1073,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     publishing.used = { pieces: pieces.length, bytes: pieces.reduce((sum, piece) => sum + piece.byteSize, 0) }
     publishing.place = placeAddress
     publishing.name = named
+    publishing.listError = null
     // The address of a piece that is gone is not shown as where it is.
     const { stage } = publishing
     if (stage.kind === 'done' && !pieces.some((piece) => piece.uid === stage.piece.uid)) publishing.stage = { kind: 'idle' }
@@ -1086,8 +1090,16 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     pieces: [],
     place: server ? PLACE.path : `${HOSTED_SITE.url}${PLACE.path}`,
     listError: null,
+    // As the hook does: a read that fails leaves what was read before, with why.
     refresh: async () => {
-      if (server && publishing.signedIn) readPublished()
+      if (!server || !publishing.signedIn) return
+      try {
+        await publishRun.read()
+      } catch (error) {
+        publishing.listError = whyNot(error)
+        return
+      }
+      readPublished()
     },
     stage: { kind: 'idle' },
     get running() {

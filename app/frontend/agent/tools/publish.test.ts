@@ -70,6 +70,20 @@ function holdSend(host: TestHost): () => void {
   return () => release()
 }
 
+/** What the page says of a read of the list that did not reach Rails. */
+const UNREACHABLE = 'The server could not be reached.'
+
+/** Rails cannot be reached for the list, until the test mends the line. */
+function cutOff(host: TestHost): () => void {
+  const read = host.publishRun.read
+  host.publishRun.read = async () => {
+    throw new Error(UNREACHABLE)
+  }
+  return () => {
+    host.publishRun.read = read
+  }
+}
+
 /** A piece as Rails lists it for its account, published before the page was opened. */
 function earlier(count: number, title: string): PublishedPiece {
   return {
@@ -149,6 +163,36 @@ describe('get_published', () => {
       },
     ])
     expectNothingPrivate(read)
+  })
+
+  it('says so when this call could not read the list, and answers with what the page last read', async () => {
+    const host = await withPiece()
+    host.publishRun.pieces = [earlier(1, 'Low tide')]
+    const read = await call(host, 'get_published')
+    expect(read.listError).toBeUndefined()
+    expect(read.pieces.map((piece: Row) => piece.pieceId)).toEqual(['earlier-uid-1'])
+
+    // Another piece is published from another tab, and Rails cannot be reached for the list.
+    host.publishRun.pieces = [earlier(2, 'High water'), earlier(1, 'Low tide')]
+    const mend = cutOff(host)
+    // Everything else is as it was read before, and nothing new stands in the way of a press.
+    expect(await call(host, 'get_published')).toEqual({ ...read, listError: UNREACHABLE })
+
+    // The next read that goes through has the list as it is, and no more of the failure.
+    mend()
+    const again = await call(host, 'get_published')
+    expect(again.listError).toBeUndefined()
+    expect(again.pieces.map((piece: Row) => piece.pieceId)).toEqual(['earlier-uid-2', 'earlier-uid-1'])
+    expect(again.used.pieces).toBe(2)
+  })
+
+  it('says so with nothing of the account, when the list was never read', async () => {
+    const host = await withPiece()
+    cutOff(host)
+    const read = await call(host, 'get_published')
+    expect(read.listError).toBe(UNREACHABLE)
+    expect(read.needs).toMatch(/could not be read: The server could not be reached\. Call get_published again/)
+    for (const key of ['name', 'limits', 'used', 'pieces']) expect(read[key], key).toBeUndefined()
   })
 
   it('waits for a running publish to end, and answers with the address', async () => {
@@ -232,6 +276,45 @@ describe('get_published', () => {
     const empty = signedIn()
     expect((await call(empty, 'get_published')).needs).toMatch(/nothing to publish yet.*Publish is the person's own press/)
     expect((await call(await withPiece(), 'get_published')).needs).toBeUndefined()
+  })
+
+  it('says an upload to SoundCloud holds Publish back while it runs, and how to wait for it', async () => {
+    const host = createTestHost({ engine, account: ACCOUNT, soundcloud: 'kieran' })
+    await call(host, 'add_strokes', { strokes: [{ soundId: SOUND, startSec: 0 }] })
+    expect((await call(host, 'get_published')).needs).toBeUndefined()
+
+    // An upload that stays with SoundCloud until the test lets it end.
+    let release = () => {}
+    const answer = host.soundcloudRun.answer
+    host.soundcloudRun.answer = async (upload) => {
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return answer(upload)
+    }
+    await call(host, 'upload_to_soundcloud', { waitSec: 0 })
+    const read = await call(host, 'get_published')
+    expect(read.needs).toMatch(
+      /An upload to SoundCloud is running.*one transfer goes from the page at a time.*get_soundcloud with waitSec waits for it/,
+    )
+    // The press is the person's still, and the rest is read as ever.
+    expect(read.needs).toMatch(/the person can press Publish once it has ended/)
+    expect(read.pieces).toEqual([])
+    expect(read.publish).toEqual({ stage: 'idle' })
+
+    release()
+    expect((await call(host, 'get_soundcloud', { waitSec: 5 })).waited).toBe('the upload ended')
+    expect((await call(host, 'get_published')).needs).toBeUndefined()
+  })
+
+  it('says a running upload before the account\'s missing name, in the order the panel has', async () => {
+    const nameless = createTestHost({ engine, account: ACCOUNT, nameless: true })
+    await call(nameless, 'add_strokes', { strokes: [{ soundId: SOUND, startSec: 0 }] })
+    nameless.soundcloud.stage = { kind: 'publishing' }
+    expect((await call(nameless, 'get_published')).needs).toMatch(/An upload to SoundCloud is running/)
+    // Audio another tab sends holds nothing back on this page, there or here.
+    nameless.soundcloud.stage = { kind: 'sending', sentBytes: 8, totalBytes: 20, elsewhere: true }
+    expect((await call(nameless, 'get_published')).needs).toMatch(/has no name yet/)
   })
 })
 
@@ -371,6 +454,34 @@ describe('unpublish_piece', () => {
     await call(host, 'unpublish_piece', { pieceId: 'made-up-uid-1' })
     expect((await call(host, 'get_published')).publish).toEqual({ stage: 'idle' })
     expect((await call(host, 'get_state')).published).toEqual({ publish: 'idle', pieces: 0, limit: 20 })
+  })
+
+  it('does not say a piece is not there when the list could not be read', async () => {
+    const host = await withTwoOut()
+    // Published from another tab since this page read the list, and Rails cannot be reached for it now.
+    host.publishRun.pieces = [earlier(3, 'Slack water'), ...host.publishRun.pieces]
+    const mend = cutOff(host)
+    const said = await refusal(host, 'unpublish_piece', { pieceId: 'earlier-uid-3' })
+    expect(said).toMatch(/could not be read: The server could not be reached\. Nothing was taken down: call again in a moment/)
+    expect(said).not.toMatch(/no published piece/)
+    expect(host.log).toEqual([])
+
+    mend()
+    expect((await call(host, 'unpublish_piece', { pieceId: 'earlier-uid-3' })).takenDown.title).toBe('Slack water')
+  })
+
+  it('says so when the list could not be read after a piece that was already gone', async () => {
+    const host = await withTwoOut()
+    cutOff(host)
+    // As the page does for a piece Rails no longer has: its row goes, and the list is read again.
+    host.publish.unpublish = async (uid) => {
+      host.publish.pieces = host.publish.pieces.filter((piece) => piece.uid !== uid)
+      await host.publish.refresh()
+    }
+    const answer = await call(host, 'unpublish_piece', { pieceId: 'earlier-uid-1' })
+    expect(answer.takenDown.pieceId).toBe('earlier-uid-1')
+    expect(answer.listError).toBe(UNREACHABLE)
+    expect(answer.pieces.map((piece: Row) => piece.pieceId)).toEqual(['earlier-uid-2'])
   })
 
   it('passes on why a piece could not be taken down', async () => {
@@ -549,6 +660,13 @@ describe('finding the publishing tools', () => {
       expect(found(query), query).not.toContain('get_published')
       expect(found(query), query).not.toContain('unpublish_piece')
     }
+  })
+
+  it('is told of by the tools of the text, the cover and the file, and by the tool of the name', () => {
+    for (const name of ['get_soundcloud', 'set_soundcloud']) {
+      expect(agentTool(name)!.description, name).toContain(`go with a publish on ${PLACE.name}`)
+    }
+    expect(agentTool('set_account_name')!.description).toContain(`published on ${PLACE.name}`)
   })
 
   it('hands neither to the model outright', () => {
