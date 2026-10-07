@@ -31,15 +31,11 @@ import { usePublish } from '@/pages/live/publish/use-publish'
 import { ServerError, type Account } from '@/pages/live/saved-sessions'
 import type { CoverPalette, CoverPiece } from '@/pages/live/soundcloud/cover-art'
 import type { SoundcloudServer, SoundcloudStatus } from '@/pages/live/soundcloud/server'
-import SoundcloudPanel, {
-  DESTINATION_KEY,
-  SoundcloudNote,
-  useDestination,
-  type Destination,
-} from '@/pages/live/soundcloud/soundcloud-panel'
+import SoundcloudPanel, { SoundcloudNote } from '@/pages/live/soundcloud/soundcloud-panel'
 import type { TextPiece } from '@/pages/live/soundcloud/track-text'
 import { useSoundcloud, type Soundcloud, type UploadSite } from '@/pages/live/soundcloud/use-soundcloud'
 import { switchedOffLine } from '@/pages/live/station-words'
+import { DESTINATION_KEY, useDestination, type Destination } from '@/pages/live/upload-destination'
 import { usePaletteCommands } from '@/pages/live/use-palette-commands'
 import type { SavedSessions } from '@/pages/live/use-saved-sessions'
 import { SwitchedOffContext } from '@/pages/live/use-station-notes'
@@ -161,6 +157,8 @@ function earlier(number: number): PublishedPiece {
 /** The account's side of the Rails app's published pieces, as the contract has it. */
 function fakePublish({ published = 0, name = 'Ada' as string | null } = {}) {
   const state = {
+    /** The account's name as listeners see it. */
+    name,
     /** Each slice waits to be let through. */
     holding: false,
     /** The server cannot be reached. */
@@ -190,7 +188,7 @@ function fakePublish({ published = 0, name = 'Ada' as string | null } = {}) {
     limits: LIMITS,
     used: used(),
     place: PLACE_ADDRESS,
-    name,
+    name: state.name,
   })
 
   const server: PublishServer = {
@@ -369,7 +367,8 @@ async function setup({
     soundcloud: Soundcloud | null
     commands: PaletteCommand[]
     progress: (fraction: number | null) => void
-  } = { soundcloud: null, commands: [], progress: () => {} }
+    name: (name: string) => void
+  } = { soundcloud: null, commands: [], progress: () => {}, name: () => {} }
   const renderPiece = vi.fn(async (_format?: 'wav' | 'mp3') =>
     typeof file === 'function' ? file() : (file ?? mp3(3 * MB)),
   )
@@ -382,6 +381,7 @@ async function setup({
     const [panelOpen, setPanelOpen] = useState(false)
     const [progress, setProgress] = useState<number | null>(null)
     held.progress = setProgress
+    held.name = (name) => setAccount((before) => before && { ...before, name })
     const onSignedOut = () => setAccount(null)
     const soundcloud = useSoundcloud({
       server: soundcloudServer,
@@ -399,6 +399,7 @@ async function setup({
       server: hasServer ? fake.server : null,
       site,
       signedIn: account !== null,
+      accountName: account?.name ?? null,
       onSignedOut,
       shown: panelOpen && destination === 'place',
       render: renderPiece,
@@ -505,6 +506,12 @@ async function setup({
     },
     /** How far the export that is running says it is. */
     progress: (fraction: number | null) => doing(() => held.progress(fraction)),
+    /** Gives the account a name the way Settings does: the server keeps it, and the page knows it without being left. */
+    name: (next: string) =>
+      doing(() => {
+        fake.state.name = next
+        held.name(next)
+      }),
     /** Lets one waiting request through and what follows from it happen. */
     release: () => doing(() => fake.release()),
   }
@@ -640,6 +647,16 @@ describe("the place's side", () => {
     expect(words('publish-as')).toMatch(/name/)
     expect(info('publish-piece')).toMatch(/name/)
     expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('lets Publish be pressed once the account is named in Settings, with no window coming back to the front', async () => {
+    const page = await setup({ publish: fakePublish({ name: null }) })
+    expect(button('publish-piece').disabled).toBe(true)
+
+    // Settings is a panel of this page: the name is kept there, and nothing gives the window the focus back.
+    await page.name('Ada')
+    expect(button('publish-piece').disabled).toBe(false)
+    expect(words('publish-as')).toBe('Anyone can listen to this and save the file. It is shown as by Ada.')
   })
 
   it('asks for the sign-in in place when nobody is signed in, and shows Publish once somebody is', async () => {

@@ -210,8 +210,9 @@ import { PublishNote } from './publish/publish-panel'
 import { railsPublishServer } from './publish/server'
 import { usePublish } from './publish/use-publish'
 import { railsSoundcloudServer } from './soundcloud/server'
-import SoundcloudPanel, { ExportUpload, SoundcloudNote, useDestination } from './soundcloud/soundcloud-panel'
+import SoundcloudPanel, { ExportUpload, SoundcloudNote } from './soundcloud/soundcloud-panel'
 import { useSoundcloud } from './soundcloud/use-soundcloud'
+import { useDestination } from './upload-destination'
 import { afterPluginState, channelChoice, type KeptChain } from './channel-merge'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
@@ -3293,6 +3294,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     site: uploadSite,
     desktop: desktopAccountShell !== null,
     signedIn,
+    // The name as Settings has it, the moment the server has kept one: the list is read again for it.
+    accountName: accountName?.name ?? null,
     onSignedOut: uploadSignedOut,
     shown: uploadOpen && uploadTo === 'place',
     render: renderForUpload,
@@ -4677,6 +4680,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     desktopApp: macApp,
     station: stationAgent.state,
   }
+  // The press is not handed over with the rest of the publish hook, so no tool can call it: publishing is the person's.
+  const { publish: _press, ...agentPublish } = publish
   const page: AgentHost = {
     server: agentServer !== undefined,
     arrangement,
@@ -4690,8 +4695,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     picks: pickPrefs(),
     push: push.connection,
     soundcloud,
-    // The whole hook is handed over, and the host's type leaves its press out: publishing is the person's.
-    publish,
+    publish: agentPublish,
     station: stationAgent.station,
     accountName,
     // Not the invitation that was made: its address ends in the token that opens it, and is the note's alone to show.

@@ -6,11 +6,12 @@
 // note says where it is.
 //
 // The piece goes to one of two places, and a switch at the top of the panel
-// says which: the person's SoundCloud account, or the site's own public
-// place (`../publish/publish-panel.tsx`). The cover and the text describe
-// the piece and not where it goes, so they are the same on both sides.
+// says which (`../upload-destination.tsx`): the person's SoundCloud account,
+// or the site's own public place (`../publish/publish-panel.tsx`). The cover
+// and the text describe the piece and not where it goes, so they are the same
+// on both sides.
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
@@ -21,6 +22,7 @@ import PublishPanel from '../publish/publish-panel'
 import type { Publish } from '../publish/use-publish'
 import { csrfToken } from '../saved-sessions'
 import { SignInForm, messageOf } from '../session-controls'
+import { COPIED_MS, DestinationSwitch, LINK, clipsBy, type Destination } from '../upload-destination'
 import type { SavedSessions } from '../use-saved-sessions'
 import { useSwitchedOff } from '../use-station-notes'
 import { paintCover, type CoverScene } from './cover-art'
@@ -40,81 +42,18 @@ import { COVER_SKIPPED, HOSTED_SITE, STAGE_WORDS, isRunning, type Soundcloud, ty
 const PANEL_WIDTH = 300
 /** The cover's side in the panel: seven cells, less the hairline under it. */
 const COVER_VIEW = 139
-/** How long Copy says Copied. */
-const COPIED_MS = 1500
 const MEGABYTE = 1024 * 1024
 
 const SIGN_IN_LEAD = 'Sign in to upload to SoundCloud.'
 const PUBLIC_NOTE = 'A public track cannot be made private again from here.'
 
-const LINK = 'text-al-text underline decoration-al-hairline underline-offset-2 hover:text-al-accent'
 const LABEL = 'flex h-5 w-[60px] shrink-0 items-center px-1.5 text-[10px] text-al-dim'
-
-/** Where the Upload panel sends the piece: the person's SoundCloud account, or the site's public place. */
-export type Destination = 'soundcloud' | 'place'
-
-/** Where the side the person chose is remembered: in the browser, not in the piece. */
-export const DESTINATION_KEY = 'ambient-live.upload-to'
-
-const DESTINATIONS: readonly { destination: Destination; label: string; title: string; info: string }[] = [
-  {
-    destination: 'soundcloud',
-    label: 'SoundCloud',
-    title: 'SoundCloud',
-    info: 'Turns the panel to your SoundCloud account: the piece goes up there as a track, private unless you say otherwise. The cover and the text are the same on both sides.',
-  },
-  {
-    destination: 'place',
-    label: PLACE.label,
-    title: PLACE.title,
-    info: `Turns the panel to ${PLACE.name}, the public place on this site: the piece is published there for anyone to listen to. The cover and the text are the same on both sides.`,
-  },
-]
 
 /** What the cover and the text call where the piece goes, and what it is there. */
 const WORDS: Record<Destination, { where: string; piece: string }> = {
   soundcloud: { where: 'SoundCloud', piece: 'track' },
   place: { where: PLACE.name, piece: 'piece' },
 }
-
-function readDestination(storage: Pick<Storage, 'getItem'> | null): Destination | null {
-  try {
-    const stored = storage?.getItem(DESTINATION_KEY)
-    return stored === 'soundcloud' || stored === 'place' ? stored : null
-  } catch {
-    return null
-  }
-}
-
-function storeDestination(storage: Pick<Storage, 'setItem'> | null, destination: Destination): void {
-  try {
-    storage?.setItem(DESTINATION_KEY, destination)
-  } catch {
-    // Full or blocked storage: the choice holds for this visit.
-  }
-}
-
-/**
- * Which side the Upload panel is on, and the way to choose one. Until the
- * person has chosen, it is SoundCloud where an account is connected there
- * and the site's public place otherwise; a choice is kept in the browser and
- * holds from then on.
- */
-export function useDestination(
-  storage: Pick<Storage, 'getItem' | 'setItem'> | null,
-  connected: boolean,
-): [Destination, (destination: Destination) => void] {
-  const [chosen, setChosen] = useState(() => readDestination(storage))
-  const choose = useCallback(
-    (destination: Destination) => {
-      storeDestination(storage, destination)
-      setChosen(destination)
-    },
-    [storage],
-  )
-  return [chosen ?? (connected ? 'soundcloud' : 'place'), choose]
-}
-
 
 const megabytes = (bytes: number): number => Math.round(bytes / MEGABYTE)
 
@@ -123,9 +62,6 @@ function stageWords(stage: UploadStage): string {
   if (stage.kind !== 'sending') return STAGE_WORDS[stage.kind]
   return `${STAGE_WORDS.sending} ${megabytes(stage.sentBytes)} of ${megabytes(stage.totalBytes)} MB`
 }
-
-/** How far over full scale a file is, as Export says it. */
-const clipsBy = (overDb: number): string => `${overDb.toFixed(1)} dB`
 
 /** The tags as typed on one line, split at the commas, within what SoundCloud takes. */
 function tagsFrom(line: string): string[] {
@@ -866,34 +802,6 @@ export function ExportUpload({
     >
       Upload
     </button>
-  )
-}
-
-/** The switch at the top of the panel: which of its two destinations the piece goes to. */
-function DestinationSwitch({
-  destination,
-  onDestination,
-}: {
-  destination: Destination
-  onDestination: (destination: Destination) => void
-}) {
-  return (
-    <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Where the piece goes">
-      {DESTINATIONS.map((entry) => (
-        <button
-          key={entry.destination}
-          type="button"
-          role="radio"
-          aria-checked={destination === entry.destination}
-          onClick={() => onDestination(entry.destination)}
-          className={`al-cell flex-1 last:border-r-0 ${destination === entry.destination ? 'al-cell--on' : ''}`}
-          data-testid={`destination-${entry.destination}`}
-          {...infoProps(entry.title, `${entry.info}${destination === entry.destination ? ' Chosen now.' : ''}`)}
-        >
-          {entry.label}
-        </button>
-      ))}
-    </div>
   )
 }
 

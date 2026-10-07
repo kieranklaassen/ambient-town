@@ -26,14 +26,10 @@ import type {
   SoundcloudStatus,
   SoundcloudUpload,
 } from '@/pages/live/soundcloud/server'
-import SoundcloudPanel, {
-  DESTINATION_KEY,
-  ExportUpload,
-  SoundcloudNote,
-  useDestination,
-} from '@/pages/live/soundcloud/soundcloud-panel'
+import SoundcloudPanel, { ExportUpload, SoundcloudNote } from '@/pages/live/soundcloud/soundcloud-panel'
 import { pieceFacts, textFromFacts, type TextPiece, type TrackText } from '@/pages/live/soundcloud/track-text'
 import { useSoundcloud, type Soundcloud, type UploadSite } from '@/pages/live/soundcloud/use-soundcloud'
+import { DESTINATION_KEY, useDestination } from '@/pages/live/upload-destination'
 import type { SavedSessions } from '@/pages/live/use-saved-sessions'
 
 import { undescribedControls } from './info-coverage'
@@ -362,6 +358,7 @@ async function setup({
       site,
       desktop,
       signedIn: account !== null,
+      accountName: account?.name ?? null,
       onSignedOut: () => setAccount(null),
       shown: panelOpen && destination === 'place',
       render: renderPiece,

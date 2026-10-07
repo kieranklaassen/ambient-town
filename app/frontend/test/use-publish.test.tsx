@@ -334,17 +334,21 @@ async function setup({
     publish: Publish | null
     soundcloud: Soundcloud | null
     sign: (signedIn: boolean) => void
+    name: (name: string | null) => void
     change: (next: TextPiece) => void
     show: (shown: boolean) => void
-  } = { publish: null, soundcloud: null, sign: () => {}, change: () => {}, show: () => {} }
+  } = { publish: null, soundcloud: null, sign: () => {}, name: () => {}, change: () => {}, show: () => {} }
   const renderPiece = vi.fn(async (_format?: 'wav' | 'mp3') => (typeof file === 'function' ? file() : (file ?? rendered(3 * MB))))
   const onSignedOut = vi.fn(() => held.sign(false))
 
   function Page() {
     const [account, setAccount] = useState(signedIn)
+    // The account's name as the page knows it: the one the server has, until a test says otherwise.
+    const [name, setName] = useState(fake?.state.name ?? null)
     const [current, setCurrent] = useState(of)
     const [open, setOpen] = useState(shown)
     held.sign = setAccount
+    held.name = setName
     held.change = setCurrent
     held.show = setOpen
     // The text, the cover and the picked file are one set for both destinations: this hook holds them.
@@ -364,6 +368,7 @@ async function setup({
       site,
       desktop,
       signedIn: account,
+      accountName: account ? name : null,
       onSignedOut,
       shown: open,
       render: renderPiece,
@@ -391,6 +396,12 @@ async function setup({
       return held.soundcloud
     },
     sign: (next: boolean) => doing(() => held.sign(next)),
+    /** Gives the account a name the way Settings does: the server keeps it, and the page knows it without being left. */
+    name: (next: string) =>
+      doing(() => {
+        if (fake) fake.state.name = next
+        held.name(next)
+      }),
     change: (next: TextPiece) => doing(() => held.change(next)),
     show: (next: boolean) => doing(() => held.show(next)),
     /** Lets one waiting request through and what follows from it happen. */
@@ -684,11 +695,29 @@ describe('before anything is rendered', () => {
     expect(page.renderPiece).not.toHaveBeenCalled()
     expect(fake.asked('announce')).toBe(0)
 
-    // Named since, in Settings: the window coming back to the front reads it.
+    // Named since, in another tab: this page has not heard, and the window coming back to the front reads it.
     fake.state.name = 'Ada'
     await doing(() => window.dispatchEvent(new Event('focus')))
     expect(page.publish.name).toBe('Ada')
     expect(page.publish.needs).toBeNull()
+  })
+
+  it('reads the list again when the account is named in Settings, with no window coming back to the front', async () => {
+    const fake = fakeServer()
+    fake.state.name = null
+    const page = await setup({ fake })
+    expect(page.publish.name).toBeNull()
+    expect(page.publish.needs).toContain('your account has none yet')
+    expect(fake.asked('list')).toBe(1)
+
+    // Settings is a panel of this page: the name is kept there, and nothing gives the window the focus back.
+    await page.name('Ada')
+    expect(fake.asked('list')).toBe(2)
+    expect(page.publish.name).toBe('Ada')
+    expect(page.publish.needs).toBeNull()
+
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage.kind).toBe('done')
   })
 
   it('refuses while nobody is signed in, and asks the server nothing', async () => {
@@ -785,6 +814,31 @@ describe('a render that clips', () => {
     expect(page.publish.stage.kind).toBe('clipped')
     expect(page.publish.willRender).toBe(true)
     await doing(() => page.publish.publish())
+    expect(page.renderPiece).toHaveBeenCalledTimes(2)
+    expect(fake.announced).toHaveLength(1)
+    expect(page.publish.stage.kind).toBe('done')
+  })
+
+  it('is measured anew when the piece has changed since: Publish anyway was said of the render before it', async () => {
+    const fake = fakeServer()
+    const peaks = [1.26, 1.5]
+    const page = await setup({ fake, file: async () => rendered(1 * MB, peaks.shift()) })
+
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage).toEqual({ kind: 'clipped', overDb: expect.closeTo(2.0, 1) as number })
+    // The question still stands on the page, and the render it was asked about is no longer the piece.
+    await page.change(piece({ key: { root: 4, scale: 'minor' } }))
+    expect(page.publish.stage.kind).toBe('clipped')
+
+    await doing(() => page.publish.publish({ allowClipping: true }))
+    expect(page.renderPiece).toHaveBeenCalledTimes(2)
+    expect(page.publish.stage).toEqual({ kind: 'clipped', overDb: expect.closeTo(3.5, 1) as number })
+    expect(page.publish.running).toBe(false)
+    expect(fake.asked('announce')).toBe(0)
+    expect(fake.asked('slice')).toBe(0)
+
+    // Said of this render, it sends it.
+    await doing(() => page.publish.publish({ allowClipping: true }))
     expect(page.renderPiece).toHaveBeenCalledTimes(2)
     expect(fake.announced).toHaveLength(1)
     expect(page.publish.stage.kind).toBe('done')
@@ -1057,6 +1111,19 @@ describe('the list', () => {
     await doing(() => window.dispatchEvent(new Event('focus')))
     expect(fake.asked('list')).toBe(2)
     expect(page.publish.pieces.map((each) => each.uid)).toEqual(['earlier-0003', 'earlier-0002', 'earlier-0001'])
+  })
+
+  it('is not read for a name that changes while its side has not been shown, and says no name of its own', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake, shown: false })
+    await page.name('Grace')
+    expect(fake.calls).toEqual([])
+    // The name it says is the one the server gives with the list.
+    expect(page.publish.name).toBeNull()
+
+    await page.show(true)
+    expect(fake.asked('list')).toBe(1)
+    expect(page.publish.name).toBe('Grace')
   })
 
   it('says why it could not be read, and reads again when asked', async () => {

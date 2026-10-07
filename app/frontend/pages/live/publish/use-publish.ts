@@ -61,7 +61,11 @@ export type PublishStage =
   | { kind: 'failed'; error: string }
 
 export interface PublishOptions {
-  /** Send a file that is over full scale: the panel's Publish anyway. */
+  /**
+   * Send the file that was held because it is over full scale: the panel's
+   * Publish anyway. It allows that one file. When another is picked by then,
+   * or the piece has changed and is rendered anew, the press is a plain one.
+   */
   allowClipping?: boolean
 }
 
@@ -74,12 +78,20 @@ interface UsePublishOptions {
   desktop?: boolean
   /** Somebody is signed in to the Rails app. */
   signedIn: boolean
+  /**
+   * The account's name as the page knows it; null for an account that has
+   * none, and while nobody is signed in. A name that is another than it was
+   * has the list read again: the name the panel shows and the checks go by
+   * is the one the server gives with the list, not this one.
+   */
+  accountName: string | null
   /** A request was refused for want of a sign-in: the page is to show itself signed out. */
   onSignedOut: () => void
   /**
    * The place's side of the Upload panel is on screen. The list is read the
    * first time it is, and from then on whenever the window comes back to the
-   * front: a page that never shows that side asks the server nothing.
+   * front or the account's name changes: a page that never shows that side
+   * asks the server nothing.
    */
   shown: boolean
   /**
@@ -342,6 +354,7 @@ export function usePublish({
   site = HOSTED_SITE,
   desktop = false,
   signedIn,
+  accountName,
   onSignedOut,
   shown,
   render,
@@ -437,9 +450,11 @@ export function usePublish({
   }, [server, asking, takeIn])
 
   // The list is read when the place's side is first on screen and there is
-  // somebody to read it for, and again when it may have changed: the window
-  // has the focus back, after a publish or a take-down in another tab, or a
-  // name given in Settings.
+  // somebody to read it for, and again when it may have changed. The window
+  // has the focus back, after a publish or a take-down in another tab. Or the
+  // page knows another name for the account: one given in Settings, which is
+  // a panel of this page, so no focus comes back to tell of it. The name is
+  // not read here: that it changed is what runs this again.
   useEffect(() => {
     if (!server || !signedIn) {
       // An answer still on its way is for nobody now, and the list was the account's that has gone.
@@ -453,7 +468,7 @@ export function usePublish({
     read()
     window.addEventListener('focus', read)
     return () => window.removeEventListener('focus', read)
-  }, [server, signedIn, seen, refresh, takeIn])
+  }, [server, signedIn, accountName, seen, refresh, takeIn])
 
   // Publishing ----------------------------------------------------------------------
 
@@ -493,13 +508,15 @@ export function usePublish({
             source = await renderRef.current('mp3')
           }
           const overDb = overFullScaleDb(source.peak)
+          // A file that is new at this press has not been shown to clip: Publish anyway was said
+          // of the one before it, so this one is measured and stops here when it is over.
           held = {
             bytes: source.blob,
             durationSec: source.durationSec,
             wave: source.wave,
             picked: file,
             piece: pieceNow,
-            clipped: overDb > 0 && !allowClipping,
+            clipped: overDb > 0,
             asked: null,
             transfer: null,
           }

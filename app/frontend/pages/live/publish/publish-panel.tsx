@@ -17,15 +17,11 @@ import { formatDuration } from '../export-file'
 import { PanelNote } from '../header-panel'
 import { SignInForm, messageOf } from '../session-controls'
 import { isRunning, type Soundcloud } from '../soundcloud/use-soundcloud'
+import { COPIED_MS, LINK, clipsBy } from '../upload-destination'
 import type { SavedSessions } from '../use-saved-sessions'
 import { useSwitchedOff } from '../use-station-notes'
 import type { PublishedPiece } from './server'
 import { megabytes, pickedMp3, type Publish, type PublishStage } from './use-publish'
-
-/** How long Copy says Copied. */
-const COPIED_MS = 1500
-
-const LINK = 'text-al-text underline decoration-al-hairline underline-offset-2 hover:text-al-accent'
 
 const SIGN_IN_LEAD = `Sign in to publish on ${PLACE.name}.`
 const ANYONE = 'Anyone can listen to this and save the file.'
@@ -50,9 +46,6 @@ function stageWords(stage: PublishStage): string {
   if (stage.kind !== 'sending') return STAGE_WORDS[stage.kind]
   return `${STAGE_WORDS.sending} ${megabytes(stage.sentBytes)} of ${megabytes(stage.totalBytes)}`
 }
-
-/** How far over full scale a file is, as Export says it. */
-const clipsBy = (overDb: number): string => `${overDb.toFixed(1)} dB`
 
 /** What Open says of itself, on the piece just published and on each row of the list. */
 const opensPage = (title: string): string =>
