@@ -334,12 +334,23 @@ describe('Again: another variant for a stroke that is on the field', () => {
   })
 
   it('takes one whose notes are not the ones the stroke plays, at the amounts Vary opens at and where it stood first', () => {
-    for (const amounts of [DEFAULT_VARY, { chords: 10, speed: 10, pattern: 10, touch: 25 }]) {
-      const through = pressed(12, amounts)
-      for (let n = 1; n < through.length; n += 1) {
-        expect(variantNotes(through[n]), `press ${n}`).not.toBe(variantNotes(through[n - 1]))
+    const FIRST: VaryAmounts = { chords: 10, speed: 10, pattern: 10, touch: 25 }
+    for (const amounts of [DEFAULT_VARY, FIRST]) {
+      // A phrase, and a held sound, which has few notes to vary: most of its variants play the notes as listed.
+      for (const sample of [phrase, pad]) {
+        const through = pressed(12, amounts, sample)
+        for (let n = 1; n < through.length; n += 1) {
+          expect(variantNotes(through[n]), `${sample.name}, press ${n}`).not.toBe(variantNotes(through[n - 1]))
+        }
       }
     }
+    // It looked past ones that differ by their touch alone: the pad's next variants in the order the seed gives them are mostly those.
+    const held = stroke(pad, variantToLay([], pad.id, SEED, FIRST))
+    const inOrder = Array.from({ length: 24 }, (_, n) => variantSampleId(pad.sound, variantSeed(SEED, pad.sound.number, n), FIRST))
+    const after = inOrder.slice(inOrder.indexOf(held.variant!) + 1)
+    const taken = variantAgain([held], held, SEED, FIRST)!
+    expect(after.indexOf(taken)).toBeGreaterThan(0)
+    expect(after.slice(0, after.indexOf(taken)).every((variant) => variantNotes(variant) === variantNotes(held.variant!))).toBe(true)
   })
 
   it('takes the next all the same where only the touch varies', () => {
