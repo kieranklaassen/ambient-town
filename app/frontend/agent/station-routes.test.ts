@@ -372,6 +372,7 @@ describe('a command of Find on a station in control mode', () => {
       onReseed: nothing,
       onExportPanel: nothing,
       onUploadPanel: nothing,
+      onPublishPanel: nothing,
       onAgent: nothing,
       onStopAgent: nothing,
       onStripView: nothing,
@@ -397,7 +398,7 @@ describe('a command of Find on a station in control mode', () => {
     const { result } = renderHook(() => usePaletteCommands(page()))
     const commands = result.current.map((command) => command.id)
     expect(commands.length).toBeGreaterThan(80)
-    expect(commands).toEqual(expect.arrayContaining(['mix.merge.7.9', 'mix.split.8']))
+    expect(commands).toEqual(expect.arrayContaining(['mix.merge.7.9', 'mix.split.8', 'panel.publish']))
     const unrouted = commands.filter((id) => findRoute(id) === null)
     expect(
       unrouted,
@@ -431,6 +432,8 @@ describe('a command of Find on a station in control mode', () => {
       // The station cell's two: a remote leaves with Play here.
       ['station.control', 'here'],
       ['station.play', 'here'],
+      // The panel turned to the public place: what the account has there is read and taken down on any station.
+      ['panel.publish', 'here'],
       ['hand.new', 'refuse'],
       ['panel.export', 'refuse'],
       ['panel.upload', 'refuse'],

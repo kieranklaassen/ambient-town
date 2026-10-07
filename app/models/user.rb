@@ -16,13 +16,17 @@ class User < ApplicationRecord
   has_one :soundcloud_connection, dependent: :destroy
   has_one :agent_key, class_name: "Agent::Key", dependent: :destroy
   has_many :soundcloud_uploads, dependent: :destroy
+  # Each piece removes its own audio and covers as it goes.
+  has_many :published_pieces, dependent: :destroy
   # The invitation the account was made by stays, as the owner's record of it.
   has_one :account_invitation, dependent: :nullify
 
-  normalizes :email_address, with: ->(e) { e.strip.downcase }
   # Squished of its spaces alone. What else `squish` takes out, a line break or a tab, is no
-  # part of a name and is left in to be refused.
-  normalizes :name, with: ->(name) { name.gsub(/\p{Zs}+/, " ").delete_prefix(" ").delete_suffix(" ") }
+  # part of a line and is left in to be refused.
+  ONE_LINE = ->(text) { text.gsub(/\p{Zs}+/, " ").delete_prefix(" ").delete_suffix(" ") }
+
+  normalizes :email_address, with: ->(e) { e.strip.downcase }
+  normalizes :name, with: ONE_LINE
 
   # A name is what other people are shown of an account, never its address. An account from
   # before there were names has none until its person gives one; one made by an invitation

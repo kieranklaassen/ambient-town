@@ -2,6 +2,8 @@
 
 **Upload** in the status bar (in the top bar's menu on a small screen) puts the piece on the field onto your own SoundCloud account: it sends a file you exported, or renders the piece as the Export panel is set, with a cover and text made from the piece, and gives the track's link back. The track is private unless you switch the panel to Public for that upload, and it is never offered for download.
 
+The panel has a second destination: the Square, a public place on the site itself where anyone can listen ([publishing.md](publishing.md)). A switch at the top of the panel says which of the two the piece goes to, and the cover and the text are the same for both. Until you choose, the panel opens on SoundCloud where an account is connected there and on the Square otherwise. This page is about the SoundCloud side. One transfer runs from a page at a time: while a piece is on its way to the Square, Upload is off and says why.
+
 Nothing in this work was ever sent to the real SoundCloud. It was built from SoundCloud's published API description and tested against a stand-in (`test/support/fake_soundcloud.rb`). What to look at on the first real upload is at the end.
 
 ## What you set up, once

@@ -17,6 +17,7 @@ import { PACKS as APP_PACKS, PACK_CHAIN_COUNT, PACK_PRESET_COUNT } from '@/audio
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { SCALES as APP_SCALES } from '@/audio/play-tools'
 import { VIBES as APP_VIBES } from '@/audio/vibes'
+import { PLACE } from '@/lib/place'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { SCHEMES } from '@/pages/live/scheme-switch'
 import {
@@ -158,6 +159,13 @@ describe('the sections of the landing page', () => {
     for (const feature of features) {
       for (const mark of feature.marks ?? []) expect(explained).toContain(mark)
     }
+  })
+
+  // The public place for published pieces has a name of its own, written once for the page's
+  // side (lib/place.ts). The landing page reads it from there, so a new name is a new name here.
+  it('names the public place for published pieces once among its features, as needing an account and untried', () => {
+    const named = features.filter((feature) => feature.name.includes(PLACE.name))
+    expect(named.map((feature) => feature.marks)).toEqual([['account', 'untried']])
   })
 
   it('shows a picture only where there is one, and says what it shows', () => {

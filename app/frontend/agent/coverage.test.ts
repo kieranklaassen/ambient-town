@@ -66,8 +66,11 @@ describe('the parity matrix', () => {
     // The eleventh is a login once more: accepting an invitation sets the name and the password of
     // a new account, on a page of its own that nobody is signed in on yet. The twelfth is what that
     // login is opened with: an invitation's address ends in its token, so copying it, sending it on
-    // and putting its note away stay with the person, and no tool is handed the address.
-    expect(personOnly).toBeLessThanOrEqual(12)
+    // and putting its note away stay with the person, and no tool is handed the address. The
+    // thirteenth is publishing again: a piece put on the site's public place is there for anyone to
+    // hear under the account's name and takes room under its limits, so the press is the person's,
+    // and the host hands no tool the function that makes it.
+    expect(personOnly).toBeLessThanOrEqual(13)
   })
 
   // `UPDATE_DOCS=1 npx vitest run app/frontend/agent/coverage.test.ts` rewrites the document's tables.

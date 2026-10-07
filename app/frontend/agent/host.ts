@@ -67,6 +67,7 @@ import type { Invitations } from '@/pages/live/use-invitations'
 import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
 import type { DisplaySize } from '@/pages/live/display-size'
+import type { Publish } from '@/pages/live/publish/use-publish'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
 import type { SampleFaults } from '@/pages/live/sample-faults'
@@ -706,6 +707,15 @@ export type AgentSoundcloud = Omit<
   'disconnect' | 'refresh' | 'scene' | 'another' | 'coverJpeg' | 'pickFile'
 >
 
+/**
+ * Publishing on the site's public place as the Upload panel's other side has
+ * it: what the account has published there and may hold, where a publish is,
+ * and a piece taken down. The press that publishes is left out: a published
+ * piece is public under the account's name, so it is the person's alone, and
+ * no tool can call what the host does not hand over.
+ */
+export type AgentPublish = Omit<Publish, 'publish'>
+
 /** One throw of the hand: the strokes it laid, whether the throw before was taken back first, and which throw it was. */
 export interface HandThrow {
   laid: readonly SampleRegion[]
@@ -746,6 +756,8 @@ export interface AgentHost {
   push: PushControl
   /** The Upload panel's state. It is the page's as last rendered, so a tool reads it again after `settle()`. */
   readonly soundcloud: AgentSoundcloud
+  /** The Upload panel's other side, the site's public place. It is the page's as last rendered, so a tool reads it again after `settle()`. */
+  readonly publish: AgentPublish
   /** The page's station among the account's; null where it has none (`AgentPageState.station`). */
   readonly station: AgentStation | null
   /** Gives the account a name, as Your name in Settings does: resolves null once the server has kept it, or with why it did not. Null where there is no account to name. */

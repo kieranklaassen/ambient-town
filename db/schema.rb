@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_05_090300) do
+ActiveRecord::Schema[8.1].define(version: 2026_10_07_010000) do
   create_table "account_invitations", force: :cascade do |t|
     t.datetime "accepted_at"
     t.datetime "created_at", null: false
@@ -112,6 +112,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_05_090300) do
     t.index ["member_id"], name: "index_piece_shares_on_member_id"
   end
 
+  create_table "published_pieces", force: :cascade do |t|
+    t.bigint "byte_size", null: false
+    t.bigint "bytes_received", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.text "description", default: "", null: false
+    t.float "duration", null: false
+    t.datetime "published_at"
+    t.string "slug", null: false
+    t.json "tags", default: [], null: false
+    t.string "title", null: false
+    t.string "uid", null: false
+    t.datetime "updated_at", null: false
+    t.integer "user_id", null: false
+    t.json "wave", default: [], null: false
+    t.index ["published_at", "id"], name: "index_published_pieces_on_published_at_and_id"
+    t.index ["slug"], name: "index_published_pieces_on_slug", unique: true
+    t.index ["user_id", "uid"], name: "index_published_pieces_on_user_id_and_uid", unique: true
+    t.index ["user_id"], name: "index_published_pieces_on_user_id"
+  end
+
   create_table "samples", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.string "name", null: false
@@ -198,6 +218,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_05_090300) do
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "agent_keys", "users"
   add_foreign_key "arrangements", "users"
+  add_foreign_key "published_pieces", "users"
   add_foreign_key "samples", "users"
   add_foreign_key "sessions", "users"
   add_foreign_key "sound_files", "users"

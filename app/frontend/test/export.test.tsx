@@ -32,6 +32,7 @@ import {
   formatTook,
   levelWarning,
   overFullScaleDb,
+  renderedFile,
   saveBlob,
   saveFile,
   summarizeExport,
@@ -976,6 +977,30 @@ describe('runExport', () => {
     // A render that will be an MP3 is asked to leave the encoding its decibel; a WAV alone is not.
     expect(mp3.asked).toEqual([{ passes: 1, shape: 'one-shot', ceilingDb: -1, notes: NO_NOTES }])
     expect(wav.asked).toEqual([{ passes: 1, shape: 'one-shot', notes: NO_NOTES }])
+  })
+
+  it('measures the wave of the sound it writes, and a file made from the export carries it', async () => {
+    const settings: ExportSettings = { format: 'both', shape: 'one-shot', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 }
+    const { deps: with_ } = deps(settings)
+    // A second that is half as loud in its second half.
+    const stepped = new Float32Array(SAMPLE_RATE).fill(0.5)
+    stepped.fill(0.25, SAMPLE_RATE / 2)
+    const done = await runExport(live, settings, NO_NOTES, undefined, {
+      ...with_,
+      render: async (engine: LiveEngine, options: BounceOptions) => ({
+        ...(await with_.render(engine, options)),
+        audio: { channels: [stepped, stepped], sampleRate: SAMPLE_RATE },
+      }),
+    })
+
+    expect(done.wave).toHaveLength(120)
+    expect(done.wave.slice(0, 60)).toEqual(new Array(60).fill(100))
+    expect(done.wave.slice(60)).toEqual(new Array(60).fill(50))
+
+    // Whichever file is sent on, it is the same sound: the wave goes with it.
+    const [wav, mp3] = done.files
+    expect(renderedFile(done, mp3)).toEqual({ blob: mp3.blob, name: mp3.name, durationSec: 1, peak: 0.25, wave: done.wave })
+    expect(renderedFile(done, wav).wave).toHaveLength(120)
   })
 
   it('asks a fade-out for its fade, and says of the files how long the fade was', async () => {

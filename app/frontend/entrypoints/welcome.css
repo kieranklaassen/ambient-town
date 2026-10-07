@@ -1917,23 +1917,31 @@ a.mark:hover {
   max-width: 76em;
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1120px) {
   /*
    * Where the parts do not fit beside the name they take a row of their own, pushed sideways
-   * under a finger. The name's row scrolls away with the page and the parts stay.
+   * under a finger. The name's row scrolls away with the page and the parts stay. With two
+   * cells after the parts, that is 40 pixels sooner than the rest of the page narrows.
    */
   .bar {
     top: -48px;
   }
 
+  /*
+   * The name's row holds two cells, the public place and the door, and a phone has room for
+   * them only close together: they stand at the right as a pair. On a screen too narrow for
+   * both, the door goes under the other and stays at the right.
+   */
   .bar-in {
     flex-wrap: wrap;
-    row-gap: 0;
+    justify-content: flex-end;
+    gap: 0 8px;
     height: auto;
   }
 
   .name {
     height: 48px;
+    margin-right: auto;
   }
 
   .bar nav {
@@ -1955,11 +1963,9 @@ a.mark:hover {
     flex: none;
     padding-block: 8px;
   }
+}
 
-  .bar .cell {
-    margin-left: auto;
-  }
-
+@media (max-width: 1080px) {
   .figures {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }

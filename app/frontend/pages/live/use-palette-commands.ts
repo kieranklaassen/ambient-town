@@ -3,6 +3,7 @@ import { useMemo, useRef } from 'react'
 import { REALIGN_CHOICES, REALIGN_LABELS, type Realign } from '@/audio/realign'
 import { MAX_BPM, MIN_BPM, bpmLabel, clampBpm } from '@/audio/tempo'
 import { VIBES } from '@/audio/vibes'
+import { PLACE } from '@/lib/place'
 import type { StationChoice } from '@/station/station-storage'
 
 import type { ShortcutAction } from './keymap'
@@ -23,6 +24,8 @@ export interface PaletteActions {
   onReseed: () => void
   onExportPanel: () => void
   onUploadPanel: () => void
+  /** Opens the Upload panel turned to the site's public place, where a piece is published. */
+  onPublishPanel: () => void
   onAgent: () => void
   /** Stops the agent where it is, whatever handed it the work: its window, Find, the Make row, a sketch. */
   onStopAgent: () => void
@@ -263,6 +266,14 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         group: 'Panels',
         words: 'cover publish share',
         run: () => now().onUploadPanel(),
+      },
+      // The same panel, turned to the site's public place: shown, and left open when it already is.
+      {
+        id: 'panel.publish',
+        title: `Show the upload panel for ${PLACE.name}`,
+        group: 'Panels',
+        words: 'publish public place piece listen address take down',
+        run: () => now().onPublishPanel(),
       },
       {
         id: 'panel.agent',

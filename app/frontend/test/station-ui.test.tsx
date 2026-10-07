@@ -298,6 +298,7 @@ function paletteActions(did: (what: string) => void): Omit<PaletteActions, 'onSh
     onReseed: () => did('reseed'),
     onExportPanel: () => did('export'),
     onUploadPanel: () => did('upload'),
+    onPublishPanel: () => did('publish'),
     onAgent: () => did('agent'),
     onStopAgent: () => did('stop-agent'),
     onStripView: () => did('strip-view'),

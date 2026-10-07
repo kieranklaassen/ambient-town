@@ -334,6 +334,9 @@ const INPUT = {
   // Refused whole, the report it gives with nothing to set as well: the panel's text is kept by this page and would go up with another piece.
   set_soundcloud: refuse('upload'),
   upload_to_soundcloud: refuse('upload'),
+  // What the account has published is the account's, whichever station asks: it is read and taken down here. Publishing is no tool's.
+  get_published: HERE,
+  unpublish_piece: HERE,
   get_map: HERE,
   set_map_mode: HERE,
   map_control: HERE,
@@ -565,6 +568,8 @@ const FIND: Readonly<Record<string, PressRow>> = {
   // The panels are for nothing but the export and the upload, so their commands answer as those do.
   'panel.export': stands('export_audio'),
   'panel.upload': stands('upload_to_soundcloud'),
+  // The same panel turned to the public place, where the account's pieces are listed and taken down: that side is read here, and its Publish says itself where a piece is published from.
+  'panel.publish': stands('get_published'),
   'panel.agent': 'here',
   'agent.stop': 'here',
   'focus.toggle': stands('set_layout'),

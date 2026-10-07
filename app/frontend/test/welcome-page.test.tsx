@@ -72,6 +72,7 @@ vi.mock('@/pages/welcome/sound', () => {
   }
 })
 
+import { PLACE } from '@/lib/place'
 import { FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES, TOWN } from '@/pages/welcome/copy'
 import { DRY, HEARD } from '@/pages/welcome/effects'
 import { waveform } from '@/pages/welcome/loop'
@@ -143,6 +144,22 @@ describe('the landing page', () => {
 
     const links = within(screen.getByRole('navigation', { name: 'On this page' })).getAllByRole('link')
     expect(links.map((link) => link.getAttribute('href'))).toEqual(SECTIONS.map((section) => `#${section.id}`))
+  })
+
+  // The list of the page's parts is pushed sideways on a narrow screen, so the way to the
+  // public place stands outside it, in the row the name and the door are in.
+  it('leads to the public place for published pieces from the bar, outside the list of its own parts', () => {
+    for (const inside of [false, true]) {
+      render(<Welcome inside={inside} />)
+
+      const bar = document.querySelector('.bar') as HTMLElement
+      const link = within(bar).getByRole('link', { name: PLACE.label })
+      expect(link.getAttribute('href')).toBe(PLACE.path)
+      expect(screen.getByRole('navigation', { name: 'On this page' }).contains(link)).toBe(false)
+      // The door is still there beside it, and still leads where it led.
+      expect(within(bar).getByRole('link', { name: inside ? INVITE.open : 'Enter code' }).getAttribute('href')).toBe(inside ? '/' : '#code')
+      cleanup()
+    }
   })
 
   it('offers a stranger the way to give a code, and one already let in the open door', () => {

@@ -272,7 +272,7 @@ const isActive = (status: UploadStatus): boolean =>
   status === 'receiving' || status === 'queued' || status === 'sending'
 
 /** The sign-in has gone. */
-const lapsed = (error: unknown): boolean => error instanceof ServerError && error.status === 401
+export const lapsed = (error: unknown): boolean => error instanceof ServerError && error.status === 401
 
 /** The server was not reached, or fell over: nothing is wrong with what was sent, and it can be sent again. */
 const passing = (error: unknown): boolean =>
@@ -287,7 +287,7 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(
  * an upload is on its way, and mostly says what it said before: taking that
  * in as new would draw the whole page again for nothing.
  */
-const sameData = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+export const sameData = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /**
  * The stage an upload is in, from what Rails says of it. A page that sends
@@ -319,14 +319,18 @@ function fieldsOf(text: Partial<TrackText>, wanted: (field: TextField) => boolea
   }
 }
 
-/** The scene as the file that goes up and is saved: painted off screen at full size. */
-async function coverFile(scene: CoverScene): Promise<Blob> {
+/**
+ * The scene as the file that goes up and is saved: painted off screen at
+ * full size. A published piece has the same scene a second time, `size`
+ * pixels a side, for the list it is shown in.
+ */
+export async function coverFile(scene: CoverScene, size: number = COVER_SIZE): Promise<Blob> {
   const canvas = document.createElement('canvas')
-  canvas.width = COVER_SIZE
-  canvas.height = COVER_SIZE
+  canvas.width = size
+  canvas.height = size
   const context = canvas.getContext('2d')
   if (!context) throw new Error('This browser could not draw the cover.')
-  paintCover(context, scene, COVER_SIZE)
+  paintCover(context, scene, size)
   return coverJpeg(canvas)
 }
 

@@ -1,0 +1,152 @@
+// What the server's renderer answers Rails with, asked as the render process asks it. There
+// is no window here, as there is none in that process.
+
+import { createInertiaApp } from '@inertiajs/react'
+import { JSDOM } from 'jsdom'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+
+import { PLACE } from '@/lib/place'
+import type { PublicPiece } from '@/pages/public-pieces/piece'
+import { pages as landing } from '@/pages/welcome/pages'
+
+import { render } from './render'
+
+type Asked = Parameters<typeof render>[0]
+
+const asked = (component: string, props: Record<string, unknown>, url: string) =>
+  ({ component, props: { errors: {}, ...props }, url, version: 'a build', flash: {} }) as unknown as Asked
+
+function piece(slug: string, more: Partial<PublicPiece> = {}): PublicPiece {
+  return {
+    slug,
+    title: slug,
+    by: 'Ada',
+    durationSec: 200,
+    publishedOn: '7 October 2026',
+    wave: [10, 60, 100, 35],
+    tags: [],
+    description: '',
+    path: `${PLACE.path}/${slug}`,
+    audio: `${PLACE.path}/${slug}/audio`,
+    cover: `${PLACE.path}/${slug}/cover`,
+    coverSmall: `${PLACE.path}/${slug}/cover-small`,
+    ...more,
+  }
+}
+
+const list = (pieces: PublicPiece[]) => asked('public-pieces/index', { title: PLACE.title, pieces, page: 1, older: false, newer: false }, PLACE.path)
+
+/** The body as a browser reads it: the page's data, and the root the page is rendered in. */
+async function sent(page: Asked) {
+  const rendered = await render(page)
+  const { document } = new JSDOM(`<!doctype html><html><head></head><body>${rendered!.body}</body></html>`).window
+  return { document, root: document.getElementById('app'), data: document.querySelector('script[data-page="app"]') }
+}
+
+describe('the public place, rendered on the server', () => {
+  it('has no window to lean on', () => {
+    expect(typeof window).toBe('undefined')
+  })
+
+  it('sends the list with each title as a link to its piece, each wave drawn, and the bar at the top', async () => {
+    const tide = piece('low-tide-k3x9qa', { title: 'Low tide' })
+    const fog = piece('fog-b2m4zt', { title: 'Fog', wave: [] })
+
+    const { root } = await sent(list([tide, fog]))
+
+    expect(root?.getAttribute('data-server-rendered')).toBe('true')
+    const rows = [...root!.querySelectorAll('ol li')]
+    expect(rows.map((row) => row.querySelector('a')!.textContent)).toEqual(['Low tide', 'Fog'])
+    expect(rows.map((row) => row.querySelector('a')!.getAttribute('href'))).toEqual([tide.path, fog.path])
+    expect(rows.map((row) => row.querySelector('.wave path')!.getAttribute('d')!.match(/M/g)!.length)).toEqual([4, 1])
+    expect(rows.map((row) => row.querySelector('img')!.getAttribute('src'))).toEqual([tide.coverSmall, fog.coverSmall])
+    const top = root!.querySelector('header')!
+    expect([...top.querySelectorAll('a')].map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      [PLACE.title, PLACE.path],
+      ['Ambient Town', '/'],
+    ])
+    // Nothing plays yet, and nothing is asked for.
+    expect(root!.querySelector('audio')!.getAttribute('preload')).toBe('none')
+    expect(root!.querySelector('audio')!.hasAttribute('src')).toBe(false)
+  })
+
+  it('sends the list with nothing on it as a page that says so', async () => {
+    const { root } = await sent(list([]))
+
+    expect(root!.querySelector('ol')).toBeNull()
+    expect(root!.querySelector('main a')!.getAttribute('href')).toBe('/')
+  })
+
+  it('sends a piece’s page with the browser’s own audio control on the piece’s audio', async () => {
+    const tide = piece('low-tide-k3x9qa', { title: 'Low tide', description: 'One take.\nNo edits.' })
+
+    const { root } = await sent(asked('public-pieces/show', { title: 'Low tide', piece: tide }, tide.path))
+
+    expect(root!.querySelector('h1')!.textContent).toBe('Low tide')
+    const control = root!.querySelector('audio[controls]')!
+    expect(control.getAttribute('src')).toBe(tide.audio)
+    expect(control.getAttribute('preload')).toBe('none')
+    expect(control.hasAttribute('hidden')).toBe(false)
+    expect(root!.querySelector('.piece-description')!.textContent).toBe('One take.\nNo edits.')
+    expect(root!.querySelector('.wave path')).not.toBeNull()
+  })
+
+  it('keeps the page whole when a title or a maker’s name opens a comment and a script', async () => {
+    const opens = '<!--<script>'
+    const titled = piece('titled', { title: opens })
+    const named = piece('named', { title: 'Named', by: opens })
+
+    const { root, data } = await sent(list([titled, named]))
+
+    // The root is in the page, after the data and not inside it, with both rows in it.
+    expect(root).not.toBeNull()
+    const rows = [...root!.querySelectorAll('ol li')]
+    expect(rows.map((row) => row.querySelector('a')!.textContent)).toEqual([opens, 'Named'])
+    expect(rows[1].querySelector('.piece-by')!.textContent).toBe(opens)
+    // The data is what was sent, and nothing after it was read as part of it.
+    const read = JSON.parse(data!.textContent!)
+    expect(read.props.pieces.map((sent: PublicPiece) => [sent.title, sent.by])).toEqual([
+      [opens, 'Ada'],
+      ['Named', opens],
+    ])
+  })
+
+  it('sends a piece’s words as text, whatever is written in them', async () => {
+    const written = '</script><script>alert(1)</script><a href="https://example.com">here</a>'
+    const marked = piece('marked', { title: written, by: written, description: written, tags: [written] })
+
+    const { document, root, data } = await sent(asked('public-pieces/show', { title: written, piece: marked }, marked.path))
+
+    expect(document.querySelectorAll('script')).toHaveLength(1)
+    expect(root!.querySelectorAll('article a')).toHaveLength(0)
+    expect(root!.querySelector('h1')!.textContent).toBe(written)
+    expect(root!.querySelector('.piece-description')!.textContent).toBe(written)
+    expect(JSON.parse(data!.textContent!).props.piece.description).toBe(written)
+  })
+})
+
+describe('the landing page, rendered on the server', () => {
+  it('is rendered by the same process, to the very markup it had', async () => {
+    const page = asked('welcome/show', { inside: false, piece: 1 }, '/')
+    // What the renderer did while the landing page was the only page it had.
+    const before = await createInertiaApp({
+      page,
+      render: renderToString,
+      resolve: (name) => landing[name],
+      setup: ({ App, props }) => createElement(App, props),
+    })
+
+    const now = await render(page)
+
+    expect(now).toEqual(before)
+    expect(now!.body).toContain('Paint sound onto a slow loop.')
+  })
+})
+
+describe('a page that is not rendered on the server', () => {
+  it('is refused by name', async () => {
+    await expect(render(asked('live/index', {}, '/'))).rejects.toThrow('live/index is not rendered on the server')
+  })
+})

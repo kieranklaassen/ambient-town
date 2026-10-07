@@ -519,6 +519,29 @@ describe('upload_to_soundcloud', () => {
     release()
   })
 
+  it('does not start an upload while a publish runs: one transfer goes from a page at a time', async () => {
+    const host = await withPiece()
+    let landed = () => {}
+    host.publishRun.send = () =>
+      new Promise<void>((resolve) => {
+        landed = resolve
+      })
+    // The person's press on Publish, on the panel's other side.
+    const publishing = host.pressPublish()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(host.publish.running).toBe(true)
+    expect(await refusal(host, 'upload_to_soundcloud')).toMatch(
+      /is being published.*one transfer runs at a time.*get_published with waitSec waits for it/,
+    )
+    expect(await refusal(host, 'upload_to_soundcloud', { retry: true })).toMatch(/get_published with waitSec/)
+    expect(host.log).toEqual(['publish', 'render'])
+    expect(host.soundcloud.stage).toEqual({ kind: 'idle' })
+    // Once the publish has ended, the upload goes.
+    landed()
+    await publishing
+    expect((await call(host, 'upload_to_soundcloud')).stage).toBe('done')
+  })
+
   it('refuses while the panel is set to public: publishing publicly is the person\'s press', async () => {
     const host = await withPiece()
     await call(host, 'set_soundcloud', { sharing: 'public' })
@@ -756,9 +779,9 @@ describe('SoundCloud in the parity matrix', () => {
     expect(privately[0].tools).toEqual(['upload_to_soundcloud'])
     // Those two, the six from before (a browser's prompts, the logins, and listening), and
     // since then the API key the person gives the desktop app, the folder they pick for it to watch,
-    // the invitation a person accepts with a name and a password of their own, and the address of
-    // an invitation, which the person copies and sends on.
-    expect(coverageCounts().personOnly).toBe(12)
+    // the invitation a person accepts with a name and a password of their own, the address of
+    // an invitation, which the person copies and sends on, and publishing on the site's public place.
+    expect(coverageCounts().personOnly).toBe(13)
   })
 
   it('has a row for what each control of the Upload panel does', () => {
