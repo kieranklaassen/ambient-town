@@ -16,6 +16,8 @@ class User < ApplicationRecord
   has_one :soundcloud_connection, dependent: :destroy
   has_one :agent_key, class_name: "Agent::Key", dependent: :destroy
   has_many :soundcloud_uploads, dependent: :destroy
+  # Each piece removes its own audio and covers as it goes.
+  has_many :published_pieces, dependent: :destroy
   # The invitation the account was made by stays, as the owner's record of it.
   has_one :account_invitation, dependent: :nullify
 
