@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 
 import { PLACE } from '@/lib/place'
 import { RADIO } from '@/lib/radio'
-import { PLAYER, STAGE } from '@/pages/public-pieces/copy'
+import { OWN, PLAYER, STAGE } from '@/pages/public-pieces/copy'
 import type { PublicPiece } from '@/pages/public-pieces/piece'
 import { pages as landing } from '@/pages/welcome/pages'
 
@@ -75,6 +75,18 @@ describe('the public place, rendered on the server', () => {
     // Nothing plays yet, and nothing is asked for.
     expect(root!.querySelector('audio')!.getAttribute('preload')).toBe('none')
     expect(root!.querySelector('audio')!.hasAttribute('src')).toBe(false)
+  })
+
+  it('sends the same page to everyone: nothing in it says whose a piece is, and nobody is offered Delete', async () => {
+    const tide = piece('low-tide-k3x9qa', { title: 'Low tide' })
+
+    const listed = await sent(list([tide]))
+    const shown = await sent(asked('public-pieces/show', { title: 'Low tide', piece: tide }, tide.path))
+
+    for (const { root } of [listed, shown]) {
+      expect(root!.querySelector('[data-own], .piece-delete, .piece-ask')).toBeNull()
+      expect([...root!.querySelectorAll('button')].map((button) => button.textContent).filter((said) => said === OWN.delete)).toEqual([])
+    }
   })
 
   it('sends the list with nothing on it as a page that says so', async () => {

@@ -935,7 +935,7 @@ message.
 | Publish the piece on the Square for anyone to hear, or to play | Export panel, Publish, turned to Square, Publish | Person only | A published piece is public under the account's name and takes room under its limits, so publishing is the person's own press: no tool publishes. get_published says what stands in the way of the press (an export that is still to be made is export_audio's), and with waitSec waits for a publish that runs and answers with the address. An export that is only a WAV has its MP3 written at the press, and a playable piece is put together as its file at the press, with its recordings; published as both, the two go up as one piece. |
 | Publish a file that clips as it is | Export panel, Publish, turned to Square, Publish anyway | `get_published` | A publish, so the person's own press as well. get_published says by how many dB the file clips, as clipsByDb: the agent lowers the master (set_control master.gain) and exports again (export_audio) for their next press of Publish, or leaves this one to them. |
 | See the pieces you have published, each with its length, or that it is playable, and the day it was published | Export panel, Publish, turned to Square, Your published pieces | `get_published` | Each with its pieceId, kind, whether there is audio of it, title, address, length, size and date, the newest first. |
-| Take a published piece down from the Square | Export panel, Publish, turned to Square, Take down on a row of Your published pieces, which asks first; Cancel leaves it | `unpublish_piece` | Cannot be undone; the agent is told to ask first. The piece's page, audio and covers are gone and its address stops working. It makes room under the limits. |
+| Delete a piece of yours from the Square, which takes it down | Export panel, Publish, turned to Square, Delete on a row of Your published pieces, which asks first; Cancel leaves it. On the Square itself, signed in: Delete under the date of a piece of your own in the list, and beside Copy link on its page, which asks first; Keep leaves it. Find, Show Publish for the Square | `unpublish_piece` | Cannot be undone; the agent is told to ask first. The piece's page, audio or file, and covers are gone, its address stops working, and it is off the Radio. It makes room under the limits. Nobody but the account that published a piece is shown Delete on it. |
 
 <!-- matrix:end -->
 
@@ -1187,7 +1187,7 @@ message.
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |
 | `get_published` | Read what is published on the Square | reads only |
 | `set_published` | Choose what is published on the Square |  |
-| `unpublish_piece` | Take a piece down from the Square | cannot be undone |
+| `unpublish_piece` | Delete a published piece from the Square | cannot be undone |
 | `get_map` | Read the key and MIDI maps | reads only |
 | `set_map_mode` | Key or MIDI Map mode |  |
 | `map_control` | Map a key or controller |  |

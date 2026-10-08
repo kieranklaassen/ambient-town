@@ -21,6 +21,10 @@ const inertia = vi.hoisted(() => ({
   visit: (address: string): void => {
     throw new Error(`nothing is open to visit ${address} from`)
   },
+  /** The address of the page that is open, which a reload asks for again. */
+  at: '',
+  /** Every visit the page itself asked for, a reload under the address it read again. */
+  asked: [] as string[],
 }))
 
 vi.mock('@inertiajs/react', async () => {
@@ -47,6 +51,17 @@ vi.mock('@inertiajs/react', async () => {
         if (!inertia.heard.has(name)) inertia.heard.set(name, new Set())
         inertia.heard.get(name)!.add(hear)
         return () => inertia.heard.get(name)!.delete(hear)
+      },
+      // A visit the page asks for itself, and the page it is on read again: each says when it has ended.
+      visit: (address: string, options?: { onFinish?: () => void }) => {
+        inertia.asked.push(address)
+        inertia.visit(address)
+        options?.onFinish?.()
+      },
+      reload: (options?: { onFinish?: () => void }) => {
+        inertia.asked.push(inertia.at)
+        inertia.visit(inertia.at)
+        options?.onFinish?.()
       },
     },
   }
@@ -88,9 +103,9 @@ vi.mock('@/pages/public-pieces/stage-engine', async (original) => {
 
 import { PLACE } from '@/lib/place'
 import { RADIO } from '@/lib/radio'
-import { GONE, HOME, LIST, PAGER, PIECE, PLAYER, STAGE } from '@/pages/public-pieces/copy'
+import { GONE, HOME, LIST, OWN, PAGER, PIECE, PLAYER, STAGE } from '@/pages/public-pieces/copy'
 import { pages } from '@/pages/public-pieces/pages'
-import type { PublicPiece } from '@/pages/public-pieces/piece'
+import { pagePath, type PublicPiece } from '@/pages/public-pieces/piece'
 import { forgetAsked } from '@/pages/public-pieces/stage-engine'
 import type { Stage, StageState } from '@/player/stage'
 
@@ -165,7 +180,10 @@ function Site({ first }: { first: Answer }) {
   inertia.visit = (address) => {
     for (const hear of inertia.heard.get('start') ?? []) hear({ detail: {}, preventDefault: () => {} })
     const answer = answers.get(address)
-    if (answer) return setAt((before) => ({ answer, visits: before.visits + 1 }))
+    if (answer) {
+      inertia.at = address
+      return setAt((before) => ({ answer, visits: before.visits + 1 }))
+    }
     let taken = false
     for (const hear of inertia.heard.get('httpException') ?? []) {
       hear({ detail: { response: { status: 404 } }, preventDefault: () => (taken = true) })
@@ -184,7 +202,36 @@ function Site({ first }: { first: Answer }) {
 }
 
 function open(address: string) {
+  inertia.at = address
   return render(<Site first={answers.get(address)!} />)
+}
+
+/**
+ * The account's side of the server, which a page asks with `fetch`: which pieces are the
+ * visitor's own, and a delete. Nobody is signed in until a test says who is.
+ */
+const account = {
+  /** The visitor's published pieces, as the server names them: none for a stranger. */
+  mine: [] as { slug: string; uid: string }[],
+  /** What a delete is refused with; null deletes. */
+  refusal: null as { status: number; error?: string } | null,
+  /** Every request, in order. */
+  asked: [] as { path: string; method: string; token: string | undefined }[],
+}
+
+/** The visitor is signed in to the account that published these pieces. */
+const signedIn = (...own: PublicPiece[]) => {
+  account.mine = own.map((mine) => ({ slug: mine.slug, uid: `uid-${mine.slug}` }))
+}
+
+/** Until what was asked of the server has been answered and drawn. */
+const answered = () => act(() => new Promise<void>((done) => setTimeout(done)))
+
+/** A page, opened, once the server has said which pieces are the visitor's. */
+async function opened(address: string) {
+  const page = open(address)
+  await answered()
+  return page
 }
 
 const set = (element: HTMLMediaElement, name: 'paused' | 'duration', value: unknown) =>
@@ -203,6 +250,10 @@ const bar = () => screen.getByRole('region', { name: PLAYER.bar })
 /** On a playable piece's page, the audio that was published beside it: its label and what plays it. */
 const recording = () => document.querySelector('.piece-recording') as HTMLElement
 const frame = () => act(() => new Promise<void>((drawn) => requestAnimationFrame(() => drawn())))
+/** Delete, on a piece of the visitor's own, where it is shown; the question it asks, and the question's two answers. */
+const remove = (of: PublicPiece) => screen.queryByRole('button', { name: `${OWN.delete} ${of.title}` })
+const question = (of: PublicPiece) => screen.queryByRole('group', { name: `${OWN.delete} ${of.title}` })
+const answer = (of: PublicPiece, name: string) => within(question(of)!).getByRole('button', { name }) as HTMLButtonElement
 
 /** A press on a wave, at a part of its width from 0 to 1. */
 function press(on: HTMLElement, part: number) {
@@ -221,6 +272,17 @@ beforeEach(() => {
     [estuary.path, page(estuary)],
   ])
   inertia.heard.clear()
+  inertia.asked.length = 0
+  account.mine = []
+  account.refusal = null
+  account.asked.length = 0
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
+    const method = init.method ?? 'GET'
+    account.asked.push({ path, method, token: (init.headers as Record<string, string>)['X-CSRF-Token'] })
+    if (method === 'GET') return Response.json(account.mine.length > 0 ? { pieces: account.mine, token: 'a token' } : { pieces: [] })
+    if (account.refusal) return Response.json({ error: account.refusal.error }, { status: account.refusal.status })
+    return Response.json({ pieces: [] })
+  })
   script.atHand = true
   script.thrown = null
   script.lost = false
@@ -820,6 +882,282 @@ describe('moving between the pages', () => {
     fireEvent.click(title(dusk))
     expect(screen.queryByText(GONE)).toBeNull()
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Dusk')
+  })
+})
+
+describe('a piece of the visitor’s own', () => {
+  it('shows a stranger no Delete, on the list or on a piece’s page, and asks the server once however many pages are visited', async () => {
+    await opened(PLACE.path)
+    expect(screen.queryByRole('button', { name: new RegExp(`^${OWN.delete}`) })).toBeNull()
+    expect(document.querySelector('[data-own]')).toBeNull()
+
+    fireEvent.click(title(tide))
+    await answered()
+    expect(screen.queryByRole('button', { name: new RegExp(`^${OWN.delete}`) })).toBeNull()
+
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('link', { name: PLACE.title }))
+    await answered()
+    expect(account.asked).toEqual([{ path: '/published/mine', method: 'GET', token: undefined }])
+  })
+
+  it('shows Delete on the rows the server says are the visitor’s, and on no other, once it has said so', async () => {
+    signedIn(fog)
+    open(PLACE.path)
+    // As the server rendered it, and as a stranger has it: nothing says whose a piece is.
+    expect(remove(fog)).toBeNull()
+
+    await answered()
+
+    expect(within(row(fog)).getByRole('button', { name: `${OWN.delete} Fog` }).textContent).toBe(OWN.delete)
+    expect(row(fog).hasAttribute('data-own')).toBe(true)
+    expect(remove(tide)).toBeNull()
+    expect(remove(dusk)).toBeNull()
+    expect(row(tide).hasAttribute('data-own')).toBe(false)
+    expect(question(fog)).toBeNull()
+  })
+
+  it('asks first, in the row: Keep has the focus, leaves the piece where it is, and hands the focus back to Delete', async () => {
+    signedIn(fog)
+    await opened(PLACE.path)
+
+    fireEvent.click(remove(fog)!)
+
+    expect(row(fog).contains(question(fog))).toBe(true)
+    expect(question(fog)!.textContent).toContain(OWN.ask('Fog', false))
+    expect(OWN.ask('Fog', false)).toContain('its audio')
+    expect(document.activeElement).toBe(answer(fog, OWN.keep))
+    // The question stands where Delete stood.
+    expect(remove(fog)).toBeNull()
+
+    fireEvent.click(answer(fog, OWN.keep))
+
+    expect(question(fog)).toBeNull()
+    expect(document.activeElement).toBe(remove(fog))
+    expect(row(fog)).toBeTruthy()
+    expect(account.asked.filter((asked) => asked.method === 'DELETE')).toEqual([])
+  })
+
+  it('deletes on the answer: the row goes, the list is read again, and the foot says so until the next visit', async () => {
+    signedIn(fog, dusk)
+    await opened(PLACE.path)
+    fireEvent.click(remove(fog)!)
+    // What the server answers once the piece is gone.
+    answers.set(PLACE.path, list([tide, dusk]))
+    answers.delete(fog.path)
+
+    fireEvent.click(answer(fog, OWN.yes))
+    await answered()
+
+    expect(account.asked.at(-1)).toEqual({ path: `/published/uid-${fog.slug}`, method: 'DELETE', token: 'a token' })
+    expect(inertia.asked).toEqual([PLACE.path])
+    expect(screen.queryByRole('link', { name: 'Fog' })).toBeNull()
+    expect(row(tide)).toBeTruthy()
+    expect(screen.getByText(OWN.deleted('Fog')).getAttribute('role')).toBe('status')
+    // The piece that is left is still the visitor's to delete.
+    expect(remove(dusk)).toBeTruthy()
+
+    fireEvent.click(title(tide))
+    expect(screen.queryByText(OWN.deleted('Fog'))).toBeNull()
+  })
+
+  it('takes the row away before the list has been read again, and shows that nothing is left when it was the only one', async () => {
+    signedIn(fog)
+    answers.set(PLACE.path, list([fog]))
+    await opened(PLACE.path)
+    fireEvent.click(remove(fog)!)
+
+    // The server's list still has the piece when it is read again: the page does not show it.
+    fireEvent.click(answer(fog, OWN.yes))
+    await answered()
+
+    expect(document.querySelector('ol')).toBeNull()
+    expect(screen.getByText(LIST.empty)).toBeTruthy()
+  })
+
+  it('waits for the server with both answers held, and deletes once however often the answer is pressed', async () => {
+    signedIn(fog)
+    await opened(PLACE.path)
+    fireEvent.click(remove(fog)!)
+
+    fireEvent.click(answer(fog, OWN.yes))
+    expect(answer(fog, OWN.deleting).disabled).toBe(true)
+    expect(answer(fog, OWN.keep).disabled).toBe(true)
+    fireEvent.click(answer(fog, OWN.deleting))
+    await answered()
+
+    expect(account.asked.filter((asked) => asked.method === 'DELETE')).toHaveLength(1)
+  })
+
+  it('stops the piece if it was playing, and the bar at the foot goes with it', async () => {
+    signedIn(fog)
+    await opened(PLACE.path)
+    fireEvent.click(play(fog, row(fog)))
+    fireEvent.playing(sound())
+    expect(bar()).toBeTruthy()
+    fireEvent.click(remove(fog)!)
+    answers.set(PLACE.path, list([tide, dusk]))
+
+    fireEvent.click(answer(fog, OWN.yes))
+    await answered()
+
+    expect(sound().paused).toBe(true)
+    expect(screen.queryByRole('region', { name: PLAYER.bar })).toBeNull()
+  })
+
+  it('leaves another piece playing, which no longer plays on into the one that was deleted', async () => {
+    signedIn(fog)
+    await opened(PLACE.path)
+    fireEvent.click(play(tide, row(tide)))
+    fireEvent.playing(sound())
+    fireEvent.click(remove(fog)!)
+    answers.set(PLACE.path, list([tide, dusk]))
+
+    fireEvent.click(answer(fog, OWN.yes))
+    await answered()
+
+    expect(sound().paused).toBe(false)
+    expect(sound().getAttribute('src')).toBe(tide.audio)
+    fireEvent.ended(sound())
+    expect(sound().getAttribute('src')).toBe(dusk.audio)
+  })
+
+  it('says why when the piece was not deleted, leaves it in the list, and deletes it at the next press', async () => {
+    signedIn(fog)
+    await opened(PLACE.path)
+    account.refusal = { status: 422, error: 'This page is out of date. Reload it and try again.' }
+    fireEvent.click(remove(fog)!)
+
+    fireEvent.click(answer(fog, OWN.yes))
+    await answered()
+
+    const why = within(question(fog)!).getByRole('alert')
+    expect(why.textContent).toBe(OWN.failed('Fog', 'This page is out of date. Reload it and try again.'))
+    expect(row(fog)).toBeTruthy()
+    expect(inertia.asked).toEqual([])
+    expect(screen.queryByText(OWN.deleted('Fog'))).toBeNull()
+    expect(answer(fog, OWN.yes).disabled).toBe(false)
+
+    account.refusal = null
+    answers.set(PLACE.path, list([tide, dusk]))
+    fireEvent.click(answer(fog, OWN.yes))
+    await answered()
+
+    expect(screen.queryByRole('link', { name: 'Fog' })).toBeNull()
+    expect(screen.getByText(OWN.deleted('Fog'))).toBeTruthy()
+  })
+
+  it('takes the reason away with Keep, so the question is asked afresh the next time', async () => {
+    signedIn(fog)
+    await opened(PLACE.path)
+    account.refusal = { status: 500 }
+    fireEvent.click(remove(fog)!)
+    fireEvent.click(answer(fog, OWN.yes))
+    await answered()
+    expect(within(question(fog)!).getByRole('alert').textContent).toBe(OWN.failed('Fog', OWN.answered(500)))
+
+    fireEvent.click(answer(fog, OWN.keep))
+    fireEvent.click(remove(fog)!)
+
+    expect(within(question(fog)!).queryByRole('alert')).toBeNull()
+  })
+
+  it('leads back to the page before when the last row of a later page of the list is deleted', async () => {
+    signedIn(dusk)
+    answers.set(PLACE.path, list([tide, fog], { older: true }))
+    answers.set(pagePath(2), list([dusk], { page: 2, newer: true }))
+    await opened(pagePath(2))
+    fireEvent.click(remove(dusk)!)
+    // The second page is past the end of the list once its one piece is gone.
+    answers.delete(pagePath(2))
+    answers.set(PLACE.path, list([tide, fog]))
+
+    fireEvent.click(answer(dusk, OWN.yes))
+    await answered()
+
+    expect(inertia.asked).toEqual([PLACE.path])
+    expect(row(tide)).toBeTruthy()
+    expect(screen.queryByText(GONE)).toBeNull()
+    expect(screen.getByText(OWN.deleted('Dusk'))).toBeTruthy()
+  })
+
+  it('has Delete beside Copy link on the piece’s own page, and leads to the list once the piece is deleted there', async () => {
+    signedIn(tide)
+    await opened(tide.path)
+    const about = screen.getByRole('article')
+    expect(about.contains(remove(tide))).toBe(true)
+    expect(remove(tide)!.previousElementSibling?.textContent).toBe(PIECE.copy)
+
+    fireEvent.click(remove(tide)!)
+    expect(about.contains(question(tide))).toBe(true)
+    answers.set(PLACE.path, list([fog, dusk]))
+    answers.delete(tide.path)
+    fireEvent.click(answer(tide, OWN.yes))
+    await answered()
+
+    expect(account.asked.at(-1)).toEqual({ path: `/published/uid-${tide.slug}`, method: 'DELETE', token: 'a token' })
+    expect(inertia.asked).toEqual([PLACE.path])
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(PLACE.title)
+    expect(screen.queryByRole('link', { name: 'Low tide' })).toBeNull()
+    expect(screen.getByText(OWN.deleted('Low tide'))).toBeTruthy()
+  })
+
+  it('shows no Delete on the page of someone else’s piece, to an account that has pieces of its own', async () => {
+    signedIn(tide)
+    await opened(fog.path)
+
+    expect(screen.queryByRole('button', { name: new RegExp(`^${OWN.delete}`) })).toBeNull()
+  })
+
+  it('deletes a playable piece from its page, where the question says its file goes, and lets go of its stage', async () => {
+    signedIn(harbour)
+    await opened(harbour.path)
+    fireEvent.click(stagePlay(harbour))
+    const stage = await arrive()
+
+    fireEvent.click(remove(harbour)!)
+    expect(question(harbour)!.textContent).toContain(OWN.ask('Harbour', true))
+    expect(OWN.ask('Harbour', true)).toContain('its file')
+    answers.delete(harbour.path)
+    fireEvent.click(answer(harbour, OWN.yes))
+    await answered()
+
+    expect(inertia.asked).toEqual([PLACE.path])
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(PLACE.title)
+    expect(stage.close).toHaveBeenCalled()
+  })
+
+  it('asks of a playable piece with audio beside it that its file and its audio go, and the recording that plays stops with it', async () => {
+    signedIn(estuary)
+    await opened(estuary.path)
+    fireEvent.click(play(estuary, recording()))
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+
+    fireEvent.click(remove(estuary)!)
+    expect(question(estuary)!.textContent).toContain(OWN.ask('Estuary', true, true))
+    expect(OWN.ask('Estuary', true, true)).toContain('its file, its audio and its cover')
+    // Of a playable piece with no audio it says the file alone, as before.
+    expect(OWN.ask('Harbour', true)).not.toContain('its audio')
+    answers.delete(estuary.path)
+    fireEvent.click(answer(estuary, OWN.yes))
+    await answered()
+
+    expect(account.asked.at(-1)).toEqual({ path: `/published/uid-${estuary.slug}`, method: 'DELETE', token: 'a token' })
+    expect(inertia.asked).toEqual([PLACE.path])
+    expect(screen.queryByRole('region', { name: PLAYER.bar })).toBeNull()
+  })
+
+  it('deletes a playable piece from its row of the list', async () => {
+    signedIn(harbour)
+    answers.set(PLACE.path, list([harbour, tide]))
+    await opened(PLACE.path)
+    fireEvent.click(within(row(harbour)).getByRole('button', { name: `${OWN.delete} Harbour` }))
+    answers.set(PLACE.path, list([tide]))
+
+    fireEvent.click(answer(harbour, OWN.yes))
+    await answered()
+
+    expect(screen.queryByRole('link', { name: 'Harbour' })).toBeNull()
+    expect(row(tide)).toBeTruthy()
   })
 })
 

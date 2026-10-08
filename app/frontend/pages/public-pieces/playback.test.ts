@@ -447,6 +447,42 @@ describe('pausing for something else that is about to sound', () => {
   })
 })
 
+describe('a piece that was deleted', () => {
+  it('stops if it is the one loaded, and nothing is loaded in its place', () => {
+    const { sound, playback } = playing()
+    playback.toggle(second, list)
+    sound.says('playing')
+    let told = 0
+    playback.subscribe(() => (told += 1))
+
+    playback.drop(second)
+
+    expect(sound.paused).toBe(true)
+    expect(playback.playing()).toEqual({ piece: null, status: 'stopped', failed: false })
+    expect(told).toBe(1)
+    // What the element says of the pause that followed is no news.
+    sound.says('pause')
+    expect(told).toBe(1)
+  })
+
+  it('leaves another piece playing, and is passed over when that one ends', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, list)
+    sound.says('playing')
+    let told = 0
+    playback.subscribe(() => (told += 1))
+
+    playback.drop(second)
+
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toEqual({ piece: first, status: 'playing', failed: false })
+    expect(told).toBe(0)
+
+    sound.says('ended')
+    expect(sound.src).toBe(third.audio)
+  })
+})
+
 describe('a piece that cannot be played', () => {
   it('says so, and leaves the others playable', () => {
     const { sound, playback } = playing()

@@ -133,6 +133,84 @@
   text-align: right;
 }
 
+/*
+ * Delete, which only the account that published a piece is shown on it (delete.tsx). In a
+ * row it stands under the date, in the date's column, so a row of one's own is laid out as
+ * every other row is.
+ */
+
+.piece-delete {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 12px/20px var(--mono);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--lm-muted);
+  cursor: pointer;
+}
+
+.piece-delete:hover {
+  color: var(--lm-danger);
+}
+
+.piece-row .piece-delete {
+  grid-area: 1 / 6;
+  align-self: end;
+  justify-self: end;
+}
+
+/* The date is set in the same cell by name: left to find its own place, it would go to the next line, round Delete. */
+.piece-row[data-own] .piece-date {
+  grid-area: 1 / 6;
+  align-self: start;
+}
+
+/* The question Delete asks, across the row under it or under a piece's words, with its two answers. */
+
+.piece-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  grid-column: 1 / -1;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--lm-hairline);
+}
+
+.piece-ask p {
+  flex: 1 1 280px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  color: var(--lm-muted);
+}
+
+/* Why a piece was not deleted has the line to itself, over the answers. */
+.piece-ask p[role='alert'] {
+  flex-basis: 100%;
+  order: -1;
+  color: var(--lm-danger);
+}
+
+.piece-ask .cell:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.cell-danger {
+  border-color: var(--lm-danger);
+  background: var(--lm-danger);
+  color: var(--lm-bg);
+}
+
+.cell-danger:hover {
+  border-color: var(--lm-danger);
+  filter: brightness(1.08);
+}
+
 /* Play: a cell of the instrument, filled while its piece plays. */
 
 .piece-play {
@@ -307,6 +385,19 @@
 
 .piece-about .cell {
   margin-top: 28px;
+}
+
+/* Delete stands beside Copy link, and its question under both. */
+.piece-about .cell + .cell {
+  margin-left: 8px;
+}
+
+.piece-about .piece-ask {
+  margin-top: 20px;
+}
+
+.piece-about .piece-ask .cell {
+  margin: 0;
 }
 
 /*
@@ -742,6 +833,25 @@ a.piece-play {
 
   .piece-row .piece-date {
     grid-area: date;
+  }
+
+  /* A row of one's own has Delete at the end of its second line, as tall as a finger needs. */
+  .piece-row[data-own] {
+    grid-template-columns: 48px minmax(0, 1fr) auto auto auto;
+    grid-template-areas:
+      'cover names names names play'
+      'wave wave length date delete';
+  }
+
+  .piece-row[data-own] .piece-date {
+    grid-area: date;
+    align-self: center;
+  }
+
+  .piece-row .piece-delete {
+    grid-area: delete;
+    align-self: center;
+    min-height: 40px;
   }
 
   .piece-row .piece-live {

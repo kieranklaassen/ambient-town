@@ -1074,7 +1074,7 @@ describe('a playable piece', () => {
       'Anyone can play this and save the piece itself, with its recordings. It is shown as by Ada.',
     )
     expect(info('publish-piece')).toBe(
-      `Puts the piece itself on ${PLACE.name}, as it stands at this press, with the cover and the text above. Anyone can play it there, and save it whole with its recordings. Take down, in the list under it, removes it again.`,
+      `Puts the piece itself on ${PLACE.name}, as it stands at this press, with the cover and the text above. Anyone can play it there, and save it whole with its recordings. Delete, in the list under it, removes it again.`,
     )
     expect(undescribedControls(page.container)).toEqual([])
     expect(page.pack).not.toHaveBeenCalled()
@@ -1302,7 +1302,7 @@ describe('a piece published as both', () => {
     expect(button('publish-piece').disabled).toBe(false)
     expect(screen.queryByTestId('publish-piece-note')).toBeNull()
     expect(info('publish-piece')).toBe(
-      `Puts the piece itself on ${PLACE.name}, as it stands at this press, with ambient-town-2026-10-07-0636.mp3 beside it and the cover and the text above. Anyone can play it there or listen to it, and save both. Take down, in the list under it, removes it again.`,
+      `Puts the piece itself on ${PLACE.name}, as it stands at this press, with ambient-town-2026-10-07-0636.mp3 beside it and the cover and the text above. Anyone can play it there or listen to it, and save both. Delete, in the list under it, removes it again.`,
     )
     expect(undescribedControls(page.container)).toEqual([])
     // Nothing is put together or written until Publish is pressed.
@@ -1377,7 +1377,7 @@ describe('a piece published as both', () => {
     expect(screen.queryByTestId('publish-file')).toBeNull()
     expect(button('publish-piece').disabled).toBe(false)
     expect(info('publish-piece')).toBe(
-      `Puts the piece itself on ${PLACE.name}, as it stands at this press, with the MP3 written from the exported WAV beside it and the cover and the text above. Anyone can play it there or listen to it, and save both. Take down, in the list under it, removes it again.`,
+      `Puts the piece itself on ${PLACE.name}, as it stands at this press, with the MP3 written from the exported WAV beside it and the cover and the text above. Anyone can play it there or listen to it, and save both. Delete, in the list under it, removes it again.`,
     )
     expect(page.writeMp3).not.toHaveBeenCalled()
     expect(undescribedControls(page.container)).toEqual([])
@@ -1435,14 +1435,14 @@ describe('a piece published as both', () => {
     expect(rows[1].querySelector('p')!.textContent).toBe('4:10 · 1 October 2026')
     const takeDown = screen.getAllByTestId('published-take-down')
     expect(takeDown[0].getAttribute('data-lm-info')).toBe(
-      `Takes “Low tide” off ${PLACE.name}, after asking: its page, its file, its audio and its covers are removed, and its address stops working. It cannot be undone.`,
+      `Deletes “Low tide” from ${PLACE.name}, after asking: its page, its file, its audio and its covers are removed, and its address stops working. It cannot be undone.`,
     )
     expect(takeDown[1].getAttribute('data-lm-info')).toContain('its page, its audio and its covers are removed')
     expect(undescribedControls(page.container)).toEqual([])
 
-    // Take down asks as it does of any piece, and says of this one that both files go.
+    // Delete asks as it does of any piece, and says of this one that both files go.
     await doing(() => fireEvent.click(takeDown[0]))
-    expect(words('published-ask')).toContain(`“Low tide” comes off ${PLACE.name}, and its address stops working. Take it down?`)
+    expect(words('published-ask')).toContain(`“Low tide” comes off ${PLACE.name}, and its address stops working. Delete it?`)
     expect(info('published-yes')).toBe(
       `Removes “Low tide” from ${PLACE.name}, with its file, its audio and its covers. Its address stops working at once. This cannot be undone: published again, the piece has a new address.`,
     )

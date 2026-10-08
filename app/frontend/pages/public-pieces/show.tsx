@@ -1,6 +1,10 @@
+import { router } from '@inertiajs/react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
+import { PLACE } from '@/lib/place'
+
 import { PIECE, STAGE } from './copy'
+import { DeleteAsk, DeleteButton, useDelete } from './delete'
 import { Layout, useTitle } from './layout'
 import { clock, type PublicPiece } from './piece'
 import { Play, usePlayback } from './player'
@@ -29,6 +33,9 @@ interface ShowProps {
  * piece itself, played live once Play is pressed, across the page under its title. One that
  * was published with audio beside it has that under the stage as an audio piece has its own,
  * the browser's control included.
+ *
+ * On a piece of the visitor's own, Delete stands beside Copy link (delete.tsx). The page of
+ * a piece that was deleted has nothing left to show, so it leads to the list.
  */
 export default function Show({ title, piece, engine }: ShowProps) {
   return piece.kind === 'playable' ? <Playable title={title} piece={piece} engine={engine} /> : <Audio title={title} piece={piece} />
@@ -38,6 +45,7 @@ Show.layout = Layout
 
 function Audio({ title, piece }: ShowProps) {
   const [copied, copy] = useCopy(piece)
+  const deleting = useDelete(piece, toTheList)
 
   useTitle(title)
 
@@ -72,6 +80,8 @@ function Audio({ title, piece }: ShowProps) {
           <button className="cell" type="button" onClick={copy}>
             {copied ? PIECE.copied : PIECE.copy}
           </button>
+          <DeleteButton piece={piece} deleting={deleting} className="cell" />
+          <DeleteAsk piece={piece} deleting={deleting} />
         </div>
       </article>
     </main>
@@ -120,6 +130,7 @@ function Sound({ piece }: { piece: PublicPiece }) {
  */
 function Playable({ title, piece, engine }: ShowProps) {
   const [copied, copy] = useCopy(piece)
+  const deleting = useDelete(piece, toTheList)
 
   useTitle(title)
 
@@ -164,11 +175,16 @@ function Playable({ title, piece, engine }: ShowProps) {
           <button className="cell" type="button" onClick={copy}>
             {copied ? PIECE.copied : PIECE.copy}
           </button>
+          <DeleteButton piece={piece} deleting={deleting} className="cell" />
+          <DeleteAsk piece={piece} deleting={deleting} />
         </div>
       </article>
     </main>
   )
 }
+
+/** Where a piece's page goes once the piece was deleted from it: the list, by a visit, so what else plays goes on. */
+const toTheList = (visit: { onFinish: () => void }) => router.visit(PLACE.path, visit)
 
 /** Copy link: whether it has just copied, and the press that copies the piece's address. */
 function useCopy(piece: PublicPiece): [boolean, () => void] {
