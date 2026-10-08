@@ -172,11 +172,12 @@ Measured, on one machine, in headless Chromium only, against the development ser
 - **Before the press** the server is asked for no audio. **Tune in** plays the first piece, and the second deck holds the next piece, stopped at its start.
 - **A crossfade by itself**: the next piece starts as the playing one comes to a quarter of its length from its end; halfway, the two levels were 0.512 and 0.859, whose squares add to one; at the end the first deck is stopped and the second is at full level.
 - **Skip**: the same over 3 seconds, the levels 0.704 and 0.71 halfway. **Pause** stops both decks' clocks and **Play** moves them again. **Space** and the **right arrow** do the same.
+- **A whole turn**, watched for seven and a half minutes: a stand-in of 48 seconds was on the air for 3:48, in six passes. Twelve seconds before the end of each of the first five it came up from its start on the other deck as the pass that played went down, the two levels' squares adding to one on the way; the deck that went down was stopped at its end, and the title stood and the times ran on. Twelve seconds before the end of the sixth, the next piece came up in its place, with its times at 0:00 and a turn of its own, of 3:10, which it began the same way.
 - **A piece whose file answers 404** is passed over and the next plays.
 - **The list** is answered as JSON, and a piece taken down is gone from it.
 - **At 1280 by 800, at 1440 by 900 at two pixels to a point, and at 390 by 844 with touch at three**: the field paints in rows, the lines and titles stand where the pieces changed, the next piece's line comes in, the strip fits and nothing scrolls.
 - **At its own address**, asked for as `radio.localhost`: the Radio is the front page and plays, and the field paints, which says the audio came from the page's own address; the Square there is sent to the site.
-- **The tests**: the order (9), what plays and when one piece gives way, against stand-in audio elements and a stand-in mix (32), the field's reading of a spectrum (13), the page in jsdom with a stand-in audio context (20), the page and its list on the server (18) and the address of its own (11). The whole page suite (9,424 tests) and the whole Rails suite (823 tests) passed, on Ruby 3.3.6, where the repository pins 3.4.2. GitHub Actions ran none of it.
+- **The tests**: the order (9), what plays, for how long, and when one piece gives way, against stand-in audio elements and a stand-in mix (43), the field's reading of a spectrum (13), the page in jsdom with a stand-in audio context (21), the page and its list on the server (18) and the address of its own (11). The whole page suite (9,436 tests) and the whole Rails suite (823 tests) passed, on Ruby 3.3.6, where the repository pins 3.4.2. GitHub Actions ran none of it.
 
 Not checked:
 
@@ -186,11 +187,13 @@ Not checked:
 - **The production build**, behind Thruster and the proxy the sites share, and **the live site**. No session reaches it.
 - **`radio.ambient.town` itself**: the DNS record, the certificate, the proxy. The site's side was asked for by host name on one machine.
 - **A link's preview in a real app.**
+- **A piece longer than its turn, in a browser.** Every stand-in is under a minute, so a piece cut at its turn is held by the tests alone.
 - **Real pieces.** The stand-ins are tones and noise made in code. How the field looks under a real piece, of many minutes, nobody has seen.
 
 ### Look at these once it is live
 
 - **Listen** to the Radio through two crossfades and a Skip. Say whether 16 seconds is right.
+- **Hear a turn end**: a long piece give way before its own end, and a short one begun again under itself. Say whether three to six minutes is right, and whether a piece begun again should rather give way to the next.
 - **Leave it playing** in a background tab, and on a phone with the screen locked, through a change of piece.
 - **Open it in Safari on a phone**, tune in, and hear whether the second piece comes in under the first or only after it.
 - **Look at the field** under a real piece: whether the rows are too thick or too thin, and whether the five colours read as the instrument's.
