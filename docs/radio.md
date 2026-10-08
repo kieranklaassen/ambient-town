@@ -115,6 +115,8 @@ print `200`, and `302 https://ambient.town/square`.
 
 To take it back, take the name out of `KAMAL_PROXY_HOSTS` and deploy. `ambient.town/radio` is not touched by either.
 
+The name comes out of the list as well before a rollback to a build from before the Radio: with the name still in the list, such a build answers at `radio.ambient.town` as the whole site (`DEPLOYING.md`, "The Radio, and an address of its own").
+
 ## What plays where
 
 The Radio needs a browser that can play an MP3 in an audio element, which is all of them. Where the browser has an audio context (all current ones) the crossfade is kept on the audio clock and the field paints.
