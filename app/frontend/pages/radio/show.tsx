@@ -301,10 +301,11 @@ function useKeys(radio: Radio) {
     const pressed = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
       if (event.target instanceof Element && event.target.closest('a, button, input, textarea, select')) return
-      if (event.key === ' ') radio.toggle()
-      else if (event.key === 'ArrowRight') radio.skip()
-      else return
+      const press = event.key === ' ' ? radio.toggle : event.key === 'ArrowRight' ? radio.skip : null
+      if (!press) return
       event.preventDefault()
+      // A held key says itself again and again: only its first press counts.
+      if (!event.repeat) press()
     }
     document.addEventListener('keydown', pressed)
     return () => document.removeEventListener('keydown', pressed)

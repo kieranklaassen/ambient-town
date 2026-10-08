@@ -34,6 +34,7 @@ export interface Sound {
   currentTime: number
   readonly duration: number
   readonly ended: boolean
+  readonly paused: boolean
   play(): Promise<void>
   pause(): void
   addEventListener(type: string, heard: () => void): void
@@ -119,6 +120,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   let last = false
   /** Takes back the call that puts the leaving deck to rest. */
   let unrest: (() => void) | null = null
+  /** Where in the leaving deck's piece it has gone down, and is stopped. */
+  let restAt = 0
 
   let state: OnAir = { now: null, next: order.peek(), status: 'off', failed: false, count: order.size() }
   const listening = new Set<() => void>()
@@ -274,7 +277,9 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     mix?.fade(from, 0, seconds)
     if (seconds > 0 && sounding()) {
       leaving = from
-      // A piece that was skipped does not end by itself: it is stopped when it has gone down.
+      // A piece that was skipped does not end by itself: it is stopped when it has gone down,
+      // by its own clock where the page's timers are slowed.
+      restAt = decks[from].currentTime + seconds
       unrest = later(() => leaving === from && rest(from), seconds)
     } else {
       rest(from)
@@ -360,6 +365,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   const heard = (deck: number): Record<string, () => void> => ({
     timeupdate: () => {
       if (deck === live) watch()
+      else if (deck === leaving && decks[deck].currentTime >= restAt) rest(deck)
     },
     playing: () => {
       if (deck !== live || !sounding()) return
@@ -368,7 +374,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     },
     // Paused by something other than the page: a headset taken off, a call, the system's own control.
     pause: () => {
-      if (deck === live && sounding() && !decks[deck].ended) set({ status: 'paused' })
+      // A new source pauses the element too, and the play after it has unpaused it by the time this is heard.
+      if (deck === live && sounding() && decks[deck].paused && !decks[deck].ended) set({ status: 'paused' })
     },
     ended: () => {
       if (deck === leaving) rest(deck)
