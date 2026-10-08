@@ -12,7 +12,7 @@ export const LIST = {
   lead: 'Pieces people made in Ambient Town, newest first.',
   empty: 'Nothing has been published yet.',
   /** Ends with the link home. */
-  where: 'A piece is published from the Upload panel in',
+  where: 'A piece is exported and then published from the Export panel in',
 }
 
 export const PAGER = { label: 'Pages', newest: 'Newest', newer: 'Newer', older: 'Older', page: 'Page' }

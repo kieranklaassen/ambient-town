@@ -1,8 +1,10 @@
 # Publishing a piece to the Square
 
-**Upload** in the status bar (in the top bar's menu on a small screen) has two destinations, and a switch at the top of its panel says which: SoundCloud ([soundcloud.md](soundcloud.md)), or **the Square**, a public place on the site itself at `/square`. **Publish** renders the piece on the field to an MP3 and sends it to the server with the panel's cover, title, description and tags. From then on anyone can open the Square, with no account and no early access code, and listen to the piece there. The account that published a piece takes it down again from the same panel.
+The **Publish** page of the **Export** panel in the top bar (in the top bar's menu on a small screen) has two destinations, and a switch over the cover says which: SoundCloud ([soundcloud.md](soundcloud.md)), or **the Square**, a public place on the site itself at `/square`. The piece is exported first, and **Publish** sends the MP3 of that export to the server with the page's cover, title, description and tags. From then on anyone can open the Square, with no account and no early access code, and listen to the piece there. The account that published a piece takes it down again from the same page.
 
-Nobody has heard a published piece. The sessions that built this cannot hear, and they drove one browser, headless Chromium: Safari and a real phone are untried, and no person has published a piece yet. What was measured, and what to look at once it is live, are at the end.
+The status bar has no Upload cell, and there is no Upload panel. The Export panel has two pages, switched by the two cells at its top, **Export** and **Publish**, and **Publish** under the exported files turns it to the same page; that press sends nothing. Find (Mod+K) has **Show or hide Publish in the export panel**, and **Show Publish for the Square**, which opens the page turned to the Square. Below, "the panel" is the Export panel turned to its Publish page.
+
+Nobody has heard a published piece. The sessions that built this cannot hear, and they drove one browser, headless Chromium: Safari and a real phone are untried, and no person has published a piece yet. Publishing from an export, as it is described here, came after that: it was checked by the page's own tests (vitest in jsdom) and once in headless Chromium against a local server. What was measured, and what to look at once it is live, are at the end.
 
 ## The words
 
@@ -17,32 +19,36 @@ Nobody has heard a published piece. The sessions that built this cannot hear, an
 
 ## Publishing
 
-The panel opens on SoundCloud where a SoundCloud account is connected, and on the Square otherwise. Once you have pressed the switch it opens on the side you chose last, which the browser remembers. The Square's side is there whether or not the server has a SoundCloud app set up. The cover, the title, the description and the tags are one set for both sides ([soundcloud.md](soundcloud.md), "The text and the cover"): they describe the piece, not where it goes.
+The Publish page is turned to SoundCloud where a SoundCloud account is connected, and to the Square otherwise. Once you have pressed the switch it is turned to the side you chose last, which the browser remembers. The Square's side is there whether or not the server has a SoundCloud app set up. The cover, the title, the description and the tags are one set for both sides ([soundcloud.md](soundcloud.md), "The text and the cover"): they describe the piece, not where it goes.
 
 Publishing needs an account that is signed in and has a name. Signed out, the Square's side asks for the sign-in in place. With no name it says that listeners see the name and where it is set (**Your name**, in Settings), and Publish is off.
 
-Before anything is rendered, the Square's side shows what the account holds and may hold ("3 of 20 pieces · 41 MB of 250 MB"), what a press would send, and a line above the button: "Anyone can listen to this and save the file. It is shown as by Ada."
+Before anything is sent, the Square's side shows what the account holds and may hold ("3 of 20 pieces · 41 MB of 250 MB"), what a press would send, and a line above the button: "Anyone can listen to this and save the file. It is shown as by Ada."
 
-What is published is an MP3 as Export writes one, at 320 kbps:
+What is published is the MP3 of the last export, at 320 kbps as Export writes one, and never a new render:
 
-- **Upload on an MP3 in the Export panel** picks that file, and Publish sends it as it is.
-- **With a WAV picked, or nothing picked**, Publish renders the piece as an MP3, otherwise as the Export panel is set (its shape and its length), and the panel says so before the press. That render stands in the Export panel afterwards and is not saved to your downloads.
+- **The piece is exported first**, on the Export page of the same panel, with Export's own settings: the format, the shape, the passes and the fades. The exported files stand at the top of the Publish page under "Exported", each with **Play** and **Save**.
+- **An export that wrote an MP3** (MP3, or Both) has that file published as it is. The Square's side has its name, its length and its size.
+- **An export that is only a WAV** has its MP3 written from that WAV when Publish is pressed, and the side says so before the press. It is the same sound: nothing is rendered again. The MP3 is kept with the export's files, where it can be played and saved, and is not saved to your downloads. Where the Master limiter's Auto gain set the level, an export of a WAV alone was not held at -1 dB for an MP3's sake, so the MP3 is turned down as a whole to that decibel as it is written (0.7 dB for a piece resting at the limiter's -0.3 dB): what an export as MP3 or Both does in the render itself.
+- **With no export**, Publish is off and says "Export the piece first.", and the top of the page says so at more length. The cover and the text work before an export.
+- **While an export renders**, Publish waits for it: the files of the export before it are about to be replaced, so none of them is published meanwhile.
+- **The file is the piece as it was exported.** A stroke painted since is not in it: export again to publish the piece as it now stands. Another piece taking the field (New, or a session opened) forgets the export, and so does a reload, so the piece is exported again before it is published.
 
 Publish takes the text and the cover as they are at the press, then:
 
-1. **Checks what it can before rendering**: the account's name, the number of pieces, and the size the export's length comes to, against the limits as the server last gave them. A piece that will not fit is refused here, in a sentence that names the numbers and says what makes room.
-2. **Rendering**, when no MP3 is picked, with how far it has got. A render that clips stops here and says by how much; **Publish anyway** sends the same render.
+1. **Checks what it can before anything is written or sent**: the account's name, the number of pieces, and the size of the MP3 (for one still to be written, the size the export's length comes to), against the limits as the server last gave them. A piece that will not fit is refused here, in a sentence that names the numbers and says what makes room.
+2. **Writing the MP3**, when the export has only a WAV, with how far it has got. A file that clips, written now or exported, stops here and says by how much; **Publish anyway** sends the same file. To mend it, lower the master and export again: the question is then taken back, and the next press looks at the new file.
 3. **Sending.** The page announces the piece to the server (its text, its size, its length, its drawn wave and both covers), then puts the audio in slices of 8 MB, each at its byte offset. A slice that does not get through is sent again at half the size. Leaving the page now would lose the piece, so the browser asks first.
 4. **Published**, when the server has counted the last byte. The panel shows the piece's address with **Open** and **Copy**, and the piece is first on the Square.
 
-A publish carries on with the panel shut, and a line in the top bar says where it stands. One transfer runs from a page at a time: while an upload to SoundCloud renders or sends, Publish is off and says why, and the other way round.
+A publish carries on with the panel shut, and a line in the top bar says where it stands. The Export cell opens the panel on the page it was left on; on its Publish page while a file is on its way, and on Export while nothing is exported. One transfer runs from a page at a time: while an upload to SoundCloud runs, Publish is off and says why, and the other way round.
 
 When it does not end well:
 
 - **A publish that is cut off leaves nothing public.** A piece becomes public in the same write that counts its last byte, and never before.
-- **The page keeps the rendered file** through every refusal and every failure. The next press sends it without rendering again and carries on from the byte the server holds. A changed piece, another file picked or a reloaded page starts over with a new render.
+- **The page keeps the file** through every refusal and every failure. The next press carries on from the byte the server holds. Another export of the piece is another publish, sent from its first byte, and a reloaded page has no export: the piece is exported again first.
 - **No room** is such a refusal: take a piece down, press Publish again, and the same bytes go up.
-- **An account has one unfinished publish at most.** A new one takes its place. A tab whose publish gave way is told so in a sentence, keeps its render, and sends the piece again at the next press. An unfinished publish that has had no audio for an hour is removed the next time anyone publishes.
+- **An account has one unfinished publish at most.** A new one takes its place. A tab whose publish gave way is told so in a sentence, keeps its file, and sends the piece again at the next press. An unfinished publish that has had no audio for an hour is removed the next time anyone publishes.
 
 Publishing the same piece twice makes two pieces. A published piece's text and cover are not edited: take it down and publish it again, which gives it a new address.
 
@@ -60,7 +66,7 @@ A row has the piece's small cover, its title, the name of the account that publi
 
 The pages are rendered on the server, so they are read before their script arrives, and each has its own title, description, canonical address and link-preview tags in its head. A piece's preview carries its title, its maker's name and its cover. Without the script, or in a browser it does not run in, the list can be read, each title leads to its piece's page, and the piece plays there with the browser's own audio control. Once the script has the page that control is hidden and the page's player takes its place. A control that had been started is taken over at the second it had reached, playing if it was playing, so one sound is left with one set of controls.
 
-With nothing published the Square says so, and says that a piece is published from the Upload panel in Ambient Town. Its top bar leads to the list and back to Ambient Town. The landing page has a link to the Square in its bar and names it among its features, and the Square's side of the Upload panel links to it.
+With nothing published the Square says so, and says that a piece is exported and then published from the Export panel in Ambient Town. Its top bar leads to the list and back to Ambient Town. The landing page has a link to the Square in its bar and names it among its features, and the Square's side of the Publish page links to it.
 
 ## A playable piece
 
@@ -124,9 +130,9 @@ It cannot be undone: published again, the piece has a new address. The site's ow
 
 All of them but the text's are in `app/models/published_piece.rb`. The page reads the first three from the server with the list, so the constants are the one place to change them.
 
-- A megabyte is 1,048,576 bytes in every size this feature checks or shows, as in the server's other limits. The Export panel counts 1,000,000, so a file reads a little smaller on the Square's side than it does there.
+- A megabyte is 1,048,576 bytes in every size this feature checks or shows, as in the server's other limits. The rows of the exported files count 1,000,000, so a file reads a little smaller in the Square's own line than in its row at the top of the page.
 - The limits count published pieces. The one being sent takes its room when it starts.
-- The page refuses before rendering when the count is full or the export's length says the piece will not fit: an export runs up to 64 minutes, and 60 MB is about 26. The server refuses whatever the page let through, in a sentence with the numbers.
+- The page refuses before anything is written or sent when the count is full or the exported piece will not fit: an export runs up to 64 minutes, and 60 MB is about 26. An MP3 still to be written from a WAV is sized by the export's length. The server refuses whatever the page let through, in a sentence with the numbers.
 - The 500 MB is there because the databases are on the same disk, and a full disk stops them. Where the free space cannot be read the publish is allowed, and the other limits still hold.
 
 ## The addresses
@@ -190,18 +196,18 @@ Not checked:
 
 ## Where it does not work
 
-The static build, the try-it page and the Mac app have no server to send a piece through. There the Square's side says that publishing is done on the site, signed in to your account, and links to the Square there (the Mac app names the site its account is on). A piece saved in the Mac app opens on the site, so save it, open it there and press Publish. A piece that plays a VST3 or Audio Unit plug-in cannot be rendered in a browser, so it cannot be published as the Mac app plays it.
+The static build, the try-it page and the Mac app have no server to send a piece through. There the Square's side says that publishing is done on the site, signed in to your account, and links to the Square there (the Mac app names the site its account is on). A piece saved in the Mac app opens on the site, so save it, open it there, export it and press Publish. A piece that plays a VST3 or Audio Unit plug-in cannot be rendered in a browser, so it cannot be published as the Mac app plays it.
 
 On a remote ([stations.md](stations.md)) nothing is sent: a piece is published from the main station.
 
 ## Agents
 
-An agent has two tools for the Square's side of the panel, and no tool that publishes.
+An agent has two tools for the Square's side of the Publish page, and no tool that publishes.
 
-- `get_published` reads what the side shows: the limits and what is used, the account's published pieces each with an id (`pieceId`) and its address, the Square's address, where a publish stands, and what is needed before a publish can start, in every build. With `waitSec` it waits for a running publish to end and reads the address back.
+- `get_published` reads what the side shows: the limits and what is used, the account's published pieces each with an id (`pieceId`) and its address, the Square's address, where a publish stands (`encoding` while the MP3 is written from an exported WAV), and what is needed before a publish can start, in every build. `writesMp3` is true when the last export is only a WAV, so that a press of Publish writes the MP3 from it first. With nothing exported, what is needed says so and names `export_audio`. With `waitSec` it waits for a running publish to end and reads the address back.
 - `unpublish_piece` takes a published piece down by the `pieceId` that `get_published` hands out, never by a title. It cannot be undone: the tool is marked so, and tells the agent to ask the person first. A piece that was already gone is reported as taken down.
 
-Publish and Publish anyway are the person's own press, as a public SoundCloud track is. An agent prepares the title, the description, the tags and the cover with `set_soundcloud`, since they are one set for both destinations. It can export an MP3 with `export_audio` and pick it with `set_soundcloud` (`file: "mp3"`), so that what the person publishes is the file that was measured. It then reads the result with `get_published`, and `get_state` has a short `published` block and a hint while a publish runs or has failed. No answer holds an email address or picture data, and every refusal names the next step and whose it is. Both tools run on a remote too, since what an account has published is the account's. `upload_to_soundcloud` refuses while a publish runs, as the panel's Upload does. Find has a command that opens the panel on the Square's side, every new control has info text, and no key was added. See `docs/agent-native.md`.
+Publish and Publish anyway are the person's own press, as a public SoundCloud track is. An agent prepares the title, the description, the tags and the cover with `set_soundcloud`, since they are one set for both destinations. It exports the piece with `export_audio`, since what the person publishes is the MP3 of the last export: exported as MP3 or as both, the file that was measured goes up as it is. `set_soundcloud`'s `file` (`wav` or `mp3`) chooses what goes to SoundCloud and nothing here. It then reads the result with `get_published`, and `get_state` has a short `published` block and a hint while a publish runs or has failed. No answer holds an email address or picture data, and every refusal names the next step and whose it is. Both tools run on a remote too, since what an account has published is the account's. `upload_to_soundcloud` refuses while a publish runs, as the panel's Upload does, and until `export_audio` has made a file. Find has **Show Publish for the Square**, which opens the Export panel on its Publish page turned to the Square, beside **Show or hide Publish in the export panel**. Every new control has info text, and no key was added. See `docs/agent-native.md`.
 
 ## Not built
 
@@ -234,7 +240,7 @@ The name is the owner's own choice. Each of the others is a pick the owner has n
 | The name, the Square, and its address, `/square` | `PLACE` in `app/frontend/lib/place.ts` for the page's side; `PublicPiecesController::TITLE` and the path of the `scope` in `config/routes.rb` for the server's. Everything else is named for what it is. The address is free to change until a first piece is published. After that the old path has to go on leading to the new one, so that no piece's address stops working: that redirect is not written, and comes with the change. The town game on the landing page has a scene called Square, so that page carries the word twice. |
 | The limits: 20 pieces, 250 MB, 60 MB a piece | The constants at the head of `app/models/published_piece.rb`. |
 | Anyone listens while early access is on | The two lines of `PublicPiecesController` that let it stand in front of early access and of sign-in (`allow_without_early_access`, `allow_unauthenticated_access`). Without them the code and the sign-in stand in front of the Square, as they do on a site that is the owner's alone. |
-| Which side the Upload panel opens on before a choice is made | `useDestination` in `app/frontend/pages/live/upload-destination.tsx`. |
+| Which side the Publish page is turned to before a choice is made | `useDestination` in `app/frontend/pages/live/upload-destination.tsx`. |
 | Publishing is never an agent's | The agent's host is handed the publish state without its `publish` (`app/frontend/agent/host.ts`), and the matrix has a person-only row for it (`app/frontend/agent/coverage.ts`). |
 | A piece is shown under the account's current name | `PublishedPiece#public_summary` reads the name as it is now. Keeping the name a piece was published under would take a column. |
 | Accounts stay by invitation | Not this work's ([sharing.md](sharing.md)). The calls not to build an owner's take-down control, reporting, a deeper check of the audio and a cap on the whole Square rest on it. |
@@ -253,6 +259,7 @@ The name is the owner's own choice. Each of the others is a pick the owner has n
 | Rendering on the server | `app/frontend/ssr/render.tsx`, `ssr.tsx` |
 | The name and the address | `app/frontend/lib/place.ts` |
 | The page's side of publishing | `app/frontend/pages/live/publish/server.ts`, `use-publish.ts`, `publish-panel.tsx`; the switch is in `upload-destination.tsx` beside the two folders |
+| The Publish page, and the export it sends | `app/frontend/pages/live/export-panel.tsx` (the panel's two pages and the exported files), `soundcloud/soundcloud-panel.tsx` (the Publish page: the switch, the cover, the text and SoundCloud's side), `use-export.ts` (`writeMp3`), `export-job.ts` (`mp3OfExport`), `export-file.ts` (`exportedFile`); `index.tsx` hands the export to both sides |
 | The wave | `app/frontend/audio/envelope.ts`, measured once from the audio an export encodes (`export-job.ts`) |
 | The agent's tools | `app/frontend/agent/tools/publish.ts`, `coverage.ts`, `station-routes.ts` |
 | The landing page's link and line | `app/frontend/pages/welcome/show.tsx`, `copy.ts` |
@@ -261,13 +268,15 @@ The name is the owner's own choice. Each of the others is a pick the owner has n
 
 No session that built or checked this hears audio. That a piece plays was read from the audio element's own clock moving and from the bytes the browser fetched. Whether it sounds right, nobody knows yet.
 
-Measured, on one machine, in headless Chromium only:
+Measured, on one machine, in headless Chromium only, while uploading and publishing were a panel of their own, opened from the status bar, and Publish rendered the piece itself:
 
 - **Against the development server**, signed in as the owner by auto-login: a short piece published from the panel, through Rendering, Sending and Published, and its address read back and copied; `/square` opened in a browser with no cookies; the piece played and sought; a visit to the piece's page with the sound going on; the piece taken down, and its page and its audio answering 404.
 - **Against the production build behind Thruster**, in a browser with no cookies: the page arrives rendered, and with script off it shows its rows and a piece's page plays with the browser's own control; the audio answers 206 to a request for a part of it, as `audio/mpeg` and not compressed; a seek nine tenths into a piece of twenty minutes (48 MB, sent to the model in six slices) asked for the bytes from there and played on; a part past the end answers 416; no cookie is set.
 - **At 390 pixels wide with touch**: the landing page's link to the Square shows beside the door; a row of the list is two lines with nothing cut off and nothing scrolling sideways; a tap plays; a press and a drag on the wave seek; the bar at the foot covers no row.
 - **The landing page's weight**: its built script went from 427,483 to 428,036 bytes and its stylesheet from 29,275 to 29,314, which is the link, its feature line and the rules that place the link in the bar. The name is in a file of its own, 133 bytes, that the landing page and the Square both load.
-- **The tests**: the model's, the two controllers', and in the page the player against a stand-in audio element, the publish against a stand-in server, the panel, the agent's tools, and the server's rendering of a piece titled `<!--<script>`. The whole Rails suite (792 tests) and the whole page suite (9,259 tests) pass, on Ruby 3.3.6, where the repository pins 3.4.2.
+- **The tests**: the model's, the two controllers', and in the page the player against a stand-in audio element, the publish against a stand-in server, the panel, the agent's tools, and the server's rendering of a piece titled `<!--<script>`. The whole Rails suite (792 tests) and the whole page suite (9,259 tests) passed then, on Ruby 3.3.6, where the repository pins 3.4.2.
+
+Publishing has since moved into the Export panel, where it sends the exported file, and writes the MP3 from the WAV where the export has none. That change was checked by the page's own tests (vitest in jsdom), and in headless Chromium against a local server in development, with no proxy in front: an export of a WAV of two passes, Publish writing its MP3 and sending it, the piece's audio read back with no cookie as an MP3 as long as the export, and the same panel at a phone's width. The numbers above are from before it, and nothing above was measured again.
 
 Not checked:
 
@@ -276,7 +285,7 @@ Not checked:
 - **The live site.** No session reaches it. The proxy the sites share was not in the chain: Thruster and Puma were.
 - **A link's preview in a real app.** The tags in the head were read, and nothing was pasted anywhere.
 - **A person publishing.** Every publish was a script pressing the panel.
-- **The Mac app's test suite.** One of its tests opens the Upload panel and was changed for the panel's new side; Electron is not installed where this was built, so it was not run.
+- **The Mac app's test suite.** One of its tests opens the Publish page. It was changed when the Square's side was added, and again when publishing moved into the Export panel; Electron is not installed where either was done, so it was not run.
 - **The agent's tools against the server.** They were run against a stand-in for the page's publish state.
 
 Left as it is: a `HEAD` request for a piece's audio behind Thruster answers with its type and no length. Players ask with `GET`.
@@ -310,4 +319,5 @@ Not checked: listening; Safari, Firefox and a real phone (where a browser wants 
 
   prints `206 audio/mpeg`.
 - **Publish a first real piece**, of a few minutes, and take one down.
+- **Publish from an export that is only a WAV**, and listen to the MP3 the press wrote.
 - **Paste a piece's address** somewhere that shows a preview, and see its title, the name and its cover.

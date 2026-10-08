@@ -5,6 +5,10 @@
 // The text and the cover are made in the page from the piece, so they work
 // with no server. Everything else asks the Rails app (`server.ts`), which
 // holds the SoundCloud sign-in and sends the track.
+//
+// What goes up is a file the piece was exported to, never a render made for
+// the upload: the page hands the hook the exported file, and until there is
+// one nothing is sent.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -47,15 +51,13 @@ export type TextAuthor = 'facts' | 'model' | 'owner'
 export type SoundcloudService = Omit<SoundcloudStatus, 'connection' | 'upload'>
 
 /**
- * Where an upload is, as the panel and the header say it. `rendering` and
- * `clipped` are the page's own; `sending` is the audio on its way to Rails;
- * `publishing` is Rails sending it on to SoundCloud; the last three are how
- * it ended.
+ * Where an upload is, as the panel and the header say it. `clipped` is the
+ * page's own; `sending` is the audio on its way to Rails; `publishing` is
+ * Rails sending it on to SoundCloud; the last three are how it ended.
  */
 export type UploadStage =
   | { kind: 'idle' }
-  | { kind: 'rendering' }
-  /** The render is over full scale by `overDb`; nothing is sent until that is allowed. */
+  /** The exported file is over full scale by `overDb`; nothing is sent until that is allowed. */
   | { kind: 'clipped'; overDb: number }
   /**
    * `elsewhere` when another tab is sending it, or this one was before a
@@ -71,7 +73,6 @@ export type UploadStage =
 /** What each stage is called, wherever it is shown. */
 export const STAGE_WORDS: Record<UploadStage['kind'], string> = {
   idle: '',
-  rendering: 'Rendering',
   clipped: 'Clips',
   sending: 'Sending',
   publishing: 'Publishing on SoundCloud',
@@ -96,7 +97,7 @@ export const HOSTED_SITE: UploadSite = { name: 'ambient.town', url: 'https://amb
  */
 export function noServerNote(site: UploadSite = HOSTED_SITE, desktop = false): string {
   return desktop
-    ? `Uploading is done on ${site.name} in a browser, signed in to your account. Save the piece here, open it there and press Upload. The cover and the text work here.`
+    ? `Uploading is done on ${site.name} in a browser, signed in to your account. Save the piece here, open it there, export it and press Upload. The cover and the text work here.`
     : `Uploading is done on ${site.name}, signed in to your account. This copy of the app has no server to send it through. The cover and the text work here.`
 }
 /** What a done upload says when SoundCloud has the track without its cover. */
@@ -109,11 +110,11 @@ export const COVER_SKIPPED = 'SoundCloud took the audio but not the cover.'
  */
 export function isRunning(stage: UploadStage): boolean {
   if (stage.kind === 'sending') return !stage.elsewhere
-  return stage.kind === 'rendering' || stage.kind === 'publishing'
+  return stage.kind === 'publishing'
 }
 
-const NOTHING_TO_RENDER =
-  'There is nothing to upload yet: start the sound, then paint a stroke, hold a note or play the chords.'
+/** What an upload says when the piece has not been exported: there is no file to send. */
+export const EXPORT_FIRST = 'Nothing is exported yet. Export the piece first: what goes up is the exported file.'
 /** Added to why a transfer stopped, when the file is held and the next press sends the rest. */
 export const CARRY_ON = 'Press Upload to carry on.'
 
@@ -129,7 +130,7 @@ const NO_TEXT: Partial<TrackText> = {}
 export interface UploadOptions {
   /** In place of the panel's: the agent's tool passes `private` itself. */
   sharing?: Sharing
-  /** Send a render that is over full scale: the panel's Upload anyway. */
+  /** Send a file that is over full scale: the panel's Upload anyway. */
   allowClipping?: boolean
 }
 
@@ -145,13 +146,11 @@ interface UseSoundcloudOptions {
   /** A request was refused for want of a sign-in: the page is to show itself signed out. */
   onSignedOut: () => void
   /**
-   * The piece as a file, rendered as the export panel is set: one export,
-   * kept in that panel and not saved. Throws what to tell the person when
-   * it cannot.
+   * The exported file that goes up: one of the files of the page's last
+   * export of the piece, with what was measured of its sound. Null until the
+   * piece is exported.
    */
-  render: () => Promise<RenderedFile>
-  /** There is something to render: what turns Export on. */
-  canRender: boolean
+  file: RenderedFile | null
   /** The piece as the text is written from it. */
   piece: TextPiece
   /** The piece as the cover is drawn from it. */
@@ -200,46 +199,36 @@ export interface Soundcloud {
   /** The cover as the file that goes up. Throws when this browser cannot draw it. */
   coverJpeg: () => Promise<Blob>
 
-  /**
-   * The exported file picked to go up, from a file's Upload in the export
-   * panel; null while Upload renders the piece itself. A pick is for one
-   * upload: it is let go once the server has the file.
-   */
+  /** The exported file that goes up, as the page handed it over; null until the piece is exported. */
   file: RenderedFile | null
-  pickFile: (file: RenderedFile | null) => void
   /** What the next upload is sent as. It goes back to private once the upload it was chosen for is over. */
   sharing: Sharing
   setSharing: (sharing: Sharing) => void
-  canRender: boolean
-  /** There is something to send: a picked file, or a piece to render. */
+  /** There is something to send: the piece has been exported. */
   canSend: boolean
   stage: UploadStage
   /** The account's latest upload, as Rails has it: its link once it is done, and what became of its cover. */
   latest: SoundcloudUpload | null
-  /** The last render this page made to upload: its length, and how far over full scale it is (0 when it is not). */
+  /** The last file this page took to upload: its length, and how far over full scale it is (0 when it is not). */
   rendered: { durationSec: number; overDb: number } | null
   /** The upload that failed or was cut off can be sent again from the file Rails kept. */
   canRetry: boolean
   /**
-   * Sends the picked file, or renders the piece and sends that, with the
-   * text, the sharing and the cover as they are at the call. Resolves when
-   * the upload has ended, or stopped on a file that clips. Does nothing
-   * while one is running.
+   * Sends the exported file with the text, the sharing and the cover as they
+   * are at the call. Resolves when the upload has ended, or stopped on a
+   * file that clips or on there being none. Does nothing while one is
+   * running.
    */
   upload: (options?: UploadOptions) => Promise<void>
-  /** Sends the failed upload again with the text and the sharing as they are now, without rendering. */
+  /** Sends the failed upload again with the text and the sharing as they are now, from the file Rails kept. */
   retry: () => Promise<void>
 }
 
-/** A file waiting to go up, and how far it has got. */
-interface HeldRender {
+/** An exported file waiting to go up, and how far it has got. */
+interface HeldFile {
   bytes: Blob
   type: string
   durationSec: number
-  /** The exported file it is, when one was picked; null for a render of the piece. */
-  picked: RenderedFile | null
-  /** The piece it was rendered from, as the text and the cover have it. */
-  piece: string
   /** It is over full scale and waits for Upload anyway. */
   clipped: boolean
   /**
@@ -377,13 +366,11 @@ export function useSoundcloud({
   desktop = false,
   signedIn,
   onSignedOut,
-  render,
-  canRender,
+  file,
   piece,
   cover,
   palette,
 }: UseSoundcloudOptions): Soundcloud {
-  const [picked, setPicked] = useState<RenderedFile | null>(null)
   const [status, setStatus] = useState<SoundcloudStatus | null>(null)
   const [serviceError, setServiceError] = useState<string | null>(null)
   // What the owner typed, field by field, and the model's last draft with the facts it stands for.
@@ -393,26 +380,21 @@ export function useSoundcloud({
   const [draftError, setDraftError] = useState<string | null>(null)
   const [variation, setVariation] = useState(0)
   const [sharing, setSharingState] = useState<Sharing>('private')
-  // The stage, and whether it is this page's own doing (a render, a question,
-  // a transfer) or what Rails says of the latest upload.
+  // The stage, and whether it is this page's own doing (a question, a
+  // transfer) or what Rails says of the latest upload.
   const [shown, setShown] = useState<{ stage: UploadStage; own: boolean }>({ stage: IDLE, own: false })
   const [latest, setLatest] = useState<SoundcloudUpload | null>(null)
   const [rendered, setRendered] = useState<{ durationSec: number; overDb: number } | null>(null)
 
   const onSignedOutRef = useRef(onSignedOut)
   onSignedOutRef.current = onSignedOut
-  const renderRef = useRef(render)
-  renderRef.current = render
-  const canRenderRef = useRef(canRender)
-  canRenderRef.current = canRender
+  const fileRef = useRef(file)
+  fileRef.current = file
   const sharingRef = useRef(sharing)
-  const pickedRef = useRef(picked)
-  const coverPieceRef = useRef(cover)
-  coverPieceRef.current = cover
   const shownRef = useRef(shown)
   const latestRef = useRef(latest)
-  // The render the next press of Upload carries on with; null once Rails has all of it.
-  const heldRef = useRef<HeldRender | null>(null)
+  // The file the next press of Upload carries on with; null once Rails has all of it.
+  const heldRef = useRef<HeldFile | null>(null)
   const pollRef = useRef<Poll | null>(null)
   // Counts the status reads, so an answer that was overtaken is dropped.
   const readsRef = useRef(0)
@@ -482,6 +464,16 @@ export function useSoundcloud({
     setShown(shownRef.current)
   }, [])
 
+  // The question about a file that clips is about that file. Once the export is another, or
+  // there is none, it is taken back: the next press looks at what is exported then.
+  const exportedBytes = file?.blob ?? null
+  useEffect(() => {
+    const held = heldRef.current
+    if (!held?.clipped || held.bytes === exportedBytes) return
+    heldRef.current = null
+    if (shownRef.current.own && shownRef.current.stage.kind === 'clipped') show(IDLE, false)
+  }, [exportedBytes, show])
+
   const remember = useCallback((upload: SoundcloudUpload | null) => {
     if (sameData(latestRef.current, upload)) return
     latestRef.current = upload
@@ -491,11 +483,6 @@ export function useSoundcloud({
   const setSharing = useCallback((next: Sharing) => {
     sharingRef.current = next
     setSharingState(next)
-  }, [])
-
-  const pickFile = useCallback((file: RenderedFile | null) => {
-    pickedRef.current = file
-    setPicked(file)
   }, [])
 
   const stopReading = useCallback(() => {
@@ -621,37 +608,22 @@ export function useSoundcloud({
 
   // Uploading -------------------------------------------------------------------------
 
-  /** The upload a choice was made for is with Rails: each public upload is a fresh choice, and a pick is for one upload. */
-  const letGo = useCallback(
-    (file: RenderedFile | null) => {
-      setSharing('private')
-      if (file !== null && pickedRef.current === file) pickFile(null)
-    },
-    [pickFile, setSharing],
-  )
-
   const upload = useCallback(
     async (options: UploadOptions = {}) => {
       if (!server || isRunning(shownRef.current.stage)) return
-      // What goes up is what the panel shows at this press, whatever it shows by the time the render is done.
+      // What goes up is what the panel shows at this press, whatever it shows by the time the cover is drawn.
       const chosen = options.sharing ?? sharingRef.current
       const words: TrackText = { ...textRef.current, tags: [...textRef.current.tags] }
       const picture = sceneRef.current
-
-      const file = pickedRef.current
-      // The piece as the text and the cover have it: what a render of it stands for.
-      const pieceNow = JSON.stringify([factsRef.current.key, coverPieceRef.current])
+      const source = fileRef.current
 
       let held = heldRef.current
-      // A file that clips waits for Upload anyway. A plain press looks again: the fix is the master fader.
+      // A file that clips waits for Upload anyway. A plain press looks again: the fix is the master fader, and another export.
       if (held?.clipped && !options.allowClipping) held = null
       // An upload Rails has keeps the sharing it was made with, so a press that says otherwise is another upload.
       if (held?.transfer && held.transfer.sharing !== chosen) held = null
-      // What is held is one file: another one picked, or the piece changed since it was rendered, is another upload.
-      // A file is its bytes: a press on its Upload in the export panel picks the same ones anew, and that is no other file.
-      if (held && (file === null ? held.picked !== null || held.piece !== pieceNow : held.bytes !== file.blob)) held = null
-      // The pick it carries on under is the one that is let go once Rails has the file.
-      if (held) held.picked = file
+      // What is held is one file, and a file is its bytes: another export, or the other file of this one, is another upload.
+      if (held && held.bytes !== source?.blob) held = null
       heldRef.current = held
 
       stopReading()
@@ -659,19 +631,12 @@ export function useSoundcloud({
         if (held) {
           show({ kind: 'sending', sentBytes: held.transfer?.offset ?? 0, totalBytes: held.bytes.size }, true)
         } else {
-          let source = file
-          if (!source) {
-            if (!canRenderRef.current) throw new Error(NOTHING_TO_RENDER)
-            show({ kind: 'rendering' }, true)
-            source = await renderRef.current()
-          }
+          if (!source) throw new Error(EXPORT_FIRST)
           const overDb = overFullScaleDb(source.peak)
           held = {
             bytes: source.blob,
             type: source.blob.type,
             durationSec: source.durationSec,
-            picked: file,
-            piece: pieceNow,
             clipped: overDb > 0 && !options.allowClipping,
             asked: null,
             transfer: null,
@@ -722,8 +687,9 @@ export function useSoundcloud({
         )
 
         // Rails has all of it: the file is let go, and what happens next is Rails' to say.
+        // The upload a choice was made for is with Rails: each public upload is a fresh choice.
         heldRef.current = null
-        letGo(held.picked)
+        setSharing('private')
         // A status read still on its way was asked before Rails had it all: it knows the upload before this one, or less of this one.
         readsRef.current += 1
         show({ kind: 'publishing' }, false)
@@ -741,7 +707,7 @@ export function useSoundcloud({
         show({ kind: 'failed', error: why }, true)
       }
     },
-    [server, asking, follow, letGo, remember, setSharing, show, stopReading],
+    [server, asking, follow, remember, setSharing, show, stopReading],
   )
 
   const canRetry =
@@ -770,9 +736,9 @@ export function useSoundcloud({
     }
   }, [server, asking, follow, remember, setSharing, show, stopReading])
 
-  // Leaving the page while the audio is rendered or on its way to Rails loses
-  // it. Once Rails has it, the upload goes on without the page.
-  const transferring = shown.own && (shown.stage.kind === 'rendering' || shown.stage.kind === 'sending')
+  // Leaving the page while the audio is on its way to Rails stops it there.
+  // Once Rails has it, the upload goes on without the page.
+  const transferring = shown.own && shown.stage.kind === 'sending'
   useEffect(() => {
     if (!transferring) return
     const warn = (event: BeforeUnloadEvent) => {
@@ -811,12 +777,10 @@ export function useSoundcloud({
     another,
     scene,
     coverJpeg: coverJpegNow,
-    file: picked,
-    pickFile,
+    file,
     sharing,
     setSharing,
-    canRender,
-    canSend: picked !== null || canRender,
+    canSend: file !== null,
     stage: shown.stage,
     latest,
     rendered,

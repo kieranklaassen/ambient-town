@@ -24,7 +24,7 @@ export interface PaletteActions {
   onReseed: () => void
   onExportPanel: () => void
   onUploadPanel: () => void
-  /** Opens the Upload panel turned to the site's public place, where a piece is published. */
+  /** Opens the Export panel on its Publish page, turned to the site's public place, where a piece is published. */
   onPublishPanel: () => void
   onAgent: () => void
   /** Stops the agent where it is, whatever handed it the work: its window, Find, the Make row, a sketch. */
@@ -262,15 +262,15 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
       },
       {
         id: 'panel.upload',
-        title: 'Show or hide the upload panel',
+        title: 'Show or hide Publish in the export panel',
         group: 'Panels',
-        words: 'cover publish share',
+        words: 'upload soundcloud cover share',
         run: () => now().onUploadPanel(),
       },
-      // The same panel, turned to the site's public place: shown, and left open when it already is.
+      // The same page, turned to the site's public place: shown, and left open when it already is.
       {
         id: 'panel.publish',
-        title: `Show the upload panel for ${PLACE.name}`,
+        title: `Show Publish for ${PLACE.name}`,
         group: 'Panels',
         words: 'publish public place piece listen address take down',
         run: () => now().onPublishPanel(),

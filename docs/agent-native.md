@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-363 things a person can do: 350 an agent can do too, through 196 tools, and 13 only a person can.
+365 things a person can do: 352 an agent can do too, through 196 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -272,8 +272,9 @@ tools of the account run on that station.
 ## The Square: what an agent may do
 
 A piece is published on the Square, the public place on the site, from the
-other side of the Upload panel ([publishing.md](publishing.md)). An agent
-reads that side and takes a piece down. It does not publish.
+Export panel's Publish page, turned to the Square
+([publishing.md](publishing.md)). An agent reads that side and takes a piece
+down. It does not publish.
 
 - `get_published` reads the list from the server at each call and answers
   with what the side shows: the Square's address (`place`), the account's
@@ -303,9 +304,13 @@ Four things hold whatever is asked:
   function that publishes (`AgentPublish` in `agent/host.ts`), so a tool that
   reached for it would not compile. The matrix has the press as a row only a
   person can do.
-- The title, the description, the tags, the cover and the picked file are
-  one set for both of the panel's destinations: `set_soundcloud` sets them
-  and `get_soundcloud` reads them, whichever side is shown.
+- The title, the description, the tags and the cover are one set for both
+  of the page's destinations: `set_soundcloud` sets them and `get_soundcloud`
+  reads them, whichever side is shown. The audio is a file of the last
+  export, never a new render, so `export_audio` comes first: SoundCloud takes
+  the WAV, or the MP3 once `set_soundcloud` chose it, and the Square takes
+  the MP3, written from a WAV export at the person's press (`writesMp3` in
+  `get_published`).
 - One transfer runs from a page at a time. While a publish runs,
   `upload_to_soundcloud` refuses and names `get_published` with `waitSec`.
   While an upload runs, `needs` in `get_published` says so and names
@@ -906,28 +911,30 @@ message.
 | Set how many passes an export holds | Export panel, Length | `export_audio` |  |
 | See how far an export is, and how loud the file came out | Export cell and panel | `get_state`, `export_audio` | get_state says whether one is rendering and what the last one measured; the tool returns when the files are written. |
 | Play an exported file back, or save it again | Export panel, a file's Play and Save | Person only | Listening is the person's, and a second download is theirs to ask for. An agent exports again. |
-| See the SoundCloud account that is connected, the cover and the text made from the piece, and where its upload is, with the links to the profile and the track | Status bar, Upload (in the top bar's menu on a small screen), which opens the panel; the note in the top bar while an upload runs; in the panel, the account's name and the link to the track | `get_soundcloud` | The tool returns what the panel shows, both links included. The cover is its variation number: no picture is in a tool's answer. Opening the panel is the person's view. |
-| Find the site where uploading to SoundCloud is done, from the desktop app or a copy with no server | Upload panel, Open ambient.town (in the desktop app, the site its account is on) | `get_soundcloud` | The tool's answer has the site's address as uploadsAt, and needs says how the piece gets there. Opening it in a browser and signing in there are the person's. |
-| Connect a SoundCloud account, connect it again when SoundCloud no longer takes the sign-in, and disconnect it | Upload panel, Connect, Connect again and Disconnect | Person only | Connecting is the person approving the app on SoundCloud's own page, and the account is theirs to let go of. get_soundcloud says which account is connected, and with waitSec waits for the person to connect one. |
-| Write the title, the description and the tags that go up with the track | Upload panel, Title, Description and Tags | `set_soundcloud` | They start as text written from the piece. A field that was set stops following the piece, for a person and an agent alike. |
-| Have the model draft the title, the description and the tags | Upload panel, Draft | `set_soundcloud` | With draft. Rails app, signed in, with a model key on the server; otherwise the tool says why and the text stays. |
-| Copy the title, the description and the tags as plain text | Upload panel, Copy | `get_soundcloud` | The agent reads the text in the tool's answer where the person copies it. |
-| Draw another cover from the same piece | Upload panel, Another | `set_soundcloud` | Another steps to the next one. The agent names the variation, so it can also go back to one. |
-| Save the cover as a JPEG file | Upload panel, Download cover | `set_soundcloud` | With saveCover. The file lands in the person's downloads. |
-| Choose who can hear the track: private or public | Upload panel, Private and Public | `set_soundcloud` | The agent can set either for the person. The panel goes back to private after each upload. |
-| Pick an exported file to go up as it is, or go back to a new render | Export panel, a file's Upload; Upload panel, Render | `set_soundcloud` | With file: wav or mp3 is that file of the last export, and render lets the pick go. A pick is for one upload. |
-| Upload the piece to SoundCloud as a private track, with its cover and text | Upload panel, Upload | `upload_to_soundcloud` | What goes up is the picked file, or a render made as the export panel is set. Rails app, signed in, with a SoundCloud account connected. |
-| Upload the piece to SoundCloud for anyone to hear | Upload panel, Upload publicly while Public is chosen | Person only | A public track cannot be made private again from here, so publishing is the person's own press. The agent's upload is always private: upload_to_soundcloud refuses while the panel is set to Public. |
-| Send a file that clips to SoundCloud as it is | Upload panel, Upload anyway | `upload_to_soundcloud` | With allowClipping, after a call that stopped on the clip: the same file goes up, without rendering again. |
-| Send a failed or cut-off upload again, from the file the server kept | Upload panel, Send again | `upload_to_soundcloud` | With retry, and never by itself. After a cut-off the track may already be on SoundCloud: the tool sends nothing more until the person has looked there, and is then told so with notOnSoundcloud. |
-| See what your account has on the Square, how much it may hold there, and where a publish is | Upload panel turned to Square: the counts under the text, the lines above and under Publish, and the stage under it; the note in the top bar while a publish runs | `get_published` | The tool reads the list from the server and returns what that side of the panel shows; get_state has it in brief under published. Opening the panel is the person's view. |
-| Turn the Upload panel to one of its two destinations | Upload panel, the two cells at its top; Find, Show the upload panel for the Square | `get_soundcloud`, `get_published` | Which side is on screen is the person's view, kept in the browser. Each side is read by its own tool, whichever is shown, and the cover and the text are the same for both. |
-| Open the Square, the public place where published pieces are listed for anyone to hear | Upload panel turned to Square, Open the Square (in the desktop app or a copy with no server, Open the Square on the site that publishes) | `get_published` | The tool's answer has its address as place. Opening it in a browser and listening there are the person's. |
-| Open the page of a piece you published, or copy its address | Upload panel turned to Square: Open and Copy under the address once a piece is published; Open on a row of Your published pieces | `get_published` | The agent reads the address in the tool's answer where the person opens or copies it: each piece of the list has one, and so has a publish that is done. |
-| Publish the piece on the Square for anyone to hear | Upload panel turned to Square, Publish | Person only | A published piece is public under the account's name and takes room under its limits, so publishing is the person's own press: no tool publishes. get_published says what stands in the way of the press, and with waitSec waits for a publish that runs and answers with the address. |
-| Publish a file that clips as it is | Upload panel turned to Square, Publish anyway | `get_published` | A publish, so the person's own press as well. get_published says by how many dB the file clips, as clipsByDb: the agent lowers the master (set_control master.gain) for their next press of Publish, or leaves this one to them. |
-| See the pieces you have published, each with its length and the day it was published | Upload panel turned to Square, Your published pieces | `get_published` | Each with its pieceId, title, address, length, size and date, the newest first. |
-| Take a published piece down from the Square | Upload panel turned to Square, Take down on a row of Your published pieces, which asks first; Cancel leaves it | `unpublish_piece` | Cannot be undone; the agent is told to ask first. The piece's page, audio and covers are gone and its address stops working. It makes room under the limits. |
+| See the SoundCloud account that is connected, the cover and the text made from the piece, and where its upload is, with the links to the profile and the track | Header, Export, which opens the panel, then Publish at its top or under the exported files; the note in the top bar while an upload runs; on the page, the account's name and the link to the track | `get_soundcloud` | The tool returns what the page shows, both links included. The cover is its variation number: no picture is in a tool's answer. Opening the panel is the person's view. |
+| Find the site where uploading to SoundCloud is done, from the desktop app or a copy with no server | Export panel, Publish, Open ambient.town (in the desktop app, the site its account is on) | `get_soundcloud` | The tool's answer has the site's address as uploadsAt, and needs says how the piece gets there. Opening it in a browser and signing in there are the person's. |
+| Connect a SoundCloud account, connect it again when SoundCloud no longer takes the sign-in, and disconnect it | Export panel, Publish, Connect, Connect again and Disconnect | Person only | Connecting is the person approving the app on SoundCloud's own page, and the account is theirs to let go of. get_soundcloud says which account is connected, and with waitSec waits for the person to connect one. |
+| Write the title, the description and the tags that go up with the track | Export panel, Publish, Title, Description and Tags | `set_soundcloud` | They start as text written from the piece. A field that was set stops following the piece, for a person and an agent alike. |
+| Have the model draft the title, the description and the tags | Export panel, Publish, Draft | `set_soundcloud` | With draft. Rails app, signed in, with a model key on the server; otherwise the tool says why and the text stays. |
+| Copy the title, the description and the tags as plain text | Export panel, Publish, Copy | `get_soundcloud` | The agent reads the text in the tool's answer where the person copies it. |
+| Draw another cover from the same piece | Export panel, Publish, Another | `set_soundcloud` | Another steps to the next one. The agent names the variation, so it can also go back to one. |
+| Save the cover as a JPEG file | Export panel, Publish, Download cover | `set_soundcloud` | With saveCover. The file lands in the person's downloads. |
+| Choose who can hear the track: private or public | Export panel, Publish, Private and Public | `set_soundcloud` | The agent can set either for the person. The page goes back to private after each upload. |
+| See which exported file goes up, and that the piece is to be exported before it can be uploaded or published | Export panel, Publish: the exported files at its top with their Play and Save, or the line that says to export first; the line under Upload and under Publish | `get_soundcloud`, `get_published`, `export_audio` | Nothing is rendered for an upload: what goes up is the last export's file, made as the Export page is set (its passes, its shape, its fades). Without one both tools say so under needs, and export_audio makes it. |
+| Choose which of an export's two files goes to SoundCloud: the WAV or the MP3 | Export panel, Publish, WAV and MP3 under the file, when the export wrote both | `set_soundcloud` | With file: wav or mp3. The WAV goes unless the MP3 is chosen, and an export of one file sends that one. |
+| Upload the exported piece to SoundCloud as a private track, with its cover and text | Export panel, Publish, Upload | `upload_to_soundcloud` | What goes up is the exported file, so export_audio comes first. Rails app, signed in, with a SoundCloud account connected. |
+| Upload the piece to SoundCloud for anyone to hear | Export panel, Publish, Upload publicly while Public is chosen | Person only | A public track cannot be made private again from here, so publishing is the person's own press. The agent's upload is always private: upload_to_soundcloud refuses while the page is set to Public. |
+| Send a file that clips to SoundCloud as it is | Export panel, Publish, Upload anyway | `upload_to_soundcloud` | With allowClipping, after a call that stopped on the clip: the same exported file goes up. |
+| Send a failed or cut-off upload again, from the file the server kept | Export panel, Publish, Send again | `upload_to_soundcloud` | With retry, and never by itself. After a cut-off the track may already be on SoundCloud: the tool sends nothing more until the person has looked there, and is then told so with notOnSoundcloud. |
+| See what your account has on the Square, how much it may hold there, and where a publish is | Export panel, Publish, turned to Square: the counts under the text, the lines above and under Publish, and the stage under it; the note in the top bar while a publish runs | `get_published` | The tool reads the list from the server and returns what that side of the page shows; get_state has it in brief under published. Opening the panel is the person's view. |
+| Turn the Export panel from Export to Publish and back | Export panel, Export and Publish at its top; Publish under the exported files; Find, Show or hide Publish in the export panel | `get_soundcloud`, `get_published`, `export_audio` | Which page is on screen is the person's view. The tools read and set what either page holds, whichever is shown. |
+| Turn the Publish page to one of its two destinations | Export panel, Publish, SoundCloud and Square over the cover; Find, Show Publish for the Square | `get_soundcloud`, `get_published` | Which side is on screen is the person's view, kept in the browser. Each side is read by its own tool, whichever is shown, and the cover and the text are the same for both. |
+| Open the Square, the public place where published pieces are listed for anyone to hear | Export panel, Publish, turned to Square, Open the Square (in the desktop app or a copy with no server, Open the Square on the site that publishes) | `get_published` | The tool's answer has its address as place. Opening it in a browser and listening there are the person's. |
+| Open the page of a piece you published, or copy its address | Export panel, Publish, turned to Square: Open and Copy under the address once a piece is published; Open on a row of Your published pieces | `get_published` | The agent reads the address in the tool's answer where the person opens or copies it: each piece of the list has one, and so has a publish that is done. |
+| Publish the exported piece on the Square for anyone to hear | Export panel, Publish, turned to Square, Publish | Person only | A published piece is public under the account's name and takes room under its limits, so publishing is the person's own press: no tool publishes. get_published says what stands in the way of the press (an export that is still to be made is export_audio's), and with waitSec waits for a publish that runs and answers with the address. An export that is only a WAV has its MP3 written at the press. |
+| Publish a file that clips as it is | Export panel, Publish, turned to Square, Publish anyway | `get_published` | A publish, so the person's own press as well. get_published says by how many dB the file clips, as clipsByDb: the agent lowers the master (set_control master.gain) and exports again (export_audio) for their next press of Publish, or leaves this one to them. |
+| See the pieces you have published, each with its length and the day it was published | Export panel, Publish, turned to Square, Your published pieces | `get_published` | Each with its pieceId, title, address, length, size and date, the newest first. |
+| Take a published piece down from the Square | Export panel, Publish, turned to Square, Take down on a row of Your published pieces, which asks first; Cancel leaves it | `unpublish_piece` | Cannot be undone; the agent is told to ask first. The piece's page, audio and covers are gone and its address stops working. It makes room under the limits. |
 
 <!-- matrix:end -->
 

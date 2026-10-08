@@ -2501,18 +2501,20 @@ describe(
 
     it('says where uploading is done, signed in as it is, and opens that site in the person’s browser', async () => {
       // Signing in here reaches saved sessions and no more: the upload is the site's own, and so is
-      // publishing. With no SoundCloud account connected the panel opens turned to the site's public place.
-      await page.getByTestId('soundcloud').click()
+      // publishing. Both are the Publish page of the top bar's Export panel, which opens on its Export
+      // page. With no SoundCloud account connected the Publish page is turned to the site's public place.
+      await page.getByTestId('export').click()
+      await page.getByTestId('export-page-publish').click()
       assert.equal(
         await page.getByTestId('publish-unavailable').textContent(),
-        `Publishing is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there and press Publish.`,
+        `Publishing is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there, export it and press Publish.`,
       )
       assert.equal(await page.getByTestId('publish-site').getAttribute('href'), `${account.url}/square`)
 
       await page.getByTestId('destination-soundcloud').click()
       assert.equal(
         await page.getByTestId('soundcloud-unavailable').textContent(),
-        `Uploading is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there and press Upload. The cover and the text work here.`,
+        `Uploading is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there, export it and press Upload. The cover and the text work here.`,
       )
       const link = page.getByTestId('soundcloud-site')
       assert.equal(await link.textContent(), `Open ${account.host}`)
@@ -2533,8 +2535,10 @@ describe(
       // No window of the app's own, and the page is where it was.
       assert.equal(app.windows().length, windows)
       await page.getByTestId('soundcloud-unavailable').waitFor()
+      // Escape shuts the Export panel, and the Publish page goes with it.
       await page.keyboard.press('Escape')
       await page.getByTestId('soundcloud-unavailable').waitFor({ state: 'detached' })
+      await page.getByTestId('export-panel').waitFor({ state: 'detached' })
     })
 
     it('is still signed in when the app is started again', async () => {

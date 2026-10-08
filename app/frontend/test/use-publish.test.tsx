@@ -5,17 +5,18 @@
 // to the piece's address. The Rails app is stood in for by a server in memory
 // that keeps to the contract: a piece is announced, its audio comes in slices
 // at their byte offset, the last byte publishes it, and an account holds only
-// so much. The text, the cover and the picked file are the SoundCloud hook's,
-// wired here the way the live page wires the two side by side.
+// so much. The text and the cover are the SoundCloud hook's, and the file is
+// the page's last export of the piece, wired here the way the live page wires
+// them: an export with an MP3, an export of the WAV alone whose MP3 is written
+// at the press, or no export yet.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
 import { act, cleanup, render } from '@testing-library/react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import { PLACE } from '@/lib/place'
 import type { RenderedFile } from '@/pages/live/export-file'
 import {
@@ -27,7 +28,7 @@ import {
   type PublishedList,
   type PublishedPiece,
 } from '@/pages/live/publish/server'
-import { megabytes, usePublish, type Publish } from '@/pages/live/publish/use-publish'
+import { megabytes, usePublish, type Publish, type PublishSource } from '@/pages/live/publish/use-publish'
 import { ServerError } from '@/pages/live/saved-sessions'
 import type { CoverPalette, CoverPiece } from '@/pages/live/soundcloud/cover-art'
 import { WrongOffset } from '@/pages/live/soundcloud/server'
@@ -102,16 +103,19 @@ function rendered(size: number, peak = 0.5): RenderedFile {
   }
 }
 
-/** A WAV as an export leaves it: every byte 9, so it is told from a render. */
-function wav(size: number): RenderedFile {
-  return {
-    blob: new Blob([new Uint8Array(size).fill(9)], { type: 'audio/wav' }),
-    name: 'ambient-town-2026-10-07-0630.wav',
-    durationSec: 64,
-    peak: 0.5,
-    wave: WAVE,
-  }
+/** The page's last export of the piece, as far as a publish reads it. */
+interface Exported {
+  /** The MP3 it wrote; null when it wrote only the WAV. */
+  mp3: RenderedFile | null
+  /** How long the exported sound is, in seconds. */
+  durationSec: number
 }
+
+/** An export that wrote this MP3. */
+const withMp3 = (mp3: RenderedFile): Exported => ({ mp3, durationSec: mp3.durationSec })
+
+/** An export of the WAV alone, of this many seconds. */
+const wavOnly = (durationSec = 361.2): Exported => ({ mp3: null, durationSec })
 
 const addressOf = (uid: string): string => `${PLACE_ADDRESS}/${uid}`
 
@@ -285,8 +289,6 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.useRealTimers()
-  setFieldTempo(DEFAULT_BPM)
-  setFieldBars(DEFAULT_BARS)
 })
 
 /** Lets what is under way carry on: requests are answered. */
@@ -307,62 +309,84 @@ async function doing(action: () => unknown) {
 interface Setup {
   fake?: Fake | null
   signedIn?: boolean
-  /** The place's side of the Upload panel is on screen. */
+  /** The place's side of the Publish page is on screen. */
   shown?: boolean
-  of?: TextPiece
-  canRender?: boolean
-  /** What the page's render gives; a function is asked each time. */
-  file?: RenderedFile | (() => Promise<RenderedFile>)
+  /** The page's last export: one with an MP3 of 3 MB unless a test says otherwise, and null while there is none. */
+  exported?: Exported | null
+  /** What writing the MP3 from the exported WAV gives; a function is asked each time. */
+  encoded?: RenderedFile | (() => Promise<RenderedFile>)
   /** With no server: the site that publishes, as the desktop app's shell names it. */
   site?: UploadSite
   /** With no server: the page is the desktop app's. */
   desktop?: boolean
 }
 
-/** A page with the two hooks on it, wired the way the live page wires them. */
+/** A page with the two hooks on it and its last export, wired the way the live page wires them. */
 async function setup({
   fake = fakeServer(),
   signedIn = true,
   shown = true,
-  of = piece(),
-  canRender = true,
-  file,
+  exported = withMp3(rendered(3 * MB)),
+  encoded,
   site,
   desktop,
 }: Setup = {}) {
   const held: {
     publish: Publish | null
     soundcloud: Soundcloud | null
+    /** The export as the page last drew it. */
+    exported: Exported | null
     sign: (signedIn: boolean) => void
     name: (name: string | null) => void
     change: (next: TextPiece) => void
     show: (shown: boolean) => void
-  } = { publish: null, soundcloud: null, sign: () => {}, name: () => {}, change: () => {}, show: () => {} }
-  const renderPiece = vi.fn(async (_format?: 'wav' | 'mp3') => (typeof file === 'function' ? file() : (file ?? rendered(3 * MB))))
+    export: (next: Exported | null) => void
+  } = {
+    publish: null,
+    soundcloud: null,
+    exported,
+    sign: () => {},
+    name: () => {},
+    change: () => {},
+    show: () => {},
+    export: () => {},
+  }
+  // Writing the MP3 keeps it with the export's files, as the page's export does: while that export is
+  // still the page's it has an MP3 from then on, the same bytes on a record of its own.
+  const writeMp3 = vi.fn(async (): Promise<RenderedFile> => {
+    const of = held.exported
+    const file = await (typeof encoded === 'function' ? encoded() : (encoded ?? rendered(3 * MB)))
+    if (of !== null && held.exported === of) held.export({ ...of, mp3: { ...file } })
+    return file
+  })
   const onSignedOut = vi.fn(() => held.sign(false))
 
   function Page() {
     const [account, setAccount] = useState(signedIn)
     // The account's name as the page knows it: the one the server has, until a test says otherwise.
     const [name, setName] = useState(fake?.state.name ?? null)
-    const [current, setCurrent] = useState(of)
+    const [current, setCurrent] = useState(() => piece())
     const [open, setOpen] = useState(shown)
+    const [result, setResult] = useState(exported)
+    held.exported = result
     held.sign = setAccount
     held.name = setName
     held.change = setCurrent
     held.show = setOpen
-    // The text, the cover and the picked file are one set for both destinations: this hook holds them.
+    held.export = setResult
+    // The text and the cover are one set for both destinations: this hook holds them.
     const soundcloud = useSoundcloud({
       server: null,
       signedIn: account,
       onSignedOut,
-      render: renderPiece,
-      canRender,
+      file: result?.mp3 ?? null,
       piece: current,
       cover: COVER,
       palette: GRAPHITE,
     })
     held.soundcloud = soundcloud
+    // What a publish takes of the export is made anew only when the export is another.
+    const source = useMemo((): PublishSource | null => (result === null ? null : { ...result, writeMp3 }), [result])
     held.publish = usePublish({
       server: fake?.server ?? null,
       site,
@@ -371,10 +395,7 @@ async function setup({
       accountName: account ? name : null,
       onSignedOut,
       shown: open,
-      render: renderPiece,
-      canRender,
-      piece: current,
-      cover: COVER,
+      exported: source,
       soundcloud,
     })
     return null
@@ -384,7 +405,7 @@ async function setup({
   await run()
   return {
     fake,
-    renderPiece,
+    writeMp3,
     onSignedOut,
     /** The hook's latest value. */
     get publish(): Publish {
@@ -402,8 +423,11 @@ async function setup({
         if (fake) fake.state.name = next
         held.name(next)
       }),
+    /** Another piece on the field, with the export left as it is. */
     change: (next: TextPiece) => doing(() => held.change(next)),
     show: (next: boolean) => doing(() => held.show(next)),
+    /** The piece is exported again; with null the export is forgotten, as when another piece takes the field. */
+    export: (next: Exported | null) => doing(() => held.export(next)),
     /** Lets one waiting request through and what follows from it happen. */
     release: () => doing(() => fake?.release()),
   }
@@ -442,7 +466,7 @@ describe('publishing a piece', () => {
     canvasThatDraws()
     const fake = fakeServer({ published: 3 })
     fake.state.holding = true
-    const page = await setup({ fake, file: rendered(20 * MB) })
+    const page = await setup({ fake, exported: withMp3(rendered(20 * MB)) })
     expect(page.publish.stage).toEqual({ kind: 'idle' })
     expect(page.publish.running).toBe(false)
     expect(page.publish.name).toBe('Ada')
@@ -451,9 +475,8 @@ describe('publishing a piece', () => {
     expect(fake.asked('list')).toBe(1)
 
     await doing(() => page.publish.publish())
-    // What is published is an MP3, whatever the export panel is set to.
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
-    expect(page.renderPiece).toHaveBeenCalledWith('mp3')
+    // What goes up is the export's MP3 as it is: nothing is written for the publish.
+    expect(page.writeMp3).not.toHaveBeenCalled()
     expect(fake.announced).toHaveLength(1)
     expect(fake.announced[0]).toMatchObject({ ...written(piece()), byteSize: 20 * MB, durationSec: 361.2, wave: WAVE })
     const { uid } = fake.announced[0]
@@ -517,15 +540,19 @@ describe('publishing a piece', () => {
     expect(page.publish.stage).toMatchObject({ kind: 'done', piece: { uid: fake.announced[0].uid, status: 'published' } })
   })
 
-  it('sends the text and the cover it had when Publish was pressed, whatever changes while it renders', async () => {
+  it('sends the text and the cover it had when Publish was pressed, whatever changes while the MP3 is written', async () => {
     const fake = fakeServer()
     let finish: (file: RenderedFile) => void = () => {}
-    const page = await setup({ fake, file: () => new Promise<RenderedFile>((resolve) => (finish = resolve)) })
+    const page = await setup({
+      fake,
+      exported: wavOnly(),
+      encoded: () => new Promise<RenderedFile>((resolve) => (finish = resolve)),
+    })
 
     await doing(() => page.publish.publish())
-    expect(page.publish.stage).toEqual({ kind: 'rendering' })
+    expect(page.publish.stage).toEqual({ kind: 'encoding' })
     expect(page.publish.running).toBe(true)
-    await doing(() => page.soundcloud.setText({ title: 'Changed while it rendered', tags: ['late'] }))
+    await doing(() => page.soundcloud.setText({ title: 'Changed while it was written', tags: ['late'] }))
     expect(fake.asked('announce')).toBe(0)
 
     await doing(() => finish(rendered(1 * MB)))
@@ -537,7 +564,7 @@ describe('publishing a piece', () => {
   it('starts no second publish when Publish is pressed again while one runs', async () => {
     const fake = fakeServer()
     fake.state.holding = true
-    const page = await setup({ fake, file: rendered(10 * MB) })
+    const page = await setup({ fake, exported: wavOnly(), encoded: rendered(10 * MB) })
 
     await doing(() => {
       void page.publish.publish()
@@ -548,151 +575,258 @@ describe('publishing a piece', () => {
     await page.release()
     expect(page.publish.stage.kind).toBe('done')
 
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
     expect(fake.asked('announce')).toBe(1)
     expect(fake.slices).toHaveLength(2)
   })
 
-  it('asks before the page is left only while it renders or sends', async () => {
+  it('asks before the page is left only while it writes the MP3 or sends', async () => {
     const fake = fakeServer()
     fake.state.holding = true
     let finish: (file: RenderedFile) => void = () => {}
-    const page = await setup({ fake, file: () => new Promise<RenderedFile>((resolve) => (finish = resolve)) })
+    const page = await setup({
+      fake,
+      exported: wavOnly(),
+      encoded: () => new Promise<RenderedFile>((resolve) => (finish = resolve)),
+    })
     expect(warnsOnLeaving()).toBe(false)
 
     await doing(() => page.publish.publish())
-    expect(page.publish.stage).toEqual({ kind: 'rendering' })
+    expect(page.publish.stage).toEqual({ kind: 'encoding' })
+    expect(page.publish.running).toBe(true)
     expect(warnsOnLeaving()).toBe(true)
 
     await doing(() => finish(rendered(1 * MB)))
     expect(page.publish.stage.kind).toBe('sending')
+    expect(page.publish.running).toBe(true)
     expect(warnsOnLeaving()).toBe(true)
 
     await page.release()
     expect(page.publish.stage.kind).toBe('done')
+    expect(page.publish.running).toBe(false)
     expect(warnsOnLeaving()).toBe(false)
   })
 
-  it('says why the render failed', async () => {
+  it('says why the MP3 could not be written, and writes it on the next press', async () => {
     const fake = fakeServer()
-    const page = await setup({
-      fake,
-      file: () => Promise.reject(new Error('The plug-in on the master did not answer.')),
-    })
+    const answers: (() => Promise<RenderedFile>)[] = [
+      () => Promise.reject(new Error('An export is running. Publish when it is done.')),
+      () => Promise.resolve(rendered(1 * MB)),
+    ]
+    const page = await setup({ fake, exported: wavOnly(), encoded: () => answers.shift()!() })
+
     await doing(() => page.publish.publish())
-    expect(page.publish.stage).toEqual({ kind: 'failed', error: 'The plug-in on the master did not answer.' })
+    // Nothing is held, so there is nothing to carry on with: the sentence is the export's own.
+    expect(page.publish.stage).toEqual({ kind: 'failed', error: 'An export is running. Publish when it is done.' })
     expect(page.publish.running).toBe(false)
+    expect(warnsOnLeaving()).toBe(false)
+    expect(page.publish.file).toBeNull()
+    expect(page.publish.willEncode).toBe(true)
     expect(fake.asked('announce')).toBe(0)
+
+    await doing(() => page.publish.publish())
+    expect(page.writeMp3).toHaveBeenCalledTimes(2)
+    expect(fake.announced).toHaveLength(1)
+    expect(page.publish.stage.kind).toBe('done')
   })
 
-  it('says there is nothing to render, and asks the server for nothing more', async () => {
+  it('says to export the piece first while nothing is exported, and asks the server for nothing more', async () => {
     const fake = fakeServer()
-    const page = await setup({ fake, canRender: false })
-    const nothing = 'There is nothing to publish yet: start the sound, then paint a stroke, hold a note or play the chords.'
-    expect(page.publish.needs).toBe(nothing)
+    const page = await setup({ fake, exported: null })
+    const exportFirst = 'Nothing is exported yet. Export the piece first: what is published is the exported file.'
+    expect(page.publish.needs).toBe(exportFirst)
+    expect(page.publish.file).toBeNull()
+    // There is no WAV to write an MP3 from either.
+    expect(page.publish.willEncode).toBe(false)
 
     await doing(() => page.publish.publish())
-    expect(page.publish.stage).toEqual({ kind: 'failed', error: nothing })
-    expect(page.renderPiece).not.toHaveBeenCalled()
-    expect(fake.asked('announce')).toBe(0)
+    expect(page.publish.stage).toEqual({ kind: 'failed', error: exportFirst })
+    expect(page.publish.running).toBe(false)
+    expect(page.writeMp3).not.toHaveBeenCalled()
+    expect(fake.calls).toEqual(['list'])
+
+    // Exported, the same press publishes.
+    await page.export(withMp3(rendered(1 * MB)))
+    expect(page.publish.needs).toBeNull()
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage.kind).toBe('done')
   })
 })
 
-describe('a file picked in the export panel', () => {
-  it('goes up as it is when it is an MP3, with nothing rendered, and is let go once it is published', async () => {
+describe('the exported file', () => {
+  it('goes up as it is when the export wrote an MP3, with nothing written, and is still the export’s after', async () => {
     const fake = fakeServer()
-    const page = await setup({ fake, canRender: false })
     const mp3 = { ...rendered(10 * MB), name: 'ambient-town-2026-10-07-0930.mp3', durationSec: 64, wave: [...WAVE].reverse() }
-    expect(page.publish.willRender).toBe(true)
-
-    await doing(() => page.soundcloud.pickFile(mp3))
-    expect(page.publish.willRender).toBe(false)
-    // Nothing on the field to render, and still something to publish.
+    const page = await setup({ fake, exported: withMp3(mp3) })
+    expect(page.publish.file).toBe(mp3)
+    expect(page.publish.willEncode).toBe(false)
     expect(page.publish.needs).toBeNull()
 
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
     expect(fake.announced[0]).toMatchObject({ byteSize: 10 * MB, durationSec: 64, wave: [...WAVE].reverse() })
     expect(page.publish.stage.kind).toBe('done')
-    expect(page.soundcloud.file).toBeNull()
+    // A publish does not use the export up: its file stays in the panel.
+    expect(page.publish.file).toBe(mp3)
     const audio = await received(fake, fake.announced[0].uid)
     expect(audio.equals(await bytesOf(mp3))).toBe(true)
   })
 
-  it('is not sent when it is a WAV: an MP3 is rendered', async () => {
+  it('is an MP3 written from the WAV at the press when the export wrote only that, and kept with the export', async () => {
     const fake = fakeServer()
-    const page = await setup({ fake, file: rendered(2 * MB) })
-    const picked = wav(5 * MB)
-    await doing(() => page.soundcloud.pickFile(picked))
-    expect(page.publish.willRender).toBe(true)
+    let finish: (file: RenderedFile) => void = () => {}
+    const page = await setup({
+      fake,
+      exported: wavOnly(64),
+      encoded: () => new Promise<RenderedFile>((resolve) => (finish = resolve)),
+    })
+    expect(page.publish.file).toBeNull()
+    expect(page.publish.willEncode).toBe(true)
+    // A WAV alone is something to publish: the press writes the MP3.
+    expect(page.publish.needs).toBeNull()
 
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
-    expect(page.renderPiece).toHaveBeenCalledWith('mp3')
-    expect(fake.announced[0]).toMatchObject({ byteSize: 2 * MB, durationSec: 361.2 })
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
+    expect(page.publish.stage).toEqual({ kind: 'encoding' })
+    expect(page.publish.running).toBe(true)
+    expect(fake.asked('announce')).toBe(0)
+
+    const mp3 = { ...rendered(2 * MB), durationSec: 64, wave: [...WAVE].reverse() }
+    await doing(() => finish(mp3))
+    // The piece is announced with what was measured of the written file.
+    expect(fake.announced[0]).toMatchObject({ byteSize: 2 * MB, durationSec: 64, wave: [...WAVE].reverse() })
     expect(page.publish.stage.kind).toBe('done')
-    // The WAV is still what the other destination would send.
-    expect(page.soundcloud.file).toBe(picked)
+    expect(page.publish.running).toBe(false)
+    // The export has the MP3 from now on: the next press writes none.
+    expect(page.publish.file?.blob).toBe(mp3.blob)
+    expect(page.publish.willEncode).toBe(false)
     const audio = await received(fake, fake.announced[0].uid)
-    expect(audio.equals(await bytesOf(rendered(2 * MB)))).toBe(true)
+    expect(audio.equals(await bytesOf(mp3))).toBe(true)
+  })
+
+  it('says which file a press sends, and whether it writes one first', async () => {
+    const page = await setup({ exported: null })
+    expect(page.publish.file).toBeNull()
+    expect(page.publish.willEncode).toBe(false)
+
+    await page.export(wavOnly())
+    expect(page.publish.file).toBeNull()
+    expect(page.publish.willEncode).toBe(true)
+
+    const mp3 = rendered(1 * MB)
+    await page.export(withMp3(mp3))
+    expect(page.publish.file).toBe(mp3)
+    expect(page.publish.willEncode).toBe(false)
+
+    // Another piece takes the field: the export was the one's that left.
+    await page.export(null)
+    expect(page.publish.file).toBeNull()
+    expect(page.publish.willEncode).toBe(false)
+  })
+
+  it('goes on to its last byte when the piece is exported again while it is on its way: the press was of that file', async () => {
+    const fake = fakeServer()
+    fake.state.holding = true
+    const page = await setup({ fake, exported: withMp3(rendered(10 * MB)) })
+    await doing(() => page.publish.publish())
+
+    const again = { ...rendered(2 * MB), name: 'ambient-town-2026-10-07-0931.mp3' }
+    await page.export(withMp3(again))
+    expect(page.publish.file).toBe(again)
+    expect(page.publish.stage).toEqual({ kind: 'sending', sentBytes: 0, totalBytes: 10 * MB })
+
+    await page.release()
+    await page.release()
+    expect(page.publish.stage.kind).toBe('done')
+    expect(fake.announced.map((each) => each.byteSize)).toEqual([10 * MB])
+    const audio = await received(fake, fake.announced[0].uid)
+    expect(audio.equals(await bytesOf(rendered(10 * MB)))).toBe(true)
   })
 })
 
-describe('before anything is rendered', () => {
+describe('before an MP3 is written or anything is sent', () => {
   it('refuses when the account holds all the pieces it can, and says the number', async () => {
     const fake = fakeServer({ published: 20, pieceBytes: 2 * MB })
-    const page = await setup({ fake })
+    const page = await setup({ fake, exported: wavOnly() })
     const full = `This account holds 20 pieces on ${PLACE.name}, which is the most it can. Take one down to make room for this one.`
     expect(page.publish.needs).toBe(full)
 
     await doing(() => page.publish.publish())
     expect(page.publish.stage).toEqual({ kind: 'failed', error: full })
-    expect(page.renderPiece).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
     expect(fake.asked('announce')).toBe(0)
   })
 
-  it('refuses an export too long for a piece, and says the length, the size and the limit', async () => {
-    // Thirty passes of 41 bars at 120 beats a minute: 30 times 82 s is 41 minutes, 98,400,000 bytes at 40,000 a second.
-    setFieldTempo(120)
-    setFieldBars(41)
+  it('refuses an export too long for a piece before its MP3 is written, and says the length, the size and the limit', async () => {
+    // A WAV of 41 minutes: 2,460 s at the MP3's 40,000 bytes a second is 98,400,000 bytes.
     const fake = fakeServer()
-    const page = await setup({ fake, of: piece({ bars: 41, passes: 30 }) })
-    const tooLong = `At 41:00 the piece would be about 94 MB, and a piece on ${PLACE.name} is 60 MB at most. Set fewer passes in the export panel, then press Publish.`
+    const page = await setup({ fake, exported: wavOnly(41 * 60) })
+    const tooLong = `At 41:00 the MP3 would be about 94 MB, and a piece on ${PLACE.name} is 60 MB at most. Export the piece with fewer passes and publish that.`
     expect(page.publish.needs).toBe(tooLong)
 
     await doing(() => page.publish.publish())
     expect(page.publish.stage).toEqual({ kind: 'failed', error: tooLong })
-    expect(page.renderPiece).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
     expect(fake.asked('announce')).toBe(0)
   })
 
-  it('refuses a piece that would not fit in the room the account has left', async () => {
-    // Four pieces of 60 MB leave 10 MB of the 250. Ten passes of 32 s are 12,800,000 bytes, which is 12.2 MB.
+  it('refuses an export whose MP3 would not fit in the room the account has left', async () => {
+    // Four pieces of 60 MB leave 10 MB of the 250. A WAV of 320 s gives 12,800,000 bytes, which is 12.2 MB.
     const fake = fakeServer({ published: 4, pieceBytes: 60 * MB })
-    const page = await setup({ fake, of: piece({ passes: 10 }) })
-    const noRoom = `The piece would be about 12 MB, and this account has 10 MB left of its 250 MB on ${PLACE.name}. Take a piece down to make room, or set fewer passes in the export panel.`
+    const page = await setup({ fake, exported: wavOnly(320) })
+    const noRoom = `At 5:20 the MP3 would be about 12 MB, and this account has 10 MB left of its 250 MB on ${PLACE.name}. Take a piece down to make room.`
     expect(page.publish.needs).toBe(noRoom)
 
     await doing(() => page.publish.publish())
     expect(page.publish.stage).toEqual({ kind: 'failed', error: noRoom })
-    expect(page.renderPiece).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
 
-    // A shorter one fits.
-    await page.change(piece({ passes: 2 }))
+    // A shorter export fits.
+    await page.export(wavOnly(64))
     expect(page.publish.needs).toBeNull()
+  })
+
+  it('refuses an exported MP3 too large for a piece by its real size, and names the file', async () => {
+    // By its length the file would be 14 MB: it is the bytes that are counted once there is a file.
+    const fake = fakeServer()
+    const page = await setup({ fake, exported: withMp3(rendered(61 * MB)) })
+    const tooLarge = `ambient-town-2026-10-07-0636.mp3 is 61 MB, and a piece on ${PLACE.name} is 60 MB at most. Export the piece with fewer passes and publish that.`
+    expect(page.publish.needs).toBe(tooLarge)
+
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage).toEqual({ kind: 'failed', error: tooLarge })
+    expect(fake.asked('announce')).toBe(0)
+  })
+
+  it('refuses an exported MP3 larger than the room the account has left, until a piece is taken down', async () => {
+    // Four pieces of 60 MB leave 10 MB of the 250.
+    const fake = fakeServer({ published: 4, pieceBytes: 60 * MB })
+    const page = await setup({ fake, exported: withMp3(rendered(12 * MB)) })
+    const noRoom = `ambient-town-2026-10-07-0636.mp3 is 12 MB, and this account has 10 MB left of its 250 MB on ${PLACE.name}. Take a piece down to make room.`
+    expect(page.publish.needs).toBe(noRoom)
+
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage).toEqual({ kind: 'failed', error: noRoom })
+    expect(fake.asked('announce')).toBe(0)
+
+    await doing(() => page.publish.unpublish('earlier-0001'))
+    expect(page.publish.needs).toBeNull()
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage.kind).toBe('done')
+    expect(page.publish.used).toEqual({ pieces: 4, bytes: 192 * MB })
   })
 
   it('refuses an account with no name, and says where the name is set', async () => {
     const fake = fakeServer()
     fake.state.name = null
-    const page = await setup({ fake })
+    const page = await setup({ fake, exported: wavOnly() })
     const nameless = 'Listeners see your name beside a published piece, and your account has none yet. Give it one under Your name in Settings, then press Publish.'
     expect(page.publish.name).toBeNull()
     expect(page.publish.needs).toBe(nameless)
 
     await doing(() => page.publish.publish())
     expect(page.publish.stage).toEqual({ kind: 'failed', error: nameless })
-    expect(page.renderPiece).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
     expect(fake.asked('announce')).toBe(0)
 
     // Named since, in another tab: this page has not heard, and the window coming back to the front reads it.
@@ -722,26 +856,49 @@ describe('before anything is rendered', () => {
 
   it('refuses while nobody is signed in, and asks the server nothing', async () => {
     const fake = fakeServer()
-    const page = await setup({ fake, signedIn: false })
+    const page = await setup({ fake, signedIn: false, exported: wavOnly() })
     const signIn = `Sign in to your account to publish on ${PLACE.name}.`
     expect(page.publish.signedIn).toBe(false)
     expect(page.publish.needs).toBe(signIn)
 
     await doing(() => page.publish.publish())
     expect(page.publish.stage).toEqual({ kind: 'failed', error: signIn })
-    expect(page.renderPiece).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
     expect(fake.calls).toEqual([])
   })
 
   it('reads the list first when it has not been read, so the checks have something to go by', async () => {
     const fake = fakeServer({ published: 20, pieceBytes: 2 * MB })
-    const page = await setup({ fake, shown: false })
+    const page = await setup({ fake, shown: false, exported: wavOnly() })
     expect(fake.calls).toEqual([])
 
     await doing(() => page.publish.publish())
     expect(fake.calls).toEqual(['list'])
     expect(page.publish.stage).toMatchObject({ kind: 'failed', error: expect.stringContaining('20 pieces') as string })
-    expect(page.renderPiece).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
+  })
+
+  it('says to export first only when the sign-in, the name and the count leave nothing else to say', async () => {
+    const fake = fakeServer({ published: 20, pieceBytes: 2 * MB })
+    fake.state.name = null
+    const page = await setup({ fake, exported: null })
+    expect(page.publish.needs).toContain('your account has none yet')
+
+    await page.name('Ada')
+    expect(page.publish.needs).toContain('holds 20 pieces')
+
+    await doing(() => page.publish.unpublish('earlier-0001'))
+    expect(page.publish.needs).toBe('Nothing is exported yet. Export the piece first: what is published is the exported file.')
+
+    await page.sign(false)
+    expect(page.publish.needs).toBe(`Sign in to your account to publish on ${PLACE.name}.`)
+  })
+
+  it('says to export first before the list has been read', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake, shown: false, exported: null })
+    expect(fake.calls).toEqual([])
+    expect(page.publish.needs).toBe('Nothing is exported yet. Export the piece first: what is published is the exported file.')
   })
 
   it('counts megabytes of 1,048,576 bytes', () => {
@@ -753,27 +910,28 @@ describe('before anything is rendered', () => {
   })
 })
 
-describe('a render the server refused for want of room', () => {
-  it('is kept: after a take-down, Publish sends the same bytes and renders nothing', async () => {
+describe('a file the server refused for want of room', () => {
+  it('is kept: after a take-down, Publish sends the same bytes and writes no second MP3', async () => {
     const fake = fakeServer({ published: 19, pieceBytes: 2 * MB })
-    const page = await setup({ fake, file: rendered(3 * MB) })
+    const page = await setup({ fake, exported: wavOnly(), encoded: rendered(3 * MB) })
     expect(page.publish.used).toEqual({ pieces: 19, bytes: 38 * MB })
     // Another tab publishes the twentieth: this page has not heard.
     fake.another(earlier(20, 2 * MB))
 
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
     expect(page.publish.stage).toEqual({ kind: 'failed', error: FULL })
     expect(fake.announced).toHaveLength(0)
     // The refusal said what the account holds.
     expect(page.publish.used).toEqual({ pieces: 20, bytes: 40 * MB })
-    expect(page.publish.willRender).toBe(false)
+    // The MP3 that was written is the export's now.
+    expect(page.publish.willEncode).toBe(false)
 
     await doing(() => page.publish.unpublish('earlier-0001'))
     expect(page.publish.used).toEqual({ pieces: 19, bytes: 38 * MB })
 
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
     expect(fake.announced).toHaveLength(1)
     expect(page.publish.stage.kind).toBe('done')
     expect(page.publish.used).toEqual({ pieces: 20, bytes: 41 * MB })
@@ -782,10 +940,10 @@ describe('a render the server refused for want of room', () => {
   })
 })
 
-describe('a render that clips', () => {
-  it('stops before anything is sent, and Publish anyway sends the same bytes without rendering again', async () => {
+describe('an exported file that clips', () => {
+  it('stops before anything is sent, and Publish anyway sends the same bytes', async () => {
     const fake = fakeServer()
-    const page = await setup({ fake, file: rendered(3 * MB, 1.26) })
+    const page = await setup({ fake, exported: withMp3(rendered(3 * MB, 1.26)) })
 
     await doing(() => page.publish.publish())
     expect(page.publish.stage).toEqual({ kind: 'clipped', overDb: expect.closeTo(2.0, 1) as number })
@@ -798,55 +956,77 @@ describe('a render that clips', () => {
     expect(page.publish.stage.kind).toBe('clipped')
 
     await doing(() => page.publish.publish({ allowClipping: true }))
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
     expect(fake.announced).toHaveLength(1)
     expect(page.publish.stage.kind).toBe('done')
     const audio = await received(fake, fake.announced[0].uid)
     expect(audio.equals(await bytesOf(rendered(3 * MB)))).toBe(true)
   })
 
-  it('is rendered again by a plain press: the fix is the master fader', async () => {
+  it('is looked at again by a plain press: the fix is the master fader, and another export', async () => {
     const fake = fakeServer()
-    const peaks = [1.26, 0.5]
-    const page = await setup({ fake, file: async () => rendered(1 * MB, peaks.shift()) })
+    const page = await setup({ fake, exported: withMp3(rendered(1 * MB, 1.26)) })
 
     await doing(() => page.publish.publish())
     expect(page.publish.stage.kind).toBe('clipped')
-    expect(page.publish.willRender).toBe(true)
+    // The same export clips as it did: a plain press is not Publish anyway.
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).toHaveBeenCalledTimes(2)
-    expect(fake.announced).toHaveLength(1)
+    expect(page.publish.stage.kind).toBe('clipped')
+    expect(fake.asked('announce')).toBe(0)
+
+    // Exported again with the master lower, it goes up.
+    await page.export(withMp3(rendered(2 * MB, 0.5)))
+    await doing(() => page.publish.publish())
+    expect(fake.announced.map((each) => each.byteSize)).toEqual([2 * MB])
     expect(page.publish.stage.kind).toBe('done')
   })
 
-  it('is measured anew when the piece has changed since: Publish anyway was said of the render before it', async () => {
+  it('takes the question back when the piece is exported again, and asks it anew of that export', async () => {
     const fake = fakeServer()
-    const peaks = [1.26, 1.5]
-    const page = await setup({ fake, file: async () => rendered(1 * MB, peaks.shift()) })
+    const page = await setup({ fake, exported: withMp3(rendered(1 * MB, 1.26)) })
 
     await doing(() => page.publish.publish())
     expect(page.publish.stage).toEqual({ kind: 'clipped', overDb: expect.closeTo(2.0, 1) as number })
-    // The question still stands on the page, and the render it was asked about is no longer the piece.
-    await page.change(piece({ key: { root: 4, scale: 'minor' } }))
-    expect(page.publish.stage.kind).toBe('clipped')
+    // The file the question was asked about is no longer the export: the page does not go on asking it.
+    await page.export(withMp3(rendered(1 * MB, 1.5)))
+    expect(page.publish.stage).toEqual({ kind: 'idle' })
 
+    // Publish anyway, said of the export before it, is no word on this one: it is measured, and asked about.
     await doing(() => page.publish.publish({ allowClipping: true }))
-    expect(page.renderPiece).toHaveBeenCalledTimes(2)
     expect(page.publish.stage).toEqual({ kind: 'clipped', overDb: expect.closeTo(3.5, 1) as number })
     expect(page.publish.running).toBe(false)
     expect(fake.asked('announce')).toBe(0)
     expect(fake.asked('slice')).toBe(0)
 
-    // Said of this render, it sends it.
+    // Said of this export, it sends it.
     await doing(() => page.publish.publish({ allowClipping: true }))
-    expect(page.renderPiece).toHaveBeenCalledTimes(2)
     expect(fake.announced).toHaveLength(1)
     expect(page.publish.stage.kind).toBe('done')
   })
 
+  it('takes the question back when the export is forgotten, and when the next one does not clip', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake, exported: withMp3(rendered(1 * MB, 1.26)) })
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage.kind).toBe('clipped')
+
+    // Another piece took the field: there is no file left to ask about.
+    await page.export(null)
+    expect(page.publish.stage).toEqual({ kind: 'idle' })
+    expect(page.publish.needs).toBe(
+      'Nothing is exported yet. Export the piece first: what is published is the exported file.',
+    )
+
+    // The master was lowered and the piece exported again: a plain press sends it.
+    await page.export(withMp3(rendered(1 * MB, 0.5)))
+    expect(page.publish.stage).toEqual({ kind: 'idle' })
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage.kind).toBe('done')
+    expect(fake.announced).toHaveLength(1)
+  })
+
   it('goes on being held once it was sent anyway: a refusal after that does not ask again', async () => {
     const fake = fakeServer()
-    const page = await setup({ fake, file: rendered(1 * MB, 1.26) })
+    const page = await setup({ fake, exported: withMp3(rendered(1 * MB, 1.26)) })
     await doing(() => page.publish.publish())
     fake.state.down = true
     await doing(() => page.publish.publish({ allowClipping: true }))
@@ -854,8 +1034,31 @@ describe('a render that clips', () => {
 
     fake.state.down = false
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+    expect(fake.announced).toHaveLength(1)
     expect(page.publish.stage.kind).toBe('done')
+  })
+
+  it('stops the same way when it is the MP3 the press wrote: Publish anyway sends that one and writes no other', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake, exported: wavOnly(), encoded: rendered(3 * MB, 1.26) })
+
+    await doing(() => page.publish.publish())
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
+    expect(page.publish.stage).toEqual({ kind: 'clipped', overDb: expect.closeTo(2.0, 1) as number })
+    expect(page.publish.running).toBe(false)
+    expect(fake.asked('announce')).toBe(0)
+
+    // A plain press looks at the MP3 the export has now, and finds it as loud.
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage.kind).toBe('clipped')
+    expect(fake.asked('announce')).toBe(0)
+
+    await doing(() => page.publish.publish({ allowClipping: true }))
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
+    expect(fake.announced).toHaveLength(1)
+    expect(page.publish.stage.kind).toBe('done')
+    const audio = await received(fake, fake.announced[0].uid)
+    expect(audio.equals(await bytesOf(rendered(3 * MB)))).toBe(true)
   })
 })
 
@@ -863,7 +1066,7 @@ describe('the slices', () => {
   it('are sent again from the same offset at half the size when one fails, and stay the smaller size', async () => {
     const fake = fakeServer()
     fake.state.sliceLimit = 2 * MB
-    const page = await setup({ fake, file: rendered(7 * MB) })
+    const page = await setup({ fake, exported: withMp3(rendered(7 * MB)) })
 
     await doing(() => page.publish.publish())
     expect(fake.slices.map(({ offset, size }) => ({ offset, size }))).toEqual([
@@ -882,7 +1085,7 @@ describe('the slices', () => {
   it('carry on from the count the server gives when one lands at the wrong offset', async () => {
     const fake = fakeServer()
     fake.state.holding = true
-    const page = await setup({ fake, file: rendered(20 * MB) })
+    const page = await setup({ fake, exported: withMp3(rendered(20 * MB)) })
     await doing(() => page.publish.publish())
     await page.release()
 
@@ -907,10 +1110,10 @@ describe('the slices', () => {
 })
 
 describe('a piece that is gone from the server while its audio goes up', () => {
-  it('ends on the server’s sentence with the render kept: the next press announces the same uid and sends from 0', async () => {
+  it('ends on the server’s sentence with the file kept: the next press announces the same uid and sends from 0', async () => {
     const fake = fakeServer()
     fake.state.holding = true
-    const page = await setup({ fake, file: rendered(20 * MB) })
+    const page = await setup({ fake, exported: withMp3(rendered(20 * MB)) })
     await doing(() => page.publish.publish())
     await page.release()
     const { uid } = fake.announced[0]
@@ -921,10 +1124,8 @@ describe('a piece that is gone from the server while its audio goes up', () => {
     await page.release()
     expect(page.publish.stage).toEqual({ kind: 'failed', error: GONE })
     expect(page.publish.running).toBe(false)
-    expect(page.publish.willRender).toBe(false)
 
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
     expect(fake.announced.map((each) => each.uid)).toEqual([uid, uid])
     expect(fake.slices.map(({ offset, size }) => ({ offset, size }))).toEqual([
       { offset: 0, size: 8 * MB },
@@ -940,10 +1141,13 @@ describe('a piece that is gone from the server while its audio goes up', () => {
 })
 
 describe('a transfer that stops', () => {
-  /** A publish of 20 MB that stopped after its first 8 MB because the server could not be reached. */
-  async function stopped(fake: Fake = fakeServer()) {
+  /**
+   * A publish of 20 MB that stopped after its first 8 MB because the server
+   * could not be reached: of an export's MP3, unless `options` say otherwise.
+   */
+  async function stopped(fake: Fake = fakeServer(), options: Setup = {}) {
     fake.state.holding = true
-    const page = await setup({ fake, file: rendered(20 * MB) })
+    const page = await setup({ exported: withMp3(rendered(20 * MB)), ...options, fake })
     await doing(() => page.publish.publish())
     await page.release()
     fake.state.down = true
@@ -953,7 +1157,7 @@ describe('a transfer that stops', () => {
     return { fake, page }
   }
 
-  it('keeps the render, and carries on from the bytes the server holds on the next press', async () => {
+  it('keeps the file, and carries on from the bytes the server holds on the next press', async () => {
     const { fake, page } = await stopped()
     expect(page.publish.stage).toEqual({
       kind: 'failed',
@@ -961,11 +1165,10 @@ describe('a transfer that stops', () => {
     })
     // Tried at 8, 4, 2 and 1 MB before giving up.
     expect(fake.slices.slice(1).map((slice) => slice.size)).toEqual([8 * MB, 4 * MB, 2 * MB, 1 * MB])
-    expect(page.publish.willRender).toBe(false)
+    expect(page.publish.running).toBe(false)
     expect(warnsOnLeaving()).toBe(false)
 
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
     expect(fake.asked('announce')).toBe(1)
     expect(fake.slices[5].offset).toBe(8 * MB)
     expect(page.publish.stage.kind).toBe('done')
@@ -973,46 +1176,84 @@ describe('a transfer that stops', () => {
     expect(audio.equals(await bytesOf(rendered(20 * MB)))).toBe(true)
   })
 
-  it('lets the held render go when the piece on the field has changed: the next press renders', async () => {
+  it('carries on with the MP3 the press wrote, and writes no second one: the export has it', async () => {
+    const { fake, page } = await stopped(fakeServer(), { exported: wavOnly(), encoded: rendered(20 * MB) })
+    expect(page.publish.stage).toEqual({
+      kind: 'failed',
+      error: 'The server could not be reached. Press Publish to carry on.',
+    })
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
+    expect(page.publish.willEncode).toBe(false)
+
+    await doing(() => page.publish.publish())
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
+    expect(fake.asked('announce')).toBe(1)
+    expect(fake.slices[5].offset).toBe(8 * MB)
+    expect(page.publish.stage.kind).toBe('done')
+    const audio = await received(fake, fake.announced[0].uid)
+    expect(audio.equals(await bytesOf(rendered(20 * MB)))).toBe(true)
+  })
+
+  it('sends the same file when the piece on the field has changed and its export has not: only the text is as it is now', async () => {
     const { fake, page } = await stopped()
     const changed = piece({ key: { root: 4, scale: 'minor' } })
     await page.change(changed)
-    expect(page.publish.willRender).toBe(true)
 
     await doing(() => page.publish.publish())
-    // The held file is the piece as it was: what is published is the piece as it is.
-    expect(page.renderPiece).toHaveBeenCalledTimes(2)
+    // What is published is the exported file, under the text the panel shows: nothing is written for it.
+    expect(page.writeMp3).not.toHaveBeenCalled()
     expect(fake.announced).toHaveLength(2)
-    expect(fake.announced[1]).toMatchObject(written(changed))
+    expect(fake.announced[1]).toMatchObject({ ...written(changed), byteSize: 20 * MB })
     expect(fake.announced[1].uid).not.toBe(fake.announced[0].uid)
     // The one that stopped halfway made way: nothing of it is left.
     expect(fake.rows.has(fake.announced[0].uid)).toBe(false)
     expect(page.publish.stage.kind).toBe('done')
     expect(page.publish.pieces).toHaveLength(1)
+    const audio = await received(fake, fake.announced[1].uid)
+    expect(audio.equals(await bytesOf(rendered(20 * MB)))).toBe(true)
   })
 
-  it('lets the held render go when an MP3 is picked: that file is what goes up', async () => {
+  it('lets the held file go when the piece is exported again: that export’s MP3 is what goes up', async () => {
     const { fake, page } = await stopped()
-    const picked = { ...rendered(2 * MB), name: 'ambient-town-2026-10-07-0931.mp3' }
-    await doing(() => page.soundcloud.pickFile(picked))
+    await page.export(withMp3({ ...rendered(2 * MB), name: 'ambient-town-2026-10-07-0931.mp3' }))
+    expect(page.publish.needs).toBeNull()
 
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
     expect(fake.announced.map((each) => each.byteSize)).toEqual([20 * MB, 2 * MB])
+    expect(fake.announced[1].uid).not.toBe(fake.announced[0].uid)
+    // The one that stopped halfway made way: nothing of it is left.
+    expect(fake.rows.has(fake.announced[0].uid)).toBe(false)
+    expect(page.publish.stage.kind).toBe('done')
+    const audio = await received(fake, fake.announced[1].uid)
+    expect(audio.equals(await bytesOf(rendered(2 * MB)))).toBe(true)
+  })
+
+  it('carries on when the page hands the same export over anew: it is the same bytes', async () => {
+    const { fake, page } = await stopped()
+    // The export is the one it was, on another record: a file is its bytes.
+    const held = page.publish.file!
+    await page.export(withMp3({ ...held }))
+    expect(page.publish.file).not.toBe(held)
+
+    await doing(() => page.publish.publish())
+    expect(fake.asked('announce')).toBe(1)
+    expect(fake.slices[5].offset).toBe(8 * MB)
     expect(page.publish.stage.kind).toBe('done')
   })
 
-  it('carries on when the render is picked from the export panel: it is the same bytes', async () => {
+  it('says to export first when the export is forgotten, and sends nothing more of the file that was held', async () => {
     const { fake, page } = await stopped()
-    // The render stands in the export panel as the last export: its Upload picks the bytes that are held.
-    const held = (await page.renderPiece.mock.results[0].value) as RenderedFile
-    await doing(() => page.soundcloud.pickFile({ ...held }))
+    const asked = fake.calls.length
+    // Another piece takes the field: the export was the one's that left.
+    await page.export(null)
+    const exportFirst = 'Nothing is exported yet. Export the piece first: what is published is the exported file.'
+    expect(page.publish.needs).toBe(exportFirst)
+    expect(page.publish.file).toBeNull()
 
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
-    expect(fake.asked('announce')).toBe(1)
-    expect(page.publish.stage.kind).toBe('done')
-    expect(page.soundcloud.file).toBeNull()
+    expect(page.publish.stage).toEqual({ kind: 'failed', error: exportFirst })
+    expect(page.publish.running).toBe(false)
+    expect(fake.calls).toHaveLength(asked)
   })
 
   it('announces the piece anew when its text was changed since: what is published is what the panel shows', async () => {
@@ -1020,7 +1261,6 @@ describe('a transfer that stops', () => {
     await doing(() => page.soundcloud.setText({ title: 'Lower tide' }))
 
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
     expect(fake.announced.map((each) => each.title)).toEqual(['Low tide', 'Lower tide'])
     expect(fake.announced[1].uid).not.toBe(fake.announced[0].uid)
     expect(page.publish.stage).toMatchObject({ kind: 'done', piece: { title: 'Lower tide' } })
@@ -1045,16 +1285,15 @@ describe('a transfer that stops', () => {
     // One piece on the server, under the uid the first press gave it.
     expect(fake.announced).toHaveLength(1)
     expect(fake.rows.size).toBe(1)
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
     expect(page.publish.stage).toMatchObject({ kind: 'done', piece: { uid: fake.announced[0].uid } })
   })
 })
 
 describe('a sign-in that lapses while the audio goes up', () => {
-  it('shows the page signed out and keeps the render: signed in again, Publish carries on without rendering', async () => {
+  it('shows the page signed out and keeps the file: signed in again, Publish carries on and writes no second MP3', async () => {
     const fake = fakeServer()
     fake.state.holding = true
-    const page = await setup({ fake, file: rendered(20 * MB) })
+    const page = await setup({ fake, exported: wavOnly(), encoded: rendered(20 * MB) })
     await doing(() => page.publish.publish())
     await page.release()
 
@@ -1071,7 +1310,7 @@ describe('a sign-in that lapses while the audio goes up', () => {
     fake.state.holding = false
     await page.sign(true)
     await doing(() => page.publish.publish())
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
     expect(fake.asked('announce')).toBe(1)
     expect(fake.slices.map(({ offset, size }) => ({ offset, size }))).toEqual([
       { offset: 0, size: 8 * MB },
@@ -1216,7 +1455,7 @@ describe('taking a piece down', () => {
 
 describe('with no server', () => {
   it('says where publishing is done, names the site, and does nothing else', async () => {
-    const page = await setup({ fake: null })
+    const page = await setup({ fake: null, exported: wavOnly() })
     const note =
       'Publishing is done on ambient.town, signed in to your account. This copy of the app has no server to send a piece through.'
     expect(page.publish.available).toBe(false)
@@ -1229,7 +1468,8 @@ describe('with no server', () => {
     await doing(() => page.publish.refresh())
     await doing(() => window.dispatchEvent(new Event('focus')))
     expect(page.publish.stage).toEqual({ kind: 'idle' })
-    expect(page.renderPiece).not.toHaveBeenCalled()
+    expect(page.publish.running).toBe(false)
+    expect(page.writeMp3).not.toHaveBeenCalled()
     expect(page.publish.pieces).toEqual([])
     await expect(page.publish.unpublish('earlier-0001')).rejects.toThrow(note)
   })
@@ -1238,7 +1478,7 @@ describe('with no server', () => {
     const site = { name: 'studio.example', url: 'https://studio.example' }
     const page = await setup({ fake: null, site, desktop: true })
     expect(page.publish.unavailable).toBe(
-      'Publishing is done on studio.example in a browser, signed in to your account. Save the piece here, open it there and press Publish.',
+      'Publishing is done on studio.example in a browser, signed in to your account. Save the piece here, open it there, export it and press Publish.',
     )
     expect(page.publish.site).toEqual(site)
     expect(page.publish.place).toBe(`https://studio.example${PLACE.path}`)

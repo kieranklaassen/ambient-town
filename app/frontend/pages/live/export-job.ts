@@ -7,8 +7,11 @@
 // The wave a published piece is drawn with is measured here too, once, from
 // the samples the files are written from: a file that is published later
 // has it without anything decoding the file again.
+//
+// An export that wrote only the WAV can still be published where an MP3 is
+// asked for: `mp3OfExport` writes the MP3 from that WAV afterwards.
 
-import { encodeWav, type PlanarAudio } from '@kieranklaassen/live-mix'
+import { decodeWav, encodeWav, type PlanarAudio } from '@kieranklaassen/live-mix'
 
 import {
   BOUNCE_BIT_DEPTH,
@@ -19,7 +22,7 @@ import {
 import { hasNotes, type BounceNotes } from '@/audio/bounce-notes'
 import { envelopeInTurns } from '@/audio/envelope'
 import type { LiveEngine } from '@/audio/live-engine'
-import { LOSSY_PEAK_CEILING_DB, measureLoudness, type Loudness } from '@/audio/loudness'
+import { LOSSY_PEAK_CEILING_DB, levelDb, measureLoudness, overLossyCeiling, type Loudness } from '@/audio/loudness'
 import { encodeMp3 } from '@/audio/mp3'
 import { soundsOf, strokesOf } from './arrangement'
 import { EXPORT_MIME, exportFileName, type ExportFile, type ExportResult } from './export-file'
@@ -178,5 +181,46 @@ export async function runExport(
     at,
     silentNote: unreadSoundsNote(silent),
     listenNote: listenNote(score, { keysInFile: hasNotes(notes) }),
+  }
+}
+
+/** What `mp3OfExport` says of an export it cannot write an MP3 from. */
+export const NO_WAV = 'This export has no WAV to write an MP3 from. Export the piece again as an MP3.'
+
+/**
+ * The MP3 of an export that wrote only the WAV, made from that file: the
+ * sound that was exported and heard, not another render of the piece. It is
+ * named as the export's own MP3 would have been. The WAV holds 24 bits of
+ * each sample, which is more than the MP3 keeps.
+ *
+ * The export was not rendered for an MP3, so its peaks may stand closer to
+ * full scale than an MP3 is held, as they do where the limiter's Auto gain
+ * set the level of a WAV. Encoding lifts peaks, so such a file is turned
+ * down as a whole to where an export of an MP3 is held: the same sound, a
+ * fraction of a decibel quieter. `heldDb` on the file says how far, and
+ * `levelWarning` reads it.
+ */
+export async function mp3OfExport(
+  result: Pick<ExportResult, 'files' | 'at' | 'truePeak'>,
+  onProgress: (fraction: number) => void = () => {},
+  deps: Pick<ExportDeps, 'mp3'> = {},
+): Promise<ExportFile> {
+  const wav = result.files.find((file) => file.format === 'wav')
+  if (!wav) throw new Error(NO_WAV)
+  const audio = decodeWav(await wav.blob.arrayBuffer())
+  const heldDb = overLossyCeiling(result.truePeak) ? levelDb(result.truePeak) - LOSSY_PEAK_CEILING_DB : 0
+  if (heldDb > 0) {
+    // In place: the samples were decoded for this, and a long piece is not held in memory twice.
+    const gain = 10 ** (-heldDb / 20)
+    for (const channel of audio.channels) {
+      for (let at = 0; at < channel.length; at += 1) channel[at] *= gain
+    }
+  }
+  const bytes = await (deps.mp3 ?? encodeMp3)(audio, { onProgress })
+  return {
+    format: 'mp3',
+    name: exportFileName(result.at, 'mp3'),
+    blob: new Blob([bytes], { type: EXPORT_MIME.mp3 }),
+    ...(heldDb > 0 ? { heldDb } : {}),
   }
 }

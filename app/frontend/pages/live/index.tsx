@@ -94,21 +94,12 @@ import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId } from '@/audio/takes'
 import DeviceStrip, { type ActiveSound } from './device-strip'
+import { exportedFile, saveBlob, saveCover, summarizeExport } from './export-file'
+import ExportPanel, { type ExportPage } from './export-panel'
 import {
-  renderedFile,
-  saveBlob,
-  saveCover,
-  summarizeExport,
-  type ExportFile,
-  type ExportResult,
-} from './export-file'
-import ExportPanel, { lengthLine } from './export-panel'
-import {
-  exportShapeWords,
   passesToComeRound,
   readStoredExportChoices,
   storeExportChoices,
-  uploadFormat,
   type ExportSettings,
 } from './export-settings'
 import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser } from './factory-browser'
@@ -210,8 +201,8 @@ import { PublishNote } from './publish/publish-panel'
 import { railsPublishServer } from './publish/server'
 import { usePublish } from './publish/use-publish'
 import { railsSoundcloudServer } from './soundcloud/server'
-import SoundcloudPanel, { ExportUpload, SoundcloudNote } from './soundcloud/soundcloud-panel'
-import { useSoundcloud } from './soundcloud/use-soundcloud'
+import PublishPage, { SoundcloudNote } from './soundcloud/soundcloud-panel'
+import { isRunning as isUploading, useSoundcloud } from './soundcloud/use-soundcloud'
 import { useDestination } from './upload-destination'
 import { afterPluginState, channelChoice, type KeptChain } from './channel-merge'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
@@ -389,6 +380,8 @@ const AUDIO_STATUS_INFO: Record<Exclude<AudioStatus, 'remote'>, string> = {
 const BRUSH_COLOURS = 6
 /** No program in the Link session has a name: the one list every such state shares. */
 const NO_LINK_NAMES: readonly string[] = []
+/** What the Publish page is told an export wrote while there is none. */
+const NO_KINDS: readonly ('wav' | 'mp3')[] = []
 /** What a browser, or the desktop app before it has answered, has of a watched folder. */
 const NO_WATCHED_FILES: readonly WatchedFile[] = []
 /** How long the bar under the field in focus mode says what a press did. */
@@ -1530,7 +1523,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     result: exportResult,
     note: exportNote,
     exportAudio,
-    renderForUpload,
+    writeMp3,
+    writingMp3,
     forget: forgetExport,
   } = useExport({
     engineRef,
@@ -3194,8 +3188,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setRenamingMarkerId(null)
     setUnplayableNote(null)
     forgetExport()
-    // A file picked to go up was the session's that is leaving.
-    soundcloud.pickFile(null)
     setSessionError(null)
     // A sound that could not be fetched for the last session may be there for this one.
     failedLoadsRef.current.clear()
@@ -3354,6 +3346,34 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     () => (serverName !== null && serverAddress !== null ? { name: serverName, url: serverAddress } : undefined),
     [serverName, serverAddress],
   )
+  // What is uploaded or published is a file of the last export of this piece, never a render made for it.
+  // Where the export wrote both kinds, the WAV goes to SoundCloud unless the MP3 was chosen there:
+  // SoundCloud makes its own smaller copies.
+  const [uploadKind, setUploadKind] = useState<'wav' | 'mp3'>('wav')
+  // An export that is rendering is about to replace the last one's files: until it has, there is nothing
+  // to send, so the file that goes up is never the one from before the settings were changed.
+  const sendable = exporting && !writingMp3 ? null : exportResult
+  const uploadFile = useMemo(
+    () =>
+      sendable === null
+        ? null
+        : (exportedFile(sendable, uploadKind) ?? exportedFile(sendable, uploadKind === 'wav' ? 'mp3' : 'wav')),
+    [sendable, uploadKind],
+  )
+  // A published piece is an MP3: the export's own, or one written from its WAV at the press.
+  const writeMp3Ref = useRef(writeMp3)
+  writeMp3Ref.current = writeMp3
+  const publishSource = useMemo(
+    () =>
+      sendable === null
+        ? null
+        : {
+            mp3: exportedFile(sendable, 'mp3'),
+            durationSec: sendable.durationSec,
+            writeMp3: () => writeMp3Ref.current(),
+          },
+    [sendable],
+  )
   // The piece as its text is written from it: the same for an upload and for a publish.
   const uploadPiece = {
     sessionName: saved.current?.name ?? null,
@@ -3369,7 +3389,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     sounds,
     bars,
     bpm,
-    passes: exportPasses,
+    // The length the text gives is the exported file's, once there is one.
+    passes: exportResult?.settings.passes ?? exportPasses,
     seed,
     date: new Date(),
   }
@@ -3381,19 +3402,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     desktop: desktopAccountShell !== null,
     signedIn,
     onSignedOut: uploadSignedOut,
-    render: renderForUpload,
-    canRender: canExport,
+    file: uploadFile,
     piece: uploadPiece,
     cover: coverPiece,
     palette: coverPalette,
   })
-  // The Upload cell's panel; the header's notes about an upload and a publish show while it is shut.
-  const [uploadOpen, setUploadOpen] = useState(false)
-  // Which of its two destinations the panel is turned to: SoundCloud, or the site's public place.
+  // The Export panel's second page, where the exported file is published; the header's notes about an
+  // upload and a publish show while it is not on screen.
+  const [exportPage, setExportPage] = useState<ExportPage>('export')
+  const publishShown = exportOpen && exportPage === 'publish'
+  // Which of its two destinations that page is turned to: SoundCloud, or the site's public place.
   const [uploadTo, chooseUploadTo] = useDestination(browserStorage(), soundcloud.connection !== null)
-  // Publishing on that place: what the account holds there, and the publish of the piece on the field, for
-  // the panel's other side and the agent's tools. It takes the text, the cover and the picked file from the
-  // SoundCloud state, which describe the piece and not where it goes. While it renders or sends, leaving the
+  // Publishing on that place: what the account holds there, and the publish of the exported piece, for
+  // the page's other side and the agent's tools. It takes the text and the cover from the SoundCloud
+  // state, which describe the piece and not where it goes. While it writes an MP3 or sends, leaving the
   // page asks first, as it does for an upload: each of the two hooks sees to its own.
   const publish = usePublish({
     server: publishServer,
@@ -3403,23 +3425,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // The name as Settings has it, the moment the server has kept one: the list is read again for it.
     accountName: accountName?.name ?? null,
     onSignedOut: uploadSignedOut,
-    shown: uploadOpen && uploadTo === 'place',
-    render: renderForUpload,
-    canRender: canExport,
-    piece: uploadPiece,
-    cover: coverPiece,
+    shown: publishShown && uploadTo === 'place',
+    exported: publishSource,
     soundcloud,
   })
-  // How a render for an upload will be, as the export panel is set: `WAV, one shot, 0:32 + tail`.
-  // A publish is an MP3 whatever kind of file the panel says, so its side is told the rest alone.
-  const exportShape = [exportShapeWords(exportSettings.shape), lengthLine(exportSettings)].join(', ')
-  const uploadRenders = `${uploadFormat(exportSettings.format).toUpperCase()}, ${exportShape}`
+  // An exported file is on its way somewhere: the Export cell says so, and the panel opens on Publish.
+  const sending = isUploading(soundcloud.stage) || publish.running
 
-  /** A file's Upload in the export panel: that file goes up, and the Upload panel opens on it. */
-  function uploadExported(file: ExportFile, result: ExportResult) {
-    soundcloud.pickFile(renderedFile(result, file))
-    setExportOpen(false)
-    setUploadOpen(true)
+  /**
+   * The Export panel shown or put away. Asked for no page, it opens on the one it was left on; on Publish
+   * while a file is on its way, and on the export while nothing is exported, which is the step that comes first.
+   */
+  function showExport(open: boolean, page?: ExportPage) {
+    if (open) setExportPage(page ?? (sending ? 'publish' : exportResult === null ? 'export' : exportPage))
+    setExportOpen(open)
   }
 
   /**
@@ -3551,7 +3570,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
-  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || uploadOpen || clean.sound !== null || pull.sound !== null
+  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || publishShown || clean.sound !== null || pull.sound !== null
 
   // Key Map and MIDI Map: in either mode a click picks a control, and the
   // next key or controller move is given to it.
@@ -3688,8 +3707,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         saveSessionAs()
         return
       case 'session.export':
-        // Live's key opens its export dialog; here a second press, with the panel open, exports.
-        if (!exportOpen) setExportOpen(true)
+        // Live's key opens its export dialog; here a second press, with the panel open on the export, exports.
+        if (!exportOpen || exportPage !== 'export') showExport(true, 'export')
         else if (canExport) void exportAudio()
         return
       case 'browser.focusFilter': {
@@ -3827,10 +3846,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           setSessionPanel(null)
           return
         }
-        if (uploadOpen) {
-          setUploadOpen(false)
-          return
-        }
         if (settingsOpen) {
           setSettingsOpen(false)
           return
@@ -3892,11 +3907,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onRealign: (next) => arrangement.setRealign(next),
     onBrushRows: changeBrushRows,
     onReseed: () => arrangement.setSeed(anotherSeed(seed)),
-    onExportPanel: () => setExportOpen(!exportOpen),
-    onUploadPanel: () => setUploadOpen(!uploadOpen),
+    onExportPanel: () => showExport(!exportOpen),
+    onUploadPanel: () => showExport(!publishShown, 'publish'),
     onPublishPanel: () => {
       chooseUploadTo('place')
-      setUploadOpen(true)
+      showExport(true, 'publish')
     },
     onAgent: toggleAgent,
     onStopAgent: agent.window.stop,
@@ -5175,13 +5190,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
     saveCover: () => saveCover(soundcloud.coverJpeg),
     pickUploadFile: (format) => {
-      if (format === null) {
-        soundcloud.pickFile(null)
-        return true
-      }
-      const file = exportResult?.files.find((each) => each.format === format)
-      if (!exportResult || !file) return false
-      soundcloud.pickFile(renderedFile(exportResult, file))
+      if (!exportResult?.files.some((each) => each.format === format)) return false
+      setUploadKind(format)
       return true
     },
   }
@@ -5368,9 +5378,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {exportNote.text}
         </p>
       )}
-      {/* Each note is about one side of the panel, and goes while the panel shows that side. */}
-      <SoundcloudNote soundcloud={soundcloud} panelOpen={uploadOpen && uploadTo === 'soundcloud'} />
-      <PublishNote publish={publish} panelOpen={uploadOpen && uploadTo === 'place'} />
+      {/* Each note is about one side of the Publish page, and goes while the panel shows that side. */}
+      <SoundcloudNote soundcloud={soundcloud} panelOpen={publishShown && uploadTo === 'soundcloud'} />
+      <PublishNote publish={publish} panelOpen={publishShown && uploadTo === 'place'} />
     </>
   )
 
@@ -5481,7 +5491,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       </div>
     </div>
   )
-  // Undo and redo, and Upload: in the status bar at the foot, where the top bar's right end
+  // Undo and redo: in the status bar at the foot, where the top bar's right end
   // took their room; on a small screen, which has no status bar, in the top bar and its menu.
   const historyCells = (
     <HistoryControls
@@ -5491,19 +5501,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       onRedo={redoStep}
     />
   )
-  const uploadCell = (
-    <SoundcloudPanel
+  // The Export panel's Publish page: where the exported file goes, with the cover and the text of the piece.
+  const publishPage = (
+    <PublishPage
       soundcloud={soundcloud}
       publish={publish}
       destination={uploadTo}
       onDestination={chooseUploadTo}
       sessions={saved}
-      open={uploadOpen}
-      onOpenChange={setUploadOpen}
-      soundOn={started}
-      renders={uploadRenders}
-      publishRenders={exportShape}
-      renderProgress={exportProgress?.fraction ?? null}
+      kinds={exportResult?.files.map((file) => file.format) ?? NO_KINDS}
+      onKind={setUploadKind}
+      encodeProgress={exportProgress?.phase === 'encoding' ? exportProgress.fraction : null}
     />
   )
   const infoCell = (
@@ -5741,8 +5749,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {...infoProps(
             'Top bar',
             layout.menuBar
-              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, the key, the seed, export, upload, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
-              : 'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.',
+              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
+              : 'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.',
           )}
         >
          {/* Under a one-row bar the notes have no cell to stand in: they show below it, over the field's edge. */}
@@ -5871,7 +5879,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           </div>
           <ExportPanel
             open={exportOpen}
-            onOpenChange={setExportOpen}
+            onOpenChange={showExport}
             enabled={canExport}
             settings={exportSettings}
             onSettingsChange={changeExportSettings}
@@ -5884,20 +5892,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             sampleRate={started ? (engineRef.current?.context.sampleRate ?? null) : null}
             outputDeviceId={audioOutput.activeId}
             comesRound={exportComesRound}
-            // Where there is no server to upload through, a file has nowhere to go from here.
-            fileActions={
-              soundcloud.available
-                ? (file, result) => (
-                    <ExportUpload
-                      soundcloud={soundcloud}
-                      format={file.format}
-                      onPick={() => uploadExported(file, result)}
-                    />
-                  )
-                : undefined
-            }
+            page={exportPage}
+            onPageChange={setExportPage}
+            publish={publishPage}
+            sending={sending}
+            writingMp3={writingMp3}
           />
-          {layout.statusRows === 0 && uploadCell}
           {layout.menuBar && perfCell}
           {layout.menuBar && mapCells}
           {layout.menuBar && infoCell}
@@ -6752,7 +6752,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             view={<FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
           >
             {historyCells}
-            {uploadCell}
             {settingsCell}
           </StatusBar>
         )}

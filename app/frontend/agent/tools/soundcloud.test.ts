@@ -11,6 +11,7 @@ const NO_SERVER = noServerNote()
 import { COVERAGE, coverageCounts } from '../coverage'
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
+import { agentTool } from './index'
 import { soundcloudHint } from './soundcloud'
 
 type Row = Record<string, any>
@@ -39,27 +40,34 @@ function connected(): TestHost {
   return createTestHost({ engine, account: ACCOUNT, soundcloud: 'kieran' })
 }
 
-/** The same, with a stroke on the field: something to render. */
+/** The same, with a stroke on the field: a piece to export. */
 async function withPiece(): Promise<TestHost> {
   const host = connected()
   await call(host, 'add_strokes', { strokes: [{ soundId: SOUND, startSec: 0 }] })
   return host
 }
 
-/** The same, after an export that wrote both files: 2 MB of WAV and 400 KB of MP3, 34.5 s long. */
-async function withExport(truePeakDb = -3): Promise<TestHost> {
-  const host = await withPiece()
+/** The two files an export writes, as it names them. */
+const WAV = 'ambient-town-2026-10-02-0930.wav'
+const MP3 = 'ambient-town-2026-10-02-0930.mp3'
+
+/** What an export leaves on a page: 2 MB of WAV and 400 KB of MP3, 34.5 s long, or only one of the two. */
+function exportOn(host: TestHost, truePeakDb = -3, kinds: readonly ('wav' | 'mp3')[] = ['wav', 'mp3']): void {
+  const files = { wav: { name: WAV, bytes: 2_000_000 }, mp3: { name: MP3, bytes: 400_000 } }
   host.page.lastExport = {
-    files: [
-      { name: 'ambient-town-2026-10-02-0930.wav', bytes: 2_000_000 },
-      { name: 'ambient-town-2026-10-02-0930.mp3', bytes: 400_000 },
-    ],
+    files: kinds.map((kind) => files[kind]),
     lengthSec: 34.5,
     loudnessLufs: -18.2,
     truePeakDb,
     warning: null,
     tookSec: 1.2,
   }
+}
+
+/** The same, after an export that wrote both files: what goes up is one of them. */
+async function withExport(truePeakDb = -3): Promise<TestHost> {
+  const host = await withPiece()
+  exportOn(host, truePeakDb)
   return host
 }
 
@@ -127,6 +135,9 @@ describe('get_soundcloud', () => {
       available: true,
       signedIn: true,
       account: { username: 'kieran', profile: 'https://soundcloud.com/kieran' },
+      // The account is ready, and the one thing left is the file: nothing is exported on this page.
+      needs:
+        'Nothing is exported yet, and what goes up is the exported file. Export the piece first (export_audio: its format, shape, passes and fades are set there), then call again.',
       text: host.soundcloud.text,
       writtenBy: {
         title: 'written from the piece',
@@ -152,18 +163,22 @@ describe('get_soundcloud', () => {
     expect(read.draftError).toBe('Set ANTHROPIC_API_KEY on the server to draft the text.')
   })
 
-  it('returns the exported file that is picked to go up', async () => {
+  it('has no file until the piece is exported, and then the WAV that goes up', async () => {
+    const host = await withPiece()
+    expect((await call(host, 'get_soundcloud')).file).toBeNull()
+    exportOn(host)
+    // The size and the length are the export's own: what was measured is what is sent.
+    expect((await call(host, 'get_soundcloud')).file).toEqual({ name: WAV, bytes: 2_000_000, lengthSec: 34.5 })
+  })
+
+  it('returns the exported file that is chosen to go up', async () => {
     const host = await withExport()
     await call(host, 'set_soundcloud', { file: 'mp3' })
-    expect((await call(host, 'get_soundcloud')).file).toEqual({
-      name: 'ambient-town-2026-10-02-0930.mp3',
-      bytes: 400_000,
-      lengthSec: 34.5,
-    })
+    expect((await call(host, 'get_soundcloud')).file).toEqual({ name: MP3, bytes: 400_000, lengthSec: 34.5 })
   })
 
   it('returns the latest upload with its link once it is done', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     await call(host, 'upload_to_soundcloud')
     const { upload } = await call(host, 'get_soundcloud')
     expect(upload).toEqual({
@@ -171,7 +186,7 @@ describe('get_soundcloud', () => {
       link: 'https://soundcloud.com/kieran/upload-1',
       title: host.soundcloud.text.title,
       sharing: 'private',
-      durationSec: 32,
+      durationSec: 34.5,
       cover: 'attached',
     })
   })
@@ -206,7 +221,10 @@ describe('get_soundcloud', () => {
     host.soundcloud.connection = { username: null, permalinkUrl: null, needsReconnect: false }
     const read = await call(host, 'get_soundcloud')
     expect(read.account).toEqual({ username: null, profile: null })
-    expect(read.needs).toBeUndefined()
+    // Nothing of the account stands in the way: what is left is the export.
+    expect(read.needs).toMatch(/^Nothing is exported yet/)
+    host.page.lastExport = (await withExport()).page.lastExport
+    expect((await call(host, 'get_soundcloud')).needs).toBeUndefined()
   })
 
   it('waits for the person to connect an account', async () => {
@@ -221,7 +239,7 @@ describe('get_soundcloud', () => {
   })
 
   it('waits for a running upload to end', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     const release = holdAnswer(host)
     expect((await call(host, 'upload_to_soundcloud', { waitSec: 0 })).stage).toBe('publishing')
     const reading = call(host, 'get_soundcloud', { waitSec: 30 })
@@ -343,28 +361,38 @@ describe('set_soundcloud', () => {
     expect((await call(host, 'set_soundcloud', { sharing: 'private' })).sharing).toBe('private')
   })
 
-  it('picks a file of the last export to go up, and lets the pick go again', async () => {
+  it('chooses which of the last export\'s two files goes up: the WAV, until the MP3 is chosen', async () => {
     const host = await withExport()
-    expect((await call(host, 'set_soundcloud', { file: 'wav' })).file).toMatchObject({
-      name: 'ambient-town-2026-10-02-0930.wav',
-      bytes: 2_000_000,
-    })
-    expect((await call(host, 'set_soundcloud', { file: 'mp3' })).file.name).toBe('ambient-town-2026-10-02-0930.mp3')
-    expect((await call(host, 'set_soundcloud', { file: 'render' })).file).toBeNull()
+    expect((await call(host, 'set_soundcloud')).file).toMatchObject({ name: WAV, bytes: 2_000_000 })
+    expect((await call(host, 'set_soundcloud', { file: 'mp3' })).file).toMatchObject({ name: MP3, bytes: 400_000 })
+    expect((await call(host, 'set_soundcloud', { file: 'wav' })).file.name).toBe(WAV)
+    // A choice sends nothing.
     expect(host.log).toEqual([])
   })
 
-  it('says there is no such file to pick, and sets nothing else of the call', async () => {
+  it('offers the export\'s two files and nothing else: no render is made for an upload', async () => {
+    const host = await withExport()
+    expect(agentTool('set_soundcloud')!.input.properties!.file.enum).toEqual(['wav', 'mp3'])
+    for (const file of ['render', null]) {
+      expect(await refusal(host, 'set_soundcloud', { file }), String(file)).toMatch(/do not fit set_soundcloud/)
+    }
+    expect((await call(host, 'get_soundcloud')).file.name).toBe(WAV)
+  })
+
+  it('says there is no such file to choose, and sets nothing else of the call', async () => {
     const none = await withPiece()
     const said = await refusal(none, 'set_soundcloud', { file: 'wav', title: 'Low tide' })
-    expect(said).toMatch(/The last export wrote no wav file.*export_audio with format wav/)
+    expect(said).toMatch(/Nothing is exported yet, so there is no file to choose.*export_audio; format wav or both/)
     expect(said).toMatch(/Nothing in this call was set/)
     expect(none.soundcloud.text.title).not.toBe('Low tide')
 
-    const wavOnly = await withExport()
-    wavOnly.page.lastExport!.files.pop()
-    expect(await refusal(wavOnly, 'set_soundcloud', { file: 'mp3' })).toMatch(/wrote no mp3 file/)
-    expect(wavOnly.soundcloud.file).toBeNull()
+    // An export that wrote only a WAV has no MP3 to choose, and its WAV still goes.
+    const wavOnly = await withPiece()
+    exportOn(wavOnly, -3, ['wav'])
+    const noMp3 = await refusal(wavOnly, 'set_soundcloud', { file: 'mp3', title: 'Low tide' })
+    expect(noMp3).toMatch(/The last export wrote no mp3 file.*export_audio with format mp3/)
+    expect(wavOnly.soundcloud.text.title).not.toBe('Low tide')
+    expect((await call(wavOnly, 'get_soundcloud')).file.name).toBe(WAV)
   })
 
   it('does not ask for a second draft while one is being written', async () => {
@@ -384,14 +412,30 @@ describe('set_soundcloud', () => {
 })
 
 describe('upload_to_soundcloud', () => {
-  it('says to start the sound, or to pick an exported file, when there is no audio to render with', async () => {
+  it('says to export the piece first when nothing is exported, with the sound off as with it on', async () => {
     const host = createTestHost({ account: ACCOUNT, soundcloud: 'kieran' })
     const said = await refusal(host, 'upload_to_soundcloud')
-    expect(said).toMatch(/The sound is off.*start_audio.*set_soundcloud file/)
+    expect(said).toMatch(/Nothing is exported yet.*what goes up is the exported file/)
+    expect(said).toMatch(/Export the piece first \(export_audio/)
+    // No render is made for an upload, so the sound has nothing to do with it.
+    expect(said).not.toMatch(/start_audio|render/)
+    expect(await refusal(await withPiece(), 'upload_to_soundcloud')).toBe(said)
     expect(host.log).toEqual([])
   })
 
-  it('sends the picked file as it was exported, without rendering, and lets the pick go', async () => {
+  it('refuses until the piece is exported, and the same call uploads once it is', async () => {
+    const host = await withPiece()
+    expect(await refusal(host, 'upload_to_soundcloud')).toMatch(/Nothing is exported yet.*export_audio.*then call again/)
+    expect(host.log).toEqual([])
+    expect(host.soundcloud.stage).toEqual({ kind: 'idle' })
+
+    // What export_audio leaves on the page.
+    exportOn(host)
+    expect((await call(host, 'upload_to_soundcloud')).stage).toBe('done')
+    expect(host.log).toEqual(['upload private', `send ${WAV}`])
+  })
+
+  it('sends the MP3 once it is chosen, as it was exported, and the choice stands', async () => {
     const host = await withExport()
     await call(host, 'set_soundcloud', { file: 'mp3' })
     expect(await call(host, 'upload_to_soundcloud')).toEqual({
@@ -403,59 +447,58 @@ describe('upload_to_soundcloud', () => {
       cover: 'attached',
       clipsByDb: 0,
     })
-    expect(host.log).toEqual(['upload private', 'send ambient-town-2026-10-02-0930.mp3'])
-    expect((await call(host, 'get_soundcloud')).file).toBeNull()
+    expect(host.log).toEqual(['upload private', `send ${MP3}`])
+    // The export is the last one still, and so its MP3 is what would go up again.
+    expect((await call(host, 'get_soundcloud')).file).toMatchObject({ name: MP3, bytes: 400_000 })
   })
 
-  it('sends a picked file with the sound off: nothing has to be rendered', async () => {
+  it('sends the exported file with the sound off: nothing is rendered', async () => {
     const host = createTestHost({ account: ACCOUNT, soundcloud: 'kieran' })
-    host.page.lastExport = {
-      files: [{ name: 'ambient-town-2026-10-02-0930.wav', bytes: 2_000_000 }],
-      lengthSec: 34.5,
-      loudnessLufs: -18.2,
-      truePeakDb: -3,
-      warning: null,
-      tookSec: 1.2,
-    }
-    await call(host, 'set_soundcloud', { file: 'wav' })
+    exportOn(host, -3, ['wav'])
     expect((await call(host, 'upload_to_soundcloud')).stage).toBe('done')
-    expect(host.log).toEqual(['upload private', 'send ambient-town-2026-10-02-0930.wav'])
+    expect(host.log).toEqual(['upload private', `send ${WAV}`])
   })
 
-  it('says a picked file that clips has to be exported again, or sent as it is', async () => {
+  it('sends the one file of an export that wrote only an MP3', async () => {
+    const host = await withPiece()
+    exportOn(host, -3, ['mp3'])
+    expect((await call(host, 'get_soundcloud')).file).toEqual({ name: MP3, bytes: 400_000, lengthSec: 34.5 })
+    expect(await refusal(host, 'set_soundcloud', { file: 'wav' })).toMatch(/wrote no wav file/)
+    expect((await call(host, 'upload_to_soundcloud')).stage).toBe('done')
+    expect(host.log).toEqual(['upload private', `send ${MP3}`])
+  })
+
+  it('says a file that clips has to be exported again, or sent as it is', async () => {
     const host = await withExport(1.3)
-    await call(host, 'set_soundcloud', { file: 'wav' })
+    await call(host, 'set_soundcloud', { file: 'mp3' })
     const stopped = await call(host, 'upload_to_soundcloud')
     expect(stopped.stage).toBe('clipped')
     expect(stopped.note).toMatch(/clips by 1\.3 dB.*nothing was sent/)
-    expect(stopped.note).toMatch(/export again and pick that file.*set_soundcloud file: render/)
+    expect(stopped.note).toMatch(/Lower the master \(set_control master\.gain\), export again \(export_audio\) and call again/)
     expect(stopped.note).toMatch(/allowClipping: true/)
+    // Upload anyway sends that same file, the one that was chosen.
     expect((await call(host, 'upload_to_soundcloud', { allowClipping: true })).stage).toBe('done')
-    expect(host.log).toEqual([
-      'upload private',
-      'send ambient-town-2026-10-02-0930.wav',
-      'upload private anyway',
-    ])
+    expect(host.log).toEqual(['upload private', 'upload private anyway', `send ${MP3}`])
   })
 
-  it('renders and uploads once, privately, and answers with the link, the length and the clip figure', async () => {
-    const host = await withPiece()
+  it('uploads the exported WAV once, privately, and answers with the link, the length and the clip figure', async () => {
+    const host = await withExport()
     expect(await call(host, 'upload_to_soundcloud')).toEqual({
       stage: 'done',
       link: 'https://soundcloud.com/kieran/upload-1',
       title: host.soundcloud.text.title,
       sharing: 'private',
-      durationSec: 32,
+      durationSec: 34.5,
       cover: 'attached',
       clipsByDb: 0,
     })
     // Asked for as private by the tool itself, whatever the panel says.
-    expect(host.log).toEqual(['upload private', 'render'])
+    expect(host.log).toEqual(['upload private', `send ${WAV}`])
     expect(host.soundcloud.latest).toMatchObject({ status: 'done', sharing: 'private' })
   })
 
   it('sends the text the panel shows', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     await call(host, 'set_soundcloud', { title: 'Low tide', tags: ['ambient'] })
     expect((await call(host, 'upload_to_soundcloud')).title).toBe('Low tide')
     expect(host.soundcloud.latest).toMatchObject({ title: 'Low tide', tags: ['ambient'] })
@@ -463,8 +506,10 @@ describe('upload_to_soundcloud', () => {
   })
 
   it('refuses where nothing can be uploaded, names the next step and starts nothing', async () => {
+    // Each has a piece and its export: what is missing is on the account's side.
     const piece = async (host: TestHost) => {
       await call(host, 'add_strokes', { strokes: [{ soundId: SOUND, startSec: 0 }] })
+      exportOn(host)
       return host
     }
 
@@ -485,9 +530,10 @@ describe('upload_to_soundcloud', () => {
     lapsed.soundcloud.connection = { username: 'kieran', permalinkUrl: null, needsReconnect: true }
     expect(await refusal(lapsed, 'upload_to_soundcloud')).toMatch(/no longer accepts.*Connect again/)
 
+    // And with the account there, an empty field has nothing exported.
     const empty = connected()
     expect(await refusal(empty, 'upload_to_soundcloud')).toMatch(
-      /nothing to upload yet: paint a stroke, hold a note with the latch on, or play the chords/,
+      /Nothing is exported yet.*Export the piece first \(export_audio/,
     )
 
     for (const host of [staticBuild, signedOut, notConnected, lapsed, empty]) {
@@ -497,7 +543,7 @@ describe('upload_to_soundcloud', () => {
   })
 
   it('uploads in place of audio that another tab sends, or that a reload left behind', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     host.soundcloud.stage = { kind: 'sending', sentBytes: 8, totalBytes: 20, elsewhere: true }
     expect((await call(host, 'get_soundcloud')).upload).toEqual({
       stage: 'sending',
@@ -507,20 +553,20 @@ describe('upload_to_soundcloud', () => {
     })
     expect(soundcloudHint(host)).toBeNull()
     expect((await call(host, 'upload_to_soundcloud')).stage).toBe('done')
-    expect(host.log).toEqual(['upload private', 'render'])
+    expect(host.log).toEqual(['upload private', `send ${WAV}`])
   })
 
   it('does not start a second upload while one is running', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     const release = holdAnswer(host)
     await call(host, 'upload_to_soundcloud', { waitSec: 0 })
     expect(await refusal(host, 'upload_to_soundcloud')).toMatch(/An upload is running.*get_soundcloud with waitSec/)
-    expect(host.log).toEqual(['upload private', 'render'])
+    expect(host.log).toEqual(['upload private', `send ${WAV}`])
     release()
   })
 
   it('does not start an upload while a publish runs: one transfer goes from a page at a time', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     let landed = () => {}
     host.publishRun.send = () =>
       new Promise<void>((resolve) => {
@@ -534,7 +580,8 @@ describe('upload_to_soundcloud', () => {
       /is being published.*one transfer runs at a time.*get_published with waitSec waits for it/,
     )
     expect(await refusal(host, 'upload_to_soundcloud', { retry: true })).toMatch(/get_published with waitSec/)
-    expect(host.log).toEqual(['publish', 'render'])
+    // The publish sends the export's MP3, and nothing of an upload was started.
+    expect(host.log).toEqual(['publish', `send ${MP3}`])
     expect(host.soundcloud.stage).toEqual({ kind: 'idle' })
     // Once the publish has ended, the upload goes.
     landed()
@@ -543,7 +590,7 @@ describe('upload_to_soundcloud', () => {
   })
 
   it('refuses while the panel is set to public: publishing publicly is the person\'s press', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     await call(host, 'set_soundcloud', { sharing: 'public' })
     const said = await refusal(host, 'upload_to_soundcloud')
     expect(said).toMatch(/set to Public/)
@@ -554,45 +601,52 @@ describe('upload_to_soundcloud', () => {
   })
 
   it('makes a private upload though the panel is switched to public after it has started', async () => {
-    const host = await withPiece()
-    let rendered = () => {}
-    host.soundcloudRun.render = () =>
-      new Promise((resolve) => {
-        rendered = () => resolve({ durationSec: 32, overDb: 0 })
-      })
+    const host = await withExport()
+    // The upload stays with SoundCloud while the person switches the panel.
+    const release = holdAnswer(host)
     const uploading = call(host, 'upload_to_soundcloud')
     await call(host, 'set_soundcloud', { sharing: 'public' })
-    rendered()
+    expect(host.soundcloud.stage).toEqual({ kind: 'publishing' })
+    release()
     expect(await uploading).toMatchObject({ stage: 'done', sharing: 'private' })
-    expect(host.log).toEqual(['upload private', 'render'])
+    expect(host.log).toEqual(['upload private', `send ${WAV}`])
     expect(host.soundcloud.latest?.sharing).toBe('private')
   })
 
-  it('stops on a render that clips, says by how much, and sends nothing', async () => {
-    const host = await withPiece()
-    host.soundcloudRun.render = async () => ({ durationSec: 32, overDb: 1.26 })
+  it('stops on an exported file that clips, says by how much, and sends nothing', async () => {
+    const host = await withExport(1.26)
     const stopped = await call(host, 'upload_to_soundcloud')
     expect(stopped.stage).toBe('clipped')
     expect(stopped.clipsByDb).toBe(1.3)
     expect(stopped.note).toMatch(/clips by 1\.3 dB.*nothing was sent/)
     expect(stopped.note).toMatch(/master/)
     expect(stopped.note).toMatch(/allowClipping: true/)
-    expect(host.log).toEqual(['upload private', 'render'])
+    // The file was measured, and none of it left the page.
+    expect(host.log).toEqual(['upload private'])
     expect(host.soundcloud.latest).toBeNull()
   })
 
-  it('sends the render that clips when told to, without rendering again', async () => {
-    const host = await withPiece()
-    host.soundcloudRun.render = async () => ({ durationSec: 32, overDb: 1.26 })
+  it('sends the file that clips when told to, as it was exported', async () => {
+    const host = await withExport(1.26)
     await call(host, 'upload_to_soundcloud')
     const sent = await call(host, 'upload_to_soundcloud', { allowClipping: true })
-    expect(sent).toMatchObject({ stage: 'done', sharing: 'private', durationSec: 32, clipsByDb: 1.3 })
-    // One render: the second call sent the one that was kept.
-    expect(host.log).toEqual(['upload private', 'render', 'upload private anyway'])
+    expect(sent).toMatchObject({ stage: 'done', sharing: 'private', durationSec: 34.5, clipsByDb: 1.3 })
+    // Sent once, by the second call: the file that was kept.
+    expect(host.log).toEqual(['upload private', 'upload private anyway', `send ${WAV}`])
+  })
+
+  it('sends the next export in place of one that clipped', async () => {
+    const host = await withExport(1.26)
+    expect((await call(host, 'upload_to_soundcloud')).stage).toBe('clipped')
+    // The master is lowered and the piece exported again, a minute later.
+    const quieter = 'ambient-town-2026-10-02-0931.wav'
+    host.page.lastExport = { ...host.page.lastExport!, files: [{ name: quieter, bytes: 2_000_000 }], truePeakDb: -1.5 }
+    expect(await call(host, 'upload_to_soundcloud')).toMatchObject({ stage: 'done', clipsByDb: 0 })
+    expect(host.log).toEqual(['upload private', 'upload private', `send ${quieter}`])
   })
 
   it('takes allowClipping only for a file that was stopped for clipping', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     expect(await refusal(host, 'upload_to_soundcloud', { allowClipping: true })).toMatch(
       /No file is waiting that was stopped for clipping.*without allowClipping/,
     )
@@ -600,7 +654,7 @@ describe('upload_to_soundcloud', () => {
   })
 
   it('answers when the wait runs out, with where the upload is and how to follow it', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     const release = holdAnswer(host)
     const answer = await call(host, 'upload_to_soundcloud', { waitSec: 1 })
     expect(answer.stage).toBe('publishing')
@@ -613,7 +667,7 @@ describe('upload_to_soundcloud', () => {
   })
 
   it('fails with SoundCloud\'s reason, and says the file can be sent again', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     refuseNext(host, 'failed', 'SoundCloud refused the track: the account is full.')
     const said = await refusal(host, 'upload_to_soundcloud')
     expect(said).toContain('SoundCloud refused the track: the account is full.')
@@ -621,28 +675,28 @@ describe('upload_to_soundcloud', () => {
   })
 
   it('sends a failed upload again from the file the server kept, with the text as it is now', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     refuseNext(host, 'failed', 'SoundCloud could not be reached.')
     await refusal(host, 'upload_to_soundcloud')
     await call(host, 'set_soundcloud', { title: 'Low tide' })
     const sent = await call(host, 'upload_to_soundcloud', { retry: true })
     expect(sent).toMatchObject({ stage: 'done', title: 'Low tide', sharing: 'private' })
     expect(sent.clipsByDb).toBeUndefined()
-    // One render: the second go sent the kept file.
-    expect(host.log).toEqual(['upload private', 'render', 'send again'])
+    // The export went up once: the second go sent the file the server kept.
+    expect(host.log).toEqual(['upload private', `send ${WAV}`, 'send again'])
     expect(host.soundcloud.latest).toMatchObject({ status: 'done', sharing: 'private', title: 'Low tide' })
   })
 
-  it('renders again when a failed upload is uploaded without retry', async () => {
-    const host = await withPiece()
+  it('sends the exported file again when a failed upload is uploaded without retry', async () => {
+    const host = await withExport()
     refuseNext(host, 'failed', 'SoundCloud could not be reached.')
     await refusal(host, 'upload_to_soundcloud')
     expect((await call(host, 'upload_to_soundcloud')).stage).toBe('done')
-    expect(host.log).toEqual(['upload private', 'render', 'upload private', 'render'])
+    expect(host.log).toEqual(['upload private', `send ${WAV}`, 'upload private', `send ${WAV}`])
   })
 
   it('says to look on SoundCloud first when the upload was cut off', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     refuseNext(host, 'interrupted', 'The upload was cut off. Look on SoundCloud for the track before sending it again.')
     const said = await refusal(host, 'upload_to_soundcloud')
     expect(said).toContain('The upload was cut off.')
@@ -650,12 +704,12 @@ describe('upload_to_soundcloud', () => {
     expect(said).toMatch(/ask the person to look/)
     expect(said).toMatch(/notOnSoundcloud: true with retry: true/)
     // Nothing was sent again by itself.
-    expect(host.log).toEqual(['upload private', 'render'])
+    expect(host.log).toEqual(['upload private', `send ${WAV}`])
     expect((await call(host, 'get_soundcloud')).upload).toMatchObject({ stage: 'interrupted', canSendAgain: true })
   })
 
   it('sends nothing after a cut-off, by any path, until the person has looked on SoundCloud', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     refuseNext(host, 'interrupted', 'The upload was cut off. Look on SoundCloud for the track before sending it again.')
     await refusal(host, 'upload_to_soundcloud')
 
@@ -664,23 +718,23 @@ describe('upload_to_soundcloud', () => {
       expect(said).toMatch(/was cut off.*may already be on SoundCloud.*ask the person to look/)
       expect(said).toMatch(/notOnSoundcloud: true/)
     }
-    expect(host.log).toEqual(['upload private', 'render'])
+    expect(host.log).toEqual(['upload private', `send ${WAV}`])
 
     const sent = await call(host, 'upload_to_soundcloud', { retry: true, notOnSoundcloud: true })
     expect(sent).toMatchObject({ stage: 'done', sharing: 'private' })
-    expect(host.log).toEqual(['upload private', 'render', 'send again'])
+    expect(host.log).toEqual(['upload private', `send ${WAV}`, 'send again'])
   })
 
-  it('renders and uploads again after a cut-off once the person says the track is not there', async () => {
-    const host = await withPiece()
+  it('uploads the exported file again after a cut-off once the person says the track is not there', async () => {
+    const host = await withExport()
     refuseNext(host, 'interrupted', 'The upload was cut off. Look on SoundCloud for the track before sending it again.')
     await refusal(host, 'upload_to_soundcloud')
     expect((await call(host, 'upload_to_soundcloud', { notOnSoundcloud: true })).stage).toBe('done')
-    expect(host.log).toEqual(['upload private', 'render', 'upload private', 'render'])
+    expect(host.log).toEqual(['upload private', `send ${WAV}`, 'upload private', `send ${WAV}`])
   })
 
   it('says a stopped transfer is carried on by calling again, where the panel says to press Upload', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     host.soundcloud.stage = { kind: 'failed', error: `The server could not be reached. ${CARRY_ON}` }
     const { upload } = await call(host, 'get_soundcloud')
     expect(upload.error).toBe('The server could not be reached. Call upload_to_soundcloud again to carry on with the same file.')
@@ -689,18 +743,18 @@ describe('upload_to_soundcloud', () => {
   })
 
   it('does not send again publicly: the retry is refused while the panel is set to public', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     refuseNext(host, 'failed', 'SoundCloud could not be reached.')
     await refusal(host, 'upload_to_soundcloud')
     await call(host, 'set_soundcloud', { sharing: 'public' })
     expect(await refusal(host, 'upload_to_soundcloud', { retry: true })).toMatch(/the person's own press/)
-    expect(host.log).toEqual(['upload private', 'render'])
+    expect(host.log).toEqual(['upload private', `send ${WAV}`])
   })
 
   it('has nothing to send again unless an upload failed and its file is kept', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     expect(await refusal(host, 'upload_to_soundcloud', { retry: true })).toMatch(
-      /nothing to send again.*without retry/,
+      /nothing to send again.*without retry to upload the exported file/,
     )
     expect(host.log).toEqual([])
   })
@@ -711,7 +765,7 @@ describe('SoundCloud in get_state', () => {
     const none = await call(createTestHost(), 'get_state')
     expect(none.soundcloud).toEqual({ connected: false, account: null, upload: 'idle' })
 
-    const host = await withPiece()
+    const host = await withExport()
     expect((await call(host, 'get_state')).soundcloud).toEqual({ connected: true, account: 'kieran', upload: 'idle' })
     await call(host, 'upload_to_soundcloud')
     expect((await call(host, 'get_state')).soundcloud).toEqual({
@@ -723,7 +777,7 @@ describe('SoundCloud in get_state', () => {
   })
 
   it('hints while an upload runs, and when it failed or was cut off', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     const mentions = async () =>
       ((await call(host, 'get_state')).hints as string[]).filter((hint) => hint.includes('SoundCloud'))
     expect(await mentions()).toEqual([])
@@ -743,7 +797,7 @@ describe('SoundCloud in get_state', () => {
 
 describe('what the SoundCloud tools hand over', () => {
   it('has no key that could hold a sign-in secret, and no picture', async () => {
-    const host = await withPiece()
+    const host = await withExport()
     const results = [
       await call(host, 'get_soundcloud'),
       await call(host, 'set_soundcloud', { title: 'Low tide', coverVariation: 1, draft: true, saveCover: true }),
@@ -773,10 +827,11 @@ describe('SoundCloud in the parity matrix', () => {
     expect(publicly).toHaveLength(1)
     expect(publicly[0].tools).toEqual([])
     expect(publicly[0].note).toMatch(/person's own press/)
-    const privately = rows.filter((row) => row.where === 'Upload panel, Upload')
+    const privately = rows.filter((row) => row.where === 'Export panel, Publish, Upload')
     expect(privately).toHaveLength(1)
-    expect(privately[0].action).toMatch(/as a private track/)
+    expect(privately[0].action).toMatch(/^Upload the exported piece.*as a private track/)
     expect(privately[0].tools).toEqual(['upload_to_soundcloud'])
+    expect(privately[0].note).toMatch(/export_audio comes first/)
     // Those two, the six from before (a browser's prompts, the logins, and listening), and
     // since then the API key the person gives the desktop app, the folder they pick for it to watch,
     // the invitation a person accepts with a name and a password of their own, the address of
@@ -784,10 +839,12 @@ describe('SoundCloud in the parity matrix', () => {
     expect(coverageCounts().personOnly).toBe(13)
   })
 
-  it('has a row for what each control of the Upload panel does', () => {
+  it('has a row for what each control of the Publish page does on its SoundCloud side', () => {
     const wheres = rows.map((row) => row.where).join('\n')
     for (const control of [
-      'Status bar, Upload',
+      'Header, Export, which opens the panel, then Publish',
+      'Export and Publish at its top',
+      'Publish under the exported files',
       'Another',
       'Download cover',
       'Title, Description and Tags',
@@ -798,10 +855,26 @@ describe('SoundCloud in the parity matrix', () => {
       'Upload publicly',
       'Upload anyway',
       'Send again',
-      "a file's Upload",
-      'Upload panel, Render',
+      'the exported files at its top',
+      'the line that says to export first',
+      'WAV and MP3 under the file',
     ]) {
       expect(wheres, control).toContain(control)
     }
+    // The Upload cell and its panel are gone, and so is the Upload on a file's row of the Export page.
+    for (const gone of ['Upload panel', 'Status bar, Upload', "a file's Upload"]) {
+      expect(wheres, gone).not.toContain(gone)
+    }
+  })
+
+  it('has the exported file as what goes up: a row to see it, and one to choose between its two kinds', () => {
+    const see = rows.filter((row) => row.where.includes('the line that says to export first'))
+    expect(see).toHaveLength(1)
+    expect(see[0].action).toMatch(/exported before it can be uploaded or published/)
+    expect(see[0].tools).toEqual(['get_soundcloud', 'get_published', 'export_audio'])
+    const choose = rows.filter((row) => row.where.includes('WAV and MP3 under the file'))
+    expect(choose).toHaveLength(1)
+    expect(choose[0].tools).toEqual(['set_soundcloud'])
+    expect(choose[0].note).toMatch(/The WAV goes unless the MP3 is chosen, and an export of one file sends that one/)
   })
 })

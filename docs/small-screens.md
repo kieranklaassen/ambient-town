@@ -18,7 +18,7 @@ That shell is what Leave brings back. A touch screen opens in **focus mode** (`d
 
 Two switches are on every screen, with Live's keys: the browser (Mod+Alt+B) and the bottom bar's fold (Mod+Alt+L). An agent has both in `set_layout` (`browserShown`, `barOpen`).
 
-The status bar has no row on a small screen. Its cells are in the menu, with the cells of the top bar's right end: Upload, the load, the computer keyboard's switch, the mapping modes, Info, the settings, and **Perform** (`docs/perform.md`), which puts the perform deck in the bottom bar and opens it.
+The status bar has no row on a small screen. Its cells are in the menu, with the cells of the top bar's right end: the load, the computer keyboard's switch, the mapping modes, Info, the settings, and **Perform** (`docs/perform.md`), which puts the perform deck in the bottom bar and opens it. Uploading and publishing have no cell of their own: they are the **Publish** page of **Export**, which is in the menu too (`docs/soundcloud.md`, `docs/publishing.md`).
 
 A new cell in the top bar needs nothing for a phone: it lands in the menu. Give it `data-lead=""` only if it has to stay in the one row.
 
