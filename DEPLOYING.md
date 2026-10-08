@@ -390,7 +390,13 @@ back; nothing is deleted on either side.
 this. That build knows no bucket: a file that was kept in the bucket is
 answered with an error by it (its sound is silent, its take does not open),
 and is there again under the newer build. What is on the volume is as it
-was. The table `exports` is ignored by that build, with one difference, the
+was. One thing to leave alone while the older build runs: deleting a sound
+or a take whose file is in the bucket. The older build removes its row and
+then fails at the file, so the object stays in the bucket with nothing left
+that names it. (Run against the build before this one: asking such a file's
+store for anything raises `KeyError`, "Missing configuration for the r2
+Active Storage service", and a delete raises it after the row is gone.) The
+table `exports` is ignored by that build, with one difference, the
 same as for the Square: removing an account that keeps exports is refused by
 the database there, since the table's foreign key names the account. Remove
 such an account under the newer build.

@@ -14,7 +14,7 @@ The file goes up in slices of 8 MB, one file after another, and carries on while
 
 **Kept**, the third page at the panel's top, lists what the account keeps, newest first, whichever machine made it: the file's name, its length and its size, with how much room the account has left. Each row has **Play** (from the account, as it arrives), **Save** (fetches the file and saves it to the downloads of this machine) and **×** (deletes it from the account for good, pressed twice). **Look again** reads the list afresh. The row's line in the info view says which piece it is an export of, whether it was made in the Mac app or on the website, and when.
 
-An account holds 100 exports and 5 GB of them, 1,200 MB in one file: the longest export the app writes, 64 minutes as a 24-bit WAV, is 1,055 MB.
+An account holds 100 exports and 5.4 GB of them (5 GiB, in the millions of bytes the panel counts in), 1,258 MB in one file: the longest export the app writes, 64 minutes as a 24-bit WAV at 48 kHz, is 1,106 MB.
 
 What is published from the panel's Publish page is still the export that is in the panel. A kept export is not published from the list: save it, or export again.
 

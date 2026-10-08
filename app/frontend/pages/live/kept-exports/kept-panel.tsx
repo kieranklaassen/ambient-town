@@ -91,6 +91,11 @@ export function KeepingLines({ kept }: { kept: KeptExports }) {
   )
 }
 
+/** How much room, as the panel writes a file's size, and in gigabytes from one up: `18.7 MB`, `5.4 GB`. */
+function roomSize(bytes: number): string {
+  return bytes < 999_950_000 ? formatFileSize(bytes) : `${(bytes / 1_000_000_000).toFixed(1)} GB`
+}
+
 /** When an export was kept, as a short date: `8 Oct 2026`. */
 function keptOn(kept: KeptExport): string {
   if (!kept.keptAt) return ''
@@ -180,7 +185,7 @@ export function KeptPage({ kept, shown, outputDeviceId = null }: { kept: KeptExp
         <span>In your account</span>
         <span className={HEADING_LINE} data-testid="kept-room">
           {list
-            ? `${list.used.files} of ${list.limits.files} files, ${formatFileSize(list.used.bytes)} of ${formatFileSize(list.limits.bytes)}`
+            ? `${list.used.files} of ${list.limits.files} files, ${roomSize(list.used.bytes)} of ${roomSize(list.limits.bytes)}`
             : ''}
         </span>
       </p>

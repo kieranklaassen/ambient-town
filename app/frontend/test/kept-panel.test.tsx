@@ -135,7 +135,7 @@ describe('the lines under the exported files', () => {
 describe('the Kept page', () => {
   it('lists what the account keeps, newest first, with how much room it takes', () => {
     const { container } = render(<KeptPage kept={kept({ list: LIST })} shown />)
-    expect(text('kept-room')).toBe('2 of 100 files, 18.7 MB of 5369 MB')
+    expect(text('kept-room')).toBe('2 of 100 files, 18.7 MB of 5.4 GB')
     const rows = screen.getAllByTestId('kept-export')
     expect(rows.map((row) => row.getAttribute('data-uid'))).toEqual([DUSK.uid, DAWN.uid])
     expect(rows[0].textContent).toBe('WAVDusk.wav1:0217.3 MBPlaySave×')
