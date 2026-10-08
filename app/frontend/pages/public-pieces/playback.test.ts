@@ -331,6 +331,90 @@ describe('a playable piece, which has no audio and is played on its own page', (
   })
 })
 
+describe('a playable piece with audio beside it, which is played from that audio as an audio piece is', () => {
+  const live: PublicPiece = { ...piece('live'), kind: 'playable', audio: null, file: `${PLACE.path}/live/piece` }
+  const both: PublicPiece = { ...piece('both', 245), kind: 'playable', file: `${PLACE.path}/both/piece` }
+
+  it('is loaded from its audio and played by a play, and paused by a second press', () => {
+    const { sound, playback } = playing()
+
+    playback.toggle(both, [first, both])
+    expect(sound.src).toBe(both.audio)
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toEqual({ piece: both, status: 'loading', failed: false })
+    expect(playback.length()).toBe(245)
+
+    sound.says('playing')
+    playback.toggle(both, [first, both])
+    expect(sound.paused).toBe(true)
+    expect(sound.src).toBe(both.audio)
+    expect(playback.playing()).toEqual({ piece: both, status: 'stopped', failed: false })
+  })
+
+  it('is loaded and played from the point of a seek when it is not what plays', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, [first, both])
+
+    playback.seek(both, 0.2, [first, both])
+
+    expect(sound.src).toBe(both.audio)
+    expect(sound.currentTime).toBe(49)
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toEqual({ piece: both, status: 'loading', failed: false })
+  })
+
+  it('plays when the piece before it ends, and the playable piece with no audio is still passed over on the way to it', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, [first, live, both, third])
+    sound.says('playing')
+
+    sound.says('ended')
+
+    expect(sound.src).toBe(both.audio)
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toEqual({ piece: both, status: 'loading', failed: false })
+  })
+
+  it('is followed by the next row with audio when it ends, and ends the list when it is the last with any', () => {
+    const { sound, playback } = playing()
+    playback.toggle(both, [both, live, third])
+    sound.says('playing')
+    sound.says('ended')
+    expect(sound.src).toBe(third.audio)
+    expect(playback.playing()).toEqual({ piece: third, status: 'loading', failed: false })
+
+    playback.toggle(both, [first, both, live])
+    sound.says('playing')
+    sound.paused = true
+    sound.says('ended')
+    expect(sound.src).toBe(both.audio)
+    expect(playback.playing()).toEqual({ piece: both, status: 'stopped', failed: false })
+  })
+
+  it('stops at its end when it was started alone, as from its own page', () => {
+    const { sound, playback } = playing()
+    playback.toggle(both, [both])
+    sound.says('playing')
+
+    sound.paused = true
+    sound.says('ended')
+
+    expect(sound.src).toBe(both.audio)
+    expect(playback.playing()).toEqual({ piece: both, status: 'stopped', failed: false })
+  })
+
+  it('is taken over at its second when it was started on the browser’s own control', () => {
+    const { sound, playback } = playing()
+
+    playback.adopt(both, 42, true)
+
+    expect(sound.src).toBe(both.audio)
+    expect(sound.currentTime).toBe(42)
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toEqual({ piece: both, status: 'loading', failed: false })
+  })
+})
+
 describe('pausing for something else that is about to sound', () => {
   it('pauses what plays, and what still loads, and keeps the piece where it was', () => {
     const { sound, playback } = playing()
