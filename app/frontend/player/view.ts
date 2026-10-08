@@ -123,9 +123,14 @@ export function paintField(
     surface.globalAlpha = frame.out.has(mark.track) ? OUT_ALPHA : 0.9
     const w = Math.max(2, mark.w * width - 1)
     const h = Math.max(2, mark.h * height - 1)
-    surface.beginPath()
-    surface.roundRect(mark.x * width, mark.y * height, w, h, Math.min(3, h / 2, w / 2))
-    surface.fill()
+    // An older browser has no rounded rectangle: the stroke is drawn square there.
+    if (typeof surface.roundRect === 'function') {
+      surface.beginPath()
+      surface.roundRect(mark.x * width, mark.y * height, w, h, Math.min(3, h / 2, w / 2))
+      surface.fill()
+    } else {
+      surface.fillRect(mark.x * width, mark.y * height, w, h)
+    }
   }
   surface.globalAlpha = 1
   if (frame.playhead !== null) {

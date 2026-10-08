@@ -58,6 +58,19 @@ describe('serializeSampleDrag / parseSampleDrag', () => {
     expect(isAllowedSampleUrl('https://other.example/rails/blob', 'https://app.example')).toBe(false)
   })
 
+  it('allows a path from the root, and none that a browser reads as another site', () => {
+    for (const origin of ['https://app.example', '', 'null']) {
+      expect(isAllowedSampleUrl('/rails/active_storage/blobs/xyz', origin)).toBe(true)
+      expect(isAllowedSampleUrl('/samples/a\\b.wav', origin)).toBe(true)
+      expect(isAllowedSampleUrl('//evil.example/a.wav', origin)).toBe(false)
+      // To a browser a backslash is a slash, and a tab or a line break is not there at all.
+      expect(isAllowedSampleUrl('/\\evil.example/a.wav', origin)).toBe(false)
+      expect(isAllowedSampleUrl('/\t/evil.example/a.wav', origin)).toBe(false)
+      expect(isAllowedSampleUrl('/\n/evil.example/a.wav', origin)).toBe(false)
+      expect(isAllowedSampleUrl('/\r\\evil.example/a.wav', origin)).toBe(false)
+    }
+  })
+
   it('allows the url of a take, and nothing that only looks like one', () => {
     const url = takeUrl(takeSampleId(1))
     expect(isAllowedSampleUrl(url)).toBe(true)

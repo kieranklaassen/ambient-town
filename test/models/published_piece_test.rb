@@ -8,6 +8,9 @@ class PublishedPieceTest < ActiveSupport::TestCase
   # than one read's worth of them.
   MP3 = ("\xFF\xFB\xE0\x64".b + Random.new(31).bytes(49_996)).freeze
   OTHER_MP3 = ("\xFF\xFB\xE4\x64".b + Random.new(32).bytes(29_996)).freeze
+  # A piece as Ambient Town saves one is a zip: its first four bytes are the header of a zip's
+  # first file, as the page's own writer puts them (app/frontend/pages/live/zip.ts).
+  AMBIENT = ("PK\x03\x04".b + Random.new(35).bytes(39_996)).freeze
   # A picture by its first bytes, whatever the form that carries it says it is.
   JPEG = ("\xFF\xD8\xFF\xE0".b + Random.new(33).bytes(3_000)).freeze
   PNG = ("\x89PNG\r\n\x1A\n".b + Random.new(34).bytes(3_000)).freeze
@@ -16,7 +19,7 @@ class PublishedPieceTest < ActiveSupport::TestCase
   OTHER_UID = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d".freeze
   THIRD_UID = "5e4d3c2b-1a09-4f8e-9d7c-6b5a4f3e2d1c".freeze
 
-  # Each test keeps its audio in a directory of its own: the workers run side by side.
+  # Each test keeps its files in a directory of its own: the workers run side by side.
   setup do
     @user = users(:owner)
     @held_root, @held_headroom = PublishedPiece.root, PublishedPiece.headroom
@@ -144,6 +147,71 @@ class PublishedPieceTest < ActiveSupport::TestCase
     end
   end
 
+  test "a piece is audio unless it is announced as playable, and no other kind is known" do
+    assert_equal [ "audio", false ], [ announce.kind, announce.playable? ]
+    assert_equal "audio", PublishedPiece.find_by!(uid: UID).kind
+
+    playable = announce(uid: OTHER_UID, kind: "playable", bytes: AMBIENT)
+
+    assert playable.persisted?
+    assert_equal [ "playable", true ], [ playable.reload.kind, playable.playable? ]
+    assert_equal %w[ audio playable ], PublishedPiece::KINDS
+
+    [ "video", "Playable", "", nil ].each do |kind|
+      assert_equal [ "Kind is audio or playable" ], errors_with(kind: kind), "#{kind.inspect} was taken"
+    end
+  end
+
+  test "the server names a piece's file by its kind: an MP3 for audio, a piece's own file for a playable one" do
+    audio, playable = announce, announce(users(:other), kind: "playable", bytes: AMBIENT)
+
+    assert_equal @root.join(@user.id.to_s, "#{audio.id}.mp3"), audio.path
+    assert_equal @root.join(users(:other).id.to_s, "#{playable.id}.ambient"), playable.path
+  end
+
+  test "a playable piece arrives in slices as audio does, and its last byte publishes it" do
+    piece = announce(kind: "playable", bytes: AMBIENT)
+
+    assert piece.receive(StringIO.new(AMBIENT[0, 15_000]), offset: 0, length: 15_000)
+    assert_equal [ "receiving", 15_000 ], [ piece.status, piece.bytes_received ]
+    assert_not piece.receive(StringIO.new(AMBIENT[20_000, 10_000]), offset: 20_000, length: 10_000)
+    assert_empty PublishedPiece.published
+
+    travel_to Time.utc(2026, 10, 8, 17, 0, 0)
+    assert piece.receive(StringIO.new(AMBIENT[15_000..]), offset: 15_000, length: 25_000)
+
+    assert_equal [ "published", 40_000, Time.utc(2026, 10, 8, 17, 0, 0) ], [ piece.status, piece.bytes_received, piece.published_at ]
+    assert_equal [ piece ], PublishedPiece.published.to_a
+    assert_equal AMBIENT, File.binread(piece.path)
+    assert_equal [ "#{piece.id}.ambient" ], piece.path.dirname.children.map { |file| file.basename.to_s }
+  end
+
+  test "a playable piece's first slice that begins as no zip does takes the piece and its file away, an MP3's included" do
+    # An MP3 by its frame and by its tag, a zip with nothing in it, and three of a zip's four bytes.
+    [ "\xFF\xFB\xE0\x64", "ID3\x04", "PK\x05\x06", "PK\x03\x03" ].each do |head|
+      piece = announce(kind: "playable", bytes: AMBIENT)
+      bytes = head.b + AMBIENT[4..]
+
+      assert_not piece.receive(StringIO.new(bytes[0, 15_000]), offset: 0, length: 15_000), "#{head.b.unpack1("H*")} was taken"
+
+      assert piece.destroyed?
+      assert piece.playable?
+      assert_not PublishedPiece.exists?(piece.id)
+      assert_not File.exist?(piece.path)
+    end
+  end
+
+  test "an audio piece's first slice that begins as a zip does takes the piece and its file away" do
+    piece = announce(bytes: AMBIENT)
+
+    assert_not piece.receive(StringIO.new(AMBIENT[0, 15_000]), offset: 0, length: 15_000)
+
+    assert piece.destroyed?
+    assert_not piece.playable?
+    assert_not PublishedPiece.exists?(piece.id)
+    assert_not File.exist?(piece.path)
+  end
+
   test "a slice for a piece that went while it was being written leaves no file" do
     piece = announce
     behind = PublishedPiece.find(piece.id)
@@ -207,6 +275,25 @@ class PublishedPieceTest < ActiveSupport::TestCase
 
     assert announce(byte_size: 1024).persisted?
     assert announce(uid: OTHER_UID, byte_size: 60.megabytes).persisted?
+  end
+
+  test "a playable piece has the same limits, and one that is too large is told what makes it so, not how long it is" do
+    over = announce(kind: "playable", byte_size: 60.megabytes + 1)
+
+    assert_not over.persisted?
+    assert over.no_room?
+    assert_equal [ "This piece is 60.1 MB, and a piece can be 60 MB at most. Its recordings and audio files are what make it that large." ],
+      over.errors.full_messages
+
+    assert_equal [ "Byte size must be a whole number of bytes, 1 KB or more" ], errors_with(kind: "playable", byte_size: 1023)
+
+    4.times { published_row byte_size: 60.megabytes }
+    full = announce(kind: "playable", byte_size: 11.megabytes)
+
+    assert full.no_room?
+    assert_equal [ "This piece is 11 MB, and your account has 10 MB left of the 250 MB it can hold. Take a piece down to make room for it." ],
+      full.errors.full_messages
+    assert announce(kind: "playable", byte_size: 10.megabytes).persisted?
   end
 
   test "a new publish takes the place of the account's unfinished one, and leaves its published piece alone" do
@@ -417,6 +504,20 @@ class PublishedPieceTest < ActiveSupport::TestCase
     assert_equal MP3, File.binread(other.path)
   end
 
+  test "taking a playable piece down removes its row and its file, and leaves the account's audio piece its own" do
+    audio = publish
+    playable = publish(uid: OTHER_UID, kind: "playable", bytes: AMBIENT)
+    assert_equal AMBIENT, File.binread(playable.path)
+    assert_equal ".ambient", playable.path.extname
+
+    playable.destroy
+
+    assert_not PublishedPiece.exists?(playable.id)
+    assert_not File.exist?(playable.path)
+    assert_equal [ "#{audio.id}.mp3" ], audio.path.dirname.children.map { |file| file.basename.to_s }
+    assert_equal MP3, File.binread(audio.path)
+  end
+
   test "a removal that does not go through leaves the audio where it was" do
     piece = publish
 
@@ -446,21 +547,31 @@ class PublishedPieceTest < ActiveSupport::TestCase
   test "its summary is what its account is shown of it" do
     piece = announce
 
-    assert_equal({ uid: UID, status: "receiving", title: "Low tide", duration: 361.2, byte_size: 50_000, bytes_received: 0,
-                   published_at: nil, published_on: nil }, piece.summary)
+    assert_equal({ uid: UID, kind: "audio", status: "receiving", title: "Low tide", duration: 361.2, byte_size: 50_000,
+                   bytes_received: 0, published_at: nil, published_on: nil }, piece.summary)
 
     travel_to Time.utc(2026, 10, 7, 1, 2, 3)
     piece.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize)
 
-    assert_equal({ uid: UID, status: "published", title: "Low tide", duration: 361.2, byte_size: 50_000, bytes_received: 50_000,
-                   published_at: "2026-10-07T01:02:03Z", published_on: "7 October 2026" }, piece.summary)
+    assert_equal({ uid: UID, kind: "audio", status: "published", title: "Low tide", duration: 361.2, byte_size: 50_000,
+                   bytes_received: 50_000, published_at: "2026-10-07T01:02:03Z", published_on: "7 October 2026" }, piece.summary)
+  end
+
+  test "a playable piece's summaries say that it is one, with the length of its loop and no wave" do
+    travel_to Time.utc(2026, 10, 8, 17, 0, 0)
+    piece = publish(kind: "playable", bytes: AMBIENT, duration: 32, wave: nil)
+
+    assert_equal({ uid: UID, kind: "playable", status: "published", title: "Low tide", duration: 32.0, byte_size: 40_000,
+                   bytes_received: 40_000, published_at: "2026-10-08T17:00:00Z", published_on: "8 October 2026" }, piece.summary)
+    assert_equal({ slug: piece.slug, kind: "playable", title: "Low tide", by: "Sam", durationSec: 32.0, publishedOn: "8 October 2026",
+                   wave: [], tags: [ "ambient", "tape loop" ], description: "Two sounds.\nRecorded at dusk." }, piece.public_summary)
   end
 
   test "its public summary is what anyone is shown: the account's name, and nothing else of the account" do
     travel_to Time.utc(2026, 10, 7, 23, 59, 59)
     piece = publish(cover: upload(JPEG))
 
-    assert_equal({ slug: piece.slug, title: "Low tide", by: "Sam", durationSec: 361.2, publishedOn: "7 October 2026",
+    assert_equal({ slug: piece.slug, kind: "audio", title: "Low tide", by: "Sam", durationSec: 361.2, publishedOn: "7 October 2026",
                    wave: [ 0, 40, 100, 12 ], tags: [ "ambient", "tape loop" ], description: "Two sounds.\nRecorded at dusk." },
                  piece.public_summary)
     assert_not_includes piece.public_summary.to_json, "@"
@@ -500,7 +611,7 @@ class PublishedPieceTest < ActiveSupport::TestCase
   end
 
   private
-    # What the page sends to announce a piece.
+    # What the page sends to announce a piece. One that says no kind is an audio piece.
     def form(bytes = MP3, **values)
       { uid: UID, title: "Low tide", description: "Two sounds.\nRecorded at dusk.", tags: [ "ambient", "tape loop" ],
         byte_size: bytes.bytesize, duration: 361.2, wave: [ 0, 40, 100, 12 ], **values }
@@ -520,7 +631,8 @@ class PublishedPieceTest < ActiveSupport::TestCase
       PublishedPiece.announce(user, form(bytes, **values))
     end
 
-    # A piece anyone can hear: announced and sent whole.
+    # A piece anyone can hear, or with `kind: "playable"` and a piece's bytes play: announced
+    # and sent whole.
     def publish(user = @user, bytes: MP3, **values)
       announce(user, bytes: bytes, **values).tap do |piece|
         raise piece.errors.full_messages.to_sentence unless piece.persisted?

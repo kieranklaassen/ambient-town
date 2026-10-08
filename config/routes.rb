@@ -60,20 +60,23 @@ Rails.application.routes.draw do
     end
   end
 
-  # What an account has published: the list with its limits, a piece announced, its audio in
-  # slices, and one taken down (PublishedPiecesController).
+  # What an account has published: the list with its limits, a piece announced, its file in
+  # slices, and one taken down (PublishedPiecesController). A playable piece's file is put
+  # where an audio piece's is: the address was named when audio was all there was.
   resources :published_pieces, only: %i[ index create destroy ], path: "published", param: :uid do
     member { put :audio }
   end
   # The public place for published pieces, open to anyone (PublicPiecesController): the list
-  # and its older pages, a piece's page, its audio and its covers. Its name is written here,
-  # in that controller's TITLE and in app/frontend/lib/place.ts, and nowhere else.
+  # and its older pages, a piece's page, its audio or, for a playable piece, the piece's own
+  # file, and its covers. Its name is written here, in that controller's TITLE and in
+  # app/frontend/lib/place.ts, and nowhere else.
   scope path: "square", controller: :public_pieces, format: false do
     get "/", action: :index, as: :public_pieces
     get "page/:page", action: :index, as: :public_pieces_page, constraints: { page: /[1-9]\d{0,5}/ }
     constraints slug: /[a-z0-9]+(?:-[a-z0-9]+)*/ do
       get ":slug", action: :show, as: :public_piece
       get ":slug/audio", action: :audio, as: :public_piece_audio
+      get ":slug/piece", action: :file, as: :public_piece_file
       get ":slug/cover", action: :cover, as: :public_piece_cover
       get ":slug/cover-small", action: :small_cover, as: :public_piece_small_cover
     end

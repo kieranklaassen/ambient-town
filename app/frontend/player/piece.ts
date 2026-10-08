@@ -69,6 +69,21 @@ export interface OpenedPiece {
 export interface OpenPieceOptions {
   /** Fetches a sound that is a file somewhere; the browser's own `fetch` unless given. */
   fetch?: (url: string) => Promise<ArrayBuffer>
+  /**
+   * The audio context to play on: one made in the press that asked for the
+   * piece (`LiveEngine.openContext`), where a browser lets sound start only
+   * from inside a press and the file is still to be fetched. The piece owns
+   * it from here, and closes it. Unless given, one is made here.
+   */
+  context?: AudioContext
+  /** Told as the piece's sounds are made ready: how many are, and of how many. */
+  progress?: (ready: number, of: number) => void
+  /**
+   * The most the file may unpack to, in bytes: given where the file is
+   * anybody's, since a small file can say it unpacks to a great deal. One
+   * that would pass it is refused before it is unpacked.
+   */
+  most?: number
 }
 
 /**
@@ -102,10 +117,18 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
  * play. A sound that cannot be had does not stop the piece: it is in `silent`.
  */
 export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {}): Promise<OpenedPiece> {
-  const file = await readSessionFile(bytes)
-  if (!isReadableSession(file)) throw new Error('This file is not a piece this player can read.')
+  const given = options.context
+  let file: Awaited<ReturnType<typeof readSessionFile>>
+  try {
+    file = await readSessionFile(bytes, options.most === undefined ? {} : { most: options.most })
+    if (!isReadableSession(file)) throw new Error('This file is not a piece this player can read.')
+  } catch (failure) {
+    // A context that was handed over is this piece's to give back, whether or not there is a piece.
+    if (given && given.state !== 'closed') await given.close().catch(() => {})
+    throw failure
+  }
 
-  const context = LiveEngine.openContext()
+  const context = given ?? LiveEngine.openContext()
   const closers: (() => void | Promise<void>)[] = []
   const closeAll = async () => {
     for (const close of closers.reverse()) await close()
@@ -194,8 +217,11 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
     const cueNames = new Map(
       arrangement.snapshot.perform.cues.map((cue) => [cue.sample, cue.name] as const),
     )
+    const all = [...wanted, ...variants.keys()]
+    let ready = 0
+    options.progress?.(0, all.length)
     await Promise.all(
-      [...wanted, ...variants.keys()].map(async (sampleId) => {
+      all.map(async (sampleId) => {
         const variant = variants.get(sampleId)
         const name =
           variant?.name ?? named.get(sampleId)?.name ?? cueNames.get(String(sampleId)) ?? `Sound ${sampleId}`
@@ -203,15 +229,18 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
           if (!quiet.has(name)) silent.push({ name, why })
           quiet.add(name)
         }
-        const url = variant?.url ?? (await pieceSoundUrl(sampleId, urlOf))
-        if (url === null) return miss('Its audio is not with the piece.')
         try {
+          const url = variant?.url ?? (await pieceSoundUrl(sampleId, urlOf))
+          if (url === null) return miss('Its audio is not with the piece.')
           const loaded = await loader.load(sampleId, url)
           // A variant is as long as its sound: only the sound tells the piece its length.
           if (loaded && !variant) arrangement.sourceLoaded(sampleId, loaded.durationSec)
           else if (!loaded) miss('Its audio is somewhere this player cannot fetch it from.')
         } catch (failure) {
           miss(failure instanceof Error && failure.message ? failure.message : 'Its audio could not be read.')
+        } finally {
+          ready += 1
+          options.progress?.(ready, all.length)
         }
       }),
     )
