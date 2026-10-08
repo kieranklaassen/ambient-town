@@ -43,6 +43,8 @@ export const STAGE = {
   kind: 'Playable',
   /** In the list, where an audio piece has its wave. */
   row: 'Played live, by itself or by you',
+  /** Over the audio that was published beside a playable piece, on its page. */
+  recording: 'Or listen to it, as its maker recorded it',
   /** The list's way to a playable piece's page, followed by the piece's title. */
   open: 'Open and play',
   /** The stage, to a reader; followed by the piece's title. Play, in it, is the button's name. */

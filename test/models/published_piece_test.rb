@@ -221,6 +221,288 @@ class PublishedPieceTest < ActiveSupport::TestCase
     assert_not File.exist?(behind.path)
   end
 
+  test "a playable piece announced with audio beside it is kept as a piece of two files, each named by the server" do
+    piece = announce_with_audio
+
+    assert piece.persisted?
+    assert_equal [ "playable", 40_000, 50_000 ], [ piece.reload.kind, piece.byte_size, piece.audio_byte_size ]
+    assert_equal [ "receiving", 0, 0 ], [ piece.status, piece.bytes_received, piece.audio_bytes_received ]
+    assert_equal [ true, true, 90_000 ], [ piece.audio_beside?, piece.audio?, piece.size ]
+    assert_equal [ @root.join(@user.id.to_s, "#{piece.id}.ambient"), @root.join(@user.id.to_s, "#{piece.id}.mp3") ],
+      [ piece.path, piece.audio_path ]
+    assert_equal [ piece ], PublishedPiece.receiving.to_a
+  end
+
+  test "there is audio of an audio piece and of a playable piece with some beside it, and none of a playable piece alone" do
+    audio = publish
+    alone = announce(users(:other), kind: "playable", bytes: AMBIENT)
+    beside = announce_with_audio(uid: OTHER_UID)
+
+    assert_equal [ true, false, nil, 50_000 ], [ audio.audio?, audio.audio_beside?, audio.audio_byte_size, audio.size ]
+    assert_equal [ false, false, nil, 40_000 ], [ alone.audio?, alone.audio_beside?, alone.audio_byte_size, alone.size ]
+    assert_equal [ true, true, 50_000, 90_000 ], [ beside.audio?, beside.audio_beside?, beside.audio_byte_size, beside.size ]
+    # An audio piece's audio is its own file.
+    assert_equal audio.path, audio.audio_path
+    assert_not_equal beside.path, beside.audio_path
+  end
+
+  test "audio beside a piece is for a playable piece alone and is 1 KB at least, and none given is none" do
+    [ {}, { kind: "audio" } ].each do |audio|
+      assert_equal [ "Audio byte size is for a playable piece: an audio piece is its own audio" ],
+        errors_with(audio_byte_size: MP3.bytesize, **audio)
+    end
+
+    [ 1023, 0, -1, "many", "1024.5", 2000.5 ].each do |size|
+      assert_equal [ "Audio byte size must be a whole number of bytes, 1 KB or more" ],
+        errors_with(kind: "playable", bytes: AMBIENT, audio_byte_size: size), "#{size.inspect} was taken"
+    end
+    assert_equal 0, PublishedPiece.count
+
+    # A form that leaves the size out, and one that leaves it empty.
+    assert_not form(AMBIENT, kind: "playable").key?(:audio_byte_size)
+    assert_nil announce(kind: "playable", bytes: AMBIENT).audio_byte_size
+    empty = announce(uid: OTHER_UID, kind: "playable", bytes: AMBIENT, audio_byte_size: "")
+    assert empty.persisted?
+    assert_equal [ nil, 0, false ], [ empty.reload.audio_byte_size, empty.audio_bytes_received, empty.audio_beside? ]
+    assert_nil announce(users(:other)).audio_byte_size
+
+    assert_equal 1024, announce(uid: THIRD_UID, kind: "playable", bytes: AMBIENT, audio_byte_size: "1024").audio_byte_size
+  end
+
+  test "a piece of two files is not public when its own file is whole, and is published by the last byte of its audio" do
+    piece = announce_with_audio
+    slug = piece.slug
+
+    assert piece.receive(StringIO.new(AMBIENT[0, 15_000]), offset: 0, length: 15_000)
+    assert piece.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+    assert_equal [ "receiving", 15_000, 20_000 ], [ piece.status, piece.bytes_received, piece.audio_bytes_received ]
+
+    travel_to Time.utc(2026, 10, 8, 21, 0, 0)
+    assert piece.receive(StringIO.new(AMBIENT[15_000..]), offset: 15_000, length: 25_000)
+
+    assert_not piece.published?
+    assert_equal [ "receiving", 40_000, 20_000, nil ], [ piece.status, piece.bytes_received, piece.audio_bytes_received, piece.published_at ]
+    assert_nil PublishedPiece.find(piece.id).published_at
+    assert_empty PublishedPiece.published
+    assert_equal [ piece ], PublishedPiece.receiving.to_a
+    assert_equal AMBIENT, File.binread(piece.path)
+
+    travel 1.minute
+    assert piece.receive(StringIO.new(MP3[20_000..]), offset: 20_000, length: 30_000, beside: true)
+
+    assert piece.published?
+    assert_equal [ "published", 40_000, 50_000, Time.utc(2026, 10, 8, 21, 1, 0) ],
+      [ piece.status, piece.bytes_received, piece.audio_bytes_received, piece.published_at ]
+    assert_equal [ piece ], PublishedPiece.published.to_a
+    assert_empty PublishedPiece.receiving
+    assert_equal [ AMBIENT, MP3 ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
+    assert_equal [ ".ambient", ".mp3" ], [ piece.path.extname, piece.audio_path.extname ]
+    assert_equal [ "#{piece.id}.ambient", "#{piece.id}.mp3" ], piece.path.dirname.children.map { |file| file.basename.to_s }.sort
+    assert_equal slug, piece.reload.slug
+  end
+
+  test "a piece of two files is not public when its audio is whole, and is published by the last byte of its own file" do
+    piece = announce_with_audio
+
+    travel_to Time.utc(2026, 10, 8, 21, 0, 0)
+    assert piece.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+    assert piece.receive(StringIO.new(MP3[20_000..]), offset: 20_000, length: 30_000, beside: true)
+
+    assert_not piece.published?
+    assert_equal [ "receiving", 0, 50_000, nil ], [ piece.status, piece.bytes_received, piece.audio_bytes_received, piece.published_at ]
+    assert_nil PublishedPiece.find(piece.id).published_at
+    assert_empty PublishedPiece.published
+    assert_equal MP3, File.binread(piece.audio_path)
+    assert_not File.exist?(piece.path)
+
+    assert piece.receive(StringIO.new(AMBIENT[0, 15_000]), offset: 0, length: 15_000)
+    assert_equal [ "receiving", 15_000, 50_000 ], [ piece.status, piece.bytes_received, piece.audio_bytes_received ]
+    assert_empty PublishedPiece.published
+
+    travel 1.minute
+    assert piece.receive(StringIO.new(AMBIENT[15_000..]), offset: 15_000, length: 25_000)
+
+    assert piece.published?
+    assert_equal [ "published", 40_000, 50_000, Time.utc(2026, 10, 8, 21, 1, 0) ],
+      [ piece.status, piece.bytes_received, piece.audio_bytes_received, piece.published_at ]
+    assert_equal [ piece ], PublishedPiece.published.to_a
+    assert_equal [ AMBIENT, MP3 ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
+    assert_equal [ ".ambient", ".mp3" ], [ piece.path.extname, piece.audio_path.extname ]
+  end
+
+  test "of the last slices of the two files, each taken by a request that read the piece before the other wrote, the later publishes it" do
+    # The request that is behind takes the audio, and then, for another piece, the piece's own file.
+    { @user => true, users(:other) => false }.each do |user, beside|
+      piece = announce_with_audio(user)
+      behind = PublishedPiece.find(piece.id)
+      first, last = beside ? [ AMBIENT, MP3 ] : [ MP3, AMBIENT ]
+
+      assert piece.receive(StringIO.new(first), offset: 0, length: first.bytesize, beside: !beside)
+      assert_not piece.published?
+      assert_equal [ 0, 0 ], [ behind.bytes_received, behind.audio_bytes_received ]
+
+      assert behind.receive(StringIO.new(last), offset: 0, length: last.bytesize, beside: beside)
+
+      assert behind.published?, "the request that took #{beside ? "the audio" : "the piece's own file"} last left the piece unpublished"
+      assert piece.reload.published?
+      assert_equal [ 40_000, 50_000 ], [ piece.bytes_received, piece.audio_bytes_received ]
+      assert_equal [ AMBIENT, MP3 ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
+    end
+  end
+
+  test "a slice of audio beside a piece that was announced with none is refused, and no file is made for it" do
+    alone = announce(kind: "playable", bytes: AMBIENT)
+    audio = announce(users(:other))
+
+    [ alone, audio ].each do |piece|
+      assert_not piece.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true), "#{piece.kind} took it"
+
+      assert_not piece.destroyed?
+      assert_not piece.holds?(20_000, beside: true)
+      assert_equal [ 0, 0 ], [ piece.reload.bytes_received, piece.audio_bytes_received ]
+      assert_not File.exist?(piece.audio_path)
+      assert_not File.exist?(piece.path)
+    end
+
+    # Each is still the piece of one file that it was announced as.
+    assert alone.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+    assert alone.published?
+    assert_equal [ "#{alone.id}.ambient" ], alone.path.dirname.children.map { |file| file.basename.to_s }
+    assert audio.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize)
+    assert audio.published?
+  end
+
+  test "audio beside a piece whose first slice begins as no MP3 does takes the piece and both of its files away, a zip's included" do
+    # A piece's own file sent where its audio goes, a WAV, and a tag that is not ID3.
+    [ "PK\x03\x04", "RIFF", "ID2\x04" ].each do |head|
+      piece = announce_with_audio
+      piece.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+      assert_equal AMBIENT, File.binread(piece.path)
+      bytes = head.b + MP3[4..]
+
+      assert_not piece.receive(StringIO.new(bytes[0, 20_000]), offset: 0, length: 20_000, beside: true), "#{head.b.unpack1("H*")} was taken"
+
+      assert piece.destroyed?
+      assert_not PublishedPiece.exists?(piece.id)
+      assert_not File.exist?(piece.audio_path)
+      assert_not File.exist?(piece.path)
+    end
+  end
+
+  test "audio beside a piece that begins with an ID3 tag or a frame sync is taken, as an audio piece's is" do
+    [ "ID3\x04", "\xFF\xFB\xE4\x64", "\xFF\xF3\xE4\x64" ].each_with_index do |head, n|
+      piece = announce_with_audio(uid: "a-piece-number-#{n}")
+      bytes = head.b + MP3[4..]
+
+      assert piece.receive(StringIO.new(bytes), offset: 0, length: bytes.bytesize, beside: true), "#{head.b.unpack1("H*")} was refused"
+      assert piece.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+
+      assert piece.published?
+      assert_equal [ AMBIENT, bytes ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
+    end
+  end
+
+  test "the own file of a piece with audio beside it that begins as an MP3 does takes the piece and the audio it held away" do
+    piece = announce_with_audio
+    piece.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+    assert_equal MP3, File.binread(piece.audio_path)
+
+    assert_not piece.receive(StringIO.new(MP3[0, 15_000]), offset: 0, length: 15_000)
+
+    assert piece.destroyed?
+    assert piece.playable?
+    assert_not PublishedPiece.exists?(piece.id)
+    assert_not File.exist?(piece.path)
+    assert_not File.exist?(piece.audio_path)
+  end
+
+  test "a slice of audio beside a piece that is out of step is refused and leaves the count, and each file is counted by itself" do
+    piece = announce_with_audio
+    piece.receive(StringIO.new(AMBIENT[0, 15_000]), offset: 0, length: 15_000)
+    piece.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+
+    assert_not piece.receive(StringIO.new(MP3[30_000, 10_000]), offset: 30_000, length: 10_000, beside: true)
+    assert_not piece.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+    # Where one file stands is no place to carry the other on from.
+    assert_not piece.receive(StringIO.new(MP3[15_000, 5_000]), offset: 15_000, length: 5_000, beside: true)
+    assert_not piece.receive(StringIO.new(AMBIENT[20_000, 5_000]), offset: 20_000, length: 5_000)
+
+    assert piece.holds?(20_000, beside: true)
+    assert_not piece.holds?(20_001, beside: true)
+    assert piece.holds?(15_000)
+    assert_not piece.holds?(20_000)
+    assert_equal [ 15_000, 20_000 ], [ piece.reload.bytes_received, piece.audio_bytes_received ]
+    assert_equal [ AMBIENT[0, 15_000], MP3[0, 20_000] ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
+  end
+
+  test "a slice of audio beside a piece that another request counted meanwhile is not counted twice" do
+    piece = announce_with_audio
+    behind = PublishedPiece.find(piece.id)
+    piece.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+
+    assert_not behind.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+    assert_equal [ 0, 20_000 ], [ behind.bytes_received, behind.audio_bytes_received ]
+    assert behind.holds?(20_000, beside: true)
+    assert_equal MP3[0, 20_000], File.binread(piece.audio_path)
+  end
+
+  test "each of a piece's two files is held to the size it was announced with, and an empty slice of either is refused" do
+    piece = announce_with_audio
+
+    assert_not piece.receive(StringIO.new(MP3 + "more"), offset: 0, length: MP3.bytesize + 4, beside: true)
+    assert_not piece.receive(StringIO.new(""), offset: 0, length: 0, beside: true)
+    # The audio is the larger file here: as many bytes as it has are too many for the piece's own.
+    assert_not piece.receive(StringIO.new(AMBIENT + AMBIENT[0, 10_000]), offset: 0, length: MP3.bytesize)
+    assert_not piece.receive(StringIO.new(""), offset: 0, length: 0)
+
+    assert_equal [ 0, 0 ], [ piece.reload.bytes_received, piece.audio_bytes_received ]
+    assert_not File.exist?(piece.path)
+    assert_not File.exist?(piece.audio_path)
+    assert piece.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+    assert piece.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+    assert piece.published?
+  end
+
+  test "a published piece takes no more audio beside it, and no more of its own file" do
+    piece = publish_with_audio
+
+    assert_not piece.receive(StringIO.new(OTHER_MP3), offset: 0, length: OTHER_MP3.bytesize, beside: true)
+    assert_not piece.receive(StringIO.new("more"), offset: MP3.bytesize, length: 4, beside: true)
+    assert_not piece.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+    assert piece.holds?(MP3.bytesize, beside: true)
+    assert piece.holds?(AMBIENT.bytesize)
+    assert piece.reload.published?
+    assert_equal [ AMBIENT, MP3 ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
+  end
+
+  test "a playable piece published alone takes no audio beside it afterwards, and announced again with some is answered as it was" do
+    piece = publish(kind: "playable", bytes: AMBIENT)
+
+    again = announce_with_audio
+
+    assert_equal piece, again
+    assert_not again.previously_new_record?
+    assert_equal [ nil, false, false ], [ again.audio_byte_size, again.audio_beside?, again.audio? ]
+    assert_not again.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+    assert_not File.exist?(again.audio_path)
+    assert_equal 1, PublishedPiece.count
+  end
+
+  test "a slice of either file for a piece that went while it was being written leaves neither file" do
+    [ false, true ].each do |beside|
+      piece = announce_with_audio
+      piece.receive(StringIO.new(AMBIENT[0, 15_000]), offset: 0, length: 15_000)
+      piece.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+      behind = PublishedPiece.find(piece.id)
+      piece.destroy
+      bytes, offset = beside ? [ MP3[20_000..], 20_000 ] : [ AMBIENT[15_000..], 15_000 ]
+
+      assert_raises(ActiveRecord::RecordNotFound) { behind.receive(StringIO.new(bytes), offset: offset, length: bytes.bytesize, beside: beside) }
+      assert_not File.exist?(behind.path)
+      assert_not File.exist?(behind.audio_path)
+    end
+  end
+
   test "an account holds 20 published pieces, and another is refused with the numbers until one is taken down" do
     20.times { published_row }
 
@@ -296,6 +578,66 @@ class PublishedPieceTest < ActiveSupport::TestCase
     assert announce(kind: "playable", byte_size: 10.megabytes).persisted?
   end
 
+  test "one piece is 60 MB at most with the audio beside it, though each of its files alone would fit, and is told so" do
+    over = announce(kind: "playable", byte_size: 40.megabytes, audio_byte_size: 20.megabytes + 1)
+
+    assert_not over.persisted?
+    assert over.no_room?
+    assert_not over.disk_full?
+    assert_equal [ "This piece is 60.1 MB, and a piece can be 60 MB at most. " \
+                   "Its recordings and audio files are what make it that large, with the audio published beside it." ],
+      over.errors.full_messages
+    assert_equal 0, PublishedPiece.count
+
+    # The audio alone is over the limit, and the piece's own file is small.
+    largely_audio = announce(kind: "playable", byte_size: 1024, audio_byte_size: 60.megabytes)
+    assert largely_audio.no_room?
+    assert_match(/\AThis piece is 60\.1 MB, .+ with the audio published beside it\.\z/, largely_audio.errors.full_messages.sole)
+
+    # Each of the two files is one a piece may be, by itself.
+    assert announce(kind: "playable", byte_size: 40.megabytes).persisted?
+    assert announce(users(:other), byte_size: 20.megabytes + 1).persisted?
+
+    whole = announce(uid: OTHER_UID, kind: "playable", byte_size: 40.megabytes, audio_byte_size: 20.megabytes)
+    assert whole.persisted?
+    assert_equal 60.megabytes, whole.size
+  end
+
+  test "what an account holds counts the audio beside its pieces, and so does the room a new piece of two files asks for" do
+    4.times { published_row kind: "playable", byte_size: 35.megabytes, audio_byte_size: 25.megabytes }
+    published_row user: users(:other), kind: "playable", byte_size: 35.megabytes, audio_byte_size: 25.megabytes
+
+    assert_equal({ pieces: 4, bytes: 240.megabytes }, PublishedPiece.room_for(@user)[:used])
+
+    # The pieces' own files alone are 140 MB: counted so, the account would have room for these.
+    left = "your account has 10 MB left of the 250 MB it can hold. Take a piece down to make room for it."
+    assert_equal [ "This piece is 11 MB, and #{left}" ], errors_with(byte_size: 11.megabytes)
+    assert_equal [ "This piece is 11 MB, and #{left}" ], errors_with(kind: "playable", byte_size: 6.megabytes, audio_byte_size: 5.megabytes)
+    assert_equal [ "This piece is 10.1 MB, and #{left}" ], errors_with(kind: "playable", byte_size: 5.megabytes, audio_byte_size: 5.megabytes + 1)
+
+    full = announce(kind: "playable", byte_size: 6.megabytes, audio_byte_size: 5.megabytes)
+    assert_not full.persisted?
+    assert full.no_room?
+
+    assert announce(kind: "playable", byte_size: 5.megabytes, audio_byte_size: 5.megabytes).persisted?
+  end
+
+  test "an unfinished piece of two files takes none of the account's room, and a published one takes both of its files' worth" do
+    publish
+    publish_with_audio(uid: OTHER_UID)
+    unfinished = announce_with_audio(uid: THIRD_UID)
+    unfinished.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+    publish_with_audio(users(:other))
+
+    assert_equal({ limits: { pieces: 20, bytes: 262_144_000, piece_bytes: 62_914_560 }, used: { pieces: 2, bytes: 140_000 } },
+                 PublishedPiece.room_for(@user))
+    assert_kind_of Integer, PublishedPiece.room_for(@user)[:used][:bytes]
+    assert_equal({ pieces: 1, bytes: 90_000 }, PublishedPiece.room_for(users(:other))[:used])
+
+    unfinished.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+    assert_equal({ pieces: 3, bytes: 230_000 }, PublishedPiece.room_for(@user)[:used])
+  end
+
   test "a new publish takes the place of the account's unfinished one, and leaves its published piece alone" do
     published = publish
     unfinished = announce(uid: OTHER_UID, byte_size: OTHER_MP3.bytesize)
@@ -315,6 +657,22 @@ class PublishedPieceTest < ActiveSupport::TestCase
 
     piece.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize)
     assert_equal 2, @user.published_pieces.published.count
+  end
+
+  test "a new publish takes the place of an unfinished piece of two files, and both of them go" do
+    published = publish_with_audio
+    unfinished = announce_with_audio(uid: OTHER_UID)
+    unfinished.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+    unfinished.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+    assert_not unfinished.published?
+
+    assert announce(uid: THIRD_UID).persisted?
+
+    assert_not PublishedPiece.exists?(unfinished.id)
+    assert_not File.exist?(unfinished.path)
+    assert_not File.exist?(unfinished.audio_path)
+    assert published.reload.published?
+    assert_equal [ AMBIENT, MP3 ], [ File.binread(published.path), File.binread(published.audio_path) ]
   end
 
   test "an announcement that is refused leaves the unfinished publish as it was" do
@@ -361,6 +719,25 @@ class PublishedPieceTest < ActiveSupport::TestCase
     assert_equal MP3, File.binread(kept.path)
   end
 
+  test "a slice of either file is a slice sent: an unfinished piece of two files is removed an hour after the last of them" do
+    stale = announce_with_audio(users(:other))
+    stale.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+
+    travel 50.minutes
+    stale.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+
+    travel 50.minutes
+    announce
+    assert PublishedPiece.exists?(stale.id)
+    assert_equal [ AMBIENT, MP3[0, 20_000] ], [ File.binread(stale.path), File.binread(stale.audio_path) ]
+
+    travel 10.minutes
+    announce(uid: OTHER_UID)
+    assert_not PublishedPiece.exists?(stale.id)
+    assert_not File.exist?(stale.path)
+    assert_not File.exist?(stale.audio_path)
+  end
+
   test "a piece that would leave the disk with less than its floor free is refused before a byte is sent" do
     PublishedPiece.headroom = 1.exabyte
 
@@ -381,6 +758,22 @@ class PublishedPieceTest < ActiveSupport::TestCase
     end
 
     with_free_bytes(PublishedPiece.headroom + MP3.bytesize) { assert announce.persisted? }
+  end
+
+  test "the floor counts the audio beside a piece too: one byte short of both files is refused, the exact sum is taken" do
+    with_free_bytes(PublishedPiece.headroom + AMBIENT.bytesize + MP3.bytesize - 1) do
+      piece = announce_with_audio
+
+      assert_not piece.persisted?
+      assert piece.disk_full?
+      assert_not piece.no_room?
+      assert_equal [ "The server's disk has no room for a piece of that size. Try again later." ], piece.errors.full_messages
+      # The piece's own file would leave the floor free, and so would the audio by itself.
+      assert announce(uid: OTHER_UID, kind: "playable", bytes: AMBIENT).persisted?
+      assert announce(users(:other)).persisted?
+    end
+
+    with_free_bytes(PublishedPiece.headroom + AMBIENT.bytesize + MP3.bytesize) { assert announce_with_audio.persisted? }
   end
 
   test "the disk's free space is read in bytes, as df reports the folder's disk" do
@@ -518,6 +911,33 @@ class PublishedPieceTest < ActiveSupport::TestCase
     assert_equal MP3, File.binread(audio.path)
   end
 
+  test "taking a piece with audio beside it down removes both of its files, and leaves every other piece's where they were" do
+    piece = publish_with_audio
+    audio = publish(uid: OTHER_UID)
+    theirs = publish_with_audio(users(:other))
+    assert_equal [ AMBIENT, MP3 ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
+
+    piece.destroy
+
+    assert_not PublishedPiece.exists?(piece.id)
+    assert_not File.exist?(piece.path)
+    assert_not File.exist?(piece.audio_path)
+    assert_equal [ "#{audio.id}.mp3" ], audio.path.dirname.children.map { |file| file.basename.to_s }
+    assert_equal MP3, File.binread(audio.path)
+    assert_equal [ AMBIENT, MP3 ], [ File.binread(theirs.path), File.binread(theirs.audio_path) ]
+  end
+
+  test "taking an audio piece down leaves the account's piece of two files both of them" do
+    audio = publish
+    piece = publish_with_audio(uid: OTHER_UID)
+
+    audio.destroy
+
+    assert_not File.exist?(audio.path)
+    assert_equal [ "#{piece.id}.ambient", "#{piece.id}.mp3" ], piece.path.dirname.children.map { |file| file.basename.to_s }.sort
+    assert_equal [ AMBIENT, MP3 ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
+  end
+
   test "a removal that does not go through leaves the audio where it was" do
     piece = publish
 
@@ -528,6 +948,35 @@ class PublishedPieceTest < ActiveSupport::TestCase
 
     assert PublishedPiece.exists?(piece.id)
     assert_equal MP3, File.binread(piece.path)
+  end
+
+  test "a removal of a piece of two files that does not go through leaves both where they were" do
+    piece = publish_with_audio
+
+    PublishedPiece.transaction do
+      piece.destroy
+      raise ActiveRecord::Rollback
+    end
+
+    assert PublishedPiece.exists?(piece.id)
+    assert_equal [ AMBIENT, MP3 ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
+  end
+
+  test "a piece with audio beside it goes with its account, both of its files, published or not" do
+    published = publish_with_audio
+    unfinished = announce_with_audio(uid: OTHER_UID)
+    unfinished.receive(StringIO.new(AMBIENT[0, 15_000]), offset: 0, length: 15_000)
+    unfinished.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+    theirs = publish_with_audio(users(:other))
+
+    @user.destroy!
+
+    assert_equal [ theirs ], PublishedPiece.all.to_a
+    [ published, unfinished ].each do |piece|
+      assert_not File.exist?(piece.path)
+      assert_not File.exist?(piece.audio_path)
+    end
+    assert_equal [ AMBIENT, MP3 ], [ File.binread(theirs.path), File.binread(theirs.audio_path) ]
   end
 
   test "a piece goes with its account, audio and all" do
@@ -548,13 +997,14 @@ class PublishedPieceTest < ActiveSupport::TestCase
     piece = announce
 
     assert_equal({ uid: UID, kind: "audio", status: "receiving", title: "Low tide", duration: 361.2, byte_size: 50_000,
-                   bytes_received: 0, published_at: nil, published_on: nil }, piece.summary)
+                   bytes_received: 0, audio_byte_size: nil, audio_bytes_received: 0, published_at: nil, published_on: nil }, piece.summary)
 
     travel_to Time.utc(2026, 10, 7, 1, 2, 3)
     piece.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize)
 
     assert_equal({ uid: UID, kind: "audio", status: "published", title: "Low tide", duration: 361.2, byte_size: 50_000,
-                   bytes_received: 50_000, published_at: "2026-10-07T01:02:03Z", published_on: "7 October 2026" }, piece.summary)
+                   bytes_received: 50_000, audio_byte_size: nil, audio_bytes_received: 0, published_at: "2026-10-07T01:02:03Z",
+                   published_on: "7 October 2026" }, piece.summary)
   end
 
   test "a playable piece's summaries say that it is one, with the length of its loop and no wave" do
@@ -562,9 +1012,33 @@ class PublishedPieceTest < ActiveSupport::TestCase
     piece = publish(kind: "playable", bytes: AMBIENT, duration: 32, wave: nil)
 
     assert_equal({ uid: UID, kind: "playable", status: "published", title: "Low tide", duration: 32.0, byte_size: 40_000,
-                   bytes_received: 40_000, published_at: "2026-10-08T17:00:00Z", published_on: "8 October 2026" }, piece.summary)
+                   bytes_received: 40_000, audio_byte_size: nil, audio_bytes_received: 0, published_at: "2026-10-08T17:00:00Z",
+                   published_on: "8 October 2026" }, piece.summary)
     assert_equal({ slug: piece.slug, kind: "playable", title: "Low tide", by: "Sam", durationSec: 32.0, publishedOn: "8 October 2026",
                    wave: [], tags: [ "ambient", "tape loop" ], description: "Two sounds.\nRecorded at dusk." }, piece.public_summary)
+  end
+
+  test "the summary of a piece with audio beside it says how large that audio is and how much of it has arrived" do
+    piece = announce_with_audio
+    announced = { uid: UID, kind: "playable", status: "receiving", title: "Low tide", duration: 361.2, byte_size: 40_000,
+                  bytes_received: 0, audio_byte_size: 50_000, audio_bytes_received: 0, published_at: nil, published_on: nil }
+
+    assert_equal announced, piece.summary
+
+    piece.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+    piece.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+
+    assert_equal announced.merge(bytes_received: 40_000, audio_bytes_received: 20_000), piece.summary
+
+    travel_to Time.utc(2026, 10, 8, 21, 0, 0)
+    piece.receive(StringIO.new(MP3[20_000..]), offset: 20_000, length: 30_000, beside: true)
+
+    assert_equal announced.merge(status: "published", bytes_received: 40_000, audio_bytes_received: 50_000,
+      published_at: "2026-10-08T21:00:00Z", published_on: "8 October 2026"), piece.summary
+    # What anyone is shown of it is what they are shown of any playable piece: the sizes are its account's to see.
+    assert_equal({ slug: piece.slug, kind: "playable", title: "Low tide", by: "Sam", durationSec: 361.2, publishedOn: "8 October 2026",
+                   wave: [ 0, 40, 100, 12 ], tags: [ "ambient", "tape loop" ], description: "Two sounds.\nRecorded at dusk." },
+                 piece.public_summary)
   end
 
   test "its public summary is what anyone is shown: the account's name, and nothing else of the account" do
@@ -606,6 +1080,23 @@ class PublishedPieceTest < ActiveSupport::TestCase
     assert_equal [ third, first ], @user.published_pieces.published.newest_first.to_a
   end
 
+  test "the pieces there is audio of are the audio pieces and the playable ones with audio beside them, published or not" do
+    audio = publish
+    beside = publish_with_audio(uid: OTHER_UID)
+    half_sent = announce(uid: THIRD_UID)
+    alone = publish(users(:other), kind: "playable", bytes: AMBIENT)
+    arriving = announce_with_audio(users(:other), uid: OTHER_UID)
+    arriving.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+
+    assert_equal [ audio, beside, half_sent, arriving ], PublishedPiece.with_audio.order(:id).to_a
+    assert_equal [ audio, beside ], PublishedPiece.published.with_audio.order(:id).to_a
+    assert_equal [ audio, beside ], PublishedPiece.with_audio.published.order(:id).to_a
+    assert_equal [ beside, audio ], PublishedPiece.published.with_audio.newest_first.to_a
+    assert_equal [ arriving ], users(:other).published_pieces.with_audio.to_a
+    assert_empty users(:other).published_pieces.published.with_audio
+    assert_not_includes PublishedPiece.with_audio, alone
+  end
+
   test "a page of the public list is 24 pieces" do
     assert_equal 24, PublishedPiece::PER_PAGE
   end
@@ -617,7 +1108,6 @@ class PublishedPieceTest < ActiveSupport::TestCase
         byte_size: bytes.bytesize, duration: 361.2, wave: [ 0, 40, 100, 12 ], **values }
     end
 
-    # A piece that was announced and has none of its audio yet, or the piece that was refused.
     # The disk's free space as a test says it, for one block.
     def with_free_bytes(bytes)
       held = PublishedPiece.method(:free_bytes)
@@ -627,8 +1117,25 @@ class PublishedPieceTest < ActiveSupport::TestCase
       PublishedPiece.define_singleton_method(:free_bytes, held)
     end
 
+    # A piece that was announced and has none of its audio yet, or the piece that was refused.
     def announce(user = @user, bytes: MP3, **values)
       PublishedPiece.announce(user, form(bytes, **values))
+    end
+
+    # A playable piece announced with audio beside it, an MP3 of that many bytes, and none of
+    # either file yet.
+    def announce_with_audio(user = @user, **values)
+      announce(user, kind: "playable", bytes: AMBIENT, audio_byte_size: MP3.bytesize, **values)
+    end
+
+    # A piece anyone can play or hear: announced with audio beside it, and both files sent whole.
+    def publish_with_audio(user = @user, **values)
+      announce_with_audio(user, **values).tap do |piece|
+        raise piece.errors.full_messages.to_sentence unless piece.persisted?
+
+        piece.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+        piece.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+      end
     end
 
     # A piece anyone can hear, or with `kind: "playable"` and a piece's bytes play: announced
@@ -647,10 +1154,11 @@ class PublishedPieceTest < ActiveSupport::TestCase
       announce(uid: "an-announcement-#{@made = @made.to_i + 1}", **values).errors.full_messages
     end
 
-    # A row as a finished publish leaves it, without its audio: the limits count rows.
-    def published_row(user: @user, byte_size: 2_000)
-      user.published_pieces.new(form(uid: "a-published-row-#{@made = @made.to_i + 1}", byte_size: byte_size)).tap do |piece|
-        piece.assign_attributes(bytes_received: byte_size, published_at: Time.current)
+    # A row as a finished publish leaves it, without its audio: the limits count rows. One
+    # given a size for audio beside it is a row with all of that counted too.
+    def published_row(user: @user, byte_size: 2_000, **values)
+      user.published_pieces.new(form(uid: "a-published-row-#{@made = @made.to_i + 1}", byte_size: byte_size, **values)).tap do |piece|
+        piece.assign_attributes(bytes_received: byte_size, audio_bytes_received: piece.audio_byte_size.to_i, published_at: Time.current)
         piece.save!(validate: false)
       end
     end

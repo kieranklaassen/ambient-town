@@ -159,7 +159,7 @@ browser is let through, and a change of the password does not ask a signed-in
 browser again ("Sharing: other accounts, and the way back", below).
 
 The Square answers without that password too: its list at `/square`, each
-piece's page, its audio or, for a playable piece, the piece's own file, and
+piece's page, its audio and, for a playable piece, the piece's own file, and
 its covers, all sent with no cookie (`docs/publishing.md`). With
 `AMBIENT_OWNER_ONLY=true` it is behind the password and the sign-in with
 everything else.
@@ -273,9 +273,10 @@ with their length and in parts when asked, so a download that was cut off
 carries on, and a download costs the disk the sites share nothing.
 
 What an account published to the Square is on the volume too: a row for each
-piece in the table `published_pieces`, its one file at
+piece in the table `published_pieces`, its file at
 `storage/published/<account id>/<piece id>.mp3`, or `.ambient` for a playable
-piece, beside the databases, and its two covers in Active Storage with the
+piece, which has an `.mp3` under the same id as well when it was published
+with audio beside it, beside the databases, and its two covers in Active Storage with the
 rest of `storage/`. An account holds 20 pieces and 250 MB of them at most,
 and a publish the disk has no room for, with 500 MB to spare, is refused
 before a byte of its file is sent. "The Square: published pieces, and the
@@ -396,8 +397,9 @@ the invitations and the names were never touched.
 themselves are the trouble. It loses every share, every invitation that
 waits, every account's name, who saved each piece last, and which save was
 the owner's own; the accounts, their pieces and their audio stay. It also
-loses every published piece: the Square's two migrations, its table and
-then the column that says which pieces are playable, came after these four,
+loses every published piece: the Square's three migrations, its table,
+then the column that says which pieces are playable and then the two for
+the audio beside a playable piece, came after these four,
 and a schema is stepped back from its newest migration, so the Square's
 have to go first. In this order:
 
@@ -407,12 +409,12 @@ have to go first. In this order:
    Square's table, and between steps 4 and 5 on a schema it does not know,
    where it can neither list nor save a piece.
 3. Step back past every migration that came after these four. Today those
-   are the Square's two: do steps 2 and 3 of its own way back ("The Square:
+   are the Square's three: do steps 2 and 3 of its own way back ("The Square:
    published pieces, and the way back", below), which take every piece down
-   and then step the schema back twice. `STEP=4` straight away would instead
-   take out the Square's column and drop its table with the rows still in
-   it, leave every piece's file and covers behind, and stop two migrations
-   short, with the accounts' names, who saved each piece last and which save
+   and then step the schema back three times. `STEP=4` straight away would
+   instead take out the Square's columns and drop its table with the rows
+   still in it, leave every piece's files and covers behind, and stop three
+   migrations short, with the accounts' names, who saved each piece last and which save
    was the owner's own still there.
 4. `bin/kamal app exec 'bin/rails db:version'` lists the four databases, the
    first of them `storage/production.sqlite3`. It reads `20261005090300`
@@ -431,7 +433,7 @@ counter first and write it back, and `script/check-sharing-migrations.rb`
 steps back past whatever came after the four, then walks all four steps
 back and forward with data present and reads that nothing else moved. Run
 it again when a later migration touches `users` or `arrangements`. The
-Square's two touch neither, and the check fills no published piece: what
+Square's three touch neither, and the check fills no published piece: what
 their steps back do with pieces present is under the Square's own way back.
 
 ## The Square: published pieces, and the way back
@@ -447,10 +449,14 @@ itself as Ambient Town saves one, which the visitor's browser plays live.
 A row that says nothing is audio. A piece is one file on the volume, beside
 the databases, at `storage/published/<account id>/<piece id>.mp3` for audio
 and `<piece id>.ambient` for a playable piece, and its two covers are in
-Active Storage.
+Active Storage. A playable piece published as Both has audio beside it: a
+second file, `<piece id>.mp3`, and two columns for it, `audio_byte_size`,
+which is empty for every other row, and `audio_bytes_received`. Such a piece
+is public once both files are whole.
 
 **What it costs.** An account holds at most 20 published pieces and 250 MB of
-them, and one piece is 60 MB at most, of either kind. A publish that would
+them, and one piece is 60 MB at most, of either kind, a playable piece's audio
+counted with it. A publish that would
 leave the disk less than 500 MB free is refused before any of it is sent. A
 piece's file comes in through the proxy the sites share, 8 MB at a time, and
 goes out through Thruster, which sends it with its length and in parts when
@@ -500,6 +506,29 @@ Dir[PublishedPiece.root.join("*/*.ambient")].reject do |file|
 end
 ```
 
+A build that has playable pieces and is from before the audio beside one
+ignores the two columns for it. It publishes audio and playable pieces as it
+did, and each row it writes has no audio beside it, which is what an empty
+`audio_byte_size` says. A piece published as Both it shows as a playable
+piece alone: the page plays it live and has no recording, the list passes
+over it, the Radio leaves it off, and `/square/<slug>/audio` answers 404.
+Nothing is lost, and the newer build shows it whole again. Three things
+differ while the older build runs. It counts such a piece against the
+account's 250 MB by its own file alone, so an account may publish past that
+by what its audio weighs, and stays there until it takes a piece down. A
+publish as Both that was cut off is not carried on by it, and is removed
+after an hour as any unfinished one is. And a piece with audio beside it
+that is taken down there, by its account, with its account or as an
+unfinished one, leaves its `.mp3` on the volume, since that build removes
+the `.ambient` alone. Nothing reads the file from then on. From the newer
+build's console, this lists such files, to delete by hand:
+
+```ruby
+Dir[PublishedPiece.root.join("*/*.mp3")].reject do |file|
+  PublishedPiece.exists?(File.basename(file, ".mp3"))
+end
+```
+
 **By code and schema: a last resort.** Only when the table itself is the
 trouble. It loses every published piece. In this order:
 
@@ -519,12 +548,13 @@ trouble. It loses every published piece. In this order:
    cover's attachment behind. A later step forward then hands out the same
    ids again, so a new piece would inherit an old one's file and covers.
 3. From the image that has the migrations, which is the newer one, step the
-   schema back twice, first past the column `kind` and then past the table:
-   `bin/kamal app exec 'bin/rails db:rollback:primary STEP=2'`
-   (twice while these two are the newest migrations; the task is named for
-   the database, as for sharing above). `bin/kamal app exec 'bin/rails
-   db:version'` reads `20261008170000` for `storage/production.sqlite3`
-   before it and `20261005090300` after.
+   schema back three times, first past the two columns for the audio beside
+   a playable piece, then past the column `kind` and then past the table:
+   `bin/kamal app exec 'bin/rails db:rollback:primary STEP=3'`
+   (three times while these three are the newest migrations; the task is
+   named for the database, as for sharing above). `bin/kamal app exec
+   'bin/rails db:version'` reads `20261008210000` for
+   `storage/production.sqlite3` before it and `20261005090300` after.
 4. Straight after, `bin/kamal rollback <VERSION>` to the earlier build.
 
 Pick a quiet moment for it: a piece published between steps 2 and 3 is left
@@ -532,30 +562,52 @@ behind as step 2 says, and between steps 3 and 4 the newer build runs without
 its table.
 
 **The column alone**, back to a build that has the Square and no playable
-pieces, is the same last resort with one step: only when the column itself
+pieces, is the same last resort with two steps: only when the column itself
 is the trouble, since that build runs on the schema as it stands. It loses
 which pieces are playable, so those are taken down first, from the newer
-build's console:
+build's console, the ones with audio beside them among them:
 
 ```ruby
 PublishedPiece.where(kind: "playable").destroy_all
 ```
 
-Then `bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'` from the
-newer image, and `bin/kamal rollback <VERSION>` straight after: between the
-two the newer build runs without its column, and the Square answers 500
+Then `bin/kamal app exec 'bin/rails db:rollback:primary STEP=2'` from the
+newer image, past the two columns for the audio beside a playable piece and
+then past `kind`, and `bin/kamal rollback <VERSION>` straight after: between the
+two the newer build runs without its columns, and the Square answers 500
 while the front page and `/up` still answer (a rehearsal on 2026-10-08
-measured it). The audio pieces stay as they are. A playable piece left in would be an audio piece
+measured it for `kind` alone, with `STEP=1`, when that was the newest). The audio pieces stay as they are. A playable piece left in would be an audio piece
 with no audio for good: a step forward makes every row audio again, and its
 `.ambient` file stays on the volume with nothing to remove it. SQLite takes
 the column out by building the table again, and the migration reads the
 table's id counter first and writes it back, as the two of sharing do, so
 no piece that was taken down hands its id to the next one published.
 
+**The audio beside a playable piece alone**, back to a build that has
+playable pieces and none with audio beside them, is the same last resort
+with one step: only when its two columns are themselves the trouble, since
+that build runs on the schema as it stands. It loses which playable pieces
+have audio beside them, so those are taken down first, from the newer
+build's console:
+
+```ruby
+PublishedPiece.where.not(audio_byte_size: nil).destroy_all
+```
+
+Then `bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'` from the
+newer image, and `bin/kamal rollback <VERSION>` straight after: between the
+two the newer build runs without its two columns. Every other piece stays
+as it is. A piece left in with audio beside it would be a playable piece
+alone from then on, with the length and the wave of a recording it no
+longer has, and its `.mp3` stays on the volume with nothing to remove it:
+the list above finds none of those, since their rows are still there. The
+migration reads the table's id counter first and writes it back, as the one
+for `kind` does.
+
 ## The Radio, and an address of its own
 
-The Radio is a page at `/radio` that plays every audio piece on the Square, one
-into the next (`docs/radio.md`). Nothing is set up for it and nothing on the server
+The Radio is a page at `/radio` that plays every audio piece on the Square, and
+the audio beside a playable piece that has it, one into the next (`docs/radio.md`). Nothing is set up for it and nothing on the server
 is new: no table, no variable, no secret. It is shown to whoever the Square is
 shown to.
 
@@ -634,9 +686,11 @@ Back to a build from before pieces were shared: read "The way back" under
 does with the accounts and shares that exist by then, and why the schema is
 left as it is.
 
-Back to a build from before the Square, or to one that has the Square and
-is from before playable pieces: read "The way back" under "The Square:
+Back to a build from before the Square, to one that has the Square and
+is from before playable pieces, or to one from before the audio beside a
+playable piece: read "The way back" under "The Square:
 published pieces, and the way back". The first ignores the published pieces
 and loses none; the second shows a playable piece as one that cannot be
-played, and loses none. The schema is stepped back only after the pieces it
+played, and loses none; the third shows a piece published as Both as a
+playable piece alone, and loses none. The schema is stepped back only after the pieces it
 would lose have been taken down.

@@ -345,6 +345,15 @@
   margin-top: 0;
 }
 
+/* The audio that was published beside a playable piece: a line of words over it, then what an audio piece's page has. */
+.piece-recording {
+  margin-bottom: 24px;
+}
+
+.piece-recording .piece-sound {
+  margin-top: 10px;
+}
+
 /* In the list a playable piece has a line of words where an audio piece has its wave, and its kind where that has its length. */
 .piece-live {
   min-width: 0;
@@ -360,6 +369,11 @@ a.piece-play {
 .piece-row .piece-length {
   /* "Playable" is wider than a length: it reaches back over the gap, not on into the date. */
   justify-self: end;
+}
+
+/* A playable piece with its audio has a wave before that word, which leaves it the room it reaches back over. */
+.piece-row-both .wave {
+  margin-right: 24px;
 }
 
 /*
@@ -718,6 +732,8 @@ a.piece-play {
 
   .piece-row .wave {
     grid-area: wave;
+    /* The length has a column as wide as it needs here. */
+    margin-right: 0;
   }
 
   .piece-row .piece-length {

@@ -5,6 +5,8 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
 
   # The first four bytes are the ones the page's own encoder writes (app/frontend/audio/mp3.ts).
   MP3 = ("\xFF\xFB\xE0\x64".b + Random.new(61).bytes(49_996)).freeze
+  # A piece as Ambient Town saves one is a zip, and begins as a zip does (app/frontend/pages/live/zip.ts).
+  AMBIENT = ("PK\x03\x04".b + Random.new(64).bytes(39_996)).freeze
   # Pictures by their first bytes: the cover as the panel draws it, and the small one.
   JPEG = ("\xFF\xD8\xFF\xE0".b + Random.new(62).bytes(3_000)).freeze
   SMALL_JPEG = ("\xFF\xD8\xFF\xE0".b + Random.new(63).bytes(1_000)).freeze
@@ -212,6 +214,82 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ heard.slug ], listed.pluck("slug")
   end
 
+  test "a playable piece published with audio beside it is on the list, with where that audio is and how long it plays" do
+    travel_to Time.utc(2026, 10, 5, 12)
+    heard = publish(title: "Low tide")
+    travel_to Time.utc(2026, 10, 8, 21)
+    both = publish_playable_with_audio(users(:other), title: "Tide table", duration: 187.5, cover: upload(JPEG), cover_small: upload(SMALL_JPEG))
+    played = published_row(title: "High water", kind: "playable")
+    assert_equal [ true, true, false ], [ both.playable?, both.audio?, played.audio? ]
+
+    get radio_path
+
+    pieces = inertia_props["props"]["pieces"]
+    assert_equal [ both.slug, heard.slug ], pieces.pluck("slug")
+    assert_equal({ "slug" => both.slug, "title" => "Tide table", "by" => "Robin", "durationSec" => 187.5,
+                   "path" => public_piece_path(both.slug), "audio" => public_piece_audio_path(both.slug),
+                   "cover" => public_piece_cover_path(both.slug), "coverSmall" => public_piece_small_cover_path(both.slug) },
+                 pieces.first)
+
+    get radio_pieces_path
+    assert_equal pieces, listed
+
+    # Where the list says its audio is, there is the MP3 that was published beside the piece.
+    get listed.first.fetch("audio")
+    assert_response :success
+    assert_equal [ "audio/mpeg", MP3 ], [ response.media_type, response.body.b ]
+  end
+
+  test "a playable piece with audio beside it is left off the list until both of its files are whole, whichever comes last" do
+    audio_whole = announce_playable_with_audio(title: "Tide table")
+    audio_whole.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+    file_whole = announce_playable_with_audio(users(:other), title: "High water")
+    file_whole.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+    assert File.file?(audio_whole.audio_path)
+
+    get radio_path
+    assert_equal [], inertia_props["props"]["pieces"]
+
+    get radio_pieces_path
+    assert_equal [], listed
+
+    audio_whole.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+
+    get radio_pieces_path
+    assert_equal [ audio_whole.slug ], listed.pluck("slug")
+
+    file_whole.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+
+    get radio_pieces_path
+    assert_equal [ file_whole.slug, audio_whole.slug ], listed.pluck("slug")
+
+    get radio_path
+    assert_equal [ file_whole.slug, audio_whole.slug ], inertia_props["props"]["pieces"].pluck("slug")
+  end
+
+  test "a playable piece with audio beside it that was taken down leaves the list" do
+    kept = publish(title: "Low tide")
+    taken_down = publish_playable_with_audio(users(:other), title: "Tide table")
+
+    get radio_pieces_path
+    assert_equal [ taken_down.slug, kept.slug ], listed.pluck("slug")
+
+    perform_enqueued_jobs { taken_down.destroy! }
+
+    get radio_pieces_path
+    assert_equal [ kept.slug ], listed.pluck("slug")
+  end
+
+  test "the list is told no more of a playable piece with audio beside it than of an audio piece: not its kind, nor its file" do
+    both = publish_playable_with_audio(cover: upload(JPEG), cover_small: upload(SMALL_JPEG))
+
+    get radio_pieces_path
+
+    assert_equal PIECE_KEYS.sort, listed.sole.keys.sort
+    assert_not_includes response.body, public_piece_file_path(both.slug)
+    assert_not_includes response.body, "playable"
+  end
+
   test "with playable pieces alone the list is empty, as with nothing published" do
     published_row(kind: "playable")
 
@@ -379,6 +457,20 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
 
     def publish_with_covers(**values)
       publish(cover: upload(JPEG), cover_small: upload(SMALL_JPEG), **values)
+    end
+
+    # A playable piece announced with audio beside it, and none of either file yet.
+    def announce_playable_with_audio(user = @user, **values)
+      announce(user, kind: "playable", byte_size: AMBIENT.bytesize, audio_byte_size: MP3.bytesize, **values)
+    end
+
+    # A piece anyone can play live or hear: announced with audio beside it, and both files
+    # sent whole.
+    def publish_playable_with_audio(user = @user, **values)
+      announce_playable_with_audio(user, **values).tap do |piece|
+        piece.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+        piece.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+      end
     end
 
     # A row as a finished publish leaves it, without its audio: the radio reads the rows

@@ -70,6 +70,39 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a stranger gets a playable piece with audio beside it the same way: its page, its audio, its file and its covers" do
+    piece = publish_playable_with_audio(cover: upload(JPEG), cover_small: upload(SMALL_JPEG))
+    everything = (addresses(piece) + [ public_piece_audio_path(piece.slug) ]).uniq
+    assert_equal 6, everything.size
+
+    with_early_access do
+      everything.each do |path|
+        get path
+
+        assert_response :success, path
+        assert_nil response.headers["Set-Cookie"], path
+      end
+    end
+
+    with_forgery_protection do
+      with_early_access do
+        everything.each do |path|
+          get path
+
+          assert_response :success, path
+          assert_nil response.headers["Set-Cookie"], path
+        end
+      end
+    end
+
+    with_owner_only do
+      everything.each do |path|
+        get path
+        assert_redirected_to new_session_path, path
+      end
+    end
+  end
+
   test "nor is any cookie sent where forged requests are refused, as they are in production" do
     piece = publish_with_covers
 
@@ -219,6 +252,49 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "/square/#{playable.slug}/piece", public_piece_file_path(playable.slug)
   end
 
+  test "the list says of a playable piece with audio beside it where both are, and of one with none where its file is" do
+    travel_to Time.utc(2026, 10, 5, 12)
+    alone = publish_playable(title: "Low tide")
+    travel_to Time.utc(2026, 10, 8, 21)
+    both = publish_playable_with_audio(users(:other), title: "High water", cover: upload(JPEG), cover_small: upload(SMALL_JPEG))
+
+    get public_pieces_path
+
+    assert_response :success
+    props = inertia_props["props"]
+    assert_equal %w[ errors newer older page pieces title ], props.keys.sort
+    assert_equal [ [ "High water", "playable" ], [ "Low tide", "playable" ] ], props["pieces"].map { |piece| piece.values_at("title", "kind") }
+    assert_equal({ "slug" => both.slug, "kind" => "playable", "title" => "High water", "by" => "Robin", "durationSec" => 361.2,
+                   "publishedOn" => "8 October 2026", "wave" => [ 0, 40, 100, 12 ], "tags" => [ "ambient", "tape loop" ],
+                   "description" => "Two sounds.\nRecorded at dusk.", "path" => public_piece_path(both.slug),
+                   "audio" => public_piece_audio_path(both.slug), "file" => public_piece_file_path(both.slug),
+                   "cover" => public_piece_cover_path(both.slug), "coverSmall" => public_piece_small_cover_path(both.slug) },
+                 props["pieces"].first)
+    assert_equal [ nil, public_piece_file_path(alone.slug) ], props["pieces"].last.values_at("audio", "file")
+    assert_equal [ "/square/#{both.slug}/audio", "/square/#{both.slug}/piece" ],
+                 [ public_piece_audio_path(both.slug), public_piece_file_path(both.slug) ]
+  end
+
+  test "a piece of two files with one of them whole is not on the list, whichever it is, and is there with the last byte of the other" do
+    arriving = announce_playable_with_audio(title: "Half sent")
+    arriving.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+    other_way = announce_playable_with_audio(users(:other), title: "Half sent too")
+    other_way.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+
+    get public_pieces_path
+
+    assert_response :success
+    assert_empty inertia_props["props"]["pieces"]
+
+    arriving.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+    get public_pieces_path
+    assert_equal [ "Half sent" ], inertia_props["props"]["pieces"].pluck("title")
+
+    other_way.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+    get public_pieces_path
+    assert_equal [ "Half sent too", "Half sent" ], inertia_props["props"]["pieces"].pluck("title")
+  end
+
   test "a page holds 24 pieces, the older ones are on the pages after it, and a page past the end is not there" do
     25.times { |n| published_row(title: "Piece #{n + 1}") }
 
@@ -287,6 +363,23 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes inertia_props.to_json, "@"
     assert_not_includes inertia_props.to_json, UID
     assert_not_includes inertia_props.to_json, ".ambient"
+  end
+
+  test "nor does anything the page of a playable piece with audio beside it is given, which is no more than any piece's" do
+    piece = publish_playable_with_audio(uid: UID, cover: upload(JPEG), cover_small: upload(SMALL_JPEG))
+
+    get public_pieces_path
+    assert_equal PIECE_KEYS.sort, inertia_props["props"]["pieces"].sole.keys.sort
+    assert_not_includes inertia_props.to_json, "@"
+    assert_not_includes inertia_props.to_json, UID
+
+    get public_piece_path(piece.slug)
+    assert_equal %w[ engine errors piece title ], inertia_props["props"].keys.sort
+    assert_equal PIECE_KEYS.sort, inertia_props["props"]["piece"].keys.sort
+    assert_not_includes inertia_props.to_json, "@"
+    assert_not_includes inertia_props.to_json, UID
+    assert_not_includes inertia_props.to_json, ".ambient"
+    assert_not_includes inertia_props.to_json, ".mp3"
   end
 
   test "the list's head says what it is without waiting for a script" do
@@ -398,6 +491,51 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "audio", public_piece_audio_path(audio.slug), nil ], props["piece"].values_at("kind", "audio", "file")
   end
 
+  test "the page of a playable piece with audio beside it is given where its audio is, where its file is and where the script is" do
+    piece = publish_playable_with_audio(title: "High water", cover: upload(JPEG), cover_small: upload(SMALL_JPEG))
+
+    get public_piece_path(piece.slug)
+
+    assert_response :success
+    assert_equal "public-pieces/show", inertia_props["component"]
+    props = inertia_props["props"]
+    assert_equal [ piece.slug, "playable", "High water", "Sam", 361.2, [ 0, 40, 100, 12 ], public_piece_path(piece.slug),
+                   public_piece_audio_path(piece.slug), public_piece_file_path(piece.slug), public_piece_cover_path(piece.slug),
+                   public_piece_small_cover_path(piece.slug) ],
+                 props["piece"].values_at("slug", "kind", "title", "by", "durationSec", "wave", "path", "audio", "file", "cover", "coverSmall")
+    # The script as the build named it, as any playable piece's page is given it.
+    assert_equal ViteRuby.instance.manifest.path_for("playable.ts"), props["engine"]
+    assert Rails.public_path.join(props["engine"].delete_prefix("/")).file?
+
+    title = "High water by Sam · #{PublicPiecesController::TITLE}"
+    assert_equal title, props["title"]
+    assert_select "title", title
+    assert_select "link[rel=canonical][href=?]", public_piece_url(piece.slug)
+    assert_select "meta[property='og:image'][content=?]", "http://www.example.com#{public_piece_cover_path(piece.slug)}"
+    assert_select "script[type=module]" do |scripts|
+      assert_equal [ ViteRuby.instance.manifest.path_for("public-pieces.tsx") ], scripts.map { |script| script["src"] }
+    end
+    assert_select "link[href*=playable]", count: 0
+
+    # Both of the addresses the page is given lead to what they say.
+    get props["piece"]["audio"]
+    assert_response :success
+    assert_equal [ "audio/mpeg", MP3 ], [ response.media_type, response.body.b ]
+
+    get props["piece"]["file"]
+    assert_response :success
+    assert_equal [ "application/zip", AMBIENT ], [ response.media_type, response.body.b ]
+  end
+
+  test "a playable piece with audio beside it and no words of its own is described as a playable piece" do
+    piece = publish_playable_with_audio(description: "")
+
+    get public_piece_path(piece.slug)
+
+    assert_select "meta[name=description][content=?]", "A playable piece by Sam, made in Ambient Town."
+    assert_select "meta[property='og:description'][content=?]", "A playable piece by Sam, made in Ambient Town."
+  end
+
   test "a playable piece with no words of its own is described as one, with its maker's name where there is one" do
     piece = publish_playable(description: "")
 
@@ -502,6 +640,20 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_equal ViteRuby.instance.manifest.path_for("playable.ts"), asked.sole["props"]["engine"]
   end
 
+  test "the page of a playable piece with audio beside it is rendered on the server from both of its addresses" do
+    piece = publish_playable_with_audio
+
+    asked = rendering do
+      get public_piece_path(piece.slug)
+      assert_includes response.body, RENDERED
+    end
+
+    assert_equal [ "public-pieces/show" ], asked.pluck("component")
+    assert_equal [ "playable", public_piece_audio_path(piece.slug), public_piece_file_path(piece.slug) ],
+                 asked.sole["props"]["piece"].values_at("kind", "audio", "file")
+    assert_equal ViteRuby.instance.manifest.path_for("playable.ts"), asked.sole["props"]["engine"]
+  end
+
   test "a rendering is kept for a day and handed out again, and a new piece is a new rendering at once" do
     keeping_renderings do
       rendering do |asked|
@@ -581,6 +733,173 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_match(/\Aattachment; filename="#{piece.slug}\.ambient"/, response.headers["Content-Disposition"])
     assert_equal "nosniff", response.headers["X-Content-Type-Options"]
     assert_no_match(/public/, response.headers["Cache-Control"].to_s)
+  end
+
+  test "the audio beside a playable piece is sent as an audio piece's is: the MP3 it is, to play in the page, and with no cookie" do
+    piece = publish_playable_with_audio
+
+    get public_piece_audio_path(piece.slug)
+
+    assert_response :success
+    assert_equal MP3, response.body.b
+    assert_equal "audio/mpeg", response.media_type
+    assert_equal MP3.bytesize.to_s, response.headers["Content-Length"]
+    assert_equal "bytes", response.headers["Accept-Ranges"]
+    assert_match(/\Ainline; filename="#{piece.slug}\.mp3"/, response.headers["Content-Disposition"])
+    assert_equal "nosniff", response.headers["X-Content-Type-Options"]
+    assert_no_match(/public/, response.headers["Cache-Control"].to_s)
+    assert_nil response.headers["Set-Cookie"]
+  end
+
+  test "asked for a part of the audio beside a playable piece, the app sends that part, and says so of a part past its end" do
+    piece = publish_playable_with_audio
+
+    get public_piece_audio_path(piece.slug), headers: { "Range" => "bytes=100-199" }
+
+    assert_response :partial_content
+    assert_equal MP3[100, 100], response.body.b
+    assert_equal "bytes 100-199/#{MP3.bytesize}", response.headers["Content-Range"]
+    assert_equal "bytes", response.headers["Accept-Ranges"]
+    assert_equal "100", response.headers["Content-Length"]
+    assert_equal "audio/mpeg", response.media_type
+    assert_match(/\Ainline; filename="#{piece.slug}\.mp3"/, response.headers["Content-Disposition"])
+    assert_equal "nosniff", response.headers["X-Content-Type-Options"]
+    assert_no_match(/public/, response.headers["Cache-Control"].to_s)
+
+    get public_piece_audio_path(piece.slug), headers: { "Range" => "bytes=49900-" }
+    assert_response :partial_content
+    assert_equal MP3[49_900..], response.body.b
+
+    get public_piece_audio_path(piece.slug), headers: { "Range" => "bytes=#{MP3.bytesize}-" }
+    assert_response :range_not_satisfiable
+    assert_equal "bytes */#{MP3.bytesize}", response.headers["Content-Range"]
+  end
+
+  test "a playable piece with audio beside it still sends its own file as the zip it is, to save, and any part of it" do
+    piece = publish_playable_with_audio
+
+    get public_piece_file_path(piece.slug)
+
+    assert_response :success
+    assert_equal AMBIENT, response.body.b
+    assert_equal "application/zip", response.media_type
+    assert_equal AMBIENT.bytesize.to_s, response.headers["Content-Length"]
+    assert_match(/\Aattachment; filename="#{piece.slug}\.ambient"/, response.headers["Content-Disposition"])
+    assert_equal "nosniff", response.headers["X-Content-Type-Options"]
+    assert_no_match(/public/, response.headers["Cache-Control"].to_s)
+    assert_nil response.headers["Set-Cookie"]
+
+    get public_piece_file_path(piece.slug), headers: { "Range" => "bytes=100-199" }
+    assert_response :partial_content
+    assert_equal AMBIENT[100, 100], response.body.b
+    assert_equal "application/zip", response.media_type
+  end
+
+  test "behind the server that stands in front, that server is handed each of the two files at its own address" do
+    piece = publish_playable_with_audio
+    sent = { public_piece_audio_path(piece.slug) => [ piece.audio_path, "audio/mpeg", /\Ainline; filename="#{piece.slug}\.mp3"/ ],
+             public_piece_file_path(piece.slug) => [ piece.path, "application/zip", /\Aattachment; filename="#{piece.slug}\.ambient"/ ] }
+
+    sent.each do |path, (file, type, disposition)|
+      get path, headers: { "X-Sendfile-Type" => "X-Sendfile", "Range" => "bytes=100-199" }
+
+      assert_response :ok, path
+      assert_equal file.to_s, response.headers["X-Sendfile"], path
+      assert_equal "identity", response.headers["Content-Encoding"], path
+      assert_equal "bytes", response.headers["Accept-Ranges"], path
+      assert_empty response.body, path
+      assert_nil response.headers["Content-Range"], path
+      assert_equal type, response.media_type, path
+      assert_match disposition, response.headers["Content-Disposition"], path
+      assert_equal "nosniff", response.headers["X-Content-Type-Options"], path
+      assert_no_match(/public/, response.headers["Cache-Control"].to_s, path)
+    end
+
+    assert_equal [ ".mp3", ".ambient" ], [ piece.audio_path.extname, piece.path.extname ]
+  end
+
+  test "a piece of two files with only one of them whole is not there: not its page, its audio or its file, though the bytes are on the disk" do
+    file_whole = announce_playable_with_audio
+    file_whole.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+    file_whole.receive(StringIO.new(MP3[0, 20_000]), offset: 0, length: 20_000, beside: true)
+    audio_whole = announce_playable_with_audio(users(:other))
+    audio_whole.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+    audio_whole.receive(StringIO.new(AMBIENT[0, 15_000]), offset: 0, length: 15_000)
+
+    [ file_whole, audio_whole ].each do |piece|
+      assert_not piece.published?
+      assert File.file?(piece.path)
+      assert File.file?(piece.audio_path)
+
+      [ public_piece_path(piece.slug), public_piece_audio_path(piece.slug), public_piece_file_path(piece.slug) ].each do |path|
+        [ {}, { "Range" => "bytes=100-199" }, { "X-Sendfile-Type" => "X-Sendfile" } ].each do |headers|
+          get path, headers: headers
+
+          assert_response :not_found, "#{path} #{headers}"
+          assert_nil response.headers["X-Sendfile"], "#{path} #{headers}"
+          assert_not_includes response.body.b, AMBIENT[0, 100]
+          assert_not_includes response.body.b, MP3[0, 100]
+        end
+      end
+    end
+
+    # The last byte of the other file, and all of it is there.
+    file_whole.receive(StringIO.new(MP3[20_000..]), offset: 20_000, length: 30_000, beside: true)
+    audio_whole.receive(StringIO.new(AMBIENT[15_000..]), offset: 15_000, length: 25_000)
+
+    [ file_whole, audio_whole ].each do |piece|
+      [ public_piece_path(piece.slug), public_piece_audio_path(piece.slug), public_piece_file_path(piece.slug) ].each do |path|
+        get path
+        assert_response :success, path
+      end
+    end
+  end
+
+  test "a playable piece with audio beside it that was taken down is not there: not its page, its audio, its file or its covers" do
+    piece = publish_playable_with_audio(cover: upload(JPEG), cover_small: upload(SMALL_JPEG))
+    there = addresses(piece) + [ public_piece_audio_path(piece.slug) ] - [ public_pieces_path ]
+    assert_equal 5, there.size
+
+    there.each do |path|
+      get path
+      assert_response :success, path
+    end
+
+    perform_enqueued_jobs { piece.destroy! }
+
+    there.each do |path|
+      get path
+      assert_response :not_found, path
+    end
+
+    get public_piece_audio_path(piece.slug), headers: { "Range" => "bytes=100-199" }
+    assert_response :not_found
+    assert_not File.exist?(piece.path)
+    assert_not File.exist?(piece.audio_path)
+
+    get public_pieces_path
+    assert_empty inertia_props["props"]["pieces"]
+  end
+
+  test "a playable piece whose audio is gone from the disk has none to send, and its file and its page are still there" do
+    piece = publish_playable_with_audio
+    File.delete piece.audio_path
+
+    [ {}, { "Range" => "bytes=100-199" }, { "X-Sendfile-Type" => "X-Sendfile" } ].each do |headers|
+      get public_piece_audio_path(piece.slug), headers: headers
+
+      assert_response :not_found, headers.to_s
+      assert_nil response.headers["X-Sendfile"], headers.to_s
+      # The piece's own file is never sent in its audio's place.
+      assert_not_includes response.body.b, AMBIENT[0, 100]
+    end
+
+    get public_piece_file_path(piece.slug)
+    assert_response :success
+    assert_equal AMBIENT, response.body.b
+
+    get public_piece_path(piece.slug)
+    assert_response :success
   end
 
   test "a playable piece has no audio to fetch and an audio piece no file, whichever way either is asked for" do
@@ -848,6 +1167,21 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
       publish_playable(user, cover: upload(JPEG), cover_small: upload(SMALL_JPEG), **values)
     end
 
+    # A playable piece announced with audio beside it, as long as that audio plays and with
+    # its wave, and none of either file yet.
+    def announce_playable_with_audio(user = @user, **values)
+      announce(user, kind: "playable", byte_size: AMBIENT.bytesize, audio_byte_size: MP3.bytesize, **values)
+    end
+
+    # A piece anyone can play live or hear: announced with audio beside it, and both files
+    # sent whole.
+    def publish_playable_with_audio(user = @user, **values)
+      announce_playable_with_audio(user, **values).tap do |piece|
+        piece.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
+        piece.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
+      end
+    end
+
     # A row as a finished publish leaves it, without its audio: an account holds 20 pieces
     # at most, and a page of the list holds more.
     def published_row(**values)
@@ -863,7 +1197,8 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     end
 
     # Every address anyone may fetch of a piece that has both covers, and the list. A piece has
-    # its audio or its own file, by its kind.
+    # its audio or its own file, by its kind. A playable piece with audio beside it has its
+    # audio as well, which a test of one adds.
     def addresses(piece)
       [ public_pieces_path, public_piece_path(piece.slug),
         piece.playable? ? public_piece_file_path(piece.slug) : public_piece_audio_path(piece.slug),

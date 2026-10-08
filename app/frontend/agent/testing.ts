@@ -1082,7 +1082,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     const pieces = [...publishRun.pieces]
     publishing.pieces = pieces
     publishing.limits = publishLimits
-    publishing.used = { pieces: pieces.length, bytes: pieces.reduce((sum, piece) => sum + piece.byteSize, 0) }
+    publishing.used = {
+      pieces: pieces.length,
+      bytes: pieces.reduce((sum, piece) => sum + piece.byteSize + (piece.audioByteSize ?? 0), 0),
+    }
     publishing.place = placeAddress
     publishing.name = named
     publishing.listError = null
@@ -1131,15 +1134,15 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return exportedFile('mp3')
     },
     get willEncode() {
-      return publishing.kind === 'audio' && page.lastExport !== null && exportedFile('mp3') === null
+      return publishing.kind !== 'playable' && page.lastExport !== null && exportedFile('mp3') === null
     },
     // What the hook says where Publish would be pressed, as far as a test host has it: no limit is ever reached here.
     get needs() {
       if (publishing.unavailable !== null) return publishing.unavailable
       if (!publishing.signedIn) return SIGNED_OUT
       if (publishing.limits !== null && publishing.name === null) return NO_NAME
-      // A playable piece is the piece as it stands: it waits for no export.
-      if (publishing.kind === 'audio' && page.lastExport === null) return PUBLISH_EXPORT_FIRST
+      // A playable piece is the piece as it stands: it waits for no export. Published as both, its audio does.
+      if (publishing.kind !== 'playable' && page.lastExport === null) return PUBLISH_EXPORT_FIRST
       return null
     },
     // As the hook does: a piece Rails no longer has was gone already, which is what was asked for.
@@ -1164,16 +1167,17 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     const { title } = soundcloud.text
     // The kind is the one chosen at the press.
     const kind = publishing.kind
-    let durationSec: number
-    let byteSize: number
-    if (kind === 'playable') {
-      // The piece itself, put together as its file: its length is one pass of its loop.
+    // One pass of the loop is a playable piece's length, until an MP3 goes with it.
+    let durationSec = loopLengthAt(arrangement.bpm, arrangement.snapshot.bars)
+    let byteSize = 0
+    let audioByteSize: number | null = null
+    if (kind !== 'audio') {
+      // The piece itself, put together as its file.
       publishing.stage = { kind: 'packing' }
       log.push('put the piece together')
-      durationSec = loopLengthAt(arrangement.bpm, arrangement.snapshot.bars)
       byteSize = PLAYABLE_BYTES
-      log.push('send the piece')
-    } else {
+    }
+    if (kind !== 'playable') {
       const last = page.lastExport!
       let file = exportedFile('mp3')
       if (!file) {
@@ -1188,11 +1192,16 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         }
         file = exportedFile('mp3')!
       }
-      log.push(`send ${file.name}`)
       durationSec = file.durationSec
-      byteSize = file.blob.size
+      // Published as both, the MP3 goes beside the piece's own file; as audio, it is the piece's file.
+      if (kind === 'both') audioByteSize = file.blob.size
+      else byteSize = file.blob.size
+      if (kind === 'both') log.push('send the piece')
+      log.push(`send ${file.name}`)
+    } else {
+      log.push('send the piece')
     }
-    publishing.stage = { kind: 'sending', sentBytes: 0, totalBytes: byteSize }
+    publishing.stage = { kind: 'sending', sentBytes: 0, totalBytes: byteSize + (audioByteSize ?? 0) }
     try {
       await publishRun.send()
     } catch (error) {
@@ -1202,12 +1211,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     const count = ++publishesMade
     const piece: PublishedPiece = {
       uid: `made-up-uid-${count}`,
-      kind,
+      kind: kind === 'audio' ? 'audio' : 'playable',
       status: 'published',
       title,
       durationSec,
       byteSize,
       bytesReceived: byteSize,
+      audioByteSize,
+      audioBytesReceived: audioByteSize ?? 0,
       publishedAt: new Date(Date.UTC(2026, 9, 7, 12, 0, count)).toISOString(),
       publishedOn: '7 October 2026',
       address: `${placeAddress}/piece-${count}`,

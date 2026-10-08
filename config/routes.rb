@@ -75,9 +75,13 @@ Rails.application.routes.draw do
 
   # What an account has published: the list with its limits, a piece announced, its file in
   # slices, and one taken down (PublishedPiecesController). A playable piece's file is put
-  # where an audio piece's is: the address was named when audio was all there was.
+  # where an audio piece's is: the address was named when audio was all there was. One with
+  # audio beside it has that put there, and its own file at `piece`.
   resources :published_pieces, only: %i[ index create destroy ], path: "published", param: :uid do
-    member { put :audio }
+    member do
+      put :audio
+      put :piece
+    end
   end
   # The public place for published pieces, open to anyone (PublicPiecesController): the list
   # and its older pages, a piece's page, its audio or, for a playable piece, the piece's own
