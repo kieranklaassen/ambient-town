@@ -174,10 +174,10 @@ Measured, on one machine, in headless Chromium only, against the development ser
 - **Skip**: the same over 3 seconds, the levels 0.704 and 0.71 halfway. **Pause** stops both decks' clocks and **Play** moves them again. **Space** and the **right arrow** do the same.
 - **A whole turn**, watched for seven and a half minutes: a stand-in of 48 seconds was on the air for 3:48, in six passes. Twelve seconds before the end of each of the first five it came up from its start on the other deck as the pass that played went down, the two levels' squares adding to one on the way; the deck that went down was stopped at its end, and the title stood and the times ran on. Twelve seconds before the end of the sixth, the next piece came up in its place, with its times at 0:00 and a turn of its own, of 3:10, which it began the same way.
 - **A piece whose file answers 404** is passed over and the next plays.
-- **The list** is answered as JSON, and a piece taken down is gone from it.
+- **The list** is answered as JSON, and a piece taken down is gone from it. With a playable piece published beside the four, the list held the four.
 - **At 1280 by 800, at 1440 by 900 at two pixels to a point, and at 390 by 844 with touch at three**: the field paints in rows, the lines and titles stand where the pieces changed, the next piece's line comes in, the strip fits and nothing scrolls.
 - **At its own address**, asked for as `radio.localhost`: the Radio is the front page and plays, and the field paints, which says the audio came from the page's own address; the Square there is sent to the site.
-- **The tests**: the order (9), what plays, for how long, and when one piece gives way, against stand-in audio elements and a stand-in mix (43), the field's reading of a spectrum (13), the page in jsdom with a stand-in audio context (21), the page and its list on the server (18) and the address of its own (11). The whole page suite (9,436 tests) and the whole Rails suite (823 tests) passed, on Ruby 3.3.6, where the repository pins 3.4.2. GitHub Actions ran none of it.
+- **The tests**: the order (9), what plays, for how long, and when one piece gives way, against stand-in audio elements and a stand-in mix (43), the field's reading of a spectrum (13), the page in jsdom with a stand-in audio context (21), the page and its list on the server (20) and the address of its own (11). The whole page suite (9,568 tests) and the whole Rails suite (852 tests) passed, on Ruby 3.3.6, where the repository pins 3.4.2. GitHub Actions ran none of it.
 
 Not checked:
 
