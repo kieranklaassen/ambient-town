@@ -1,10 +1,19 @@
 # A piece published to the public place: the text and the covers the page made for it, its
-# audio as an MP3 that arrives in slices, each at its byte offset (DesktopBuild), and when it
-# became public. That is when its last byte is counted and never before: every page and file
-# that anyone may fetch finds a piece through `published`. The page names the piece with a
-# uid of its own making, so that announcing twice makes one piece. The server alone names its
-# address and its file.
+# file, which arrives in slices, each at its byte offset (DesktopBuild), and when it became
+# public. What the file is, is the piece's kind: its audio as an MP3, which plays as it was
+# rendered, or the piece itself as Ambient Town saves one, which the visitor's browser plays
+# live. A piece becomes public when its last byte is counted and never before: every page and
+# file that anyone may fetch finds a piece through `published`. The page names the piece with
+# a uid of its own making, so that announcing twice makes one piece. The server alone names
+# its address and its file.
 class PublishedPiece < ApplicationRecord
+  # What a piece's file is. A row says which, and a page from before there were two says
+  # nothing, which is audio (the column's default).
+  KINDS = %w[ audio playable ].freeze
+  # A piece as Ambient Town saves one is a zip, and a zip begins with the header of its first
+  # file: these four bytes.
+  ZIP_HEAD = "PK\x03\x04".b.freeze
+
   # What one account can hold. A megabyte is 1,048,576 bytes here, as in the server's other
   # limits. Only what is published counts, and the piece that is announced takes its room
   # when it starts: an account has one unfinished publish at most, so nothing is left to
@@ -14,7 +23,8 @@ class PublishedPiece < ApplicationRecord
   PIECE_BYTE_LIMIT = 60.megabytes
   PIECE_BYTE_FLOOR = 1.kilobyte
   LIMITS = { pieces: PIECE_LIMIT, bytes: BYTE_LIMIT, piece_bytes: PIECE_BYTE_LIMIT }.freeze
-  # An MP3 at 320 kbps, which is what the page sends: how long a piece of the largest size is.
+  # An MP3 at 320 kbps, which is what the page sends: how long an audio piece of the largest
+  # size is. A playable piece's size says nothing of its length.
   BYTES_A_SECOND = 40_000
 
   # A slice is held by the proxy in front and by the web server before it is written here, so
@@ -36,8 +46,8 @@ class PublishedPiece < ApplicationRecord
   NAMELESS = "Publishing shows listeners your name, and your account has none yet. Give it one under Your name in Settings."
   NO_DISK_ROOM = "The server's disk has no room for a piece of that size. Try again later."
 
-  # Audio is a plain file beside the databases, on the one volume the server keeps. Tests
-  # keep theirs elsewhere.
+  # A piece's file is a plain file beside the databases, on the one volume the server keeps.
+  # Tests keep theirs elsewhere.
   mattr_accessor :root, default: Rails.root.join("storage/published")
   # What a new piece has to leave free on that disk. The databases are on it too, and a full
   # disk stops them.
@@ -64,12 +74,14 @@ class PublishedPiece < ApplicationRecord
   # The text is the one the Upload panel holds for both of its destinations, so it is kept to
   # the same limits here (Soundcloud).
   validates :uid, format: { with: SoundcloudUpload::UID, message: "is not a piece's id" }, uniqueness: { scope: :user_id }
+  validates :kind, inclusion: { in: KINDS, message: "is audio or playable" }
   validates :title, presence: true, length: { maximum: Soundcloud::TITLE_LIMIT },
     format: { without: User::NOT_PLAIN, message: "must be one line of plain text" }
   validates :description, length: { maximum: Soundcloud::DESCRIPTION_LIMIT }
   validates :byte_size, numericality: { only_integer: true, greater_than_or_equal_to: PIECE_BYTE_FLOOR,
     message: "must be a whole number of bytes, #{PIECE_BYTE_FLOOR / 1.kilobyte} KB or more" }
-  # The length is the page's word, and is only shown: the server has nothing to measure audio with.
+  # The length is the page's word, and is only shown: how long an audio piece plays, and how
+  # long a playable piece's loop is. The server has nothing to measure either with.
   validates :duration, numericality: { greater_than: 0, less_than: 2.hours.to_i,
     message: "must be a length in seconds, above zero and under two hours" }
   validate :tags_must_be_few_short_lines
@@ -146,6 +158,10 @@ class PublishedPiece < ApplicationRecord
     published_at.present?
   end
 
+  def playable?
+    kind == "playable"
+  end
+
   def status
     published? ? "published" : "receiving"
   end
@@ -158,34 +174,36 @@ class PublishedPiece < ApplicationRecord
 
   # What its account is shown of it. The controller adds its address.
   def summary
-    { uid: uid, status: status, title: title, duration: duration, byte_size: byte_size, bytes_received: bytes_received,
+    { uid: uid, kind: kind, status: status, title: title, duration: duration, byte_size: byte_size, bytes_received: bytes_received,
       published_at: published_at&.iso8601, published_on: published_on }
   end
 
   # What anyone is shown of it: nothing that names the row, and nothing of its account but
   # the name, as it is now. An account from before there were names may have none. The
-  # controller adds the addresses of its page, its audio and the covers it has.
+  # controller adds the addresses of its page, its file and the covers it has.
   def public_summary
-    { slug: slug, title: title, by: user.name.presence, durationSec: duration, publishedOn: published_on, wave: wave, tags: tags,
-      description: description }
+    { slug: slug, kind: kind, title: title, by: user.name.presence, durationSec: duration, publishedOn: published_on, wave: wave,
+      tags: tags, description: description }
   end
 
-  # The file is named by the server alone: by whose it is and which piece.
+  # The file is named by the server alone: by whose it is and which piece, and it ends as a
+  # file of its kind does.
   def path
-    root.join(user_id.to_s, "#{id}.mp3")
+    root.join(user_id.to_s, playable? ? "#{id}.ambient" : "#{id}.mp3")
   end
 
   # Writes a slice where it belongs and counts it. A slice is taken only where the server's
   # count stands, so two pages sending the same piece cannot interleave: the one that is out
   # of step is refused, and the controller says where to carry on from. A file that does not
-  # begin as an MP3 does is found out on its first slice, and the piece goes then, before the
-  # rest of it is sent: `destroyed?` says so. The last slice publishes the piece.
+  # begin as one of the piece's kind does is found out on its first slice, and the piece goes
+  # then, before the rest of it is sent: `destroyed?` says so. The last slice publishes the
+  # piece.
   def receive(slice, offset:, length:)
     return false unless !published? && length.between?(1, SLICE_LIMIT) && offset == bytes_received && offset + length <= byte_size
 
     stage slice, offset, length
 
-    if offset.zero? && !begins_as_an_mp3?
+    if offset.zero? && !begins_as_its_kind?
       destroy
       false
     else
@@ -211,12 +229,17 @@ class PublishedPiece < ApplicationRecord
     end
 
     # An MP3 begins with an ID3 tag, or with a frame: a byte FF, then a byte whose top three
-    # bits are set. The server has nothing to decode audio with, so this is all it asks of the
+    # bits are set. A piece as Ambient Town saves one begins as a zip does. The server has
+    # nothing to decode audio with and does not open a piece, so this is all it asks of the
     # bytes: enough to turn away a file of another kind.
-    def begins_as_an_mp3?
-      head = File.binread(path, 3).to_s
+    def begins_as_its_kind?
+      head = File.binread(path, 4).to_s
 
-      head == "ID3" || (head.getbyte(0) == 0xFF && head.getbyte(1).to_i >= 0xE0)
+      if playable?
+        head == ZIP_HEAD
+      else
+        head.start_with?("ID3") || (head.getbyte(0) == 0xFF && head.getbyte(1).to_i >= 0xE0)
+      end
     end
 
     # Counted only on top of what was held when the slice was taken: of two requests carrying
@@ -274,13 +297,23 @@ class PublishedPiece < ApplicationRecord
       left = BYTE_LIMIT - used[:bytes]
 
       if byte_size > PIECE_BYTE_LIMIT
-        "This piece is #{megabytes(byte_size)} MB, and a piece can be #{megabytes(PIECE_BYTE_LIMIT)} MB at most, " \
-          "which is about #{PIECE_BYTE_LIMIT / BYTES_A_SECOND / 60} minutes. Publish a shorter one."
+        "This piece is #{megabytes(byte_size)} MB, and a piece can be #{megabytes(PIECE_BYTE_LIMIT)} MB at most#{why_so_large}"
       elsif used[:pieces] >= PIECE_LIMIT
         "Your account has #{used[:pieces]} published pieces, and #{PIECE_LIMIT} is the most it can hold. Take one down to publish another."
       elsif byte_size > left
         "This piece is #{megabytes(byte_size)} MB, and your account has #{megabytes(left, :floor)} MB left of the " \
           "#{megabytes(BYTE_LIMIT)} MB it can hold. Take a piece down to make room for it."
+      end
+    end
+
+    # How a piece over the limit came to its size, which goes by its kind: audio is as large as
+    # it is long, so the limit is said as a length too, and a playable piece is as large as the
+    # sound it carries, however long it plays.
+    def why_so_large
+      if playable?
+        ". Its recordings and audio files are what make it that large."
+      else
+        ", which is about #{PIECE_BYTE_LIMIT / BYTES_A_SECOND / 60} minutes. Publish a shorter one."
       end
     end
 

@@ -52,4 +52,29 @@ class IsolationHeadersTest < ActionDispatch::IntegrationTest
     FileUtils.rm_rf root if root
     PublishedPiece.root = held if held
   end
+
+  # A playable piece is played by the instrument's engine, which needs the page it runs on to
+  # be isolated as the instrument's own page is, and reads the piece's file from there.
+  test "a playable piece's page and its file carry them too, whichever way the file is sent" do
+    held = PublishedPiece.root
+    PublishedPiece.root = root = Pathname(Dir.mktmpdir("published", Rails.root.join("tmp")))
+    file = "PK\x03\x04".b + Random.new(52).bytes(1_996)
+    piece = PublishedPiece.announce(users(:owner), uid: "a-piece-to-play", kind: "playable", title: "Low tide", byte_size: file.bytesize, duration: 12)
+    piece.receive(StringIO.new(file), offset: 0, length: file.bytesize)
+
+    asked = [ [ public_piece_path(piece.slug), {} ], [ public_piece_file_path(piece.slug), {} ],
+              [ public_piece_file_path(piece.slug), { "Range" => "bytes=0-99" } ],
+              [ public_piece_file_path(piece.slug), { "X-Sendfile-Type" => "X-Sendfile" } ] ]
+
+    asked.each do |path, headers|
+      get path, headers: headers
+
+      assert_includes [ 200, 206 ], response.status, "#{path} #{headers}"
+      assert_equal "same-origin", response.headers["Cross-Origin-Opener-Policy"], "#{path} #{headers}"
+      assert_equal "credentialless", response.headers["Cross-Origin-Embedder-Policy"], "#{path} #{headers}"
+    end
+  ensure
+    FileUtils.rm_rf root if root
+    PublishedPiece.root = held if held
+  end
 end

@@ -1,7 +1,9 @@
 # What an account has published to the public place, as its Upload panel asks with `fetch`:
-# the list with the limits, a piece announced with a small form, its audio put after it in
-# slices, each at its byte offset, and a piece taken down. What anyone sees of a published
-# piece is PublicPiecesController's.
+# the list with the limits, a piece announced with a small form, its file put after it in
+# slices, each at its byte offset, and a piece taken down. The file is the piece's audio or,
+# for a playable piece, the piece itself, and both are put at the one address, which was
+# named when audio was all there was. What anyone sees of a published piece is
+# PublicPiecesController's.
 class PublishedPiecesController < ApplicationController
   include AccountEndpoint
 
@@ -11,6 +13,7 @@ class PublishedPiecesController < ApplicationController
   NO_LENGTH = "A slice of audio is sent with its length, and is #{PublishedPiece::SLICE_LIMIT / 1.megabyte} MB at most."
   TOO_MUCH = "That is more audio than this piece was announced with. Publish it again."
   NOT_AN_MP3 = "The audio that arrived is not an MP3, so the server did not keep it. Publish the piece again."
+  NOT_A_PIECE = "What arrived is not a piece as Ambient Town saves one, so the server did not keep it. Publish the piece again."
   GAVE_WAY = "This publish is no longer on the server: another one took its place, or it went too long without audio. " \
     "Press Publish to send the piece again."
   NOT_THERE = "That piece is not among your published pieces. It may have been taken down already."
@@ -27,8 +30,10 @@ class PublishedPiecesController < ApplicationController
   end
 
   # Announcing the same uid twice makes one piece: the answer says how much of it the server
-  # holds. A refusal for want of room has the numbers beside its sentence, since the panel
-  # shows them and they are what the sentence turns on.
+  # holds. An announcement that names no kind is an audio piece's, as a page from before
+  # there were two sends it, and one that names a kind the server does not know is refused
+  # with the rest of what can be wrong in it. A refusal for want of room has the numbers
+  # beside its sentence, since the panel shows them and they are what the sentence turns on.
   def create
     piece = PublishedPiece.announce(Current.user, announcement)
 
@@ -45,10 +50,12 @@ class PublishedPiecesController < ApplicationController
     cover_not_stored
   end
 
-  # A slice of the audio, as raw bytes. One the server already holds is answered as if it had
-  # just been written, since the page sends a slice again when it did not hear the answer. A
-  # slice of no bytes would read as one that is held, so its length is asked for first. The
-  # last slice publishes the piece, and its answer says so.
+  # A slice of the piece's file, as raw bytes. One the server already holds is answered as if
+  # it had just been written, since the page sends a slice again when it did not hear the
+  # answer. A slice of no bytes would read as one that is held, so its length is asked for
+  # first. A first slice that does not begin as a file of the piece's kind does takes the
+  # piece away, and is told which kind it was not. The last slice publishes the piece, and
+  # its answer says so.
   def audio
     offset, length = params[:offset].to_i, request.content_length.to_i
     return render_error NO_LENGTH, :unprocessable_entity unless length.between?(1, PublishedPiece::SLICE_LIMIT)
@@ -56,7 +63,7 @@ class PublishedPiecesController < ApplicationController
     taken = @piece.receive(request.body, offset: offset, length: length)
 
     if @piece.destroyed?
-      render_error NOT_AN_MP3, :unprocessable_entity
+      render_error @piece.playable? ? NOT_A_PIECE : NOT_AN_MP3, :unprocessable_entity
     elsif taken || @piece.holds?(offset + length)
       render json: summary(@piece)
     elsif offset + length > @piece.byte_size
@@ -69,7 +76,7 @@ class PublishedPiecesController < ApplicationController
     not_stored @piece
   end
 
-  # Takes a piece down: its row, its audio and its covers go, and its address answers 404
+  # Takes a piece down: its row, its file and its covers go, and its address answers 404
   # from then on. The answer is the list as it now stands.
   def destroy
     @piece.destroy
@@ -112,7 +119,7 @@ class PublishedPiecesController < ApplicationController
     end
 
     def announcement
-      params.permit(:uid, :title, :description, :byte_size, :duration, tags: [], wave: []).merge(covers)
+      params.permit(:uid, :kind, :title, :description, :byte_size, :duration, tags: [], wave: []).merge(covers)
     end
 
     # A cover is a file the form carries. Anything else under its name is no cover.

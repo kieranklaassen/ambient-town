@@ -3,7 +3,7 @@ require "test_helper"
 class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
   include ActiveJob::TestHelper
 
-  # A slice of audio goes as raw bytes.
+  # A slice of a piece's file goes as raw bytes.
   OCTETS = { "CONTENT_TYPE" => "application/octet-stream" }.freeze
   # The page asks with `fetch` and says what it reads.
   FETCHED = { "Accept" => "application/json" }.freeze
@@ -13,6 +13,8 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
   MP3 = ("\xFF\xFB\xE0\x64".b + Random.new(41).bytes(49_996)).freeze
   OTHER_MP3 = ("\xFF\xFB\xE4\x64".b + Random.new(42).bytes(29_996)).freeze
   WAV = ("RIFF".b + Random.new(43).bytes(49_996)).freeze
+  # A piece as Ambient Town saves one is a zip, and begins as a zip does (app/frontend/pages/live/zip.ts).
+  AMBIENT = ("PK\x03\x04".b + Random.new(46).bytes(39_996)).freeze
   # A picture by its first bytes, as Active Storage reads them.
   JPEG = ("\xFF\xD8\xFF\xE0".b + Random.new(44).bytes(3_000)).freeze
   SMALL_JPEG = ("\xFF\xD8\xFF\xE0".b + Random.new(45).bytes(1_000)).freeze
@@ -28,12 +30,13 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
   NO_LENGTH = "A slice of audio is sent with its length, and is 8 MB at most."
   TOO_MUCH = "That is more audio than this piece was announced with. Publish it again."
   NOT_AN_MP3 = "The audio that arrived is not an MP3, so the server did not keep it. Publish the piece again."
+  NOT_A_PIECE = "What arrived is not a piece as Ambient Town saves one, so the server did not keep it. Publish the piece again."
   GAVE_WAY = "This publish is no longer on the server: another one took its place, or it went too long without audio. " \
     "Press Publish to send the piece again."
   NOT_THERE = "That piece is not among your published pieces. It may have been taken down already."
   COVER_NOT_STORED = "The server could not store the piece's cover, so the piece is not in your account. Try again."
 
-  # Each test keeps its audio in a directory of its own: the workers run side by side.
+  # Each test keeps its files in a directory of its own: the workers run side by side.
   setup do
     @user = users(:owner)
     @held_root, @held_headroom = PublishedPiece.root, PublishedPiece.headroom
@@ -90,8 +93,8 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     post published_pieces_path, params: form(cover: jpeg, cover_small: jpeg(SMALL_JPEG))
     assert_response :created
     piece = PublishedPiece.sole
-    announced = { "uid" => UID, "status" => "receiving", "title" => "Low tide", "duration" => 361.2, "byte_size" => 50_000,
-                  "bytes_received" => 0, "published_at" => nil, "published_on" => nil,
+    announced = { "uid" => UID, "kind" => "audio", "status" => "receiving", "title" => "Low tide", "duration" => 361.2,
+                  "byte_size" => 50_000, "bytes_received" => 0, "published_at" => nil, "published_on" => nil,
                   "address" => "http://www.example.com#{public_piece_path(piece.slug)}" }
     assert_equal announced, response.parsed_body
     assert_equal [ @user, "Two sounds.\nRecorded at dusk.", [ "ambient", "tape loop" ], [ 0, 40, 100, 12 ] ],
@@ -118,6 +121,54 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
                    "place" => "http://www.example.com#{public_pieces_path}", "name" => "Sam" }, response.parsed_body)
   end
 
+  test "a playable piece is announced with its kind and sent as audio is, and the list says which kind each piece is" do
+    travel_to Time.utc(2026, 10, 8, 17, 0, 0)
+    publish
+    travel 1.minute
+
+    # The page sends the length of the piece's loop, and no wave at all.
+    post published_pieces_path, params: form(AMBIENT, uid: OTHER_UID, kind: "playable", duration: 32).except(:wave)
+    assert_response :created
+    piece = PublishedPiece.find_by!(uid: OTHER_UID)
+    announced = { "uid" => OTHER_UID, "kind" => "playable", "status" => "receiving", "title" => "Low tide", "duration" => 32.0,
+                  "byte_size" => 40_000, "bytes_received" => 0, "published_at" => nil, "published_on" => nil,
+                  "address" => "http://www.example.com#{public_piece_path(piece.slug)}" }
+    assert_equal announced, response.parsed_body
+    assert_equal [ "playable", [] ], [ piece.kind, piece.wave ]
+
+    put_slice OTHER_UID, 0, AMBIENT[0, 15_000]
+    assert_response :ok
+    assert_equal announced.merge("bytes_received" => 15_000), response.parsed_body
+
+    put_slice OTHER_UID, 30_000, AMBIENT[30_000..]
+    assert_response :conflict
+    assert_equal 15_000, response.parsed_body["bytes_received"]
+
+    put_slice OTHER_UID, 15_000, AMBIENT[15_000..]
+    assert_response :ok
+    assert_equal announced.merge("status" => "published", "bytes_received" => 40_000, "published_at" => "2026-10-08T17:01:00Z",
+      "published_on" => "8 October 2026"), response.parsed_body
+    assert_equal AMBIENT, File.binread(piece.path)
+    assert_equal ".ambient", piece.path.extname
+
+    get published_pieces_path
+    assert_response :success
+    assert_equal [ [ OTHER_UID, "playable" ], [ UID, "audio" ] ], response.parsed_body["pieces"].map { |listed| listed.values_at("uid", "kind") }
+    assert_equal({ "pieces" => 2, "bytes" => 90_000 }, response.parsed_body["used"])
+  end
+
+  test "an announcement that names a kind the server does not know is refused in words, and nothing is kept" do
+    [ "video", "Playable", "" ].each do |kind|
+      post published_pieces_path, params: form(kind: kind)
+
+      assert_response :unprocessable_entity, kind
+      assert_equal({ "error" => "Kind is audio or playable" }, response.parsed_body, kind)
+    end
+
+    assert_equal 0, PublishedPiece.count
+    assert_empty @root.children
+  end
+
   test "announcing twice with one uid makes one piece, and the answer says how much of it the server holds" do
     post published_pieces_path, params: form
     put_slice UID, 0, MP3[0, 20_000]
@@ -141,7 +192,13 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
 
     post published_pieces_path, params: form(byte_size: 62_914_561)
     assert_response :unprocessable_entity
-    assert_match(/60 MB at most/, response.parsed_body["error"])
+    assert_match(/60 MB at most, which is about 26 minutes/, response.parsed_body["error"])
+    assert_equal [ LIMITS, { "pieces" => 20, "bytes" => 40_000 } ], response.parsed_body.values_at("limits", "used")
+
+    post published_pieces_path, params: form(byte_size: 62_914_561, kind: "playable")
+    assert_response :unprocessable_entity
+    assert_equal "This piece is 60.1 MB, and a piece can be 60 MB at most. Its recordings and audio files are what make it that large.",
+      response.parsed_body["error"]
     assert_equal [ LIMITS, { "pieces" => 20, "bytes" => 40_000 } ], response.parsed_body.values_at("limits", "used")
 
     assert_equal 20, PublishedPiece.count
@@ -279,6 +336,34 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_not File.exist?(path)
   end
 
+  test "a playable piece's first slice that is an MP3's is refused in a sentence of its own, and the piece and its file are gone" do
+    post published_pieces_path, params: form(kind: "playable")
+    path = PublishedPiece.sole.path
+
+    put_slice UID, 0, MP3[0, 20_000]
+
+    assert_response :unprocessable_entity
+    assert_equal({ "error" => NOT_A_PIECE }, response.parsed_body)
+    assert_equal 0, PublishedPiece.count
+    assert_not File.exist?(path)
+
+    put_slice UID, 20_000, MP3[20_000..]
+    assert_response :not_found
+    assert_equal({ "error" => GAVE_WAY }, response.parsed_body)
+  end
+
+  test "an audio piece's first slice that is a piece's own file is refused as no MP3, and the piece and its file are gone" do
+    post published_pieces_path, params: form(AMBIENT)
+    path = PublishedPiece.sole.path
+
+    put_slice UID, 0, AMBIENT[0, 15_000]
+
+    assert_response :unprocessable_entity
+    assert_equal({ "error" => NOT_AN_MP3 }, response.parsed_body)
+    assert_equal 0, PublishedPiece.count
+    assert_not File.exist?(path)
+  end
+
   test "a slice the disk would not take is answered as audio that was not stored, and the piece is gone" do
     post published_pieces_path, params: form
     # As with a disk that takes nothing more: the folder the file goes in cannot be made.
@@ -325,9 +410,9 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     perform_enqueued_jobs { delete published_piece_path(UID) }
 
     assert_response :ok
-    listed = { "uid" => OTHER_UID, "status" => "published", "title" => "Low tide", "duration" => 361.2, "byte_size" => 30_000,
-               "bytes_received" => 30_000, "published_at" => "2026-10-07T01:03:03Z", "published_on" => "7 October 2026",
-               "address" => "http://www.example.com#{public_piece_path(kept.slug)}" }
+    listed = { "uid" => OTHER_UID, "kind" => "audio", "status" => "published", "title" => "Low tide", "duration" => 361.2,
+               "byte_size" => 30_000, "bytes_received" => 30_000, "published_at" => "2026-10-07T01:03:03Z",
+               "published_on" => "7 October 2026", "address" => "http://www.example.com#{public_piece_path(kept.slug)}" }
     assert_equal({ "pieces" => [ listed ], "limits" => LIMITS, "used" => { "pieces" => 1, "bytes" => 30_000 },
                    "place" => "http://www.example.com#{public_pieces_path}", "name" => "Sam" }, response.parsed_body)
     assert_equal [ kept ], PublishedPiece.all.to_a
@@ -339,6 +424,22 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     delete published_piece_path(UID)
     assert_response :not_found
     assert_equal({ "error" => NOT_THERE }, response.parsed_body)
+  end
+
+  test "taking a playable piece down removes it and its file, and the audio piece beside it stays" do
+    kept = publish
+    gone = publish(OTHER_UID, AMBIENT, kind: "playable")
+    assert_equal AMBIENT, File.binread(gone.path)
+
+    delete published_piece_path(OTHER_UID)
+
+    assert_response :ok
+    assert_equal [ [ UID, "audio" ] ], response.parsed_body["pieces"].map { |listed| listed.values_at("uid", "kind") }
+    assert_equal({ "pieces" => 1, "bytes" => 50_000 }, response.parsed_body["used"])
+    assert_equal [ kept ], PublishedPiece.all.to_a
+    assert_not File.exist?(gone.path)
+    assert_equal [ "#{kept.id}.mp3" ], kept.path.dirname.children.map { |file| file.basename.to_s }
+    assert_equal MP3, File.binread(kept.path)
   end
 
   test "a thirty-first announcement within a minute is turned away in a sentence" do
@@ -355,7 +456,8 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
   end
 
   private
-    # What the page sends to announce a piece.
+    # What the page sends to announce a piece. A page from before there were two kinds names
+    # none, and neither does this unless a test gives one.
     def form(bytes = MP3, **values)
       { uid: UID, title: "Low tide", description: "Two sounds.\nRecorded at dusk.", tags: [ "ambient", "tape loop" ],
         byte_size: bytes.bytesize, duration: 361.2, wave: [ 0, 40, 100, 12 ], **values }
@@ -365,7 +467,8 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
       put audio_published_piece_path(uid, offset: offset), params: bytes, headers: OCTETS
     end
 
-    # A piece anyone can hear, announced and sent whole as the page does it.
+    # A piece anyone can hear, or with `kind: "playable"` and a piece's bytes play, announced
+    # and sent whole as the page does it.
     def publish(uid = UID, bytes = MP3, **values)
       post published_pieces_path, params: form(bytes, uid: uid, **values)
       put_slice uid, 0, bytes
