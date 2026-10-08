@@ -1,6 +1,7 @@
 # What the layouts of the pages in front of early access need of the build: a stylesheet as
 # text, and the typeface. The landing page's layout asks for its own, and the public place's
-# (layouts/public_pieces) for the landing page's and then its own.
+# (layouts/public_pieces) and the radio's (layouts/radio) for the landing page's and then
+# their own.
 module WelcomeHelper
   STYLESHEET = "welcome.css"
   TYPEFACE = /url\(([^)]*jost-latin-wght-normal[^)]*\.woff2)\)/

@@ -1,0 +1,89 @@
+# The radio: a page that plays every audio piece published on the public place, one into the
+# next, without end, and the list of those pieces. The page draws the order and fades one piece
+# into the next. The server hands over the page and the list and nothing else: the audio and
+# the covers are fetched where the public place keeps them (PublicPiecesController). All of
+# it stands in front of early access and asks for nothing, as that place does. Unlike it,
+# the page is not rendered on the server: it is a canvas and a sound, and there is nothing
+# to read before its script arrives.
+class RadiosController < InertiaController
+  TITLE = "Ambient Town Radio"
+  # The sentence begins with the public place's name, which is written there as a title is.
+  DESCRIPTION = "#{PublicPiecesController::TITLE} as a radio: every audio piece published there, played one into the next, without end."
+  # The most pieces the radio is handed, newest first. The list goes out whole with the
+  # page, and again each time the page asks for it, so it has an end: past this many, the
+  # oldest are not played.
+  PIECE_LIMIT = 500
+
+  # On a site that is the owner's alone the code and the sign-in stand in front of the page
+  # and its list as they do in front of everything else.
+  allow_without_early_access unless: :owner_only?
+  allow_unauthenticated_access unless: :owner_only?
+  layout "radio"
+  before_action :keep_to_one_address
+
+  # The page, with the list it starts from and where the rest is: the list to ask for again,
+  # the public place and the front door.
+  def show
+    @title = TITLE
+    @description = DESCRIPTION
+    @address = RadioAddress.matches?(request) ? root_url : radio_url
+
+    render inertia: "radio/show", props: {
+      title: @title, pieces: on_air, list: radio_pieces_path, square: site + public_pieces_path, home: site + root_path
+    }
+  end
+
+  # The same list again, which the page asks for now and then while it plays: a piece
+  # published since joins, and one taken down leaves. It is plain JSON, and not the page's
+  # own props asked for again through Inertia: a request made across a deploy is answered by
+  # Inertia with a full page load, and that would stop the music.
+  def pieces
+    render json: { pieces: on_air }
+  end
+
+  private
+    # The head says what the radio is, and it is read by more than browsers: what makes the
+    # preview of a link calls itself whatever it likes. An old browser is given the page too,
+    # and plays what it can.
+    def for_any_browser?
+      true
+    end
+
+    # Nothing here is sent with a token, so none is made: making one starts a session, and a
+    # listener that keeps no cookies would be sent that and the token with the page, and
+    # again with every list.
+    def protect_against_forgery?
+      false
+    end
+
+    # Each address is written one way, as the public place's are (PublicPiecesController): with
+    # a query, a slash at its end or two where one goes, it is sent to the address the router
+    # read it as. No rendering is kept here to be found by its address, but the head names one
+    # address for the page, and that is then the only one it answers at.
+    def keep_to_one_address
+      redirect_to request.path unless request.original_fullpath == request.path
+    end
+
+    # Where the rest of the site is, before a path: nothing at the site's own host, and that
+    # host at the radio's own address (RadioAddress), where only the radio answers. The list,
+    # the audio and the covers are asked for where the page stands, and are left as paths.
+    def site
+      RadioAddress.matches?(request) ? RadioAddress.site(request) : ""
+    end
+
+    # What the radio plays: the published audio pieces, newest first, and of each only what
+    # the page says while it plays, with where its page, its audio and its covers are. A
+    # playable piece has no audio to fetch, and is left off: it is played by its own page. Of
+    # a cover the list says only whether there is one, so its attachment is read and its
+    # file's record is not.
+    def on_air
+      audio = PublishedPiece.published.where(kind: "audio").newest_first
+      audio.includes(:user, :cover_attachment, :cover_small_attachment).limit(PIECE_LIMIT).map do |piece|
+        piece.public_summary.slice(:slug, :title, :by, :durationSec).merge(
+          path: site + public_piece_path(piece.slug), audio: public_piece_audio_path(piece.slug),
+          cover: (public_piece_cover_path(piece.slug) if piece.cover.attached?),
+          coverSmall: (public_piece_small_cover_path(piece.slug) if piece.cover_small.attached?)
+        )
+      end
+    end
+end

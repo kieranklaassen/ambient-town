@@ -1,4 +1,17 @@
 Rails.application.routes.draw do
+  # The radio's own address (RadioAddress): the site's host name with "radio." before it.
+  # There the radio is the front page. What its page asks for where it stands (its list, the
+  # audio and the covers of the pieces) goes on to the routes below, and every other address
+  # is sent to the same one at the site's own host. These come first, so nothing below
+  # answers at the radio's address but what is let through here. The last of them asks
+  # RadioAddress for itself: a route's own constraint takes the place of the block's.
+  constraints RadioAddress do
+    get "/", to: "radios#show", as: nil, format: false
+    get "radio", to: redirect("/", status: 302), as: nil, format: false
+  end
+  match "*anything", via: :all, as: nil, format: false, constraints: ->(request) { RadioAddress.elsewhere?(request) },
+    to: redirect(status: 302) { |_params, request| "#{RadioAddress.site(request)}#{request.fullpath}" }
+
   resource :early_access, only: %i[ new create ], path: "early-access"
   # The landing page, and the list of those who asked on it to be let in.
   resource :welcome, only: :show, format: false
@@ -80,6 +93,13 @@ Rails.application.routes.draw do
       get ":slug/cover", action: :cover, as: :public_piece_cover
       get ":slug/cover-small", action: :small_cover, as: :public_piece_small_cover
     end
+  end
+
+  # The radio (RadiosController): a page that plays every piece on the public place, one into
+  # the next, and the list of them, which the page asks for again while it plays.
+  scope path: "radio", controller: :radios, format: false do
+    get "/", action: :show, as: :radio
+    get "pieces", action: :pieces, as: :radio_pieces
   end
 
   # Redirect to localhost from 127.0.0.1 to use same IP address with Vite server

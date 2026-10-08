@@ -1,0 +1,851 @@
+// The radio, against stand-ins for its two audio elements and for the mix: a deck keeps its
+// source, its time and whether it is paused, and says what an element says only when a test
+// tells it to. The mix writes down the fades it is asked for.
+
+import { describe, expect, it } from 'vitest'
+
+import type { RadioPiece } from './piece'
+import { createRadio, CROSSFADE_SECONDS, CUE_SECONDS, SKIP_SECONDS, SPARE_SECONDS, TURN_SECONDS } from './radio'
+
+class Deck extends EventTarget {
+  currentTime = 0
+  duration = NaN
+  paused = true
+  ended = false
+  preload = 'none'
+  /** How many times it was told to play. */
+  plays = 0
+  /** What the browser would refuse a play with. */
+  refusal: Error | null = null
+  #src = ''
+
+  get src() {
+    return this.#src
+  }
+
+  /** A new source starts paused at its beginning, as an element's does. */
+  set src(source: string) {
+    this.#src = source
+    this.paused = true
+    this.ended = false
+    this.currentTime = 0
+    this.duration = NaN
+  }
+
+  play(): Promise<void> {
+    this.plays += 1
+    if (this.refusal) return Promise.reject(this.refusal)
+    this.paused = false
+    return Promise.resolve()
+  }
+
+  pause() {
+    this.paused = true
+  }
+
+  says(event: string) {
+    this.dispatchEvent(new Event(event))
+  }
+
+  /** The element has read its file, which is so long, and stands here in it. */
+  stands(at: number, of: number) {
+    this.duration = of
+    this.currentTime = at
+    this.says('timeupdate')
+  }
+
+  /** It has played to its end. */
+  ends() {
+    this.currentTime = this.duration
+    this.ended = true
+    this.says('ended')
+  }
+}
+
+function piece(slug: string, durationSec = 200): RadioPiece {
+  return { slug, title: slug, by: 'Ada', durationSec, path: `/square/${slug}`, audio: `/square/${slug}/audio`, cover: null, coverSmall: null }
+}
+
+const [first, second, third] = [piece('first'), piece('second'), piece('third')]
+const list = [first, second, third]
+
+/** A lot that leaves every round in the order of the list. */
+const inOrder = () => 0.9999
+
+/**
+ * A radio with stand-ins for its decks and its mix. With no turn named, a piece plays once,
+ * whole, which is what everything but the turn's own tests is about.
+ */
+function rig(pieces: RadioPiece[] = list, { exact = true, turn = null as number | null } = {}) {
+  const decks = [new Deck(), new Deck()]
+  const fades: [deck: number, to: number, seconds: number][] = []
+  const mix = {
+    woken: 0,
+    wake() {
+      this.woken += 1
+      return exact
+    },
+    fade: (deck: number, to: number, seconds: number) => void fades.push([deck, to, seconds]),
+  }
+  /** What was asked to be called back, and has not been taken back. */
+  const due = new Set<{ then: () => void; seconds: number }>()
+  const later = (then: () => void, seconds: number) => {
+    const call = { then, seconds }
+    due.add(call)
+    return () => void due.delete(call)
+  }
+  const radio = createRadio(pieces, { random: inOrder, later, turn: () => turn })
+  radio.attach(decks, mix)
+  /** Where each deck's level was last sent. */
+  const levels = () => [0, 1].map((deck) => fades.findLast((fade) => fade[0] === deck)?.[1])
+  const passes = () => {
+    for (const call of [...due]) {
+      due.delete(call)
+      call.then()
+    }
+  }
+  return { radio, decks, mix, fades, due, levels, passes }
+}
+
+/** Lets the answers to `play()` be heard. */
+const settle = () => new Promise<void>((done) => setTimeout(done))
+
+/** Tuned in, with the first piece sounding on the first deck. */
+function tuned(pieces?: RadioPiece[], options?: { exact?: boolean; turn?: number | null }) {
+  const made = rig(pieces, options)
+  made.radio.play()
+  made.decks[0].says('playing')
+  return made
+}
+
+describe('tuning in', () => {
+  it('asks nothing of the server until the press', () => {
+    const { radio, decks, mix } = rig()
+
+    expect(decks.map((deck) => deck.src)).toEqual(['', ''])
+    expect(mix.woken).toBe(0)
+    expect(radio.onAir()).toEqual({ now: null, next: first, status: 'off', failed: false, count: 3 })
+  })
+
+  it('plays the first piece at full level, and is loading until the element says it plays', () => {
+    const { radio, decks, mix, levels } = rig()
+
+    radio.play()
+    expect(mix.woken).toBe(1)
+    expect(decks[0].src).toBe(first.audio)
+    expect(decks[0].paused).toBe(false)
+    expect(levels()).toEqual([1, 0])
+    expect(radio.onAir()).toEqual({ now: first, next: second, status: 'loading', failed: false, count: 3 })
+
+    decks[0].says('playing')
+    expect(radio.onAir().status).toBe('playing')
+  })
+
+  it('hands the other deck the next piece in the same press, plays it silent and stops it, so it may play later without one', async () => {
+    const { radio, decks } = rig()
+
+    radio.play()
+    expect(decks[1].src).toBe(second.audio)
+    expect(decks[1].preload).toBe('auto')
+    expect(decks[1].plays).toBe(1)
+
+    await settle()
+    expect(decks[1].paused).toBe(true)
+    expect(radio.onAir().now).toBe(first)
+  })
+
+  it('does nothing where nothing is published', () => {
+    const { radio, decks } = rig([])
+
+    radio.play()
+    expect(decks[0].src).toBe('')
+    expect(radio.onAir()).toEqual({ now: null, next: null, status: 'off', failed: false, count: 0 })
+  })
+
+  it('tells whoever listens of a change, and of nothing that changes nothing', () => {
+    const { radio, decks } = rig()
+    let told = 0
+    const stop = radio.subscribe(() => (told += 1))
+
+    radio.play()
+    decks[0].says('playing')
+    decks[0].says('playing')
+    expect(told).toBe(2)
+
+    stop()
+    radio.pause()
+    expect(told).toBe(2)
+  })
+})
+
+describe('one piece into the next', () => {
+  it('starts the next piece under the playing one as it nears its end, and crosses them over what is left', async () => {
+    const { radio, decks, fades, levels } = tuned()
+    await settle()
+    fades.length = 0
+
+    decks[0].stands(150, 200)
+    expect(radio.onAir().now).toBe(first)
+
+    decks[0].stands(200 - CROSSFADE_SECONDS + 0.5, 200)
+    expect(decks[1].src).toBe(second.audio)
+    expect(decks[1].paused).toBe(false)
+    expect(decks[0].paused).toBe(false)
+    expect(fades).toEqual([
+      [1, 0, 0],
+      [1, 1, CROSSFADE_SECONDS - 0.5],
+      [0, 0, CROSSFADE_SECONDS - 0.5],
+    ])
+    expect(levels()).toEqual([0, 1])
+    expect(radio.onAir()).toEqual({ now: second, next: third, status: 'playing', failed: false, count: 3 })
+  })
+
+  it('goes on from deck to deck, round after round', async () => {
+    const { radio, decks } = tuned()
+    await settle()
+
+    const heard = [radio.onAir().now?.slug]
+    for (let turn = 0; turn < 5; turn += 1) {
+      const live = decks[turn % 2]
+      live.stands(190, 200)
+      decks[(turn + 1) % 2].says('playing')
+      live.ends()
+      heard.push(radio.onAir().now?.slug)
+    }
+
+    expect(heard).toEqual(['first', 'second', 'third', 'first', 'second', 'third'])
+    expect(radio.onAir().status).toBe('playing')
+  })
+
+  it('stops the piece that went down when it ends, and leaves the one that came up alone', async () => {
+    const { radio, decks, levels, passes } = tuned()
+    await settle()
+    decks[0].stands(190, 200)
+
+    decks[0].ends()
+    passes()
+    expect(decks[0].paused).toBe(true)
+    expect(decks[1].paused).toBe(false)
+    expect(levels()).toEqual([0, 1])
+    expect(radio.onAir().now).toBe(second)
+  })
+
+  it('hands the idle deck the piece after that only as the playing one nears its own crossfade', async () => {
+    const { decks } = tuned()
+    await settle()
+    decks[0].stands(190, 200)
+    decks[1].says('playing')
+    decks[0].ends()
+
+    decks[1].stands(200 - CROSSFADE_SECONDS - CUE_SECONDS - 5, 200)
+    expect(decks[0].src).toBe(first.audio)
+
+    decks[1].stands(200 - CROSSFADE_SECONDS - CUE_SECONDS + 1, 200)
+    expect(decks[0].src).toBe(third.audio)
+    expect(decks[0].paused).toBe(true)
+  })
+
+  it('takes a quarter of a short piece for its crossfade, and goes by the length the element reads over the server\'s', async () => {
+    const { radio, decks } = tuned([piece('short', 500), second])
+    await settle()
+
+    decks[0].stands(14, 20)
+    expect(radio.onAir().now?.slug).toBe('short')
+
+    decks[0].stands(15.2, 20)
+    expect(radio.onAir().now).toBe(second)
+  })
+
+  it('plays the next piece at once and at full level when a piece ends that was never told of its end coming', async () => {
+    const { radio, decks, levels } = tuned()
+    await settle()
+
+    decks[0].duration = 200
+    decks[0].ends()
+    expect(decks[1].src).toBe(second.audio)
+    expect(decks[1].paused).toBe(false)
+    expect(decks[0].paused).toBe(true)
+    expect(levels()).toEqual([0, 1])
+    expect(radio.onAir()).toMatchObject({ now: second, status: 'loading' })
+  })
+
+  it('crosses a single piece into itself', async () => {
+    const { radio, decks } = tuned([first])
+    await settle()
+
+    decks[0].stands(190, 200)
+    expect(decks[1].src).toBe(first.audio)
+    expect(decks[1].paused).toBe(false)
+    expect(radio.onAir()).toMatchObject({ now: first, next: first })
+  })
+
+  it('says how long until the next piece begins to come up', async () => {
+    const { radio, decks } = tuned()
+    expect(radio.untilNext()).toBe(200 - CROSSFADE_SECONDS)
+
+    await settle()
+    decks[0].stands(100, 240)
+    expect(radio.untilNext()).toBe(240 - CROSSFADE_SECONDS - 100)
+    expect(radio.seconds()).toBe(100)
+    expect(radio.length()).toBe(240)
+  })
+})
+
+describe('a turn on the air', () => {
+  const long = piece('long', 600)
+  const short = piece('short', 60)
+
+  it('is drawn for each piece between three minutes and six', () => {
+    expect(TURN_SECONDS).toEqual({ shortest: 180, longest: 360 })
+
+    for (const [lot, turn] of [
+      [0, 180],
+      [0.5, 270],
+      [0.25, 225],
+    ]) {
+      const decks = [new Deck(), new Deck()]
+      const radio = createRadio([long], { random: () => lot })
+      radio.attach(decks, { wake: () => true, fade: () => {} })
+      radio.play()
+
+      // A piece of ten minutes is on the air for its turn.
+      expect(radio.length()).toBe(turn)
+    }
+  })
+
+  it('is drawn anew for the piece that follows, by itself or at a Skip', async () => {
+    const turns = [200, 300, 250]
+    const decks = [new Deck(), new Deck()]
+    const radio = createRadio([long, piece('other', 900), piece('third', 900)], { random: inOrder, turn: () => turns.shift()! })
+    radio.attach(decks, { wake: () => true, fade: () => {} })
+    radio.play()
+    decks[0].says('playing')
+    await settle()
+    expect(radio.length()).toBe(200)
+
+    decks[0].stands(190, 600)
+    expect(radio.onAir().now?.slug).toBe('other')
+    decks[1].stands(5, 900)
+    expect(radio.length()).toBe(300)
+
+    radio.skip()
+    expect(radio.onAir().now?.slug).toBe('third')
+    decks[0].stands(1, 900)
+    expect(radio.length()).toBe(250)
+    expect(radio.seconds()).toBe(1)
+  })
+
+  it('ends a piece that is longer than its turn there: the next comes up under it as the turn runs out', async () => {
+    const { radio, decks, fades, levels, passes } = tuned([long, second], { turn: 200 })
+    await settle()
+    fades.length = 0
+
+    decks[0].stands(200 - CROSSFADE_SECONDS - CUE_SECONDS - 5, 600)
+    expect(decks[1].src).toBe(second.audio)
+    expect(decks[1].paused).toBe(true)
+
+    decks[0].stands(200 - CROSSFADE_SECONDS - 1, 600)
+    expect(radio.onAir().now).toBe(long)
+    expect(fades).toEqual([])
+
+    decks[0].stands(200 - CROSSFADE_SECONDS + 0.5, 600)
+    expect(radio.onAir().now).toBe(second)
+    expect(decks[1].paused).toBe(false)
+    expect(fades).toEqual([
+      [1, 0, 0],
+      [1, 1, CROSSFADE_SECONDS - 0.5],
+      [0, 0, CROSSFADE_SECONDS - 0.5],
+    ])
+
+    // It does not come to its own end: it is stopped when it has gone down.
+    passes()
+    expect(decks[0].paused).toBe(true)
+    expect(levels()).toEqual([0, 1])
+  })
+
+  it('begins a piece that is shorter than its turn again, crossed into itself, until the turn is out', async () => {
+    const { radio, decks, fades, levels } = tuned([short, second], { turn: 160 })
+    const told: unknown[] = []
+    radio.subscribe(() => told.push(radio.onAir()))
+    await settle()
+
+    // In the press the other deck was handed the piece itself, which is what sounds on it first.
+    expect(decks[1].src).toBe(short.audio)
+    // Three passes, each begun a crossfade before the last one's end: 45 seconds apart, and the third runs out.
+    expect(radio.length()).toBe(150)
+    expect(radio.untilNext()).toBe(150 - 15)
+
+    fades.length = 0
+    decks[0].stands(45, 60)
+    expect(decks[1].src).toBe(short.audio)
+    expect(decks[1].paused).toBe(false)
+    expect(fades).toEqual([
+      [1, 0, 0],
+      [1, 1, 15],
+      [0, 0, 15],
+    ])
+    // Nothing a listener is told of has changed: the same piece plays, and the same one is next.
+    expect(told).toEqual([])
+    expect(radio.onAir()).toMatchObject({ now: short, next: second, status: 'playing' })
+    // The turn goes on from where the first pass stood.
+    expect(radio.seconds()).toBe(45)
+
+    decks[1].says('playing')
+    decks[0].ends()
+    expect(decks[0].paused).toBe(true)
+    expect(levels()).toEqual([0, 1])
+
+    decks[1].stands(30, 60)
+    expect(radio.seconds()).toBe(75)
+    expect(radio.untilNext()).toBe(135 - 75)
+
+    decks[1].stands(45, 60)
+    expect(decks[0].src).toBe(short.audio)
+    expect(decks[0].paused).toBe(false)
+    expect(radio.onAir().now).toBe(short)
+    expect(radio.seconds()).toBe(90)
+    decks[0].says('playing')
+    decks[1].ends()
+
+    // The third pass ends ten seconds short of the turn, too little to begin again for: the next piece is handed over, and crossed in at its end.
+    decks[0].stands(20, 60)
+    expect(decks[1].src).toBe(short.audio)
+    decks[0].stands(30, 60)
+    expect(decks[1].src).toBe(second.audio)
+    decks[0].stands(44, 60)
+    expect(radio.onAir().now).toBe(short)
+    decks[0].stands(45, 60)
+    expect(radio.onAir().now).toBe(second)
+    expect(radio.seconds()).toBe(0)
+  })
+
+  it('gives by a minute either way, so that a turn ends with the piece where its end is near', async () => {
+    expect(SPARE_SECONDS).toBe(60)
+
+    // Fifty seconds past its turn: it plays to its end, and is not cut.
+    const over = tuned([piece('over', 250), second], { turn: 200 })
+    await settle()
+    over.decks[0].stands(200, 250)
+    expect(over.radio.onAir().now?.slug).toBe('over')
+    expect(over.radio.length()).toBe(250)
+    over.decks[0].stands(250 - CROSSFADE_SECONDS, 250)
+    expect(over.radio.onAir().now).toBe(second)
+
+    // Seventy past: it gives way at its turn.
+    const cut = tuned([piece('cut', 270), second], { turn: 200 })
+    await settle()
+    expect(cut.radio.length()).toBe(200)
+    cut.decks[0].stands(200 - CROSSFADE_SECONDS, 270)
+    expect(cut.radio.onAir().now).toBe(second)
+
+    // Fifty seconds short of its turn: it is not begun again for those.
+    const under = tuned([piece('under', 150), second], { turn: 200 })
+    await settle()
+    expect(under.radio.length()).toBe(150)
+    under.decks[0].stands(150 - CROSSFADE_SECONDS, 150)
+    expect(under.radio.onAir().now).toBe(second)
+    expect(under.decks[1].src).toBe(second.audio)
+
+    // Seventy short: it is, and the turn then ends with that second pass.
+    const twice = tuned([piece('twice', 130), second], { turn: 200 })
+    await settle()
+    twice.decks[0].stands(130 - CROSSFADE_SECONDS, 130)
+    expect(twice.radio.onAir().now?.slug).toBe('twice')
+    expect(twice.decks[1].src).toBe(twice.radio.onAir().now?.audio)
+    expect(twice.radio.length()).toBe(130 - CROSSFADE_SECONDS + 130)
+  })
+
+  it('begins a piece shorter than two minutes again for as little as half its length, so that its turn ends near where it was drawn', async () => {
+    // A minute long, in passes 45 seconds apart: the third ends at 150, the fourth at 195.
+    const near = tuned([short, second], { turn: 180 })
+    await settle()
+    expect(near.radio.length()).toBe(195)
+
+    const far = tuned([short, second], { turn: 179 })
+    await settle()
+    expect(far.radio.length()).toBe(150)
+
+    // So a turn of three minutes is not two and a half of them.
+    const least = tuned([short, second], { turn: TURN_SECONDS.shortest })
+    await settle()
+    expect(least.radio.length()).toBeGreaterThanOrEqual(TURN_SECONDS.shortest)
+  })
+
+  it('plays a piece that is shorter than its turn again at its end when it was never told of its end coming', async () => {
+    const { radio, decks, levels } = tuned([short, second], { turn: 200 })
+    await settle()
+
+    decks[0].duration = 60
+    decks[0].ends()
+    expect(decks[1].src).toBe(short.audio)
+    expect(decks[1].paused).toBe(false)
+    expect(decks[0].paused).toBe(true)
+    expect(levels()).toEqual([0, 1])
+    expect(radio.onAir().now).toBe(short)
+    expect(radio.seconds()).toBe(60)
+  })
+
+  it('plays a piece out when it cannot be begun again, and goes on to the next at its end', async () => {
+    const { radio, decks } = tuned([short, second], { turn: 200 })
+    await settle()
+    expect(decks[1].src).toBe(short.audio)
+
+    // The other deck could not load the piece a second time.
+    decks[1].says('error')
+    decks[0].stands(30, 60)
+    expect(decks[1].src).toBe(second.audio)
+    expect(radio.length()).toBe(60)
+
+    decks[0].stands(45, 60)
+    expect(radio.onAir().now).toBe(second)
+  })
+
+  it('keeps to the turn on one deck, where nothing crosses: a long piece is cut for the next, a short one starts over', async () => {
+    const cut = tuned([long, second], { exact: false, turn: 200 })
+    await settle()
+    cut.decks[0].stands(199, 600)
+    expect(cut.radio.onAir().now).toBe(long)
+    expect(cut.radio.untilNext()).toBe(1)
+    cut.decks[0].stands(200.2, 600)
+    expect(cut.radio.onAir().now).toBe(second)
+    expect(cut.decks[0].src).toBe(second.audio)
+    expect(cut.decks[1].src).toBe('')
+
+    const over = tuned([short, second], { exact: false, turn: 200 })
+    await settle()
+    // Passes end to end here, a minute apart: three of them, and the fourth would be for twenty seconds.
+    over.decks[0].stands(10, 60)
+    expect(over.radio.length()).toBe(180)
+
+    const plays = over.decks[0].plays
+    over.decks[0].ends()
+    expect(over.radio.onAir().now).toBe(short)
+    expect(over.decks[0].src).toBe(short.audio)
+    expect(over.decks[0].currentTime).toBe(0)
+    expect(over.decks[0].plays).toBe(plays + 1)
+    expect(over.radio.seconds()).toBe(60)
+
+    over.decks[0].ends()
+    expect(over.radio.onAir().now).toBe(short)
+    expect(over.radio.seconds()).toBe(120)
+
+    over.decks[0].ends()
+    expect(over.radio.onAir().now).toBe(second)
+  })
+
+  it('goes on with the pass that plays when the browser refuses the deck it was begun again on, and starts over there from then on', async () => {
+    const { radio, decks, levels } = tuned([short, second], { turn: 200 })
+    await settle()
+
+    decks[1].refusal = new Error('not allowed')
+    decks[0].stands(45, 60)
+    await settle()
+    expect(radio.onAir()).toMatchObject({ now: short, next: second, status: 'playing' })
+    expect(levels()).toEqual([1, 0])
+    expect(radio.seconds()).toBe(45)
+
+    decks[0].ends()
+    expect(radio.onAir().now).toBe(short)
+    expect(decks[0].currentTime).toBe(0)
+    expect(radio.seconds()).toBe(60)
+  })
+
+  it('lets a piece play to its end when nothing is there to follow it', async () => {
+    const { radio, decks } = tuned([long], { turn: 200 })
+    await settle()
+    radio.update([])
+
+    decks[0].stands(300, 600)
+    expect(radio.onAir().now?.slug).toBe('long')
+    expect(decks[0].paused).toBe(false)
+  })
+})
+
+describe('skip', () => {
+  it('brings the next piece up quickly over the one that plays, and stops that one when it has gone down', async () => {
+    const { radio, decks, fades, due, passes } = tuned()
+    await settle()
+    decks[0].stands(30, 200)
+    fades.length = 0
+
+    radio.skip()
+    expect(decks[1].paused).toBe(false)
+    expect(decks[0].paused).toBe(false)
+    expect(fades).toEqual([
+      [1, 0, 0],
+      [1, 1, SKIP_SECONDS],
+      [0, 0, SKIP_SECONDS],
+    ])
+    expect([...due].map((call) => call.seconds)).toEqual([SKIP_SECONDS])
+    expect(radio.onAir()).toMatchObject({ now: second, next: third, status: 'playing' })
+
+    passes()
+    expect(decks[0].paused).toBe(true)
+    expect(decks[1].paused).toBe(false)
+  })
+
+  it('cuts the piece that was going down when it is pressed again before that one has gone', async () => {
+    const { radio, decks, levels, passes } = tuned()
+    await settle()
+
+    radio.skip()
+    radio.skip()
+    expect(decks[0].src).toBe(third.audio)
+    expect(decks[0].paused).toBe(false)
+    expect(decks[1].src).toBe(second.audio)
+    expect(levels()).toEqual([1, 0])
+    expect(radio.onAir()).toMatchObject({ now: third, next: first })
+
+    // The call that would have stopped the first skip's deck was taken back: that deck plays the third piece now.
+    passes()
+    expect(decks[0].paused).toBe(false)
+    expect(decks[1].paused).toBe(true)
+  })
+
+  it('tunes in where the radio is off, and plays the next piece from its start where it is paused', async () => {
+    const { radio, decks, levels } = rig()
+
+    radio.skip()
+    expect(radio.onAir()).toMatchObject({ now: first, status: 'loading' })
+    decks[0].says('playing')
+    await settle()
+
+    radio.pause()
+    radio.skip()
+    expect(decks[0].src).toBe(second.audio)
+    expect(decks[0].paused).toBe(false)
+    expect(levels()[0]).toBe(1)
+    expect(radio.onAir()).toMatchObject({ now: second, status: 'loading' })
+  })
+})
+
+describe('pause', () => {
+  it('pauses and goes on where it was, both pieces of a crossfade with it', async () => {
+    const { radio, decks, mix } = tuned()
+    await settle()
+    decks[0].stands(190, 200)
+
+    radio.pause()
+    expect(decks.map((deck) => deck.paused)).toEqual([true, true])
+    expect(radio.onAir().status).toBe('paused')
+
+    radio.toggle()
+    expect(decks.map((deck) => deck.paused)).toEqual([false, false])
+    expect(decks[1].src).toBe(second.audio)
+    expect(mix.woken).toBe(2)
+    expect(radio.onAir().status).toBe('loading')
+
+    decks[1].says('playing')
+    expect(radio.onAir().status).toBe('playing')
+  })
+
+  it('shows as paused when something outside the page paused the element, and not when a piece only reached its end', async () => {
+    const { radio, decks } = tuned()
+    await settle()
+
+    decks[0].pause()
+    decks[0].says('pause')
+    expect(radio.onAir().status).toBe('paused')
+
+    radio.play()
+    decks[0].says('playing')
+    decks[0].duration = 200
+    decks[0].ended = true
+    decks[0].says('pause')
+    expect(radio.onAir().status).toBe('playing')
+  })
+
+  it('does not cross while it is paused', async () => {
+    const { radio, decks } = tuned()
+    await settle()
+
+    radio.pause()
+    decks[0].stands(195, 200)
+    expect(radio.onAir().now).toBe(first)
+    expect(decks[1].paused).toBe(true)
+  })
+})
+
+describe('a piece that cannot be played', () => {
+  it('is passed over: the next plays in its place on the same deck', async () => {
+    const { radio, decks } = rig()
+    radio.play()
+    await settle()
+
+    decks[0].says('error')
+    expect(decks[0].src).toBe(second.audio)
+    expect(decks[0].paused).toBe(false)
+    expect(radio.onAir()).toMatchObject({ now: second, next: third, status: 'loading', failed: false })
+
+    decks[0].says('playing')
+    expect(radio.onAir().status).toBe('playing')
+  })
+
+  it('gives up when every piece has been tried, says so, and tries again at a press', async () => {
+    const { radio, decks } = rig()
+    radio.play()
+    await settle()
+
+    decks[0].says('error')
+    decks[0].says('error')
+    decks[0].says('error')
+    expect(radio.onAir()).toMatchObject({ now: null, status: 'off', failed: true })
+    expect(decks.map((deck) => deck.paused)).toEqual([true, true])
+
+    radio.play()
+    expect(radio.onAir()).toMatchObject({ status: 'loading', failed: false })
+    expect(radio.onAir().now).not.toBeNull()
+  })
+
+  it('is passed over ahead of time when it is the piece that was handed to the idle deck', async () => {
+    const { radio, decks } = tuned()
+    await settle()
+
+    decks[1].says('error')
+    expect(radio.onAir()).toMatchObject({ now: first, next: third, status: 'playing' })
+
+    decks[0].stands(190, 200)
+    expect(decks[1].src).toBe(third.audio)
+    expect(radio.onAir().now).toBe(third)
+  })
+
+  it('keeps the piece that was going down when the one coming up fails, and puts the next under it instead', async () => {
+    const { radio, decks } = tuned()
+    await settle()
+    decks[0].stands(190, 200)
+
+    decks[1].says('error')
+    expect(decks[0].paused).toBe(false)
+    expect(decks[1].src).toBe(third.audio)
+    expect(radio.onAir()).toMatchObject({ now: third, status: 'playing' })
+  })
+
+  it('still stops a skipped piece once it has gone down, when the piece skipped to failed', async () => {
+    const { radio, decks, passes } = tuned()
+    await settle()
+
+    radio.skip()
+    decks[1].says('error')
+    expect(decks[1].src).toBe(third.audio)
+    expect(decks[0].paused).toBe(false)
+
+    passes()
+    expect(decks[0].paused).toBe(true)
+    expect(decks[1].paused).toBe(false)
+  })
+})
+
+describe('a browser that plays only what was pressed', () => {
+  it('brings the piece that was going down back up, plays the refused one after it on the same deck, and crosses nothing from then on', async () => {
+    const { radio, decks, levels } = tuned()
+    await settle()
+    decks[1].refusal = new DOMException('no press', 'NotAllowedError')
+
+    decks[0].stands(190, 200)
+    await settle()
+    expect(levels()[0]).toBe(1)
+    expect(radio.onAir()).toMatchObject({ now: first, next: second, status: 'playing' })
+
+    decks[0].stands(199, 200)
+    expect(radio.onAir().now).toBe(first)
+
+    decks[0].ends()
+    expect(decks[0].src).toBe(second.audio)
+    expect(decks[0].paused).toBe(false)
+    expect(radio.onAir()).toMatchObject({ now: second, next: third })
+
+    decks[0].says('playing')
+    decks[0].stands(199, 200)
+    decks[0].ends()
+    expect(decks[0].src).toBe(third.audio)
+  })
+
+  it('waits for a press when even the deck that was pressed is refused', async () => {
+    const { radio, decks } = rig()
+    decks[0].refusal = new DOMException('no press', 'NotAllowedError')
+
+    radio.play()
+    await settle()
+    expect(radio.onAir()).toMatchObject({ now: first, status: 'paused' })
+
+    decks[0].refusal = null
+    radio.play()
+    expect(decks[0].paused).toBe(false)
+    expect(radio.onAir().status).toBe('loading')
+  })
+
+  it('takes a play that another piece overtook for no refusal', async () => {
+    const { radio, decks } = rig()
+    decks[0].refusal = new DOMException('overtaken', 'AbortError')
+
+    radio.play()
+    await settle()
+    expect(radio.onAir().status).toBe('loading')
+  })
+
+  it('plays one piece after another on the one deck where the browser has no audio context to set levels in', async () => {
+    const { radio, decks } = tuned(list, { exact: false })
+    await settle()
+    expect(decks[1].src).toBe('')
+
+    decks[0].stands(195, 200)
+    expect(radio.onAir().now).toBe(first)
+    expect(radio.untilNext()).toBe(5)
+
+    decks[0].ends()
+    expect(decks[0].src).toBe(second.audio)
+    expect(decks[1].src).toBe('')
+    expect(radio.onAir().now).toBe(second)
+
+    radio.skip()
+    expect(decks[0].src).toBe(third.audio)
+  })
+})
+
+describe('the list, read again while the radio plays', () => {
+  it('shows a new next piece and a new count, and leaves what plays alone', async () => {
+    const { radio, decks } = tuned()
+    await settle()
+
+    radio.update([first, third])
+    expect(decks[0].src).toBe(first.audio)
+    expect(radio.onAir()).toMatchObject({ now: first, next: third, count: 2, status: 'playing' })
+  })
+
+  it('plays what the list now says is next, though the idle deck was handed another piece', async () => {
+    const { radio, decks } = tuned()
+    await settle()
+    expect(decks[1].src).toBe(second.audio)
+
+    radio.update([first, third])
+    decks[0].stands(190, 200)
+    expect(decks[1].src).toBe(third.audio)
+    expect(radio.onAir().now).toBe(third)
+  })
+
+  it('goes quiet when the last piece was taken down and the one that plays has ended', async () => {
+    const { radio, decks } = tuned()
+    await settle()
+
+    radio.update([])
+    decks[0].stands(190, 200)
+    expect(radio.onAir()).toMatchObject({ now: first, next: null, status: 'playing', count: 0 })
+
+    decks[0].ends()
+    expect(radio.onAir()).toEqual({ now: null, next: null, status: 'off', failed: false, count: 0 })
+    expect(decks.map((deck) => deck.paused)).toEqual([true, true])
+  })
+})
+
+describe('letting go', () => {
+  it('hears nothing more from elements it has let go of', () => {
+    const decks = [new Deck(), new Deck()]
+    const radio = createRadio(list, { random: inOrder, turn: () => null })
+    const letGo = radio.attach(decks, { wake: () => true, fade: () => {} })
+    radio.play()
+
+    letGo()
+    decks[0].says('playing')
+    expect(radio.onAir().status).toBe('loading')
+  })
+})

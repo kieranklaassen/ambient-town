@@ -1,0 +1,300 @@
+/*
+ * What the radio (pages/radio/) adds to the landing page's stylesheet, which its layout
+ * inlines first for the shared look: the bar, the type, `.wrap`, `.cell`, `.label`, `.lead`
+ * and the themes' colours are all that one's.
+ */
+
+/*
+ * The page is as tall as the window and no taller: the bar, the field in all the room
+ * between, and the strip at the foot once something plays. Nothing on it scrolls.
+ */
+
+.radio {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 360px;
+}
+
+/* Nothing scrolls here for the bar to stay over. */
+.radio .bar {
+  position: static;
+}
+
+/* The ways out, at the bar's right at every width: two words each, as the landing page's parts are set. */
+.radio-ways {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.radio-ways a {
+  padding: 10px 9px;
+  font-size: 11px;
+  line-height: 20px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+  color: var(--lm-muted);
+}
+
+.radio-ways a:hover {
+  color: var(--lm-text);
+}
+
+/* The field (field.ts), and over it the dial before the first press. */
+
+.radio-stage {
+  position: relative;
+  min-height: 0;
+  background: var(--lm-sunken);
+}
+
+.radio-field {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Under the dial the field stands back, so the dial's words are read over whatever was painted. */
+.radio-stage[data-off] .radio-field {
+  opacity: 0.4;
+}
+
+/* What the radio is, set where the Square sets its own head, with the field's lines behind it. */
+
+.radio-dial {
+  position: relative;
+  padding-block: clamp(32px, 5vw, 72px);
+}
+
+.radio-dial h1 {
+  margin-top: 0;
+  font-size: clamp(38px, 5.2vw, 76px);
+  line-height: 1;
+}
+
+.radio-dial .lead {
+  max-width: 24em;
+}
+
+.radio-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin-top: clamp(24px, 3vw, 40px);
+}
+
+.radio-count,
+.radio-times {
+  font: 12px/20px var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--lm-muted);
+}
+
+/* Nothing published yet. */
+
+.radio-none {
+  max-width: 32em;
+  color: var(--lm-muted);
+}
+
+.radio-none p + p {
+  margin-top: 12px;
+}
+
+/* The strip at the foot: what plays, Play and Skip, and what follows. */
+
+.radio-strip {
+  position: relative;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--rule);
+  background: var(--lm-bg);
+}
+
+.radio-strip-in {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) auto auto minmax(0, 260px);
+  align-items: center;
+  gap: 0 20px;
+  padding-block: 14px;
+}
+
+/* How much of the piece has played: a line along the strip's head, drawn by frame. */
+.radio-progress {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  left: 0;
+  height: 2px;
+}
+
+.radio-progress span {
+  display: block;
+  height: 100%;
+  background: var(--lm-accent);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+/* A cover, and where a piece has none a plain block in the theme's colour. */
+.radio-cover {
+  display: block;
+  width: 72px;
+  height: 72px;
+  background: var(--lm-accent);
+  object-fit: cover;
+}
+
+.radio-names {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* A title and a name are cut to one line. */
+.radio-title,
+.radio-by,
+.radio-next-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.radio-title {
+  font-size: clamp(20px, 2.1vw, 28px);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.radio-title:hover {
+  text-decoration: underline;
+}
+
+.radio-by {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--lm-muted);
+}
+
+/* Play and Skip: cells of the instrument, side by side. Play is filled while the radio sounds. */
+
+.radio-keys {
+  display: flex;
+  gap: 8px;
+}
+
+.radio-key {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--lm-hairline);
+  border-radius: 0;
+  background: none;
+  color: var(--lm-text);
+  cursor: pointer;
+}
+
+.radio-key:hover {
+  border-color: var(--lm-text);
+}
+
+.radio-key[data-state='loading'],
+.radio-key[data-state='playing'] {
+  border-color: var(--lm-accent);
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+}
+
+/* From the press until the sound comes. */
+.radio-key[data-state='loading'] .icon {
+  animation: radio-loading 0.6s ease-in-out infinite alternate;
+}
+
+@keyframes radio-loading {
+  to {
+    opacity: 0.2;
+  }
+}
+
+/* What follows: a label over the title and the name. */
+
+.radio-next {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-left: 20px;
+  border-left: 1px solid var(--rule);
+}
+
+.radio-next-title {
+  font-size: 15px;
+  line-height: 20px;
+}
+
+@media (max-width: 860px) {
+  /* What follows is on the field already, coming up to the playhead. */
+  .radio-next {
+    display: none;
+  }
+
+  .radio-strip-in {
+    grid-template-columns: 56px minmax(0, 1fr) auto auto;
+    gap: 0 14px;
+  }
+
+  .radio-cover {
+    width: 56px;
+    height: 56px;
+  }
+}
+
+@media (max-width: 520px) {
+  /* Two lines: the cover with the title and the maker, then the time with Play and Skip. */
+  .radio-strip-in {
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+    grid-template-areas:
+      'cover names names'
+      'times times keys';
+    gap: 10px 12px;
+    padding-block: 12px;
+  }
+
+  .radio-cover {
+    grid-area: cover;
+    width: 48px;
+    height: 48px;
+  }
+
+  .radio-names {
+    grid-area: names;
+  }
+
+  .radio-times {
+    grid-area: times;
+  }
+
+  .radio-keys {
+    grid-area: keys;
+  }
+
+  .radio-title {
+    font-size: 19px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radio-key[data-state='loading'] .icon {
+    opacity: 0.5;
+    animation: none;
+  }
+}
