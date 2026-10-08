@@ -308,6 +308,7 @@ describe('what the account publishes, asked through the shell', () => {
       description: 'Two lines.',
       tags: ['ambient', 'rain'],
       byteSize: 6,
+      audioByteSize: null,
       durationSec: 53.3,
       wave: [0, 50, 100],
       cover,
@@ -355,6 +356,7 @@ describe('what the account publishes, asked through the shell', () => {
       description: '',
       tags: ['ambient'],
       byteSize: 6,
+      audioByteSize: null,
       durationSec: 12,
       wave: [],
       cover: null,
@@ -363,6 +365,41 @@ describe('what the account publishes, asked through the shell', () => {
     expect(asked[0].form?.files).toEqual([])
     expect(asked[0].form?.fields).toMatchObject({ kind: 'playable', 'tags[]': 'ambient' })
     expect(asked[0].form?.fields).not.toHaveProperty('wave[]')
+    expect(asked[0].form?.fields).not.toHaveProperty('audio_byte_size')
+  })
+
+  it('announces a piece published as both with the size of its audio, and sends its own file and the audio each to its address', async () => {
+    const both = { ...piece, kind: 'playable', audio_byte_size: 3, audio_bytes_received: 0 }
+    const { account, asked } = shell(
+      json(both, 201),
+      json({ ...both, bytes_received: 6 }),
+      json({ ...both, status: 'published', bytes_received: 6, audio_bytes_received: 3, published_on: '8 October 2026' }),
+    )
+    const server = railsPublishServer(desktopSend(account))
+    await server.announce({
+      uid: UID,
+      kind: 'playable',
+      title: 'Rain study',
+      description: '',
+      tags: [],
+      byteSize: 6,
+      audioByteSize: 3,
+      durationSec: 53.3,
+      wave: [],
+      cover: null,
+      coverSmall: null,
+    })
+    expect(asked[0].form?.fields).toMatchObject({ kind: 'playable', byte_size: '6', audio_byte_size: '3' })
+
+    const held = await server.sendSlice(UID, 0, new Blob([new Uint8Array([0x50, 0x4b, 3, 4, 0, 0])]), 'piece')
+    expect(asked[1]).toMatchObject({ method: 'PUT', path: `/published/${UID}/piece?offset=0` })
+    expect([...asked[1].bytes!]).toEqual([0x50, 0x4b, 3, 4, 0, 0])
+    expect(held).toMatchObject({ status: 'receiving', bytesReceived: 6, audioByteSize: 3, audioBytesReceived: 0 })
+
+    const published = await server.sendSlice(UID, 0, new Blob([new Uint8Array([0x49, 0x44, 0x33])]), 'audio')
+    expect(asked[2]).toMatchObject({ method: 'PUT', path: `/published/${UID}/audio?offset=0` })
+    expect([...asked[2].bytes!]).toEqual([0x49, 0x44, 0x33])
+    expect(published).toMatchObject({ status: 'published', kind: 'playable', audioBytesReceived: 3 })
   })
 
   it('reads the server\'s refusals as the site\'s own page does', async () => {

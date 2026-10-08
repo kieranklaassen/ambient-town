@@ -104,7 +104,7 @@ function Row({ piece, rows, deleted }: RowProps) {
   const deleting = useDelete(piece, (visit) => deleted(piece, visit))
 
   return (
-    <li className="piece-row" data-own={deleting.mine || undefined}>
+    <li className={`piece-row${piece.kind === 'playable' && piece.audio !== null ? ' piece-row-both' : ''}`} data-own={deleting.mine || undefined}>
       {piece.coverSmall ? (
         <img className="piece-cover" src={piece.coverSmall} width={56} height={56} alt="" loading="lazy" decoding="async" />
       ) : (
@@ -116,9 +116,9 @@ function Row({ piece, rows, deleted }: RowProps) {
         </Link>
         {piece.by && <span className="piece-by">{piece.by}</span>}
       </div>
-      {piece.kind === 'playable' ? (
+      {piece.audio === null ? (
         <>
-          {/* A playable piece is played on its own page: play here leads there, and the page starts it. */}
+          {/* A playable piece with no audio is played on its own page: play here leads there, and the page starts it. */}
           <Link className="piece-play" href={piece.path} aria-label={`${STAGE.open} ${piece.title}`} onClick={() => askToPlay(piece.slug)}>
             <svg className="icon" viewBox="0 0 12 10" width="17" height="14" aria-hidden="true" fill="currentColor">
               <path d="M3 1L10 5L3 9Z" />
@@ -129,9 +129,10 @@ function Row({ piece, rows, deleted }: RowProps) {
         </>
       ) : (
         <>
+          {/* A playable piece that was published with its audio is played here as an audio piece is, and says what else it is where that has its length. */}
           <Play piece={piece} rows={rows} />
           <Wave piece={piece} rows={rows} />
-          <span className="piece-length">{clock(piece.durationSec)}</span>
+          <span className="piece-length">{piece.kind === 'playable' ? STAGE.kind : clock(piece.durationSec)}</span>
         </>
       )}
       <span className="piece-date">{piece.publishedOn}</span>

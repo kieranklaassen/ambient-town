@@ -2,9 +2,11 @@
 # the list with the limits, a piece announced with a small form, its file put after it in
 # slices, each at its byte offset, and a piece taken down. The file is the piece's audio or,
 # for a playable piece, the piece itself, and both are put at the one address, which was
-# named when audio was all there was. What anyone sees of a published piece is
-# PublicPiecesController's, and its pages ask here which of the pieces are the visitor's own
-# (`mine`), so that an account deletes a piece where it is listened to as well.
+# named when audio was all there was. A playable piece announced with audio beside it is
+# two files: its audio is put at that address, as audio is, and the piece itself at
+# another. What anyone sees of a published piece is PublicPiecesController's, and its pages
+# ask here which of the pieces are the visitor's own (`mine`), so that an account deletes a
+# piece where it is listened to as well.
 class PublishedPiecesController < ApplicationController
   include AccountEndpoint
 
@@ -18,13 +20,14 @@ class PublishedPiecesController < ApplicationController
   GAVE_WAY = "This publish is no longer on the server: another one took its place, or it went too long without the rest of it. " \
     "Press Publish to send the piece again."
   NOT_THERE = "That piece is not among your published pieces. It may have been taken down already."
+  AUDIO_ALONE = "This piece was announced as audio, and has no file but its audio. Publish the piece again."
 
   wrap_parameters false
   # The public place is open to anyone, and each of its pages asks whose pieces it shows.
   allow_without_early_access only: :mine
   allow_unauthenticated_access only: :mine
   rate_limit to: 30, within: 1.minute, only: :create, with: -> { render_error TOO_MANY, :too_many_requests }
-  before_action :set_piece, only: %i[ audio destroy ]
+  before_action :set_piece, only: %i[ audio piece destroy ]
 
   # A piece that went while its slice was being written is answered as one that had gone before.
   rescue_from(ActiveRecord::RecordNotFound) { piece_gone }
@@ -69,30 +72,22 @@ class PublishedPiecesController < ApplicationController
     cover_not_stored
   end
 
-  # A slice of the piece's file, as raw bytes. One the server already holds is answered as if
-  # it had just been written, since the page sends a slice again when it did not hear the
-  # answer. A slice of no bytes would read as one that is held, so its length is asked for
-  # first. A first slice that does not begin as a file of the piece's kind does takes the
-  # piece away, and is told which kind it was not. The last slice publishes the piece, and
-  # its answer says so.
+  # A slice of the piece's audio, as raw bytes: an audio piece's file, or the audio beside a
+  # playable piece. A playable piece announced with no audio has its own file put here, since
+  # this was the one address when such a piece was first sent, and a page from then still
+  # sends it so.
   def audio
-    offset, length = params[:offset].to_i, request.content_length.to_i
-    return render_error NO_LENGTH, :unprocessable_entity unless length.between?(1, PublishedPiece::SLICE_LIMIT)
+    take_slice beside: @piece.audio_beside?
+  end
 
-    taken = @piece.receive(request.body, offset: offset, length: length)
-
-    if @piece.destroyed?
-      render_error @piece.playable? ? NOT_A_PIECE : NOT_AN_MP3, :unprocessable_entity
-    elsif taken || @piece.holds?(offset + length)
-      render json: summary(@piece)
-    elsif offset + length > @piece.byte_size
-      render_error TOO_MUCH, :unprocessable_entity
+  # A slice of a playable piece's own file, where the piece has audio beside it and that is
+  # put at the address above. An audio piece has no such file.
+  def piece
+    if @piece.playable?
+      take_slice beside: false
     else
-      render json: { error: "The server has #{@piece.bytes_received} bytes of this piece. Carry on from there.",
-                     bytes_received: @piece.bytes_received }, status: :conflict
+      render_error AUDIO_ALONE, :unprocessable_entity
     end
-  rescue SystemCallError
-    not_stored @piece
   end
 
   # Takes a piece down: its row, its file and its covers go, and its address answers 404
@@ -120,7 +115,35 @@ class PublishedPiecesController < ApplicationController
     # A slice finds its piece gone in two ways, both the server's doing, and is told what to
     # press. A piece to take down that is not there may have been taken down from another tab.
     def piece_gone
-      render_error action_name == "audio" ? GAVE_WAY : NOT_THERE, :not_found
+      render_error action_name == "destroy" ? NOT_THERE : GAVE_WAY, :not_found
+    end
+
+    # Takes a slice of one of the piece's files: its own, or the audio beside it. One the
+    # server already holds is answered as if it had just been written, since the page sends
+    # a slice again when it did not hear the answer. A slice of no bytes would read as one
+    # that is held, so its length is asked for first. A first slice that does not begin as
+    # that file should takes the piece away, and is told what it was not. The slice that
+    # leaves nothing of the piece to come publishes it, and its answer says so. A slice out
+    # of step is told how much of that file the server has.
+    def take_slice(beside:)
+      offset, length = params[:offset].to_i, request.content_length.to_i
+      return render_error NO_LENGTH, :unprocessable_entity unless length.between?(1, PublishedPiece::SLICE_LIMIT)
+
+      taken = @piece.receive(request.body, offset: offset, length: length, beside: beside)
+      file = @piece.file_sent(beside: beside)
+
+      if @piece.destroyed?
+        render_error file.mp3? ? NOT_AN_MP3 : NOT_A_PIECE, :unprocessable_entity
+      elsif taken || @piece.holds?(offset + length, beside: beside)
+        render json: summary(@piece)
+      elsif offset + length > file.size
+        render_error TOO_MUCH, :unprocessable_entity
+      else
+        render json: { error: "The server has #{file.received} bytes of this file. Carry on from there.",
+                       bytes_received: file.received }, status: :conflict
+      end
+    rescue SystemCallError
+      not_stored @piece
     end
 
     # What the panel shows of the account: its published pieces, newest first, what it may
@@ -138,7 +161,7 @@ class PublishedPiecesController < ApplicationController
     end
 
     def announcement
-      params.permit(:uid, :kind, :title, :description, :byte_size, :duration, tags: [], wave: []).merge(covers)
+      params.permit(:uid, :kind, :title, :description, :byte_size, :audio_byte_size, :duration, tags: [], wave: []).merge(covers)
     end
 
     # A cover is a file the form carries. Anything else under its name is no cover.

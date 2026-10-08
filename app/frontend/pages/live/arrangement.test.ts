@@ -1781,6 +1781,29 @@ describe('Arrangement', () => {
     expect(arrangement.editMark).not.toBe(moved)
   })
 
+  it('names the score with a change mark that moves with every change, an undo and another station\'s edit included', () => {
+    const arrangement = new Arrangement()
+    const empty = arrangement.changeMark
+    // Read again with nothing changed, it is the same.
+    expect(arrangement.changeMark).toBe(empty)
+
+    arrangement.commit([stroke()], 'Paint')
+    const painted = arrangement.changeMark
+    expect(painted).not.toBe(empty)
+
+    // Undone, the edit mark comes back and this one goes on: it never names two scores alike.
+    arrangement.undo()
+    expect(arrangement.editMark).toBe(0)
+    const undone = arrangement.changeMark
+    expect(undone).not.toBe(painted)
+    expect(undone).not.toBe(empty)
+
+    // What another station sends is outside the undo history: the edit mark stays, and this one moves.
+    arrangement.applyForeign({ type: 'score.setMeta', patch: { age: { rows: 2 } } })
+    expect(arrangement.editMark).toBe(0)
+    expect(arrangement.changeMark).not.toBe(undone)
+  })
+
   it('leaves the mark alone for what the app works out itself, and starts it over with a new arrangement', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke()], 'Paint')

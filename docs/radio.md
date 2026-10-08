@@ -1,6 +1,6 @@
 # The Radio: the Square, playing without end
 
-The **Radio** is one page of the site, at `/radio`. It plays every audio piece published on the Square ([publishing.md](publishing.md)), one into the next, and it does not end. Anyone can open it, with no account and no early access code, as anyone can open the Square. Nothing is made for it and nothing is stored for it: a piece is on the Radio from the moment it is published, and off it from the moment it is taken down.
+The **Radio** is one page of the site, at `/radio`. It plays every audio piece published on the Square ([publishing.md](publishing.md)), and the recording of every playable piece that was published with one, one into the next, and it does not end. Anyone can open it, with no account and no early access code, as anyone can open the Square. Nothing is made for it and nothing is stored for it: a piece is on the Radio from the moment it is published, and off it from the moment it is taken down.
 
 The page is meant to be left open. It shows what plays, what follows, and a field that the sound paints while it plays.
 
@@ -127,7 +127,7 @@ The Radio needs a browser that can play an MP3 in an audio element, which is all
 
 ## What is left as it is
 
-- **A playable piece**, one published as the piece itself for the visitor's browser to play live, is not on the Radio. The Radio plays audio files.
+- **A playable piece**, one published as the piece itself for the visitor's browser to play live, is not on the Radio. The Radio plays audio files. One that was published as Both has an audio file beside it, and the Radio plays that as it plays an audio piece, under the piece's title, which leads to its page, where it is played live.
 - **No loudness matching** between pieces, and no silence cut from a piece's head or end.
 - **Nothing is remembered** between visits: not where the round was, nor the piece.
 - **No shared moment.** Two listeners do not hear the same piece at the same time.

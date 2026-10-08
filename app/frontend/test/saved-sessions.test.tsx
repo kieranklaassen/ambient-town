@@ -1704,7 +1704,7 @@ describe('a session in a file, in the desktop app', () => {
       const theirs = withBoth()
       const page = setup({ files: disk.files, soundFiles: theirs.host })
       act(() => page.arrangement.commit([kick(), stroke('rain')], 'Paint'))
-      const mark = page.arrangement.editMark
+      const mark = page.arrangement.changeMark
       let file: PieceFile | null = null
       await act(async () => void (file = await page.sessions.pieceFile()))
       // The piece as it stood when it was asked for, and which piece it was.

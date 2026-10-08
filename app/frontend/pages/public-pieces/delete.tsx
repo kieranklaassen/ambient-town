@@ -126,7 +126,7 @@ export function DeleteAsk({ piece, deleting }: { piece: PublicPiece; deleting: D
   if (!asking) return null
   return (
     <div className="piece-ask" role="group" aria-label={`${OWN.delete} ${piece.title}`}>
-      <p>{OWN.ask(piece.title, piece.kind === 'playable')}</p>
+      <p>{OWN.ask(piece.title, piece.kind === 'playable', piece.audio !== null)}</p>
       {error && <p role="alert">{error}</p>}
       <button className="cell cell-danger" type="button" disabled={busy} onClick={deleting.confirm}>
         {busy ? OWN.deleting : OWN.yes}
