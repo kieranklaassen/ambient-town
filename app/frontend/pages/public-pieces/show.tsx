@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import { PIECE } from './copy'
+import { PIECE, STAGE } from './copy'
 import { Layout, useTitle } from './layout'
 import { clock, type PublicPiece } from './piece'
 import { Play, usePlayback } from './player'
+import { Stage } from './stage'
 import { Wave } from './wave'
 
 /** How long Copy link says that it copied. */
@@ -13,6 +14,8 @@ interface ShowProps {
   /** The document's title, as the server wrote it in the head. */
   title: string
   piece: PublicPiece
+  /** Where the script that plays a playable piece is (entrypoints/playable.ts). Only such a piece's page is given it. */
+  engine?: string | null
 }
 
 /**
@@ -21,12 +24,21 @@ interface ShowProps {
  * control, so the piece plays without the page's script and in a browser the script does
  * not run in. Once the script has the page the control is hidden and the page's own player
  * takes its place: one sound, with one set of controls.
+ *
+ * A playable piece has no file to hand that control. Its page is its stage (stage.tsx): the
+ * piece itself, played live once Play is pressed, across the page under its title.
  */
-export default function Show({ title, piece }: ShowProps) {
+export default function Show({ title, piece, engine }: ShowProps) {
+  return piece.kind === 'playable' ? <Playable title={title} piece={piece} engine={engine} /> : <Audio title={title} piece={piece} />
+}
+
+Show.layout = Layout
+
+function Audio({ title, piece }: ShowProps) {
   const playback = usePlayback()
   const scripted = useScripted()
   const own = useRef<HTMLAudioElement>(null)
-  const [copied, setCopied] = useState(false)
+  const [copied, copy] = useCopy(piece)
   // Played from its own page a piece is alone: nothing follows it.
   const alone = [piece]
 
@@ -41,19 +53,6 @@ export default function Show({ title, piece }: ShowProps) {
     playback.adopt(piece, control.currentTime, !control.paused)
     control.pause()
   }, [playback, piece])
-
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), COPIED_MS)
-    return () => clearTimeout(timer)
-  }, [copied])
-
-  const copy = () =>
-    void navigator.clipboard?.writeText(`${window.location.origin}${piece.path}`).then(
-      () => setCopied(true),
-      // No clipboard here: the address is in the browser's own bar to read off.
-      () => {},
-    )
 
   return (
     <main className="wrap pieces-page">
@@ -75,7 +74,7 @@ export default function Show({ title, piece }: ShowProps) {
             <Wave piece={piece} rows={alone} />
             <span className="piece-length">{clock(piece.durationSec)}</span>
           </div>
-          <audio ref={own} className="piece-own" controls preload="none" src={piece.audio} hidden={scripted} />
+          {piece.audio && <audio ref={own} className="piece-own" controls preload="none" src={piece.audio} hidden={scripted} />}
           <p className="piece-date">
             {PIECE.published} {piece.publishedOn}
           </p>
@@ -97,7 +96,70 @@ export default function Show({ title, piece }: ShowProps) {
   )
 }
 
-Show.layout = Layout
+/** A playable piece's page: its title, its stage across the page, then its cover beside what was written about it. */
+function Playable({ title, piece, engine }: ShowProps) {
+  const [copied, copy] = useCopy(piece)
+
+  useTitle(title)
+
+  return (
+    <main className="wrap pieces-page">
+      <article className="piece piece-playable">
+        <div className="piece-head">
+          <h1>{piece.title}</h1>
+          {piece.by && (
+            <p className="piece-by">
+              {PIECE.by} {piece.by}
+            </p>
+          )}
+        </div>
+        {/* Another piece's page is another stage: the one before it is let go of, not handed the new piece. */}
+        {engine && <Stage key={piece.slug} piece={piece} engine={engine} />}
+        {piece.cover ? (
+          <img className="piece-cover" src={piece.cover} width={1400} height={1400} alt={`${PIECE.cover} ${piece.title}`} decoding="async" />
+        ) : (
+          <div className="piece-cover" />
+        )}
+        <div className="piece-about">
+          <p className="piece-date">
+            {STAGE.kind} · {PIECE.published} {piece.publishedOn}
+          </p>
+          {piece.description && <p className="piece-description">{piece.description}</p>}
+          {piece.tags.length > 0 && (
+            <ul className="piece-tags">
+              {piece.tags.map((tag, at) => (
+                <li key={at}>{tag}</li>
+              ))}
+            </ul>
+          )}
+          <button className="cell" type="button" onClick={copy}>
+            {copied ? PIECE.copied : PIECE.copy}
+          </button>
+        </div>
+      </article>
+    </main>
+  )
+}
+
+/** Copy link: whether it has just copied, and the press that copies the piece's address. */
+function useCopy(piece: PublicPiece): [boolean, () => void] {
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), COPIED_MS)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  const copy = () =>
+    void navigator.clipboard?.writeText(`${window.location.origin}${piece.path}`).then(
+      () => setCopied(true),
+      // No clipboard here: the address is in the browser's own bar to read off.
+      () => {},
+    )
+
+  return [copied, copy]
+}
 
 const never = () => () => {}
 
