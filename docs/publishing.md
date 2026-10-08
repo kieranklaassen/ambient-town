@@ -105,7 +105,7 @@ One sound plays at a time: Play on the stage pauses an audio piece in the bar at
 
 **Anyone can save the piece itself.** `/square/<slug>/piece` hands the `.ambient` file to whoever asks, as a file to save, and Ambient Town opens it: the strokes, the sounds, the scenes, and every recording that was saved with it. Publishing a piece as playable gives it away whole.
 
-**Publishing one** is not in the panel yet. The server takes `kind=playable` with the announcement and the piece's file in the slices, at the addresses audio uses, and the panel's choice between Audio and Playable comes with the change that moves Upload into Export. Until then no piece on the site is playable.
+**Publishing one** is not in the panel yet. The server takes `kind=playable` with the announcement and the piece's file in the slices, at the addresses audio uses. The choice between Audio and Playable on the Export panel's Publish page is the next change. Until then no piece on the site is playable.
 
 ## Taking a piece down
 
