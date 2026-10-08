@@ -148,6 +148,10 @@ describe('the public place, rendered on the server', () => {
     const recording = root!.querySelector('.piece-recording')!
     expect(stage.compareDocumentPosition(recording) & 4).toBe(4)
     expect(recording.querySelector('p.label')!.textContent).toBe(STAGE.recording)
+    // It is a group named by that line, which tells its Play from the stage's of the same name.
+    expect(recording.getAttribute('role')).toBe('group')
+    expect(recording.getAttribute('aria-labelledby')).toBe(recording.querySelector('p.label')!.id)
+    expect(root!.querySelectorAll(`[id="${recording.querySelector('p.label')!.id}"]`)).toHaveLength(1)
     expect(root!.querySelectorAll('audio[controls]')).toHaveLength(1)
     const control = recording.querySelector('audio[controls]')!
     expect(control.getAttribute('src')).toBe(estuary.audio)

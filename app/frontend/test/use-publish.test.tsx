@@ -1392,6 +1392,102 @@ describe('a piece published as both', () => {
     expect(page.publish.used).toEqual({ pieces: 1, bytes: 4 * MB })
   })
 
+  it('refuses an exported MP3 that is too large for a piece by itself before the piece is put together, in the words audio has for it', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake, packed: pieceFile(2 * MB), exported: withMp3(rendered(61 * MB)) })
+    await page.as('both')
+    const tooLarge = `ambient-town-2026-10-07-0636.mp3 is 61 MB, and a piece on ${PLACE.name} is 60 MB at most. Export the piece with fewer passes and publish that.`
+    // The MP3 has its size already, and no piece's own file can make the two smaller: it is said before the press.
+    expect(page.publish.needs).toBe(tooLarge)
+
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage).toEqual({ kind: 'failed', error: tooLarge })
+    expect(page.pack).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
+    expect(fake.asked('announce')).toBe(0)
+    expect(fake.asked('slice')).toBe(0)
+
+    // It is the sentence audio has for the same file, and as playable alone the piece waits for no MP3.
+    await page.as('audio')
+    expect(page.publish.needs).toBe(tooLarge)
+    await page.as('playable')
+    expect(page.publish.needs).toBeNull()
+    expect(page.pack).not.toHaveBeenCalled()
+  })
+
+  it('refuses an export too long for its MP3 to fit in a piece before the piece is put together or the MP3 is written', async () => {
+    // A WAV of 41 minutes: 2,460 s at the MP3's 40,000 bytes a second is 98,400,000 bytes.
+    const fake = fakeServer()
+    const page = await setup({ fake, packed: pieceFile(2 * MB), exported: wavOnly(41 * 60) })
+    await page.as('both')
+    const tooLong = `At 41:00 the MP3 would be about 94 MB, and a piece on ${PLACE.name} is 60 MB at most. Export the piece with fewer passes and publish that.`
+    expect(page.publish.needs).toBe(tooLong)
+
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage).toEqual({ kind: 'failed', error: tooLong })
+    expect(page.pack).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
+    expect(fake.asked('announce')).toBe(0)
+
+    // A shorter export may fit with the piece: nothing is said until the two are there to be counted.
+    await page.export(wavOnly(64))
+    expect(page.publish.needs).toBeNull()
+  })
+
+  it('refuses an MP3 larger than the room the account has left before the piece is put together, until a piece is taken down', async () => {
+    // Four pieces of 60 MB leave 10 MB of the 250.
+    const fake = fakeServer({ published: 4, pieceBytes: 60 * MB })
+    const page = await setup({ fake, packed: pieceFile(2 * MB), exported: withMp3(rendered(12 * MB)) })
+    await page.as('both')
+    const noRoom = `ambient-town-2026-10-07-0636.mp3 is 12 MB, and this account has 10 MB left of its 250 MB on ${PLACE.name}. Take a piece down to make room.`
+    expect(page.publish.needs).toBe(noRoom)
+
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage).toEqual({ kind: 'failed', error: noRoom })
+    expect(page.pack).not.toHaveBeenCalled()
+    expect(fake.asked('announce')).toBe(0)
+
+    // An MP3 still to be written is counted by the export's length: 320 s gives 12,800,000 bytes, which is 12.2 MB.
+    await page.export(wavOnly(320))
+    const noRoomYet = `At 5:20 the MP3 would be about 12 MB, and this account has 10 MB left of its 250 MB on ${PLACE.name}. Take a piece down to make room.`
+    expect(page.publish.needs).toBe(noRoomYet)
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage).toEqual({ kind: 'failed', error: noRoomYet })
+    expect(page.pack).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
+
+    // With a piece taken down the MP3 fits by itself, and the two fit together.
+    await page.export(withMp3(rendered(12 * MB)))
+    await doing(() => page.publish.unpublish('earlier-0001'))
+    expect(page.publish.needs).toBeNull()
+    await doing(() => page.publish.publish())
+    expect(page.pack).toHaveBeenCalledTimes(1)
+    expect(page.publish.stage.kind).toBe('done')
+    expect(fake.announced.map((each) => [each.kind, each.byteSize, each.audioByteSize])).toEqual([['playable', 2 * MB, 12 * MB]])
+    expect(page.publish.used).toEqual({ pieces: 4, bytes: 194 * MB })
+  })
+
+  it('puts the piece together when the MP3 fits in a piece by itself to the last byte, and then holds the two to the limit together', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake, packed: pieceFile(2 * MB), exported: withMp3(rendered(60 * MB)) })
+    await page.as('both')
+    // The MP3 is as large as a piece may be and no larger: by itself it is not refused.
+    expect(page.publish.needs).toBeNull()
+
+    await doing(() => page.publish.publish())
+    expect(page.pack).toHaveBeenCalledTimes(1)
+    expect(page.publish.stage).toEqual({ kind: 'idle' })
+    expect(fake.asked('announce')).toBe(0)
+    expect(fake.asked('slice')).toBe(0)
+    expect(page.publish.needs).toBe(
+      `As both this is 62 MB, ${AS_BOTH}, and a piece on ${PLACE.name} is 60 MB at most. Publish it as audio, or take recordings out of the piece.`,
+    )
+
+    // As audio the MP3 goes alone, and fits.
+    await page.as('audio')
+    expect(page.publish.needs).toBeNull()
+  })
+
   it('says nothing more of the size of the two once the piece is changed, or exported again', async () => {
     const fake = fakeServer()
     fake.state.limits = { ...LIMITS, pieceBytes: 3 * MB }
@@ -2543,9 +2639,6 @@ describe('taking a piece down', () => {
     expect(page.publish.used).toEqual({ pieces: 2, bytes: 20 * MB })
   })
 
-  // This one fails for a fault in the page, not in the test: `unpublish` in use-publish.ts takes
-  // only `byteSize` off what is used when the server answers 404, and leaves the piece's audio
-  // (`audioByteSize`) counted until the list can be read again.
   it('takes both files of a piece that was published as both off what is used when it was already gone and the list cannot be read after', async () => {
     const fake = fakeServer({ published: 2 })
     fake.another(earlierBoth(3, 12 * MB, 10 * MB))

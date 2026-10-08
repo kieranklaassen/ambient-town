@@ -1468,11 +1468,35 @@ describe('the page of a playable piece that was published with audio beside it',
     expect(screen.queryByRole('region', { name: PLAYER.bar })).toBeNull()
   })
 
+  it('names the recording as a group by its line of words, which tells its Play from the stage’s of the same name', () => {
+    open(estuary.path)
+
+    const group = screen.getByRole('group', { name: STAGE.recording })
+    expect(group).toBe(recording())
+    // The name is the line of words itself, and nothing else on the page has its id.
+    const label = recording().querySelector('.label')!
+    expect(group.getAttribute('aria-labelledby')).toBe(label.id)
+    expect(document.querySelectorAll(`[id="${label.id}"]`)).toHaveLength(1)
+
+    // Two buttons on the page are named alike: the stage's plays the piece, the group's plays the recording.
+    const named = screen.getAllByRole('button', { name: `${PLAYER.play} ${estuary.title}` })
+    expect(named).toEqual([stagePlay(estuary), play(estuary, group)])
+    expect(within(group).getAllByRole('button')).toEqual([play(estuary, group)])
+    expect(group.contains(stagePlay(estuary))).toBe(false)
+    expect(within(stageOf(estuary)).queryByRole('group', { name: STAGE.recording })).toBeNull()
+
+    // The one in the group is the recording's: it loads the audio, and the piece is left unopened.
+    fireEvent.click(within(group).getByRole('button', { name: `${PLAYER.play} ${estuary.title}` }))
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(script.asked).toHaveLength(0)
+  })
+
   it('shows no recording on the page of a playable piece that has none', () => {
     open(harbour.path)
 
     expect(stageOf(harbour)).toBeTruthy()
     expect(document.querySelector('.piece-recording')).toBeNull()
+    expect(screen.queryByRole('group', { name: STAGE.recording })).toBeNull()
     expect(screen.queryByText(STAGE.recording)).toBeNull()
     expect(document.querySelector('audio[controls]')).toBeNull()
     expect(document.querySelector('.wave')).toBeNull()

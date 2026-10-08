@@ -1560,6 +1560,43 @@ describe('a piece published as both', () => {
     expect(fake.announced.map((piece) => [piece.kind, piece.audioByteSize])).toEqual([['audio', null]])
   })
 
+  it('holds Publish back on an exported MP3 that is too large by itself, with the line audio has for it, and puts nothing together', async () => {
+    const fake = fakePublish()
+    const page = await setup({ publish: fake, exported: [mp3(61 * MB)] })
+    const tooLargeAlone = `ambient-town-2026-10-07-0636.mp3 is 61 MB, and a piece on ${PLACE.name} is 60 MB at most. Export the piece with fewer passes and publish that.`
+    await press('publish-kind-both')
+
+    // It is said before any press: the piece's own file could only add to it.
+    expect(words('publish-piece-note')).toBe(tooLargeAlone)
+    expect(info('publish-piece')).toBe(tooLargeAlone)
+    expect(button('publish-piece').disabled).toBe(true)
+    expect(page.pack).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
+    expect(fake.announced).toHaveLength(0)
+    expect(undescribedControls(page.container)).toEqual([])
+    // Nothing was pressed and nothing put together: shut, the top bar has nothing to say of it.
+    await page.shut()
+    expect(screen.queryByTestId('publish-note')).toBeNull()
+    await page.show()
+    expect(words('publish-piece-note')).toBe(tooLargeAlone)
+
+    // Audio says the same of the same file, and Playable alone waits for no MP3.
+    await press('publish-kind-audio')
+    expect(words('publish-piece-note')).toBe(tooLargeAlone)
+    await press('publish-kind-playable')
+    expect(screen.queryByTestId('publish-piece-note')).toBeNull()
+    expect(button('publish-piece').disabled).toBe(false)
+
+    // An export of a WAV alone that is too long for its MP3 to fit: said by its length, with no MP3 written to find out.
+    await press('publish-kind-both')
+    await page.exports([{ ...wav(1 * MB), durationSec: 41 * 60 }])
+    const tooLong = `At 41:00 the MP3 would be about 94 MB, and a piece on ${PLACE.name} is 60 MB at most. Export the piece with fewer passes and publish that.`
+    expect(words('publish-piece-note')).toBe(tooLong)
+    expect(button('publish-piece').disabled).toBe(true)
+    expect(page.pack).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
+  })
+
   it('says in the top bar that the two were too large together, when they were put together with the page shut', async () => {
     let finish: (bytes: Uint8Array) => void = () => {}
     const fake = fakePublish()
@@ -1588,10 +1625,6 @@ describe('a piece published as both', () => {
     expect(screen.queryByTestId('publish-note')).toBeNull()
   })
 
-  // This one fails for a fault in the page, not in the test: `PublishNote` in publish-panel.tsx
-  // shows whatever `needs` says while the stage is idle and nobody has looked, for every kind but
-  // audio. For a playable piece that was only ever a size. For both it is also the line that says
-  // to export first, which is no reason that nothing was sent: nothing was pressed since.
   it('says nothing in the top bar once the question about a file that clips is taken back with the export, as it says nothing for audio', async () => {
     for (const which of ['audio', 'both'] as const) {
       const page = await setup({ exported: [mp3(3 * MB, 1.2)] })
