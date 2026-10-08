@@ -38,6 +38,7 @@ const ADDRESS = `${PLACE_ADDRESS}/low-tide-k3x9qa`
 function served(patch: Record<string, unknown> = {}) {
   return {
     uid: 'c0ffee-0001',
+    kind: 'audio',
     status: 'receiving',
     title: 'Low tide',
     duration: 361.2,
@@ -54,6 +55,7 @@ function served(patch: Record<string, unknown> = {}) {
 function held(patch: Record<string, unknown> = {}) {
   return {
     uid: 'c0ffee-0001',
+    kind: 'audio',
     status: 'receiving',
     title: 'Low tide',
     durationSec: 361.2,
@@ -111,13 +113,14 @@ describe('the account’s published pieces', () => {
 })
 
 describe('announcing a piece', () => {
-  it('posts a form: the uid, the text, the size, the length, the wave and both covers', async () => {
+  it('posts a form: the uid, the kind, the text, the size, the length, the wave and both covers', async () => {
     vi.stubGlobal('document', { querySelector: () => ({ content: 'token-1' }) })
     const { server, asked } = answering(json(served(), 201))
     const wave = Array.from({ length: 120 }, (_, point) => point % 101)
 
     const piece = await server.announce({
       uid: 'c0ffee-0001',
+      kind: 'audio',
       title: 'Low tide',
       description: 'An ambient piece.\nIn D dorian.',
       tags: ['ambient', 'tape loop'],
@@ -136,9 +139,10 @@ describe('announcing a piece', () => {
     const form = asked[0].init.body as FormData
     expect(form).toBeInstanceOf(FormData)
     expect([...new Set(form.keys())].sort()).toEqual(
-      ['byte_size', 'cover', 'cover_small', 'description', 'duration', 'tags[]', 'title', 'uid', 'wave[]'].sort(),
+      ['byte_size', 'cover', 'cover_small', 'description', 'duration', 'kind', 'tags[]', 'title', 'uid', 'wave[]'].sort(),
     )
     expect(form.get('uid')).toBe('c0ffee-0001')
+    expect(form.get('kind')).toBe('audio')
     expect(form.get('title')).toBe('Low tide')
     expect(form.get('description')).toBe('An ambient piece.\nIn D dorian.')
     expect(form.getAll('tags[]')).toEqual(['ambient', 'tape loop'])
@@ -153,12 +157,45 @@ describe('announcing a piece', () => {
     expect(await small.text()).toBe('small')
   })
 
+  it('announces a playable piece as that kind, with no wave, and reads the kind back', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const { server, asked } = answering(json(served({ kind: 'playable', duration: 32, byte_size: 8192 }), 201))
+
+    const piece = await server.announce({
+      uid: 'c0ffee-0002',
+      kind: 'playable',
+      title: 'A small town',
+      description: '',
+      tags: [],
+      byteSize: 8192,
+      durationSec: 32,
+      wave: [],
+      cover: null,
+      coverSmall: null,
+    })
+
+    const form = asked[0].init.body as FormData
+    expect(form.get('kind')).toBe('playable')
+    expect(form.get('duration')).toBe('32')
+    expect(form.has('wave[]')).toBe(false)
+    expect(piece).toMatchObject({ kind: 'playable', durationSec: 32, byteSize: 8192 })
+  })
+
+  it('takes a piece for audio where the server says no kind, as one from before there were two', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const { kind: _none, ...before } = served(PUBLISHED)
+    const { server } = answering(json(list({ pieces: [before, { ...before, uid: 'c0ffee-0003', kind: 'something else' }] })))
+
+    expect((await server.list()).pieces.map((piece) => piece.kind)).toEqual(['audio', 'audio'])
+  })
+
   it('leaves the tags and the covers off when there are none', async () => {
     vi.stubGlobal('document', { querySelector: () => null })
     const { server, asked } = answering(json(served(), 201))
 
     await server.announce({
       uid: 'c0ffee-0001',
+      kind: 'audio',
       title: 'Low tide',
       description: '',
       tags: [],
@@ -183,6 +220,7 @@ describe('announcing a piece', () => {
 
     const piece = await server.announce({
       uid: 'c0ffee-0001',
+      kind: 'audio',
       title: 'Low tide',
       description: '',
       tags: [],
@@ -204,6 +242,7 @@ describe('announcing a piece', () => {
     )
     const announced = {
       uid: 'c0ffee-0001',
+      kind: 'audio',
       title: 'Low tide',
       description: '',
       tags: [],
@@ -239,6 +278,7 @@ describe('announcing a piece', () => {
     )
     const announced = {
       uid: 'c0ffee-0001',
+      kind: 'audio',
       title: 'Low tide',
       description: '',
       tags: [],

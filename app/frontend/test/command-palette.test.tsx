@@ -662,7 +662,7 @@ describe('usePaletteCommands', () => {
       'Brush size 3',
       'Brush size 4',
       'Show or hide the export panel',
-      'Show or hide Publish in the export panel',
+      'Show or hide Publish in the export panel, where a piece is uploaded',
       `Show Publish for ${PLACE.name}`,
       'Show or hide the agent',
       'Stop the agent',
@@ -689,7 +689,7 @@ describe('usePaletteCommands', () => {
     byTitle(list, 'Reseed').run()
     byTitle(list, 'Brush size 3').run()
     byTitle(list, 'Show or hide the export panel').run()
-    byTitle(list, 'Show or hide Publish in the export panel').run()
+    byTitle(list, 'Show or hide Publish in the export panel, where a piece is uploaded').run()
     byTitle(list, `Show Publish for ${PLACE.name}`).run()
     byTitle(list, 'Show or hide the agent').run()
     byTitle(list, 'Stop the agent').run()
@@ -725,6 +725,20 @@ describe('usePaletteCommands', () => {
     // Both are Publish by name, and the page is found with the export panel, which it is a page of.
     expect(found('publish')).toEqual(['panel.publish', 'panel.upload'])
     expect(found('export panel')).toEqual(['panel.export', 'panel.upload'])
+  })
+
+  it('leads "upload" and "publish" to the Publish page first, among every place the page lists', () => {
+    const { result } = renderHook(() => usePaletteCommands(actions()))
+    const first = (typed: string) => {
+      const [found] = searchPalette(typed, result.current, palettePlaces())
+      return found.kind === 'command' ? found.command.id : `place: ${found.place.action}`
+    }
+    // The library has an Upload of its own, for a sound: the word is in this command's name, so the page comes first.
+    expect(palettePlaces().some((place) => /^Upload a sound/.test(place.action))).toBe(true)
+    expect(first('upload')).toBe('panel.upload')
+    expect(first('upload piece')).toBe('panel.upload')
+    expect(first('publish')).toBe('panel.publish')
+    expect(first(PLACE.name)).toBe('panel.publish')
   })
 
   it('keeps one list from render to render, and each row calls what was handed over last', () => {

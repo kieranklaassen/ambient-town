@@ -485,8 +485,10 @@ column `kind`. It publishes audio as it did, and each row it writes is
 audio, which is what the column says of a row that does not say. A playable
 piece it shows as an audio piece whose audio is not there: the piece is in
 the list and has its page, and play says that it cannot be played. Nothing
-is lost, and the newer build shows it right again. One thing differs here
-too: a playable piece that is taken down while the older build runs, by its
+is lost, and the newer build shows it right again. Removing an account is
+not refused there, as it is by a build from before the Square: a build that
+has the Square removes an account's published pieces with it. One thing
+differs here too: a playable piece that is taken down while the older build runs, by its
 account or with its account, leaves its file on the volume, since that build
 looks for an `.mp3`. Nothing reads the file from then on, and no later piece
 is given its id for as long as the table stands. From the newer build's
@@ -540,8 +542,10 @@ PublishedPiece.where(kind: "playable").destroy_all
 ```
 
 Then `bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'` from the
-newer image, and `bin/kamal rollback <VERSION>` straight after. The audio
-pieces stay as they are. A playable piece left in would be an audio piece
+newer image, and `bin/kamal rollback <VERSION>` straight after: between the
+two the newer build runs without its column, and the Square answers 500
+while the front page and `/up` still answer (a rehearsal on 2026-10-08
+measured it). The audio pieces stay as they are. A playable piece left in would be an audio piece
 with no audio for good: a step forward makes every row audio again, and its
 `.ambient` file stays on the volume with nothing to remove it. SQLite takes
 the column out by building the table again, and the migration reads the
