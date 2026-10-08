@@ -304,7 +304,7 @@ what, and what was and was not checked.
 
 **Publishing.** The Export panel's **Publish** page works here as on the
 site, through the account: a piece is published to the Square as audio or as
-playable, listed and taken down, and the exported file is uploaded to
+playable, listed and deleted, and the exported file is uploaded to
 SoundCloud. Signed out, the page has the sign-in form. A piece's address, the
 Square and a track's link open in your browser. One thing is the site's:
 connecting a SoundCloud account is done there in a browser, the app says so
@@ -336,7 +336,7 @@ their takes and their audio files were on it; these are new, where `:id` and
 | `GET`, `POST /arrangements/:id/sound_files`, `GET /arrangements/:id/sound_files/:uid` | Its audio files, by way of the piece |
 | `PATCH /account`                                                | The account's name                                        |
 | `GET`, `POST /invitations`, `DELETE /invitations/:id`           | The invitations: listed, made, cancelled                  |
-| `GET`, `POST /published`, `PUT /published/:uid/audio?offset=N`, `DELETE /published/:uid` | The published pieces: listed, announced, sent in slices, taken down |
+| `GET`, `POST /published`, `PUT /published/:uid/audio?offset=N`, `DELETE /published/:uid` | The published pieces: listed, announced, sent in slices, deleted |
 | `GET`, `DELETE /soundcloud/connection`                          | Which SoundCloud account is connected, and disconnecting it |
 | `POST /soundcloud/draft`, `POST /soundcloud/uploads`, `GET /soundcloud/uploads/:uid`, `PUT /soundcloud/uploads/:uid/audio?offset=N`, `POST /soundcloud/uploads/:uid/retry` | A drafted text, and an upload: made, read, sent in slices, sent again |
 
@@ -408,7 +408,7 @@ engine's load. `docs/performance-meter.md` has the rest.
 `npm --prefix desktop test` drives the real window: joining and leaving an
 Ableton Link session, scan, a plug-in on the master with sound through it, its editor, a plug-in instrument, export
 through both, the CPU and memory figures, a restart, the menu's keys, a
-launch without the host, a folder it watches (picked, listed under its titles, a new file listed by itself, a stroke that has its sound after a restart, a session file that carries the recording), a session saved to a file, saved over it, saved as another, opened from the menu and from the dialog, and opened by starting the app with the file (the system's dialogs are answered by the test), the account (signing in under File, a save to the file and the account, a newer save opened, a clash settled, signing out, and the same items in the menu bar, against a stand-in for the server; and from the Export panel signed in, an export published to that stand-in as audio and taken down again, and the note that says where a SoundCloud account is connected, with its link handed to the system), a piece someone else shares (listed under Open from account, opened with its recording fetched by way of the piece, saved over from the save it was opened at, saved to a file and the piece with one Save, left on its file when the share ends and not asked for again, at the next launch either, against the same stand-in), the line to the account's stations (the page's own socket let in with the sign-in the shell adds to its handshake, nothing added for another address or for another window's page, nor once signed out, and no token anywhere the page can read; it needs no build of the app, only the shell), a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
+launch without the host, a folder it watches (picked, listed under its titles, a new file listed by itself, a stroke that has its sound after a restart, a session file that carries the recording), a session saved to a file, saved over it, saved as another, opened from the menu and from the dialog, and opened by starting the app with the file (the system's dialogs are answered by the test), the account (signing in under File, a save to the file and the account, a newer save opened, a clash settled, signing out, and the same items in the menu bar, against a stand-in for the server; and from the Export panel signed in, an export published to that stand-in as audio and deleted again, and the note that says where a SoundCloud account is connected, with its link handed to the system), a piece someone else shares (listed under Open from account, opened with its recording fetched by way of the piece, saved over from the save it was opened at, saved to a file and the piece with one Save, left on its file when the share ends and not asked for again, at the next launch either, against the same stand-in), the line to the account's stations (the page's own socket let in with the sign-in the shell adds to its handshake, nothing added for another address or for another window's page, nor once signed out, and no token anywhere the page can read; it needs no build of the app, only the shell), a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
 key from the clipboard, a conversation with a tool call through it, a key a
 login bash exports, the switch, and another model picked in Settings and by
 an agent. The keys there are made up and the model

@@ -1,6 +1,6 @@
 # Publishing a piece to the Square
 
-The **Publish** page of the **Export** panel in the top bar (in the top bar's menu on a small screen) has two destinations, and a switch over the cover says which: SoundCloud ([soundcloud.md](soundcloud.md)), or **the Square**, a public place on the site itself at `/square`. A piece is published there as one of two kinds, chosen on the page: **Audio**, where the piece is exported first and **Publish** sends the MP3 of that export, or **Playable**, where Publish sends the piece itself and whoever opens it plays it live. Either goes to the server with the page's cover, title, description and tags. From then on anyone can open the Square, with no account and no early access code, and listen to the piece there. The account that published a piece takes it down again from the same page.
+The **Publish** page of the **Export** panel in the top bar (in the top bar's menu on a small screen) has two destinations, and a switch over the cover says which: SoundCloud ([soundcloud.md](soundcloud.md)), or **the Square**, a public place on the site itself at `/square`. A piece is published there as one of two kinds, chosen on the page: **Audio**, where the piece is exported first and **Publish** sends the MP3 of that export, or **Playable**, where Publish sends the piece itself and whoever opens it plays it live. Either goes to the server with the page's cover, title, description and tags. From then on anyone can open the Square, with no account and no early access code, and listen to the piece there. The account that published a piece deletes it again from the same page, or on the Square itself, where each piece of its own has **Delete** while the account is signed in ([Deleting a piece](#deleting-a-piece)).
 
 The status bar has no Upload cell, and there is no Upload panel. The Export panel has two pages, switched by the two cells at its top, **Export** and **Publish**, and **Publish** under the exported files turns it to the same page; that press sends nothing. Find (Mod+K) has **Show or hide Publish in the export panel, where a piece is uploaded**, which is what "upload" finds first, and **Show Publish for the Square**, which opens the page turned to the Square and is what "publish" finds first. Below, "the panel" is the Export panel turned to its Publish page.
 
@@ -13,7 +13,7 @@ Nobody has heard a published piece. The sessions that built this cannot hear, an
 | **the Square** | The public place: a list at `/square` and a page for each piece. The owner chose the name on 2026-10-07. It is written in one place on each side (see [Picks the owner can change](#picks-the-owner-can-change)). |
 | **published piece** | What the server keeps for one account and shows to anyone: its file, two covers, a title, a description and tags. In the code, a `PublishedPiece`. |
 | **audio piece**, **playable piece** | The two kinds of published piece. An audio piece's file is an MP3, which plays as it was rendered. A playable piece's file is the piece itself, as Ambient Town saves one, and the visitor's browser plays it live ([A playable piece](#a-playable-piece)). |
-| **publish**, **take down** | To put a piece on the Square, and to remove it again with its audio and its covers. |
+| **publish**, **delete**, **take down** | To put a piece on the Square, and to remove it again with its audio and its covers. The control is called **Delete** (until 2026-10-08, Take down); a sentence still says that a piece is taken down, which is what deleting one does for everyone else. |
 | **name** | The account's name ([sharing.md](sharing.md)). It is the one thing of an account that listeners are shown, and never the email address. |
 | **address** | A piece's own page, `/square/<slug>`. The server makes the slug once, and it stays for as long as the piece is published. |
 
@@ -49,10 +49,10 @@ When it does not end well:
 
 - **A publish that is cut off leaves nothing public.** A piece becomes public in the same write that counts its last byte, and never before.
 - **The page keeps the file** through every refusal and every failure. The next press carries on from the byte the server holds. Another export of the piece is another publish, sent from its first byte, and a reloaded page has no export: the piece is exported again first.
-- **No room** is such a refusal: take a piece down, press Publish again, and the same bytes go up.
+- **No room** is such a refusal: delete a piece, press Publish again, and the same bytes go up.
 - **An account has one unfinished publish at most.** A new one takes its place. A tab whose publish gave way is told so in a sentence, keeps its file, and sends the piece again at the next press. An unfinished publish that has had no audio for an hour is removed the next time anyone publishes.
 
-Publishing the same piece twice makes two pieces. A published piece's text and cover are not edited: take it down and publish it again, which gives it a new address.
+Publishing the same piece twice makes two pieces. A published piece's text and cover are not edited: delete it and publish it again, which gives it a new address.
 
 ### Publishing a piece as playable
 
@@ -67,7 +67,7 @@ With **Playable** chosen, Publish sends the piece itself: the file a save to a f
 - **Its length** is given as one pass of the loop, which is what the server keeps for it; the list shows "Playable" where an audio piece has its length. It has no wave.
 - **Changed since**, the piece is put together again at the next press. Left as it was, a publish that was cut off carries on with the same file from the byte the server holds. A file is one piece's: another piece taking the field (New, or a session opened) lets go of it, whatever it was held for, and a piece that takes the field while the one pressed for is still being put together stops the publish, in a sentence, with nothing sent.
 - **A file that clips** is audio's question: a playable piece is not rendered, and is never asked it.
-- **In the account's list** a playable piece reads "Playable" and its date, and is taken down like any other.
+- **In the account's list** a playable piece reads "Playable" and its date, and is deleted like any other.
 
 ## Listening
 
@@ -124,9 +124,21 @@ One sound plays at a time: Play on the stage pauses an audio piece in the bar at
 
 **Publishing one** is the Playable cell on the Square's side of the Publish page ([Publishing a piece as playable](#publishing-a-piece-as-playable)). The server takes `kind=playable` with the announcement and the piece's file in the slices, at the addresses audio uses.
 
-## Taking a piece down
+## Deleting a piece
 
-Under Publish, **Your published pieces** lists what the account has on the Square, newest first, each with its title, its length and its date, **Open** and **Take down**. Take down asks once and says that the address stops working. It then removes the piece, its audio and its covers from the server, and the piece's page, audio and covers answer 404. A piece that was already gone, taken down in another tab, counts as taken down.
+The account that published a piece deletes it in either of two places. Both ask once, both remove the piece, its audio or its file, and its covers from the server, and after either the piece's page, file and covers answer 404 and the piece is off the Radio ([radio.md](radio.md)). A piece that was already gone, deleted in another tab or in the other place, counts as deleted.
+
+**On the Square itself**, signed in:
+
+- **In the list**, each piece of your own has **Delete** under its date. Nobody else is shown it on your pieces, and you are shown none on theirs.
+- **On the piece's own page**, Delete stands beside **Copy link**.
+- **Delete asks first, in place**: "Delete “Low tide” from the Square? Its page, its audio and its cover are removed, and its address stops working. This cannot be undone." with **Delete** and **Keep**. Keep has the focus when the question appears, so a second press of the same key deletes nothing, and Keep hands the focus back to Delete.
+- **Once it is deleted** the row leaves the list at once and the list is read again, so a row of the next page takes its place; a later page left with nothing leads back to the page before it. A piece's own page leads to the list. A line at the foot of the window says that the piece is deleted, until the next visit. A piece that was playing stops, and the bar at the foot goes.
+- **When it could not be deleted** the reason stands over the two answers, and the piece stays: the server's own sentence, that the server could not be reached, or that you are signed out.
+
+The Square's pages are the same for everyone: they are rendered on the server and kept, and nothing in them says whose a piece is. Once a page is drawn it asks the server which pieces are the visitor's (`GET /published/mine`), and Delete appears on those. A visitor who is not signed in is answered with none, in an answer that sets no cookie, and sees the Square as before. Signing in is done in Ambient Town: the Square has no sign-in of its own.
+
+**In the instrument**, under Publish, **Your published pieces** lists what the account has on the Square, newest first, each with its title, its length and its date, **Open** and **Delete**. Delete asks once and says that the address stops working. Find answers "delete" with **Show Publish for the Square**, after the commands that are Delete by name.
 
 It cannot be undone: published again, the piece has a new address. The site's owner takes down any account's piece from the server's console (`DEPLOYING.md`).
 
@@ -165,13 +177,14 @@ All of them but the text's are in `app/models/published_piece.rb`. The page read
 | `GET /published` | The account's own list as JSON, with the limits and what is used |
 | `POST /published` | Announces a piece. `kind` is `audio` or `playable`; left out, it is audio |
 | `PUT /published/<uid>/audio?offset=N` | A slice of its file, as raw bytes. A playable piece's file goes to this address too: it was named when audio was all there was |
-| `DELETE /published/<uid>` | Takes it down |
+| `DELETE /published/<uid>` | Deletes it |
+| `GET /published/mine` | Which published pieces are the visitor's own, each by its slug and its `uid`, with the token a delete is sent with. The Square's pages ask it once they are drawn. It answers anyone: a visitor who is not signed in, or an account with nothing published, gets no pieces, no token and no cookie. Every answer is sent `Cache-Control: no-store`, so neither a browser nor anything in front of the server keeps it |
 
 - **The slug** is the title in plain letters, then six characters drawn by lot: `low-tide-k3x9qa`. Two pieces with one title have two addresses. It is made once and does not change for as long as the piece is published.
 - **Each public address is written one way.** A query, a closing slash or a doubled slash is sent to the address without it, and a format suffix (`/square.json`, `/square/<slug>.mp3`) answers 404.
 - **An unfinished, taken-down or unknown piece answers 404** at its page, its file and its covers, and so does a page past the end of the list. It is the site's plain 404 page.
-- **Nothing public holds an email address**, or the id an account knows a piece by, or a row's number. The `/published` addresses are the signed-in account's alone, answer JSON, and name a piece by an id the page made (`uid`).
-- **The public pages and files set no cookie.**
+- **Nothing public holds an email address**, or the id an account knows a piece by, or a row's number. The `/published` addresses are the signed-in account's alone, answer JSON, and name a piece by an id the page made (`uid`). `/published/mine` is the one that answers a visitor who is not signed in, and tells them of nothing. Its answers are never to be kept (`no-store`), and no other site's page is let read them: the server sends no cross-site header.
+- **The public pages and files set no cookie**, and neither does the answer to a page's question whose pieces it shows, for a visitor who is not signed in.
 
 ## What the server stores, and where
 
@@ -213,10 +226,10 @@ Not checked:
 
 ## From the Mac app
 
-The Mac app publishes as the site does, through the account it is signed in to under **File**. Its shell makes the requests with the sign-in it holds (`desktop/account.mjs`), and what its page may ask for a published piece is four lines there: the list, a piece announced, a slice of its file, a piece taken down. The server takes the app's sign-in for these as it takes a browser's, so nothing on the server is different for a piece from the app.
+The Mac app publishes as the site does, through the account it is signed in to under **File**. Its shell makes the requests with the sign-in it holds (`desktop/account.mjs`), and what its page may ask for a published piece is four lines there: the list, a piece announced, a slice of its file, a piece deleted. The server takes the app's sign-in for these as it takes a browser's, so nothing on the server is different for a piece from the app.
 
 - **Signed out**, the Square's side has the sign-in form (**Sign in to ambient.town to publish on the Square.**), which signs the app in as File does. No early access code is asked for.
-- **Signed in**, the side is the same as on the site: what the account holds, Audio or Playable, **Publish**, the address, and the account's pieces each with **Take down**.
+- **Signed in**, the side is the same as on the site: what the account holds, Audio or Playable, **Publish**, the address, and the account's pieces each with **Delete**. Which pieces are the visitor's own is something the Square's pages ask in a browser (`/published/mine`); the app shows none of those pages and its shell does not ask it.
 - **Open**, **Open the Square** and a piece's **Open** hand the address to your browser, since the Square's pages are the site's. The window stays as it is, and the info text says so.
 - **An audio piece of a piece that plays a VST3 or Audio Unit plug-in** is the export, which the Mac app renders through the plug-in. That is the one way such a piece reaches the Square as it sounds. A playable piece carries no plug-in (see **Not built**).
 - **A Mac app from before this** (the one in Applications until it is built or downloaded again) still says that publishing is done on the site: the page and the shell ship together.
@@ -233,7 +246,7 @@ An agent has three tools for the Square's side of the Publish page, and no tool 
 
 - `get_published` reads what the side shows: the limits and what is used, the account's published pieces each with an id (`pieceId`), its kind and its address, the Square's address, which kind a press would publish (`kind`), where a publish stands (`encoding` while the MP3 is written from an exported WAV, `packing` while a playable piece is put together), and what is needed before a publish can start, in every build. `writesMp3` is true when the last export is only a WAV, so that a press of Publish writes the MP3 from it first. With nothing exported, what is needed says so and names `export_audio`. With `waitSec` it waits for a running publish to end and reads the address back.
 - `set_published` chooses what a press of Publish publishes, `audio` or `playable`, as the two cells do, and answers as `get_published` does. It is refused while a publish runs, from the press on, and in a build that cannot publish. Choosing is not publishing: the press is still the person's, and the line above Publish tells them what a playable piece gives away.
-- `unpublish_piece` takes a published piece down by the `pieceId` that `get_published` hands out, never by a title. It cannot be undone: the tool is marked so, and tells the agent to ask the person first. A piece that was already gone is reported as taken down.
+- `unpublish_piece` deletes a published piece by the `pieceId` that `get_published` hands out, never by a title. It is what Delete does, in the instrument and on the Square: `find_tools` answers "delete" with it. It cannot be undone: the tool is marked so, and tells the agent to ask the person first. A piece that was already gone is reported as taken down.
 
 Publish and Publish anyway are the person's own press, as a public SoundCloud track is. An agent prepares the title, the description, the tags and the cover with `set_soundcloud`, since they are one set for both destinations. It exports the piece with `export_audio`, since what the person publishes as audio is the MP3 of the last export: exported as MP3 or as both, the file that was measured goes up as it is. A playable piece waits for no export. `set_soundcloud`'s `file` (`wav` or `mp3`) chooses what goes to SoundCloud and nothing here. It then reads the result with `get_published`, and `get_state` has a short `published` block and a hint while a publish runs or has failed. No answer holds an email address or picture data, and every refusal names the next step and whose it is. `get_published` and `unpublish_piece` run on a remote too, since what an account has published is the account's; `set_published` is refused there, as a publish is. `upload_to_soundcloud` refuses while a publish runs, as the panel's Upload does, and until `export_audio` has made a file. Find has **Show Publish for the Square**, which opens the Export panel on its Publish page turned to the Square, beside **Show or hide Publish in the export panel, where a piece is uploaded**. Every new control has info text, and no key was added. See `docs/agent-native.md`.
 
@@ -274,6 +287,8 @@ The name is the owner's own choice. Each of the others is a pick the owner has n
 | A playable piece is the piece as it stands, with nothing exported and nothing saved | `pieceFile` in `app/frontend/pages/live/use-saved-sessions.ts`, which `index.tsx` hands to `usePublish` as `piece`. |
 | A sound with no audio here stops a playable publish | The same `pieceFile`, with the sentences in `noAudioFor` and `noRecordingFor`. A save to a file leaves such a sound out. |
 | An agent may choose the kind | `set_published` in `app/frontend/agent/tools/publish.ts`. Taking the tool out leaves the choice to the two cells. |
+| A piece is deleted on the Square itself, by the account that published it | `mine` in `PublishedPiecesController` and its route say which pieces are the visitor's; `app/frontend/pages/public-pieces/delete.tsx` shows Delete on them. Without the two, a piece is deleted from the instrument alone, as before. |
+| The control is called Delete, and Keep has the focus when it asks | `OWN` in `app/frontend/pages/public-pieces/copy.ts` and `DeleteAsk` in `delete.tsx` for the Square; `Published` in `publish-panel.tsx` for the instrument, where the question's first answer has the focus. |
 | Publishing is never an agent's | The agent's host is handed the publish state without its `publish` (`app/frontend/agent/host.ts`), and the matrix has a person-only row for it (`app/frontend/agent/coverage.ts`). |
 | A piece is shown under the account's current name | `PublishedPiece#public_summary` reads the name as it is now. Keeping the name a piece was published under would take a column. |
 | Accounts stay by invitation | Not this work's ([sharing.md](sharing.md)). The calls not to build an owner's take-down control, reporting, a deeper check of the audio and a cap on the whole Square rest on it. |
@@ -287,6 +302,7 @@ The name is the owner's own choice. Each of the others is a pick the owner has n
 | The public pages and files on the server | `app/controllers/public_pieces_controller.rb`, `app/views/layouts/public_pieces.html.erb`, `config/routes.rb` |
 | The public pages in the browser | `app/frontend/pages/public-pieces/`, `app/frontend/entrypoints/public-pieces.tsx` and `public-pieces.css` |
 | The player | `app/frontend/pages/public-pieces/playback.ts`, `player.tsx`, `wave.tsx` |
+| Delete, on a piece of the visitor's own | `app/frontend/pages/public-pieces/own.ts` (which pieces are the visitor's, and the delete), `delete.tsx` (the control and its question); `mine` in `app/controllers/published_pieces_controller.rb` |
 | A playable piece's page | `app/frontend/pages/public-pieces/stage.tsx` (the controls), `stage-engine.ts` (asks for the script by its address) |
 | What plays a playable piece | `app/frontend/player/stage.ts` (the piece opened and played, the field), `wander.ts` (By itself), `app/frontend/entrypoints/playable.ts` (the script the page asks for); it stands on the set player's way from a file to sound ([player.md](player.md)) |
 | Rendering on the server | `app/frontend/ssr/render.tsx`, `ssr.tsx` |
@@ -332,7 +348,7 @@ On Linux, on a virtual screen, the app's real shell (Electron, with the page it 
 - **Signed out**: the Square's side asked for the sign-in to the server by its name; signing in there signed the app in with no early access code.
 - **Audio**: Publish wrote the MP3 from the WAV, sent it and ended on the address. With no cookie and no token the piece's page answered 200 with its title and the account's name, its audio was an MP3 of the size the app sent, and the radio's list had it. **Open** handed the address to the shell's `openExternal` and opened no window.
 - **Playable**: published from the app, its file fetched with no sign-in is a zip, and its page in headless Chromium started on Play with no error.
-- **The same account on the site**, signed in from Chromium, listed both pieces. **Take down** in the app made the piece's page answer 404.
+- **The same account on the site**, signed in from Chromium, listed both pieces. **Delete** in the app made the piece's page answer 404.
 - **SoundCloud**: with no account connected the app said to connect on the site and its link went to `openExternal`; connected on the site in Chromium, the app showed the account when its window came to the front; Upload sent the exported file, a WAV of more than one slice (8 MB), and ended on the track's link; Disconnect let go of it.
 - **The shell's own suite** (`npm --prefix desktop test`) exports, publishes and takes down against its stand-in server, and reads the SoundCloud note and its link.
 
@@ -372,6 +388,22 @@ Nobody has heard one either. Measured on one machine, in headless Chromium, agai
 
 Not checked: listening; Safari, Firefox and a real phone (where a browser wants the audio context made in the press, the page does that, and what happens there is untried); a piece with a long recording, or one near the size limit, in a browser (the refusals are in the tests); a piece that plays an audio file of a watched folder or of the library, in a browser (the tests cover the file); a piece whose maker wrote follow rules, in a browser (the tests cover it); a site that is its owner's alone, in a browser; a browser old enough to have no rounded rectangle (the strokes are drawn square there, by a test's account); a screen reader on a phone, whose swipes may not move the dials; the production build behind Thruster; and a person choosing Playable and pressing Publish.
 
+### Deleting a piece on the Square
+
+Added on 2026-10-08. Nobody has seen it either: it was checked by the tests and once in headless Chromium against a local server in development, with early access on, no auto-login and no proxy in front, with two made-up accounts (`/mnt/project-files/ambient-live/square-delete/` has the script and its pictures).
+
+- **A visitor with no account** saw the list and a piece's page with no Delete on them. Each page asked once whose pieces it shows and was answered 200 with none and no cookie; the browser held no cookie afterwards, and nothing was written to its console.
+- **A second account** had Delete on its own piece and on none of the first account's.
+- **At 1280 pixels wide** a row of one's own is as tall as another's, with its wave and its date where theirs are and Delete under the date. Delete asked in the row; Keep had the focus, a press of Enter kept the piece, and the focus went back to Delete.
+- **A piece deleted while it played** left the list, the sound stopped, the bar at the foot went and the foot said so. Its file was gone from the disk, a visitor was answered 404 at its page, its audio and both covers, and the Radio's list no longer had it.
+- **A playable piece deleted from its own page** led to the list, and its page and its file answered 404.
+- **At 390 pixels wide with touch** Delete stands at the end of a row's second line, 40 pixels tall, the two answers are 40 tall, nothing scrolls sideways, and a tap deletes, from the list and from a piece's page.
+- **A piece deleted in another tab** was deleted here too: the server answered 404 and the page said the piece is deleted.
+- **In the instrument** the Publish page's list has Delete on a piece and asks "Delete it?"; Find answers "delete" with the way there, and `find_tools` answers "delete my track from the square" with `unpublish_piece`.
+- **The tests**: the answer to whose pieces a page shows (a stranger in front of early access and on a site that is its owner's alone, another account, an unfinished publish, the token where forged requests are refused), the page's side against a stand-in server, the list and a piece's page against a stand-in for both, what plays letting go of a deleted piece, and the server's rendering, which is the same for everyone.
+
+Not checked: Safari, Firefox and a real phone; the live site and the proxy in front of it; the production build behind Thruster; a list long enough to have a second page, in a browser (the tests cover it); a screen reader; and a person pressing it.
+
 ### Look at these once it is live
 
 - **Listen to a piece** on the Square, from the list and from its own page, to its end.
@@ -383,7 +415,7 @@ Not checked: listening; Safari, Firefox and a real phone (where a browser wants 
   ```
 
   prints `206 audio/mpeg`.
-- **Publish a first real piece**, of a few minutes, and take one down.
+- **Publish a first real piece**, of a few minutes, and delete one: once from the Square, signed in, and once from the Publish page.
 - **Publish from an export that is only a WAV**, and listen to the MP3 the press wrote.
 - **Publish a piece as Playable**, one with a recording in it, and open its page in Safari on a phone: press Play, leave it to go by itself through a scene change, then take it by hand.
 - **Paste a piece's address** somewhere that shows a preview, and see its title, the name and its cover.

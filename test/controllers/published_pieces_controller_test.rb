@@ -480,6 +480,89 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_equal MP3, File.binread(kept.path)
   end
 
+  test "a page of the public place is told which pieces are the visitor's own: the published ones, newest first, by slug and uid, with a token" do
+    travel_to Time.utc(2026, 10, 7, 1, 2, 3)
+    older = publish
+    travel 1.minute
+    newer = publish(OTHER_UID, AMBIENT, kind: "playable")
+    post published_pieces_path, params: form(OTHER_MP3, uid: THIRD_UID)
+    assert_equal "receiving", response.parsed_body["status"]
+
+    get mine_published_pieces_path, headers: FETCHED
+
+    assert_response :ok
+    assert_equal [ { "slug" => newer.slug, "uid" => OTHER_UID }, { "slug" => older.slug, "uid" => UID } ], response.parsed_body["pieces"]
+    assert_predicate response.parsed_body["token"], :present?
+    assert_equal %w[ pieces token ], response.parsed_body.keys
+    assert_equal "no-store", response.headers["Cache-Control"]
+  end
+
+  test "nobody is told of another account's pieces, and an account with none of its own is handed no token and no cookie" do
+    publish
+    sign_in_as(users(:other))
+
+    get mine_published_pieces_path, headers: FETCHED
+
+    assert_response :ok
+    assert_equal({ "pieces" => [] }, response.parsed_body)
+    assert_nil response.headers["Set-Cookie"]
+    assert_equal "no-store", response.headers["Cache-Control"]
+  end
+
+  test "a stranger who asks which pieces are theirs is answered with none, in front of early access, is sent no cookie, and the answer is not to be kept" do
+    publish
+    sign_out
+
+    [ ->(&asked) { asked.call }, method(:with_early_access), method(:with_forgery_protection), method(:with_owner_only) ].each do |site|
+      site.call do
+        get mine_published_pieces_path, headers: FETCHED
+
+        assert_response :ok
+        assert_equal({ "pieces" => [] }, response.parsed_body)
+        assert_nil response.headers["Set-Cookie"]
+        # Nothing keeps the answer, a stranger's either, and no other site's page is let read it.
+        assert_equal "no-store", response.headers["Cache-Control"]
+        assert_nil response.headers["Access-Control-Allow-Origin"]
+      end
+    end
+  end
+
+  test "on a site that is its owner's alone another account's sign-in is told of no pieces, as it is turned away everywhere else" do
+    sign_in_as(users(:other))
+    publish
+
+    with_owner_only do
+      get mine_published_pieces_path, headers: FETCHED
+
+      assert_response :ok
+      assert_equal({ "pieces" => [] }, response.parsed_body)
+    end
+  end
+
+  test "where forged requests are refused, the token a page was handed takes its piece down, and a take-down without it is refused" do
+    gone = publish
+    kept = publish(OTHER_UID, OTHER_MP3)
+
+    with_forgery_protection do
+      get mine_published_pieces_path, headers: FETCHED
+      token = response.parsed_body.fetch("token")
+
+      delete published_piece_path(OTHER_UID), headers: FETCHED
+      assert_response :unprocessable_entity
+      assert_equal({ "error" => "This page is out of date. Reload it and try again." }, response.parsed_body)
+
+      delete published_piece_path(UID), headers: FETCHED.merge("X-CSRF-Token" => token)
+      assert_response :ok
+      assert_equal [ OTHER_UID ], listed_uids
+
+      get mine_published_pieces_path, headers: FETCHED
+      assert_equal [ { "slug" => kept.slug, "uid" => OTHER_UID } ], response.parsed_body["pieces"]
+    end
+
+    assert_equal [ kept ], PublishedPiece.all.to_a
+    assert_not File.exist?(gone.path)
+  end
+
   test "a thirty-first announcement within a minute is turned away in a sentence" do
     with_announcements_counted do
       30.times do
@@ -546,6 +629,14 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
       yield
     ensure
       disk.singleton_class.send(:remove_method, :upload)
+    end
+
+    # As production is set: the test environment turns the check for forged requests off.
+    def with_forgery_protection
+      previous, ActionController::Base.allow_forgery_protection = ActionController::Base.allow_forgery_protection, true
+      yield
+    ensure
+      ActionController::Base.allow_forgery_protection = previous
     end
 
     # The tests keep nothing in the cache, so no announcement would be counted: here they are.

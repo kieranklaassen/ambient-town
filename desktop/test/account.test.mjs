@@ -449,7 +449,8 @@ describe('signed in', () => {
     const uid = '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'
     // Each with the paths beside it that are not asked for: a uid that is no uid, an offset that is no count.
     const asks = [
-      ['GET', '/published'],
+      // Which pieces are the visitor's own is the Square's pages' to ask, in a browser.
+      ['GET', '/published', '/published/mine'],
       ['POST', '/published'],
       ['PUT', `/published/${uid}/audio?offset=0`, `/published/${uid}/audio?offset=`, `/published/a b/audio?offset=0`, `/published/${uid}/audio?offset=1e3`],
       ['PUT', `/published/${uid}/audio?offset=8388608`],

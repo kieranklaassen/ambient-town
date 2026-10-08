@@ -11,7 +11,7 @@
 // takes and the audio files they use, who a session is shared with and a copy
 // of it, the account's name and the invitations to the site, the pieces the
 // account has published on the site's public place (the list, a piece
-// announced, its file in slices, a piece taken down) and the account's
+// announced, its file in slices, a piece deleted) and the account's
 // SoundCloud (who is connected, a draft of the text, an upload and its
 // audio), and nothing else on that server. Connecting to SoundCloud is not on
 // the list: that is a browser's, on the site, where SoundCloud sends the

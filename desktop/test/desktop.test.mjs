@@ -2554,7 +2554,7 @@ describe(
       await page.getByTestId('saved-session-open').waitFor({ state: 'detached' })
     })
 
-    it('publishes the exported piece through the account, takes it down again, and says where SoundCloud is connected', async () => {
+    it('publishes the exported piece through the account, deletes it again, and says where SoundCloud is connected', async () => {
       // Signing in here reaches what the account publishes too. Both ways out are the Publish page of the
       // top bar's Export panel, which opens on its Export page: the piece is exported first.
       await call('set_account_name', { name: 'Rain Owner' })

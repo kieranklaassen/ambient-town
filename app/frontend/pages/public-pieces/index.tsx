@@ -1,8 +1,9 @@
-import { Link } from '@inertiajs/react'
+import { Link, router } from '@inertiajs/react'
 
 import { PLACE } from '@/lib/place'
 
 import { HOME, LIST, PAGER, STAGE } from './copy'
+import { DeleteAsk, DeleteButton, useDelete, useOwned } from './delete'
 import { Layout, useTitle } from './layout'
 import { clock, pagePath, type PublicPiece } from './piece'
 import { Play } from './player'
@@ -24,8 +25,21 @@ interface IndexProps {
  * The list of published pieces, newest first, for anyone. It is rendered on the server
  * (ssr/render.tsx) and can be read without the page's script: each title is a link to the
  * piece's own page, where the browser's own audio control plays it.
+ *
+ * A visitor who is signed in has Delete on each piece of their own (delete.tsx). A piece
+ * deleted from here leaves the list at once, and the list is then read again, so that a row
+ * of the next page takes its place. A later page that is left with nothing leads back to the
+ * page before it.
  */
 export default function Index({ title, pieces, page, older, newer }: IndexProps) {
+  const { gone } = useOwned()
+  const shown = pieces.filter((piece) => !gone.has(piece.slug))
+  const deleted = (piece: PublicPiece, visit: { onFinish: () => void }) => {
+    const left = shown.filter((row) => row.slug !== piece.slug)
+    if (left.length === 0 && page > 1) router.visit(pagePath(page - 1), visit)
+    else router.reload(visit)
+  }
+
   useTitle(title)
 
   return (
@@ -34,10 +48,10 @@ export default function Index({ title, pieces, page, older, newer }: IndexProps)
         <h1>{PLACE.title}</h1>
         <p className="lead">{LIST.lead}</p>
       </div>
-      {pieces.length > 0 ? (
+      {shown.length > 0 ? (
         <ol className="pieces-list">
-          {pieces.map((piece) => (
-            <Row key={piece.slug} piece={piece} rows={pieces} />
+          {shown.map((piece) => (
+            <Row key={piece.slug} piece={piece} rows={shown} deleted={deleted} />
           ))}
         </ol>
       ) : (
@@ -77,10 +91,20 @@ export default function Index({ title, pieces, page, older, newer }: IndexProps)
 
 Index.layout = Layout
 
-/** One piece of the list. `rows` is the page of the list it stands in: what plays on after it. */
-function Row({ piece, rows }: { piece: PublicPiece; rows: PublicPiece[] }) {
+interface RowProps {
+  piece: PublicPiece
+  /** The page of the list it stands in: what plays on after it. */
+  rows: PublicPiece[]
+  /** What the list does once this piece was deleted from it. */
+  deleted: (piece: PublicPiece, visit: { onFinish: () => void }) => void
+}
+
+/** One piece of the list. On a piece of the visitor's own, Delete stands under the date, and its question under the row. */
+function Row({ piece, rows, deleted }: RowProps) {
+  const deleting = useDelete(piece, (visit) => deleted(piece, visit))
+
   return (
-    <li className="piece-row">
+    <li className="piece-row" data-own={deleting.mine || undefined}>
       {piece.coverSmall ? (
         <img className="piece-cover" src={piece.coverSmall} width={56} height={56} alt="" loading="lazy" decoding="async" />
       ) : (
@@ -111,6 +135,8 @@ function Row({ piece, rows }: { piece: PublicPiece; rows: PublicPiece[] }) {
         </>
       )}
       <span className="piece-date">{piece.publishedOn}</span>
+      <DeleteButton piece={piece} deleting={deleting} className="piece-delete" />
+      <DeleteAsk piece={piece} deleting={deleting} />
     </li>
   )
 }

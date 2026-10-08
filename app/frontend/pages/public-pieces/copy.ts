@@ -79,5 +79,30 @@ export const STAGE = {
   field: 'The field. A press on a stroke takes its sound out, and another brings it back.',
 }
 
+/**
+ * What an account is offered on a piece of its own, and nobody else is shown. The server says
+ * which pieces those are once the page is drawn (own.ts).
+ */
+export const OWN = {
+  /** On the piece. To a reader it is followed by the piece's title. */
+  delete: 'Delete',
+  /** The question Delete asks first. A playable piece has a file where an audio piece has its audio. */
+  ask: (title: string, playable: boolean) =>
+    `Delete “${title}” from ${PLACE.name}? Its page, its ${playable ? 'file' : 'audio'} and its cover are removed, and its address stops working. This cannot be undone.`,
+  /** The two answers. */
+  yes: 'Delete',
+  keep: 'Keep',
+  /** On the first answer while the delete is on its way. */
+  deleting: 'Deleting',
+  /** At the foot of the window once the piece is gone. */
+  deleted: (title: string) => `“${title}” is deleted from ${PLACE.name}.`,
+  /** Under the question when the piece is still there, before why. */
+  failed: (title: string, why: string) => `“${title}” was not deleted. ${why}`,
+  unreachable: 'The server could not be reached. Try again.',
+  signedOut: 'You are signed out. Sign in to Ambient Town, then delete it here or under Publish in the Export panel.',
+  notYours: 'This piece is not among your published pieces. Reload the page.',
+  answered: (status: number) => `The server answered ${status}.`,
+}
+
 /** A visit inside these pages that the server answered 404. */
 export const GONE = `That piece is not on ${PLACE.name} any more. It may have been taken down.`

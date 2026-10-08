@@ -586,7 +586,7 @@ describe('unpublish_piece', () => {
     const tool = agentTool('unpublish_piece')!
     expect(tool.consequential).toBe(true)
     expect(tool.description).toMatch(/ask the person first/i)
-    // The sentence Take down asks with.
+    // The sentence Delete asks with.
     expect(tool.description).toContain(`comes off ${PLACE.name}, and its address stops working`)
     expect(tool.input.required).toEqual(['pieceId'])
     expect(agentTool('get_published')!.readOnly).toBe(true)
@@ -818,7 +818,8 @@ describe('publishing in the parity matrix', () => {
       `${side}, Publish`,
       'Publish anyway',
       'Your published pieces',
-      'Take down',
+      'Delete on a row of Your published pieces',
+      'Delete under the date of a piece of your own',
     ]) {
       expect(wheres, control).toContain(control)
     }
