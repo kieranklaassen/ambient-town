@@ -375,6 +375,9 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_equal ViteRuby.instance.manifest.path_for("playable.ts"), props["engine"]
     assert_match %r{\A/vite-test/assets/playable-[\w-]+\.js\z}, props["engine"]
     assert Rails.public_path.join(props["engine"].delete_prefix("/")).file?
+    # The page reads the script by what it exports. A build that took an entry's exports for
+    # unused would leave the file empty (vite.config.ts).
+    assert_match(/export\s*\{[^}]*\bas openStage\b/, Rails.public_path.join(props["engine"].delete_prefix("/")).read)
 
     title = "High water by Sam · #{PublicPiecesController::TITLE}"
     assert_equal title, props["title"]

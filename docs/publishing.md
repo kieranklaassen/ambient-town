@@ -281,6 +281,23 @@ Not checked:
 
 Left as it is: a `HEAD` request for a piece's audio behind Thruster answers with its type and no length. Players ask with `GET`.
 
+### A playable piece
+
+Nobody has heard one either. Measured on one machine, in headless Chromium, against the development server with the site's script as the build makes it, with the town demo's piece (`standalone/public/town.ambient`: four sounds, four scenes, one cue, 8 KB, since its sounds are made in the page):
+
+- **Published through the account's endpoints** with `kind=playable`, and listed on the Square beside an audio piece. A file that is no zip was refused on its first slice in its own sentence, and a kind the server does not know when it was announced.
+- **Before a press** the page had asked for the script and for nothing of the piece, and no audio context existed.
+- **The press of Play** made the audio context inside the press, fetched the piece, said how far its sounds had got, and the piece played in under two seconds from the press. That it sounds was read from a tap on whatever was connected to the context's output: the context running, its clock moving, and a signal on the tap.
+- **By itself** it stayed in its first scene for one pass of the loop (16 bars, 32 seconds) and went to the next, with that scene's dials.
+- **A hand**: a scene pressed waited for its bar and came in, and By itself went off and the scene stayed. A dial moved by the keyboard and by a press along it. A sound's cell and a press on a stroke of the field took sounds out and brought them back. A cue played and took nothing. Reset put the piece back as composed, and By itself handed it back into the scene it was in.
+- **Stop, Play again, and leaving the page**: the audio context was closed once the page was left.
+- **From the list**: with an audio piece playing, the playable row's play paused it, opened the piece's page and started the piece.
+- **At 390 pixels wide with touch**, the same, with taps: the controls stand under one another and nothing scrolls sideways.
+- **The weight**: the Square's own script is 339,701 bytes in 15 files with the stage's controls in it, the landing page's is as it was (428,036), and the script that plays a piece is 2,021,916 bytes in 54 files, fetched only on a playable piece's page. The bundle that renders pages on the server has none of the engine in it.
+- **The tests**: the wander against a stand-in, the stage on the library's engine over its mocks, the page against a stand-in for the script, the list and what plays, the server's rendering, and the model, both controllers and the isolation headers in Rails. The whole Rails suite (821 tests) and the whole page suite (9,379 tests) pass, on Ruby 3.3.6.
+
+Not checked: listening; Safari, Firefox and a real phone (where a browser wants the audio context made in the press, the page does that, and what happens there is untried); a piece with recordings in it, and one near the size limit; a piece whose maker wrote follow rules, in a browser (the tests cover it); the production build behind Thruster; and publishing one from the panel, which is not built.
+
 ### Look at these once it is live
 
 - **Listen to a piece** on the Square, from the list and from its own page, to its end.
