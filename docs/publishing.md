@@ -242,12 +242,12 @@ Not checked:
 
 ## From the Mac app
 
-The Mac app publishes as the site does, through the account it is signed in to under **File**. Its shell makes the requests with the sign-in it holds (`desktop/account.mjs`), and what its page may ask for a published piece is four lines there: the list, a piece announced, a slice of its file, a piece deleted. The server takes the app's sign-in for these as it takes a browser's, so nothing on the server is different for a piece from the app.
+The Mac app publishes as the site does, through the account it is signed in to under **File**. Its shell makes the requests with the sign-in it holds (`desktop/account.mjs`), and what its page may ask for a published piece is five lines there: the list, a piece announced, a slice of its file, a slice of the file of a piece published as both (whose audio then goes where a file otherwise does), a piece deleted. The server takes the app's sign-in for these as it takes a browser's, so nothing on the server is different for a piece from the app.
 
 - **Signed out**, the Square's side has the sign-in form (**Sign in to ambient.town to publish on the Square.**), which signs the app in as File does. No early access code is asked for.
-- **Signed in**, the side is the same as on the site: what the account holds, Audio or Playable, **Publish**, the address, and the account's pieces each with **Delete**. Which pieces are the visitor's own is something the Square's pages ask in a browser (`/published/mine`); the app shows none of those pages and its shell does not ask it.
+- **Signed in**, the side is the same as on the site: what the account holds, Audio, Playable or Both, **Publish**, the address, and the account's pieces each with **Delete**. Which pieces are the visitor's own is something the Square's pages ask in a browser (`/published/mine`); the app shows none of those pages and its shell does not ask it.
 - **Open**, **Open the Square** and a piece's **Open** hand the address to your browser, since the Square's pages are the site's. The window stays as it is, and the info text says so.
-- **An audio piece of a piece that plays a VST3 or Audio Unit plug-in** is the export, which the Mac app renders through the plug-in. That is the one way such a piece reaches the Square as it sounds. A playable piece carries no plug-in (see **Not built**).
+- **An audio piece of a piece that plays a VST3 or Audio Unit plug-in** is the export, which the Mac app renders through the plug-in. That is the one way such a piece reaches the Square as it sounds. A playable piece carries no plug-in (see **Not built**); published as both, its recording is that export and its live playing is without the plug-in.
 - **A Mac app from before this** (the one in Applications until it is built or downloaded again) still says that publishing is done on the site: the page and the shell ship together.
 
 ## Where it does not work
@@ -372,7 +372,7 @@ On Linux, on a virtual screen, the app's real shell (Electron, with the page it 
 - **Playable**: published from the app, its file fetched with no sign-in is a zip, and its page in headless Chromium started on Play with no error.
 - **The same account on the site**, signed in from Chromium, listed both pieces. **Delete** in the app made the piece's page answer 404.
 - **SoundCloud**: with no account connected the app said to connect on the site and its link went to `openExternal`; connected on the site in Chromium, the app showed the account when its window came to the front; Upload sent the exported file, a WAV of more than one slice (8 MB), and ended on the track's link; Disconnect let go of it.
-- **The shell's own suite** (`npm --prefix desktop test`) exports, publishes and takes down against its stand-in server, and reads the SoundCloud note and its link.
+- **The shell's own suite** (`npm --prefix desktop test`) exports, publishes as audio and as both and takes each down against its stand-in server, and reads the SoundCloud note and its link. Both was tried in the shell there and nowhere else: not against the Rails app, as Audio and Playable were above.
 
 Not checked: a Mac, and the packaged app; the live site and the real SoundCloud; a piece that plays a plug-in; a published piece larger than one slice (8 MB) in the real shell (the SoundCloud upload above was two slices, and goes the same way); the proxy the sites share, which a large slice also passes through; listening.
 
