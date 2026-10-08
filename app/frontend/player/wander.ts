@@ -9,7 +9,9 @@
 // one pass of the loop. And each of the three dials that no scene sets drifts
 // slowly inside a stretch about its rest, so a piece with no scenes at all
 // still breathes: sounds leave and come back as Energy falls and rises, the
-// room opens and closes, the mix darkens and clears.
+// room opens and closes, the mix darkens and clears. A scene captured in
+// Perform sets all three dials, so a piece with such scenes moves by its
+// scenes alone, and its dials are where each scene puts them.
 //
 // It is told of each bar and makes its moves through hands it is given, so it
 // knows nothing of an engine. A dial is moved a step a bar, gliding for the

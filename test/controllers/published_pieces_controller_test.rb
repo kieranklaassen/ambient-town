@@ -27,11 +27,11 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
 
   SIGNED_OUT = "Sign in to publish a piece."
   TOO_MANY = "Too many publishes. Wait a moment and try again."
-  NO_LENGTH = "A slice of audio is sent with its length, and is 8 MB at most."
-  TOO_MUCH = "That is more audio than this piece was announced with. Publish it again."
+  NO_LENGTH = "A slice is sent with its length, and is 8 MB at most."
+  TOO_MUCH = "That is more than this piece was announced with. Publish it again."
   NOT_AN_MP3 = "The audio that arrived is not an MP3, so the server did not keep it. Publish the piece again."
   NOT_A_PIECE = "What arrived is not a piece as Ambient Town saves one, so the server did not keep it. Publish the piece again."
-  GAVE_WAY = "This publish is no longer on the server: another one took its place, or it went too long without audio. " \
+  GAVE_WAY = "This publish is no longer on the server: another one took its place, or it went too long without the rest of it. " \
     "Press Publish to send the piece again."
   NOT_THERE = "That piece is not among your published pieces. It may have been taken down already."
   COVER_NOT_STORED = "The server could not store the piece's cover, so the piece is not in your account. Try again."

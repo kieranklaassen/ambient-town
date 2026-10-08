@@ -96,7 +96,7 @@ function Audio({ title, piece }: ShowProps) {
   )
 }
 
-/** A playable piece's page: its title, its stage across the page, then its cover beside what was written about it. */
+/** A playable piece's page: its title, its stage across the page, then its cover, where it has one, beside what was written about it. */
 function Playable({ title, piece, engine }: ShowProps) {
   const [copied, copy] = useCopy(piece)
 
@@ -104,7 +104,7 @@ function Playable({ title, piece, engine }: ShowProps) {
 
   return (
     <main className="wrap pieces-page">
-      <article className="piece piece-playable">
+      <article className={`piece piece-playable${piece.cover ? '' : ' piece-coverless'}`}>
         <div className="piece-head">
           <h1>{piece.title}</h1>
           {piece.by && (
@@ -115,10 +115,9 @@ function Playable({ title, piece, engine }: ShowProps) {
         </div>
         {/* Another piece's page is another stage: the one before it is let go of, not handed the new piece. */}
         {engine && <Stage key={piece.slug} piece={piece} engine={engine} />}
-        {piece.cover ? (
+        {/* The field is the piece's picture: with no cover there is no block standing in for one. */}
+        {piece.cover && (
           <img className="piece-cover" src={piece.cover} width={1400} height={1400} alt={`${PIECE.cover} ${piece.title}`} decoding="async" />
-        ) : (
-          <div className="piece-cover" />
         )}
         <div className="piece-about">
           <p className="piece-date">

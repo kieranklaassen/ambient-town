@@ -937,6 +937,17 @@ describe('a playable piece’s page', () => {
     expect(document.querySelector('.wave')).toBeNull()
   })
 
+  it('shows its cover under the stage, and no block in a cover’s place where it has none', () => {
+    open(harbour.path)
+    expect(document.querySelector('img.piece-cover')?.getAttribute('src')).toBe(harbour.cover)
+
+    cleanup()
+    answers.set(harbour.path, page({ ...harbour, cover: null, coverSmall: null }))
+    open(harbour.path)
+    expect(document.querySelector('.piece-cover')).toBeNull()
+    expect(screen.getByText(`${STAGE.kind} · ${PIECE.published} ${harbour.publishedOn}`)).toBeTruthy()
+  })
+
   it('stands before a press with a sentence over the field and Play, and has fetched nothing of the piece', () => {
     open(harbour.path)
 

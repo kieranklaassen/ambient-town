@@ -314,6 +314,14 @@
     'cover about';
 }
 
+/* With no cover what was written about the piece has the row to itself. */
+.piece-playable.piece-coverless {
+  grid-template-areas:
+    'head head'
+    'stage stage'
+    'about about';
+}
+
 .piece-playable .piece-head {
   grid-area: head;
 }
