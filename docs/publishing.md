@@ -326,17 +326,17 @@ Left as it is: a `HEAD` request for a piece's audio behind Thruster answers with
 
 ### From the Mac app, measured
 
-On Linux, on a virtual screen, the app's real shell (Electron, with the page it carries) against the Rails app in development with early access on and no auto-login, and the repository's stand-in SoundCloud. The script is `check-desktop-publish.mjs` (39 checks); it is not in the repository.
+On Linux, on a virtual screen, the app's real shell (Electron, with the page it carries) against the Rails app in development with early access on and no auto-login, and the repository's stand-in SoundCloud. The script is `check-desktop-publish.mjs` (40 checks); it is not in the repository.
 
 - **Export**: the panel's Export wrote a WAV and saved it, and the file starts as a WAV does.
 - **Signed out**: the Square's side asked for the sign-in to the server by its name; signing in there signed the app in with no early access code.
 - **Audio**: Publish wrote the MP3 from the WAV, sent it and ended on the address. With no cookie and no token the piece's page answered 200 with its title and the account's name, its audio was an MP3 of the size the app sent, and the radio's list had it. **Open** handed the address to the shell's `openExternal` and opened no window.
 - **Playable**: published from the app, its file fetched with no sign-in is a zip, and its page in headless Chromium started on Play with no error.
 - **The same account on the site**, signed in from Chromium, listed both pieces. **Take down** in the app made the piece's page answer 404.
-- **SoundCloud**: with no account connected the app said to connect on the site and its link went to `openExternal`; connected on the site in Chromium, the app showed the account when its window came to the front; Upload sent the exported file and ended on the track's link; Disconnect let go of it.
+- **SoundCloud**: with no account connected the app said to connect on the site and its link went to `openExternal`; connected on the site in Chromium, the app showed the account when its window came to the front; Upload sent the exported file, a WAV of more than one slice (8 MB), and ended on the track's link; Disconnect let go of it.
 - **The shell's own suite** (`npm --prefix desktop test`) exports, publishes and takes down against its stand-in server, and reads the SoundCloud note and its link.
 
-Not checked: a Mac, and the packaged app; the live site and the real SoundCloud; a piece that plays a plug-in; a publish larger than one slice (8 MB) in the real shell, which the shell's unit tests cover with made-up bytes; the proxy the sites share, which a large slice also passes through; listening.
+Not checked: a Mac, and the packaged app; the live site and the real SoundCloud; a piece that plays a plug-in; a published piece larger than one slice (8 MB) in the real shell (the SoundCloud upload above was two slices, and goes the same way); the proxy the sites share, which a large slice also passes through; listening.
 
 ### A playable piece
 
