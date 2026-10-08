@@ -36,8 +36,18 @@ export default function Index({ title, pieces, page, older, newer }: IndexProps)
   const shown = pieces.filter((piece) => !gone.has(piece.slug))
   const deleted = (piece: PublicPiece, visit: { onFinish: () => void }) => {
     const left = shown.filter((row) => row.slug !== piece.slug)
-    if (left.length === 0 && page > 1) router.visit(pagePath(page - 1), visit)
-    else router.reload(visit)
+    if (page === 1) return router.reload(visit)
+    const before = () => router.visit(pagePath(page - 1), visit)
+    if (left.length === 0) return before()
+    router.reload({
+      ...visit,
+      // Pieces taken down elsewhere can leave this page past the end, which the server answers with 404.
+      onHttpException: (response) => {
+        if (response.status !== 404) return
+        before()
+        return false
+      },
+    })
   }
 
   useTitle(title)
