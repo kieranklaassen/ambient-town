@@ -24,6 +24,13 @@ import { absoluteUrl, remoteOf, waitUntil } from './shared'
 export const PUBLISH_WAIT_MAX_SEC = 120
 
 const SIGNED_OUT = `Nobody is signed in, so nothing can be published on ${PLACE.name}, and there is no account whose pieces could be read or taken down. Signing in is the person's: ask them to use Sign in at the top right, or under Publish in the Export panel.`
+
+/** SIGNED_OUT, as the build signs in: the desktop app is no page of the site, and signs in to the account there under File. */
+function signedOut({ through }: AgentPublish): string {
+  return through
+    ? `Nobody is signed in, so nothing can be published on ${PLACE.name}, and there is no account whose pieces could be read or taken down. Signing in is the person's: ask them to sign in to ${through.name} under File, or under Publish in the Export panel.`
+    : SIGNED_OUT
+}
 const NO_NAME =
   'The account has no name yet, and listeners see the name beside a published piece. set_account_name gives it one, at the person\'s word; then Publish is theirs to press.'
 /** Said after whatever else stands in the way, as the panel says it to the person. */
@@ -39,12 +46,7 @@ function standsInTheWay(host: AgentHost): string | null {
   if (publish.unavailable !== null) {
     return `${publish.unavailable} publishesAt is that site's address and place is ${PLACE.name} on it: opening the site, signing in and pressing Publish there are the person's.`
   }
-  if (!publish.signedIn) {
-    // The desktop app is no page of the site: it signs in to the account there under File.
-    return publish.through
-      ? `Nobody is signed in, so nothing can be published on ${PLACE.name}, and there is no account whose pieces could be read or taken down. Signing in is the person's: ask them to sign in to ${publish.through.name} under File, or under Publish in the Export panel.`
-      : SIGNED_OUT
-  }
+  if (!publish.signedIn) return signedOut(publish)
   const remote = remoteOf(host)
   if (remote) {
     return `This station is in control mode and shows the piece of ${mainStationNamed(remote.main)}: a piece is published from there, where it sounds, by the person's own press on Publish in its Export panel. Play here (set_station with mode "alone") brings this station's own piece back, which is then published from here. What the account has published is the account's: it is read and taken down on any station.`
@@ -222,7 +224,7 @@ export const publishTools: AgentTool[] = [
       if (unavailable !== null) {
         fail(`${unavailable} A published piece is taken down there, by the person, from the Export panel's Publish page. Nothing was taken down.`)
       }
-      if (!signedIn) fail(SIGNED_OUT)
+      if (!signedIn) fail(signedOut(host.publish))
       const listed = () => host.publish.pieces.find((piece) => piece.uid === args.pieceId)
       // The list is as the page last read it, which may be never: a piece that is not on it is looked for on the server's.
       let piece = listed()
