@@ -3517,8 +3517,9 @@ describe(
     it('shows nothing of the library or of what is kept once signed out', async () => {
       await page.keyboard.press('Escape')
       await page.getByTestId('export-panel').waitFor({ state: 'detached' })
-      await page.evaluate(() => globalThis.ambientLiveDesktop.account.signOut())
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      // Signed out as a person does it, from the File cell: the page is told at once.
+      await page.getByTestId('session-menu').click()
+      await page.getByTestId('session-sign-out').click()
       await page.getByTestId('library-signed-out').waitFor()
       assert.equal(await libraryRows().count(), 0)
       assert.equal((await fetched('/library/1/audio')).status, 401)
