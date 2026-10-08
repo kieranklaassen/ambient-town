@@ -9,8 +9,13 @@
 // (`request`), and never sees the token or picks the server. What it may ask
 // for is the short list below, the saved sessions with the audio of their
 // takes and the audio files they use, who a session is shared with and a copy
-// of it, the account's name and the invitations to the site, and nothing else
-// on that server.
+// of it, the account's name and the invitations to the site, the pieces the
+// account has published on the site's public place (the list, a piece
+// announced, its file in slices, a piece deleted) and the account's
+// SoundCloud (who is connected, a draft of the text, an upload and its
+// audio), and nothing else on that server. Connecting to SoundCloud is not on
+// the list: that is a browser's, on the site, where SoundCloud sends the
+// person back to.
 //
 // The token is kept in `account.json` in the app's own folder, readable by
 // the owner alone, as the agent's key is. It is not put in the system's
@@ -49,14 +54,19 @@ const NOT_SIGNED_IN_FOR_KEY = 'Sign in to keep an API key with the account.'
 /** Where the account keeps an API key of its own. The shell asks there; the page cannot. */
 const AGENT_KEY_PATH = '/agent/key'
 
+/** The id of a published piece or of an upload, as the page makes one and the server takes it. */
+const UID = '[A-Za-z0-9_-]{8,64}'
+/** Where a slice of a file lands: its byte offset, the one thing a path here says after a question mark. */
+const AT_OFFSET = '/audio\\?offset=\\d{1,12}'
+
 /**
  * What the page may ask the server for: the saved sessions, their takes and
  * their audio files; of one saved session, who it is shared with, a copy of
  * it, and its audio by way of it, which is how the audio of a session someone
  * else shared is reached; the account's name; the invitations the site's
- * owner makes; the account's library of sounds; and the exports it keeps,
- * each sent in slices at a byte offset, which is the one question with
- * something after its path. One line for each method and path, with nothing
+ * owner makes; the account's published pieces; the account's SoundCloud,
+ * short of connecting it; the account's library of sounds; and the exports
+ * it keeps. One line for each method and path, with nothing
  * before or after what the line says.
  */
 const ALLOWED = [
@@ -86,13 +96,24 @@ const ALLOWED = [
   ['GET', /^\/invitations$/],
   ['POST', /^\/invitations$/],
   ['DELETE', /^\/invitations\/\d+$/],
+  ['GET', /^\/published$/],
+  ['POST', /^\/published$/],
+  ['PUT', new RegExp(`^/published/${UID}${AT_OFFSET}$`)],
+  ['DELETE', new RegExp(`^/published/${UID}$`)],
+  ['GET', /^\/soundcloud\/connection$/],
+  ['DELETE', /^\/soundcloud\/connection$/],
+  ['POST', /^\/soundcloud\/draft$/],
+  ['POST', /^\/soundcloud\/uploads$/],
+  ['GET', new RegExp(`^/soundcloud/uploads/${UID}$`)],
+  ['PUT', new RegExp(`^/soundcloud/uploads/${UID}${AT_OFFSET}$`)],
+  ['POST', new RegExp(`^/soundcloud/uploads/${UID}/retry$`)],
   ['GET', /^\/library$/],
   ['POST', /^\/library$/],
   ['DELETE', /^\/library\/\d+$/],
   ['GET', /^\/exports$/],
   ['POST', /^\/exports$/],
-  ['PUT', /^\/exports\/[A-Za-z0-9_-]{8,64}\/audio\?offset=\d{1,12}$/],
-  ['DELETE', /^\/exports\/[A-Za-z0-9_-]{8,64}$/],
+  ['PUT', new RegExp(`^/exports/${UID}${AT_OFFSET}$`)],
+  ['DELETE', new RegExp(`^/exports/${UID}$`)],
 ]
 
 /**
@@ -101,7 +122,7 @@ const ALLOWED = [
  * and an export the account keeps. It is passed on as it arrives, so a long
  * file is never held whole.
  */
-const AUDIO = [/^\/library\/\d+\/audio$/, /^\/exports\/[A-Za-z0-9_-]{8,64}\/audio$/]
+const AUDIO = [/^\/library\/\d+\/audio$/, new RegExp(`^/exports/${UID}/audio$`)]
 
 /** True for a path whose audio the shell fetches from the account for the page. */
 export const isAccountAudio = (path) => typeof path === 'string' && AUDIO.some((shape) => shape.test(path))
@@ -155,23 +176,39 @@ function accountFrom(said) {
   }
 }
 
-/** A form with one file in it, as a browser would send it: built here so that any `fetch` can carry it. */
-export function multipart(fields, file) {
+/**
+ * A form as a browser would send it, built here so that any `fetch` can
+ * carry it: its fields, one given as a list being a part for each entry (the
+ * tags of a piece), and its files, each under its own field.
+ */
+export function multipart(fields, files = []) {
   const boundary = `----ambient-town-${randomBytes(12).toString('hex')}`
   const safe = (text) => String(text).replace(/["\r\n]/g, '_')
   const parts = []
-  for (const [name, value] of Object.entries(fields)) {
-    parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${safe(name)}"\r\n\r\n${value}\r\n`))
+  for (const [name, given] of Object.entries(fields)) {
+    for (const value of Array.isArray(given) ? given : [given]) {
+      parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${safe(name)}"\r\n\r\n${value}\r\n`))
+    }
   }
-  parts.push(
-    Buffer.from(
-      `--${boundary}\r\nContent-Disposition: form-data; name="${safe(file.field)}"; filename="${safe(file.name)}"\r\nContent-Type: ${safe(file.type)}\r\n\r\n`,
-    ),
-    Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength),
-    Buffer.from(`\r\n--${boundary}--\r\n`),
-  )
+  for (const file of files) {
+    parts.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${safe(file.field)}"; filename="${safe(file.name)}"\r\nContent-Type: ${safe(file.type)}\r\n\r\n`,
+      ),
+      Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength),
+      Buffer.from('\r\n'),
+    )
+  }
+  parts.push(Buffer.from(`--${boundary}--\r\n`))
   return { type: `multipart/form-data; boundary=${boundary}`, body: Buffer.concat(parts) }
 }
+
+/** A field's value as a form takes one: a line of text, or a list of them. */
+const isValue = (value) => typeof value === 'string' || (Array.isArray(value) && value.every((entry) => typeof entry === 'string'))
+
+/** A file as a form takes one: its field, what it is called and is, and its bytes. */
+const isFile = (file) =>
+  typeof file?.field === 'string' && typeof file.name === 'string' && typeof file.type === 'string' && file.bytes instanceof Uint8Array
 
 export class Account {
   #dir
@@ -375,13 +412,14 @@ export class Account {
 
   /**
    * One request of the page's to the account, with the token added here.
-   * `json` is sent as JSON; `form` is fields with one file (`file`: field,
-   * name, type, bytes); `bytes` is sent as it is, a slice of a file.
-   * Answers `{ status, type, body }` with the answer's
-   * bytes, `status` 0 when the server could not be reached, and a 401 of its
-   * own making when nobody is signed in or the path is not the page's to ask.
+   * `json` is sent as JSON; `form` is fields, any of them a list, with the
+   * files that go with them (`files`: each a field, name, type and bytes);
+   * `bytes` is sent as it is, as a slice of a piece's audio or of an export
+   * is. Answers `{ status, type, body }` with the answer's bytes, `status` 0
+   * when the server could not be reached, a 401 of its own making when
+   * nobody is signed in and a 403 when the path is not the page's to ask.
    */
-  async request({ method, path, json, form, bytes: slice } = {}) {
+  async request({ method, path, json, form, bytes: raw } = {}) {
     const refuse = (status, error) => ({
       status,
       type: 'application/json',
@@ -393,14 +431,22 @@ export class Account {
     let headers = this.#bearer()
     let body
     if (form !== undefined) {
-      if (!(form?.file?.bytes instanceof Uint8Array)) return refuse(422, 'There was nothing to send.')
-      const sent = multipart(form.fields ?? {}, form.file)
+      const fields = form?.fields ?? {}
+      const files = form?.files ?? []
+      const whole =
+        typeof fields === 'object' &&
+        Array.isArray(files) &&
+        Object.values(fields).every(isValue) &&
+        files.every(isFile) &&
+        Object.keys(fields).length + files.length > 0
+      if (!whole) return refuse(422, 'There was nothing to send.')
+      const sent = multipart(fields, files)
       headers = { ...headers, 'Content-Type': sent.type }
       body = sent.body
-    } else if (slice !== undefined) {
-      if (!(slice instanceof Uint8Array) || slice.byteLength === 0) return refuse(422, 'There was nothing to send.')
+    } else if (raw !== undefined) {
+      if (!(raw instanceof Uint8Array) || raw.byteLength === 0) return refuse(422, 'There was nothing to send.')
       headers = { ...headers, 'Content-Type': 'application/octet-stream' }
-      body = Buffer.from(slice.buffer, slice.byteOffset, slice.byteLength)
+      body = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
     } else if (json !== undefined) {
       headers = { ...headers, 'Content-Type': 'application/json' }
       body = typeof json === 'string' ? json : JSON.stringify(json)

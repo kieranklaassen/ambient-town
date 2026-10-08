@@ -431,6 +431,8 @@ export interface TestHostOptions {
   nameless?: boolean
   /** Connected to SoundCloud as this username: a signed-in host then has an account to upload to. */
   soundcloud?: string
+  /** The page is the desktop app's, which uploads and publishes through the account and connects SoundCloud on the site. */
+  fromDesktop?: boolean
   engine?: LiveEngine | null
   storage?: StorageLike | null
   /** What the header's meter reads; nothing measured unless a test says. */
@@ -968,6 +970,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     available: server,
     unavailable: server ? null : noServerNote(),
     site: server ? null : HOSTED_SITE,
+    connectAt: server && options.fromDesktop ? HOSTED_SITE : null,
     signedIn: options.account !== undefined,
     service:
       server && options.account !== undefined
@@ -1214,13 +1217,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     available: server,
     unavailable: server ? null : publishNote(),
     site: server ? null : HOSTED_SITE,
+    through: server && options.fromDesktop ? HOSTED_SITE : null,
     signedIn: options.account !== undefined,
     // Nothing of the account is known until the list is read, as on a page that never showed this side.
     name: null,
     limits: null,
     used: null,
     pieces: [],
-    place: server ? PLACE.path : `${HOSTED_SITE.url}${PLACE.path}`,
+    place: server && !options.fromDesktop ? PLACE.path : `${HOSTED_SITE.url}${PLACE.path}`,
     listError: null,
     // As the hook does: a read that fails leaves what was read before, with why.
     refresh: async () => {
