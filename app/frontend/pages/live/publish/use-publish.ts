@@ -116,11 +116,15 @@ export interface PlayableSource {
 }
 
 interface UsePublishOptions {
-  /** The Rails app's endpoints for published pieces; null in a build with no server. */
+  /**
+   * The Rails app's endpoints for published pieces: the page's own site, or
+   * in the desktop app the account's server through the shell. Null in a
+   * build with no server, and in the desktop app until that server has answered.
+   */
   server: PublishServer | null
-  /** With no server: the site that publishes. The desktop app's is the one its account is on. */
+  /** The site the account is on, where this page is not that site's: the desktop app's server, or the app's own. */
   site?: UploadSite
-  /** With no server: this is the desktop app, whose saved pieces open on that site. */
+  /** This is the desktop app: it publishes through the account on that site. */
   desktop?: boolean
   /** Somebody is signed in to the Rails app. */
   signedIn: boolean
@@ -155,6 +159,12 @@ export interface Publish {
   unavailable: string | null
   /** The site that publishes in this build's place; null where there is a server. */
   site: UploadSite | null
+  /**
+   * The site this page publishes through when it is no page of it: the one
+   * the desktop app's account is on, where the piece then is. Null in a page
+   * of the site itself, and where nothing publishes.
+   */
+  through: UploadSite | null
   signedIn: boolean
   /** The account's name as listeners see it; null when it has none, and until the list is read. */
   name: string | null
@@ -163,7 +173,7 @@ export interface Publish {
   used: PublishUsed | null
   /** What the account has published, newest first. */
   pieces: PublishedPiece[]
-  /** Where the place is: its address as the server gives it, or on the site that publishes in this build's place. */
+  /** Where the place is: its address as the server gives it, or on the site that publishes in or through this build's place. */
   place: string
   /** Why the list could not be read. */
   listError: string | null
@@ -297,7 +307,8 @@ const CARRY_ON = 'Press Publish to carry on.'
 /**
  * What a build with no server says where Publish would be: where publishing
  * is done, and how the piece gets there. The desktop app shares the account
- * with the site, so a piece saved in it opens there.
+ * with the site, so a piece saved in it opens there; it says this only until
+ * that site has answered it once, and publishes through the account after.
  */
 export function publishNote(site: UploadSite = HOSTED_SITE, desktop = false): string {
   return desktop
@@ -764,18 +775,22 @@ export function usePublish({
   // What a plain press would do, as things stand.
   const carried = carriedOn(kind, kept, exported, piece, false)
   const unavailable = server === null ? publishNote(site, desktop) : null
+  const through = server !== null && desktop ? site : null
   const needs = unavailable ?? (!signedIn ? SIGNED_OUT : standsInTheWay(list, sendsOf(kind, carried, exported, piece)))
 
   return {
     available: server !== null,
     unavailable,
     site: server === null ? site : null,
+    through,
     signedIn,
     name: list?.name ?? null,
     limits: list?.limits ?? null,
     used: list?.used ?? null,
     pieces: list?.pieces ?? NO_PIECES,
-    place: server === null ? `${site.url}${PLACE.path}` : list?.place || PLACE.path,
+    // The server gives the place's whole address. Until it has, a page of the site names its own path,
+    // and the desktop app, which is at no address of that site, the site's.
+    place: list?.place || (server === null || through ? `${site.url}${PLACE.path}` : PLACE.path),
     listError,
     refresh,
     kind,

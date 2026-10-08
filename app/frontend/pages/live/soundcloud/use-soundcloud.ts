@@ -4,7 +4,8 @@
 //
 // The text and the cover are made in the page from the piece, so they work
 // with no server. Everything else asks the Rails app (`server.ts`), which
-// holds the SoundCloud sign-in and sends the track.
+// holds the SoundCloud sign-in and sends the track: the page's own site, or
+// in the desktop app the site its account is on, asked through the shell.
 //
 // What goes up is a file the piece was exported to, never a render made for
 // the upload: the page hands the hook the exported file, and until there is
@@ -93,7 +94,8 @@ export const HOSTED_SITE: UploadSite = { name: 'ambient.town', url: 'https://amb
 /**
  * What a build with no server says where Upload would be: where uploading
  * is done, and how the piece gets there. The desktop app shares the account
- * with the site, so a piece saved in it opens there.
+ * with the site, so a piece saved in it opens there; it says this only until
+ * that site has answered it once, and uploads through the account after.
  */
 export function noServerNote(site: UploadSite = HOSTED_SITE, desktop = false): string {
   return desktop
@@ -135,11 +137,15 @@ export interface UploadOptions {
 }
 
 interface UseSoundcloudOptions {
-  /** The Rails app's SoundCloud endpoints; null in the static build. */
+  /**
+   * The Rails app's SoundCloud endpoints: the page's own site, or in the
+   * desktop app the account's server through the shell. Null in the static
+   * build, and in the desktop app until that server has answered.
+   */
   server: SoundcloudServer | null
-  /** With no server: the site that uploads. The desktop app's is the one its account is on. */
+  /** The site the account is on, where this page is not that site's: the desktop app's server, or the app's own. */
   site?: UploadSite
-  /** With no server: this is the desktop app, whose saved pieces open on that site. */
+  /** This is the desktop app: it uploads through the account, and SoundCloud is connected on the site. */
   desktop?: boolean
   /** Somebody is signed in to the Rails app. */
   signedIn: boolean
@@ -166,6 +172,12 @@ export interface Soundcloud {
   unavailable: string | null
   /** The site that uploads in this build's place; null where there is a server. */
   site: UploadSite | null
+  /**
+   * Where the account is connected to SoundCloud when this page cannot do
+   * it: the site, for the desktop app, since SoundCloud sends the person
+   * back to a browser there. Null where Connect is the page's own.
+   */
+  connectAt: UploadSite | null
   signedIn: boolean
   /** What the server said it has of SoundCloud; null until it has, and while signed out. */
   service: SoundcloudService | null
@@ -760,6 +772,7 @@ export function useSoundcloud({
     available: server !== null,
     unavailable: server === null ? noServerNote(site, desktop) : null,
     site: server === null ? site : null,
+    connectAt: server !== null && desktop ? site : null,
     signedIn,
     service,
     connection: status?.connection ?? null,
