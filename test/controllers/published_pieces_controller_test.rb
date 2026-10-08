@@ -456,6 +456,7 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ { "slug" => newer.slug, "uid" => OTHER_UID }, { "slug" => older.slug, "uid" => UID } ], response.parsed_body["pieces"]
     assert_predicate response.parsed_body["token"], :present?
     assert_equal %w[ pieces token ], response.parsed_body.keys
+    assert_equal "no-store", response.headers["Cache-Control"]
   end
 
   test "nobody is told of another account's pieces, and an account with none of its own is handed no token and no cookie" do
@@ -467,9 +468,10 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_equal({ "pieces" => [] }, response.parsed_body)
     assert_nil response.headers["Set-Cookie"]
+    assert_equal "no-store", response.headers["Cache-Control"]
   end
 
-  test "a stranger who asks which pieces are theirs is answered with none, in front of early access, and is sent no cookie" do
+  test "a stranger who asks which pieces are theirs is answered with none, in front of early access, is sent no cookie, and the answer is not to be kept" do
     publish
     sign_out
 
@@ -480,6 +482,9 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
         assert_response :ok
         assert_equal({ "pieces" => [] }, response.parsed_body)
         assert_nil response.headers["Set-Cookie"]
+        # Nothing keeps the answer, a stranger's either, and no other site's page is let read it.
+        assert_equal "no-store", response.headers["Cache-Control"]
+        assert_nil response.headers["Access-Control-Allow-Origin"]
       end
     end
   end

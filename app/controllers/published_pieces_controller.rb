@@ -39,10 +39,12 @@ class PublishedPiecesController < ApplicationController
   # for everyone and is kept (PublicPiecesController). A visitor who is not signed in, or
   # whose account has nothing there, is answered with no pieces and is sent no cookie. An
   # account with pieces is handed the token a take-down is sent with as well: the public
-  # pages are written without one.
+  # pages are written without one. Neither answer is to be kept by anything between here and
+  # the page, or by the browser: it is the visitor's own, and one of the two holds a token.
   def mine
     own = authenticated? ? pieces.published.newest_first.pluck(:slug, :uid) : []
 
+    no_store
     render json: { pieces: own.map { |slug, uid| { slug: slug, uid: uid } }, token: (form_authenticity_token if own.any?) }.compact
   end
 

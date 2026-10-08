@@ -178,12 +178,12 @@ All of them but the text's are in `app/models/published_piece.rb`. The page read
 | `POST /published` | Announces a piece. `kind` is `audio` or `playable`; left out, it is audio |
 | `PUT /published/<uid>/audio?offset=N` | A slice of its file, as raw bytes. A playable piece's file goes to this address too: it was named when audio was all there was |
 | `DELETE /published/<uid>` | Deletes it |
-| `GET /published/mine` | Which published pieces are the visitor's own, each by its slug and its `uid`, with the token a delete is sent with. The Square's pages ask it once they are drawn. It answers anyone: a visitor who is not signed in, or an account with nothing published, gets no pieces, no token and no cookie |
+| `GET /published/mine` | Which published pieces are the visitor's own, each by its slug and its `uid`, with the token a delete is sent with. The Square's pages ask it once they are drawn. It answers anyone: a visitor who is not signed in, or an account with nothing published, gets no pieces, no token and no cookie. Every answer is sent `Cache-Control: no-store`, so neither a browser nor anything in front of the server keeps it |
 
 - **The slug** is the title in plain letters, then six characters drawn by lot: `low-tide-k3x9qa`. Two pieces with one title have two addresses. It is made once and does not change for as long as the piece is published.
 - **Each public address is written one way.** A query, a closing slash or a doubled slash is sent to the address without it, and a format suffix (`/square.json`, `/square/<slug>.mp3`) answers 404.
 - **An unfinished, taken-down or unknown piece answers 404** at its page, its file and its covers, and so does a page past the end of the list. It is the site's plain 404 page.
-- **Nothing public holds an email address**, or the id an account knows a piece by, or a row's number. The `/published` addresses are the signed-in account's alone, answer JSON, and name a piece by an id the page made (`uid`). `/published/mine` is the one that answers a visitor who is not signed in, and tells them of nothing.
+- **Nothing public holds an email address**, or the id an account knows a piece by, or a row's number. The `/published` addresses are the signed-in account's alone, answer JSON, and name a piece by an id the page made (`uid`). `/published/mine` is the one that answers a visitor who is not signed in, and tells them of nothing. Its answers are never to be kept (`no-store`), and no other site's page is let read them: the server sends no cross-site header.
 - **The public pages and files set no cookie**, and neither does the answer to a page's question whose pieces it shows, for a visitor who is not signed in.
 
 ## What the server stores, and where
