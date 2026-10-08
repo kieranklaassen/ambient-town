@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 
 import { PLACE } from '@/lib/place'
 import { RADIO } from '@/lib/radio'
+import { STAGE } from '@/pages/public-pieces/copy'
 import type { PublicPiece } from '@/pages/public-pieces/piece'
 import { pages as landing } from '@/pages/welcome/pages'
 
@@ -30,7 +31,9 @@ function piece(slug: string, more: Partial<PublicPiece> = {}): PublicPiece {
     tags: [],
     description: '',
     path: `${PLACE.path}/${slug}`,
+    kind: 'audio',
     audio: `${PLACE.path}/${slug}/audio`,
+    file: null,
     cover: `${PLACE.path}/${slug}/cover`,
     coverSmall: `${PLACE.path}/${slug}/cover-small`,
     ...more,
@@ -93,6 +96,38 @@ describe('the public place, rendered on the server', () => {
     expect(control.hasAttribute('hidden')).toBe(false)
     expect(root!.querySelector('.piece-description')!.textContent).toBe('One take.\nNo edits.')
     expect(root!.querySelector('.wave path')).not.toBeNull()
+  })
+
+  it('sends a playable piece’s page as it stands before a press: the field, a sentence, Play, and no audio control', async () => {
+    const harbour = piece('harbour-7hk2pd', { title: 'Harbour', kind: 'playable', audio: null, file: `${PLACE.path}/harbour-7hk2pd/piece`, wave: [] })
+
+    const { root, data } = await sent(asked('public-pieces/show', { title: 'Harbour', piece: harbour, engine: '/vite/assets/playable-abc123.js' }, harbour.path))
+
+    expect(root!.querySelector('h1')!.textContent).toBe('Harbour')
+    const stage = root!.querySelector('section.stage')!
+    expect(stage.getAttribute('aria-label')).toBe(`${STAGE.label} Harbour`)
+    expect(stage.querySelector('canvas')).not.toBeNull()
+    expect(stage.querySelector('.stage-lead p')!.textContent).toBe(STAGE.lead)
+    expect(stage.querySelector('noscript')!.textContent).toContain(STAGE.unscripted)
+    expect(stage.querySelector('button.piece-play')!.getAttribute('aria-label')).toBe(`${STAGE.play} Harbour`)
+    expect(stage.querySelector('[role="group"]')).toBeNull()
+    expect(root!.querySelector('audio[controls]')).toBeNull()
+    expect(root!.querySelector('.wave')).toBeNull()
+    // The script that plays it is named to the page, and is no part of what the server ran to render it.
+    expect(data!.textContent).toContain('playable-abc123.js')
+  })
+
+  it('sends a playable piece as a row of the list that leads to its page, and says it is played live', async () => {
+    const harbour = piece('harbour-7hk2pd', { title: 'Harbour', kind: 'playable', audio: null, file: `${PLACE.path}/harbour-7hk2pd/piece`, wave: [] })
+
+    const { root } = await sent(list([harbour]))
+
+    const row = root!.querySelector('ol li')!
+    expect(row.querySelector('a.piece-play')!.getAttribute('href')).toBe(harbour.path)
+    expect(row.querySelector('a.piece-play')!.getAttribute('aria-label')).toBe(`${STAGE.open} Harbour`)
+    expect(row.querySelector('.piece-live')!.textContent).toBe(STAGE.row)
+    expect(row.querySelector('.piece-length')!.textContent).toBe(STAGE.kind)
+    expect(row.querySelector('.wave')).toBeNull()
   })
 
   it('keeps the page whole when a title or a maker’s name opens a comment and a script', async () => {

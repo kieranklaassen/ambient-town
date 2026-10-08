@@ -1,5 +1,5 @@
-# The radio: a page that plays every piece published on the public place, one into the next,
-# without end, and the list of those pieces. The page draws the order and fades one piece
+# The radio: a page that plays every audio piece published on the public place, one into the
+# next, without end, and the list of those pieces. The page draws the order and fades one piece
 # into the next. The server hands over the page and the list and nothing else: the audio and
 # the covers are fetched where the public place keeps them (PublicPiecesController). All of
 # it stands in front of early access and asks for nothing, as that place does. Unlike it,
@@ -8,7 +8,7 @@
 class RadiosController < InertiaController
   TITLE = "Ambient Town Radio"
   # The sentence begins with the public place's name, which is written there as a title is.
-  DESCRIPTION = "#{PublicPiecesController::TITLE} as a radio: every piece published there, played one into the next, without end."
+  DESCRIPTION = "#{PublicPiecesController::TITLE} as a radio: every audio piece published there, played one into the next, without end."
   # The most pieces the radio is handed, newest first. The list goes out whole with the
   # page, and again each time the page asks for it, so it has an end: past this many, the
   # oldest are not played.
@@ -71,12 +71,14 @@ class RadiosController < InertiaController
       RadioAddress.matches?(request) ? RadioAddress.site(request) : ""
     end
 
-    # What the radio plays: the published pieces, newest first, and of each only what the
-    # page says while it plays, with where its page, its audio and its covers are. Of a
-    # cover the list says only whether there is one, so its attachment is read and its file's
-    # record is not.
+    # What the radio plays: the published audio pieces, newest first, and of each only what
+    # the page says while it plays, with where its page, its audio and its covers are. A
+    # playable piece has no audio to fetch, and is left off: it is played by its own page. Of
+    # a cover the list says only whether there is one, so its attachment is read and its
+    # file's record is not.
     def on_air
-      PublishedPiece.published.newest_first.includes(:user, :cover_attachment, :cover_small_attachment).limit(PIECE_LIMIT).map do |piece|
+      audio = PublishedPiece.published.where(kind: "audio").newest_first
+      audio.includes(:user, :cover_attachment, :cover_small_attachment).limit(PIECE_LIMIT).map do |piece|
         piece.public_summary.slice(:slug, :title, :by, :durationSec).merge(
           path: site + public_piece_path(piece.slug), audio: public_piece_audio_path(piece.slug),
           cover: (public_piece_cover_path(piece.slug) if piece.cover.attached?),

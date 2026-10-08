@@ -183,6 +183,7 @@ Tone come in as written. That follows from the code; it has not been seen.
 | `app/frontend/player/piece.ts` | From the bytes of a file to an engine that plays it and a rig to perform it with |
 | `app/frontend/player/shelf.ts`, `worker-clock.ts` | Takes held in memory; a clock from a worker |
 | `app/frontend/player/view.ts` | The field as the shown frame draws it |
+| `app/frontend/player/stage.ts`, `wander.ts` | A playable piece on the Square: see below |
 | `standalone/player.html`, `player.ts` | The page |
 | `standalone/demo.html`, `demo.ts`, `public/town.ambient` | The demo and its piece |
 | `vite.town-piece.ts` | Hands the piece to the demo's script, in both builds |
@@ -207,3 +208,36 @@ where a browser wants the press in the frame, Start is left to be pressed.
 
 The site lets its own pages hold these in a frame and no other site's: a game
 somewhere else still serves the static build from a host of its own.
+
+## A playable piece on the Square
+
+A piece published to the Square as playable ([publishing.md](publishing.md),
+"A playable piece") is played by the same code, with no frame and no messages:
+the piece's page calls it directly.
+
+`openStage` (`app/frontend/player/stage.ts`) fetches the piece from its
+address, opens it with `openPiece` and stands a bridge on it that no window
+speaks to. What it hands the page is a stage: where the piece stands (its
+scenes, dials, sounds and cues, whether it plays, whether it plays by itself),
+the moves a visitor has (play and stop, a scene, a dial, a sound in or out, a
+cue, reset), and `show`, which draws the field on a canvas and takes a press
+on a stroke. Three things are the stage's own:
+
+- **The audio context is made before anything is waited for**, so that called
+  from a press the browser lets it sound. `openPiece` takes it as `context`.
+- **By itself** (`wander.ts`). Told of each bar by the rig, it goes from scene
+  to scene and drifts the dials no scene sets, through the rig's own `go` and
+  `dial`, so where a dial reads is where it is. It knows nothing of an engine
+  and is tested against a stand-in. A piece whose maker wrote follow rules is
+  left to them (`PerformRig.follow`).
+- **A hand takes the piece.** Any move but a cue turns By itself off, and
+  `byItself(true)` resets over two seconds and goes on from the scene the
+  music was in.
+
+The stage is a script of its own, `app/frontend/entrypoints/playable.ts`. The
+Square's page is given its address by the server and asks for it with
+`import()` (`pages/public-pieces/stage-engine.ts`), so neither the Square's
+own script nor the process that renders its pages on the server carries the
+engine. The build keeps what an entry exports for this
+(`preserveEntrySignatures` in `vite.config.ts`): without it that file is built
+empty.

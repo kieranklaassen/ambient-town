@@ -200,6 +200,26 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ kept.slug ], listed.pluck("slug")
   end
 
+  test "a playable piece has no audio to play, and is left off the list" do
+    heard = publish(title: "Low tide")
+    played = published_row(title: "Tide table", kind: "playable")
+    assert played.playable?
+
+    get radio_path
+    assert_equal [ heard.slug ], inertia_props["props"]["pieces"].pluck("slug")
+
+    get radio_pieces_path
+    assert_equal [ heard.slug ], listed.pluck("slug")
+  end
+
+  test "with playable pieces alone the list is empty, as with nothing published" do
+    published_row(kind: "playable")
+
+    get radio_pieces_path
+
+    assert_equal [], listed
+  end
+
   test "with nothing published the page is there, and its list is empty" do
     get radio_path
 

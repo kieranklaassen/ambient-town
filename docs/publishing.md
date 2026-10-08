@@ -11,7 +11,8 @@ Nobody has heard a published piece. The sessions that built this cannot hear, an
 | Word | What it is |
 |---|---|
 | **the Square** | The public place: a list at `/square` and a page for each piece. The owner chose the name on 2026-10-07. It is written in one place on each side (see [Picks the owner can change](#picks-the-owner-can-change)). |
-| **published piece** | What the server keeps for one account and shows to anyone: an MP3, two covers, a title, a description and tags. In the code, a `PublishedPiece`. |
+| **published piece** | What the server keeps for one account and shows to anyone: its file, two covers, a title, a description and tags. In the code, a `PublishedPiece`. |
+| **audio piece**, **playable piece** | The two kinds of published piece. An audio piece's file is an MP3, which plays as it was rendered. A playable piece's file is the piece itself, as Ambient Town saves one, and the visitor's browser plays it live ([A playable piece](#a-playable-piece)). |
 | **publish**, **take down** | To put a piece on the Square, and to remove it again with its audio and its covers. |
 | **name** | The account's name ([sharing.md](sharing.md)). It is the one thing of an account that listeners are shown, and never the email address. |
 | **address** | A piece's own page, `/square/<slug>`. The server makes the slug once, and it stays for as long as the piece is published. |
@@ -67,6 +68,45 @@ The pages are rendered on the server, so they are read before their script arriv
 
 With nothing published the Square says so, and says that a piece is exported and then published from the Export panel in Ambient Town. Its top bar leads to the list and back to Ambient Town. The landing page has a link to the Square in its bar and names it among its features, and the Square's side of the Publish page links to it.
 
+## A playable piece
+
+A published piece is one of two kinds. An audio piece is a recording: it sounds the same every time. A playable piece is the piece itself. The visitor's browser fetches it as the file Ambient Town saves (`.ambient`) and plays it live with the instrument's own engine, so it goes on for as long as the page is open, differs from pass to pass as the piece does in the instrument, and can be played by whoever is listening. It is one or the other: a playable piece has no MP3 beside it.
+
+**In the list** a playable row has "Played live, by itself or by you" where an audio row has its wave, and "Playable" where that has its length. Its play leads to the piece's own page, which starts the piece. When an audio piece ends, the next row with audio plays: a playable row is passed over.
+
+**Its page** has the piece's field across it, with Play under it. Nothing of the piece is fetched until Play is pressed. The press opens the piece (the line beside Play says how far that has got: the file, then its sounds as they are made ready) and starts it. What is then on the page is a reduced set of what Perform has ([perform.md](perform.md)):
+
+| Control | What it does |
+|---|---|
+| **Play** | Starts the piece from its start, and stops it. |
+| **By itself** | On from the first press of Play. See below. |
+| **Reset** | Every sound in, every dial at rest, no scene: the piece as composed. It is then in nobody's care: By itself is off. |
+| **Scenes** | Goes to a scene on the next bar, morphing as the piece's maker set. The line beside Play names the scene the music is in, and the one that waits. |
+| **Dials** | Energy, Space and Tone. Press or drag along one, or use the arrow keys, Home and End. A double press puts it back where it rests. |
+| **Sounds** | Each sound in or out, on the next bar. A sound the Energy dial holds down is marked. |
+| **Cues** | Plays a cue once over the music, on the next beat. |
+| **The field** | The strokes, with the playhead going over them. A press on a stroke takes its sound out or brings it back, and the strokes of a sound that is out are drawn faint. |
+
+There is no tempo, no key, no mixer and no editing: a visitor plays the piece and cannot change it. Nothing a visitor does is sent anywhere or kept. Leaving the page stops the piece.
+
+**By itself.** A piece plays by itself from the first press until a hand takes it, and By itself hands it back.
+
+- Where the maker wrote follow rules on the scenes, those are followed as written, whatever the piece's own Follow switch was left at.
+- Where there are scenes and no rules, the piece goes through its scenes in the order of their row, starting in the first, each for one pass of the loop (never under 8 bars, never over 32), and round again.
+- Each of Energy, Space and Tone that no scene sets drifts slowly inside a stretch about where it rests (Energy between half and full, Space between 36 and 70, Tone between 40 and 60), a step a bar, heading somewhere new every four to eight bars. A scene captured in Perform sets all three, so in practice the dials drift in a piece with no scenes, which would otherwise stand still.
+- Going to a scene, moving a dial, taking a sound out or in (by its cell or on the field) and Reset each take the piece: By itself goes off and the piece stays as the hand left it. A cue does not take it.
+- Pressing By itself again lets go of what the hand did over two seconds, and the piece goes on from the scene it was in, which it is put back into at once and not on the next bar: a sound that scene has out stays out.
+
+One sound plays at a time: Play on the stage pauses an audio piece in the bar at the foot, and playing an audio piece stops the stage. The last press has it: an audio piece started while a playable one is still opening goes on, and the playable piece then waits for its Play.
+
+**What the page loads.** The engine is a script of its own (`entrypoints/playable.ts`), about 2 MB before compression in 54 files. The server names its address only to a playable piece's page, which asks for it once the page is at rest, so the list and an audio piece's page carry none of it. Rendered on the server, a playable piece's page is the field with a sentence over it, Play, and a line for a browser that runs no script: there is no way to hear a playable piece without the script.
+
+**The sound starts from the press.** Browsers start sound only from a press, so the piece's audio context is made inside the press of Play. Where the script had not arrived by then, or a browser still keeps the sound off, the line says "Press Play once more." and the next press starts it.
+
+**Anyone can save the piece itself.** `/square/<slug>/piece` hands the `.ambient` file to whoever asks, as a file to save, and Ambient Town opens it: the strokes, the sounds, the scenes, and every recording that was saved with it. Publishing a piece as playable gives it away whole.
+
+**Publishing one** is not in the panel yet. The server takes `kind=playable` with the announcement and the piece's file in the slices, at the addresses audio uses. The choice between Audio and Playable on the Export panel's Publish page is the next change. Until then no piece on the site is playable.
+
 ## Taking a piece down
 
 Under Publish, **Your published pieces** lists what the account has on the Square, newest first, each with its title, its length and its date, **Open** and **Take down**. Take down asks once and says that the address stops working. It then removes the piece, its audio and its covers from the server, and the piece's page, audio and covers answer 404. A piece that was already gone, taken down in another tab, counts as taken down.
@@ -79,7 +119,7 @@ It cannot be undone: published again, the piece has a new address. The site's ow
 |---|---|---|
 | Published pieces an account holds | 20 | `PublishedPiece::PIECE_LIMIT` |
 | Published audio an account holds | 250 MB | `PublishedPiece::BYTE_LIMIT` |
-| One piece | 60 MB at most, which is about 26 minutes; 1 KB at least | `PIECE_BYTE_LIMIT`, `PIECE_BYTE_FLOOR` |
+| One piece | 60 MB at most, which is about 26 minutes of audio; 1 KB at least. A playable piece is as large as the recordings and audio files saved with it, however long it plays | `PIECE_BYTE_LIMIT`, `PIECE_BYTE_FLOOR` |
 | Free disk a publish must leave | 500 MB | `PublishedPiece.headroom` |
 | A slice of audio | 8 MB | `SLICE_LIMIT`; the page sends that much (`SLICE_BYTES` in `publish/server.ts`) |
 | Unfinished publishes | One an account; removed after an hour with no audio | `ABANDONED_AFTER` |
@@ -102,29 +142,30 @@ All of them but the text's are in `app/models/published_piece.rb`. The page read
 | `/square` | The list, newest first |
 | `/square/page/2` and on | Older pieces, 24 to a page. `/square/page/1` is sent to `/square` |
 | `/square/<slug>` | A piece's own page |
-| `/square/<slug>/audio` | Its MP3, as `audio/mpeg`, to play in the page, in parts when asked |
+| `/square/<slug>/audio` | An audio piece's MP3, as `audio/mpeg`, to play in the page, in parts when asked. 404 for a playable piece |
+| `/square/<slug>/piece` | A playable piece's own file, as `application/zip`, a file to save named `<slug>.ambient`, in parts when asked. 404 for an audio piece |
 | `/square/<slug>/cover`, `/square/<slug>/cover-small` | Its covers as `image/jpeg`: 1400 pixels square, and 320 for the list |
 | `GET /published` | The account's own list as JSON, with the limits and what is used |
-| `POST /published` | Announces a piece |
-| `PUT /published/<uid>/audio?offset=N` | A slice of its audio, as raw bytes |
+| `POST /published` | Announces a piece. `kind` is `audio` or `playable`; left out, it is audio |
+| `PUT /published/<uid>/audio?offset=N` | A slice of its file, as raw bytes. A playable piece's file goes to this address too: it was named when audio was all there was |
 | `DELETE /published/<uid>` | Takes it down |
 
 - **The slug** is the title in plain letters, then six characters drawn by lot: `low-tide-k3x9qa`. Two pieces with one title have two addresses. It is made once and does not change for as long as the piece is published.
 - **Each public address is written one way.** A query, a closing slash or a doubled slash is sent to the address without it, and a format suffix (`/square.json`, `/square/<slug>.mp3`) answers 404.
-- **An unfinished, taken-down or unknown piece answers 404** at its page, its audio and its covers, and so does a page past the end of the list. It is the site's plain 404 page.
+- **An unfinished, taken-down or unknown piece answers 404** at its page, its file and its covers, and so does a page past the end of the list. It is the site's plain 404 page.
 - **Nothing public holds an email address**, or the id an account knows a piece by, or a row's number. The `/published` addresses are the signed-in account's alone, answer JSON, and name a piece by an id the page made (`uid`).
 - **The public pages and files set no cookie.**
 
 ## What the server stores, and where
 
-- **A row** in the table `published_pieces` for each piece: its account, its slug, the title, description and tags, its length, its size, how many bytes have arrived, the wave, and when it was published. A row is public only once that time is set, and every public page and file finds a piece through that one test.
-- **The audio** as a plain file, `storage/published/<account id>/<piece id>.mp3`, on the volume that holds the databases. The server names it; nothing a visitor or the page wrote is in its path.
+- **A row** in the table `published_pieces` for each piece: its account, its slug, its kind, the title, description and tags, its length, its size, how many bytes have arrived, the wave, and when it was published. A playable piece's length is how long one pass of its loop is, and it has no wave. A row is public only once that time is set, and every public page and file finds a piece through that one test.
+- **The piece's file** as a plain file, `storage/published/<account id>/<piece id>.mp3` for an audio piece and `<piece id>.ambient` for a playable one, on the volume that holds the databases. The server names it; nothing a visitor or the page wrote is in its path.
 - **The two covers** in Active Storage, with the rest of what the app stores under `storage/`.
 - **Renderings of the Square's pages** in the Rails cache, for a day. One is kept by what the page was given, so a piece published or taken down is a new rendering at once, and an address that leads nowhere keeps nothing.
 
 Each piece removes its own file when its row goes, and nothing is ever removed by folder: an account's folder holds every piece it has published. Removing an account removes its published pieces, their audio and their covers.
 
-The change adds the one table and changes no other, and no setting on the server is new. What a way back loses is in `DEPLOYING.md`, under "The Square: published pieces, and the way back".
+The Square added the one table and changed no other, and playable pieces add one column to it, `kind`, which is `audio` for every row there was. No setting on the server is new. What a way back loses is in `DEPLOYING.md`, under "The Square: published pieces, and the way back".
 
 ## What is checked, and what is not
 
@@ -134,20 +175,22 @@ Checked by the server, whatever the page did:
 - **The text**: the title and each tag are one line of plain text, with no line break, control character or character that turns the direction of reading, to the lengths above. The public pages show a piece's words as text, never as markup or as links.
 - **The bytes are counted by the server.** A slice is taken only where the server's own count stands, never past the size the piece was announced with, and the last byte publishes the piece.
 - **The first bytes are an MP3's**: an ID3 tag, or a frame (a byte `FF`, then a byte whose top three bits are set). A file that begins any other way is removed on its first slice.
+- **A playable piece's first bytes are a zip's** (`PK`, then the bytes 3 and 4), which is what Ambient Town saves a piece as. A file that begins any other way is removed on its first slice, and a kind that is neither `audio` nor `playable` is refused when it is announced.
 - **The covers are JPEGs** by what the server read of their first bytes, under their sizes.
-- **What goes out**: the audio only ever as `audio/mpeg` and the covers as `image/jpeg`, whatever the upload called itself, shown in the page and not offered as a download, with the header that tells a browser not to guess a type, and with nothing that lets a shared cache keep a piece past its take-down.
+- **What goes out**: the audio only ever as `audio/mpeg` and the covers as `image/jpeg`, whatever the upload called itself, shown in the page and not offered as a download, and a playable piece's file only ever as `application/zip` and as a file to save, never shown in a page, with the header that tells a browser not to guess a type, and with nothing that lets a shared cache keep a piece past its take-down.
 
 Not checked:
 
 - **Whether the rest of the file is audio, or plays.** The server has nothing to decode audio with. A file that does not play says so to whoever presses play.
+- **What is inside a playable piece's file.** The server does not open it. The visitor's browser does, with the code that opens a saved piece in the instrument: a file that is not a piece, or is from a newer build, says so beside Play and nothing plays. Of what is in it the browser decodes audio and reads numbers and names. Nothing in it is run as script or shown as markup, and a sound it names by an address is fetched only from the site itself, without the visitor's sign-in: the address is read as a browser reads it, so one written to look like a path of the site's and lead to another site (`/\host`, or a tab or a line break after the first slash) is not fetched. The file may unpack to 256 MB at most, and an entry to no more than it says it does: a small file made to fill a visitor's memory is refused before it is unpacked. How long the audio inside it is once decoded is not bounded by anything but the file's size. It comes from an invited account, under the size limit.
 - **The length and the wave.** Both are the page's word, held to sane bounds (a length above zero and under two hours, 120 whole numbers from 0 to 100). Both are only shown, and the player goes by the audio's own length once the browser has read it.
 - **What a piece says, shows or sounds like.** Nobody looks at a piece before it is public, and nothing on the Square reports one. Accounts are by invitation, and the owner takes a piece down from the console.
 
 ## What is left as it is
 
-- **Anyone can save the file.** The audio's address gives the MP3 to whoever asks, and a browser's own controls save it. Nothing on the Square is private or unlisted. The panel says so above Publish.
+- **Anyone can save the file.** The audio's address gives the MP3 to whoever asks, and a browser's own controls save it. A playable piece's address gives the piece itself, with its recordings. Nothing on the Square is private or unlisted. The panel says so above Publish.
 - **An open page of a piece that is gone stays until it is reloaded.** A list that was open before a take-down still shows the row. Play then says the piece cannot be played, and its title says it is not on the Square any more. A visitor who has the piece playing hears what the browser already holds, and is then told.
-- **On a site that is the owner's alone** (`AMBIENT_OWNER_ONLY=true`) the code and the sign-in stand in front of the Square as in front of everything else, so its addresses open for the owner alone and a link's preview shows nothing of a piece.
+- **On a site that is the owner's alone** (`AMBIENT_OWNER_ONLY=true`) the code and the sign-in stand in front of the Square as in front of everything else, so its addresses open for the owner alone and a link's preview shows nothing of a piece. A playable piece's file is fetched with the visitor's sign-in for that reason, as the page and an audio piece's MP3 are; the sounds it names are not.
 - **A piece is shown under the account's name as it is now.** A changed name changes on every piece.
 - **The sound stops at the end of a page of the list.** It does not go on into the next page.
 
@@ -168,6 +211,11 @@ Publish and Publish anyway are the person's own press, as a public SoundCloud tr
 
 ## Not built
 
+- **Publishing a piece as playable from the panel.** See [A playable piece](#a-playable-piece).
+- **A playable piece with an MP3 beside it**, for a browser without the script or a listener who only wants to hear it. It is one kind or the other.
+- **A playable piece inside the bar at the foot**, or going on from the list to a piece's page and back. It plays on its own page and stops when the page is left.
+- **Tempo, key, the mixer or any editing on a playable piece's page**, and keeping or sharing what a visitor played.
+- **A playable piece that plays a recording larger than the limit allows.** Takes are saved as 32-bit WAV, so a piece with long recordings passes 60 MB quickly. Compressing them for the Square is not done.
 - **Likes, comments, follows, play counts and listener numbers.** Nothing counts a play.
 - **Search, and filtering by tag or by maker.**
 - **Embedding a piece's player on another site.**
@@ -201,11 +249,13 @@ The name is the owner's own choice. Each of the others is a pick the owner has n
 
 | What | Where |
 |---|---|
-| The model: the limits, the slices, the slug, what is public | `app/models/published_piece.rb`, `db/migrate/20261007010000_create_published_pieces.rb` |
+| The model: the limits, the slices, the slug, the kind, what is public | `app/models/published_piece.rb`, `db/migrate/20261007010000_create_published_pieces.rb`, `20261008170000_add_kind_to_published_pieces.rb` |
 | The account's endpoints | `app/controllers/published_pieces_controller.rb` |
 | The public pages and files on the server | `app/controllers/public_pieces_controller.rb`, `app/views/layouts/public_pieces.html.erb`, `config/routes.rb` |
 | The public pages in the browser | `app/frontend/pages/public-pieces/`, `app/frontend/entrypoints/public-pieces.tsx` and `public-pieces.css` |
 | The player | `app/frontend/pages/public-pieces/playback.ts`, `player.tsx`, `wave.tsx` |
+| A playable piece's page | `app/frontend/pages/public-pieces/stage.tsx` (the controls), `stage-engine.ts` (asks for the script by its address) |
+| What plays a playable piece | `app/frontend/player/stage.ts` (the piece opened and played, the field), `wander.ts` (By itself), `app/frontend/entrypoints/playable.ts` (the script the page asks for); it stands on the set player's way from a file to sound ([player.md](player.md)) |
 | Rendering on the server | `app/frontend/ssr/render.tsx`, `ssr.tsx` |
 | The name and the address | `app/frontend/lib/place.ts` |
 | The page's side of publishing | `app/frontend/pages/live/publish/server.ts`, `use-publish.ts`, `publish-panel.tsx`; the switch is in `upload-destination.tsx` beside the two folders |
@@ -239,6 +289,24 @@ Not checked:
 - **The agent's tools against the server.** They were run against a stand-in for the page's publish state.
 
 Left as it is: a `HEAD` request for a piece's audio behind Thruster answers with its type and no length. Players ask with `GET`.
+
+### A playable piece
+
+Nobody has heard one either. Measured on one machine, in headless Chromium, against the development server with the site's script as the build makes it, with the town demo's piece (`standalone/public/town.ambient`: four sounds, four scenes, one cue, 8 KB, since its sounds are made in the page):
+
+- **Published through the account's endpoints** with `kind=playable`, and listed on the Square beside an audio piece. A file that is no zip was refused on its first slice in its own sentence, and a kind the server does not know when it was announced.
+- **Before a press** the page had asked for the script and for nothing of the piece, and no audio context existed.
+- **The press of Play** made the audio context inside the press, fetched the piece, said how far its sounds had got, and the piece played in under two seconds from the press. That it sounds was read from a tap on whatever was connected to the context's output: the context running, its clock moving, and a signal on the tap.
+- **By itself** it stayed in its first scene for one pass of the loop (16 bars, 32 seconds) and went to the next, with that scene's dials. That every later stay is as long as the first, and that a hand-back in the middle of a bar keeps out what the scene has out, is in the tests on the library's engine and was not timed in a browser.
+- **A hand**: a scene pressed waited for its bar and came in, and By itself went off and the scene stayed. A dial moved by the keyboard and by a press along it. A sound's cell and a press on a stroke of the field took sounds out and brought them back. A cue played and took nothing. Reset put the piece back as composed, and By itself handed it back into the scene it was in.
+- **Stop, Play again, and leaving the page**: the audio context was closed once the page was left.
+- **From the list**: with an audio piece playing, the playable row's play paused it, opened the piece's page and started the piece.
+- **At 390 pixels wide with touch**, the same, with taps: the controls stand under one another and nothing scrolls sideways. The blocks of controls were measured at 1280, 1024, 700 and 390 pixels wide: every row is filled to the edge.
+- **The weight**: the Square's own script is 339,701 bytes in 15 files with the stage's controls in it, the landing page's is as it was (428,036), and the script that plays a piece is 2,021,916 bytes in 54 files, fetched only on a playable piece's page. The bundle that renders pages on the server has none of the engine in it.
+- **The tests**: the wander against a stand-in, the stage on the library's engine over its mocks, the page against a stand-in for the script, the list and what plays, the server's rendering, and the model, both controllers and the isolation headers in Rails. The whole Rails suite (821 tests) and the whole page suite (9,448 tests) pass, on Ruby 3.3.6.
+- **Read over once more before it merged**, which found eight faults, each mended with a test: a Play that stayed dead when the browser refused in the press; an audio piece and a playable one sounding together; every scene after the first staying a bar too long; a hand-back that let in the sounds a scene has out until the next bar; a sound's address written to pass for the site's own and lead elsewhere; a small file that unpacks to fill memory; a piece that could not be fetched on a site that is its owner's alone; and empty cells in the blocks of controls.
+
+Not checked: listening; Safari, Firefox and a real phone (where a browser wants the audio context made in the press, the page does that, and what happens there is untried); a piece with recordings in it, and one near the size limit; a piece whose maker wrote follow rules, in a browser (the tests cover it); a site that is its owner's alone, in a browser; a browser old enough to have no rounded rectangle (the strokes are drawn square there, by a test's account); a screen reader on a phone, whose swipes may not move the dials; the production build behind Thruster; and publishing one from the panel, which is not built.
 
 ### Look at these once it is live
 

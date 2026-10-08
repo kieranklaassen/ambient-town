@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_07_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_10_08_170000) do
   create_table "account_invitations", force: :cascade do |t|
     t.datetime "accepted_at"
     t.datetime "created_at", null: false
@@ -118,6 +118,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_07_010000) do
     t.datetime "created_at", null: false
     t.text "description", default: "", null: false
     t.float "duration", null: false
+    t.string "kind", default: "audio", null: false
     t.datetime "published_at"
     t.string "slug", null: false
     t.json "tags", default: [], null: false

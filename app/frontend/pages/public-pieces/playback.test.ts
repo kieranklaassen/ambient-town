@@ -54,7 +54,9 @@ function piece(slug: string, durationSec = 200): PublicPiece {
     tags: [],
     description: '',
     path: `${PLACE.path}/${slug}`,
+    kind: 'audio',
     audio: `${PLACE.path}/${slug}/audio`,
+    file: null,
     cover: null,
     coverSmall: null,
   }
@@ -285,6 +287,79 @@ describe('the end of a piece', () => {
 
     expect(sound.src).toBe(first.audio)
     expect(playback.playing()).toEqual({ piece: first, status: 'stopped', failed: false })
+  })
+})
+
+describe('a playable piece, which has no audio and is played on its own page', () => {
+  const live: PublicPiece = { ...piece('live'), kind: 'playable', audio: null, file: `${PLACE.path}/live/piece` }
+
+  it('is not loaded by a play or a seek, and leaves what plays as it was', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, [first, live])
+    sound.says('playing')
+    const before = playback.playing()
+
+    playback.toggle(live, [first, live])
+    playback.seek(live, 0.5, [first, live])
+
+    expect(sound.src).toBe(first.audio)
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toBe(before)
+  })
+
+  it('is passed over when the piece before it ends: the next row with audio plays', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, [first, live, third])
+    sound.says('playing')
+
+    sound.says('ended')
+
+    expect(sound.src).toBe(third.audio)
+    expect(playback.playing()).toEqual({ piece: third, status: 'loading', failed: false })
+  })
+
+  it('ends the list when nothing with audio comes after', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, [first, live])
+    sound.says('playing')
+
+    sound.paused = true
+    sound.says('ended')
+
+    expect(sound.src).toBe(first.audio)
+    expect(playback.playing()).toEqual({ piece: first, status: 'stopped', failed: false })
+  })
+})
+
+describe('pausing for something else that is about to sound', () => {
+  it('pauses what plays, and what still loads, and keeps the piece where it was', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, list)
+    playback.pause()
+    expect(sound.paused).toBe(true)
+    expect(playback.playing()).toEqual({ piece: first, status: 'stopped', failed: false })
+
+    playback.toggle(first, list)
+    sound.says('playing')
+    sound.currentTime = 12
+    playback.pause()
+    expect(sound.paused).toBe(true)
+    expect(sound.src).toBe(first.audio)
+    expect(playback.seconds()).toBe(12)
+  })
+
+  it('tells nobody anything when nothing plays', () => {
+    const { playback } = playing()
+    let told = 0
+    playback.subscribe(() => void (told += 1))
+
+    playback.pause()
+    playback.toggle(first, list)
+    playback.toggle(first, list)
+    const after = told
+    playback.pause()
+
+    expect(told).toBe(after)
   })
 })
 

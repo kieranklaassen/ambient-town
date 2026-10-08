@@ -28,13 +28,37 @@ export function isAllowedSampleUrl(url: string, origin: string = defaultOrigin()
   // A made sound is rendered from its recipe; a url that names none simply loads nothing.
   if (isMadeUrl(url)) return madeSampleIdFromUrl(url) !== null
   if (isTakeUrl(url)) return takeSampleIdFromUrl(url) !== null
-  // Root-relative same-origin path (reject protocol-relative //evil.example)
-  if (url.startsWith('/') && !url.startsWith('//')) return true
+  // A path from the root is this site's own only where a browser reads it so.
+  if (url.startsWith('/')) return staysOnSite(url, origin)
   try {
     const parsed = new URL(url)
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
     if (!origin) return false
     return parsed.origin === origin
+  } catch {
+    return false
+  }
+}
+
+/** What a path is read against where the page has no address of its own: a site that is nowhere. */
+const NO_SITE = 'http://nowhere.invalid'
+
+/**
+ * Whether a url that begins with a slash is still this site's once a browser
+ * has read it. To a browser a backslash is a slash, and a tab or a line break
+ * is not there at all: `/\host`, like `//host`, names another site, and a
+ * fetch of it goes there.
+ */
+function staysOnSite(path: string, origin: string): boolean {
+  let site: URL
+  try {
+    site = new URL(origin)
+  } catch {
+    site = new URL(NO_SITE)
+  }
+  try {
+    const read = new URL(path, site)
+    return read.protocol === site.protocol && read.host === site.host
   } catch {
     return false
   }

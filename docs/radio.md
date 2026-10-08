@@ -1,6 +1,6 @@
 # The Radio: the Square, playing without end
 
-The **Radio** is one page of the site, at `/radio`. It plays every piece published on the Square ([publishing.md](publishing.md)), one into the next, and it does not end. Anyone can open it, with no account and no early access code, as anyone can open the Square. Nothing is made for it and nothing is stored for it: a piece is on the Radio from the moment it is published, and off it from the moment it is taken down.
+The **Radio** is one page of the site, at `/radio`. It plays every audio piece published on the Square ([publishing.md](publishing.md)), one into the next, and it does not end. Anyone can open it, with no account and no early access code, as anyone can open the Square. Nothing is made for it and nothing is stored for it: a piece is on the Radio from the moment it is published, and off it from the moment it is taken down.
 
 The page is meant to be left open. It shows what plays, what follows, and a field that the sound paints while it plays.
 

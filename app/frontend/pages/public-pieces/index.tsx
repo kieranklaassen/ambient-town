@@ -2,10 +2,11 @@ import { Link } from '@inertiajs/react'
 
 import { PLACE } from '@/lib/place'
 
-import { HOME, LIST, PAGER } from './copy'
+import { HOME, LIST, PAGER, STAGE } from './copy'
 import { Layout, useTitle } from './layout'
 import { clock, pagePath, type PublicPiece } from './piece'
 import { Play } from './player'
+import { askToPlay } from './stage-engine'
 import { Wave } from './wave'
 
 interface IndexProps {
@@ -91,9 +92,24 @@ function Row({ piece, rows }: { piece: PublicPiece; rows: PublicPiece[] }) {
         </Link>
         {piece.by && <span className="piece-by">{piece.by}</span>}
       </div>
-      <Play piece={piece} rows={rows} />
-      <Wave piece={piece} rows={rows} />
-      <span className="piece-length">{clock(piece.durationSec)}</span>
+      {piece.kind === 'playable' ? (
+        <>
+          {/* A playable piece is played on its own page: play here leads there, and the page starts it. */}
+          <Link className="piece-play" href={piece.path} aria-label={`${STAGE.open} ${piece.title}`} onClick={() => askToPlay(piece.slug)}>
+            <svg className="icon" viewBox="0 0 12 10" width="17" height="14" aria-hidden="true" fill="currentColor">
+              <path d="M3 1L10 5L3 9Z" />
+            </svg>
+          </Link>
+          <span className="piece-live label">{STAGE.row}</span>
+          <span className="piece-length">{STAGE.kind}</span>
+        </>
+      ) : (
+        <>
+          <Play piece={piece} rows={rows} />
+          <Wave piece={piece} rows={rows} />
+          <span className="piece-length">{clock(piece.durationSec)}</span>
+        </>
+      )}
       <span className="piece-date">{piece.publishedOn}</span>
     </li>
   )

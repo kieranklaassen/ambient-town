@@ -1,8 +1,11 @@
-# The public place for published pieces: the list, a piece's own page, and its audio and its
-# covers, for anyone. All of it stands in front of early access and asks for nothing, as the
-# landing page does (WelcomesController), and the pages are rendered on the server. Nothing
-# is here but what `PublishedPiece.published` finds: a piece that is still arriving, one
-# that was taken down and an address nobody was given are all answered as not there.
+# The public place for published pieces: the list, a piece's own page, and its file and its
+# covers, for anyone. An audio piece's file is its MP3, which the page plays. A playable
+# piece's is the piece itself, which the visitor's browser plays live with the instrument's
+# own engine: its page is told where that script is. All of it stands in front of early
+# access and asks for nothing, as the landing page does (WelcomesController), and the pages
+# are rendered on the server. Nothing is here but what `PublishedPiece.published` finds: a
+# piece that is still arriving, one that was taken down and an address nobody was given are
+# all answered as not there.
 class PublicPiecesController < InertiaController
   include ServerInFront
 
@@ -11,8 +14,13 @@ class PublicPiecesController < InertiaController
   TITLE = "The Square"
   LIST_TITLE = "#{TITLE}: pieces made in Ambient Town"
   DESCRIPTION = "Pieces people made in Ambient Town, newest first, for anyone to hear."
-  # What the files are sent as is the server's to say, whatever the upload called itself.
+  # What the files are sent as is the server's to say, whatever the upload called itself. A
+  # piece as Ambient Town saves one is a zip.
   AUDIO_CONTENT_TYPE = "audio/mpeg"
+  PIECE_CONTENT_TYPE = "application/zip"
+  # The script that plays a playable piece, as the build knows it
+  # (app/frontend/entrypoints/playable.ts).
+  ENGINE = "playable.ts"
 
   # On a site that is the owner's alone the code and the sign-in stand in front of these
   # pages and files as they do in front of everything else.
@@ -50,22 +58,41 @@ class PublicPiecesController < InertiaController
 
   # A piece's own page. Its head is what a link's preview is made of: the piece's title and
   # its maker's name, what the piece says of itself or, where it says nothing, who made it,
-  # and its cover where it has one.
+  # and its cover where it has one. A playable piece's page is given the address of the
+  # script that plays it, as this build named it. The page asks for that script only when
+  # it is there to play such a piece, so an audio piece's page is given none, and the list,
+  # which leads to pieces of both kinds, never is.
   def show
     piece = summary(@piece)
 
     @title = "#{[ piece[:title], piece[:by] ].compact.join(" by ")} · #{TITLE}"
-    @description = piece[:description].presence || made_by(piece[:by])
+    @description = piece[:description].presence || made_by(piece[:by], playable: @piece.playable?)
     @address = public_piece_url(@piece.slug)
     @cover = public_piece_cover_url(@piece.slug) if piece[:cover]
 
-    render inertia: "public-pieces/show", props: { title: @title, piece: piece }
+    props = { title: @title, piece: piece }
+    props[:engine] = helpers.vite_asset_path(ENGINE) if @piece.playable?
+
+    render inertia: "public-pieces/show", props: props
   end
 
   # The path that is sent is the server's own, the pieces' folder, the account's number and
   # the row's (PublishedPiece#path): nothing a visitor or the publishing page wrote is in it.
+  # A playable piece has no audio to send: what is heard of it is made in the browser.
   def audio
-    send_inline @piece.path, type: AUDIO_CONTENT_TYPE, filename: "#{@piece.slug}.mp3"
+    return not_there if @piece.playable?
+
+    send_stored @piece.path, type: AUDIO_CONTENT_TYPE, filename: "#{@piece.slug}.mp3"
+  end
+
+  # A playable piece's own file, at a path the server made in the same way. The script that
+  # plays the piece reads it from this address. It is sent as a file to save, named as a
+  # piece is when Ambient Town saves one, so a visitor who opens the address has a file the
+  # instrument opens. An audio piece has no such file.
+  def file
+    return not_there unless @piece.playable?
+
+    send_stored @piece.path, type: PIECE_CONTENT_TYPE, filename: "#{@piece.slug}.ambient", disposition: "attachment"
   end
 
   def cover
@@ -107,52 +134,61 @@ class PublicPiecesController < InertiaController
       render file: Rails.public_path.join("404.html"), status: :not_found, layout: false
     end
 
-    # What anyone is shown of a piece, with where its page, its audio and its covers are.
+    # What anyone is shown of a piece, with where its page, its file and its covers are. The
+    # file is under the name of what it is: an audio piece has `audio` and no `file`, and a
+    # playable piece the other way round.
     def summary(piece)
       piece.public_summary.merge(
-        path: public_piece_path(piece.slug), audio: public_piece_audio_path(piece.slug),
+        path: public_piece_path(piece.slug),
+        audio: (public_piece_audio_path(piece.slug) unless piece.playable?),
+        file: (public_piece_file_path(piece.slug) if piece.playable?),
         cover: (public_piece_cover_path(piece.slug) if piece.cover.attached?),
         coverSmall: (public_piece_small_cover_path(piece.slug) if piece.cover_small.attached?)
       )
     end
 
-    # What is said of a piece that has no words of its own.
-    def made_by(name)
-      name ? "A piece by #{name}, made in Ambient Town." : "A piece made in Ambient Town."
+    # What is said of a piece that has no words of its own. A preview is where a visitor
+    # first learns that a piece is one to play with and not only to hear.
+    def made_by(name, playable:)
+      piece = playable ? "A playable piece" : "A piece"
+
+      name ? "#{piece} by #{name}, made in Ambient Town." : "#{piece} made in Ambient Town."
     end
 
     def send_cover(cover)
       return not_there unless cover.attached?
 
-      send_inline cover.service.path_for(cover.key), type: PublishedPiece::COVER_CONTENT_TYPE, filename: "#{@piece.slug}.jpg"
+      send_stored cover.service.path_for(cover.key), type: PublishedPiece::COVER_CONTENT_TYPE, filename: "#{@piece.slug}.jpg"
     end
 
-    # A piece's file, to play or show in the page it is on: inline, as the type the server
-    # gives it, and named after the piece's address for someone who saves it, never after the
-    # row. Behind the server that stands in front in production, that server sends it, and
-    # any part of it that is asked for: `hand_to_the_server_in_front` marks the request when
-    # there is one. Where there is none, in development and in a check with a headless
-    # browser, the app sends the part itself: a player seeks by asking for the bytes from
-    # where it was moved to. Nothing here tells a cache it may keep the file for others, so
-    # none holds a piece past the day it was taken down. That a browser is not to guess the
-    # type is among the headers Rails puts on every answer.
-    def send_inline(path, type:, filename:)
+    # One of a piece's files, as the type the server gives it, and named after the piece's
+    # address for someone who saves it, never after the row. Its audio and its covers are
+    # played and shown in the page they are on, so a file is sent inline unless the action
+    # says otherwise: a playable piece's own file is sent as one to save. Behind the server
+    # that stands in front in production, that server sends it, and any part of it that is
+    # asked for: `hand_to_the_server_in_front` marks the request when there is one. Where
+    # there is none, in development and in a check with a headless browser, the app sends the
+    # part itself: a player seeks by asking for the bytes from where it was moved to. Nothing
+    # here tells a cache it may keep the file for others, so none holds a piece past the day
+    # it was taken down. That a browser is not to guess the type is among the headers Rails
+    # puts on every answer.
+    def send_stored(path, type:, filename:, disposition: "inline")
       return not_there unless File.file?(path)
 
       hand_to_the_server_in_front
       if request.get_header("sendfile.type")
-        send_file path, type: type, filename: filename, disposition: "inline"
+        send_file path, type: type, filename: filename, disposition: disposition
       else
-        send_asked_part_of path, type: type, filename: filename
+        send_asked_part_of path, type: type, filename: filename, disposition: disposition
       end
     end
 
     # The part of a file that was asked for, or all of it, as Rack reads one out. A part that
     # is past the file's end is answered as that. Rack marks such an answer for a router to
     # pass to its next route, which here would say that the address is not there.
-    def send_asked_part_of(path, type:, filename:)
+    def send_asked_part_of(path, type:, filename:, disposition:)
       said = { "content-type" => type, "accept-ranges" => "bytes",
-               "content-disposition" => ActionDispatch::Http::ContentDisposition.format(disposition: "inline", filename: filename) }
+               "content-disposition" => ActionDispatch::Http::ContentDisposition.format(disposition: disposition, filename: filename) }
       status, headers, body = Rack::Files.new(nil, said).serving(request, path.to_s)
 
       response.status = status
