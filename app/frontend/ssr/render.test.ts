@@ -8,6 +8,7 @@ import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import { PLACE } from '@/lib/place'
+import { RADIO } from '@/lib/radio'
 import type { PublicPiece } from '@/pages/public-pieces/piece'
 import { pages as landing } from '@/pages/welcome/pages'
 
@@ -65,6 +66,7 @@ describe('the public place, rendered on the server', () => {
     const top = root!.querySelector('header')!
     expect([...top.querySelectorAll('a')].map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
       [PLACE.title, PLACE.path],
+      [RADIO.title, RADIO.path],
       ['Ambient Town', '/'],
     ])
     // Nothing plays yet, and nothing is asked for.

@@ -51,6 +51,7 @@ vi.mock('@inertiajs/react', async () => {
 })
 
 import { PLACE } from '@/lib/place'
+import { RADIO } from '@/lib/radio'
 import { GONE, HOME, LIST, PAGER, PIECE, PLAYER } from '@/pages/public-pieces/copy'
 import { pages } from '@/pages/public-pieces/pages'
 import type { PublicPiece } from '@/pages/public-pieces/piece'
@@ -275,6 +276,13 @@ describe('the bar at the top', () => {
       expect(home.hasAttribute('data-visits')).toBe(false)
       cleanup()
     }
+  })
+
+  it('leads to the radio by a plain link, since the radio is a page of its own', () => {
+    open(PLACE.path)
+    const radio = within(screen.getByRole('banner')).getByRole('link', { name: RADIO.title })
+    expect(radio.getAttribute('href')).toBe(RADIO.path)
+    expect(radio.hasAttribute('data-visits')).toBe(false)
   })
 })
 

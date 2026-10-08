@@ -15,6 +15,7 @@
   top: 0;
 }
 
+.pieces-radio,
 .pieces-home {
   display: flex;
   align-items: center;
@@ -28,8 +29,14 @@
   color: var(--lm-muted);
 }
 
+.pieces-radio:hover,
 .pieces-home:hover {
   color: var(--lm-text);
+}
+
+/* The two ways out stand together at the bar's right: the radio, then the way home. */
+.pieces-radio + .pieces-home {
+  margin-left: 0;
 }
 
 /*

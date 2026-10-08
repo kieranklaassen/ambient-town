@@ -2,6 +2,7 @@ import { Link, router } from '@inertiajs/react'
 import { useEffect, useState, type ReactNode } from 'react'
 
 import { PLACE } from '@/lib/place'
+import { RADIO } from '@/lib/radio'
 
 import { GONE, HOME, PLAYER } from './copy'
 import { Play, Player, Times, usePlaying } from './player'
@@ -25,7 +26,10 @@ export function Layout({ children }: { children: ReactNode }) {
           <Link className="name" href={PLACE.path}>
             {PLACE.title}
           </Link>
-          {/* A plain link: the landing page and the instrument each have an entry of their own. */}
+          {/* Plain links: the radio, and the landing page and the instrument, each have an entry of their own. */}
+          <a className="pieces-radio" href={RADIO.path}>
+            {RADIO.title}
+          </a>
           <a className="pieces-home" href={HOME.path}>
             {/* The app's own mark: a lower-case a whose bowl is a loop and whose stem is the playhead. */}
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">

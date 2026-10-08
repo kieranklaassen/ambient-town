@@ -28,9 +28,9 @@ class IsolationHeadersTest < ActionDispatch::IntegrationTest
     assert_match "max-age", response.headers["Cache-Control"]
   end
 
-  # The public place's pages stand in front of early access, and a piece's audio leaves by
-  # the app or by the server in front of it. All of them are answers of the app's.
-  test "the public place's page and a piece's audio carry them too, whichever way the audio is sent" do
+  # The public place's pages and the radio's stand in front of early access, and a piece's
+  # audio leaves by the app or by the server in front of it. All of them are answers of the app's.
+  test "the public place's page, the radio's and a piece's audio carry them too, whichever way the audio is sent" do
     held = PublishedPiece.root
     PublishedPiece.root = root = Pathname(Dir.mktmpdir("published", Rails.root.join("tmp")))
     audio = "\xFF\xFB\xE0\x64".b + Random.new(51).bytes(1_996)
@@ -39,7 +39,8 @@ class IsolationHeadersTest < ActionDispatch::IntegrationTest
 
     asked = [ [ public_pieces_path, {} ], [ public_piece_path(piece.slug), {} ], [ public_piece_audio_path(piece.slug), {} ],
               [ public_piece_audio_path(piece.slug), { "Range" => "bytes=0-99" } ],
-              [ public_piece_audio_path(piece.slug), { "X-Sendfile-Type" => "X-Sendfile" } ] ]
+              [ public_piece_audio_path(piece.slug), { "X-Sendfile-Type" => "X-Sendfile" } ],
+              [ radio_path, {} ], [ radio_pieces_path, {} ] ]
 
     asked.each do |path, headers|
       get path, headers: headers

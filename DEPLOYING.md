@@ -497,6 +497,43 @@ Pick a quiet moment for it: a piece published between steps 2 and 3 is left
 behind as step 2 says, and between steps 3 and 4 the newer build runs without
 its table.
 
+## The Radio, and an address of its own
+
+The Radio is a page at `/radio` that plays every piece on the Square, one into
+the next (`docs/radio.md`). Nothing is set up for it and nothing on the server
+is new: no table, no variable, no secret. It is shown to whoever the Square is
+shown to.
+
+It can have an address of its own, `radio.ambient.town`, where it is the front
+page. The site knows that address without being told: a host whose name is
+`radio.` and then one of the site's own host names is the Radio's. Everything
+else asked for there is sent to the site's own host. Two things make it
+answer, and until both are done no request comes by that name:
+
+1. Give `radio.ambient.town` an `A` record with the server's address, the one
+   `ambient.town` has.
+2. In `.kamal/deploy.env`, list both names, separated by a comma, and deploy:
+
+   ```
+   KAMAL_PROXY_HOSTS=ambient.town,radio.ambient.town
+   ```
+
+The proxy asks Let's Encrypt for the new name's certificate when it is first
+asked for, which works only once the name resolves to the server. Do the DNS
+record first and give it a few minutes.
+
+```bash
+curl --silent --output /dev/null --write-out "%{http_code}\n" https://radio.ambient.town/
+curl --silent --output /dev/null --write-out "%{http_code} %{redirect_url}\n" https://radio.ambient.town/square
+```
+
+print `200`, and `302 https://ambient.town/square`. To take the address back,
+take the name out of `KAMAL_PROXY_HOSTS` and deploy: `ambient.town/radio` is
+untouched by either.
+
+Keep `ambient.town` in the list when adding the Radio's name. A list with the
+Radio's name alone makes that name the whole site.
+
 ## Answers that take a while
 
 Thruster and kamal-proxy each give up on an answer after 30 seconds by
