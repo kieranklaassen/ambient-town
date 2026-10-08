@@ -739,7 +739,7 @@ export const SECTIONS: Section[] = [
         title: 'Out',
         features: [
           { name: 'Upload to SoundCloud', marks: ['account', 'untried'], text: 'A piece goes to your own account with a cover drawn from its strokes in the colours of the theme, and a title, description and tags written from the piece. Private unless you say otherwise.' },
-          { name: `Publish to ${PLACE.name}`, marks: ['account', 'untried'], text: `${PLACE.title} is a page of this site where anyone can hear pieces made here, with no account. Publish puts yours on it with its cover, title, description and tags, and Take down removes it.` },
+          { name: `Publish to ${PLACE.name}`, marks: ['account', 'untried'], text: `${PLACE.title} is a page of this site where anyone can hear pieces made here, with no account. Publish puts yours on it with its cover, title, description and tags, and Delete removes it.` },
           { name: 'A cover and words, without an upload', text: 'Download the cover and copy the text, and post the piece wherever you like.' },
         ],
       },

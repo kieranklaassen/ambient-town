@@ -3,7 +3,8 @@
 # slices, each at its byte offset, and a piece taken down. The file is the piece's audio or,
 # for a playable piece, the piece itself, and both are put at the one address, which was
 # named when audio was all there was. What anyone sees of a published piece is
-# PublicPiecesController's.
+# PublicPiecesController's, and its pages ask here which of the pieces are the visitor's own
+# (`mine`), so that an account deletes a piece where it is listened to as well.
 class PublishedPiecesController < ApplicationController
   include AccountEndpoint
 
@@ -19,6 +20,9 @@ class PublishedPiecesController < ApplicationController
   NOT_THERE = "That piece is not among your published pieces. It may have been taken down already."
 
   wrap_parameters false
+  # The public place is open to anyone, and each of its pages asks whose pieces it shows.
+  allow_without_early_access only: :mine
+  allow_unauthenticated_access only: :mine
   rate_limit to: 30, within: 1.minute, only: :create, with: -> { render_error TOO_MANY, :too_many_requests }
   before_action :set_piece, only: %i[ audio destroy ]
 
@@ -27,6 +31,21 @@ class PublishedPiecesController < ApplicationController
 
   def index
     render json: list
+  end
+
+  # Which published pieces are the visitor's own: each by the slug its address ends in, which
+  # is how a public page knows a piece, and by the uid it is taken down with. A page of the
+  # public place asks once it is drawn, whoever is looking, since the page itself is the same
+  # for everyone and is kept (PublicPiecesController). A visitor who is not signed in, or
+  # whose account has nothing there, is answered with no pieces and is sent no cookie. An
+  # account with pieces is handed the token a take-down is sent with as well: the public
+  # pages are written without one. Neither answer is to be kept by anything between here and
+  # the page, or by the browser: it is the visitor's own, and one of the two holds a token.
+  def mine
+    own = authenticated? ? pieces.published.newest_first.pluck(:slug, :uid) : []
+
+    no_store
+    render json: { pieces: own.map { |slug, uid| { slug: slug, uid: uid } }, token: (form_authenticity_token if own.any?) }.compact
   end
 
   # Announcing the same uid twice makes one piece: the answer says how much of it the server
