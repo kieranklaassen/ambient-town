@@ -287,6 +287,13 @@ describe('get_published', () => {
     expect(out.pieces).toBeUndefined()
     expect(out.limits).toBeUndefined()
 
+    // The desktop app is no page of the site: it signs in to the account there under File, and publishes through it.
+    const inTheApp = await call(createTestHost({ engine, server: true, fromDesktop: true }), 'get_published')
+    expect(inTheApp.available).toBe(true)
+    expect(inTheApp.publishesAt).toBeUndefined()
+    expect(inTheApp.needs).toMatch(/Nobody is signed in.*ask them to sign in to ambient\.town under File, or under Publish in the Export panel/)
+    expect(inTheApp.needs).not.toMatch(/top right/)
+
     const nameless = createTestHost({ engine, account: ACCOUNT, nameless: true })
     await call(nameless, 'add_strokes', { strokes: [{ soundId: SOUND, startSec: 0 }] })
     exportOn(nameless)

@@ -31,6 +31,7 @@ function standIn() {
     // What `/device` says of who is signed in.
     account: { ...ACCOUNT },
     arrangements: [{ id: 1, name: 'Dusk', updated_at: '2026-10-02T21:00:00Z', revision: 0 }],
+    published: [{ uid: '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11', title: 'Dusk', status: 'published' }],
     takes: new Map(),
     files: new Map(),
     up: true,
@@ -120,6 +121,15 @@ function standIn() {
     if (request.url === '/sound_files/9f86d081884c7d659a2feaa0c55ad015') {
       return answer(200, Buffer.from([0x49, 0x44, 0x33, 0, 255, 1]), 'application/octet-stream')
     }
+    // What the account publishes: the server keeps what it was sent, and answers as the Rails app would.
+    if (request.url === '/published' && request.method === 'GET') return answer(200, { pieces: state.published })
+    if (request.url === '/published' && request.method === 'POST') return answer(201, { uid: 'announced', status: 'receiving' })
+    if (request.url === '/soundcloud/uploads' && request.method === 'POST') return answer(201, { uid: 'created', status: 'receiving' })
+    if (/^\/(published|soundcloud\/uploads)\/[^/]+\/audio\?offset=\d+$/.test(request.url) && request.method === 'PUT') {
+      return answer(200, { bytes_received: Number(new URL(request.url, 'http://x').searchParams.get('offset')) + body.length })
+    }
+    if (/^\/published\/[^/]+$/.test(request.url) && request.method === 'DELETE') return answer(200, { pieces: [] })
+    if (request.url.startsWith('/soundcloud/')) return answer(200, { configured: true })
     return answer(404, { error: 'That saved session is gone.' })
   })
   return {
@@ -338,7 +348,7 @@ describe('signed in', () => {
     const sent = await account.request({
       method: 'POST',
       path: '/takes',
-      form: { fields: { uid: '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11' }, file: { field: 'audio', name: 'take.wav', type: 'audio/wav', bytes: audio } },
+      form: { fields: { uid: '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11' }, files: [{ field: 'audio', name: 'take.wav', type: 'audio/wav', bytes: audio }] },
     })
     assert.equal(sent.status, 201)
     const [asked] = rails.state.asked
@@ -355,7 +365,17 @@ describe('signed in', () => {
     assert.equal(fetched.type, 'audio/wav')
     assert.deepEqual(fetched.body, Uint8Array.from([82, 73, 70, 70, 0, 255, 1]))
 
-    assert.equal((await account.request({ method: 'POST', path: '/takes', form: { fields: {} } })).status, 422)
+    // A form of nothing, one whose file has no bytes and one whose field is no text are not sent.
+    for (const form of [
+      { fields: {} },
+      { fields: {}, files: [] },
+      { fields: { uid: 'x' }, files: [{ field: 'audio', name: 'take.wav', type: 'audio/wav', bytes: 'RIFF' }] },
+      { fields: { uid: { toString: () => 'x' } } },
+      { fields: { uid: ['x', 1] } },
+    ]) {
+      assert.equal((await account.request({ method: 'POST', path: '/takes', form })).status, 422)
+    }
+    assert.equal(rails.state.asked.length, 2)
   })
 
   it('sends an audio file as it is, lists the ones the account has, and brings one back as bytes', async () => {
@@ -364,7 +384,7 @@ describe('signed in', () => {
     const sent = await account.request({
       method: 'POST',
       path: '/sound_files',
-      form: { fields: { uid }, file: { field: 'audio', name: uid, type: 'audio/mpeg', bytes: mp3 } },
+      form: { fields: { uid }, files: [{ field: 'audio', name: uid, type: 'audio/mpeg', bytes: mp3 }] },
     })
     assert.equal(sent.status, 201)
     const [asked] = rails.state.asked
@@ -425,6 +445,104 @@ describe('signed in', () => {
     assert.deepEqual(rails.state.asked, [])
   })
 
+  it('asks for the account’s published pieces and its SoundCloud, and for nothing beside each', async () => {
+    const uid = '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'
+    // Each with the paths beside it that are not asked for: a uid that is no uid, an offset that is no count.
+    const asks = [
+      ['GET', '/published'],
+      ['POST', '/published'],
+      ['PUT', `/published/${uid}/audio?offset=0`, `/published/${uid}/audio?offset=`, `/published/a b/audio?offset=0`, `/published/${uid}/audio?offset=1e3`],
+      ['PUT', `/published/${uid}/audio?offset=8388608`],
+      ['DELETE', `/published/${uid}`, '/published/short', `/published/${uid}%2Faudio`],
+      ['GET', '/soundcloud/connection'],
+      ['DELETE', '/soundcloud/connection'],
+      ['POST', '/soundcloud/draft'],
+      ['POST', '/soundcloud/uploads'],
+      ['GET', `/soundcloud/uploads/${uid}`, '/soundcloud/uploads/short'],
+      ['PUT', `/soundcloud/uploads/${uid}/audio?offset=0`, `/soundcloud/uploads/${uid}/audio?offset=x`],
+      ['POST', `/soundcloud/uploads/${uid}/retry`, `/soundcloud/uploads/short/retry`],
+    ]
+    const slice = Uint8Array.from([1])
+    for (const [method, path] of asks) await account.request({ method, path, ...(method === 'PUT' ? { bytes: slice } : {}) })
+    assert.deepEqual(
+      rails.state.asked.map(({ method, path }) => `${method} ${path}`),
+      asks.map(([method, path]) => `${method} ${path}`),
+    )
+    const [token] = rails.state.tokens
+    for (const asked of rails.state.asked) assert.equal(asked.headers.authorization, `Bearer ${token}`, `${asked.method} ${asked.path}`)
+
+    rails.state.asked.length = 0
+    for (const [method, path, ...beside] of asks) {
+      // With something after it, with a slash after it, and with a segment more.
+      for (const other of [`${path}&x=1`, `${path}#x`, `${path}/`, `${path}/x`, ...beside]) {
+        const answer = await account.request({ method, path: other, bytes: slice })
+        assert.equal(answer.status, 403, `${method} ${other}`)
+        assert.equal(text(answer).error, 'The app does not ask the account for that.', `${method} ${other}`)
+      }
+    }
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('announces a piece as a form with its lists and both covers, and sends its audio as the bytes they are', async () => {
+    const uid = '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'
+    const cover = Uint8Array.from([0xff, 0xd8, 0, 13, 10, 45, 45, 1])
+    const small = Uint8Array.from([0xff, 0xd8, 2])
+    const announced = await account.request({
+      method: 'POST',
+      path: '/published',
+      form: {
+        fields: { uid, kind: 'audio', title: 'Dusk, “again”', 'tags[]': ['ambient', 'rain'], 'wave[]': ['0', '50', '100'], byte_size: '9' },
+        files: [
+          { field: 'cover', name: 'cover.jpg', type: 'image/jpeg', bytes: cover },
+          { field: 'cover_small', name: 'cover-small.jpg', type: 'image/jpeg', bytes: small },
+        ],
+      },
+    })
+    assert.equal(announced.status, 201)
+    const [asked] = rails.state.asked
+    // As a browser's form: read back with the web's own parser.
+    const form = await new Response(asked.body, { headers: { 'Content-Type': asked.headers['content-type'] } }).formData()
+    assert.equal(form.get('title'), 'Dusk, “again”')
+    assert.deepEqual(form.getAll('tags[]'), ['ambient', 'rain'])
+    assert.deepEqual(form.getAll('wave[]'), ['0', '50', '100'])
+    assert.equal(form.get('cover').type, 'image/jpeg')
+    assert.deepEqual(new Uint8Array(await form.get('cover').arrayBuffer()), cover)
+    assert.equal(form.get('cover_small').name, 'cover-small.jpg')
+    assert.deepEqual(new Uint8Array(await form.get('cover_small').arrayBuffer()), small)
+
+    // A form of fields alone, as a piece with no cover and an upload's are.
+    rails.state.asked.length = 0
+    const plain = await account.request({ method: 'POST', path: '/soundcloud/uploads', form: { fields: { uid, 'tags[]': 'ambient' }, files: [] } })
+    assert.equal(plain.status, 201)
+    const fields = await new Response(rails.state.asked[0].body, { headers: { 'Content-Type': rails.state.asked[0].headers['content-type'] } }).formData()
+    assert.deepEqual([...fields.entries()], [['uid', uid], ['tags[]', 'ambient']])
+
+    // A slice goes as it is, to the byte, and is counted by the server.
+    rails.state.asked.length = 0
+    const audio = Uint8Array.from([0x49, 0x44, 0x33, 0, 13, 10, 255, 45, 45])
+    // A view into a larger buffer sends its own bytes and no others.
+    const within = new Uint8Array(Uint8Array.from([9, 9, ...audio, 9]).buffer, 2, audio.length)
+    const put = await account.request({ method: 'PUT', path: `/published/${uid}/audio?offset=4`, bytes: within })
+    assert.equal(text(put).bytes_received, 4 + audio.length)
+    assert.equal(rails.state.asked[0].headers['content-type'], 'application/octet-stream')
+    assert.equal(rails.state.asked[0].headers['content-length'], String(audio.length))
+    assert.deepEqual(new Uint8Array(rails.state.asked[0].body), audio)
+
+    // Nothing, or what is no bytes, is not sent.
+    rails.state.asked.length = 0
+    for (const bytes of [new Uint8Array(), 'ID3', [1, 2, 3]]) {
+      assert.equal((await account.request({ method: 'PUT', path: `/published/${uid}/audio?offset=0`, bytes })).status, 422)
+    }
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('signs out when a publish finds the sign-in ended somewhere else', async () => {
+    rails.state.tokens.clear()
+    const answer = await account.request({ method: 'GET', path: '/published' })
+    assert.equal(answer.status, 401)
+    assert.equal(account.status().account, null)
+  })
+
   it('hands the page the server’s word that a share has ended, as it came', async () => {
     for (const [method, path] of [
       ['PATCH', '/arrangements/7'],
@@ -440,7 +558,7 @@ describe('signed in', () => {
     assert.deepEqual(account.status().account, ACCOUNT)
   })
 
-  it('asks for nothing but the saved sessions, their audio and their shares, the account’s name and the invitations', async () => {
+  it('asks for nothing but the saved sessions, their audio and their shares, the account’s name, the invitations and what it publishes', async () => {
     for (const [method, path] of [
       ['GET', '/'],
       ['GET', '/device'],
@@ -456,7 +574,22 @@ describe('signed in', () => {
       ['GET', '/sound_files/9F86D081'],
       ['DELETE', '/sound_files/9f86d081884c7d659a2feaa0c55ad015'],
       ['GET', '/sound_files?x=1'],
-      ['POST', '/soundcloud/uploads'],
+      // Connecting to SoundCloud is a browser's, on the site: SoundCloud sends the person back to a page there.
+      ['POST', '/soundcloud/connection'],
+      ['GET', '/soundcloud/callback'],
+      ['GET', '/soundcloud/callback?code=x&state=y'],
+      ['GET', '/soundcloud/uploads'],
+      ['DELETE', '/soundcloud/uploads/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'],
+      // What anyone sees of a published piece is a page of the site, not the account's to ask for.
+      ['GET', '/square'],
+      ['GET', '/radio/pieces'],
+      ['GET', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'],
+      ['PUT', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/audio'],
+      ['PUT', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/audio?offset=-1'],
+      ['PUT', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/audio?offset=0&x=1'],
+      ['PUT', '/published/../device/audio?offset=0'],
+      ['PUT', '/published/short/audio?offset=0'],
+      ['POST', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/audio?offset=0'],
       // The account's API key is the shell's to ask about, never the page's.
       ['GET', '/agent/key'],
       ['POST', '/agent/key'],
@@ -766,7 +899,7 @@ describe('what the menu bar is told', () => {
 
 describe('a form', () => {
   it('keeps a name with quotes or line ends in it from breaking out of its header', () => {
-    const { body } = multipart({ uid: 'x' }, { field: 'audio', name: 'a"\r\nX-Evil: 1.wav', type: 'audio/wav', bytes: Uint8Array.from([1]) })
+    const { body } = multipart({ uid: 'x' }, [{ field: 'audio', name: 'a"\r\nX-Evil: 1.wav', type: 'audio/wav', bytes: Uint8Array.from([1]) }])
     assert.equal(body.toString('latin1').includes('X-Evil: 1.wav"\r\nContent-Type'), true)
     assert.equal(/\r\nX-Evil/.test(body.toString('latin1')), false)
   })

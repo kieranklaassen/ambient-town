@@ -542,10 +542,20 @@ describe('with no server', () => {
     expect(page.soundcloud.site).toEqual(site)
   })
 
-  it('names no other site where there is a server', async () => {
-    const page = await setup({ site: { name: 'studio.example', url: 'https://studio.example' }, desktop: true })
+  it('in the desktop app with the account behind it, uploads there and names the site only to connect on', async () => {
+    const site = { name: 'studio.example', url: 'https://studio.example' }
+    const page = await setup({ site, desktop: true })
+    expect(page.soundcloud.available).toBe(true)
     expect(page.soundcloud.unavailable).toBeNull()
     expect(page.soundcloud.site).toBeNull()
+    expect(page.soundcloud.connectAt).toEqual(site)
+    expect(page.soundcloud.connection?.username).toBe('kieran')
+  })
+
+  it('names no site to connect on in a page of the site itself, or where nothing can be uploaded', async () => {
+    expect((await setup()).soundcloud.connectAt).toBeNull()
+    cleanup()
+    expect((await setup({ fake: null, desktop: true })).soundcloud.connectAt).toBeNull()
   })
 
   it('uploads nothing and drafts nothing', async () => {

@@ -436,6 +436,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [soundcloudServer] = useState(() => (agentServer !== undefined ? railsSoundcloudServer() : null))
   // And it keeps the pieces the account has published on the site's own public place.
   const [publishServer] = useState(() => (agentServer !== undefined ? railsPublishServer() : null))
+  // The desktop app asks both of the account's server, through its shell, which adds the sign-in.
+  const [desktopPublishing] = useState(() => {
+    if (!desktopAccountShell) return null
+    const send = desktopSend(desktopAccountShell)
+    return { soundcloud: railsSoundcloudServer(send), publish: railsPublishServer(send) }
+  })
   // One surface for the page's life: it holds the stored mapping table (U27's
   // format-1 table included) before audio starts and binds to the engine once
   // there is one; every edit saves.
@@ -3340,8 +3346,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     return { background: theme.sunken, ink: theme.text, brushes: brushes.map((brush) => theme[brush]) }
   }, [scheme])
   const loadedPreset = factory.presetId
-  // The desktop app cannot upload: it names the site its account is on, where a piece saved here opens.
+  // The desktop app uploads and publishes through the account once its server has answered: until then it
+  // names the site its account is on, where a piece saved here opens. SoundCloud is connected on that site.
   const { serverName, serverAddress } = desktopAccount
+  const publishingThroughAccount = desktopAccount.reachable ? desktopPublishing : null
   const uploadSite = useMemo(
     () => (serverName !== null && serverAddress !== null ? { name: serverName, url: serverAddress } : undefined),
     [serverName, serverAddress],
@@ -3397,7 +3405,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The list of saved sessions is asked for: refused as this was, it shows the page signed out.
   const uploadSignedOut = () => void saved.refresh().catch(() => {})
   const soundcloud = useSoundcloud({
-    server: soundcloudServer,
+    server: soundcloudServer ?? publishingThroughAccount?.soundcloud ?? null,
     site: uploadSite,
     desktop: desktopAccountShell !== null,
     signedIn,
@@ -3435,7 +3443,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // puts the piece together or sends, leaving the page asks first, as it does for an upload: each of the
   // two hooks sees to its own.
   const publish = usePublish({
-    server: publishServer,
+    server: publishServer ?? publishingThroughAccount?.publish ?? null,
     site: uploadSite,
     desktop: desktopAccountShell !== null,
     signedIn,

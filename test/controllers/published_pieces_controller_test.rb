@@ -87,6 +87,44 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ piece ], PublishedPiece.all.to_a
   end
 
+  test "the desktop app's token publishes as the cookie does: past early access and the forgery check, with no cookie" do
+    sign_out
+    post device_path, params: { email_address: @user.email_address, password: "password" }, as: :json
+    device = { "Authorization" => "Bearer #{response.parsed_body["token"]}" }
+    cookies.delete("session_id")
+
+    with_early_access do
+      with_forgery_protection do
+        post published_pieces_path, params: form(cover: jpeg, cover_small: jpeg(SMALL_JPEG)), headers: device.merge(FETCHED)
+        assert_response :created
+        assert_equal "receiving", response.parsed_body["status"]
+
+        put audio_published_piece_path(UID, offset: 0), params: MP3, headers: device.merge(OCTETS)
+        assert_response :success
+        assert_equal "published", response.parsed_body["status"]
+
+        get published_pieces_path, headers: device.merge(FETCHED)
+        assert_response :success
+        listed = response.parsed_body
+        assert_equal [ UID ], listed["pieces"].pluck("uid")
+        # Whole addresses, since the app is at none of the site's.
+        assert_equal public_pieces_url, listed["place"]
+        assert listed["pieces"].first["address"].start_with?("#{public_pieces_url}/"), listed["pieces"].first["address"]
+
+        # Without the token nothing of it is reached: no cookie was set on the way, so the forgery check stops it.
+        delete published_piece_path(UID), headers: FETCHED
+        assert_response :unprocessable_entity
+        assert_equal 1, PublishedPiece.count
+
+        delete published_piece_path(UID), headers: device.merge(FETCHED)
+        assert_response :success
+        assert_equal [], response.parsed_body["pieces"]
+      end
+    end
+
+    assert_equal 0, PublishedPiece.count
+  end
+
   test "a piece announced and sent in two slices is published, and the list then has it at its address with 1 of 20 used" do
     travel_to Time.utc(2026, 10, 7, 1, 2, 3)
 
@@ -490,6 +528,13 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     end
 
     # A picture as the form carries it.
+    def with_forgery_protection
+      previous, ActionController::Base.allow_forgery_protection = ActionController::Base.allow_forgery_protection, true
+      yield
+    ensure
+      ActionController::Base.allow_forgery_protection = previous
+    end
+
     def jpeg(bytes = JPEG)
       Rack::Test::UploadedFile.new(StringIO.new(bytes), "image/jpeg", original_filename: "cover.jpg")
     end

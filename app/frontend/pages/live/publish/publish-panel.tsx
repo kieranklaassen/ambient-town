@@ -51,9 +51,21 @@ function stageWords(stage: PublishStage): string {
   return `${STAGE_WORDS.sending} ${megabytes(stage.sentBytes)} of ${megabytes(stage.totalBytes)}`
 }
 
+/**
+ * Where a link of this side opens and what stays: a new tab of the site's
+ * own page, or, from the desktop app, which is no page of the site, the
+ * person's browser.
+ */
+const opensIn = (publish: Pick<Publish, 'through'>): { where: string; stays: string } =>
+  publish.through
+    ? { where: 'in your browser', stays: 'This window stays as it is' }
+    : { where: 'in a new tab', stays: 'This page stays as it is' }
+
 /** What Open says of itself, on the piece just published and on each row of the list. */
-const opensPage = (title: string): string =>
-  `Opens the page of “${title}” on ${PLACE.name} in a new tab, as anyone sees it. This page stays as it is, and what is playing carries on.`
+const opensPage = (title: string, publish: Pick<Publish, 'through'>): string => {
+  const { where, stays } = opensIn(publish)
+  return `Opens the page of “${title}” on ${PLACE.name} ${where}, as anyone sees it. ${stays}, and what is playing carries on.`
+}
 
 /** What a published piece called "Playable" is, wherever the panel says it. */
 const PLAYED_LIVE =
@@ -149,7 +161,7 @@ function Source({ publish }: { publish: Publish }) {
 }
 
 /** The address of the piece that was just published, with a way to open it and to copy it. */
-function Address({ piece }: { piece: PublishedPiece }) {
+function Address({ piece, publish }: { piece: PublishedPiece; publish: Pick<Publish, 'through'> }) {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -185,7 +197,7 @@ function Address({ piece }: { piece: PublishedPiece }) {
           rel="noopener noreferrer"
           className="al-cell flex-1"
           data-testid="publish-open"
-          {...infoProps('Open', opensPage(piece.title))}
+          {...infoProps('Open', opensPage(piece.title, publish))}
         >
           Open
         </a>
@@ -277,7 +289,7 @@ function Published({ publish }: { publish: Publish }) {
                   className="al-cell w-10 border-l"
                   aria-label={`Open ${piece.title}`}
                   data-testid="published-open"
-                  {...infoProps('Open', opensPage(piece.title))}
+                  {...infoProps('Open', opensPage(piece.title, publish))}
                 >
                   Open
                 </a>
@@ -388,7 +400,20 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
       </>
     )
   }
-  if (!publish.signedIn) return <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+  // The desktop app is no page of the site: it signs in to the account there, and publishes through it.
+  const { through } = publish
+  if (!publish.signedIn) {
+    return through ? (
+      <SignInForm
+        sessions={sessions}
+        lead={`Sign in to ${through.name} to publish on ${PLACE.name}.`}
+        comes={`The sessions saved to your account come with it, and publishing on ${PLACE.name} through it.`}
+      />
+    ) : (
+      <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+    )
+  }
+  const opens = opensIn(publish)
 
   const { stage, limits, used, file } = publish
   // One transfer goes from a page at a time: while an upload runs, nothing is published.
@@ -491,7 +516,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
         </>
       )}
 
-      {stage.kind === 'done' && <Address piece={stage.piece} />}
+      {stage.kind === 'done' && <Address piece={stage.piece} publish={publish} />}
       {stage.kind === 'failed' && (
         <PanelNote tone="error" testId="publish-error">
           {stage.error}
@@ -506,7 +531,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
         data-testid="publish-place"
         {...infoProps(
           `Open ${PLACE.name}`,
-          `Opens ${PLACE.name} in a new tab: the pieces people have published on this site, newest first, for anyone to listen to. This page stays as it is, and what is playing carries on.`,
+          `Opens ${PLACE.name} ${opens.where}: the pieces people have published on ${through ? through.name : 'this site'}, newest first, for anyone to listen to. ${opens.stays}, and what is playing carries on.`,
         )}
       >
         Open {PLACE.name}

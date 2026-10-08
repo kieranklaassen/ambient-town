@@ -32,6 +32,7 @@ import {
 import {
   EXPORT_FIRST,
   LEFT_BEFORE_PACKING,
+  SIGNED_OUT,
   megabytes,
   usePublish,
   type Publish,
@@ -1809,10 +1810,39 @@ describe('with no server', () => {
     expect(page.publish.place).toBe(`https://studio.example${PLACE.path}`)
   })
 
-  it('names no other site where there is a server', async () => {
-    const page = await setup({ site: { name: 'studio.example', url: 'https://studio.example' }, desktop: true })
+})
+
+describe('in the desktop app, through the account', () => {
+  it('publishes there and names the site it goes through', async () => {
+    const site = { name: 'studio.example', url: 'https://studio.example' }
+    const page = await setup({ site, desktop: true })
     expect(page.publish.available).toBe(true)
     expect(page.publish.unavailable).toBeNull()
     expect(page.publish.site).toBeNull()
+    expect(page.publish.through).toEqual(site)
+    // The place's address is the server's word once the list is read.
+    expect(page.publish.place).toBe(PLACE_ADDRESS)
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage.kind).toBe('done')
+  })
+
+  it('names the place on the account\'s site until the server has said where it is', async () => {
+    const site = { name: 'studio.example', url: 'https://studio.example' }
+    // Signed out, the list is not read: a path alone would lead nowhere from a page that is not the site's.
+    const page = await setup({ site, desktop: true, signedIn: false })
+    expect(page.publish.through).toEqual(site)
+    expect(page.publish.place).toBe(`https://studio.example${PLACE.path}`)
+    expect(page.publish.needs).toBe(SIGNED_OUT)
+  })
+
+  it('goes through no other site in a page of the site itself, or where nothing publishes', async () => {
+    const own = await setup()
+    expect(own.publish.through).toBeNull()
+    cleanup()
+    const signedOut = await setup({ signedIn: false })
+    // A page of the site names its own path until the list is read.
+    expect(signedOut.publish.place).toBe(PLACE.path)
+    cleanup()
+    expect((await setup({ fake: null, desktop: true })).publish.through).toBeNull()
   })
 })

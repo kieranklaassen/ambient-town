@@ -211,9 +211,19 @@ Not checked:
 - **A piece is shown under the account's name as it is now.** A changed name changes on every piece.
 - **The sound stops at the end of a page of the list.** It does not go on into the next page.
 
+## From the Mac app
+
+The Mac app publishes as the site does, through the account it is signed in to under **File**. Its shell makes the requests with the sign-in it holds (`desktop/account.mjs`), and what its page may ask for a published piece is four lines there: the list, a piece announced, a slice of its file, a piece taken down. The server takes the app's sign-in for these as it takes a browser's, so nothing on the server is different for a piece from the app.
+
+- **Signed out**, the Square's side has the sign-in form (**Sign in to ambient.town to publish on the Square.**), which signs the app in as File does. No early access code is asked for.
+- **Signed in**, the side is the same as on the site: what the account holds, Audio or Playable, **Publish**, the address, and the account's pieces each with **Take down**.
+- **Open**, **Open the Square** and a piece's **Open** hand the address to your browser, since the Square's pages are the site's. The window stays as it is, and the info text says so.
+- **An audio piece of a piece that plays a VST3 or Audio Unit plug-in** is the export, which the Mac app renders through the plug-in. That is the one way such a piece reaches the Square as it sounds. A playable piece carries no plug-in (see **Not built**).
+- **A Mac app from before this** (the one in Applications until it is built or downloaded again) still says that publishing is done on the site: the page and the shell ship together.
+
 ## Where it does not work
 
-The static build, the try-it page and the Mac app have no server to send a piece through. There the Square's side says that publishing is done on the site, signed in to your account, and links to the Square there (the Mac app names the site its account is on). A piece saved in the Mac app opens on the site, so save it, open it there, export it and press Publish. A piece that plays a VST3 or Audio Unit plug-in cannot be rendered in a browser, so it cannot be published as the Mac app plays it.
+The static build and the try-it page have no server to send a piece through, and neither does a Mac app whose account server cannot be reached or is switched off (`AMBIENT_LIVE_SERVER` set to nothing). There the Square's side says that publishing is done on the site, signed in to your account, and links to the Square there (the Mac app names the site its account is on).
 
 On a remote ([stations.md](stations.md)) nothing is sent: a piece is published from the main station.
 
@@ -235,7 +245,7 @@ Publish and Publish anyway are the person's own press, as a public SoundCloud tr
 - **A playable piece that plays a recording larger than the limit allows.** Takes are saved as 32-bit WAV, so a piece with long recordings passes 60 MB quickly. Compressing them for the Square is not done.
 - **Saying how large a playable piece is before Publish is pressed.** Its file is put together at the press, and the page says then.
 - **Publishing a playable piece without its recordings**, or with some of them. It goes whole or as audio.
-- **A playable piece from the Mac app that plays a plug-in.** A browser has no plug-ins, and nothing looks for one before the publish.
+- **A playable piece from the Mac app that plays a plug-in.** A browser has no plug-ins, and nothing looks for one before the publish: the piece is published and plays without that plug-in. Publish such a piece as audio.
 - **Likes, comments, follows, play counts and listener numbers.** Nothing counts a play.
 - **Search, and filtering by tag or by maker.**
 - **Embedding a piece's player on another site.**
@@ -248,7 +258,6 @@ Publish and Publish anyway are the person's own press, as a public SoundCloud tr
 - **A cap on what the whole Square holds.** The limits of each account and the free disk a publish must leave bound it.
 - **A line in the panel for an unfinished publish left by another tab.** The tab that gave way is told in a sentence, and what is left is removed after an hour.
 - **Refusing other hosts while development's auto-login is on**, as the SoundCloud endpoints do. There it guards a real SoundCloud account; here only a development machine's own Square.
-- **Publishing from the Mac app.** Its shell cannot yet send a slice of raw bytes for the account. The same gap holds the SoundCloud upload there.
 - **One piece of code for the three uploads that arrive in slices** (`SoundcloudUpload`, `DesktopBuild`, `PublishedPiece`). The other two are in use on the live site.
 
 ## Picks the owner can change
@@ -310,10 +319,24 @@ Not checked:
 - **The live site.** No session reaches it. The proxy the sites share was not in the chain: Thruster and Puma were.
 - **A link's preview in a real app.** The tags in the head were read, and nothing was pasted anywhere.
 - **A person publishing.** Every publish was a script pressing the panel.
-- **The Mac app's test suite.** One of its tests opens the Publish page. It was changed when the Square's side was added, and again when publishing moved into the Export panel; Electron is not installed where either was done, so it was not run.
+- **The Mac app on a Mac.** See **From the Mac app, measured** below: the shell was run on Linux, and no Mac was in it.
 - **The agent's tools against the server.** They were run against a stand-in for the page's publish state.
 
 Left as it is: a `HEAD` request for a piece's audio behind Thruster answers with its type and no length. Players ask with `GET`.
+
+### From the Mac app, measured
+
+On Linux, on a virtual screen, the app's real shell (Electron, with the page it carries) against the Rails app in development with early access on and no auto-login, and the repository's stand-in SoundCloud. The script is `check-desktop-publish.mjs` (39 checks); it is not in the repository.
+
+- **Export**: the panel's Export wrote a WAV and saved it, and the file starts as a WAV does.
+- **Signed out**: the Square's side asked for the sign-in to the server by its name; signing in there signed the app in with no early access code.
+- **Audio**: Publish wrote the MP3 from the WAV, sent it and ended on the address. With no cookie and no token the piece's page answered 200 with its title and the account's name, its audio was an MP3 of the size the app sent, and the radio's list had it. **Open** handed the address to the shell's `openExternal` and opened no window.
+- **Playable**: published from the app, its file fetched with no sign-in is a zip, and its page in headless Chromium started on Play with no error.
+- **The same account on the site**, signed in from Chromium, listed both pieces. **Take down** in the app made the piece's page answer 404.
+- **SoundCloud**: with no account connected the app said to connect on the site and its link went to `openExternal`; connected on the site in Chromium, the app showed the account when its window came to the front; Upload sent the exported file and ended on the track's link; Disconnect let go of it.
+- **The shell's own suite** (`npm --prefix desktop test`) exports, publishes and takes down against its stand-in server, and reads the SoundCloud note and its link.
+
+Not checked: a Mac, and the packaged app; the live site and the real SoundCloud; a piece that plays a plug-in; a publish larger than one slice (8 MB) in the real shell, which the shell's unit tests cover with made-up bytes; the proxy the sites share, which a large slice also passes through; listening.
 
 ### A playable piece
 
