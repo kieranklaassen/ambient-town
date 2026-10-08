@@ -18,7 +18,7 @@ import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { START_LEAD_SEC } from './bridge'
 import type { OpenedPiece } from './piece'
-import { HAND_BACK_SECONDS, PRESS_AGAIN, openStage, type StageOptions, type StageProgress } from './stage'
+import { HAND_BACK_SECONDS, PRESS_AGAIN, UNPACKS_TO_MOST, openStage, type StageOptions, type StageProgress } from './stage'
 import { OUT_ALPHA, type FieldPalette } from './view'
 import { DRIFT, DRIFT_BARS, STAY_BARS } from './wander'
 
@@ -178,6 +178,7 @@ const dial = (stage: Awaited<ReturnType<typeof stageOn>>['stage'], id: string) =
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -198,11 +199,26 @@ describe('opening a piece on its stage', () => {
     ])
   })
 
-  it('hands the piece its audio context to play on', async () => {
+  it('hands the piece its audio context to play on, and how much its file may unpack to', async () => {
     const played = town()
     const open = vi.fn(async () => played.piece)
     const { context } = await stageOn(played, { open })
-    expect(open.mock.calls[0]![1]).toMatchObject({ context })
+    expect(open.mock.calls[0]![1]).toMatchObject({ context, most: UNPACKS_TO_MOST })
+  })
+
+  it('fetches the file with what the visitor is signed in with, as the site’s own address', async () => {
+    const asked = vi.fn(async () => new Response(Uint8Array.from([1, 2, 3])))
+    vi.stubGlobal('fetch', asked)
+    const played = town()
+    const open = vi.fn(async () => played.piece)
+    await stageOn(played, { fetch: undefined, open })
+    expect(asked).toHaveBeenCalledWith('/square/town/piece', { credentials: 'same-origin' })
+    expect([...open.mock.calls[0]![0]]).toEqual([1, 2, 3])
+  })
+
+  it('says so when the file cannot be fetched, without its address', async () => {
+    vi.stubGlobal('fetch', async () => new Response('', { status: 404 }))
+    await expect(stageOn(town(), { fetch: undefined })).rejects.toThrow('The piece could not be fetched (404).')
   })
 
   it('stands with the piece as composed, by itself, and not playing', async () => {
@@ -324,15 +340,20 @@ describe('a piece by itself', () => {
   it('goes from scene to scene in the order of their row, each for one pass of the loop', async () => {
     const { stage, advance, arrangement } = await playing()
     const stay = Math.min(STAY_BARS.max, Math.max(STAY_BARS.min, arrangement.snapshot.bars))
-    advance((stay - 1) * BAR)
+    // Looked at half a bar before and after each bar line a scene is due on.
+    advance((stay - 0.5) * BAR)
     await settle()
     expect(stage.state).toMatchObject({ scene: 'scene-1', queued: null, byItself: true })
-    advance(2 * BAR)
+    advance(BAR)
     await settle()
-    expect(stage.state).toMatchObject({ scene: 'scene-2', byItself: true })
-    advance((stay + 1) * BAR)
+    expect(stage.state).toMatchObject({ scene: 'scene-2', queued: null, byItself: true })
+    // Every stay is as long as the first: the bar a scene lands on is its first bar there.
+    advance((stay - 1) * BAR)
     await settle()
-    expect(stage.state).toMatchObject({ scene: 'scene-1', byItself: true })
+    expect(stage.state).toMatchObject({ scene: 'scene-2', queued: null, byItself: true })
+    advance(BAR)
+    await settle()
+    expect(stage.state).toMatchObject({ scene: 'scene-1', queued: null, byItself: true })
   })
 
   it('moves the dials no scene sets, a step a bar, and never out of their stretch', async () => {
@@ -483,6 +504,24 @@ describe('handing the piece back', () => {
     await settle()
     expect(stage.state.scene).toBe('scene-2')
     expect(stage.state.sounds.find((sound) => sound.id === BED)!.in).toBe(true)
+  })
+
+  it('keeps out what its scene has out while it comes back, in the middle of a bar', async () => {
+    const { stage, advance } = await playing()
+    const bell = () => stage.state.sounds.find((sound) => sound.id === BELL)!
+    advance(2 * BAR)
+    await settle()
+    expect(stage.state.scene).toBe('scene-1')
+    expect(bell().in).toBe(false)
+    stage.dial('tone', 0.2)
+    advance(BAR / 2)
+    stage.byItself(true)
+    // The scene is gone back to at once: waiting for the bar would bring the bell in until then.
+    expect(stage.state).toMatchObject({ scene: 'scene-1', queued: null, byItself: true })
+    expect(bell().in).toBe(false)
+    advance(BAR / 4)
+    await settle()
+    expect(bell().in).toBe(false)
   })
 
   it('stays as long in that scene as in any, counted from the hand-back', async () => {

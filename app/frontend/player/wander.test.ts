@@ -95,11 +95,14 @@ describe('a piece with scenes and no rules', () => {
     expect(went).toEqual([])
     bars(1)
     expect(went).toEqual(['noon'])
-    bars(16)
+    // The bar that asked is the bar it lands on: every stay is as long as the first.
+    bars(15)
     expect(went).toEqual(['noon'])
     bars(1)
     expect(went).toEqual(['noon', 'night'])
-    bars(17)
+    bars(15)
+    expect(went).toEqual(['noon', 'night'])
+    bars(1)
     expect(went).toEqual(['noon', 'night', 'dawn'])
   })
 

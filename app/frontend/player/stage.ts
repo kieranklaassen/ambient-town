@@ -27,6 +27,26 @@ import { createWander, followsRules, type WanderScene } from './wander'
 /** How long a piece takes to come back to itself when it is handed back, in seconds. */
 export const HAND_BACK_SECONDS = 2
 
+/**
+ * The most a published piece's file may unpack to, in bytes. The file is
+ * whatever its publisher sent, 60 MB of it at most, and as the app writes one
+ * it unpacks to its own size: four times that is room for one packed some
+ * other way, and far short of what a file made to fill a visitor's memory says.
+ */
+export const UNPACKS_TO_MOST = 256 * 1024 * 1024
+
+/**
+ * Fetches the piece's file. It is the site's own address, so what the visitor
+ * is signed in with goes with it: on a site that is shown only to its owner
+ * the file is the owner's to fetch. The sounds a piece names are fetched with
+ * nothing of the visitor's (`piece.ts`).
+ */
+async function fetchFile(url: string): Promise<ArrayBuffer> {
+  const response = await fetch(url, { credentials: 'same-origin' })
+  if (!response.ok) throw new Error(`The piece could not be fetched (${response.status}).`)
+  return response.arrayBuffer()
+}
+
 /** Said when the browser kept the sound off: it starts sound only from inside a press, and the piece took a while to open. */
 export const PRESS_AGAIN = 'Press Play once more. This browser starts sound only from a press.'
 
@@ -141,10 +161,11 @@ async function standOn(options: StageOptions, context: AudioContext): Promise<St
   const bridge = startBridge({
     self: DEAF,
     host: null,
-    ...(options.fetch ? { fetch: options.fetch } : {}),
+    fetch: options.fetch ?? fetchFile,
     async open(bytes) {
       const piece = await (options.open ?? openPiece)(bytes, {
         context,
+        most: UNPACKS_TO_MOST,
         progress: (ready, of) => options.progress?.({ step: 'sounds', ready, of }),
         ...(options.fetch ? { fetch: options.fetch } : {}),
       })
@@ -312,7 +333,8 @@ async function standOn(options: StageOptions, context: AudioContext): Promise<St
       // What a hand did is let go of, and the piece is put back in the scene it was in, where its way goes on from.
       const was = rig.snapshot.queued ?? rig.snapshot.scene ?? bridge.state.scenes[0]?.id
       rig.reset(playing() ? HAND_BACK_SECONDS : 0)
-      if (was !== undefined) rig.go(was, playing() ? {} : { quantize: 'none', morphBars: 0 })
+      // At once, and not on the next bar: until then every sound the scene has out would come in.
+      if (was !== undefined) rig.go(was, playing() ? { quantize: 'none' } : { quantize: 'none', morphBars: 0 })
       follow()
       changed()
     },

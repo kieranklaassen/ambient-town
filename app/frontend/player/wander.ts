@@ -134,9 +134,10 @@ export function createWander(hands: WanderHands, random: () => number = Math.ran
     const next = sceneAfter(all, scene)
     if (next === null) return
     hands.go(next)
-    // Counted from where it lands: asked for again only once it has stayed there too.
+    // It lands on the bar that asked for it, which is its first bar there: it is asked for
+    // again only once it has stayed there as long.
     stayed = next
-    bars = 0
+    bars = 1
   }
 
   function dials() {

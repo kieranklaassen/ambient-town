@@ -16,7 +16,7 @@ import type { FieldPalette } from '@/player/view'
 import { STAGE } from './copy'
 import type { PublicPiece } from './piece'
 import { usePlayback, usePlaying } from './player'
-import { askedToPlay, engineAt, engineAtHand, forgetAsked } from './stage-engine'
+import { askedToPlay, engineAt, engineAtHand, forgetAsked, type StageEngine } from './stage-engine'
 
 /** What a key moves a dial by. */
 const DIAL_STEP = 0.05
@@ -82,10 +82,26 @@ export function Stage({ piece, engine }: StageProps) {
         if (turn.current === mine) setOpening(progress)
       },
     }
+    // A browser that will not make an audio context, or a script that is not the one that plays
+    // a piece, fails as any opening does: the line says so and Play can be pressed again.
+    const start = (loaded: StageEngine): Promise<OpenedStage> => {
+      try {
+        return loaded.openStage(options)
+      } catch {
+        return Promise.reject(new Error(STAGE.cannot))
+      }
+    }
     // With the script at hand the piece's audio context is made inside this press, which is
     // what some browsers ask before they let it sound.
     const atHand = engineAtHand(engine)
-    const arriving = atHand ? atHand.openStage(options) : engineAt(engine).then((loaded) => loaded.openStage(options))
+    const arriving = atHand
+      ? start(atHand)
+      : engineAt(engine).then(
+          // Overtaken while the script was on its way: the piece is not fetched for nobody.
+          (loaded) => (turn.current === mine ? start(loaded) : Promise.reject(new Error(STAGE.cannot))),
+          // The browser's own words for a script it could not fetch name the script's address.
+          () => Promise.reject(new Error(STAGE.noScript)),
+        )
     arriving.then(
       (opened) => {
         if (turn.current !== mine) return void opened.close()
@@ -94,7 +110,9 @@ export function Stage({ piece, engine }: StageProps) {
         held.current = opened
         setOpening(null)
         setStage(opened)
-        void opened.play()
+        // One sound at a time, and the last press has it: an audio piece that was started in
+        // the bar at the foot while this one opened goes on, and this one waits for its Play.
+        if (playback.playing().status === 'stopped') void opened.play()
       },
       (failure: unknown) => {
         if (turn.current !== mine) return
@@ -103,7 +121,7 @@ export function Stage({ piece, engine }: StageProps) {
         setFailed(failure instanceof Error && failure.message ? failure.message : STAGE.cannot)
       },
     )
-  }, [engine, piece.file])
+  }, [engine, piece.file, playback])
 
   // The script is asked for once the page is at rest, so a press finds it there. The piece is not.
   useEffect(() => {
@@ -345,6 +363,10 @@ function Dial({ dial, onMove }: DialProps) {
         onMove(at(event))
       }}
       onPointerCancel={() => {
+        down.current = false
+      }}
+      // The press was taken away without an end of its own (a menu opened over it): it is over.
+      onLostPointerCapture={() => {
         down.current = false
       }}
     >

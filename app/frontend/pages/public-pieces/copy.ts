@@ -45,8 +45,8 @@ export const STAGE = {
   row: 'Played live, by itself or by you',
   /** The list's way to a playable piece's page, followed by the piece's title. */
   open: 'Open and play',
-  /** The stage, to a reader; followed by the piece's title. */
-  label: 'Play',
+  /** The stage, to a reader; followed by the piece's title. Play, in it, is the button's name. */
+  label: 'Playable piece:',
   /** Over the field before the piece is opened. */
   lead: 'This piece is played live in your browser. It goes on by itself, and every control here plays it.',
   /** Where the page's script does not run. */
@@ -74,6 +74,8 @@ export const STAGE = {
   /** Before the names of the sounds that have no audio here. */
   silent: 'Not heard here:',
   cannot: 'This piece cannot be played here.',
+  /** The script that plays a piece did not arrive. The next press asks for it again. */
+  noScript: 'What plays the piece could not be fetched. Press Play to try again.',
   field: 'The field. A press on a stroke takes its sound out, and another brings it back.',
 }
 

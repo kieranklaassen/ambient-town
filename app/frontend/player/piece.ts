@@ -78,6 +78,12 @@ export interface OpenPieceOptions {
   context?: AudioContext
   /** Told as the piece's sounds are made ready: how many are, and of how many. */
   progress?: (ready: number, of: number) => void
+  /**
+   * The most the file may unpack to, in bytes: given where the file is
+   * anybody's, since a small file can say it unpacks to a great deal. One
+   * that would pass it is refused before it is unpacked.
+   */
+  most?: number
 }
 
 /**
@@ -114,7 +120,7 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
   const given = options.context
   let file: Awaited<ReturnType<typeof readSessionFile>>
   try {
-    file = await readSessionFile(bytes)
+    file = await readSessionFile(bytes, options.most === undefined ? {} : { most: options.most })
     if (!isReadableSession(file)) throw new Error('This file is not a piece this player can read.')
   } catch (failure) {
     // A context that was handed over is this piece's to give back, whether or not there is a piece.

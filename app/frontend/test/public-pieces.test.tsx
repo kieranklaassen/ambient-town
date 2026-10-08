@@ -58,21 +58,28 @@ vi.mock('@inertiajs/react', async () => {
 const script = vi.hoisted(() => ({
   /** Whether the script has arrived by the time of a press. */
   atHand: true,
+  /** Thrown by the script the moment it is asked to open a piece: a browser that will not make an audio context. */
+  thrown: null as unknown,
+  /** The script itself cannot be fetched. */
+  lost: false,
   asked: [] as { options: { url: string; progress?: (progress: unknown) => void }; arrive: (stage: unknown) => void; fail: (why: unknown) => void }[],
   fetched: [] as string[],
 }))
 
 vi.mock('@/pages/public-pieces/stage-engine', async (original) => {
   const engine = {
-    openStage: (options: (typeof script.asked)[number]['options']) =>
-      new Promise((arrive, fail) => {
+    openStage: (options: (typeof script.asked)[number]['options']) => {
+      if (script.thrown !== null) throw script.thrown
+      return new Promise((arrive, fail) => {
         script.asked.push({ options, arrive, fail })
-      }),
+      })
+    },
   }
   return {
     ...(await original<typeof import('@/pages/public-pieces/stage-engine')>()),
     engineAt: async (url: string) => {
       script.fetched.push(url)
+      if (script.lost) throw new TypeError(`Failed to fetch dynamically imported module: ${url}`)
       return engine
     },
     engineAtHand: () => (script.atHand ? engine : null),
@@ -203,6 +210,8 @@ beforeEach(() => {
   ])
   inertia.heard.clear()
   script.atHand = true
+  script.thrown = null
+  script.lost = false
   script.asked.length = 0
   script.fetched.length = 0
   forgetAsked()
@@ -1194,6 +1203,74 @@ describe('a playable piece’s page', () => {
 
     await act(async () => script.asked[0]!.fail('no'))
     expect(line(harbour)).toBe(STAGE.cannot)
+  })
+
+  it('says so and can be pressed again when the browser refuses in the press itself', async () => {
+    open(harbour.path)
+    script.thrown = new DOMException('The number of hardware contexts provided is too large.', 'NotSupportedError')
+    fireEvent.click(stagePlay(harbour))
+    await act(async () => {})
+
+    // In the page's words, not the browser's.
+    expect(line(harbour)).toBe(STAGE.cannot)
+    expect(stagePlay(harbour).getAttribute('data-state')).toBe('stopped')
+
+    script.thrown = null
+    fireEvent.click(stagePlay(harbour))
+    expect(line(harbour)).toBe(STAGE.opening)
+    const stage = await arrive()
+    expect(stage.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('says that what plays the piece could not be fetched, without its address, and asks for it again at the next press', async () => {
+    script.atHand = false
+    script.lost = true
+    open(harbour.path)
+    fireEvent.click(stagePlay(harbour))
+    await act(async () => {})
+
+    expect(line(harbour)).toBe(STAGE.noScript)
+    expect(line(harbour)).not.toContain(ENGINE)
+
+    script.lost = false
+    fireEvent.click(stagePlay(harbour))
+    await act(async () => {})
+    expect(script.asked).toHaveLength(1)
+    const stage = await arrive()
+    expect(stage.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('fetches no piece for a page that was left while the script was on its way', async () => {
+    answers.set(PLACE.path, list([tide, harbour]))
+    script.atHand = false
+    open(harbour.path)
+    fireEvent.click(stagePlay(harbour))
+
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('link', { name: PLACE.title }))
+    await act(async () => {})
+    expect(script.asked).toHaveLength(0)
+  })
+
+  it('leaves the sound to an audio piece that was started while it opened: the last press has it', async () => {
+    answers.set(PLACE.path, list([tide, harbour]))
+    open(PLACE.path)
+    fireEvent.click(play(tide))
+    fireEvent.click(title(harbour))
+    fireEvent.click(stagePlay(harbour))
+    expect(sound().paused).toBe(true)
+
+    // Play in the bar at the foot, while the piece is still on its way.
+    fireEvent.click(play(tide, bar()))
+    expect(sound().paused).toBe(false)
+    const stage = await arrive()
+    expect(stage.play).not.toHaveBeenCalled()
+    expect(sound().paused).toBe(false)
+    expect(stagePlay(harbour).getAttribute('aria-label')).toBe(`${STAGE.play} ${harbour.title}`)
+
+    // Its own Play then takes the sound, as it does at any time.
+    fireEvent.click(stagePlay(harbour))
+    expect(sound().paused).toBe(true)
+    expect(stage.play).toHaveBeenCalledTimes(1)
   })
 
   it('closes the piece when the page is left, and lets go of the field', async () => {

@@ -434,15 +434,19 @@ a.piece-play {
   cursor: default;
 }
 
+/* The blocks stand side by side where there is room and wrap where there is not. The lines
+   between them are the ground showing through the gaps, so the last row is filled to the
+   edge: a block short of a full row grows to take it. */
 .stage-blocks {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 1px;
   border-top: 1px solid var(--lm-border);
   background: var(--lm-border);
 }
 
 .stage-block {
+  flex: 1 1 260px;
   min-width: 0;
   padding: 10px 12px 14px;
   background: var(--lm-panel);
@@ -651,6 +655,11 @@ a.piece-play {
     flex: 1 0 100%;
     order: 1;
     white-space: normal;
+  }
+
+  /* With nothing to say it takes no row. */
+  .stage-line:empty {
+    display: none;
   }
 
   .stage-bar .cell:last-of-type {
