@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-366 things a person can do: 353 an agent can do too, through 197 tools, and 13 only a person can.
+373 things a person can do: 360 an agent can do too, through 201 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -624,8 +624,9 @@ message.
 | Star a sample, and take the star off | Sample row, the star at its end | `set_starred` | The key is sample:<id>, or sample:local:<file name> for a local file. |
 | Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | Browser, Samples, with the list focused: Up, Down, Space or Shift+Return | `set_brush`, `audition_sound`, `stop_audition` | The keys are the person's way through the list; the agent names the sound it means. |
 | Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
-| Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. Rails app only. |
-| Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. |
+| Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. The library is the account's, so this needs the person signed in, on the website or in the desktop app. |
+| Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. It goes from the library on the website and in the desktop app alike. |
+| See the same library on the website and in the desktop app, and whether a sound can be added to it here | Browser, Library: the list, and the line that says to sign in where nobody is | `list_sounds`, `get_state` | The library is kept in the account. get_state says under library.state whether it can be added to here (ready), nobody is signed in (signed-out) or the page has no server (no-server). The list is read again when the window comes back to the front; signing in is the person's. |
 | Open a folder or files from disk | Browser, Local, Open folder | Person only | The browser shows its file picker only to a person. |
 | Close the local folder | Browser, Local, Clear | `clear_local_sounds` | The files of a watched folder stay listed. |
 | Pick a folder for the app to keep watching, such as the one voice memos are recorded into | Settings, Files, Watched folder, Choose folder | Person only | The system shows its folder panel only to a person. Desktop app only. |
@@ -910,7 +911,13 @@ message.
 | Set how many seconds an export takes to come in | Export panel, Fade in, with Whole piece or By layer chosen | `export_audio` | fadeInSec. Never longer than the passes; it adds nothing to the file's length. |
 | Set how many passes an export holds | Export panel, Length | `export_audio` |  |
 | See how far an export is, and how loud the file came out | Export cell and panel | `get_state`, `export_audio` | get_state says whether one is rendering and what the last one measured; the tool returns when the files are written. |
-| Play an exported file back, or save it again | Export panel, a file's Play and Save | Person only | Listening is the person's, and a second download is theirs to ask for. An agent exports again. |
+| Play an exported file back, or save it again; play a kept export back from the account | Export panel, a file's Play and Save; Kept, Play on a row | Person only | Listening is the person's, and a second download of the file that is here is theirs to ask for. An agent exports again, reads how long and how loud a kept file is with get_kept_exports, and fetches one with save_kept_export. |
+| Have each export also kept in the account, or only saved to this computer | Export panel, under the exported files: Keep exports, On and Off | `set_keep_exports` | With keep. On until switched off; the choice is kept in this browser. Signed out, an export goes to the downloads only. |
+| See whether the files of the last export got to the account, and how far they are | Export panel, under the exported files: a line for each file | `get_kept_exports`, `get_state` | get_state has it briefly under kept; get_kept_exports with waitSec waits for a file that is on its way. |
+| Send the last export to the account now: one made with keeping off, or one whose sending failed | Export panel, under the exported files: Keep | `set_keep_exports` | With keepLast. A file that had begun to arrive carries on from the bytes the server has. |
+| See the exports the account keeps, from the website and from the desktop app, and how much room they take | Export panel, Kept at its top: the list, and the line of files and megabytes over it; Look again reads it afresh | `get_kept_exports` | The tool reads the list from the server at each call. Turning the panel to Kept is the person's view. |
+| Save a kept export to this computer, whichever machine made it | Export panel, Kept: Save on its row | `save_kept_export` | The file lands in the person's downloads. The whole file is fetched first. |
+| Delete a kept export from the account | Export panel, Kept: the × on its row, pressed twice | `delete_kept_export` | Cannot be undone; the agent is told to ask first. A copy in a computer's downloads stays. |
 | See the SoundCloud account that is connected, the cover and the text made from the piece, and where its upload is, with the links to the profile and the track | Header, Export, which opens the panel, then Publish at its top or under the exported files; the note in the top bar while an upload runs; on the page, the account's name and the link to the track | `get_soundcloud` | The tool returns what the page shows, both links included. The cover is its variation number: no picture is in a tool's answer. Opening the panel is the person's view. |
 | Find the site where uploading to SoundCloud is done, from the desktop app or a copy with no server | Export panel, Publish, Open ambient.town (in the desktop app, the site its account is on) | `get_soundcloud` | The tool's answer has the site's address as uploadsAt, and needs says how the piece gets there. Opening it in a browser and signing in there are the person's. |
 | Connect a SoundCloud account, connect it again when SoundCloud no longer takes the sign-in, and disconnect it | Export panel, Publish, Connect, Connect again and Disconnect | Person only | Connecting is the person approving the app on SoundCloud's own page, and the account is theirs to let go of. get_soundcloud says which account is connected, and with waitSec waits for the person to connect one. |
@@ -1188,6 +1195,10 @@ message.
 | `get_published` | Read what is published on the Square | reads only |
 | `set_published` | Choose what is published on the Square |  |
 | `unpublish_piece` | Take a piece down from the Square | cannot be undone |
+| `get_kept_exports` | Read the exports the account keeps | reads only |
+| `set_keep_exports` | Keep exports in the account, or not |  |
+| `save_kept_export` | Save a kept export to this machine |  |
+| `delete_kept_export` | Delete a kept export | cannot be undone |
 | `get_map` | Read the key and MIDI maps | reads only |
 | `set_map_mode` | Key or MIDI Map mode |  |
 | `map_control` | Map a key or controller |  |

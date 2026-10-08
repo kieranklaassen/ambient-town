@@ -39,6 +39,8 @@ interface ShellRequest {
   path: string
   json?: string
   form?: { fields: Record<string, string>; file: { field: string; name: string; type: string; bytes: Uint8Array } }
+  /** A slice of a file, sent as it is (an export on its way to the account). */
+  bytes?: Uint8Array
 }
 
 /** `ambientLiveDesktop.account`, as the preload script exposes it. */
@@ -71,11 +73,14 @@ export function findDesktopAccount(): DesktopAccount | null {
     : null
 }
 
-/** What `fetch` was given to send, as the shell takes it: JSON as it is, or a form's fields and its one file. */
+/** What `fetch` was given to send, as the shell takes it: JSON as it is, a form's fields and its one file, or a slice of a file. */
 async function shellRequest(path: string, init: RequestInit = {}): Promise<ShellRequest> {
   const request: ShellRequest = { method: init.method ?? 'GET', path }
   const { body } = init
   if (typeof body === 'string') return { ...request, json: body }
+  if (typeof Blob !== 'undefined' && body instanceof Blob) return { ...request, bytes: new Uint8Array(await body.arrayBuffer()) }
+  if (body instanceof ArrayBuffer) return { ...request, bytes: new Uint8Array(body) }
+  if (ArrayBuffer.isView(body)) return { ...request, bytes: new Uint8Array(body.buffer, body.byteOffset, body.byteLength) }
   if (typeof FormData !== 'undefined' && body instanceof FormData) {
     const fields: Record<string, string> = {}
     let file: NonNullable<ShellRequest['form']>['file'] | null = null

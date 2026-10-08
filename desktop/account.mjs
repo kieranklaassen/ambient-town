@@ -53,9 +53,11 @@ const AGENT_KEY_PATH = '/agent/key'
  * What the page may ask the server for: the saved sessions, their takes and
  * their audio files; of one saved session, who it is shared with, a copy of
  * it, and its audio by way of it, which is how the audio of a session someone
- * else shared is reached; the account's name; and the invitations the site's
- * owner makes. One line for each method and path, with nothing before or
- * after what the line says.
+ * else shared is reached; the account's name; the invitations the site's
+ * owner makes; the account's library of sounds; and the exports it keeps,
+ * each sent in slices at a byte offset, which is the one question with
+ * something after its path. One line for each method and path, with nothing
+ * before or after what the line says.
  */
 const ALLOWED = [
   ['GET', /^\/arrangements$/],
@@ -84,7 +86,28 @@ const ALLOWED = [
   ['GET', /^\/invitations$/],
   ['POST', /^\/invitations$/],
   ['DELETE', /^\/invitations\/\d+$/],
+  ['GET', /^\/library$/],
+  ['POST', /^\/library$/],
+  ['DELETE', /^\/library\/\d+$/],
+  ['GET', /^\/exports$/],
+  ['POST', /^\/exports$/],
+  ['PUT', /^\/exports\/[A-Za-z0-9_-]{8,64}\/audio\?offset=\d{1,12}$/],
+  ['DELETE', /^\/exports\/[A-Za-z0-9_-]{8,64}$/],
 ]
+
+/**
+ * The audio the page asks for by an address of its own, as it asks a page of
+ * the site's (`main.mjs` hands such a request here): a sound of the library,
+ * and an export the account keeps. It is passed on as it arrives, so a long
+ * file is never held whole.
+ */
+const AUDIO = [/^\/library\/\d+\/audio$/, /^\/exports\/[A-Za-z0-9_-]{8,64}\/audio$/]
+
+/** True for a path whose audio the shell fetches from the account for the page. */
+export const isAccountAudio = (path) => typeof path === 'string' && AUDIO.some((shape) => shape.test(path))
+
+/** What of the server's answer about a file is passed on to the page with it. */
+const AUDIO_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition']
 
 const allowed = (method, path) =>
   typeof method === 'string' && typeof path === 'string' && ALLOWED.some(([verb, shape]) => verb === method && shape.test(path))
@@ -353,11 +376,12 @@ export class Account {
   /**
    * One request of the page's to the account, with the token added here.
    * `json` is sent as JSON; `form` is fields with one file (`file`: field,
-   * name, type, bytes). Answers `{ status, type, body }` with the answer's
+   * name, type, bytes); `bytes` is sent as it is, a slice of a file.
+   * Answers `{ status, type, body }` with the answer's
    * bytes, `status` 0 when the server could not be reached, and a 401 of its
    * own making when nobody is signed in or the path is not the page's to ask.
    */
-  async request({ method, path, json, form } = {}) {
+  async request({ method, path, json, form, bytes: slice } = {}) {
     const refuse = (status, error) => ({
       status,
       type: 'application/json',
@@ -373,6 +397,10 @@ export class Account {
       const sent = multipart(form.fields ?? {}, form.file)
       headers = { ...headers, 'Content-Type': sent.type }
       body = sent.body
+    } else if (slice !== undefined) {
+      if (!(slice instanceof Uint8Array) || slice.byteLength === 0) return refuse(422, 'There was nothing to send.')
+      headers = { ...headers, 'Content-Type': 'application/octet-stream' }
+      body = Buffer.from(slice.buffer, slice.byteOffset, slice.byteLength)
     } else if (json !== undefined) {
       headers = { ...headers, 'Content-Type': 'application/json' }
       body = typeof json === 'string' ? json : JSON.stringify(json)
@@ -389,6 +417,38 @@ export class Account {
     // The sign-in was ended somewhere else: signed out here too, so the page says so.
     if (response.status === 401) this.#write({ account: null, token: null, seen: true })
     return { status: response.status, type: response.headers.get('content-type') ?? '', body: bytes }
+  }
+
+  /**
+   * A sound of the library or a kept export, for the page's own request for
+   * it (`isAccountAudio`): the server's answer with its body still arriving,
+   * so the page is handed the file as it comes. `range` is the part the page
+   * asked for, if it asked for one. Signed out, or asked for anything else,
+   * the answer is the shell's own refusal; a server that cannot be reached
+   * is answered 502.
+   */
+  async audio(path, range) {
+    const refuse = (status, error) =>
+      new Response(JSON.stringify({ error }), { status, headers: { 'content-type': 'application/json' } })
+    if (!isAccountAudio(path)) return refuse(403, 'The app does not ask the account for that.')
+    if (!this.#kept.token) return refuse(401, NOT_SIGNED_IN)
+
+    let response
+    try {
+      response = await this.#send('GET', path, {
+        headers: { ...this.#bearer(), Accept: '*/*', ...(typeof range === 'string' && range !== '' ? { Range: range } : {}) },
+      })
+    } catch {
+      return refuse(502, `${serverName(this.#server)} could not be reached.`)
+    }
+    // The sign-in was ended somewhere else: signed out here too, as for any request of the page's.
+    if (response.status === 401) this.#write({ account: null, token: null, seen: true })
+    const headers = {}
+    for (const name of AUDIO_HEADERS) {
+      const said = response.headers.get(name)
+      if (said !== null) headers[name] = said
+    }
+    return new Response(response.body, { status: response.status, headers })
   }
 
   /**

@@ -72,6 +72,8 @@ import {
   type SessionLink,
   type SessionServer,
 } from '@/pages/live/saved-sessions'
+import type { KeptExport } from '@/pages/live/kept-exports/server'
+import type { KeepingFile } from '@/pages/live/kept-exports/use-kept-exports'
 import { MEGABYTE, MP3_BYTES_PER_SEC, type PublishLimits, type PublishedPiece } from '@/pages/live/publish/server'
 import { EXPORT_FIRST as PUBLISH_EXPORT_FIRST, NO_NAME, SIGNED_OUT, publishNote } from '@/pages/live/publish/use-publish'
 import { packSessionFile, readSessionFile } from '@/pages/live/session-file'
@@ -91,6 +93,7 @@ import {
   ABSENT_LINK,
   type AgentHost,
   type AgentPageState,
+  type AgentKeptExports,
   type AgentPublish,
   type AgentSoundcloud,
   type AgentStation,
@@ -410,6 +413,13 @@ function createTestAccount(email: string) {
 export interface TestHostOptions {
   /** Uploaded library samples: with any, the host says it has a server. */
   library?: SampleItem[]
+  /**
+   * Whether the account's server can be asked for its library and its kept
+   * exports. Left out, it can wherever the host has a server. True with
+   * `server` false is the desktop app, which is no page of the site and
+   * reaches the account through its shell.
+   */
+  accountServer?: boolean
   /** Takes already recorded and kept. */
   takes?: (SampleItem & { durationSec: number })[]
   server?: boolean
@@ -476,6 +486,19 @@ export interface TestHost extends AgentHost {
     /** A read of the list on its way to Rails: resolves once Rails has answered, and rejects with why it has not. */
     read: () => Promise<void>
     /** The audio of a publish on its way to Rails: resolves once Rails has all of it, and rejects with why it has not. */
+    send: () => Promise<void>
+  }
+  /**
+   * What stands behind the host's kept exports, where the page has an
+   * account's server. A test puts exports in `exports` as the account keeps
+   * them, and replaces `send` to hold a file on its way or to fail it. The
+   * files that go are the last export's, which a test puts in
+   * `page.lastExport`.
+   */
+  keptRun: {
+    /** The account's kept exports as the server has them, the newest first. The page has them once it has read the list. */
+    exports: KeptExport[]
+    /** A file on its way to the account: resolves once the server has kept it, and rejects with why it has not. */
     send: () => Promise<void>
   }
   /**
@@ -765,6 +788,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     exportFadeIn: 'off',
     exportFadeInSec: 30,
     sounds: [],
+    library: 'no-server',
     localFolderName: null,
     watchedFolder: null,
     sampleInfo: new Map(),
@@ -895,6 +919,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   }
   const storage = options.storage ?? null
   const server = options.server ?? (library.length > 0 || options.account !== undefined)
+  const accountServer = options.accountServer ?? server
 
   // The last export's files as the Publish page has them, as far as a summary
   // of one goes: a name, a size and a length. The same file is the same bytes
@@ -1090,6 +1115,101 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     const { stage } = publishing
     if (stage.kind === 'done' && !pieces.some((piece) => piece.uid === stage.piece.uid)) publishing.stage = { kind: 'idle' }
   }
+  // The account's kept exports as the page's hook keeps them, with nothing behind it: a file of the last
+  // export is sent as `keptRun` says, and is then on the account's list.
+  const keptRun: TestHost['keptRun'] = { exports: [], send: async () => {} }
+  const keptLimits = { files: 100, bytes: 5120 * MEGABYTE, fileBytes: 1200 * MEGABYTE }
+  const readKept = () => {
+    const exports = [...keptRun.exports]
+    keptExports.list = {
+      exports,
+      limits: keptLimits,
+      used: { files: exports.length, bytes: exports.reduce((sum, kept) => sum + kept.byteSize, 0) },
+    }
+  }
+  const keptExports: AgentKeptExports = {
+    get state() {
+      return !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : keptExports.keeping ? 'ready' : 'off'
+    },
+    keeping: true,
+    setKeeping: (on) => {
+      log.push(`keep exports ${on ? 'on' : 'off'}`)
+      keptExports.keeping = on
+    },
+    files: [],
+    get sending() {
+      return keptExports.files.some((file) => file.state.kind === 'sending' || file.state.kind === 'waiting')
+    },
+    get canKeepLast() {
+      const last = page.lastExport
+      const settled = last !== null && keptExports.files.length === last.files.length && keptExports.files.every((file) => file.state.kind !== 'failed')
+      return accountServer && options.account !== undefined && last !== null && !settled
+    },
+    list: null,
+    error: null,
+    saving: null,
+    // As the hook does: each file of the last export that is not kept is sent, one after another.
+    keepLast: async () => {
+      const last = page.lastExport
+      if (!last) throw new Error('There is no export to keep. Export the piece first.')
+      log.push('keep last export')
+      const before = new Map(keptExports.files.map((file) => [file.name, file]))
+      keptExports.files = last.files.map((file, at) => {
+        const kept = before.get(file.name)
+        return kept && kept.state.kind !== 'failed'
+          ? kept
+          : { uid: `kept-export-${at + 1}`, name: file.name, format: file.name.endsWith('.mp3') ? 'mp3' : 'wav', state: { kind: 'waiting' } }
+      })
+      for (const file of keptExports.files) {
+        if (file.state.kind !== 'waiting') continue
+        const size = last.files.find((each) => each.name === file.name)?.bytes ?? 0
+        const show = (state: KeepingFile['state']) => {
+          keptExports.files = keptExports.files.map((each) => (each.uid === file.uid ? { ...each, state } : each))
+        }
+        show({ kind: 'sending', sentBytes: 0, totalBytes: size })
+        try {
+          await keptRun.send()
+        } catch (error) {
+          show({ kind: 'failed', error: whyNot(error) })
+          continue
+        }
+        show({ kind: 'kept' })
+        keptRun.exports.unshift({
+          uid: file.uid,
+          name: file.name,
+          format: file.format,
+          status: 'kept',
+          byteSize: size,
+          bytesReceived: size,
+          durationSec: last.lengthSec,
+          lufs: last.loudnessLufs,
+          peakDb: last.truePeakDb,
+          piece: null,
+          madeOn: 'Website',
+          keptAt: '2026-10-08T21:30:00Z',
+          url: `/exports/${file.uid}/audio`,
+        })
+        if (keptExports.list) readKept()
+      }
+    },
+    refresh: async () => {
+      if (!accountServer || options.account === undefined) throw new Error('Sign in to keep exports in your account.')
+      readKept()
+    },
+    save: async (uid) => {
+      const kept = keptExports.list?.exports.find((each) => each.uid === uid)
+      if (!kept) throw new Error('That export is not in the list. Read the list again.')
+      log.push(`save kept ${kept.name}`)
+    },
+    remove: async (uid) => {
+      const at = keptRun.exports.findIndex((each) => each.uid === uid)
+      if (at < 0) throw new Error('That export is not in your account. It may have been deleted already.')
+      log.push(`delete kept ${keptRun.exports[at].name}`)
+      keptRun.exports.splice(at, 1)
+      keptExports.files = keptExports.files.filter((file) => file.uid !== uid)
+      readKept()
+    },
+  }
   const publishing: AgentPublish = {
     available: server,
     unavailable: server ? null : publishNote(),
@@ -1231,6 +1351,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     page,
     log,
     server,
+    libraryServer: accountServer,
     arrangement,
     made,
     proposals,
@@ -1248,6 +1369,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     soundcloud,
     soundcloudRun,
     publish: publishing,
+    keptExports,
+    keptRun,
     publishRun,
     pressPublish,
     station: null,
@@ -1271,7 +1394,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       shown = null
     },
     engine: () => engine,
-    state: () => ({ ...page, sounds: sounds() }),
+    state: () => ({ ...page, sounds: sounds(), library: !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : 'ready' }),
     // As the page does when it is drawn again: the hand hears of the sounds there are now.
     settle: () => {
       hand.setSounds(

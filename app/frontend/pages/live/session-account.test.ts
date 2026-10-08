@@ -3,7 +3,10 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ServerError, SessionConflict, ShareEnded, type Account } from './saved-sessions'
+import { railsLibraryServer } from './account-library'
+import { railsKeptExportsServer } from './kept-exports/server'
 import {
+  desktopSend,
   desktopSessionServer,
   findDesktopAccount,
   useDesktopAccount,
@@ -118,6 +121,30 @@ describe('the account, asked through the shell', () => {
 
     expect([...new Uint8Array(await server.takeAudio('uid-2'))]).toEqual([...wav])
     expect(asked[2]).toMatchObject({ method: 'GET', path: '/takes/uid-2' })
+  })
+
+  it('reaches the account’s library and its kept exports the same way: a file as a form, a slice of one as it is', async () => {
+    const { account, asked } = shell(
+      json({ samples: [{ id: 12, name: 'Rain', url: '/library/12/audio' }] }),
+      json({ sample: { id: 13, name: 'Bell', url: '/library/13/audio' }, samples: [] }, 201),
+      json({ uid: 'made-up-export-0001', name: 'Dusk.wav', status: 'kept' }),
+    )
+    const send = desktopSend(account)
+    const library = railsLibraryServer(send)
+    expect(await library.list()).toEqual([{ id: 12, name: 'Rain', url: '/library/12/audio' }])
+    await library.add('Bell', new File([new Uint8Array([82, 73, 70, 70])], 'bell.wav', { type: 'audio/wav' }))
+    expect(asked[1]).toMatchObject({ method: 'POST', path: '/library' })
+    expect(asked[1].form?.fields).toEqual({ name: 'Bell' })
+    expect(asked[1].form?.file).toMatchObject({ field: 'audio', name: 'bell.wav', type: 'audio/wav' })
+
+    // A slice of a longer file: only its own bytes go to the shell, under no form.
+    const whole = new Blob([new Uint8Array([9, 9, 82, 73, 70, 70, 9])])
+    const kept = await railsKeptExportsServer(send).sendSlice('made-up-export-0001', 0, whole.slice(2, 6))
+    expect(kept.status).toBe('kept')
+    expect(asked[2]).toMatchObject({ method: 'PUT', path: '/exports/made-up-export-0001/audio?offset=0' })
+    expect(asked[2].form).toBeUndefined()
+    expect(asked[2].json).toBeUndefined()
+    expect([...asked[2].bytes!]).toEqual([82, 73, 70, 70])
   })
 
   it('sends an audio file as it is, reads one back, and takes an older server to keep none', async () => {

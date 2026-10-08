@@ -330,6 +330,12 @@ const INPUT = {
   map_midi_control: HERE,
   unmap_midi_control: HERE,
   export_audio: refuse('export'),
+  // What the account keeps of its exports is the account's, whichever station asks: it is read, saved to this
+  // computer and deleted here. A remote exports nothing, so its switch waits for the day this browser is the main one.
+  get_kept_exports: HERE,
+  set_keep_exports: HERE,
+  save_kept_export: HERE,
+  delete_kept_export: HERE,
   get_soundcloud: HERE,
   // Refused whole, the report it gives with nothing to set as well: the panel's text is kept by this page and would go up with another piece.
   set_soundcloud: refuse('upload'),
