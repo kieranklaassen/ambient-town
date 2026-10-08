@@ -128,6 +128,42 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, PublishedPiece.count
   end
 
+  test "the desktop app's token publishes a piece as both: its own file and its audio, each at its address" do
+    sign_out
+    post device_path, params: { email_address: @user.email_address, password: "password" }, as: :json
+    device = { "Authorization" => "Bearer #{response.parsed_body["token"]}" }
+    cookies.delete("session_id")
+
+    with_early_access do
+      with_forgery_protection do
+        post published_pieces_path, params: form(AMBIENT, kind: "playable", audio_byte_size: MP3.bytesize), headers: device.merge(FETCHED)
+        assert_response :created
+
+        put piece_published_piece_path(UID, offset: 0), params: AMBIENT, headers: device.merge(OCTETS)
+        assert_response :success
+        assert_equal [ "receiving", AMBIENT.bytesize ], response.parsed_body.values_at("status", "bytes_received")
+
+        # The piece's own file is no more reached without the token than its audio is.
+        put audio_published_piece_path(UID, offset: 0), params: MP3, headers: OCTETS
+        assert_response :unprocessable_entity
+
+        put audio_published_piece_path(UID, offset: 0), params: MP3, headers: device.merge(OCTETS)
+        assert_response :success
+        assert_equal [ "published", "playable", MP3.bytesize ], response.parsed_body.values_at("status", "kind", "audio_bytes_received")
+
+        piece = PublishedPiece.sole
+        assert_equal [ AMBIENT, MP3 ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
+
+        delete published_piece_path(UID), headers: device.merge(FETCHED)
+        assert_response :success
+        assert_not File.exist?(piece.path)
+        assert_not File.exist?(piece.audio_path)
+      end
+    end
+
+    assert_equal 0, PublishedPiece.count
+  end
+
   test "a piece announced and sent in two slices is published, and the list then has it at its address with 1 of 20 used" do
     travel_to Time.utc(2026, 10, 7, 1, 2, 3)
 
