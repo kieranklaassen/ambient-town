@@ -6,7 +6,9 @@
 // (`AgentPublish`), and none here can make it. The title, the description,
 // the tags and the cover are the same for both of the page's destinations,
 // and are read and set by the SoundCloud side's tools. What is published is
-// the MP3 of the last export (export_audio), never a new render.
+// one of two kinds, which the agent may choose as the panel's switch does:
+// audio, the MP3 of the last export (export_audio), never a new render; or
+// playable, the piece itself, played live by whoever opens its page.
 
 import { PLACE } from '@/lib/place'
 import type { PublishedPiece } from '@/pages/live/publish/server'
@@ -15,7 +17,7 @@ import { isRunning } from '@/pages/live/soundcloud/use-soundcloud'
 
 import type { AgentHost, AgentPublish } from '../host'
 import { mainStationNamed } from '../station-routes'
-import { fail, integer, object, round, string, type AgentTool } from '../tool'
+import { choice, fail, integer, object, round, string, type AgentTool } from '../tool'
 import { absoluteUrl, remoteOf, waitUntil } from './shared'
 
 /** The longest get_published waits, in seconds. */
@@ -50,7 +52,9 @@ function standsInTheWay(host: AgentHost): string | null {
     return `What the account has on ${PLACE.name} could not be read: ${publish.listError} Call get_published again to read it.`
   }
   if (publish.limits !== null && publish.name === null) return NO_NAME
-  if (publish.needs === EXPORT_FIRST) return `${EXPORT_FIRST} export_audio exports it, as its format, shape, passes and fades are set there. ${THEIR_PRESS}`
+  if (publish.needs === EXPORT_FIRST) {
+    return `${EXPORT_FIRST} export_audio exports it, as its format, shape, passes and fades are set there. A playable piece (set_published) waits for no export. ${THEIR_PRESS}`
+  }
   return publish.needs === null ? null : `${publish.needs} ${THEIR_PRESS}`
 }
 
@@ -58,6 +62,7 @@ function standsInTheWay(host: AgentHost): string | null {
 function describePiece(piece: PublishedPiece) {
   return {
     pieceId: piece.uid,
+    kind: piece.kind,
     title: piece.title,
     address: piece.address,
     lengthSec: round(piece.durationSec, 1),
@@ -110,7 +115,7 @@ function describePublished(host: AgentHost) {
     ...(needs === null ? {} : { needs }),
     ...describeAccount(publish),
     // What a press of Publish would send, where there is a server to send it through.
-    ...(publish.available ? { writesMp3: publish.willEncode } : {}),
+    ...(publish.available ? { kind: publish.kind, writesMp3: publish.willEncode } : {}),
     publish: describeStage(publish),
   }
 }
@@ -154,7 +159,7 @@ export const publishTools: AgentTool[] = [
   {
     name: 'get_published',
     title: `Read what is published on ${PLACE.name}`,
-    description: `What the account has on ${PLACE.name}, the public place on this site where anyone can listen to published pieces, and where a publish is: the side of the Export panel's Publish page that is turned to ${PLACE.label}. place is the address of ${PLACE.name}, for the person to open. The rest of the account's is read from the server at each call, signed in: name is the account's name as listeners see it beside a piece (null is an account that has none, and nothing is published under it until set_account_name gives it one); limits is how many pieces the account may hold there, how many bytes in all and how many in one piece, and used is how much of that it holds (the panel says megabytes of 1,048,576 bytes); pieces is what it has published, the newest first, each with its pieceId, its title, its address (the piece's own page, which anyone who has it can open), lengthSec, bytes, and when it was published (publishedOn in words, publishedAt as a time). listError is there when this call could not read the list, and says why: name, limits, used and pieces are then as the page last read them, and are left out when it never has. publish is where a publish stands: its stage (idle, encoding, clipped, sending, done or failed); encoding, the MP3 is being written from the exported WAV; sending, sentBytes of totalBytes; clipped, clipsByDb, and nothing was sent; done, the piece's pieceId, title and address; failed, why. What is published is the MP3 of the last export, never a new render, so the piece is exported first (export_audio): writesMp3 is true when that export has only a WAV and a press of Publish writes the MP3 from it first, the same sound, and false when the export's own MP3 goes up or nothing is exported yet. needs is there when something stands between the page and a publish, and says what it is and whose step it is; without it everything is ready for the press. Publishing is never yours: no tool publishes, because a published piece is public under the account's name and takes room under its limits. The person presses Publish under Publish in the Export panel (Publish anyway for a file that clips), and you say what is ready and read the address back. A piece goes up under the title, description, tags and cover the Publish page shows, the same for both of its destinations: get_soundcloud and set_soundcloud read and set them, whichever side is shown. In a build that cannot publish (the desktop app, a copy with no server) publishesAt is the address of the site where it is done. With waitSec it first waits, up to ${PUBLISH_WAIT_MAX_SEC} seconds, for a publish that is running to end; with none running it answers at once.`,
+    description: `What the account has on ${PLACE.name}, the public place on this site where anyone can listen to published pieces, and where a publish is: the side of the Export panel's Publish page that is turned to ${PLACE.label}. place is the address of ${PLACE.name}, for the person to open. The rest of the account's is read from the server at each call, signed in: name is the account's name as listeners see it beside a piece (null is an account that has none, and nothing is published under it until set_account_name gives it one); limits is how many pieces the account may hold there, how many bytes in all and how many in one piece, and used is how much of that it holds (the panel says megabytes of 1,048,576 bytes); pieces is what it has published, the newest first, each with its pieceId, its kind (audio or playable), its title, its address (the piece's own page, which anyone who has it can open), lengthSec (of a playable piece, one pass of its loop: it goes on for as long as it is listened to), bytes, and when it was published (publishedOn in words, publishedAt as a time). listError is there when this call could not read the list, and says why: name, limits, used and pieces are then as the page last read them, and are left out when it never has. publish is where a publish stands: its stage (idle, encoding, packing, clipped, sending, done or failed); encoding, the MP3 is being written from the exported WAV; packing, the piece is being put together as its file, to go up as playable; sending, sentBytes of totalBytes; clipped, clipsByDb, and nothing was sent; done, the piece's pieceId, title and address; failed, why. kind is what a press of Publish would publish, audio or playable, as the switch on that side is set (set_published sets it). As audio, what is published is the MP3 of the last export, never a new render, so the piece is exported first (export_audio): writesMp3 is true when that export has only a WAV and a press of Publish writes the MP3 from it first, the same sound, and false when the export's own MP3 goes up or nothing is exported yet. As playable, what is published is the piece itself as it stands at the press, with its recordings and audio files, and nothing is exported for it: the browser of whoever opens its page plays it live, by itself or by their hand, and anyone can save the piece whole. needs is there when something stands between the page and a publish, and says what it is and whose step it is; without it everything is ready for the press. Publishing is never yours: no tool publishes, because a published piece is public under the account's name and takes room under its limits. The person presses Publish under Publish in the Export panel (Publish anyway for a file that clips), and you say what is ready and read the address back. A piece goes up under the title, description, tags and cover the Publish page shows, the same for both of its destinations: get_soundcloud and set_soundcloud read and set them, whichever side is shown. In a build that cannot publish (the desktop app, a copy with no server) publishesAt is the address of the site where it is done. With waitSec it first waits, up to ${PUBLISH_WAIT_MAX_SEC} seconds, for a publish that is running to end; with none running it answers at once.`,
     area: 'input',
     input: object({
       waitSec: integer('Wait up to this many seconds for a running publish to end.', {
@@ -175,9 +180,32 @@ export const publishTools: AgentTool[] = [
     },
   },
   {
+    name: 'set_published',
+    title: `Choose what is published on ${PLACE.name}`,
+    description: `Chooses which kind of piece a press of Publish puts on ${PLACE.name}: Audio or Playable, the switch over the file on the ${PLACE.label} side of the Export panel's Publish page. audio is a recording, the MP3 of the last export, which sounds the same every time; the piece is exported first (export_audio). playable is the piece itself: the browser of whoever opens its page plays it live with the instrument's engine, it goes on by itself from scene to scene for as long as the page is open, and the listener can go to a scene, move Energy, Space and Tone, take sounds out and play cues, and can change nothing of it. It waits for no export: what goes up is the piece as it stands at the press, with its recordings and audio files, so anyone can save the piece whole and open it in Ambient Town. Say so to the person when you choose it for them: it gives the piece away. Scenes are what a playable piece goes through by itself (the perform tools make them); one without scenes plays as composed, with its dials drifting. The choice is the page's and is kept nowhere: it starts as audio. It is not changed while a publish runs, which goes on as it was pressed. This publishes nothing: the press is the person's. With nothing it only reports. Returns the side as get_published gives it, without reading the list again.`,
+    area: 'input',
+    input: object({ kind: choice('What a press of Publish publishes.', ['audio', 'playable']) }),
+    run: async (args: { kind?: 'audio' | 'playable' }, host) => {
+      const publish = host.publish
+      if (args.kind !== undefined && args.kind !== publish.kind) {
+        if (publish.unavailable !== null) fail(`${publish.unavailable} What is published is chosen there. Nothing was changed.`)
+        if (publish.running) {
+          fail('A publish is running, and goes on as it was pressed. get_published with waitSec waits for it to end; the kind can be chosen then. Nothing was changed.')
+        }
+        publish.setKind(args.kind)
+        await host.settle()
+        // A press of Publish that has not yet shown a stage holds the choice too.
+        if (host.publish.kind !== args.kind) {
+          fail('A publish was just pressed, and goes on as it was pressed. get_published with waitSec waits for it to end; the kind can be chosen then. Nothing was changed.')
+        }
+      }
+      return describePublished(host)
+    },
+  },
+  {
     name: 'unpublish_piece',
     title: `Take a piece down from ${PLACE.name}`,
-    description: `Takes a piece the account has published off ${PLACE.name}: Take down, on its row under Your published pieces on the Export panel's Publish page. pieceId is the piece's id as get_published lists it, never its title. Ask the person first, as the panel asks them: the piece comes off ${PLACE.name}, and its address stops working. Its page, its audio and its covers are gone from the server at once, for everyone who has the address. It cannot be undone: published again, which is the person's own press, the piece has a new address. A piece that was already gone counts as taken down. It makes room under the account's limits. Returns what was taken down, and name, limits, used and pieces as get_published gives them, as they then stand, with listError when the list could not be read after it. Needs the Rails app and the person signed in; it works on a station in control mode too, since the list is the account's.`,
+    description: `Takes a piece the account has published off ${PLACE.name}: Take down, on its row under Your published pieces on the Export panel's Publish page. pieceId is the piece's id as get_published lists it, never its title. Ask the person first, as the panel asks them: the piece comes off ${PLACE.name}, and its address stops working. Its page, its audio or its file, and its covers are gone from the server at once, for everyone who has the address. It cannot be undone: published again, which is the person's own press, the piece has a new address. A piece that was already gone counts as taken down. It makes room under the account's limits. Returns what was taken down, and name, limits, used and pieces as get_published gives them, as they then stand, with listError when the list could not be read after it. Needs the Rails app and the person signed in; it works on a station in control mode too, since the list is the account's.`,
     area: 'input',
     input: object(
       { pieceId: string('The published piece, as get_published gives it under pieces.', { minLength: 1, maxLength: 64 }) },

@@ -99,6 +99,15 @@ export interface SessionsForStation {
   marks: () => PieceMarks
 }
 
+/** The session on the field as its file's bytes (`SavedSessions.pieceFile`). */
+export interface PieceFile {
+  bytes: Uint8Array
+  /** Which piece on the field the bytes are of (`Arrangement.piece`): another that took its place is not in them. */
+  field: number
+  /** The arrangement's edit mark the bytes were read at: edits made since are not in them. */
+  mark: number
+}
+
 export interface SavedSessions {
   /** There is a server to sign in to and save on. */
   available: boolean
@@ -208,6 +217,15 @@ export interface SavedSessions {
    * not yet.
    */
   saveFile: (options?: { as?: boolean; account?: boolean }) => Promise<SessionFile | null>
+  /**
+   * The session on the field as the bytes of its file, written nowhere: what
+   * a save to a file would write, with the audio of its takes and of its
+   * Local and Library sounds. It is what a playable piece is published as.
+   * Nothing about the session changes: it is no save. Throws what to tell
+   * the person when a sound that should be in the file has no audio here,
+   * since whoever opened the file would not hear it.
+   */
+  pieceFile: () => Promise<PieceFile>
   /**
    * Opens a session from the file at `path` (one saved or opened here
    * before), or from one the person picks. Null when they cancel.

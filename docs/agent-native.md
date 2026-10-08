@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-365 things a person can do: 352 an agent can do too, through 196 tools, and 13 only a person can.
+366 things a person can do: 353 an agent can do too, through 197 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -927,13 +927,14 @@ message.
 | Send a file that clips to SoundCloud as it is | Export panel, Publish, Upload anyway | `upload_to_soundcloud` | With allowClipping, after a call that stopped on the clip: the same exported file goes up. |
 | Send a failed or cut-off upload again, from the file the server kept | Export panel, Publish, Send again | `upload_to_soundcloud` | With retry, and never by itself. After a cut-off the track may already be on SoundCloud: the tool sends nothing more until the person has looked there, and is then told so with notOnSoundcloud. |
 | See what your account has on the Square, how much it may hold there, and where a publish is | Export panel, Publish, turned to Square: the counts under the text, the lines above and under Publish, and the stage under it; the note in the top bar while a publish runs | `get_published` | The tool reads the list from the server and returns what that side of the page shows; get_state has it in brief under published. Opening the panel is the person's view. |
-| Turn the Export panel from Export to Publish and back | Export panel, Export and Publish at its top; Publish under the exported files; Find, Show or hide Publish in the export panel | `get_soundcloud`, `get_published`, `export_audio` | Which page is on screen is the person's view. The tools read and set what either page holds, whichever is shown. |
+| Turn the Export panel from Export to Publish and back | Export panel, Export and Publish at its top; Publish under the exported files; Find, Show or hide Publish in the export panel, where a piece is uploaded | `get_soundcloud`, `get_published`, `export_audio` | Which page is on screen is the person's view. The tools read and set what either page holds, whichever is shown. |
 | Turn the Publish page to one of its two destinations | Export panel, Publish, SoundCloud and Square over the cover; Find, Show Publish for the Square | `get_soundcloud`, `get_published` | Which side is on screen is the person's view, kept in the browser. Each side is read by its own tool, whichever is shown, and the cover and the text are the same for both. |
 | Open the Square, the public place where published pieces are listed for anyone to hear | Export panel, Publish, turned to Square, Open the Square (in the desktop app or a copy with no server, Open the Square on the site that publishes) | `get_published` | The tool's answer has its address as place. Opening it in a browser and listening there are the person's. |
 | Open the page of a piece you published, or copy its address | Export panel, Publish, turned to Square: Open and Copy under the address once a piece is published; Open on a row of Your published pieces | `get_published` | The agent reads the address in the tool's answer where the person opens or copies it: each piece of the list has one, and so has a publish that is done. |
-| Publish the exported piece on the Square for anyone to hear | Export panel, Publish, turned to Square, Publish | Person only | A published piece is public under the account's name and takes room under its limits, so publishing is the person's own press: no tool publishes. get_published says what stands in the way of the press (an export that is still to be made is export_audio's), and with waitSec waits for a publish that runs and answers with the address. An export that is only a WAV has its MP3 written at the press. |
+| Choose whether the piece is published as audio or as a playable piece | Export panel, Publish, turned to Square, Audio and Playable over the file | `set_published`, `get_published` | Audio is the exported MP3, a recording. Playable is the piece itself, played live in the browser of whoever opens its page, by itself or by their hand; it waits for no export and gives the piece away whole, which the agent says when it chooses it. The choice is the page's and starts as audio. The press that publishes stays the person's. |
+| Publish the piece on the Square for anyone to hear, or to play | Export panel, Publish, turned to Square, Publish | Person only | A published piece is public under the account's name and takes room under its limits, so publishing is the person's own press: no tool publishes. get_published says what stands in the way of the press (an export that is still to be made is export_audio's), and with waitSec waits for a publish that runs and answers with the address. An export that is only a WAV has its MP3 written at the press, and a playable piece is put together as its file at the press, with its recordings. |
 | Publish a file that clips as it is | Export panel, Publish, turned to Square, Publish anyway | `get_published` | A publish, so the person's own press as well. get_published says by how many dB the file clips, as clipsByDb: the agent lowers the master (set_control master.gain) and exports again (export_audio) for their next press of Publish, or leaves this one to them. |
-| See the pieces you have published, each with its length and the day it was published | Export panel, Publish, turned to Square, Your published pieces | `get_published` | Each with its pieceId, title, address, length, size and date, the newest first. |
+| See the pieces you have published, each with its length, or that it is playable, and the day it was published | Export panel, Publish, turned to Square, Your published pieces | `get_published` | Each with its pieceId, kind, title, address, length, size and date, the newest first. |
 | Take a published piece down from the Square | Export panel, Publish, turned to Square, Take down on a row of Your published pieces, which asks first; Cancel leaves it | `unpublish_piece` | Cannot be undone; the agent is told to ask first. The piece's page, audio and covers are gone and its address stops working. It makes room under the limits. |
 
 <!-- matrix:end -->
@@ -1185,6 +1186,7 @@ message.
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |
 | `get_published` | Read what is published on the Square | reads only |
+| `set_published` | Choose what is published on the Square |  |
 | `unpublish_piece` | Take a piece down from the Square | cannot be undone |
 | `get_map` | Read the key and MIDI maps | reads only |
 | `set_map_mode` | Key or MIDI Map mode |  |

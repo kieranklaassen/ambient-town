@@ -715,6 +715,20 @@ describe('ExportPanel', () => {
     expect(under('publish-export-first', 'publish-here')).toBe(true)
   })
 
+  it('on Publish, does not say to export first where what is published waits for no export', () => {
+    // A playable piece is the piece itself: nothing of an export goes with it.
+    const { view, props } = panel({ publish: PUBLISH, page: 'publish', publishNeedsExport: false })
+    expect(screen.queryByTestId('publish-export-first')).toBeNull()
+    expect(text('publish-here')).toBe('Where the file goes.')
+    // Exported all the same, the files are listed as they are for the other kind.
+    view.rerender(redrawn({ ...props, result: result() }))
+    expect(screen.getByTestId('export-files')).toBeTruthy()
+    expect(screen.queryByTestId('publish-export-first')).toBeNull()
+    // The other kind chosen again, the note is back while there is no file.
+    view.rerender(redrawn({ ...props, publishNeedsExport: true }))
+    expect(text('publish-export-first')).toBe(EXPORT_FIRST)
+  })
+
   it('on Publish, lists the exported files under Exported, to play and to save, above what it publishes with', () => {
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})

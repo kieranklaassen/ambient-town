@@ -36,7 +36,13 @@ import type { SessionFiles } from '@/pages/live/session-files'
 import { SESSION_LINK_KEY, readSessionLink } from '@/pages/live/session-link'
 import { SharedNote, useSharedNote } from '@/pages/live/shared-note'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
-import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
+import {
+  noAudioFor,
+  noRecordingFor,
+  useSavedSessions,
+  type PieceFile,
+  type SavedSessions,
+} from '@/pages/live/use-saved-sessions'
 import { unzip, zipFiles } from '@/pages/live/zip'
 
 import { OWNER, PASSWORD, fakeServer } from './fake-session-server'
@@ -1691,6 +1697,82 @@ describe('a session in a file, in the desktop app', () => {
         ['wind', windTake, takeUrl(windTake)],
       ])
       expect(mine.summaries.size).toBe(1)
+    })
+
+    it('puts the piece together as its file for a publish, with its audio files, and saves nothing', async () => {
+      const disk = fakeDisk()
+      const theirs = withBoth()
+      const page = setup({ files: disk.files, soundFiles: theirs.host })
+      act(() => page.arrangement.commit([kick(), stroke('rain')], 'Paint'))
+      const mark = page.arrangement.editMark
+      let file: PieceFile | null = null
+      await act(async () => void (file = await page.sessions.pieceFile()))
+      // The piece as it stood when it was asked for, and which piece it was.
+      expect(file!.mark).toBe(mark)
+      expect(file!.field).toBe(page.arrangement.piece)
+      const entries = await unzip(file!.bytes)
+      expect([...entries.keys()]).toEqual([
+        'session.json',
+        `audio/files/${await soundFileUid(MP3)}.mp3`,
+        `audio/files/${await soundFileUid(WAV)}.wav`,
+      ])
+      const read = await readSessionFile(file!.bytes)
+      expect(read.name).toBe('Untitled')
+      expect(strokesOf(read.score)).toEqual(['kick', 'rain'])
+      // No dialog, no file on the disk, and the session is as unsaved as it was.
+      expect(disk.state.dialogs).toEqual([])
+      expect(disk.kept.size).toBe(0)
+      expect(page.sessions.current).toBeNull()
+      expect(page.sessions.unsaved).toBe(true)
+      expect(page.sessions.busy).toBeNull()
+
+      // Changed, the piece has another mark: a file put together before is not the piece any more.
+      act(() => page.arrangement.commit([kick()], 'Paint'))
+      let next: PieceFile | null = null
+      await act(async () => void (next = await page.sessions.pieceFile()))
+      expect(next!.mark).not.toBe(mark)
+      expect([...(await unzip(next!.bytes)).keys()]).toEqual(['session.json', `audio/files/${await soundFileUid(MP3)}.mp3`])
+    })
+
+    it('does not put a piece together whose sounds have no audio here, and names them', async () => {
+      // After a reload the folder is not open: the Local sound is listed nowhere. The Library sound's address answers 404.
+      const theirs = fakeSoundFiles({ at: { '/wind.wav': { bytes: WAV, type: 'audio/wav' } } })
+      const page = setup({ soundFiles: theirs.host })
+      act(() => page.arrangement.commit([kick(), stroke('rain'), stroke('wind', 9, '/wind.wav')], 'Paint'))
+      const refused = await refusal(() => page.sessions.pieceFile())
+      expect(refused.message).toBe(noAudioFor(['drums/kick.mp3', 'Rain']))
+      expect(refused.message).toBe(
+        "The piece's file carries the audio of its sounds, and “drums/kick.mp3” and “Rain” have none here. Open the folder they are in, or take them out of the piece, and try again.",
+      )
+      expect(noAudioFor(['a', 'b', 'c', 'd', 'e'])).toContain('and “a”, “b”, “c” and 2 more have none here.')
+      expect(noAudioFor(['a', 'b', 'c'])).toContain('and “a”, “b” and “c” have none here.')
+      expect(noAudioFor(['Rain'])).toBe(
+        "The piece's file carries the audio of its sounds, and “Rain” has none here. Open the folder it is in, or take it out of the piece, and try again.",
+      )
+    })
+
+    it('does not put a piece together whose recording is not in this browser any more, where a save leaves it out', async () => {
+      const disk = fakeDisk()
+      // A take the piece plays that this browser's shelf does not have: opened from an account whose audio could not be fetched.
+      const lost = takeSampleId(5)
+      const page = setup({ files: disk.files, takes: memoryTakeShelf([], 'mine').shelf })
+      act(() =>
+        page.arrangement.commit(
+          [{ ...createSampleRegion({ sampleId: lost, name: 'Keys 5', url: takeUrl(lost), startSec: 0, sourceDurationSec: 2 }), id: 'keys' }],
+          'Paint',
+        ),
+      )
+      const refused = await refusal(() => page.sessions.pieceFile())
+      expect(refused.message).toBe(noRecordingFor(['Keys 5']))
+      expect(refused.message).toBe(
+        "The piece's file carries its recordings, and “Keys 5” is not in this browser any more. Take it out of the piece and try again.",
+      )
+      expect(noRecordingFor(['a', 'b'])).toContain('and “a” and “b” are not in this browser any more. Take them out of the piece')
+
+      // A save to a file writes the piece all the same, without that take.
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.saveFile()))
+      expect((await readSessionFile(disk.kept.get(PLACE)!)).takes).toEqual([])
     })
 
     it('opens all the same when a file it carries cannot be decoded, with those strokes as they were', async () => {
