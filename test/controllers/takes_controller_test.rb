@@ -159,6 +159,71 @@ class TakesControllerTest < ActionDispatch::IntegrationTest
     assert_nil response.headers["X-Sendfile"]
   end
 
+  test "with an object store, a take's audio is kept there and handed back from there as it was uploaded" do
+    sign_in_as(@user)
+
+    with_an_object_store do
+      post takes_path, params: { uid: UID, audio: wav }
+      assert_response :created
+    end
+
+    take = @user.takes.sole
+    assert_equal "far", take.audio.blob.service_name
+    assert_not File.exist?(ActiveStorage::Blob.service.path_for(take.audio.key))
+
+    get take_path(UID)
+    assert_response :success
+    assert_equal "audio/wav", response.media_type
+    assert_equal file_fixture("tone.wav").binread, response.body
+    assert_equal file_fixture("tone.wav").size.to_s, response.headers["Content-Length"]
+    assert_match(/\Aattachment; filename="#{UID}\.wav"/, response.headers["Content-Disposition"])
+
+    get take_path(UID), headers: { "Range" => "bytes=44-143" }
+    assert_response :partial_content
+    assert_equal file_fixture("tone.wav").binread.byteslice(44, 100), response.body
+  end
+
+  test "a take the store would not take is not in the account, and one the store has lost is answered as not there" do
+    sign_in_as(@user)
+
+    with_an_object_store do
+      while_the_store_is_out_of_reach do
+        assert_no_difference -> { Take.count } do
+          post takes_path, params: { uid: UID, audio: wav }
+        end
+        assert_response :insufficient_storage
+        assert_equal AccountEndpoint::NOT_STORED, response.parsed_body["error"]
+      end
+
+      post takes_path, params: { uid: UID, audio: wav }
+      assert_response :created
+
+      while_the_store_is_out_of_reach do
+        get take_path(UID)
+        assert_response :service_unavailable
+        assert_equal ObjectStore::UNREACHABLE, response.parsed_body["error"]
+      end
+
+      take = @user.takes.sole
+      take.audio.service.delete take.audio.key
+      get take_path(UID)
+      assert_response :not_found
+      assert_equal "The audio of that take is not in your account.", response.parsed_body["error"]
+    end
+  end
+
+  test "a take that went to the store is out of reach, and says so, once the store's settings are gone" do
+    sign_in_as(@user)
+    with_an_object_store { post takes_path, params: { uid: UID, audio: wav } }
+    # As the row stands on a server whose store is R2, started again without its settings.
+    @user.takes.sole.audio.blob.update_column :service_name, "r2"
+
+    get take_path(UID)
+
+    assert_response :service_unavailable
+    assert_equal ObjectStore::UNREACHABLE, response.parsed_body["error"]
+  end
+
   private
     def wav
       fixture_file_upload("tone.wav", "audio/wav")

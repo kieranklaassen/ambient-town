@@ -7,7 +7,7 @@ class SamplesController < ApplicationController
     else
       redirect_to root_path, inertia: { errors: sample.errors.to_hash(true) }
     end
-  rescue SystemCallError, ActiveStorage::IntegrityError
+  rescue SystemCallError, ActiveStorage::IntegrityError, *ObjectStore.errors
     # The row is written before the bytes are. Where the disk would not take the bytes the row
     # goes again, as a take's does (AccountEndpoint#not_stored): left there, the library would
     # list a sound that nobody can fetch.

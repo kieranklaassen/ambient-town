@@ -6,6 +6,35 @@ local:
   service: Disk
   root: <%= Rails.root.join("storage") %>
 
+# The object store an account's audio is kept in once it is set up (app/models/object_store.rb):
+# a bucket of Cloudflare R2, spoken to in the S3 API. The four values come from the server's
+# environment, and the service is built only when all four are there. R2 has one region,
+# which it calls auto. It takes a checksum only where the API asks for one, and newer
+# versions of the library send one with everything unless told otherwise. A file goes up in
+# one request whatever its size (the largest the server keeps is a little over 1 GB, and R2
+# takes close to 5 GB in one), read from the disk as it goes: in parts, the library holds
+# ten parts of it in memory at once.
+r2:
+  service: S3
+  endpoint: <%= ENV["R2_ENDPOINT"].to_s.strip.inspect %>
+  bucket: <%= ENV["R2_BUCKET"].to_s.strip.inspect %>
+  access_key_id: <%= ENV["R2_ACCESS_KEY_ID"].to_s.strip.inspect %>
+  secret_access_key: <%= ENV["R2_SECRET_ACCESS_KEY"].to_s.strip.inspect %>
+  region: auto
+  force_path_style: true
+  request_checksum_calculation: when_required
+  response_checksum_validation: when_required
+  upload:
+    multipart_threshold: <%= 4.gigabytes %>
+
+<% if Rails.env.test? %>
+# A store that is not the server's disk, for the tests of what is kept in one and sent from
+# one (test/support/active_storage/service/far_service.rb).
+far:
+  service: Far
+  root: <%= Rails.root.join("tmp/storage-far") %>
+<% end %>
+
 # Use bin/rails credentials:edit to set the AWS secrets (as aws:access_key_id|secret_access_key)
 # amazon:
 #   service: S3
