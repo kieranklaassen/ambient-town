@@ -629,7 +629,7 @@ describe('set_published', () => {
 
   it('says in its description what both is: one piece, which needs the export and gives the piece away', () => {
     const { description, input } = agentTool('set_published')!
-    expect(input.properties.kind.enum).toEqual(['audio', 'playable', 'both'])
+    expect(input.properties!.kind.enum).toEqual(['audio', 'playable', 'both'])
     expect(description).toMatch(/Audio, Playable or Both, the switch over the file/)
     expect(description).toMatch(/both is one piece that is the two together/)
     expect(description).toMatch(/It needs the export as audio does, and gives the piece away as playable does/)

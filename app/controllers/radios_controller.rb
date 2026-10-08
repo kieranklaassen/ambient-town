@@ -1,11 +1,10 @@
 # The radio: a page that plays every audio piece published on the public place, and the audio
 # beside every playable piece that has it, one into the next, without end, and the list of
-# those pieces. The page draws the order and fades one piece
-# into the next. The server hands over the page and the list and nothing else: the audio and
-# the covers are fetched where the public place keeps them (PublicPiecesController). All of
-# it stands in front of early access and asks for nothing, as that place does. Unlike it,
-# the page is not rendered on the server: it is a canvas and a sound, and there is nothing
-# to read before its script arrives.
+# those pieces. The page draws the order and fades one piece into the next. The server hands
+# over the page and the list and nothing else: the audio and the covers are fetched where the
+# public place keeps them (PublicPiecesController). All of it stands in front of early access
+# and asks for nothing, as that place does. Unlike it, the page is not rendered on the server:
+# it is a canvas and a sound, and there is nothing to read before its script arrives.
 class RadiosController < InertiaController
   TITLE = "Ambient Town Radio"
   # The sentence begins with the public place's name, which is written there as a title is.

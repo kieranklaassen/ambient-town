@@ -33,7 +33,9 @@ class PublishedPiece < ApplicationRecord
   # One of the files a piece is sent as: where it is kept, how many bytes it was announced
   # with and how many of them have arrived, the column that counts those, and whether it is
   # to be an MP3 or a piece as Ambient Town saves one.
-  SentFile = Struct.new(:path, :size, :received, :counter, :mp3)
+  SentFile = Data.define(:path, :size, :received, :counter, :mp3) do
+    alias_method :mp3?, :mp3
+  end
   # What makes a piece whole once a file's count is `:received`: that is all of that file,
   # and the other file is all there. The database reads the other file's count as it
   # stands when it writes this one, so of two last slices, one of each file, the later
@@ -235,13 +237,13 @@ class PublishedPiece < ApplicationRecord
   # The piece's own file is named by the server alone: by whose it is and which piece, and
   # it ends as a file of its kind does.
   def path
-    file_ending playable? ? "ambient" : "mp3"
+    stored_as(playable? ? "ambient" : "mp3")
   end
 
   # Where its audio is: an audio piece's own file, and the MP3 beside a playable piece that
   # has one (`audio?`).
   def audio_path
-    file_ending "mp3"
+    stored_as "mp3"
   end
 
   # Writes a slice where it belongs and counts it: a slice of the piece's own file, or with
@@ -253,13 +255,16 @@ class PublishedPiece < ApplicationRecord
   # piece goes then, before the rest of it is sent: `destroyed?` says so. The slice that
   # leaves nothing of either file to come publishes the piece.
   def receive(slice, offset:, length:, beside: false)
-    file = file_sent(beside)
+    file = file_sent(beside: beside)
     return false unless !published? && length.between?(1, SLICE_LIMIT) && offset == file.received && offset + length <= file.size
 
     stage slice, file.path, offset, length
 
     if offset.zero? && !begins_as_it_should?(file)
       destroy
+      # A piece that went while this slice was written has no row left to remove, and so runs
+      # nothing that removes its files: the slice staged here would stay.
+      remove_files
       false
     else
       count_received file, offset + length, on_top_of: offset
@@ -269,21 +274,21 @@ class PublishedPiece < ApplicationRecord
   # Whether that file up to this byte is in already, so that a slice sent twice is answered
   # as if it had just been written.
   def holds?(upto, beside: false)
-    upto <= file_sent(beside).received
+    upto <= file_sent(beside: beside).received
   end
 
   # The piece's own file, or the audio beside it, as it stands now. A piece with no audio
   # beside it was announced with none, so no slice of such a file fits.
-  def file_sent(beside = false)
+  def file_sent(beside: false)
     if beside
-      SentFile.new(audio_path, audio_byte_size.to_i, audio_bytes_received, :audio_bytes_received, true)
+      SentFile.new(path: audio_path, size: audio_byte_size.to_i, received: audio_bytes_received, counter: :audio_bytes_received, mp3: true)
     else
-      SentFile.new(path, byte_size, bytes_received, :bytes_received, !playable?)
+      SentFile.new(path: path, size: byte_size, received: bytes_received, counter: :bytes_received, mp3: !playable?)
     end
   end
 
   private
-    def file_ending(extension)
+    def stored_as(extension)
       root.join(user_id.to_s, "#{id}.#{extension}")
     end
 
@@ -304,7 +309,7 @@ class PublishedPiece < ApplicationRecord
     def begins_as_it_should?(file)
       head = File.binread(file.path, 4).to_s
 
-      if file.mp3
+      if file.mp3?
         head.start_with?("ID3") || (head.getbyte(0) == 0xFF && head.getbyte(1).to_i >= 0xE0)
       else
         head == ZIP_HEAD
@@ -407,7 +412,7 @@ class PublishedPiece < ApplicationRecord
 
     # An audio piece is its audio: there is nothing for more audio to stand beside.
     def only_a_playable_piece_has_audio_beside_it
-      errors.add(:audio_byte_size, "is for a playable piece: an audio piece is its own audio") if audio_byte_size.present? && !playable?
+      errors.add(:audio_byte_size, "is for a playable piece: an audio piece is its own audio") if audio_beside? && !playable?
     end
 
     def tags_must_be_few_short_lines

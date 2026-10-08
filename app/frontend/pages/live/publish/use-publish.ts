@@ -272,6 +272,8 @@ interface Sends {
   nothing: boolean
   /** The size of all that is sent; null while any of it is still to be written or put together. */
   bytes: number | null
+  /** The size of the MP3 that goes beside the piece's own file, where it is written already; null otherwise. */
+  besideBytes: number | null
   /** The MP3's name, when there is one. */
   name: string | null
   /** How long the exported sound is, in seconds: what an MP3 still to be written is sized by. */
@@ -290,13 +292,14 @@ function sendsOf(kind: PublishKind, held: HeldFile | null, exported: PublishSour
   const announced = held?.transfer != null
   const size = held === null ? null : bytesOf(held)
   if (kind === 'playable') {
-    return { kind, nothing: false, bytes: size, name: null, durationSec: piece.passSec, announced }
+    return { kind, nothing: false, bytes: size, besideBytes: null, name: null, durationSec: piece.passSec, announced }
   }
   const file = exported?.mp3 ?? null
   return {
     kind,
     nothing: exported === null,
     bytes: size ?? (kind === 'audio' ? (file?.blob.size ?? null) : null),
+    besideBytes: kind === 'both' ? (file?.blob.size ?? null) : null,
     name: file?.name ?? null,
     durationSec: exported?.durationSec ?? 0,
     announced,
@@ -389,16 +392,18 @@ function standsInTheWay(account: PublishedList | null, sends: Sends): string | n
   }
   if (sends.nothing) return EXPORT_FIRST
   if (counted === null) return null
-  if (sends.kind !== 'audio' && sends.bytes === null) return null
+  if (sends.kind === 'playable' && sends.bytes === null) return null
 
+  // As both, the piece's own file has no size yet and its MP3 has, or will have: an MP3 that is too
+  // much by itself is told so now, as audio is, before the piece is put together for nothing.
   const { limits, used } = counted
-  const bytes = sends.bytes ?? Math.ceil(sends.durationSec * MP3_BYTES_PER_SEC)
+  const bytes = sends.bytes ?? sends.besideBytes ?? Math.ceil(sends.durationSec * MP3_BYTES_PER_SEC)
   const left = Math.max(0, limits.bytes - used.bytes)
   if (bytes <= limits.pieceBytes && bytes <= left) return null
 
   const most = `a piece on ${PLACE.name} is ${megabytes(limits.pieceBytes)} at most`
   const room = `this account has ${megabytes(left)} left of its ${megabytes(limits.bytes)} on ${PLACE.name}`
-  if (sends.kind !== 'audio') {
+  if (sends.kind !== 'audio' && sends.bytes !== null) {
     // The piece's own file is the piece with the audio of its recordings and sounds, which is what makes one large.
     const whole =
       sends.kind === 'both'
@@ -770,7 +775,7 @@ export function usePublish({
             pieces: before.pieces.filter((each) => each !== gone),
             used: {
               pieces: Math.max(0, before.used.pieces - 1),
-              bytes: Math.max(0, before.used.bytes - gone.byteSize),
+              bytes: Math.max(0, before.used.bytes - gone.byteSize - (gone.audioByteSize ?? 0)),
             },
           })
         }

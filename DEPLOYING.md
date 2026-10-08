@@ -497,7 +497,10 @@ has the Square removes an account's published pieces with it. One thing
 differs here too: a playable piece that is taken down while the older build runs, by its
 account or with its account, leaves its file on the volume, since that build
 looks for an `.mp3`. Nothing reads the file from then on, and no later piece
-is given its id for as long as the table stands. From the newer build's
+is given its id for as long as the table stands. A piece published as Both
+has an `.mp3` under its id, so that build plays its recording as the audio
+piece it takes it for, and a take-down there removes that `.mp3` and leaves
+the `.ambient` the same way. From the newer build's
 console, this lists such files, to delete by hand:
 
 ```ruby
@@ -691,6 +694,7 @@ is from before playable pieces, or to one from before the audio beside a
 playable piece: read "The way back" under "The Square:
 published pieces, and the way back". The first ignores the published pieces
 and loses none; the second shows a playable piece as one that cannot be
-played, and loses none; the third shows a piece published as Both as a
+played, or as its recording where it was published as Both, and loses none;
+the third shows a piece published as Both as a
 playable piece alone, and loses none. The schema is stepped back only after the pieces it
 would lose have been taken down.

@@ -110,10 +110,10 @@ class PublishedPiecesController < ApplicationController
       return render_error NO_LENGTH, :unprocessable_entity unless length.between?(1, PublishedPiece::SLICE_LIMIT)
 
       taken = @piece.receive(request.body, offset: offset, length: length, beside: beside)
-      file = @piece.file_sent(beside)
+      file = @piece.file_sent(beside: beside)
 
       if @piece.destroyed?
-        render_error file.mp3 ? NOT_AN_MP3 : NOT_A_PIECE, :unprocessable_entity
+        render_error file.mp3? ? NOT_AN_MP3 : NOT_A_PIECE, :unprocessable_entity
       elsif taken || @piece.holds?(offset + length, beside: beside)
         render json: summary(@piece)
       elsif offset + length > file.size

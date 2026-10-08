@@ -503,6 +503,21 @@ class PublishedPieceTest < ActiveSupport::TestCase
     end
   end
 
+  test "a first slice of either file that is not what it should be, for a piece that went meanwhile, leaves no file" do
+    [ false, true ].each do |beside|
+      piece = announce_with_audio
+      behind = PublishedPiece.find(piece.id)
+      piece.destroy
+      # Each is the other's file: a zip where the MP3 goes, an MP3 where the piece's own file goes.
+      wrong = beside ? AMBIENT[0, 15_000] : MP3[0, 15_000]
+
+      assert_not behind.receive(StringIO.new(wrong), offset: 0, length: wrong.bytesize, beside: beside)
+      assert behind.destroyed?
+      assert_not File.exist?(behind.path)
+      assert_not File.exist?(behind.audio_path)
+    end
+  end
+
   test "an account holds 20 published pieces, and another is refused with the numbers until one is taken down" do
     20.times { published_row }
 

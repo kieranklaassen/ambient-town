@@ -142,8 +142,11 @@ function Playable({ title, piece, engine }: ShowProps) {
         )}
         <div className="piece-about">
           {piece.audio && (
-            <div className="piece-recording">
-              <p className="label">{STAGE.recording}</p>
+            // Its play is named as the stage's is: the group's line of words tells the two apart.
+            <div className="piece-recording" role="group" aria-labelledby="piece-recording-label">
+              <p className="label" id="piece-recording-label">
+                {STAGE.recording}
+              </p>
               <Sound piece={piece} />
             </div>
           )}
