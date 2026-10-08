@@ -1588,6 +1588,25 @@ describe('a piece published as both', () => {
     expect(screen.queryByTestId('publish-note')).toBeNull()
   })
 
+  // This one fails for a fault in the page, not in the test: `PublishNote` in publish-panel.tsx
+  // shows whatever `needs` says while the stage is idle and nobody has looked, for every kind but
+  // audio. For a playable piece that was only ever a size. For both it is also the line that says
+  // to export first, which is no reason that nothing was sent: nothing was pressed since.
+  it('says nothing in the top bar once the question about a file that clips is taken back with the export, as it says nothing for audio', async () => {
+    for (const which of ['audio', 'both'] as const) {
+      const page = await setup({ exported: [mp3(3 * MB, 1.2)] })
+      await press(`publish-kind-${which}`)
+      await press('publish-piece')
+      await page.shut()
+      expect(words('publish-note'), which).toBe('Clips by 1.6 dB: open Export, Publish to publish it anyway')
+
+      // Another piece takes the field, and the export goes with it: there is no file left to ask about.
+      await page.exports(null)
+      expect(screen.queryByTestId('publish-note')?.textContent, which).toBeUndefined()
+      cleanup()
+    }
+  })
+
   it('says in the top bar how much of the two is sent with the page shut, and at the end that anyone can play the piece or listen to it', async () => {
     const fake = fakePublish()
     fake.state.holding = true
