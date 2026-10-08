@@ -5,7 +5,7 @@
 // choice between an audio piece and a playable one, what a press would
 // send, Publish with where it has got to, the address once the piece is
 // public, and the pieces the account has published, each with a way to open
-// it and to take it down. Everything it shows and changes is
+// it and to delete it. Everything it shows and changes is
 // the page's one publish state (`use-publish.ts`), so a publish carries on
 // when the panel is shut and the header's note says where it is.
 
@@ -205,11 +205,12 @@ function Address({ piece }: { piece: PublishedPiece }) {
 
 /**
  * What the account has published, newest first: each piece with its length
- * and the day it was published, a way to open its page, and Take down, which
- * asks first.
+ * and the day it was published, a way to open its page, and Delete, which
+ * asks first. A piece is deleted on its own page of the place as well, by the
+ * account that is signed in there (`pages/public-pieces/delete.tsx`).
  */
 function Published({ publish }: { publish: Publish }) {
-  // The piece Take down is asking about, by its uid, and why the last one could not be taken down.
+  // The piece Delete is asking about, by its uid, and why the last one could not be deleted.
   const [asking, setAsking] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -237,7 +238,7 @@ function Published({ publish }: { publish: Publish }) {
           asking === piece.uid ? (
             <li key={piece.uid} data-testid="published-ask">
               <PanelNote>
-                “{piece.title}” comes off {PLACE.name}, and its address stops working. Take it down?
+                “{piece.title}” comes off {PLACE.name}, and its address stops working. Delete it?
               </PanelNote>
               <div className="al-bar flex h-5 border-b border-al-border">
                 <button
@@ -247,11 +248,11 @@ function Published({ publish }: { publish: Publish }) {
                   autoFocus
                   data-testid="published-yes"
                   {...infoProps(
-                    'Take down',
+                    'Delete',
                     `Removes “${piece.title}” from ${PLACE.name}, with its ${piece.kind === 'playable' ? 'file' : 'audio'} and its covers. Its address stops working at once. This cannot be undone: published again, the piece has a new address.`,
                   )}
                 >
-                  Take down
+                  Delete
                 </button>
                 <button
                   type="button"
@@ -284,15 +285,15 @@ function Published({ publish }: { publish: Publish }) {
                 <button
                   type="button"
                   onClick={() => setAsking(piece.uid)}
-                  aria-label={`Take down ${piece.title}`}
+                  aria-label={`Delete ${piece.title}`}
                   className="al-cell w-[60px] border-r-0 hover:text-al-danger"
                   data-testid="published-take-down"
                   {...infoProps(
-                    'Take down',
-                    `Takes “${piece.title}” off ${PLACE.name}, after asking: its page, its ${piece.kind === 'playable' ? 'file' : 'audio'} and its covers are removed, and its address stops working. It cannot be undone.`,
+                    'Delete',
+                    `Deletes “${piece.title}” from ${PLACE.name}, after asking: its page, its ${piece.kind === 'playable' ? 'file' : 'audio'} and its covers are removed, and its address stops working. It cannot be undone.`,
                   )}
                 >
-                  Take down
+                  Delete
                 </button>
               </div>
               <p className="flex h-5 items-center border-b border-al-border px-1.5 font-mono text-[9px] text-al-dim tabular-nums">
@@ -428,8 +429,8 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
             'Publish',
             held?.info ??
               (playable
-                ? `Puts the piece itself on ${PLACE.name}, as it stands at this press, with the cover and the text above. Anyone can play it there, and save it whole with its recordings. Take down, in the list under it, removes it again.`
-                : `${what} on ${PLACE.name}, with the cover and the text above. Anyone can listen to it there and save the file. Take down, in the list under it, removes it again.`),
+                ? `Puts the piece itself on ${PLACE.name}, as it stands at this press, with the cover and the text above. Anyone can play it there, and save it whole with its recordings. Delete, in the list under it, removes it again.`
+                : `${what} on ${PLACE.name}, with the cover and the text above. Anyone can listen to it there and save the file. Delete, in the list under it, removes it again.`),
           )}
         >
           Publish

@@ -721,7 +721,10 @@ describe('usePaletteCommands', () => {
       searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
     // There is no upload panel any more: its words lead to the page that took its place.
     for (const typed of ['upload', 'soundcloud', 'cover', 'share']) expect(found(typed), typed).toEqual(['panel.upload'])
-    for (const typed of ['public', 'take down', PLACE.name]) expect(found(typed), typed).toEqual(['panel.publish'])
+    for (const typed of ['public', 'take down', 'unpublish', PLACE.name]) expect(found(typed), typed).toEqual(['panel.publish'])
+    // A piece is deleted there, so "delete" finds the page too, after whatever is Delete by name.
+    for (const typed of ['delete', 'remove']) expect(found(typed).at(-1), typed).toBe('panel.publish')
+    for (const typed of ['delete piece', `delete ${PLACE.label}`]) expect(found(typed), typed).toEqual(['panel.publish'])
     // Both are Publish by name, and the page is found with the export panel, which it is a page of.
     expect(found('publish')).toEqual(['panel.publish', 'panel.upload'])
     expect(found('export panel')).toEqual(['panel.export', 'panel.upload'])
