@@ -17,9 +17,16 @@
 // publishes it when it has counted the last byte. The server refuses
 // whatever the page let through, so nothing here is the last word on a limit.
 //
+// A piece is published as one of two kinds (`kind`). The other is playable:
+// the piece itself, as a save to a file writes it, which the browser of
+// whoever opens its page plays live. It needs no export. The file is put
+// together at the press from the piece as it stands, checked against the
+// limits once its size is known, and sent the same way.
+//
 // The file is kept through every refusal and every failure: the next press
 // carries on from the bytes the server holds. It is let go when the piece is
-// published, and when the export it is of is no longer the page's.
+// published, and when the export it is of is no longer the page's, or the
+// piece it was put together from has been changed.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -36,6 +43,7 @@ import {
   NoRoom,
   SLICE_BYTES,
   SMALL_COVER_SIZE,
+  type PieceKind,
   type PublishLimits,
   type PublishServer,
   type PublishUsed,
@@ -52,6 +60,8 @@ export type PublishStage =
   | { kind: 'idle' }
   /** The MP3 is being written from the exported WAV. */
   | { kind: 'encoding' }
+  /** The piece is being put together as its file, to be published as playable. */
+  | { kind: 'packing' }
   /** The file is over full scale by `overDb`; nothing is sent until that is allowed. */
   | { kind: 'clipped'; overDb: number }
   | { kind: 'sending'; sentBytes: number; totalBytes: number }
@@ -81,6 +91,30 @@ export interface PublishSource {
   writeMp3: () => Promise<RenderedFile>
 }
 
+/** The piece on the field, as a playable publish takes it. */
+export interface PlayableSource {
+  /**
+   * Which piece is on the field (`Arrangement.piece`): it goes up when
+   * another takes its place. Edit marks start over with every piece, so a
+   * file is a piece's only together with this.
+   */
+  field: number
+  /**
+   * The piece's edit mark (`Arrangement.editMark`). A file put together for
+   * a publish is carried on with while the piece is the one it was put
+   * together from and this is what it was put together at.
+   */
+  mark: number
+  /** How long one pass of the piece's loop is, in seconds: what a playable piece gives as its length. */
+  passSec: number
+  /**
+   * Puts the piece together as its file, with the audio of its recordings
+   * and sounds, and says of which piece and at which edit mark it was read.
+   * Throws what to tell the person when it cannot.
+   */
+  pack: () => Promise<{ bytes: Uint8Array; field: number; mark: number }>
+}
+
 interface UsePublishOptions {
   /** The Rails app's endpoints for published pieces; null in a build with no server. */
   server: PublishServer | null
@@ -106,8 +140,10 @@ interface UsePublishOptions {
    * asks the server nothing.
    */
   shown: boolean
-  /** The page's last export of the piece: what is published. Null until the piece is exported. */
+  /** The page's last export of the piece: what is published as audio. Null until the piece is exported. */
   exported: PublishSource | null
+  /** The piece on the field: what is published as playable. */
+  piece: PlayableSource
   /** What the SoundCloud hook holds of the piece: the text and the cover's scene. */
   soundcloud: Pick<Soundcloud, 'text' | 'scene'>
 }
@@ -134,14 +170,27 @@ export interface Publish {
   /** Reads the list again. */
   refresh: () => Promise<void>
 
+  /**
+   * Which kind a press of Publish publishes: the exported audio, or the
+   * piece itself, to be played live. Audio until the other is chosen; the
+   * choice is the page's, and is kept nowhere.
+   */
+  kind: PieceKind
+  /**
+   * Chooses the kind. Not while a publish runs: that one goes on as it was
+   * pressed. A file held for the other kind is let go, and with it a
+   * question about clipping and a failure, which were that file's.
+   */
+  setKind: (kind: PieceKind) => void
+
   stage: PublishStage
-  /** A publish is writing its MP3 or sending: no other transfer is to start from this page meanwhile. */
+  /** A publish is putting its file together or sending: no other transfer is to start from this page meanwhile. */
   running: boolean
-  /** The MP3 a press sends; null while the piece is not exported, and while its export has only a WAV. */
+  /** The MP3 an audio publish sends; null while the piece is not exported, and while its export has only a WAV. */
   file: RenderedFile | null
   /**
-   * A plain press of Publish writes the MP3 first: the piece is exported,
-   * and the export has only a WAV.
+   * A plain press of Publish writes the MP3 first: the kind is audio, the
+   * piece is exported, and the export has only a WAV.
    */
   willEncode: boolean
   /**
@@ -151,10 +200,12 @@ export interface Publish {
    */
   needs: string | null
   /**
-   * Publishes the export's MP3, written first where the export has none,
-   * with the text and the cover as they are at the call. Resolves when the
+   * Publishes the piece as the chosen kind, with the text and the cover as
+   * they are at the call: the export's MP3, written first where the export
+   * has none, or the piece's own file, put together first. Resolves when the
    * piece is published, when the publish has failed, or when it stopped on a
-   * file that clips. Does nothing while one is running.
+   * file that clips or one that is larger than the account can take. Does
+   * nothing while one is running.
    */
   publish: (options?: PublishOptions) => Promise<void>
   /**
@@ -164,11 +215,14 @@ export interface Publish {
   unpublish: (uid: string) => Promise<void>
 }
 
-/** An exported MP3 waiting to be published, and how far it has got. */
+/** A file waiting to be published, an exported MP3 or the piece's own, and how far it has got. */
 interface HeldFile {
+  kind: PieceKind
   bytes: Blob
   durationSec: number
   wave: number[]
+  /** The piece on the field and its edit mark a playable piece's file was put together at; null for an MP3. */
+  of: { field: number; mark: number } | null
   /** It is over full scale and waits for Publish anyway. */
   clipped: boolean
   /**
@@ -189,11 +243,12 @@ interface Transfer {
   sliceBytes: number
 }
 
-/** What a press would send: the export's MP3, or one still to be written from its WAV. */
+/** What a press would send: the export's MP3, one still to be written from its WAV, or the piece's own file. */
 interface Sends {
-  /** Nothing is exported: there is no file, and none can be written. */
+  kind: PieceKind
+  /** Audio, and nothing is exported: there is no file, and none can be written. */
   nothing: boolean
-  /** The MP3's size; null while it is still to be written. */
+  /** The file's size; null while it is still to be written or put together. */
   bytes: number | null
   /** The MP3's name, when there is one. */
   name: string | null
@@ -203,15 +258,24 @@ interface Sends {
   announced: boolean
 }
 
-/** What a press sends: the file `held` for it, else the export's MP3, else one still to be written. */
-function sendsOf(held: HeldFile | null, exported: PublishSource | null): Sends {
+/**
+ * What a press sends: the file `held` for it, else the export's MP3, else
+ * one still to be written. A playable piece's file is known only once it
+ * has been put together, which is at the press.
+ */
+function sendsOf(kind: PieceKind, held: HeldFile | null, exported: PublishSource | null, piece: PlayableSource): Sends {
+  const announced = held?.transfer != null
+  if (kind === 'playable') {
+    return { kind, nothing: false, bytes: held?.bytes.size ?? null, name: null, durationSec: piece.passSec, announced }
+  }
   const file = exported?.mp3 ?? null
   return {
+    kind,
     nothing: exported === null,
     bytes: held?.bytes.size ?? file?.blob.size ?? null,
     name: file?.name ?? null,
     durationSec: exported?.durationSec ?? 0,
-    announced: held?.transfer != null,
+    announced,
   }
 }
 
@@ -221,6 +285,9 @@ const NO_PIECES: PublishedPiece[] = []
 export const SIGNED_OUT = `Sign in to your account to publish on ${PLACE.name}.`
 export const NO_NAME =
   'Listeners see your name beside a published piece, and your account has none yet. Give it one under Your name in Settings, then press Publish.'
+/** What a playable publish says when another piece took the field before the one pressed for was put together. */
+export const LEFT_BEFORE_PACKING =
+  'Another piece took the field before this one was put together, so nothing was sent. Press Publish to publish the piece that is there now.'
 /** What a publish says when the piece has not been exported: there is no file to send. */
 export const EXPORT_FIRST = 'Nothing is exported yet. Export the piece first: what is published is the exported file.'
 const NOT_PUBLISHED = 'The server has the whole file and did not publish it. Press Publish to try again.'
@@ -262,10 +329,21 @@ const passing = (error: unknown): boolean =>
  * for Publish anyway, and a plain press looks again: the fix is the master
  * fader, and another export. What is held is one file, and a file is its
  * bytes: it is carried on with while the export's MP3 is that file, and an
- * export made since is another publish.
+ * export made since is another publish. A playable piece's file is carried
+ * on with while the piece is as it was when the file was put together: a
+ * piece changed since is put together again. A file of the other kind than
+ * the one chosen is not this press's.
  */
-function carriedOn(held: HeldFile | null, exported: PublishSource | null, allowClipping: boolean): HeldFile | null {
-  if (held === null || (held.clipped && !allowClipping)) return null
+function carriedOn(
+  kind: PieceKind,
+  held: HeldFile | null,
+  exported: PublishSource | null,
+  piece: PlayableSource,
+  allowClipping: boolean,
+): HeldFile | null {
+  if (held === null || held.kind !== kind) return null
+  if (kind === 'playable') return held.of?.field === piece.field && held.of.mark === piece.mark ? held : null
+  if (held.clipped && !allowClipping) return null
   return exported?.mp3?.blob === held.bytes ? held : null
 }
 
@@ -274,7 +352,8 @@ function carriedOn(held: HeldFile | null, exported: PublishSource | null, allowC
  * or anything is sent, in a sentence; null when nothing does. The count and
  * the room go by the list as it was last read, and are left to the server
  * until it has been. An MP3 still to be written is sized by the export's
- * length at the MP3's bytes a second.
+ * length at the MP3's bytes a second. A playable piece's file has no size
+ * until it is put together, so its size is looked at then.
  */
 function standsInTheWay(account: PublishedList | null, sends: Sends): string | null {
   if (account !== null && account.name === null) return NO_NAME
@@ -284,6 +363,7 @@ function standsInTheWay(account: PublishedList | null, sends: Sends): string | n
   }
   if (sends.nothing) return EXPORT_FIRST
   if (counted === null) return null
+  if (sends.kind === 'playable' && sends.bytes === null) return null
 
   const { limits, used } = counted
   const bytes = sends.bytes ?? Math.ceil(sends.durationSec * MP3_BYTES_PER_SEC)
@@ -292,6 +372,13 @@ function standsInTheWay(account: PublishedList | null, sends: Sends): string | n
 
   const most = `a piece on ${PLACE.name} is ${megabytes(limits.pieceBytes)} at most`
   const room = `this account has ${megabytes(left)} left of its ${megabytes(limits.bytes)} on ${PLACE.name}`
+  if (sends.kind === 'playable') {
+    // The file is the piece with the audio of its recordings and sounds, which is what makes one large.
+    const whole = `As a playable piece this is ${megabytes(bytes)}, with the audio of its recordings and sounds`
+    return bytes > limits.pieceBytes
+      ? `${whole}, and ${most}. Publish it as audio, or take recordings out of the piece.`
+      : `${whole}, and ${room}. Take a piece down to make room.`
+  }
   const what =
     sends.name !== null
       ? `${sends.name} is ${megabytes(bytes)}`
@@ -349,10 +436,12 @@ export function usePublish({
   onSignedOut,
   shown,
   exported,
+  piece,
   soundcloud,
 }: UsePublishOptions): Publish {
   const [list, setList] = useState<PublishedList | null>(null)
   const [listError, setListError] = useState<string | null>(null)
+  const [kind, setKindState] = useState<PieceKind>('audio')
   const [stage, setStage] = useState<PublishStage>(IDLE)
   // The held file as the page last drew it: what the next press would do is said from this.
   const [kept, setKept] = useState<HeldFile | null>(null)
@@ -364,6 +453,10 @@ export function usePublish({
   onSignedOutRef.current = onSignedOut
   const exportedRef = useRef(exported)
   exportedRef.current = exported
+  const pieceRef = useRef(piece)
+  pieceRef.current = piece
+  // The kind as it was last chosen: a press reads it at once.
+  const kindRef = useRef(kind)
   const signedInRef = useRef(signedIn)
   signedInRef.current = signedIn
   const textRef = useRef(soundcloud.text)
@@ -454,8 +547,11 @@ export function usePublish({
       const words: TrackText = { ...textRef.current, tags: [...textRef.current.tags] }
       const picture = sceneRef.current
       const source = exportedRef.current
+      const playable = pieceRef.current
+      // The kind is the one chosen at this press, whatever is chosen by the time the file is ready.
+      const as = kindRef.current
 
-      let held = carriedOn(heldRef.current, source, allowClipping)
+      let held = carriedOn(as, heldRef.current, source, playable, allowClipping)
       keep(held)
 
       try {
@@ -468,9 +564,34 @@ export function usePublish({
           readsRef.current += 1
           takeIn(account)
         }
-        const refusal = standsInTheWay(account, sendsOf(held, source))
+        const refusal = standsInTheWay(account, sendsOf(as, held, source, playable))
         if (refusal !== null) throw new Error(refusal)
 
+        if (!held && as === 'playable') {
+          show({ kind: 'packing' })
+          const packed = await playable.pack()
+          // Another piece took the field while this was read: the text and the cover of this press are
+          // the piece's that left, and the file is of whichever was there when it was put together.
+          if (packed.field !== playable.field) throw new Error(LEFT_BEFORE_PACKING)
+          held = {
+            kind: 'playable',
+            bytes: new Blob([packed.bytes as BlobPart], { type: 'application/zip' }),
+            durationSec: playable.passSec,
+            // A piece that is played live has no one sound to draw.
+            wave: [],
+            of: { field: packed.field, mark: packed.mark },
+            clipped: false,
+            asked: null,
+            transfer: null,
+          }
+          keep(held)
+          // Its size is known only now. A file the account cannot take is kept, and the line under
+          // Publish says why from it for as long as the piece is as it was: nothing has failed.
+          if (standsInTheWay(listRef.current ?? account, sendsOf(as, held, source, playable)) !== null) {
+            show(IDLE)
+            return
+          }
+        }
         if (!held) {
           // The checks have passed, so there is an export: its MP3, or one written now from its WAV.
           let file = source?.mp3 ?? null
@@ -482,9 +603,11 @@ export function usePublish({
           // A file that is new at this press has not been shown to clip: Publish anyway was said
           // of the one before it, so this one is measured and stops here when it is over.
           held = {
+            kind: 'audio',
             bytes: file.blob,
             durationSec: file.durationSec,
             wave: file.wave,
+            of: null,
             clipped: overDb > 0,
             asked: null,
             transfer: null,
@@ -499,9 +622,9 @@ export function usePublish({
         held.clipped = false
         show({ kind: 'sending', sentBytes: held.transfer?.offset ?? 0, totalBytes: bytes.size })
 
-        // An announcement stands for the text and the cover it was made with. With others it is
-        // another piece: Rails is asked anew, and the unfinished one makes way for it there.
-        const form = JSON.stringify([words, picture])
+        // An announcement stands for the kind, the text and the cover it was made with. With others
+        // it is another piece: Rails is asked anew, and the unfinished one makes way for it there.
+        const form = JSON.stringify([as, words, picture])
         const asked = held.asked?.form === form ? held.asked : { uid: crypto.randomUUID(), form }
         if (asked !== held.asked) {
           held.asked = asked
@@ -515,6 +638,7 @@ export function usePublish({
           said = await asking(() =>
             server.announce({
               uid: asked.uid,
+              kind: as,
               ...words,
               byteSize: bytes.size,
               durationSec,
@@ -569,6 +693,19 @@ export function usePublish({
     [server, asking, keep, refresh, show, takeIn],
   )
 
+  const setKind = useCallback(
+    (next: PieceKind) => {
+      if (pressingRef.current || kindRef.current === next) return
+      kindRef.current = next
+      setKindState(next)
+      // What is held is a file of the other kind, and what the stage asks or says was of that file.
+      if (heldRef.current) keep(null)
+      const ended = stageRef.current.kind
+      if (ended === 'clipped' || ended === 'failed') show(IDLE)
+    },
+    [keep, show],
+  )
+
   const unpublish = useCallback(
     async (uid: string) => {
       if (!server) throw new Error(publishNote(site, desktop))
@@ -611,8 +748,8 @@ export function usePublish({
     if (stageRef.current.kind === 'clipped') show(IDLE)
   }, [exportedBytes, keep, show])
 
-  // Leaving the page while the MP3 is written or the audio is on its way to Rails stops it there.
-  const running = stage.kind === 'encoding' || stage.kind === 'sending'
+  // Leaving the page while the file is written or put together, or is on its way to Rails, stops it there.
+  const running = stage.kind === 'encoding' || stage.kind === 'packing' || stage.kind === 'sending'
   useEffect(() => {
     if (!running) return
     const warn = (event: BeforeUnloadEvent) => {
@@ -625,9 +762,9 @@ export function usePublish({
   }, [running])
 
   // What a plain press would do, as things stand.
-  const carried = carriedOn(kept, exported, false)
+  const carried = carriedOn(kind, kept, exported, piece, false)
   const unavailable = server === null ? publishNote(site, desktop) : null
-  const needs = unavailable ?? (!signedIn ? SIGNED_OUT : standsInTheWay(list, sendsOf(carried, exported)))
+  const needs = unavailable ?? (!signedIn ? SIGNED_OUT : standsInTheWay(list, sendsOf(kind, carried, exported, piece)))
 
   return {
     available: server !== null,
@@ -641,10 +778,12 @@ export function usePublish({
     place: server === null ? `${site.url}${PLACE.path}` : list?.place || PLACE.path,
     listError,
     refresh,
+    kind,
+    setKind,
     stage,
     running,
     file: exported?.mp3 ?? null,
-    willEncode: exported !== null && exported.mp3 === null,
+    willEncode: kind === 'audio' && exported !== null && exported.mp3 === null,
     needs,
     publish,
     unpublish,

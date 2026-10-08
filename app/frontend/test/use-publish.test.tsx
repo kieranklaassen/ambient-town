@@ -8,7 +8,8 @@
 // so much. The text and the cover are the SoundCloud hook's, and the file is
 // the page's last export of the piece, wired here the way the live page wires
 // them: an export with an MP3, an export of the WAV alone whose MP3 is written
-// at the press, or no export yet.
+// at the press, or no export yet. A playable piece is the piece on the field
+// put together as its file, which the page hands the hook a way to do.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -28,7 +29,14 @@ import {
   type PublishedList,
   type PublishedPiece,
 } from '@/pages/live/publish/server'
-import { megabytes, usePublish, type Publish, type PublishSource } from '@/pages/live/publish/use-publish'
+import {
+  EXPORT_FIRST,
+  LEFT_BEFORE_PACKING,
+  megabytes,
+  usePublish,
+  type Publish,
+  type PublishSource,
+} from '@/pages/live/publish/use-publish'
 import { ServerError } from '@/pages/live/saved-sessions'
 import type { CoverPalette, CoverPiece } from '@/pages/live/soundcloud/cover-art'
 import { WrongOffset } from '@/pages/live/soundcloud/server'
@@ -124,6 +132,7 @@ function earlier(number: number, byteSize = 10 * MB): PublishedPiece {
   const uid = `earlier-${String(number).padStart(4, '0')}`
   return {
     uid,
+    kind: 'audio',
     status: 'published',
     title: `Earlier ${number}`,
     durationSec: 250,
@@ -211,6 +220,7 @@ function fakeServer({ published = 0, pieceBytes = 10 * MB }: { published?: numbe
       rows.set(piece.uid, {
         piece: {
           uid: piece.uid,
+          kind: piece.kind,
           status: 'receiving',
           title: piece.title,
           durationSec: piece.durationSec,
@@ -319,6 +329,19 @@ interface Setup {
   site?: UploadSite
   /** With no server: the page is the desktop app's. */
   desktop?: boolean
+  /** The piece on the field put together as its file: 8 KB unless a test says otherwise; a function is asked each time. */
+  packed?: Uint8Array | (() => Promise<Uint8Array>)
+}
+
+/** How long one pass of the piece's loop is, in seconds: 16 bars at 120. */
+const PASS_SEC = 32
+
+/** A piece's own file of `size` bytes, beginning as a zip does, each byte saying where in the file it sits. */
+function pieceFile(size: number): Uint8Array {
+  const bytes = new Uint8Array(size)
+  for (let index = 0; index < size; index += 1) bytes[index] = index % 241
+  bytes.set([0x50, 0x4b, 0x03, 0x04])
+  return bytes
 }
 
 /** A page with the two hooks on it and its last export, wired the way the live page wires them. */
@@ -330,6 +353,7 @@ async function setup({
   encoded,
   site,
   desktop,
+  packed,
 }: Setup = {}) {
   const held: {
     publish: Publish | null
@@ -341,6 +365,12 @@ async function setup({
     change: (next: TextPiece) => void
     show: (shown: boolean) => void
     export: (next: Exported | null) => void
+    /** The piece's edit mark as the page last drew it, and the way to make an edit. */
+    mark: number
+    edit: () => void
+    /** Which piece is on the field, and the way to have another take its place. */
+    field: number
+    another: () => void
   } = {
     publish: null,
     soundcloud: null,
@@ -350,7 +380,19 @@ async function setup({
     change: () => {},
     show: () => {},
     export: () => {},
+    mark: 0,
+    edit: () => {},
+    field: 0,
+    another: () => {},
   }
+  // Putting the piece together reads it as it stands, and says at which edit mark that was. Which piece it
+  // was of is read once the bytes are there: the page reads it after waits of its own, so a piece that
+  // took the field while a test held the bytes back is the one it names.
+  const pack = vi.fn(async (): Promise<{ bytes: Uint8Array; field: number; mark: number }> => {
+    const mark = held.mark
+    const bytes = await (typeof packed === 'function' ? packed() : (packed ?? pieceFile(8192)))
+    return { bytes, field: held.field, mark }
+  })
   // Writing the MP3 keeps it with the export's files, as the page's export does: while that export is
   // still the page's it has an MP3 from then on, the same bytes on a record of its own.
   const writeMp3 = vi.fn(async (): Promise<RenderedFile> => {
@@ -368,6 +410,16 @@ async function setup({
     const [current, setCurrent] = useState(() => piece())
     const [open, setOpen] = useState(shown)
     const [result, setResult] = useState(exported)
+    const [mark, setMark] = useState(0)
+    const [field, setField] = useState(0)
+    held.mark = mark
+    held.edit = () => setMark((before) => before + 1)
+    held.field = field
+    // Another piece has no edits yet: its mark starts over.
+    held.another = () => {
+      setField((before) => before + 1)
+      setMark(0)
+    }
     held.exported = result
     held.sign = setAccount
     held.name = setName
@@ -387,6 +439,7 @@ async function setup({
     held.soundcloud = soundcloud
     // What a publish takes of the export is made anew only when the export is another.
     const source = useMemo((): PublishSource | null => (result === null ? null : { ...result, writeMp3 }), [result])
+    const playable = useMemo(() => ({ field, mark, passSec: PASS_SEC, pack }), [field, mark])
     held.publish = usePublish({
       server: fake?.server ?? null,
       site,
@@ -396,6 +449,7 @@ async function setup({
       onSignedOut,
       shown: open,
       exported: source,
+      piece: playable,
       soundcloud,
     })
     return null
@@ -406,6 +460,7 @@ async function setup({
   return {
     fake,
     writeMp3,
+    pack,
     onSignedOut,
     /** The hook's latest value. */
     get publish(): Publish {
@@ -430,6 +485,12 @@ async function setup({
     export: (next: Exported | null) => doing(() => held.export(next)),
     /** Lets one waiting request through and what follows from it happen. */
     release: () => doing(() => fake?.release()),
+    /** The piece on the field is changed: a stroke moved, a sound added. */
+    edit: () => doing(() => held.edit()),
+    /** Another piece takes the field (New, or a session opened), with no edits of its own yet. */
+    another: () => doing(() => held.another()),
+    /** The switch between the two kinds, as the panel presses it. */
+    as: (kind: 'audio' | 'playable') => doing(() => held.publish?.setKind(kind)),
   }
 }
 
@@ -501,6 +562,7 @@ describe('publishing a piece', () => {
       kind: 'done',
       piece: {
         uid,
+        kind: 'audio',
         status: 'published',
         title: 'Low tide',
         durationSec: 361.2,
@@ -650,6 +712,269 @@ describe('publishing a piece', () => {
     expect(page.publish.needs).toBeNull()
     await doing(() => page.publish.publish())
     expect(page.publish.stage.kind).toBe('done')
+  })
+})
+
+describe('a playable piece', () => {
+  it('is the piece itself, put together at the press with nothing exported: its kind, one pass for its length, no wave', async () => {
+    canvasThatDraws()
+    const fake = fakeServer()
+    const page = await setup({ fake, exported: null })
+    // Audio until the other is chosen, and audio waits for an export.
+    expect(page.publish.kind).toBe('audio')
+    expect(page.publish.needs).toBe(EXPORT_FIRST)
+
+    await page.as('playable')
+    expect(page.publish.kind).toBe('playable')
+    expect(page.publish.needs).toBeNull()
+    expect(page.publish.willEncode).toBe(false)
+    expect(page.pack).not.toHaveBeenCalled()
+
+    await doing(() => page.publish.publish())
+    expect(page.pack).toHaveBeenCalledTimes(1)
+    expect(page.writeMp3).not.toHaveBeenCalled()
+    expect(fake.announced).toHaveLength(1)
+    expect(fake.announced[0]).toMatchObject({
+      kind: 'playable',
+      title: written(piece()).title,
+      byteSize: 8192,
+      durationSec: PASS_SEC,
+      wave: [],
+    })
+    expect(fake.announced[0].cover).not.toBeNull()
+    expect(page.publish.stage).toMatchObject({ kind: 'done', piece: { kind: 'playable', status: 'published' } })
+    expect(page.publish.pieces.map((each) => each.kind)).toEqual(['playable'])
+    const sent = await received(fake, fake.announced[0].uid)
+    expect(sent.equals(Buffer.from(pieceFile(8192)))).toBe(true)
+  })
+
+  it('says it is putting the piece together while it does, and asks before the page is left', async () => {
+    let done = (_bytes: Uint8Array) => {}
+    const page = await setup({ packed: () => new Promise<Uint8Array>((resolve) => (done = resolve)) })
+    await page.as('playable')
+
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage).toEqual({ kind: 'packing' })
+    expect(page.publish.running).toBe(true)
+    expect(warnsOnLeaving()).toBe(true)
+    // The choice is held while a publish runs: it goes on as it was pressed.
+    await page.as('audio')
+    expect(page.publish.kind).toBe('playable')
+
+    await doing(() => done(pieceFile(8192)))
+    expect(page.publish.stage.kind).toBe('done')
+    expect(warnsOnLeaving()).toBe(false)
+  })
+
+  it('goes up as the kind that was chosen at the press, and audio goes up as audio', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake })
+    await doing(() => page.publish.publish())
+    await page.as('playable')
+    await doing(() => page.publish.publish())
+
+    expect(fake.announced.map((each) => each.kind)).toEqual(['audio', 'playable'])
+    expect(fake.announced[1].uid).not.toBe(fake.announced[0].uid)
+    expect(page.publish.pieces.map((each) => each.kind)).toEqual(['playable', 'audio'])
+  })
+
+  it('says why the piece could not be put together, and announces nothing', async () => {
+    const fake = fakeServer()
+    const why = 'The piece’s file carries the audio of its sounds, and “Rain” has none here.'
+    const page = await setup({ fake, packed: () => Promise.reject(new Error(why)) })
+    await page.as('playable')
+
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage).toEqual({ kind: 'failed', error: why })
+    expect(fake.asked('announce')).toBe(0)
+  })
+
+  it('stops on a file larger than a piece may be, says so under Publish, and looks again once the piece is changed', async () => {
+    const fake = fakeServer()
+    fake.state.limits = { ...LIMITS, pieceBytes: 1 * MB }
+    const page = await setup({ fake, packed: pieceFile(2 * MB), exported: withMp3(rendered(MB / 2)) })
+    await page.as('playable')
+    // Its size is not known until it is put together: nothing stands in the way of the press.
+    expect(page.publish.needs).toBeNull()
+
+    await doing(() => page.publish.publish())
+    // Nothing failed and nothing was sent: the line under Publish says why.
+    expect(page.publish.stage).toEqual({ kind: 'idle' })
+    expect(fake.asked('announce')).toBe(0)
+    expect(page.publish.needs).toBe(
+      `As a playable piece this is 2 MB, with the audio of its recordings and sounds, and a piece on ${PLACE.name} is 1 MB at most. Publish it as audio, or take recordings out of the piece.`,
+    )
+    // As audio the same piece is its export's MP3, which fits.
+    await page.as('audio')
+    expect(page.publish.needs).toBeNull()
+
+    // Chosen again, it is put together again: the file that was held went with the choice.
+    await page.as('playable')
+    expect(page.publish.needs).toBeNull()
+    await doing(() => page.publish.publish())
+    expect(page.pack).toHaveBeenCalledTimes(2)
+    expect(page.publish.needs).toMatch(/^As a playable piece this is 2 MB/)
+
+    // A recording is taken out: the piece is another, and nothing is said of the file of the one before.
+    await page.edit()
+    expect(page.publish.needs).toBeNull()
+    await doing(() => page.publish.publish())
+    expect(page.pack).toHaveBeenCalledTimes(3)
+    expect(fake.asked('announce')).toBe(0)
+  })
+
+  it('stops on a file larger than the room the account has left, until a piece is taken down', async () => {
+    const fake = fakeServer({ published: 1, pieceBytes: 249 * MB })
+    const page = await setup({ fake, packed: pieceFile(2 * MB) })
+    await page.as('playable')
+
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage).toEqual({ kind: 'idle' })
+    expect(page.publish.needs).toBe(
+      `As a playable piece this is 2 MB, with the audio of its recordings and sounds, and this account has 1 MB left of its 250 MB on ${PLACE.name}. Take a piece down to make room.`,
+    )
+
+    await doing(() => page.publish.unpublish(page.publish.pieces[0].uid))
+    expect(page.publish.needs).toBeNull()
+    await doing(() => page.publish.publish())
+    // The file that was put together is the one that goes up.
+    expect(page.pack).toHaveBeenCalledTimes(1)
+    expect(page.publish.stage.kind).toBe('done')
+  })
+
+  it('carries on with the same file after a transfer stopped, while the piece is as it was', async () => {
+    const fake = fakeServer()
+    fake.state.holding = true
+    const page = await setup({ fake, packed: pieceFile(20 * MB) })
+    await page.as('playable')
+    await doing(() => page.publish.publish())
+    await page.release()
+    fake.state.down = true
+    fake.state.holding = false
+    await page.release()
+    fake.state.down = false
+    expect(page.publish.stage).toEqual({
+      kind: 'failed',
+      error: 'The server could not be reached. Press Publish to carry on.',
+    })
+
+    await doing(() => page.publish.publish())
+    expect(page.pack).toHaveBeenCalledTimes(1)
+    expect(fake.asked('announce')).toBe(1)
+    expect(fake.slices[5].offset).toBe(8 * MB)
+    expect(page.publish.stage.kind).toBe('done')
+    const sent = await received(fake, fake.announced[0].uid)
+    expect(sent.equals(Buffer.from(pieceFile(20 * MB)))).toBe(true)
+  })
+
+  it('puts the piece together again when it was changed since the transfer stopped: what goes up is the piece as it stands', async () => {
+    const fake = fakeServer()
+    fake.state.holding = true
+    const page = await setup({ fake, packed: pieceFile(20 * MB) })
+    await page.as('playable')
+    await doing(() => page.publish.publish())
+    await page.release()
+    fake.state.down = true
+    fake.state.holding = false
+    await page.release()
+    fake.state.down = false
+
+    await page.edit()
+    await doing(() => page.publish.publish())
+    expect(page.pack).toHaveBeenCalledTimes(2)
+    // Another piece to the server: the unfinished one made way for it.
+    expect(fake.announced).toHaveLength(2)
+    expect(fake.announced[1].uid).not.toBe(fake.announced[0].uid)
+    expect(page.publish.stage.kind).toBe('done')
+    expect(page.publish.pieces).toHaveLength(1)
+  })
+
+  it('does not take the file of a piece that left for the piece that took its place, though their edit marks are the same', async () => {
+    const fake = fakeServer()
+    fake.state.holding = true
+    let size = 20 * MB
+    const page = await setup({ fake, packed: async () => pieceFile(size) })
+    await page.as('playable')
+    await doing(() => page.publish.publish())
+    await page.release()
+    fake.state.down = true
+    fake.state.holding = false
+    await page.release()
+    fake.state.down = false
+    expect(page.publish.stage.kind).toBe('failed')
+
+    // Another piece is opened: no edit has been made to it, as none had been to the one before.
+    size = 3 * MB
+    await page.another()
+    await page.change(piece({ sessionName: 'High tide' }))
+    await doing(() => page.publish.publish())
+    // It is put together for itself, and what goes up under its title is its own file.
+    expect(page.pack).toHaveBeenCalledTimes(2)
+    expect(fake.announced).toHaveLength(2)
+    expect(fake.announced[1].byteSize).toBe(3 * MB)
+    expect(page.publish.stage.kind).toBe('done')
+    const sent = await received(fake, fake.announced[1].uid)
+    expect(sent.equals(Buffer.from(pieceFile(3 * MB)))).toBe(true)
+  })
+
+  it('says nothing of the size of a piece that left, once another has taken the field', async () => {
+    const fake = fakeServer()
+    fake.state.limits = { ...LIMITS, pieceBytes: 1 * MB }
+    let size = 2 * MB
+    const page = await setup({ fake, packed: async () => pieceFile(size) })
+    await page.as('playable')
+    await doing(() => page.publish.publish())
+    expect(page.publish.needs).toMatch(/^As a playable piece this is 2 MB/)
+
+    size = MB / 2
+    await page.another()
+    expect(page.publish.needs).toBeNull()
+    await doing(() => page.publish.publish())
+    expect(page.pack).toHaveBeenCalledTimes(2)
+    expect(page.publish.stage.kind).toBe('done')
+    expect(fake.announced[0].byteSize).toBe(MB / 2)
+  })
+
+  it('sends nothing when another piece takes the field while the one pressed for is put together', async () => {
+    const fake = fakeServer()
+    let finish: (bytes: Uint8Array) => void = () => {}
+    const page = await setup({ fake, packed: () => new Promise<Uint8Array>((resolve) => (finish = resolve)) })
+    await page.as('playable')
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage).toEqual({ kind: 'packing' })
+
+    // The text and the cover of the press are the piece's that is leaving.
+    await page.another()
+    await doing(() => finish(pieceFile(8192)))
+    expect(page.publish.stage).toEqual({ kind: 'failed', error: LEFT_BEFORE_PACKING })
+    expect(fake.asked('announce')).toBe(0)
+    expect(page.publish.running).toBe(false)
+
+    // The next press is for the piece that is there, and puts that one together.
+    await doing(() => page.publish.publish())
+    await doing(() => finish(pieceFile(8192)))
+    expect(page.pack).toHaveBeenCalledTimes(2)
+    expect(page.publish.stage.kind).toBe('done')
+    expect(fake.announced).toHaveLength(1)
+  })
+
+  it('takes back what was asked or said of the other kind’s file when the kind is changed', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake, exported: withMp3(rendered(3 * MB, 1.26)) })
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage.kind).toBe('clipped')
+
+    // The question was about the MP3. A playable piece is not that file.
+    await page.as('playable')
+    expect(page.publish.stage).toEqual({ kind: 'idle' })
+    await doing(() => page.publish.publish({ allowClipping: true }))
+    expect(fake.announced.map((each) => each.kind)).toEqual(['playable'])
+
+    // Back on audio the file is looked at again, and asked about again.
+    await page.as('audio')
+    expect(page.publish.stage.kind).toBe('done')
+    await doing(() => page.publish.publish())
+    expect(page.publish.stage.kind).toBe('clipped')
   })
 })
 

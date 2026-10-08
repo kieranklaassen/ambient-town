@@ -1,10 +1,11 @@
 // The Publish page's other side: the piece published on the site's own
 // public place, where anyone can listen to it. It stands under the page's
 // switch, cover and text (`../soundcloud/soundcloud-panel.tsx`) where the
-// SoundCloud side would: what the account holds there and may hold, what a
-// press would send, Publish with where it has got to, the address once the
-// piece is public, and the pieces the account has published, each with a
-// way to open it and to take it down. Everything it shows and changes is
+// SoundCloud side would: what the account holds there and may hold, the
+// choice between an audio piece and a playable one, what a press would
+// send, Publish with where it has got to, the address once the piece is
+// public, and the pieces the account has published, each with a way to open
+// it and to take it down. Everything it shows and changes is
 // the page's one publish state (`use-publish.ts`), so a publish carries on
 // when the panel is shut and the header's note says where it is.
 
@@ -20,11 +21,13 @@ import { isRunning, type Soundcloud } from '../soundcloud/use-soundcloud'
 import { COPIED_MS, EXPORT_FIRST_NOTE, LINK, clipsBy } from '../upload-destination'
 import type { SavedSessions } from '../use-saved-sessions'
 import { useSwitchedOff } from '../use-station-notes'
-import type { PublishedPiece } from './server'
+import type { PieceKind, PublishedPiece } from './server'
 import { EXPORT_FIRST, megabytes, type Publish, type PublishStage } from './use-publish'
 
 const SIGN_IN_LEAD = `Sign in to publish on ${PLACE.name}.`
 const ANYONE = 'Anyone can listen to this and save the file.'
+/** The same line for a playable piece: what is given away is the piece itself. */
+const ANYONE_PLAYS = 'Anyone can play this and save the piece itself, with its recordings.'
 const NO_NAME =
   'Listeners see your name beside a published piece, and your account has none yet. Give it one in Settings, Account, Your name.'
 /** What Publish and Publish anyway say of themselves while an upload runs. */
@@ -35,6 +38,7 @@ const WAITS_FOR_UPLOAD =
 const STAGE_WORDS: Record<PublishStage['kind'], string> = {
   idle: '',
   encoding: 'Writing the MP3',
+  packing: 'Putting the piece together',
   clipped: 'Clips',
   sending: 'Sending',
   done: 'Published',
@@ -51,12 +55,73 @@ function stageWords(stage: PublishStage): string {
 const opensPage = (title: string): string =>
   `Opens the page of “${title}” on ${PLACE.name} in a new tab, as anyone sees it. This page stays as it is, and what is playing carries on.`
 
+/** What a published piece called "Playable" is, wherever the panel says it. */
+const PLAYED_LIVE =
+  'the piece itself, played live in the browser of whoever opens its page. It goes on by itself from scene to scene, and they can go to a scene, move Energy, Space and Tone, take sounds out and play cues, and change nothing of it'
+
+const KINDS: readonly { kind: PieceKind; label: string; title: string; info: string }[] = [
+  {
+    kind: 'audio',
+    label: 'Audio',
+    title: 'Audio',
+    info: 'Publishes a recording: the exported MP3, which sounds the same every time it is played.',
+  },
+  {
+    kind: 'playable',
+    label: 'Playable',
+    title: 'Playable',
+    info: `Publishes ${PLAYED_LIVE}. It needs no export: what is published is the piece as it stands when Publish is pressed, with its recordings and audio files. That gives the piece away whole, since anyone can save it and open it in Ambient Town.`,
+  },
+]
+
 /**
- * What a press of Publish sends: the export's MP3, or a line saying that
- * one is written from the exported WAV first. Nothing while the piece is not
- * exported.
+ * The choice between the two kinds of published piece: a recording, or the
+ * piece itself to be played live. It is held while a publish runs, which
+ * goes on as it was pressed.
+ */
+function KindSwitch({ publish }: { publish: Publish }) {
+  return (
+    <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="What is published">
+      {KINDS.map((entry) => {
+        const chosen = publish.kind === entry.kind
+        return (
+          <button
+            key={entry.kind}
+            type="button"
+            role="radio"
+            aria-checked={chosen}
+            onClick={() => publish.setKind(entry.kind)}
+            disabled={publish.running}
+            className={`al-cell flex-1 last:border-r-0 ${chosen ? 'al-cell--on' : ''}`}
+            data-testid={`publish-kind-${entry.kind}`}
+            {...infoProps(
+              entry.title,
+              `${entry.info}${chosen ? ' Chosen now.' : ''}${publish.running ? ' A publish is running, and goes on as it was pressed: this waits until it has ended.' : ''}`,
+            )}
+          >
+            {entry.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * What a press of Publish sends. For audio: the export's MP3, or a line
+ * saying that one is written from the exported WAV first, and nothing while
+ * the piece is not exported. For a playable piece: a line saying that it is
+ * the piece as it stands.
  */
 function Source({ publish }: { publish: Publish }) {
+  if (publish.kind === 'playable') {
+    return (
+      <PanelNote testId="publish-source">
+        The piece as it stands is published, not a recording: its strokes, sounds and scenes, with its recordings
+        and audio files. Whoever opens it plays it live. Nothing is exported for it.
+      </PanelNote>
+    )
+  }
   const { file } = publish
   if (!file) {
     return publish.willEncode ? (
@@ -183,7 +248,7 @@ function Published({ publish }: { publish: Publish }) {
                   data-testid="published-yes"
                   {...infoProps(
                     'Take down',
-                    `Removes “${piece.title}” from ${PLACE.name}, with its audio and its covers. Its address stops working at once. This cannot be undone: published again, the piece has a new address.`,
+                    `Removes “${piece.title}” from ${PLACE.name}, with its ${piece.kind === 'playable' ? 'file' : 'audio'} and its covers. Its address stops working at once. This cannot be undone: published again, the piece has a new address.`,
                   )}
                 >
                   Take down
@@ -224,14 +289,15 @@ function Published({ publish }: { publish: Publish }) {
                   data-testid="published-take-down"
                   {...infoProps(
                     'Take down',
-                    `Takes “${piece.title}” off ${PLACE.name}, after asking: its page, its audio and its covers are removed, and its address stops working. It cannot be undone.`,
+                    `Takes “${piece.title}” off ${PLACE.name}, after asking: its page, its ${piece.kind === 'playable' ? 'file' : 'audio'} and its covers are removed, and its address stops working. It cannot be undone.`,
                   )}
                 >
                   Take down
                 </button>
               </div>
               <p className="flex h-5 items-center border-b border-al-border px-1.5 font-mono text-[9px] text-al-dim tabular-nums">
-                {formatDuration(piece.durationSec)}
+                {/* A playable piece goes on for as long as it is listened to: it has a kind where a recording has a length. */}
+                {piece.kind === 'playable' ? 'Playable' : formatDuration(piece.durationSec)}
                 {piece.publishedOn === null ? '' : ` · ${piece.publishedOn}`}
               </p>
             </li>
@@ -329,7 +395,9 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
   const uploading = isRunning(soundcloud.stage)
   // The list has been read, and the account it is of has no name for listeners to see.
   const nameless = limits !== null && publish.name === null
+  const playable = publish.kind === 'playable'
   const what = file ? `Puts ${file.name}` : 'Writes the MP3 from the exported WAV and puts it'
+  const anyone = playable ? ANYONE_PLAYS : ANYONE
   const held = heldBack({ off, uploading, running: publish.running, nameless, needs: publish.needs })
 
   return (
@@ -344,9 +412,10 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
           {publish.listError}
         </PanelNote>
       )}
+      <KindSwitch publish={publish} />
       <Source publish={publish} />
       <PanelNote testId="publish-as">
-        {nameless ? NO_NAME : publish.name === null ? ANYONE : `${ANYONE} It is shown as by ${publish.name}.`}
+        {nameless ? NO_NAME : publish.name === null ? anyone : `${anyone} It is shown as by ${publish.name}.`}
       </PanelNote>
       <div className="al-bar flex h-5 border-b border-al-border">
         <button
@@ -358,7 +427,9 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
           {...infoProps(
             'Publish',
             held?.info ??
-              `${what} on ${PLACE.name}, with the cover and the text above. Anyone can listen to it there and save the file. Take down, in the list under it, removes it again.`,
+              (playable
+                ? `Puts the piece itself on ${PLACE.name}, as it stands at this press, with the cover and the text above. Anyone can play it there, and save it whole with its recordings. Take down, in the list under it, removes it again.`
+                : `${what} on ${PLACE.name}, with the cover and the text above. Anyone can listen to it there and save the file. Take down, in the list under it, removes it again.`),
           )}
         >
           Publish
@@ -454,6 +525,7 @@ function noteOf(stage: PublishStage): { text: string; info: string; error?: bool
     case 'idle':
       return null
     case 'encoding':
+    case 'packing':
     case 'sending': {
       const words = stageWords(stage)
       return {
@@ -469,7 +541,7 @@ function noteOf(stage: PublishStage): { text: string; info: string; error?: bool
     case 'done':
       return {
         text: 'Published: the address is under Export, Publish',
-        info: `The piece is on ${PLACE.name}, for anyone to listen to. ${OPENS} Its address is there.`,
+        info: `The piece is on ${PLACE.name}, for anyone to ${stage.piece.kind === 'playable' ? 'play' : 'listen to'}. ${OPENS} Its address is there.`,
       }
     case 'failed':
       return {
@@ -496,7 +568,15 @@ export function PublishNote({ publish, panelOpen }: { publish: Publish; panelOpe
     else if (running || asks) setUnseen(true)
   }, [panelOpen, running, asks])
 
-  const note = panelOpen || !(running || unseen) ? null : noteOf(stage)
+  // A playable piece too large to send stops with no stage of its own: the line under Publish says why,
+  // and so does this one while nobody has looked.
+  const refused = unseen && stage.kind === 'idle' && publish.kind === 'playable' ? publish.needs : null
+  const note =
+    panelOpen || !(running || unseen)
+      ? null
+      : refused !== null
+        ? { text: refused, info: `Why nothing was sent to ${PLACE.name}. ${OPENS}`, error: true }
+        : noteOf(stage)
   if (!note) return null
   return (
     <p

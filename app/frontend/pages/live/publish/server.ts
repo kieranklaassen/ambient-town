@@ -1,7 +1,8 @@
 // What the page asks of the Rails app about an account's published pieces:
 // the list with the limits and what is used, a piece announced with a small
-// form, its audio in slices, each at its byte offset, and a piece taken
-// down. The server publishes a piece itself when it has counted the last
+// form, its file in slices, each at its byte offset, and a piece taken
+// down. The file is an MP3 for an audio piece and the piece's own file for a
+// playable one; both go the same way. The server publishes a piece itself when it has counted the last
 // byte, so nothing is read afterwards to find out how it went.
 //
 // The numbers the page works with before it asks are here too. The server
@@ -23,6 +24,14 @@ export const MP3_BYTES_PER_SEC = (MP3_BITRATE_KBPS * 1000) / 8
 /** The cover in the list of pieces is the panel's cover drawn small: a JPEG this many pixels a side. */
 export const SMALL_COVER_SIZE = 320
 
+/**
+ * The two kinds of published piece. An audio piece is a recording, an MP3
+ * that sounds the same every time. A playable piece is the piece itself, as
+ * the app saves one to a file, played live by the browser of whoever opens
+ * its page.
+ */
+export type PieceKind = 'audio' | 'playable'
+
 /** Where a piece is, as Rails has it: its audio still coming in, or public. */
 type PieceStatus = 'receiving' | 'published'
 
@@ -32,8 +41,10 @@ const PIECE_STATUSES: readonly PieceStatus[] = ['receiving', 'published']
 export interface PublishedPiece {
   /** Made by the page: the piece's id for everything its account does. */
   uid: string
+  kind: PieceKind
   status: PieceStatus
   title: string
+  /** How long the audio is; of a playable piece, how long one pass of its loop is. */
   durationSec: number
   byteSize: number
   /** How many bytes of the audio Rails has. */
@@ -75,9 +86,10 @@ export interface PublishedList {
 export interface NewPiece extends TrackText {
   /** Made by the page, so announcing twice makes one piece. */
   uid: string
+  kind: PieceKind
   byteSize: number
   durationSec: number
-  /** The sound as a drawn wave (`audio/envelope.ts`). */
+  /** The sound as a drawn wave (`audio/envelope.ts`); none for a playable piece, which has no one sound to draw. */
   wave: number[]
   /** The panel's cover, and the same scene small for the list; null where the browser could not draw them. */
   cover: Blob | null
@@ -120,6 +132,8 @@ function pieceFrom(value: unknown): PublishedPiece {
   }
   return {
     uid: value.uid,
+    // A server from before there were two kinds says none: every piece it has is audio.
+    kind: value.kind === 'playable' ? 'playable' : 'audio',
     status,
     title: text(value.title),
     durationSec: count(value.duration),
@@ -207,6 +221,7 @@ export function railsPublishServer(send: typeof fetch = (input, init) => fetch(i
     async announce(piece) {
       const form = new FormData()
       form.set('uid', piece.uid)
+      form.set('kind', piece.kind)
       form.set('title', piece.title)
       form.set('description', piece.description)
       for (const tag of piece.tags) form.append('tags[]', tag)

@@ -336,6 +336,7 @@ const INPUT = {
   upload_to_soundcloud: refuse('upload'),
   // What the account has published is the account's, whichever station asks: it is read and taken down here. Publishing is no tool's.
   get_published: HERE,
+  set_published: refuse('upload'),
   unpublish_piece: HERE,
   get_map: HERE,
   set_map_mode: HERE,

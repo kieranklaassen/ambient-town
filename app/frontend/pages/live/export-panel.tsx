@@ -306,6 +306,12 @@ interface ExportPanelProps {
    * Without it the panel has the one page and no switch.
    */
   publish?: ReactNode
+  /**
+   * What the Publish page is turned to sends an exported file, so the page
+   * says to export first while there is none. False where it sends the piece
+   * itself (a playable piece), which waits for no export. True unless given.
+   */
+  publishNeedsExport?: boolean
   /** An upload or a publish is on its way: the cell says so of itself. */
   sending?: boolean
   /**
@@ -341,6 +347,7 @@ export default function ExportPanel({
   page: asked = 'export',
   onPageChange,
   publish,
+  publishNeedsExport = true,
   sending = false,
   writingMp3 = false,
 }: ExportPanelProps) {
@@ -510,9 +517,9 @@ export default function ExportPanel({
               <p className={HEADING}>Exported</p>
               {files}
             </>
-          ) : (
+          ) : publishNeedsExport ? (
             <PanelNote testId="publish-export-first">{EXPORT_FIRST}</PanelNote>
-          )}
+          ) : null}
           {publish}
         </>
       ) : (

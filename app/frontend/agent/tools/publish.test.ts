@@ -112,6 +112,7 @@ function cutOff(host: TestHost): () => void {
 function earlier(count: number, title: string): PublishedPiece {
   return {
     uid: `earlier-uid-${count}`,
+    kind: 'audio',
     status: 'published',
     title,
     durationSec: 61.24,
@@ -158,6 +159,7 @@ describe('get_published', () => {
       limits: { pieces: 20, bytes: 262_144_000, pieceBytes: 62_914_560 },
       used: { pieces: 0, bytes: 0 },
       pieces: [],
+      kind: 'audio',
       writesMp3: false,
       publish: { stage: 'idle' },
     })
@@ -169,6 +171,7 @@ describe('get_published', () => {
     expect(read.pieces).toEqual([
       {
         pieceId: 'made-up-uid-1',
+        kind: 'audio',
         title: 'High water',
         address: `${PLACE_ADDRESS}/piece-1`,
         lengthSec: 32,
@@ -178,6 +181,7 @@ describe('get_published', () => {
       },
       {
         pieceId: 'earlier-uid-3',
+        kind: 'audio',
         title: 'Low tide',
         address: `${PLACE_ADDRESS}/earlier-3`,
         lengthSec: 61.2,
@@ -394,13 +398,88 @@ describe('get_published', () => {
   })
 })
 
+describe('set_published', () => {
+  it('chooses a playable piece as the panel\'s switch does, and publishes nothing', async () => {
+    const host = await withPiece()
+    // Nothing is exported: as audio there is no file to send.
+    expect((await call(host, 'get_published')).needs).toContain(EXPORT_FIRST)
+    expect((await call(host, 'get_published')).needs).toMatch(/A playable piece \(set_published\) waits for no export/)
+
+    const set = await call(host, 'set_published', { kind: 'playable' })
+    expect(set.kind).toBe('playable')
+    // A playable piece is the piece as it stands: it waits for no export.
+    expect(set.needs).toBeUndefined()
+    expect(set.writesMp3).toBe(false)
+    expect(host.log).toEqual(['publish as playable'])
+    expect(host.publishRun.pieces).toEqual([])
+
+    // The same again changes nothing, and with nothing it only reports.
+    await call(host, 'set_published', { kind: 'playable' })
+    expect((await call(host, 'set_published')).kind).toBe('playable')
+    expect(host.log).toEqual(['publish as playable'])
+
+    expect((await call(host, 'set_published', { kind: 'audio' })).needs).toContain(EXPORT_FIRST)
+  })
+
+  it('is shown in get_published once the person has pressed: the piece itself went up, with nothing exported', async () => {
+    const host = await withPiece()
+    await call(host, 'set_published', { kind: 'playable' })
+    await personPublishes(host, 'A small town')
+
+    expect(host.log).toEqual(['publish as playable', 'publish', 'put the piece together', 'send the piece'])
+    const read = await call(host, 'get_published')
+    expect(read.publish).toMatchObject({ stage: 'done', title: 'A small town' })
+    expect(read.pieces).toEqual([expect.objectContaining({ pieceId: 'made-up-uid-1', kind: 'playable', title: 'A small town' })])
+    expectNothingPrivate(read)
+  })
+
+  it('is refused while a publish runs, which goes on as it was pressed', async () => {
+    const host = await withExport()
+    const land = holdSend(host)
+    const pressed = personPublishes(host, 'Low tide')
+    await vi.waitFor(() => expect(host.publish.stage.kind).toBe('sending'))
+
+    expect(await refusal(host, 'set_published', { kind: 'playable' })).toMatch(/A publish is running.*Nothing was changed/)
+    expect(host.publish.kind).toBe('audio')
+    land()
+    await pressed
+    expect((await call(host, 'get_published')).pieces[0].kind).toBe('audio')
+  })
+
+  it('says so when a press that shows no stage yet holds the choice, and does not answer as if it had chosen', async () => {
+    const host = await withPiece()
+    // The person has just pressed: the page reads the list first, and holds the choice from the press on.
+    const chooses = host.publish.setKind
+    host.publish.setKind = () => {}
+    expect(host.publish.running).toBe(false)
+    expect(await refusal(host, 'set_published', { kind: 'playable' })).toMatch(/A publish was just pressed.*Nothing was changed/)
+    expect(host.publish.kind).toBe('audio')
+    host.publish.setKind = chooses
+    expect((await call(host, 'set_published', { kind: 'playable' })).kind).toBe('playable')
+  })
+
+  it('says where it is chosen in a build that cannot publish, and refuses an unknown kind', async () => {
+    const host = createTestHost({ server: false })
+    expect(await refusal(host, 'set_published', { kind: 'playable' })).toContain(publishNote())
+    expect(await refusal(await withPiece(), 'set_published', { kind: 'video' })).toMatch(/kind/)
+  })
+
+  it('says in its description what a playable piece gives away, and that the press stays the person\'s', () => {
+    const { description } = agentTool('set_published')!
+    expect(description).toMatch(/anyone can save the piece whole/)
+    expect(description).toMatch(/This publishes nothing: the press is the person's/)
+  })
+})
+
 describe('publishing, which no tool does', () => {
   it('is not on the host the tools are handed', async () => {
     const host = await withPiece()
     // The host's type leaves the press out, so a tool that reached for it would not compile; and here it is not there at all.
     expect('publish' in host.publish).toBe(false)
+    // One of the three chooses what a press would publish. None of them presses.
     expect(AGENT_TOOLS.filter((tool) => /publish/.test(tool.name)).map((tool) => tool.name)).toEqual([
       'get_published',
+      'set_published',
       'unpublish_piece',
     ])
   })
@@ -652,9 +731,11 @@ describe('on a station in control mode', () => {
     return outcome.result as Row
   }
 
-  it('runs both tools on the station itself', () => {
+  it('runs both tools on the station itself, and refuses the choice of kind as it does the rest of the panel', () => {
     expect(toolRoute('get_published')).toEqual({ route: 'here' })
     expect(toolRoute('unpublish_piece')).toEqual({ route: 'here' })
+    // What is published is the piece on the field, which on a remote is the main station's.
+    expect(toolRoute('set_published')).toEqual(toolRoute('set_soundcloud'))
     // Find's command opens the side the list is read on, which a remote reads too.
     expect(findRoute('panel.publish')).toEqual({ route: 'here' })
   })
@@ -687,13 +768,18 @@ describe('publishing in the parity matrix', () => {
   it('leaves publishing to the person, in one row that says whose press it is', () => {
     const publish = rows.filter((row) => row.where === `${side}, Publish`)
     expect(publish).toHaveLength(1)
-    expect(publish[0].action).toBe(`Publish the exported piece on ${PLACE.name} for anyone to hear`)
+    expect(publish[0].action).toBe(`Publish the piece on ${PLACE.name} for anyone to hear, or to play`)
     expect(publish[0].tools).toEqual([])
     expect(publish[0].note).toMatch(/person's own press/)
     expect(publish[0].note).toMatch(/no tool publishes/)
     // What is published is the export's MP3: the export is the agent's to make, and a WAV's MP3 is written at the press.
     expect(publish[0].note).toMatch(/an export that is still to be made is export_audio's/)
     expect(publish[0].note).toMatch(/An export that is only a WAV has its MP3 written at the press/)
+    expect(publish[0].note).toMatch(/a playable piece is put together as its file at the press/)
+    // The choice between the two kinds is the agent's too, in a row of its own.
+    const kind = rows.filter((row) => row.where === `${side}, Audio and Playable over the file`)
+    expect(kind.map((row) => row.tools)).toEqual([['set_published', 'get_published']])
+    expect(kind[0].note).toMatch(/gives the piece away whole, which the agent says/)
     // That row is the thirteenth only a person can do. Publish anyway is the person's as well, and its
     // row names the tool that reads by how much the file clips.
     expect(coverageCounts().personOnly).toBe(13)
@@ -750,7 +836,7 @@ describe('publishing in the parity matrix', () => {
     const turn = rows.filter((row) => row.where.includes('Export and Publish at its top'))
     expect(turn).toHaveLength(1)
     expect(turn[0].action).toBe('Turn the Export panel from Export to Publish and back')
-    expect(turn[0].where).toContain('Find, Show or hide Publish in the export panel')
+    expect(turn[0].where).toContain('Find, Show or hide Publish in the export panel, where a piece is uploaded')
     expect(turn[0].tools).toEqual(['get_soundcloud', 'get_published', 'export_audio'])
     expect(turn[0].note).toMatch(/person's view/)
   })

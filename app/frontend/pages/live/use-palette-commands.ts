@@ -262,7 +262,7 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
       },
       {
         id: 'panel.upload',
-        title: 'Show or hide Publish in the export panel',
+        title: 'Show or hide Publish in the export panel, where a piece is uploaded',
         group: 'Panels',
         words: 'upload soundcloud cover share',
         run: () => now().onUploadPanel(),

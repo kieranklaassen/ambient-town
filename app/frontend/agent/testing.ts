@@ -43,7 +43,7 @@ import { NoteRouter } from '@/audio/play-tools'
 import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
 import type { PluginHost } from '@/audio/plugin-host'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
-import { beatSecAt } from '@/audio/tempo'
+import { beatSecAt, loopLengthAt } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { Hand } from '@/pages/live/focus-hand'
 import { DialMacro, PERFORM_DIALS, PerformRig, followPiece } from '@/pages/live/perform'
@@ -1074,6 +1074,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const publishLimits: PublishLimits = { pieces: 20, bytes: 250 * MEGABYTE, pieceBytes: 60 * MEGABYTE }
   const placeAddress = `https://ambient.test${PLACE.path}`
   const publishRun: TestHost['publishRun'] = { pieces: [], read: async () => {}, send: async () => {} }
+  /** What a playable piece's file weighs here: a piece with no recordings in it. */
+  const PLAYABLE_BYTES = 8192
   let publishesMade = 0
   /** The list as Rails answers it, which the page keeps until it reads it again. */
   const readPublished = () => {
@@ -1111,22 +1113,33 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       }
       readPublished()
     },
+    kind: 'audio',
+    // As the hook does: not while a publish runs, and what was asked or said of the other kind's file goes.
+    setKind: (next) => {
+      if (publishing.running || publishing.kind === next) return
+      log.push(`publish as ${next}`)
+      publishing.kind = next
+      const ended = publishing.stage.kind
+      if (ended === 'clipped' || ended === 'failed') publishing.stage = { kind: 'idle' }
+    },
     stage: { kind: 'idle' },
     get running() {
-      return publishing.stage.kind === 'encoding' || publishing.stage.kind === 'sending'
+      const { kind } = publishing.stage
+      return kind === 'encoding' || kind === 'packing' || kind === 'sending'
     },
     get file() {
       return exportedFile('mp3')
     },
     get willEncode() {
-      return page.lastExport !== null && exportedFile('mp3') === null
+      return publishing.kind === 'audio' && page.lastExport !== null && exportedFile('mp3') === null
     },
     // What the hook says where Publish would be pressed, as far as a test host has it: no limit is ever reached here.
     get needs() {
       if (publishing.unavailable !== null) return publishing.unavailable
       if (!publishing.signedIn) return SIGNED_OUT
       if (publishing.limits !== null && publishing.name === null) return NO_NAME
-      if (page.lastExport === null) return PUBLISH_EXPORT_FIRST
+      // A playable piece is the piece as it stands: it waits for no export.
+      if (publishing.kind === 'audio' && page.lastExport === null) return PUBLISH_EXPORT_FIRST
       return null
     },
     // As the hook does: a piece Rails no longer has was gone already, which is what was asked for.
@@ -1149,23 +1162,36 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     }
     // The title is the panel's at the press, whatever it is by the time the piece is there.
     const { title } = soundcloud.text
-    const last = page.lastExport!
-    let file = exportedFile('mp3')
-    if (!file) {
-      // The export is a WAV: its MP3 is written first, and stays with the export's files.
-      publishing.stage = { kind: 'encoding' }
-      log.push('write mp3')
-      const wav = last.files.find((each) => each.name.endsWith('.wav'))
-      const name = (wav?.name ?? 'ambient-town.wav').replace(/\.wav$/, '.mp3')
-      page.lastExport = {
-        ...last,
-        files: [...last.files, { name, bytes: Math.round(last.lengthSec * MP3_BYTES_PER_SEC) }],
+    // The kind is the one chosen at the press.
+    const kind = publishing.kind
+    let durationSec: number
+    let byteSize: number
+    if (kind === 'playable') {
+      // The piece itself, put together as its file: its length is one pass of its loop.
+      publishing.stage = { kind: 'packing' }
+      log.push('put the piece together')
+      durationSec = loopLengthAt(arrangement.bpm, arrangement.snapshot.bars)
+      byteSize = PLAYABLE_BYTES
+      log.push('send the piece')
+    } else {
+      const last = page.lastExport!
+      let file = exportedFile('mp3')
+      if (!file) {
+        // The export is a WAV: its MP3 is written first, and stays with the export's files.
+        publishing.stage = { kind: 'encoding' }
+        log.push('write mp3')
+        const wav = last.files.find((each) => each.name.endsWith('.wav'))
+        const name = (wav?.name ?? 'ambient-town.wav').replace(/\.wav$/, '.mp3')
+        page.lastExport = {
+          ...last,
+          files: [...last.files, { name, bytes: Math.round(last.lengthSec * MP3_BYTES_PER_SEC) }],
+        }
+        file = exportedFile('mp3')!
       }
-      file = exportedFile('mp3')!
+      log.push(`send ${file.name}`)
+      durationSec = file.durationSec
+      byteSize = file.blob.size
     }
-    log.push(`send ${file.name}`)
-    const { durationSec } = file
-    const byteSize = file.blob.size
     publishing.stage = { kind: 'sending', sentBytes: 0, totalBytes: byteSize }
     try {
       await publishRun.send()
@@ -1176,6 +1202,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     const count = ++publishesMade
     const piece: PublishedPiece = {
       uid: `made-up-uid-${count}`,
+      kind,
       status: 'published',
       title,
       durationSec,

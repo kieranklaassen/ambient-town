@@ -21,7 +21,7 @@ import type { ExportResult, RenderedFile } from '@/pages/live/export-file'
 import ExportPanel, { type ExportPage } from '@/pages/live/export-panel'
 import { DEFAULT_EXPORT_SETTINGS } from '@/pages/live/export-settings'
 import type { PublishServer } from '@/pages/live/publish/server'
-import { usePublish, type PublishSource } from '@/pages/live/publish/use-publish'
+import { usePublish, type PlayableSource, type PublishSource } from '@/pages/live/publish/use-publish'
 import { ServerError, type Account } from '@/pages/live/saved-sessions'
 import type { CoverPalette, CoverPiece } from '@/pages/live/soundcloud/cover-art'
 import type {
@@ -61,6 +61,13 @@ const EXPORT_FIRST = 'Export the piece first.'
 const OPENS = 'Export, in the top bar, opens the panel, and Publish there shows it.'
 /** What the files of an export are called, before what kind each is. */
 const STEM = 'ambient-town-2026-10-02-0636'
+/** The piece on the field, as a playable publish would take it. */
+const NO_PIECE: PlayableSource = {
+  field: 0,
+  mark: 1,
+  passSec: 32,
+  pack: () => Promise.reject(new Error('Not in this test.')),
+}
 
 const CONNECTED: SoundcloudStatus = {
   configured: true,
@@ -434,6 +441,8 @@ async function setup({
       onSignedOut: () => setAccount(null),
       shown: publishShown && destination === 'place',
       exported: source,
+      // Nothing here publishes a playable piece: the piece is never put together.
+      piece: NO_PIECE,
       soundcloud,
     })
     // The account's side of the page, as far as the page's sign-in form uses it.
@@ -457,6 +466,7 @@ async function setup({
       open: () => Promise.reject(new Error('not in this test')),
       remove: () => Promise.reject(new Error('not in this test')),
       startNew: () => {},
+      pieceFile: () => Promise.reject(new Error('not in this test')),
     }
     const page = (
       <PublishPage

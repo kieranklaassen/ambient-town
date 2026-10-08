@@ -3413,10 +3413,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const publishShown = exportOpen && exportPage === 'publish'
   // Which of its two destinations that page is turned to: SoundCloud, or the site's public place.
   const [uploadTo, chooseUploadTo] = useDestination(browserStorage(), soundcloud.connection !== null)
-  // Publishing on that place: what the account holds there, and the publish of the exported piece, for
-  // the page's other side and the agent's tools. It takes the text and the cover from the SoundCloud
-  // state, which describe the piece and not where it goes. While it writes an MP3 or sends, leaving the
-  // page asks first, as it does for an upload: each of the two hooks sees to its own.
+  // A playable piece is the piece itself, as a save to a file writes it: put together at the press, from
+  // the piece as it then stands. Which piece is on the field and its edit mark say whether a file put
+  // together earlier is still the piece: the marks start over with every piece, so neither says it alone.
+  const packPieceRef = useRef(saved.pieceFile)
+  packPieceRef.current = saved.pieceFile
+  const pieceOnField = arrangement.piece
+  const pieceMark = arrangement.editMark
+  const playablePiece = useMemo(
+    () => ({
+      field: pieceOnField,
+      mark: pieceMark,
+      passSec: loopLengthAt(bpm, bars),
+      pack: () => packPieceRef.current(),
+    }),
+    [pieceOnField, pieceMark, bpm, bars],
+  )
+  // Publishing on that place: what the account holds there, and the publish of the piece, as its exported
+  // audio or as itself, for the page's other side and the agent's tools. It takes the text and the cover
+  // from the SoundCloud state, which describe the piece and not where it goes. While it writes an MP3,
+  // puts the piece together or sends, leaving the page asks first, as it does for an upload: each of the
+  // two hooks sees to its own.
   const publish = usePublish({
     server: publishServer,
     site: uploadSite,
@@ -3427,17 +3444,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onSignedOut: uploadSignedOut,
     shown: publishShown && uploadTo === 'place',
     exported: publishSource,
+    piece: playablePiece,
     soundcloud,
   })
   // An exported file is on its way somewhere: the Export cell says so, and the panel opens on Publish.
   const sending = isUploading(soundcloud.stage) || publish.running
+  // What the Publish page would send is an exported file, unless it is turned to the place with the piece
+  // itself chosen: a playable piece waits for no export.
+  const publishNeedsExport = !(uploadTo === 'place' && publish.kind === 'playable')
 
   /**
    * The Export panel shown or put away. Asked for no page, it opens on the one it was left on; on Publish
-   * while a file is on its way, and on the export while nothing is exported, which is the step that comes first.
+   * while a file is on its way, and on the export while nothing is exported and the Publish page waits for
+   * an export, which is then the step that comes first.
    */
   function showExport(open: boolean, page?: ExportPage) {
-    if (open) setExportPage(page ?? (sending ? 'publish' : exportResult === null ? 'export' : exportPage))
+    if (open) {
+      setExportPage(page ?? (sending ? 'publish' : exportResult === null && publishNeedsExport ? 'export' : exportPage))
+    }
     setExportOpen(open)
   }
 
@@ -5895,6 +5919,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             page={exportPage}
             onPageChange={setExportPage}
             publish={publishPage}
+            // A playable piece is the piece as it stands: the Publish page asks for no export for it.
+            publishNeedsExport={publishNeedsExport}
             sending={sending}
             writingMp3={writingMp3}
           />
